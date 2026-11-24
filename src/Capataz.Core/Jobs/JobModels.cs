@@ -28,4 +28,5 @@ public sealed record CreateJobRequest(
     IReadOnlyList<string>? AllowedWorkers,
     string? BaseRef,
     bool? PlanOnly,
-    bool? ForceClaude = null);
+    bool? ForceClaude = null,
+    bool? SkipPlan = null);

@@ -1,0 +1,303 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Capataz.Core;
+using Capataz.Core.Events;
+using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
+using Capataz.Core.Projects;
+using Capataz.Tests.Support;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Capataz.Tests;
+
+/// <summary>The /ui endpoints, jobs without a plan, discard and the repo filter, through the real HTTP pipeline.</summary>
+public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
+{
+    public sealed class FakePicker : IFolderPicker
+    {
+        public FolderPickResult Result { get; set; } = new(FolderPickStatus.Cancelled, null, null);
+        public string? LastInitialPath { get; private set; }
+
+        public Task<FolderPickResult> PickAsync(string? initialPath, CancellationToken ct)
+        {
+            LastInitialPath = initialPath;
+            return Task.FromResult(Result);
+        }
+    }
+
+    /// <summary>The TestServer has no remote address; requests carrying this header pretend to come from loopback.</summary>
+    private sealed class LocalStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, nxt) =>
+            {
+                if (context.Request.Headers.ContainsKey("X-Test-Local"))
+                    context.Connection.RemoteIpAddress = IPAddress.Loopback;
+                await nxt();
+            });
+            next(app);
+        };
+    }
+
+    public sealed class Host : IDisposable
+    {
+        private readonly CapatazFactory _root = new();
+        public FakePicker Picker { get; } = new();
+        public WebApplicationFactoryHandle Factory { get; }
+        public HttpClient Client { get; }
+
+        public Host()
+        {
+            Factory = new WebApplicationFactoryHandle(_root.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<IFolderPicker>(Picker);
+                services.AddSingleton<IStartupFilter, LocalStartupFilter>();
+            })), _root);
+            Client = Factory.Inner.CreateClient();
+        }
+
+        public void Dispose()
+        {
+            Client.Dispose();
+            Factory.Inner.Dispose();
+            _root.Dispose();
+        }
+    }
+
+    public sealed record WebApplicationFactoryHandle(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> Inner, CapatazFactory Root);
+
+    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+    private const string NeedsFixedFile = "git cat-file -e HEAD:fixed.txt";
+
+    private readonly Host _host;
+    private readonly CapatazFactory _root;
+    private readonly HttpClient _client;
+
+    public UiEndpointsTests(Host host)
+    {
+        _host = host;
+        _root = host.Factory.Root;
+        _client = host.Client;
+        _root.Lead.Reset();
+        _root.ResetWorkers();
+        host.Picker.Result = new FolderPickResult(FolderPickStatus.Cancelled, null, null);
+    }
+
+    private static string Key(string path) => path.Replace('\\', '/').TrimEnd('/').ToUpperInvariant();
+
+    private static HttpRequestMessage Local(HttpMethod method, string url, object? body = null)
+    {
+        var request = new HttpRequestMessage(method, url);
+        request.Headers.Add("X-Test-Local", "1");
+        if (body is not null)
+            request.Content = JsonContent.Create(body);
+        return request;
+    }
+
+    private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<JsonElement>(CapatazJson.Options));
+
+    private Task<JobState> CreateSkipPlanJobAsync(string repo, string worker, string testCommand = PassingBuild) =>
+        _client.CreateJobAsync(new
+        {
+            repoPath = repo,
+            prompt = "Build the thing",
+            testCommand,
+            buildCommand = PassingBuild,
+            allowedWorkers = new[] { worker },
+            skipPlan = true,
+        });
+
+    // ---- pick-folder ----
+
+    [Fact]
+    public async Task Pick_folder_refuses_a_request_that_is_not_local()
+    {
+        var response = await _client.PostAsync("/ui/pick-folder", null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Pick_folder_answers_501_with_a_clear_message_when_unsupported()
+    {
+        _host.Picker.Result = new FolderPickResult(FolderPickStatus.Unsupported, null, "Sem janela aqui. Digite o caminho.");
+
+        var response = await _client.SendAsync(Local(HttpMethod.Post, "/ui/pick-folder"));
+
+        Assert.Equal(HttpStatusCode.NotImplemented, response.StatusCode);
+        Assert.Equal("Sem janela aqui. Digite o caminho.", (await JsonAsync(response)).GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task Pick_folder_answers_204_when_cancelled()
+    {
+        var response = await _client.SendAsync(Local(HttpMethod.Post, "/ui/pick-folder", new { initialPath = "C:\\x" }));
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal("C:\\x", _host.Picker.LastInitialPath);
+    }
+
+    [Fact]
+    public async Task Pick_folder_returns_the_path_and_remembers_the_folder()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        _host.Picker.Result = new FolderPickResult(FolderPickStatus.Picked, repo.Path, null);
+
+        var response = await _client.SendAsync(Local(HttpMethod.Post, "/ui/pick-folder"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(repo.Path, (await JsonAsync(response)).GetProperty("path").GetString());
+        var folders = await _client.GetFromJsonAsync<JsonElement>("/ui/folders", CapatazJson.Options);
+        Assert.Equal(Key(repo.Path), Key(folders.GetProperty("last").GetString()!));
+    }
+
+    // ---- folders and project ----
+
+    [Fact]
+    public async Task Folders_remember_the_last_and_the_recent_ones_most_recent_first()
+    {
+        using var first = await TempGitRepo.CreateAsync();
+        using var second = await TempGitRepo.CreateAsync();
+
+        (await _client.PostAsJsonAsync("/ui/folders", new { path = first.Path })).EnsureSuccessStatusCode();
+        (await _client.PostAsJsonAsync("/ui/folders", new { path = second.Path })).EnsureSuccessStatusCode();
+        (await _client.PostAsJsonAsync("/ui/folders", new { path = first.Path })).EnsureSuccessStatusCode();
+
+        var folders = await _client.GetFromJsonAsync<JsonElement>("/ui/folders", CapatazJson.Options);
+        var recent = folders.GetProperty("recent").EnumerateArray().Select(e => Key(e.GetString()!)).ToList();
+        Assert.Equal(Key(first.Path), Key(folders.GetProperty("last").GetString()!));
+        Assert.Equal(Key(first.Path), recent[0]);
+        Assert.Equal(Key(second.Path), recent[1]);
+        Assert.Equal(recent.Count, recent.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task A_folder_that_is_not_a_repo_is_reported_and_not_remembered()
+    {
+        using var dir = new TempDir("capataz-plain");
+
+        var response = await _client.PostAsJsonAsync("/ui/folders", new { path = dir.Path });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var info = await JsonAsync(response);
+        Assert.False(info.GetProperty("isRepo").GetBoolean());
+        Assert.False(info.GetProperty("configured").GetBoolean());
+        var folders = await _client.GetFromJsonAsync<JsonElement>("/ui/folders", CapatazJson.Options);
+        Assert.DoesNotContain(folders.GetProperty("recent").EnumerateArray(), e => Key(e.GetString()!) == Key(dir.Path));
+    }
+
+    [Fact]
+    public async Task Saving_commands_makes_the_project_configured_without_touching_the_repo()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var before = await _client.GetFromJsonAsync<JsonElement>($"/ui/project?path={Uri.EscapeDataString(repo.Path)}", CapatazJson.Options);
+        Assert.True(before.GetProperty("isRepo").GetBoolean());
+        Assert.False(before.GetProperty("configured").GetBoolean());
+
+        var put = await _client.PutAsJsonAsync("/ui/project", new { path = repo.Path, testCommand = "dotnet test", buildCommand = "dotnet build" });
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+
+        var after = await _client.GetFromJsonAsync<JsonElement>($"/ui/project?path={Uri.EscapeDataString(repo.Path)}", CapatazJson.Options);
+        Assert.True(after.GetProperty("configured").GetBoolean());
+        Assert.Equal("dotnet test", after.GetProperty("testCommand").GetString());
+        Assert.Equal("dotnet build", after.GetProperty("buildCommand").GetString());
+        Assert.False(File.Exists(Path.Combine(repo.Path, ".capataz.json")));
+        Assert.Empty((await repo.Git.RunCheckedAsync(repo.Path, ["status", "--porcelain"])).Trim());
+    }
+
+    [Fact]
+    public async Task Saving_commands_rejects_a_non_repo_and_an_empty_test_command()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        using var dir = new TempDir("capataz-plain");
+
+        var notRepo = await _client.PutAsJsonAsync("/ui/project", new { path = dir.Path, testCommand = "x" });
+        var empty = await _client.PutAsJsonAsync("/ui/project", new { path = repo.Path, testCommand = "  " });
+
+        Assert.Equal(HttpStatusCode.BadRequest, notRepo.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+    }
+
+    // ---- jobs ----
+
+    [Fact]
+    public async Task Post_jobs_with_skip_plan_makes_one_subtask_and_never_asks_the_lead()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+
+        var created = await CreateSkipPlanJobAsync(repo.Path, "fake-a");
+        Assert.True(created.SkipPlan);
+        await _client.ReadJobEventsAsync(created.Id);
+
+        var job = await _client.GetJobAsync(created.Id);
+        Assert.True(job.SkipPlan);
+        Assert.Equal(JobStatus.Completed, job.Status);
+        Assert.Single(job.Plan!.Subtasks);
+        Assert.Single(job.Subtasks);
+        Assert.Equal(0, _root.Lead.Calls);
+        var events = await _root.Services.GetRequiredService<IEventStore>().ReadJobAsync(created.Id);
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.PlanRequested);
+    }
+
+    [Fact]
+    public async Task Get_jobs_filters_by_repo_and_carries_reason_and_skip_plan()
+    {
+        using var repoA = await TempGitRepo.CreateAsync();
+        using var repoB = await TempGitRepo.CreateAsync();
+        var failed = await CreateSkipPlanJobAsync(repoA.Path, "fake-stubborn", NeedsFixedFile);
+        var other = await CreateSkipPlanJobAsync(repoB.Path, "fake-a");
+        await _client.ReadJobEventsAsync(failed.Id);
+        await _client.ReadJobEventsAsync(other.Id);
+
+        // Different case, other separators and a trailing slash still match.
+        var spelled = repoA.Path.Replace('\\', '/').ToUpperInvariant() + "/";
+        var list = await _client.GetFromJsonAsync<JsonElement>($"/jobs?repo={Uri.EscapeDataString(spelled)}", CapatazJson.Options);
+
+        var only = Assert.Single(list.EnumerateArray());
+        Assert.Equal(failed.Id, only.GetProperty("id").GetString());
+        Assert.Equal("failed", only.GetProperty("status").GetString());
+        Assert.Equal("needs_human", only.GetProperty("failureKind").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(only.GetProperty("reason").GetString()));
+        Assert.True(only.GetProperty("skipPlan").GetBoolean());
+
+        var all = await _client.GetFromJsonAsync<JsonElement>("/jobs", CapatazJson.Options);
+        Assert.Contains(all.EnumerateArray(), j => j.GetProperty("id").GetString() == other.Id);
+    }
+
+    [Fact]
+    public async Task Discard_answers_404_for_an_unknown_job()
+    {
+        var response = await _client.PostAsync("/jobs/nope/discard", null);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Discard_answers_409_while_the_job_runs_and_200_with_the_deleted_branches_after()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var running = await CreateSkipPlanJobAsync(repo.Path, "fake-slow");
+
+        var tooEarly = await _client.PostAsync($"/jobs/{running.Id}/discard", null);
+        Assert.Equal(HttpStatusCode.Conflict, tooEarly.StatusCode);
+        (await _client.PostAsync($"/jobs/{running.Id}/cancel", null)).EnsureSuccessStatusCode();
+        await _client.WaitForJobTerminalAsync(running.Id);
+
+        var done = await CreateSkipPlanJobAsync(repo.Path, "fake-a");
+        await _client.ReadJobEventsAsync(done.Id);
+        var integration = (await _client.GetJobAsync(done.Id)).IntegrationBranch!;
+
+        var response = await _client.PostAsync($"/jobs/{done.Id}/discard", null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var deleted = (await JsonAsync(response)).GetProperty("deleted").EnumerateArray().Select(e => e.GetString()).ToList();
+        Assert.Contains(integration, deleted);
+    }
+}

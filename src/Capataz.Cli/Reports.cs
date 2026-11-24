@@ -28,10 +28,13 @@ public static class Reports
             w.WriteLine("No jobs yet.");
             return;
         }
-        w.WriteLine($"{"ID",-14} {"STATUS",-10} {"COST",9} {"TIME",8}  {"CREATED (UTC)",-16}  PROMPT");
+        w.WriteLine($"{"ID",-32} {"STATUS",-10} {"COST",9} {"TIME",8}  {"CREATED (UTC)",-16}  PROMPT");
         foreach (var j in jobs)
-            w.WriteLine($"{j.Id,-14} {StatusName(j.Status),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {Clip(j.Prompt, 60)}");
+            w.WriteLine($"{j.Id,-32} {StatusName(j.Status),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {OneLine(j.Prompt)}");
     }
+
+    private static string OneLine(string text) =>
+        string.Join(" ", text.Split(new[] { (char)13, (char)10 }, StringSplitOptions.RemoveEmptyEntries)).Trim();
 
     public static void WriteJobDetail(TextWriter w, JobState s)
     {

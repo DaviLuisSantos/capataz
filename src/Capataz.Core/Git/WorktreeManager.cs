@@ -128,6 +128,14 @@ public sealed class WorktreeManager(GitClient git)
         return r.Success;
     }
 
+    /// <summary>Force-deletes a local branch (<c>git branch -D</c>); does nothing when the branch does not exist.</summary>
+    public async Task DeleteBranchAsync(string repo, string branch, CancellationToken ct = default)
+    {
+        if (!await BranchExistsAsync(repo, branch, ct).ConfigureAwait(false))
+            return;
+        await git.RunAsync(repo, ["branch", "-D", branch], ct).ConfigureAwait(false);
+    }
+
     public Task<string> DiffAsync(string repo, string from, string to, CancellationToken ct = default) =>
         git.RunCheckedAsync(repo, ["diff", from, to], ct);
 

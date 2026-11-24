@@ -47,6 +47,7 @@ app.UseStatusCodePages();
 app.MapUi();
 app.MapTaskEndpoints();
 app.MapJobEndpoints();
+app.MapProjectEndpoints();
 app.MapStatsEndpoints();
 app.MapAdminEndpoints();
 

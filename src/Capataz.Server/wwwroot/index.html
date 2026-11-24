@@ -7,33 +7,77 @@
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<header>
-  <h1>Capataz</h1>
-  <div id="budget" class="budget" aria-live="polite"></div>
+<div class="app">
+
+<header class="top">
+  <div class="brand">
+    <span class="brand-name">Capataz</span>
+    <span class="health"><span class="dot" id="health-dot" aria-hidden="true"></span><span id="health-text" role="status">verificando o servidor</span></span>
+  </div>
+  <div class="meters">
+    <div class="meter">
+      <span id="budget-text">Dinheiro real no mês</span>
+      <span class="track" aria-hidden="true"><span class="fill" id="budget-fill"></span></span>
+    </div>
+    <span id="claude-text">Claude hoje</span>
+  </div>
 </header>
-<main>
-  <section id="view-list">
-    <details id="new-job">
-      <summary>Novo job</summary>
-      <form id="job-form">
-        <label>Repositório (caminho)<input name="repoPath" required></label>
-        <label>Pedido<textarea name="prompt" rows="4" required></textarea></label>
-        <label>Comando de teste<input name="testCommand"></label>
-        <label>Comando de build<input name="buildCommand"></label>
-        <label>Workers (separados por vírgula)<input name="workers" placeholder="dsh,codex"></label>
-        <label class="check"><input type="checkbox" name="planOnly"> Somente plano</label>
-        <button type="submit">Criar job</button>
-        <p id="form-error" class="error"></p>
-      </form>
-    </details>
-    <h2>Jobs</h2>
-    <ul id="jobs" class="jobs"></ul>
-  </section>
-  <section id="view-detail" hidden>
-    <p><a href="#" id="back">&larr; Jobs</a></p>
-    <div id="detail"></div>
-  </section>
-</main>
+
+<div class="layout">
+
+  <nav class="side" aria-label="Pedidos recentes">
+    <div class="side-title" id="side-title">Pedidos</div>
+    <div class="jobs" id="jobs"></div>
+  </nav>
+
+  <main class="main">
+
+    <section class="composer" aria-label="Novo pedido">
+      <div class="composer-row">
+        <label for="pedido" class="sr-only">Pedido</label>
+        <textarea id="pedido" rows="2" placeholder="Diga o que você quer que seja feito e aperte Enter" autofocus></textarea>
+        <button type="button" id="send" class="send" aria-label="Enviar" disabled>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </button>
+      </div>
+      <div class="composer-opts">
+        <label for="plano" class="plan-opt"><input id="plano" type="checkbox"> Planejar antes <span class="muted">(usa o Claude)</span></label>
+        <div class="folder-slot" id="folder-slot"></div>
+        <div class="cmd-slot" id="cmd-slot"></div>
+      </div>
+      <div class="recent" id="recent" hidden></div>
+      <p class="folder-msg" id="folder-msg" role="status" hidden></p>
+      <p class="form-error" id="form-error" role="alert" hidden></p>
+    </section>
+
+    <p class="hint" id="hint">Escreva o pedido e aperte Enter.</p>
+
+    <section id="job" class="job" aria-label="Pedido selecionado" hidden>
+      <div class="job-top">
+        <div class="job-title-wrap">
+          <div class="job-state" id="job-state"></div>
+          <h1 id="job-title"></h1>
+          <div class="job-actions" id="job-actions"></div>
+        </div>
+        <div class="cost" id="job-cost"></div>
+      </div>
+
+      <ol class="steps" id="job-steps" aria-label="Etapas"></ol>
+      <div class="cards" id="job-cards"></div>
+      <div id="job-box"></div>
+
+      <div class="tabs-wrap">
+        <div role="tablist" class="tablist" aria-label="Detalhes do pedido">
+          <button type="button" role="tab" id="t-diff" class="tab" aria-selected="true" aria-controls="panel">Alterações</button>
+          <button type="button" role="tab" id="t-log" class="tab" aria-selected="false" aria-controls="panel" tabindex="-1">Atividade</button>
+        </div>
+        <div id="panel" role="tabpanel" aria-labelledby="t-diff"></div>
+      </div>
+    </section>
+
+  </main>
+</div>
+</div>
 <script src="/app.js"></script>
 </body>
 </html>
