@@ -31,7 +31,14 @@ were removed; the branch was kept; the main checkout stayed clean.
 
 Codex stderr showed 2 × `CreateProcessWithLogonW failed: 267` and 1 × "patch rejected: writing outside
 of the project" before it recovered. Cause: the server was launched from inside the Claude desktop app
-(MSIX), so `%LOCALAPPDATA%` was redirected to `Packages\Claude_…\LocalCache`. See README, Known limitations.
+(MSIX), so `%LOCALAPPDATA%` was redirected to `Packages\Claude_…\LocalCache`.
+
+**Fixed after acceptance (same day):** reproduced without model quota with
+`codex sandbox -P :workspace -C <dir> cmd /c cd`: the redirected path fails with error 267 and the real
+path succeeds. Capataz now resolves the data directory, the repository root and the worker's working
+directory to their real path. Checked live from inside the Claude app: the fake task's worktree is
+recorded under `Packages\Claude_…\LocalCache\Local\Capataz\worktrees`, and `codex sandbox` runs there
+(exit 0). Not yet confirmed with a full Codex run (that would spend quota).
 
 ## 3. Server RAM
 

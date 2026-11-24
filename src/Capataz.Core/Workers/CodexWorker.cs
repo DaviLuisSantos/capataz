@@ -95,6 +95,8 @@ public sealed class CodexWorker(CodexWorkerOptions options) : IWorker
     {
         var exe = ExecutableResolver.Resolve(options.Executable)
             ?? throw new InvalidOperationException($"Codex executable '{options.Executable}' was not found on PATH.");
+        // The Codex sandbox refuses a working directory that resolves to a different real path.
+        workingDirectory = RealPath.Resolve(workingDirectory);
 
         var spec = new ProcessSpec
         {

@@ -23,8 +23,9 @@ public sealed class DataPaths
 {
     public DataPaths(string root)
     {
-        Root = Path.GetFullPath(root);
-        Directory.CreateDirectory(Root);
+        Directory.CreateDirectory(root);
+        // Workers get paths under Root, so it must be the real (non-redirected) location.
+        Root = Processes.RealPath.Resolve(root);
         Directory.CreateDirectory(LogsDirectory);
         Directory.CreateDirectory(WorktreesDirectory);
         Directory.CreateDirectory(VerifyDirectory);

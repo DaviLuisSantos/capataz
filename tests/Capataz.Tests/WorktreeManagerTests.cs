@@ -1,4 +1,5 @@
 using Capataz.Core.Git;
+using Capataz.Core.Processes;
 using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
@@ -13,8 +14,8 @@ public class WorktreeManagerTests
         var wt = new WorktreeManager(repo.Git);
         var sub = Directory.CreateDirectory(Path.Combine(repo.Path, "sub")).FullName;
 
-        Assert.Equal(Path.GetFullPath(repo.Path), await wt.GetRepositoryRootAsync(repo.Path), ignoreCase: OperatingSystem.IsWindows());
-        Assert.Equal(Path.GetFullPath(repo.Path), await wt.GetRepositoryRootAsync(sub), ignoreCase: OperatingSystem.IsWindows());
+        Assert.Equal(RealPath.Resolve(repo.Path), await wt.GetRepositoryRootAsync(repo.Path), ignoreCase: OperatingSystem.IsWindows());
+        Assert.Equal(RealPath.Resolve(repo.Path), await wt.GetRepositoryRootAsync(sub), ignoreCase: OperatingSystem.IsWindows());
         Assert.Null(await wt.GetRepositoryRootAsync(notRepo.Path));
         Assert.Null(await wt.GetRepositoryRootAsync(Path.Combine(notRepo.Path, "missing")));
         Assert.Equal(repo.InitialCommit, await wt.ResolveCommitAsync(repo.Path, "HEAD"));

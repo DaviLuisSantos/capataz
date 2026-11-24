@@ -105,7 +105,7 @@ public class CodexParserTests
         Assert.Equal(new TokenUsage(1200, 800, 0, 150, 20), result.Tokens);
         Assert.Equal("Implemented Slug.From; all 4 tests pass.", result.FinalMessage);
         Assert.Equal(9, lines.Count(l => l.Stream == OutputStream.StdOut && l.Text.StartsWith('{')));
-        Assert.Equal($"exec --json --sandbox workspace-write -C {workDir} -", File.ReadAllText(Path.Combine(dir.Path, "args.txt")).Trim());
+        Assert.Equal($"exec --json --sandbox workspace-write -C {RealPath.Resolve(workDir)} -", File.ReadAllText(Path.Combine(dir.Path, "args.txt")).Trim());
         Assert.Contains("Fix the slug", File.ReadAllText(Path.Combine(dir.Path, "stdin.txt")));
     }
 }

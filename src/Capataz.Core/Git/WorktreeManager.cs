@@ -20,7 +20,7 @@ public sealed class WorktreeManager(GitClient git)
         var lines = r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (lines.Length < 2 || lines[0] != "true")
             return null;
-        return Path.GetFullPath(lines[1]);
+        return Processes.RealPath.Resolve(lines[1]);
     }
 
     public async Task<string?> ResolveCommitAsync(string repo, string revision, CancellationToken ct = default)

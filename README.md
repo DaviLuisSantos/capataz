@@ -108,10 +108,11 @@ on startup any task without a terminal event becomes `task.failed` with reason `
 
 ## Known limitations
 
-- If the server runs inside an MSIX-packaged app (for example launched from the Claude desktop app),
-  Windows silently redirects `%LOCALAPPDATA%` to the package's `LocalCache`. Codex's sandbox then sees two
-  paths for the same worktree and rejects some commands/patches. Run the server from a normal terminal, or
-  set `Capataz:DataDirectory` to a non-virtualised folder.
+- Paths handed to workers are resolved to their real location (`RealPath`, via `GetFinalPathNameByHandle`
+  on Windows). This matters when the server runs inside an MSIX-packaged app (for example launched from the
+  Claude desktop app): Windows silently redirects `%LOCALAPPDATA%` to the package's `LocalCache`, and
+  Codex's sandbox refuses the redirected path (`CreateProcessWithLogonW failed: 267`). Junctions and
+  symbolic links are resolved the same way. On Linux paths are only made absolute.
 - The queue is in memory: queued tasks are lost (and marked `interrupted`) on restart.
 - "The worker only edits" is enforced by the prompt and by Capataz running the tests itself; Codex's
   `workspace-write` sandbox can still run commands.
