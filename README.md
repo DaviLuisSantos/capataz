@@ -114,8 +114,8 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its
    direct and transitive dependencies are merged into its worktree (a conflict fails the subtask).
 4. `buildCommand` (optional) is the verification of each subtask; without it a subtask is approved without
-   verification (`task.completed` has `verified: false`). `testCommand` is required and recorded for the
-   final check of the whole job (planned for M2b, not run yet).
+   verification (`task.completed` has `verified: false`). `testCommand` is required and, since M2b, is run
+   against the integrated result (see below).
 5. A failed subtask marks its transitive dependents `subtask.skipped` ("dependency X failed"), lets the
    running ones finish and ends the job with `job.failed` ("subtask X failed: ...; completed: [...]").
    Nothing is merged into your branch: results stay in the `capataz/job-*` branches.
@@ -151,13 +151,12 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Dsh:Price:*` | 0.003 / 0.15 / 0.60 | USD per million tokens: `CachedInputPerMillion`, `InputPerMillion`, `OutputPerMillion` |
 | `Capataz:Dsh:Price:PeakMultiplier` | `2` | Applied inside `PeakWindowsUtc` (`["01:00-04:00","06:00-10:00"]`) on `PeakDays` (Mon-Fri), UTC |
 | `Capataz:Lead:Executable` | `claude` | The planner CLI (uses your Claude login, not an API key) |
-| `Capataz:Lead:Lean` | `false` | Adds `--safe-mode` (smaller context, cheaper) |
+| `Capataz:Lead:Lean` | `true` | Adds `--safe-mode` (smaller context, cheaper); set `false` if your login fails in safe mode |
 | `Capataz:Lead:Model` | unset | Passed as `--model` when set |
 | `Capataz:Lead:TimeoutSeconds` | `300` | Time limit of one planning call |
 
 **Limitations.** A job that is running when the server stops is marked `failed` (`interrupted`); there is no
-resume. Subtasks are not merged back into the base branch and the job's `testCommand` is not executed yet.
-Parallel subtasks must not touch the same files; the validator serializes them when the lead declares it,
+resume. Parallel subtasks must not touch the same files; the validator serializes them when the lead declares it,
 but an undeclared overlap fails the dependent subtask with a merge conflict. Costs are estimates: the lead's
 cost is what the CLI reports, a DSH cost comes from the configured price table.
 
@@ -166,8 +165,49 @@ DSH workers on the M0 test repo: planning only cost US$ 0.41 with the default le
 `Lead:Lean=true` (same quality, 27 s versus 29 s). A real job (lean lead, 2 parallel DSH subtasks, `dotnet build`
 as verification) completed in 55 s for US$ 0.147 (lead 0.143, DSH 0.004), left two `capataz/job-*` branches and
 peaked at 121.6 MB for the server and about 800 MB for the whole process tree (sampled). 101 tests pass.
-Known gap: DSH's real `final` line carries `reason` as an object, which the parser does not read yet (no effect
-on results).
+(The DSH `final` line with `reason` as an object is parsed since M2b.)
+
+## M2b: integration, job verification, repair and escalation
+
+After every subtask succeeds (and the job is not `planOnly`), Capataz does the rest without asking the lead to
+review anything: **the tests are the judge**.
+
+1. **Integrate.** A branch `capataz/job-{8 hex}/integration` is created from the base commit in its own
+   worktree and the subtask branches are merged into it in plan order (`integration.started`,
+   `integration.merged` or `integration.conflict`). Your branch and the repo's main are never modified;
+   the delivery is the integration branch plus its diff.
+2. **Verify.** The job's `testCommand` runs on the integration commit in a clean worktree, with a timeout
+   (`job.verify.started` / `job.verify.finished`).
+3. **Repair ladder.** A subtask whose build fails or that changed nothing, a merge conflict or a failing job
+   test is repaired in a worktree at the failing point: rung 1 is a cheap worker (default: the one that failed)
+   for `Rung1Attempts` tries, rung 2 is the `ClaudeWorker` (`claude -p`, file tools confined to the worktree, no
+   shell) for `Rung2Attempts` tries, at most `MaxClaudeCalls` per job. The backend commits and re-runs the same
+   check; the worker only edits (`repair.started`, `repair.finished`, `escalation.started`).
+4. **Outcome.** Success: `job.completed` with `integrationBranch` and `integrationCommit`. Otherwise
+   `job.failed` with `failureKind: "needs_human"`, the last test output, and all branches preserved.
+
+| Method | Path | Result |
+|---|---|---|
+| `GET` | `/jobs/{id}/diff` | `text/plain`, `git diff {baseCommit}..{integration branch}`; `404` without an integration branch, `409` while the job runs |
+
+The job state adds `integrationBranch`, `integrationCommit`, `suggestedMergeCommand` (`git merge <branch>`, only
+when completed), `lastTestOutput`, `failureKind` and `costByRole` (`lead`, `workers`, `escalation` = Claude
+worker, `repair` = rung 1); `estimatedCostUsd` is their sum. The `ClaudeWorker` is not in the worker registry,
+so the lead cannot pick it.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Capataz:Repair:Rung1Attempts` / `Rung2Attempts` | `1` / `1` | Attempts per rung |
+| `Capataz:Repair:MaxClaudeCalls` | `2` | Claude repair calls per job |
+| `Capataz:Repair:Rung1Worker` | unset | Rung-1 worker; default is the worker being repaired |
+| `Capataz:Repair:JobVerifyTimeoutSeconds` | `900` | Time limit of the job-level test run |
+| `Capataz:Repair:OutputTailLines` | `60` | Failure output lines given to the repairer |
+| `Capataz:ClaudeWorker:Executable` / `Model` / `Lean` / `TimeoutSeconds` | `claude` / `sonnet` / `true` / `600` | The escalation worker |
+
+**Acceptance (2026-11-24, [docs/M2b-acceptance.md](docs/M2b-acceptance.md)).** 144 tests pass (3 real-CLI tests
+skipped without `CAPATAZ_REAL=1`). Real runs: happy path with real lead and DSH completed in 57 s for US$ 0.245;
+a repair that escalated to the real `ClaudeWorker` completed in 14 s (US$ 0.017 for the escalation); cancelling a
+real DSH subtask left no live child process and no worktree. Peak RAM was not measured reliably.
 
 
 ## Layout

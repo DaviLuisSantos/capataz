@@ -158,7 +158,7 @@ public class RealAcceptanceTests(ITestOutputHelper output)
         factory.Lead.Enqueue(new Plan(
             [new Subtask("A", "Long task", "Do a long task", ["Long.cs"], [], "Long.cs exists", "dsh")], "Long plan"));
         var client = factory.CreateClient();
-        var before = WorkerPids();
+        var before = DescendantPids();
 
         var created = await client.CreateJobAsync(new
         {
@@ -169,18 +169,19 @@ public class RealAcceptanceTests(ITestOutputHelper output)
         });
         await client.WaitForJobAsync(created.Id, j => j.Subtasks.Any(s => s.Status == SubtaskStatus.Running), timeoutSeconds: 120);
         await Task.Delay(TimeSpan.FromSeconds(10)); // let the real process get going.
-        var during = WorkerPids().Except(before).ToList();
-        output.WriteLine($"Worker processes spawned while running: {during.Count}");
+        var during = DescendantPids().Except(before).ToList();
+        output.WriteLine($"Descendant processes spawned while running: {during.Count}");
+        Assert.NotEmpty(during); // otherwise the checks below prove nothing.
 
         Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsync($"/jobs/{created.Id}/cancel", null)).StatusCode);
         var job = await client.WaitForJobTerminalAsync(created.Id);
         Assert.Equal(JobStatus.Cancelled, job.Status);
 
         var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (DateTime.UtcNow < deadline && (WorkerPids().Intersect(during).Any() || Directory.EnumerateDirectories(factory.Paths.WorktreesDirectory).Any()))
+        while (DateTime.UtcNow < deadline && (AlivePids(during).Any() || Directory.EnumerateDirectories(factory.Paths.WorktreesDirectory).Any()))
             await Task.Delay(500);
 
-        Assert.Empty(WorkerPids().Intersect(during));
+        Assert.Empty(AlivePids(during));
         Assert.Empty(Directory.EnumerateDirectories(factory.Paths.WorktreesDirectory));
     }
 
@@ -193,11 +194,32 @@ public class RealAcceptanceTests(ITestOutputHelper output)
             output.WriteLine($"[{name}] failureKind={job.FailureKind}");
     }
 
-    private static HashSet<int> WorkerPids() =>
-        new[] { "dsh", "claude", "codex" }
-            .SelectMany(n => Process.GetProcessesByName(n))
-            .Select(p => p.Id)
-            .ToHashSet();
+    /// <summary>All live descendants of this process (the server runs in-process), from the Win32 process table.</summary>
+    private static HashSet<int> DescendantPids()
+    {
+        var psi = new ProcessStartInfo("powershell", "-NoProfile -Command \"Get-CimInstance Win32_Process | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.ParentProcessId }\"")
+        { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+        using var ps = Process.Start(psi)!;
+        var text = ps.StandardOutput.ReadToEnd();
+        ps.WaitForExit();
+        var children = new Dictionary<int, List<int>>();
+        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var parts = line.Split(' ');
+            if (parts.Length == 2 && int.TryParse(parts[0], out var pid) && int.TryParse(parts[1], out var ppid))
+                (children.TryGetValue(ppid, out var l) ? l : children[ppid] = []).Add(pid);
+        }
+        var result = new HashSet<int>();
+        var queue = new Queue<int>([Environment.ProcessId]);
+        while (queue.Count > 0)
+            foreach (var c in children.GetValueOrDefault(queue.Dequeue()) ?? [])
+                if (result.Add(c))
+                    queue.Enqueue(c);
+        return result;
+    }
+
+    private static List<int> AlivePids(IEnumerable<int> pids) =>
+        pids.Where(pid => { try { using var p = Process.GetProcessById(pid); return !p.HasExited; } catch (ArgumentException) { return false; } }).ToList();
 
     /// <summary>Copies the source repo (including .git) to a fresh folder; initialises git when the source has none.</summary>
     private static async Task<TempGitCopy> CopyRepoAsync()
