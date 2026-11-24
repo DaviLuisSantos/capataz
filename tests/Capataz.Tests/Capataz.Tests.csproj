@@ -20,6 +20,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Capataz.Core\Capataz.Core.csproj" />
     <ProjectReference Include="..\..\src\Capataz.Server\Capataz.Server.csproj" />
   </ItemGroup>

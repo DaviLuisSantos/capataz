@@ -32,118 +32,118 @@ public sealed class TaskOrchestrator(
             return;
 
         var worktreePath = paths.TaskWorktree(taskId);
-        var branch = TaskProjection.BranchName(taskId);
-        var timeout = TimeSpan.FromSeconds(state.TimeoutSeconds);
-        var worktreeCreated = false;
-
+        Terminal terminal;
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var worker = workers.Find(state.Worker);
-            if (worker is null)
-            {
-                await FailAsync(taskId, $"Unknown worker '{state.Worker}'.").ConfigureAwait(false);
-                return;
-            }
-
-            await worktrees.CreateBranchWorktreeAsync(state.RepoPath, worktreePath, branch, state.BaseCommit, cancellationToken).ConfigureAwait(false);
-            worktreeCreated = true;
-            await AppendAsync(taskId, EventTypes.WorktreeCreated, new WorktreeCreated(worktreePath, branch, state.BaseCommit)).ConfigureAwait(false);
-
-            await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name)).ConfigureAwait(false);
-            WorkerResult result;
-            await using (var log = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
-            {
-                result = await worker.RunAsync(
-                    worktreePath,
-                    state.Prompt,
-                    timeout,
-                    async line =>
-                    {
-                        await log.WriteAsync(line).ConfigureAwait(false);
-                        PublishOutput(taskId, EventTypes.WorkerOutput, line);
-                    },
-                    cancellationToken).ConfigureAwait(false);
-            }
-
-            await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(
-                result.ExitCode,
-                result.Tokens,
-                (long)result.Duration.TotalMilliseconds,
-                result.TimedOut,
-                result.Cancelled,
-                result.FinalMessage)).ConfigureAwait(false);
-
-            cancellationToken.ThrowIfCancellationRequested();
-            if (result.TimedOut)
-            {
-                await FailAsync(taskId, $"Worker timed out after {state.TimeoutSeconds}s; process tree killed.").ConfigureAwait(false);
-                return;
-            }
-
-            var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Prompt), cancellationToken).ConfigureAwait(false);
-            if (commit is null)
-            {
-                var reason = result.ExitCode == 0
-                    ? "Worker finished without changing any file."
-                    : $"Worker exited with code {result.ExitCode} without changing any file.";
-                await FailAsync(taskId, reason).ConfigureAwait(false);
-                return;
-            }
-            await AppendAsync(taskId, EventTypes.ChangesCommitted, new ChangesCommitted(commit.Commit, commit.Files)).ConfigureAwait(false);
-
-            await AppendAsync(taskId, EventTypes.VerifyStarted, new VerifyStarted(state.TestCommand, commit.Commit)).ConfigureAwait(false);
-            var verification = await verifier.VerifyAsync(
-                state.RepoPath,
-                commit.Commit,
-                paths.VerifyWorktree(taskId),
-                state.TestCommand,
-                timeout,
-                line =>
-                {
-                    PublishOutput(taskId, EventTypes.VerifyOutput, line);
-                    return ValueTask.CompletedTask;
-                },
-                cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            await AppendAsync(taskId, EventTypes.VerifyFinished, new VerifyFinished(
-                verification.Passed,
-                verification.ExitCode,
-                verification.TimedOut,
-                (long)verification.Duration.TotalMilliseconds,
-                verification.OutputTail)).ConfigureAwait(false);
-            await AppendAsync(taskId, EventTypes.TaskCompleted, new TaskCompleted(verification.Passed)).ConfigureAwait(false);
+            terminal = await ExecuteAsync(state, worktreePath, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            if (shutdownToken.IsCancellationRequested)
-                await FailAsync(taskId, "interrupted (server shutting down)").ConfigureAwait(false);
-            else
-                await AppendAsync(taskId, EventTypes.TaskCancelled, new TaskCancelled("Cancelled by request.")).ConfigureAwait(false);
+            terminal = shutdownToken.IsCancellationRequested
+                ? Failed("interrupted (server shutting down)")
+                : new Terminal(EventTypes.TaskCancelled, new TaskCancelled("Cancelled by request."));
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Task {TaskId} failed", taskId);
-            await FailAsync(taskId, $"Unexpected error: {ex.Message}").ConfigureAwait(false);
+            terminal = Failed($"Unexpected error: {ex.Message}");
         }
-        finally
+
+        // Clean up before the terminal event, so "finished" always means "worktree removed".
+        if (Directory.Exists(worktreePath))
         {
-            if (worktreeCreated || Directory.Exists(worktreePath))
+            try
             {
-                try
-                {
-                    // The branch is kept; only the working copy goes away.
-                    await worktrees.RemoveWorktreeAsync(state.RepoPath, worktreePath, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "Could not remove worktree {Path}", worktreePath);
-                }
+                // The branch is kept; only the working copy goes away.
+                await worktrees.RemoveWorktreeAsync(state.RepoPath, worktreePath, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not remove worktree {Path}", worktreePath);
             }
         }
+
+        await AppendAsync(taskId, terminal.Type, terminal.Payload).ConfigureAwait(false);
     }
 
+    private sealed record Terminal(string Type, object Payload);
+
+    private static Terminal Failed(string reason) => new(EventTypes.TaskFailed, new TaskFailed(reason));
+
+    private async Task<Terminal> ExecuteAsync(TaskState state, string worktreePath, CancellationToken cancellationToken)
+    {
+        var taskId = state.Id;
+        var branch = TaskProjection.BranchName(taskId);
+        var timeout = TimeSpan.FromSeconds(state.TimeoutSeconds);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var worker = workers.Find(state.Worker);
+        if (worker is null)
+            return Failed($"Unknown worker '{state.Worker}'.");
+
+        await worktrees.CreateBranchWorktreeAsync(state.RepoPath, worktreePath, branch, state.BaseCommit, cancellationToken).ConfigureAwait(false);
+        await AppendAsync(taskId, EventTypes.WorktreeCreated, new WorktreeCreated(worktreePath, branch, state.BaseCommit)).ConfigureAwait(false);
+
+        await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name)).ConfigureAwait(false);
+        WorkerResult result;
+        await using (var log = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
+        {
+            result = await worker.RunAsync(
+                worktreePath,
+                state.Prompt,
+                timeout,
+                async line =>
+                {
+                    await log.WriteAsync(line).ConfigureAwait(false);
+                    PublishOutput(taskId, EventTypes.WorkerOutput, line);
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(
+            result.ExitCode,
+            result.Tokens,
+            (long)result.Duration.TotalMilliseconds,
+            result.TimedOut,
+            result.Cancelled,
+            result.FinalMessage)).ConfigureAwait(false);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (result.TimedOut)
+            return Failed($"Worker timed out after {state.TimeoutSeconds}s; process tree killed.");
+
+        var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Prompt), cancellationToken).ConfigureAwait(false);
+        if (commit is null)
+        {
+            return Failed(result.ExitCode == 0
+                ? "Worker finished without changing any file."
+                : $"Worker exited with code {result.ExitCode} without changing any file.");
+        }
+        await AppendAsync(taskId, EventTypes.ChangesCommitted, new ChangesCommitted(commit.Commit, commit.Files)).ConfigureAwait(false);
+
+        await AppendAsync(taskId, EventTypes.VerifyStarted, new VerifyStarted(state.TestCommand, commit.Commit)).ConfigureAwait(false);
+        var verification = await verifier.VerifyAsync(
+            state.RepoPath,
+            commit.Commit,
+            paths.VerifyWorktree(taskId),
+            state.TestCommand,
+            timeout,
+            line =>
+            {
+                PublishOutput(taskId, EventTypes.VerifyOutput, line);
+                return ValueTask.CompletedTask;
+            },
+            cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await AppendAsync(taskId, EventTypes.VerifyFinished, new VerifyFinished(
+            verification.Passed,
+            verification.ExitCode,
+            verification.TimedOut,
+            (long)verification.Duration.TotalMilliseconds,
+            verification.OutputTail)).ConfigureAwait(false);
+        return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(verification.Passed));
+    }
     private Task AppendAsync<T>(string taskId, string type, T payload) =>
         store.AppendAsync(taskId, type, payload, CancellationToken.None);
 
