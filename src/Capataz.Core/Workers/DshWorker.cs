@@ -1,0 +1,167 @@
+using System.Text.Json;
+using Capataz.Core.Processes;
+
+namespace Capataz.Core.Workers;
+
+/// <summary>Accumulates the facts Capataz needs from a `dsh --json` stream.</summary>
+public sealed class DshRunAccumulator(ModelPrice? price = null)
+{
+    public string? SessionId { get; private set; }
+    public TokenUsage? Usage { get; private set; }
+    public int Steps { get; private set; }
+    public decimal? EstimatedCostUsd { get; private set; }
+    public string? FinalMessage { get; private set; }
+    public bool FinalSeen { get; private set; }
+    public bool Completed { get; private set; }
+    public string? FinalReason { get; private set; }
+
+    /// <summary>Feeds one stdout line, stamped with the time it was seen. Non-JSON lines are ignored.</summary>
+    public void Add(string line, DateTimeOffset at)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+            return;
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(line);
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return;
+            switch (GetString(root, "type"))
+            {
+                case "session":
+                    SessionId = GetString(root, "sessionId");
+                    break;
+                case "text":
+                    if (GetString(root, "text") is { } text)
+                        FinalMessage = text;
+                    break;
+                case "status" when GetString(root, "phase") == "step_end":
+                    Steps++;
+                    if (root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+                    {
+                        var fresh = GetLong(u, "inputTokens");
+                        var cacheRead = GetLong(u, "cacheReadTokens");
+                        var output = GetLong(u, "outputTokens");
+                        var step = new TokenUsage(fresh + cacheRead, cacheRead, GetLong(u, "cacheWriteTokens"), output, 0);
+                        Usage = Usage is null ? step : Usage.Add(step);
+                        if (price is not null)
+                            EstimatedCostUsd = (EstimatedCostUsd ?? 0m)
+                                + PriceCalculator.Cost(price, cacheRead, fresh, output, at);
+                    }
+                    break;
+                case "final":
+                    FinalSeen = true;
+                    FinalReason = GetString(root, "reason");
+                    if (root.TryGetProperty("reason", out var rs) && rs.ValueKind == JsonValueKind.Object)
+                        FinalReason = GetString(rs, "kind");
+                    Completed = root.TryGetProperty("completed", out var c) && (c.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        ? c.GetBoolean()
+                        : GetString(root, "status") is { } st
+                            ? st == "completed"
+                            : FinalReason is null or "completed";
+                    break;
+            }
+        }
+    }
+
+    private static string? GetString(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static long GetLong(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
+}
+
+/// <summary>Runs `dsh --profile headless --json ...` with the prompt on stdin.</summary>
+public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : IWorker
+{
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
+    public string Name => "dsh";
+
+    public async Task<WorkerResult> RunAsync(
+        string workingDirectory,
+        string prompt,
+        TimeSpan timeLimit,
+        Func<OutputLine, ValueTask> onProgress,
+        CancellationToken cancellationToken)
+    {
+        var exe = ExecutableResolver.Resolve(options.Executable)
+            ?? throw new InvalidOperationException($"DSH executable '{options.Executable}' was not found on PATH.");
+        workingDirectory = RealPath.Resolve(workingDirectory);
+
+        // The API key is inherited from the process environment; it is never logged or passed explicitly.
+        var spec = new ProcessSpec
+        {
+            FileName = exe,
+            Arguments =
+            [
+                "--profile", "headless", "--json",
+                "--permission-mode", "workspace-write",
+                "--approval-policy", "never",
+                "--add-dir", workingDirectory,
+                "-",
+            ],
+            WorkingDirectory = workingDirectory,
+            StandardInput = WorkerPrompts.EnsureEditOnly(prompt),
+        };
+
+        var acc = new DshRunAccumulator(options.Price);
+        string? lastError = null;
+        var stepLimitHit = false;
+        using var stepCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        var result = await ProcessRunner.RunAsync(
+            spec,
+            line =>
+            {
+                if (line.Stream == OutputStream.StdOut)
+                {
+                    acc.Add(line.Text, _time.GetUtcNow());
+                    if (!stepLimitHit && acc.Steps > options.MaxSteps)
+                    {
+                        stepLimitHit = true;
+                        stepCts.Cancel();
+                    }
+                }
+                else if (line.Text.StartsWith("dsh: ", StringComparison.Ordinal))
+                {
+                    lastError = line.Text;
+                }
+                return onProgress(line);
+            },
+            timeLimit,
+            stepCts.Token).ConfigureAwait(false);
+
+        var timedOut = result.TimedOut;
+        var cancelled = result.Cancelled && !stepLimitHit || cancellationToken.IsCancellationRequested;
+        string? message = acc.FinalMessage;
+        if (stepLimitHit && !cancellationToken.IsCancellationRequested)
+        {
+            timedOut = true;
+            cancelled = false;
+            message = $"step limit {options.MaxSteps} reached";
+        }
+        else if (!acc.FinalSeen && result.ExitCode != 0 && lastError is not null)
+        {
+            message = lastError;
+        }
+
+        return new WorkerResult(
+            result.ExitCode,
+            acc.Usage,
+            message,
+            timedOut,
+            cancelled,
+            result.Duration,
+            acc.EstimatedCostUsd);
+    }
+}

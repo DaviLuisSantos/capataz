@@ -1,0 +1,140 @@
+using Capataz.Core;
+using Capataz.Core.Processes;
+using Capataz.Core.Workers;
+using Capataz.Tests.Support;
+
+namespace Capataz.Tests;
+
+public class DshWorkerTests
+{
+    private static string FixturePath => Path.Combine(AppContext.BaseDirectory, "Fixtures", "dsh-sample.jsonl");
+    private static readonly DateTimeOffset OffPeak = new(2026, 11, 28, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void Synthetic_fixture_is_accumulated()
+    {
+        var acc = new DshRunAccumulator(new ModelPrice());
+        foreach (var line in File.ReadLines(FixturePath))
+            acc.Add(line, OffPeak);
+
+        Assert.Equal("session-test-1", acc.SessionId);
+        Assert.Equal(2, acc.Steps);
+        Assert.Equal(new TokenUsage(3150, 3000, 5, 30, 0), acc.Usage);
+        Assert.Equal("Done: Slug.From implemented.", acc.FinalMessage);
+        Assert.True(acc.FinalSeen);
+        Assert.True(acc.Completed);
+        Assert.Equal("end_turn", acc.FinalReason);
+        var expected = (3000 * 0.003m + 150 * 0.15m + 30 * 0.60m) / 1_000_000m;
+        Assert.Equal(expected, acc.EstimatedCostUsd);
+    }
+
+    [Fact]
+    public void Real_m0_sample_matches_the_recorded_totals()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "capataz-m0", "wt-dsh.jsonl");
+        if (!File.Exists(path))
+            return;
+        var acc = new DshRunAccumulator();
+        foreach (var line in File.ReadLines(path))
+            acc.Add(line, OffPeak);
+
+        Assert.Equal(37, acc.Steps);
+        Assert.Equal(804_736, acc.Usage!.CachedInputTokens);
+        Assert.Equal(39_927, acc.Usage.InputTokens - acc.Usage.CachedInputTokens);
+        Assert.Equal(15_420, acc.Usage.OutputTokens);
+    }
+
+    private static async Task<string> WriteFakeAsync(TempDir dir, int extraSteps = 0, bool fail = false)
+    {
+        File.Copy(FixturePath, Path.Combine(dir.Path, "sample.jsonl"));
+        var stepLine = "{\"type\":\"status\",\"phase\":\"step_end\",\"turn\":1,\"step\":1,\"usage\":{\"inputTokens\":1,\"outputTokens\":1,\"cacheReadTokens\":0,\"cacheWriteTokens\":0}}";
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "fake-dsh.cmd");
+            var body = "@echo off\r\necho %*> \"%~dp0args.txt\"\r\nmore > \"%~dp0stdin.txt\"\r\n";
+            if (fail)
+                body += "echo dsh: AUTH_FAILED: bad key 1>&2\r\nexit /b 3\r\n";
+            else if (extraSteps > 0)
+                body += string.Concat(Enumerable.Repeat($"echo {stepLine}\r\n", extraSteps)) + "ping -n 30 127.0.0.1 >nul\r\n";
+            else
+                body += "type \"%~dp0sample.jsonl\"\r\n";
+            await File.WriteAllTextAsync(exe, body);
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "fake-dsh.sh");
+            var body = "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/stdin.txt\"\n";
+            if (fail)
+                body += "echo 'dsh: AUTH_FAILED: bad key' >&2\nexit 3\n";
+            else if (extraSteps > 0)
+                body += string.Concat(Enumerable.Repeat($"echo '{stepLine}'\n", extraSteps)) + "sleep 30\n";
+            else
+                body += "cat \"$d/sample.jsonl\"\n";
+            await File.WriteAllTextAsync(exe, body);
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return exe;
+    }
+
+    [Fact]
+    public async Task Worker_passes_expected_args_and_stdin_and_parses_output()
+    {
+        using var dir = new TempDir("capataz-dsh");
+        var exe = await WriteFakeAsync(dir);
+        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+        var worker = new DshWorker(new DshOptions { Executable = exe }, new FixedTime(OffPeak));
+
+        var result = await worker.RunAsync(workDir, "Fix the slug", TimeSpan.FromSeconds(30),
+            _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.False(result.TimedOut);
+        Assert.Equal(new TokenUsage(3150, 3000, 5, 30, 0), result.Tokens);
+        Assert.Equal("Done: Slug.From implemented.", result.FinalMessage);
+        Assert.NotNull(result.EstimatedCostUsd);
+        var real = RealPath.Resolve(workDir);
+        Assert.Equal($"--profile headless --json --permission-mode workspace-write --approval-policy never --add-dir {real} -",
+            File.ReadAllText(Path.Combine(dir.Path, "args.txt")).Trim());
+        var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
+        Assert.Contains("Fix the slug", stdin);
+        Assert.Contains(WorkerPrompts.EditOnly, stdin);
+    }
+
+    [Fact]
+    public async Task Step_limit_kills_the_process_and_reports_timeout()
+    {
+        using var dir = new TempDir("capataz-dsh");
+        var exe = await WriteFakeAsync(dir, extraSteps: 5);
+        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+        var worker = new DshWorker(new DshOptions { Executable = exe, MaxSteps = 2 });
+
+        var result = await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(60),
+            _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.True(result.TimedOut);
+        Assert.False(result.Cancelled);
+        Assert.Equal("step limit 2 reached", result.FinalMessage);
+        Assert.True(result.Duration < TimeSpan.FromSeconds(25));
+    }
+
+    [Fact]
+    public async Task Failure_without_final_reports_the_last_dsh_error_line()
+    {
+        using var dir = new TempDir("capataz-dsh");
+        var exe = await WriteFakeAsync(dir, fail: true);
+        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+        var worker = new DshWorker(new DshOptions { Executable = exe });
+
+        var result = await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(30),
+            _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.Equal(3, result.ExitCode);
+        Assert.StartsWith("dsh: AUTH_FAILED:", result.FinalMessage);
+    }
+
+    private sealed class FixedTime(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+}
