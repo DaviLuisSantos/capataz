@@ -8,6 +8,8 @@ returned. Later milestones add the lead agent (M2), a CLI and Web UI (M3).
 The worker only edits. The backend runs the tests, with a timeout, so a worker stuck in its own test
 loop cannot hang the task.
 
+Plan, status and backlog (in Portuguese): [`docs/PLANO.md`](docs/PLANO.md).
+
 ## Run
 
 Requirements: .NET 10 SDK, git, and the `codex` CLI on `PATH` (logged in).

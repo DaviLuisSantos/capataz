@@ -1,0 +1,212 @@
+# Capataz: plano e estado
+
+> Atualizado em 24/11/2026, 20h. Cópia do plano mantido no vault Obsidian
+> (`03 - Carreira & Tech/Projetos/Roteador de IAs.md`). Em caso de divergência, vale o vault.
+> Marcadores: ✅ medido ou decidido · 💭 hipótese ou proposta · ❓ não definido ou sem prova.
+
+## 1. O que é e por quê
+
+**Problema.** A cota semanal do Claude Max (US$ 100/mês) esgota toda semana. Os orquestradores prontos
+(Orca, Alethe) são pesados e trazem recursos que não são usados.
+
+**Meta.** Descer do Max para o Claude Pro antes da cobrança de **10/12/2026**, sem parar de produzir.
+Teto de gasto total com IA: **US$ 50 por mês** (Claude Pro US$ 20 + ChatGPT Go US$ 8 + API).
+
+**Ideia.** Um modelo forte só planeja; modelos muito mais baratos escrevem o código; quem decide se está
+certo são os testes.
+
+- **Lead**: lê o pedido, quebra em subtarefas, não edita nada. Hoje é o Claude (`claude -p`).
+- **Worker**: um CLI de agente rodando sem interface, que recebe uma subtarefa e edita arquivos.
+  Hoje: DSH com DeepSeek (API paga por token) e Codex CLI (assinatura ChatGPT Go).
+- **Backend**: integra as branches, roda build e testes, repara e entrega uma branch pronta para merge.
+
+## 2. Decisões (todas de 24/11/2026)
+
+| Decisão | Motivo |
+|---|---|
+| Backend central; CLI e Web UI como entradas; MCP depois | Não depender do Claude como ponto de entrada |
+| C#/.NET (ASP.NET Core, SSE, SQLite, EF Core) | Stack principal; nada no desenho exige outra linguagem |
+| Binário local em cada máquina, direto nas pastas locais, sem depender do GitHub | Evita push e fetch a cada ciclo |
+| Primeiro alvo: PC com Windows; Linux depois, com o mesmo binário | É onde o trabalho acontece |
+| Tem que ser leve: sem Electron, sem build de front-end, worker como processo sob demanda | Crítica aos orquestradores atuais |
+| Workers no MVP: DeepSeek (DSH headless) e Codex CLI | Copilot e Antigravity ficam para depois |
+| DSH usado como processo externo, não portado para C# | Portar o loop seria reescrever o harness |
+| Cada subtarefa numa git worktree isolada; o Capataz nunca toca na branch do usuário | Paralelismo sem colisão; entrega é uma branch de integração |
+| O worker só edita; quem roda build e testes é o backend, em worktree limpa, com timeout | No M0 um agente ficou 30 min preso rodando testes dentro do sandbox |
+| Os testes são o juiz; o lead não revisa diff | No primeiro job real o lead custou ~97% do total |
+| Falha vai para reparo em dois degraus (worker barato, depois worker Claude) e então para o humano | Limita o gasto com o modelo caro |
+| Worker Claude só para escalonamento, fora do alcance do lead | Senão o lead manda tudo para o modelo caro |
+| Concorrência padrão: 2 workers | Cada worker passa de 1 GB de RAM |
+| Orçamento mensal de dinheiro real e limite de chamadas ao Claude | Teto de US$ 50/mês |
+| Web UI: envio com texto, caixa "Planejar antes" (desmarcada por padrão) e botão de pasta | A ideia do produto é simplificar o envio |
+
+## 3. Como funciona hoje
+
+1. O pedido entra pela CLI (`capataz run`) ou pela Web UI.
+2. Com plano: o lead devolve subtarefas com dependências e worker atribuído. Sem plano (`skipPlan`,
+   só pela API e pela Web UI): uma subtarefa, sem chamar o lead.
+3. Cada subtarefa roda num worker, numa worktree e branch próprias (`capataz/job-{id}/{subtarefa}`).
+4. O backend commita, verifica o build da subtarefa e, no fim, une tudo em
+   `capataz/job-{id}/integration` e roda o comando de teste do job numa worktree limpa.
+5. Falhou: reparo no degrau 1 (worker barato) e degrau 2 (worker Claude). Esgotou: `needs_human`, com as
+   branches preservadas.
+6. Estado derivado de um log de eventos append-only em SQLite; o mesmo log alimenta CLI e Web UI por SSE.
+
+Detalhes de API e eventos: `README.md`.
+
+## 4. Marcos
+
+| Marco | Estado | Onde está o resultado |
+|---|---|---|
+| M0 Provas no Windows (Codex, DSH, `claude -p`) | ✅ 24/11 | Nota do vault, "Resultado do M0" |
+| M1 Esqueleto do backend, worker Codex, verificação pelo backend | ✅ 24/11 | `docs/M1-acceptance.md` |
+| M2a Jobs: lead, subtarefas, agendador com dependências, worker DSH | ✅ 24/11 | `docs/M2a-acceptance.md` |
+| M2b Integração, testes do job, reparo e escalonamento | ✅ 24/11 | `docs/M2b-acceptance.md` |
+| M3 CLI, Web UI, estatísticas, orçamento, binário | ✅ 24/11 (CLI provada em uso real) | `docs/M3-acceptance.md`, `docs/M3-ui-acceptance.md` |
+| M4 Comparação com o Claude Code e medição do Pro | 🔄 Parte 1 parcial em 24/11 | `docs/M4-parte1/relatorio.md` |
+| Decisão do downgrade Max → Pro | ❓ até 09/12/2026 | Seção 6 |
+
+## 5. Números medidos
+
+| O quê | Valor | Fonte |
+|---|---|---|
+| Testes automatizados | 270 passam, 3 pulados (os reais) | `docs/M3-ui-acceptance.md` |
+| RAM do servidor parado | ~80 a 88 MB | M1, M3 |
+| Pico de RAM da árvore durante um job | 710 MB | M3 |
+| RAM por worker | Codex 962 MB, DSH 1.266 MB | M0 |
+| Job real pela CLI (repo de teste) | 1m39s, US$ 0,1534 (lead 0,1463; workers 0,0046; reparo 0,0026) | Uso real de 24/11 |
+| Custo do lead por plano, repo de teste | US$ 0,14 a 0,25 | M2a, M2b, M3 |
+| Custo do lead por plano, projeto real | US$ 0,33 a 0,49 | M4 |
+| Custo dos workers DSH por job | US$ 0,002 a 0,05 | M2a a M4 |
+| Worker Claude de escalonamento | US$ 0,017 (repo de teste); US$ 0,12 por chamada (projeto real) | M2b, M4 |
+| Binário publicado (win-x64) | ~107 MiB, mais 8 arquivos na pasta | M3 |
+
+Os custos do Claude são o equivalente de API que o `claude` informa; na assinatura eles saem da cota.
+O custo do DSH é estimado pela tabela de preços. O Codex aparece como zero (assinatura).
+
+## 6. M4: o teste que decide o downgrade
+
+Pergunta: o uso cabe no Claude Pro com o Capataz? O Pro tem 1/5 do Max, na semana e na janela de 5 h.
+
+### Parte 1: cinco tarefas, Capataz × Claude Code sozinho
+
+Rodada em 24/11/2026 em clones descartáveis. **Parcial**: parou em US$ 9,16 do teto de US$ 10.
+Uma execução por braço e por tarefa: indício, não benchmark.
+
+| # | Tarefa | Capataz | Claude Code sozinho |
+|---|---|---|---|
+| 1 | Feature no Ocelo: avisos por Telegram e e-mail | ✅ entregou, 627 testes, 4m36s, US$ 0,51 | ✅ entregou, 629 testes, 12m32s, US$ 5,26 |
+| 2 | Refactor no Ocelo: renomear para Ocelo | ❌ `needs_human`, sem entrega, US$ 0,62 | ✅ entregou, 603 testes, 2m56s, US$ 1,22 |
+| 3 | Bug no Capataz: testes que estouram timeout sob carga | ❌ sem entrega, US$ 0,03 | ❓ não rodado (teto) |
+| 4 | Testes no Arco: unidade e componente no frontend | ❓ não rodada | ❓ não rodada |
+| 5 | Docs no Capataz: README | pulada: já estava atualizado | |
+
+Totais: Capataz 3 execuções, 1 entrega, US$ 1,16. Claude Code 3 execuções, 2 entregas, US$ 7,80.
+
+Leitura 💭: onde entrega, o Capataz custa um décimo e faz só o que foi pedido (9 arquivos contra 19).
+Hoje ele entrega pouco: as duas falhas são defeito do orquestrador (itens B1 e B2 do backlog).
+
+Falta: T3 no Claude Code, a T4, e a escolha de qual diff da T1 seria usado de verdade
+(`t1-capataz.patch` × `t1-claude.patch`).
+
+### Parte 2: uma semana de uso normal (25/11 a 01/12)
+
+| Dia | % da semana no fim do dia | Bateu no limite de 5 h? | Jobs no Capataz | O que mais gastou |
+|---|---|---|---|---|
+| 25/11 | | | | |
+| 26/11 | | | | |
+| 27/11 | | | | |
+| 28/11 | | | | |
+| 29/11 | | | | |
+| 30/11 | | | | |
+| 01/12 | | | | |
+
+### Regra de decisão 💭
+
+| Semana no Max fechou em | Decisão |
+|---|---|
+| Até ~16%, sem sessão acima de ~20% da janela de 5 h | Desce para o Pro |
+| Entre 16% e 30% | Desce só se o excesso for trabalho que dá para tirar do Claude |
+| Acima de 30% | Fica no Max e ataca o custo do lead antes de tentar de novo |
+
+❓ Conferir na página de cobrança, antes de 09/12, quando o downgrade passa a valer.
+
+## 7. Backlog
+
+Cada item está escrito para virar uma issue: título, por quê e critério de pronto.
+
+### A. Antes de gastar mais no M4
+
+- [ ] **B1. Limite de passos do DSH tratado como falha com reparo.**
+  Hoje, ao atingir `Dsh:MaxSteps`, o motivo registrado é "Worker timed out after 900s" (aconteceu em 183 s
+  e 212 s) e o reparo não é tentado.
+  Pronto quando: o motivo é `max_steps`, o reparo e o escalonamento disparam, e há teste cobrindo.
+- [ ] **B2. Mudança atômica não pode ser decomposta.**
+  No rename, o lead criou 3 subtarefas paralelas que não compilam sozinhas.
+  Pronto quando: o plano pode declarar "uma subtarefa só" para mudança acoplada; subtarefas que dependem
+  umas das outras para compilar são verificadas na integração, não isoladas; o rename do Ocelo entrega.
+- [ ] **B3. Limpar o ambiente ao subir o `claude`.**
+  Com `ANTHROPIC_API_KEY` no ambiente, os filhos herdam a variável e a chamada pode ser cobrada na chave de
+  API em vez da assinatura. A T1 do M4 rodou assim.
+  Pronto quando: o Capataz remove `ANTHROPIC_API_KEY` e `CLAUDE_CODE_*` dos processos `claude`, e o
+  `doctor` avisa quando elas estão definidas.
+  ❓ Conferir no Console da Anthropic se a T1 foi cobrada na chave.
+- [ ] **B4. Mensagem de commit das subtarefas.** Hoje é o começo do prompt do worker.
+  Pronto quando: usa o título da subtarefa.
+
+### B. Terminar o M4
+
+- [ ] Repetir T2 e T3 no Capataz depois de B1 e B2.
+- [ ] Rodar T3 no Claude Code e a T4 nos dois braços (~US$ 7 a 10 de cota equivalente).
+- [ ] Preencher a Parte 2 e aplicar a regra de decisão até 08/12.
+
+### C. Interface
+
+- [ ] **Área de envio da Web UI sem campos de comando.** Detecção automática de build e teste pelo tipo de
+  projeto; job sem teste termina "concluído sem verificação". Prompt pronto em
+  `docs/prompts/web-ui-envio.md`. Desenho aprovado: `docs/ui-reference.html`.
+- [ ] **Opção de pedido sem plano na CLI.** Hoje só a API e a Web UI têm `skipPlan`.
+- [ ] Conferência visual da Web UI com capturas em `docs/ui/` (nenhuma foi feita por automação).
+
+### D. Sem prova real
+
+- [ ] Guarda de orçamento com worker de verdade (só testada com workers falsos).
+- [ ] `--include-uncommitted` e o `serve` em segundo plano no Windows.
+- [ ] Rodar no Linux (compila, nunca foi executado).
+- [ ] Dois testes de fluxo sensíveis à carga da máquina (é a T3 do M4).
+
+### E. Depois do MVP
+
+- [ ] **Lead selecionável e mais barato.** O plano é mais de 95% do custo de um job.
+- [ ] Workers Copilot CLI e Antigravity CLI.
+- [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo).
+- [ ] Fila persistente (tarefas na fila se perdem num restart).
+- [ ] Enviar tarefa de uma máquina para outra; MCP; cliente desktop.
+- [ ] Conferir se o nome Capataz está livre no NuGet antes de publicar como `dotnet tool`.
+
+## 8. Custos e provedores
+
+**DeepSeek, API oficial** (por 1 milhão de tokens, fora do pico / no pico; consulta de 24/11/2026):
+
+| Modelo | Entrada com cache | Entrada sem cache | Saída |
+|---|---|---|---|
+| `deepseek-flash` | US$ 0,003 / 0,006 | US$ 0,15 / 0,30 | US$ 0,60 / 1,20 |
+| `deepseek-v4-pro` | US$ 0,022 / 0,044 | US$ 0,66 / 1,32 | US$ 1,98 / 3,96 |
+
+- Pico: 01:00–04:00 e 06:00–10:00 UTC, de segunda a sexta. Em Brasília: 22h–01h e 03h–07h.
+- Pré-pago; o saldo recarregado não expira e funciona como teto.
+- Recarga real de 24/11: US$ 5 de saldo foram cobrados como US$ 5,30 e saíram por R$ 31,84, ou seja,
+  ~R$ 6,37 por dólar de saldo. ❓ Origem dos US$ 0,30 (provável taxa de conversão).
+
+**Serverspace** (revenda em reais) 💭: Flash a R$ 1,10 de entrada e R$ 2,10 de saída por 1M, com Pix e
+nota fiscal. ❓ Não informa preço de cache, tool calling, versão do modelo nem se é proxy. Só compensa
+com cache barato; tool calling é requisito para o DSH.
+
+**Assinaturas:** o Max dá 5× o Pro, na janela de 5 h e na semana. O Codex CLI funciona no ChatGPT Go por
+uso real, com franquia sem número publicado.
+
+## 9. Prompts e desenho guardados
+
+- `docs/prompts/web-ui-envio.md`: ajuste da área de envio da Web UI, não rodado.
+- `docs/ui-reference.html`: desenho aprovado da Web UI.
+- `.claude/plans/`: planos arquivados dos marcos M2a, M2b, M3 e da Web UI.
