@@ -97,11 +97,13 @@ Uma execução por braço e por tarefa: indício, não benchmark.
 |---|---|---|---|
 | 1 | Feature no Ocelo: avisos por Telegram e e-mail | ✅ entregou, 627 testes, 4m36s, US$ 0,51 | ✅ entregou, 629 testes, 12m32s, US$ 5,26 |
 | 2 | Refactor no Ocelo: renomear para Ocelo | ❌ `needs_human`, US$ 0,62 → **repetida após B1–B4: ✅ entregou, 603 testes, 2m52s, US$ 0,50** | ✅ entregou, 603 testes, 2m56s, US$ 1,22 |
-| 3 | Bug no Capataz: testes que estouram timeout sob carga | ❌ sem entrega, US$ 0,03 → **repetida: ✅ entregou (reparo `max_steps`), 270 testes, 5m02s, US$ 0,05** | ❓ não rodado (teto) |
-| 4 | Testes no Arco: unidade e componente no frontend | ❓ não rodada | ❓ não rodada |
+| 3 | Bug no Capataz: testes que estouram timeout sob carga | ❌ sem entrega, US$ 0,03 → **repetida: ✅ entregou (reparo `max_steps`), 270 testes, 5m02s, US$ 0,05** | ✅ entregou, 270 testes, 5m33s, US$ 1,94 (mesma solução) |
+| 4 | Testes no Arco: unidade e componente no frontend | ❌ `needs_human`, 4m45s, US$ 0,36: lockfile não regenerado (B5) | ✅ entregou, 59 testes, 6m09s, US$ 2,27 |
 | 5 | Docs no Capataz: README | pulada: já estava atualizado | |
 
-Totais: Capataz 3 execuções, 1 entrega, US$ 1,16. Claude Code 3 execuções, 2 entregas, US$ 7,80.
+Totais da 1ª rodada: Capataz 3 execuções, 1 entrega, US$ 1,16. Claude Code 3 execuções, 2 entregas, US$ 7,80.
+Com repetições, T3 e T4 (24/11): Capataz 6 execuções, 3 entregas, US$ 2,07; Claude Code 5 execuções, 4 entregas,
+US$ 12,02. Na melhor execução por tarefa, onde entrega, o Capataz custa entre 1/40 (T3) e 41% (T2) do Claude Code.
 
 Leitura 💭: onde entrega, o Capataz custa um décimo e faz só o que foi pedido (9 arquivos contra 19).
 As duas falhas eram defeito do orquestrador (B1 e B2); corrigidos, T2 e T3 entregaram na repetição de 24/11
@@ -151,11 +153,17 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   mais `ANTHROPIC_API_KEY` como login. (O `ANTHROPIC_API_KEY` já era removido antes.)
   ❓ Conferir no Console da Anthropic se a T1 foi cobrada na chave.
 - [x] **B4. Mensagem de commit das subtarefas.** ✅ 24/11, com teste. O assunto é `capataz: <título da subtarefa>`.
+- [ ] **B5. Tarefa que adiciona dependência não tem quem instale.**
+  Na T4 o worker declarou pacotes no `package.json` mas não pôde rodar `npm install`; o lockfile ficou incompleto,
+  o `npm ci` recusou e os dois degraus de reparo falharam (o Claude, só editando, não mudou nada).
+  Pronto quando: depois do worker e antes da verificação, se um manifesto mudou (`package.json`, `*.csproj`,
+  `requirements*.txt`...), o backend regenera o lockfile na worktree com um comando configurável (ex.:
+  `npm install --package-lock-only`), commita junto e só então verifica; há teste cobrindo; a T4 entrega.
 
 ### B. Terminar o M4
 
 - [x] Repetir T2 e T3 no Capataz depois de B1 e B2. ✅ 24/11: as duas entregaram (US$ 0,54 no total).
-- [ ] Rodar T3 no Claude Code e a T4 nos dois braços (~US$ 7 a 10 de cota equivalente).
+- [x] Rodar T3 no Claude Code e a T4 nos dois braços. ✅ 24/11, US$ 4,58; o Capataz falhou na T4 (B5).
 - [ ] Preencher a Parte 2 e aplicar a regra de decisão até 08/12.
 
 ### C. Interface
