@@ -80,7 +80,8 @@ public sealed class JobService(
             allowed,
             baseRef,
             baseCommit!,
-            request.PlanOnly ?? false);
+            request.PlanOnly ?? false,
+            request.ForceClaude ?? false);
         var created = await store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null), ct).ConfigureAwait(false);
         host.Start(jobId, job);
         return JobProjection.Fold([created], DateTimeOffset.UtcNow);

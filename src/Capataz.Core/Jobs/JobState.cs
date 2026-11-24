@@ -38,6 +38,7 @@ public sealed record JobState
     public required string BaseRef { get; init; }
     public required string BaseCommit { get; init; }
     public bool PlanOnly { get; init; }
+    public bool ForceClaude { get; init; }
     public Plan? Plan { get; init; }
     public IReadOnlyList<AddedDependency> AddedDependencies { get; init; } = [];
     public IReadOnlyList<LeadUsage> PlanAttempts { get; init; } = [];
@@ -219,6 +220,7 @@ public static class JobProjection
             BaseRef = created.BaseRef,
             BaseCommit = created.BaseCommit,
             PlanOnly = created.PlanOnly,
+            ForceClaude = created.ForceClaude,
             Plan = plan,
             AddedDependencies = added,
             PlanAttempts = attempts,

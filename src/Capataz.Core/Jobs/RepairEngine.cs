@@ -1,3 +1,4 @@
+using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
@@ -22,7 +23,8 @@ public sealed class RepairEngine(
     IEventStore store,
     DataPaths paths,
     IOptions<CapatazOptions> options,
-    TimeProvider? clock = null) : IRepairEngine
+    TimeProvider? clock = null,
+    IBudgetGuard? budget = null) : IRepairEngine
 {
     private const string NeedsHuman = "needs_human";
 
@@ -40,14 +42,28 @@ public sealed class RepairEngine(
         {
             RepairKind.IntegrationConflict => "merge_conflict",
             RepairKind.IntegrationTest => "test_failed",
+            RepairKind.SubtaskNoChanges => "no_changes",
             _ => request.FailureOutputTail.Count == 0 ? "no_changes" : "build_failed",
         };
 
         // Rung 1: the cheap worker.
         var rung1Name = string.IsNullOrWhiteSpace(repair.Rung1Worker) ? request.RepairedWorkerName : repair.Rung1Worker!;
-        var rung1Worker = workers.Find(rung1Name);
+        var (allowed, force) = budget is null ? ([], false) : await JobBudgetContextAsync(request, rung1Name).ConfigureAwait(false);
         for (var attempt = 1; attempt <= repair.Rung1Attempts; attempt++)
         {
+            if (budget is not null)
+            {
+                var decision = await budget.CheckWorkerAsync(rung1Name, allowed, request.JobId, request.SubtaskId, force, ct).ConfigureAwait(false);
+                if (decision.Action == BudgetAction.Refuse)
+                {
+                    log?.LogInformation("Repair of {Target} in job {JobId}: rung 1 refused by the budget guard.", target, request.JobId);
+                    break;
+                }
+                if (decision.Action == BudgetAction.Swap)
+                    rung1Name = decision.Worker;
+            }
+
+            var rung1Worker = workers.Find(rung1Name);
             run.RungUsed = 1;
             var commit = await RunAttemptAsync(request, target, trigger, 1, attempt, rung1Name, rung1Worker, run, o, log, ct).ConfigureAwait(false);
             if (commit is not null)
@@ -58,6 +74,13 @@ public sealed class RepairEngine(
         var escalated = false;
         for (var attempt = 1; attempt <= repair.Rung2Attempts; attempt++)
         {
+            if (budget is not null
+                && (await budget.CheckClaudeCallAsync(request.JobId, force, ct).ConfigureAwait(false)).Action == BudgetAction.Refuse)
+            {
+                log?.LogInformation("Repair of {Target} in job {JobId}: Claude call refused by the budget guard.", target, request.JobId);
+                break;
+            }
+
             if (!TryReserveClaudeCall(request.JobId, repair.MaxClaudeCalls))
             {
                 log?.LogInformation("Repair of {Target} in job {JobId}: Claude call budget ({Max}) exhausted.", target, request.JobId, repair.MaxClaudeCalls);
@@ -79,6 +102,21 @@ public sealed class RepairEngine(
         }
 
         return new RepairOutcome(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman);
+    }
+
+    /// <summary>
+    /// Workers a swap may choose from and whether the job forces Claude calls: read from the job's own created event;
+    /// without one (a repair outside a job stream), every registered worker is a candidate.
+    /// </summary>
+    private async Task<(IReadOnlyList<string> Allowed, bool Force)> JobBudgetContextAsync(RepairRequest request, string worker)
+    {
+        var events = await store.ReadJobAsync(request.JobId, 0, CancellationToken.None).ConfigureAwait(false);
+        if (events.Count > 0 && events[0].Type == JobEventTypes.JobCreated)
+        {
+            var created = events[0].GetPayload<JobCreated>();
+            return (created.AllowedWorkers, created.ForceClaude);
+        }
+        return ([worker, .. workers.Names.Where(n => !string.Equals(n, worker, StringComparison.OrdinalIgnoreCase))], false);
     }
 
     private static RepairOutcome Succeeded(RunState run, string commit) =>

@@ -1,0 +1,103 @@
+using Capataz.Cli;
+
+namespace Capataz.Tests;
+
+public class CliArgsTests
+{
+    [Fact]
+    public void Run_parses_prompt_values_and_flags()
+    {
+        var a = CliArgs.Parse(["run", "fix the bug", "--test", "dotnet test", "--build=dotnet build",
+            "--workers", "codex, dsh", "--plan-only", "--base", "main", "--include-uncommitted", "--force-claude"]);
+
+        Assert.Null(a.Error);
+        Assert.Equal("run", a.Command);
+        Assert.Equal("fix the bug", a.PositionalText);
+        Assert.Equal("dotnet test", a.Get("test"));
+        Assert.Equal("dotnet build", a.Get("build"));
+        Assert.Equal(["codex", "dsh"], CliArgs.SplitList(a.Get("workers")));
+        Assert.Equal("main", a.Get("base"));
+        Assert.True(a.Has("plan-only"));
+        Assert.True(a.Has("include-uncommitted"));
+        Assert.True(a.Has("force-claude"));
+        Assert.False(a.Has("help"));
+    }
+
+    [Fact]
+    public void Unquoted_words_are_joined_into_the_prompt()
+    {
+        var a = CliArgs.Parse(["run", "fix", "the", "bug"]);
+        Assert.Null(a.Error);
+        Assert.Equal("fix the bug", a.PositionalText);
+    }
+
+    [Fact]
+    public void Option_value_may_start_with_a_dash()
+    {
+        var a = CliArgs.Parse(["run", "x", "--test", "--weird"]);
+        Assert.Null(a.Error);
+        Assert.Equal("--weird", a.Get("test"));
+    }
+
+    [Fact]
+    public void Double_dash_makes_the_rest_positional()
+    {
+        var a = CliArgs.Parse(["run", "--", "--not-an-option"]);
+        Assert.Null(a.Error);
+        Assert.Equal("--not-an-option", a.PositionalText);
+    }
+
+    [Fact]
+    public void Stats_accepts_from_and_to()
+    {
+        var a = CliArgs.Parse(["stats", "--from", "2026-11-01", "--to=2026-11-30"]);
+        Assert.Null(a.Error);
+        Assert.Equal("2026-11-01", a.Get("from"));
+        Assert.Equal("2026-11-30", a.Get("to"));
+    }
+
+    public static TheoryData<string> BadCommandLines => new()
+    {
+        "run x --bogus",
+        "run x --test",
+        "run x --plan-only=yes",
+        "list --plan-only",
+        "stats --test x",
+        "nope",
+    };
+
+    [Theory]
+    [MemberData(nameof(BadCommandLines))]
+    public void Bad_input_is_a_usage_error(string commandLine) =>
+        Assert.NotNull(CliArgs.Parse(commandLine.Split(' ')).Error);
+
+    [Fact]
+    public void No_arguments_is_a_usage_error() =>
+        Assert.NotNull(CliArgs.Parse([]).Error);
+
+    [Theory]
+    [InlineData("--help")]
+    [InlineData("-h")]
+    [InlineData("help")]
+    public void Help_is_recognised(string arg)
+    {
+        var a = CliArgs.Parse([arg]);
+        Assert.Null(a.Error);
+        Assert.Equal("help", a.Command);
+    }
+
+    [Fact]
+    public void Help_flag_after_a_command_is_kept()
+    {
+        var a = CliArgs.Parse(["run", "--help"]);
+        Assert.Null(a.Error);
+        Assert.True(a.Has("help"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" , ")]
+    public void Empty_lists_are_null(string? raw) =>
+        Assert.Null(CliArgs.SplitList(raw));
+}

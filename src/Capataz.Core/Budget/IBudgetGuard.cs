@@ -1,0 +1,15 @@
+namespace Capataz.Core.Budget;
+
+public enum BudgetAction { Allow, Swap, Refuse }
+
+public sealed record BudgetDecision(BudgetAction Action, string Worker, string? Reason);
+
+public interface IBudgetGuard
+{
+    Task<BudgetDecision> CheckWorkerAsync(string worker, IReadOnlyList<string> allowedWorkers, string? jobId, string? subtaskId, bool force, CancellationToken ct);
+
+    /// <summary>Allow or Refuse.</summary>
+    Task<BudgetDecision> CheckClaudeCallAsync(string? jobId, bool force, CancellationToken ct);
+
+    Task<BudgetStatus> GetStatusAsync(DateTimeOffset? now, CancellationToken ct);
+}

@@ -1,0 +1,107 @@
+using System.Security.Cryptography;
+using Capataz.Cli;
+using Capataz.Tests.Support;
+
+namespace Capataz.Tests;
+
+public class IncludeUncommittedTests
+{
+    private static readonly string[] Identity =
+        ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false"];
+
+    private sealed record RepoFingerprint(string IndexHash, string Head, string Status, string Refs, string Worktrees, string Files);
+
+    private static async Task<RepoFingerprint> FingerprintAsync(TempGitRepo repo)
+    {
+        var index = await File.ReadAllBytesAsync(Path.Combine(repo.Path, ".git", "index"));
+        var files = new List<string>();
+        foreach (var f in Directory.EnumerateFiles(repo.Path, "*", SearchOption.AllDirectories)
+                     .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}.git{Path.DirectorySeparatorChar}"))
+                     .OrderBy(f => f, StringComparer.Ordinal))
+            files.Add($"{Path.GetRelativePath(repo.Path, f)}:{Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(f)))}");
+
+        return new RepoFingerprint(
+            Convert.ToHexString(SHA256.HashData(index)),
+            (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim(),
+            await repo.Git.RunCheckedAsync(repo.Path, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--ignored"]),
+            await repo.Git.RunCheckedAsync(repo.Path, ["for-each-ref"]),
+            await repo.Git.RunCheckedAsync(repo.Path, ["worktree", "list", "--porcelain"]),
+            string.Join('\n', files));
+    }
+
+    /// <summary>A repo with: a modified tracked file, a deleted tracked file, an untracked file and an ignored file.</summary>
+    private static async Task<TempGitRepo> DirtyRepoAsync()
+    {
+        var repo = await TempGitRepo.CreateAsync();
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, ".gitignore"), "ignored.log\n");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "gone.txt"), "will be deleted\n");
+        await repo.Git.RunCheckedAsync(repo.Path, ["add", "-A"]);
+        await repo.Git.RunCheckedAsync(repo.Path, [.. Identity, "commit", "-q", "-m", "second"]);
+
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "README.md"), "# Changed\n");
+        File.Delete(Path.Combine(repo.Path, "gone.txt"));
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "untracked.txt"), "new file\n");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "ignored.log"), "noise\n");
+        return repo;
+    }
+
+    [Fact]
+    public async Task Pending_lists_changes_and_is_empty_when_clean()
+    {
+        using var clean = await TempGitRepo.CreateAsync();
+        Assert.Empty(await UncommittedSnapshot.PendingAsync(clean.Path, CancellationToken.None));
+
+        using var dirty = await DirtyRepoAsync();
+        var pending = await UncommittedSnapshot.PendingAsync(dirty.Path, CancellationToken.None);
+        Assert.Contains(pending, p => p.EndsWith("README.md"));
+        Assert.Contains(pending, p => p.EndsWith("untracked.txt"));
+        Assert.Contains(pending, p => p.EndsWith("gone.txt"));
+        Assert.DoesNotContain(pending, p => p.EndsWith("ignored.log"));
+    }
+
+    [Fact]
+    public async Task Snapshot_leaves_index_head_status_branches_and_files_untouched()
+    {
+        using var repo = await DirtyRepoAsync();
+        var before = await FingerprintAsync(repo);
+
+        var sha = await UncommittedSnapshot.CreateAsync(repo.Path, CancellationToken.None);
+
+        var after = await FingerprintAsync(repo);
+        Assert.Equal(before, after);
+        Assert.Matches("^[0-9a-f]{40}$", sha);
+    }
+
+    [Fact]
+    public async Task Snapshot_commit_holds_changes_and_untracked_files_but_not_ignored_ones()
+    {
+        using var repo = await DirtyRepoAsync();
+        var head = (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
+
+        var sha = await UncommittedSnapshot.CreateAsync(repo.Path, CancellationToken.None);
+
+        var files = (await repo.Git.RunCheckedAsync(repo.Path, ["ls-tree", "-r", "--name-only", sha]))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains("untracked.txt", files);
+        Assert.Contains("README.md", files);
+        Assert.Contains(".gitignore", files);
+        Assert.DoesNotContain("ignored.log", files);
+        Assert.DoesNotContain("gone.txt", files);
+
+        Assert.Equal("# Changed\n", (await repo.Git.RunCheckedAsync(repo.Path, ["show", $"{sha}:README.md"])).ReplaceLineEndings("\n"));
+        Assert.Equal(head, (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", $"{sha}^"])).Trim());
+    }
+
+    [Fact]
+    public async Task Snapshot_is_not_reachable_from_any_ref_and_temp_index_is_removed()
+    {
+        using var repo = await DirtyRepoAsync();
+        var leftoversBefore = Directory.GetFiles(Path.GetTempPath(), "capataz-index-*").Length;
+
+        var sha = await UncommittedSnapshot.CreateAsync(repo.Path, CancellationToken.None);
+
+        var containing = await repo.Git.RunCheckedAsync(repo.Path, ["branch", "-a", "--contains", sha]);
+        Assert.Empty(containing.Trim());
+        Assert.True(Directory.GetFiles(Path.GetTempPath(), "capataz-index-*").Length <= leftoversBefore);
+    }
+}

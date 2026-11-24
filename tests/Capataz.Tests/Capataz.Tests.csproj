@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Capataz.Core\Capataz.Core.csproj" />
+    <ProjectReference Include="..\..\src\Capataz.Cli\Capataz.Cli.csproj" />
     <ProjectReference Include="..\..\src\Capataz.Server\Capataz.Server.csproj" />
   </ItemGroup>
 

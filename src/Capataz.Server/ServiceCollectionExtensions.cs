@@ -1,4 +1,6 @@
 using Capataz.Core;
+using Capataz.Core.Budget;
+using Capataz.Core.Stats;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Orchestration;
@@ -27,6 +29,9 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<TaskEventHub>();
         services.AddSingleton<IEventStore, SqliteEventStore>();
+        services.AddSingleton<IBudgetGuard>(sp => new BudgetGuard(
+            sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(), TimeProvider.System));
+        services.AddSingleton<IStatsService, StatsService>();
         services.AddSingleton(new GitClient());
         services.AddSingleton<WorktreeManager>();
         // The tail must be able to hold what the repair prompts and job.verify.finished report.
@@ -66,7 +71,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IEventStore>(),
             sp.GetRequiredService<DataPaths>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<IBudgetGuard>()));
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>();
         services.AddSingleton<JobScheduler>();

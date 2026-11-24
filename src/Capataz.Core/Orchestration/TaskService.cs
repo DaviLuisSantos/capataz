@@ -1,3 +1,4 @@
+using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
@@ -39,7 +40,7 @@ public abstract record DiffOutcome
 }
 
 /// <summary>Application service behind the HTTP API.</summary>
-public sealed class TaskService(IEventStore store, TaskQueue queue, WorkerRegistry workers, WorktreeManager worktrees)
+public sealed class TaskService(IEventStore store, TaskQueue queue, WorkerRegistry workers, WorktreeManager worktrees, IBudgetGuard? budget = null)
 {
     public const int MaxTimeoutSeconds = 24 * 60 * 60;
 
@@ -81,6 +82,15 @@ public sealed class TaskService(IEventStore store, TaskQueue queue, WorkerRegist
 
         if (errors.Count > 0)
             throw new TaskValidationException(errors);
+
+        // The worker is an explicit choice, so a swap does not apply: an exhausted budget refuses the task.
+        if (budget is not null)
+        {
+            var workerName = workers.Find(request.Worker!)!.Name;
+            var decision = await budget.CheckWorkerAsync(workerName, [workerName], null, null, false, ct).ConfigureAwait(false);
+            if (decision.Action == BudgetAction.Refuse)
+                throw new TaskValidationException(new Dictionary<string, string[]> { ["budget"] = [decision.Reason ?? "budget_exceeded"] });
+        }
 
         var taskId = Guid.CreateVersion7().ToString("N");
         var created = await store.AppendAsync(taskId, EventTypes.TaskCreated, new TaskCreated(

@@ -90,7 +90,7 @@ public class JobSchedulerTests
         Assert.Contains("subtask A failed", result.FailureReason);
         Assert.Contains("needs_human", result.FailureReason);
         var call = Assert.Single(h.Repair.Calls);
-        Assert.Equal((RepairKind.SubtaskBuild, "A"), (call.Kind, call.SubtaskId));
+        Assert.Equal((RepairKind.SubtaskNoChanges, "A"), (call.Kind, call.SubtaskId));
         Assert.Equal(JobScheduler.BranchName(jobId, "A"), call.Branch);
 
         var skipped = (await h.JobStreamEventsAsync(jobId)).Where(e => e.Type == JobEventTypes.SubtaskSkipped)

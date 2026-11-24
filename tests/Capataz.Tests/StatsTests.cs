@@ -1,0 +1,164 @@
+using Capataz.Core;
+using Capataz.Core.Events;
+using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
+using Capataz.Core.Stats;
+using Capataz.Core.Streaming;
+using Capataz.Core.Workers;
+using Capataz.Tests.Support;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Tests;
+
+internal sealed class MutableTime(DateTimeOffset start) : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = start;
+    public override DateTimeOffset GetUtcNow() => Now;
+}
+
+/// <summary>A real SQLite event store whose clock the test controls, with helpers that seed usage events.</summary>
+internal sealed class UsageEnv : IDisposable
+{
+    private readonly TempDir _dir;
+
+    private UsageEnv(TempDir dir, MutableTime time, SqliteEventStore store)
+    {
+        _dir = dir;
+        Time = time;
+        Store = store;
+    }
+
+    public MutableTime Time { get; }
+    public SqliteEventStore Store { get; }
+
+    public static async Task<UsageEnv> CreateAsync(DateTimeOffset now)
+    {
+        var dir = new TempDir();
+        var paths = new DataPaths(dir.Path);
+        var factory = new PooledDbContextFactory<CapatazDbContext>(
+            new DbContextOptionsBuilder<CapatazDbContext>().UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options);
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
+        var time = new MutableTime(now);
+        return new UsageEnv(dir, time, new SqliteEventStore(factory, new TaskEventHub(), time));
+    }
+
+    public static DateTimeOffset Utc(int y, int mo, int d, int h = 12) => new(y, mo, d, h, 0, 0, TimeSpan.Zero);
+
+    public static LeadUsage Lead(long input, long output, decimal? cost, long durationMs) =>
+        new(new TokenUsage(input, 0, 0, output, 0), cost, durationMs, "m", true);
+
+    public async Task WorkerAsync(string jobId, string taskId, string worker, long input, long output, decimal? cost, long durationMs, DateTimeOffset at)
+    {
+        Time.Now = at;
+        var scope = new EventScope(jobId, taskId);
+        await Store.AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker), scope);
+        await Store.AppendAsync(taskId, EventTypes.WorkerFinished,
+            new WorkerFinished(0, new TokenUsage(input, 0, 0, output, 0), durationMs, false, false, null, cost), scope);
+    }
+
+    public async Task PlanCreatedAsync(string jobId, DateTimeOffset at, params LeadUsage[] attempts)
+    {
+        Time.Now = at;
+        await Store.AppendAsync(jobId, JobEventTypes.PlanCreated,
+            new PlanCreated(1, new Plan([]), [], attempts), new EventScope(jobId, null));
+    }
+
+    public async Task PlanRejectedAsync(string jobId, DateTimeOffset at, params LeadUsage[] attempts)
+    {
+        Time.Now = at;
+        await Store.AppendAsync(jobId, JobEventTypes.PlanRejected, new PlanRejected("bad", attempts), new EventScope(jobId, null));
+    }
+
+    public async Task RepairFinishedAsync(string jobId, int rung, string worker, long input, long output, decimal? cost, long durationMs, DateTimeOffset at)
+    {
+        Time.Now = at;
+        await Store.AppendAsync(jobId, JobEventTypes.RepairFinished,
+            new RepairFinished("subtask:s1", rung, 1, true, worker, new TokenUsage(input, 0, 0, output, 0), cost, durationMs, null),
+            new EventScope(jobId, "s1"));
+    }
+
+    public async Task JobCompletedAsync(string jobId, bool planOnly, DateTimeOffset at)
+    {
+        Time.Now = at;
+        await Store.AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(planOnly, [], []), new EventScope(jobId, null));
+    }
+
+    public async Task JobFailedAsync(string jobId, DateTimeOffset at)
+    {
+        Time.Now = at;
+        await Store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed("boom", []), new EventScope(jobId, null));
+    }
+
+    public void Dispose() => _dir.Dispose();
+}
+
+public class StatsTests
+{
+    [Fact]
+    public async Task Aggregates_a_fixed_event_set_into_exact_totals()
+    {
+        using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));
+        var d1 = UsageEnv.Utc(2026, 3, 9, 10);
+        var d2 = UsageEnv.Utc(2026, 3, 10, 11);
+
+        // Outside the requested range.
+        await env.PlanCreatedAsync("old", UsageEnv.Utc(2026, 2, 28), UsageEnv.Lead(9999, 9999, 9.99m, 9999));
+        await env.JobCompletedAsync("old", false, UsageEnv.Utc(2026, 2, 28));
+
+        // Day 1: approved job with dsh (money) and codex (subscription).
+        await env.PlanCreatedAsync("j1", d1, UsageEnv.Lead(100, 50, 0.10m, 1000));
+        await env.WorkerAsync("j1", "t1", "dsh", 1000, 200, 0.02m, 5000, d1);
+        await env.WorkerAsync("j1", "t2", "codex", 500, 100, null, 3000, d1);
+        await env.JobCompletedAsync("j1", false, d1);
+
+        // Day 2: rejected plan then failed job; an approved job with repair and escalation; a plan-only job.
+        await env.PlanRejectedAsync("j2", d2, UsageEnv.Lead(10, 5, 0.01m, 500), UsageEnv.Lead(20, 10, 0.02m, 600));
+        await env.JobFailedAsync("j2", d2);
+        await env.PlanCreatedAsync("j3", d2, UsageEnv.Lead(200, 100, 0.20m, 2000));
+        await env.WorkerAsync("j3", "t3", "dsh", 2000, 400, 0.04m, 6000, d2);
+        await env.RepairFinishedAsync("j3", 1, "dsh", 100, 10, 0.01m, 700, d2);
+        await env.RepairFinishedAsync("j3", 2, "claude", 300, 30, 0.30m, 4000, d2);
+        await env.JobCompletedAsync("j3", false, d2);
+        await env.PlanCreatedAsync("j4", d2, UsageEnv.Lead(10, 5, 0.05m, 300));
+        await env.JobCompletedAsync("j4", true, d2);
+
+        var stats = new StatsService(env.Store, Options.Create(new CapatazOptions()));
+        var r = await stats.GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
+
+        Assert.Equal(3, r.Jobs);
+        Assert.Equal(2, r.Approved);
+        Assert.Equal(2.0 / 3.0, r.ApprovalRate, 6);
+
+        Assert.Equal(new Totals(4240, 910, new CostPair(0.07m, 0.68m), 23100, 10), r.Total);
+        Assert.Equal(new Totals(340, 170, new CostPair(0m, 0.38m), 4400, 5), r.ByRole.Lead);
+        Assert.Equal(new Totals(3600, 710, new CostPair(0.07m, 0m), 14700, 4), r.ByRole.Workers);
+        Assert.Equal(new Totals(300, 30, new CostPair(0m, 0.30m), 4000, 1), r.ByRole.Escalation);
+
+        Assert.Equal(["claude", "codex", "dsh", "lead"], r.ByWorker.Select(w => w.Worker));
+        Assert.Equal([false, false, true, false], r.ByWorker.Select(w => w.Paid));
+        Assert.Equal(new Totals(3100, 610, new CostPair(0.07m, 0m), 11700, 3), r.ByWorker.Single(w => w.Worker == "dsh").Totals);
+        Assert.Equal(new Totals(500, 100, new CostPair(0m, 0m), 3000, 1), r.ByWorker.Single(w => w.Worker == "codex").Totals);
+        Assert.Equal(new Totals(300, 30, new CostPair(0m, 0.30m), 4000, 1), r.ByWorker.Single(w => w.Worker == "claude").Totals);
+
+        Assert.Equal(["2026-03-09", "2026-03-10"], r.ByDay.Select(d => d.Date));
+        Assert.Equal(new DayStats("2026-03-09", new Totals(1600, 350, new CostPair(0.02m, 0.10m), 9000, 3), 1), r.ByDay[0]);
+        Assert.Equal(new DayStats("2026-03-10", new Totals(2640, 560, new CostPair(0.05m, 0.58m), 14100, 7), 2), r.ByDay[1]);
+    }
+
+    [Fact]
+    public async Task Empty_range_yields_zeroes()
+    {
+        using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));
+        var stats = new StatsService(env.Store, Options.Create(new CapatazOptions()));
+        var r = await stats.GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
+
+        Assert.Equal(0, r.Jobs);
+        Assert.Equal(0.0, r.ApprovalRate);
+        Assert.Equal(new Totals(0, 0, new CostPair(0m, 0m), 0, 0), r.Total);
+        Assert.Empty(r.ByWorker);
+        Assert.Empty(r.ByDay);
+    }
+}

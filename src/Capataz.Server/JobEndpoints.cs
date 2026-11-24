@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Capataz.Core;
+using Capataz.Core.Api;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Orchestration;
@@ -18,11 +19,30 @@ public static class JobEndpoints
     {
         var jobs = app.MapGroup("/jobs");
         jobs.MapPost("", CreateAsync);
+        jobs.MapGet("", ListAsync);
         jobs.MapGet("/{id}", GetAsync);
         jobs.MapGet("/{id}/events", StreamEventsAsync);
         jobs.MapPost("/{id}/cancel", CancelAsync);
         jobs.MapGet("/{id}/diff", DiffAsync);
         return app;
+    }
+
+    /// <summary>Newest jobs first (job ids are time-ordered UUIDv7); only the requested page is folded.</summary>
+    private static async Task<IResult> ListAsync(int? limit, IEventStore store, TimeProvider time, CancellationToken ct)
+    {
+        var take = Math.Clamp(limit ?? 50, 1, 500);
+        var ids = (await store.ListJobIdsAsync(ct)).OrderByDescending(i => i, StringComparer.Ordinal).Take(take);
+        var now = time.GetUtcNow();
+        var list = new List<JobSummary>();
+        foreach (var id in ids)
+        {
+            var events = await store.ReadJobAsync(id, 0, ct);
+            if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
+                continue;
+            var s = JobProjection.Fold(events, now);
+            list.Add(new JobSummary(s.Id, s.Status, s.RepoPath, s.Prompt, s.EstimatedCostUsd, s.DurationMs, s.CreatedAt, s.IsTerminal));
+        }
+        return Results.Ok(list.OrderByDescending(j => j.CreatedAt));
     }
 
     private static async Task<IResult> DiffAsync(string id, JobService service, CancellationToken ct)

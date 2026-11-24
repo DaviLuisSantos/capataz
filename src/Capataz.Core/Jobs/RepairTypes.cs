@@ -3,7 +3,7 @@ using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
 
-public enum RepairKind { SubtaskBuild, IntegrationConflict, IntegrationTest }
+public enum RepairKind { SubtaskBuild, SubtaskNoChanges, IntegrationConflict, IntegrationTest }
 
 /// <summary>Branch is where the repair is committed (subtask or integration branch). For IntegrationConflict, MergeBranch is the branch whose merge conflicted.</summary>
 public sealed record RepairRequest(

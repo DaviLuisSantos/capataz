@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using Capataz.Core;
+using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
@@ -115,6 +116,9 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
 
     public string DataDirectory { get; }
 
+    /// <summary>Sets budget limits on the server's options (no limits by default); assign before the first request.</summary>
+    public Action<BudgetOptions>? ConfigureBudget { get; set; }
+
     /// <summary>The planner the server uses in tests; queue plans or errors on it, and call Reset between tests.</summary>
     public FakeLead Lead { get; } = new();
     public DataPaths Paths => Services.GetRequiredService<DataPaths>();
@@ -147,6 +151,7 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
         builder.UseSetting("Capataz:MaxConcurrency", "2");
         builder.ConfigureServices(services =>
         {
+            services.Configure<CapatazOptions>(o => ConfigureBudget?.Invoke(o.Budget));
             services.AddSingleton<ILead>(Lead);
             services.AddSingleton<IWorker>(FixWorker);
             services.AddSingleton<IWorker>(StubbornWorker);

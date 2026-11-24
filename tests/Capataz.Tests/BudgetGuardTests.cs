@@ -1,0 +1,229 @@
+using Capataz.Core;
+using Capataz.Core.Budget;
+using Capataz.Core.Events;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Tests;
+
+public class BudgetGuardTests
+{
+    // 2026-03-11 is a Wednesday; the week started on Monday 2026-03-09.
+    private static readonly DateTimeOffset Now = UsageEnv.Utc(2026, 3, 11);
+
+    private static BudgetGuard Guard(UsageEnv env, Action<BudgetOptions> configure)
+    {
+        var options = new CapatazOptions();
+        configure(options.Budget);
+        return new BudgetGuard(env.Store, Options.Create(options), env.Time);
+    }
+
+    private static async Task<List<TaskEvent>> EventsOfAsync(UsageEnv env, string jobId, string type) =>
+        (await env.Store.ReadJobAsync(jobId)).Where(e => e.Type == type).ToList();
+
+    private static async Task SeedClaudeCallsAsync(UsageEnv env, string jobId, DateTimeOffset at, int count)
+    {
+        var attempts = Enumerable.Range(0, count).Select(_ => UsageEnv.Lead(1, 1, 0m, 1)).ToArray();
+        await env.PlanCreatedAsync(jobId, at, attempts);
+        env.Time.Now = Now;
+    }
+
+    [Fact]
+    public async Task Exceeding_the_money_limit_swaps_a_paid_worker_for_a_subscription_one()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.WorkerAsync("old", "t0", "dsh", 10, 10, 0.10m, 100, UsageEnv.Utc(2026, 3, 5));
+        env.Time.Now = Now;
+        var guard = Guard(env, b => b.MonthlyMoneyUsd = 0.10m);
+
+        var decision = await guard.CheckWorkerAsync("dsh", ["dsh", "codex"], "j1", "s1", false, default);
+
+        Assert.Equal(BudgetAction.Swap, decision.Action);
+        Assert.Equal("codex", decision.Worker);
+        Assert.Equal("budget_exceeded", decision.Reason);
+        var blocked = Assert.Single(await EventsOfAsync(env, "j1", JobEventTypes.BudgetBlocked)).GetPayload<BudgetBlocked>();
+        Assert.Equal(new BudgetBlocked("money", 0.10m, 0.10m, "swapped", "dsh", "codex", "budget_exceeded"), blocked);
+        Assert.True((await guard.GetStatusAsync(null, default)).MoneyBlocked);
+    }
+
+    [Fact]
+    public async Task Exceeding_the_money_limit_without_an_alternative_refuses()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.WorkerAsync("old", "t0", "dsh", 10, 10, 0.50m, 100, UsageEnv.Utc(2026, 3, 5));
+        env.Time.Now = Now;
+        var guard = Guard(env, b => b.MonthlyMoneyUsd = 0.40m);
+
+        var decision = await guard.CheckWorkerAsync("dsh", ["dsh"], "j1", null, false, default);
+
+        Assert.Equal(BudgetAction.Refuse, decision.Action);
+        Assert.Contains("budget_exceeded", decision.Reason);
+        var blocked = Assert.Single(await EventsOfAsync(env, "j1", JobEventTypes.BudgetBlocked)).GetPayload<BudgetBlocked>();
+        Assert.Equal("refused", blocked.Action);
+        Assert.Null(blocked.ToWorker);
+    }
+
+    [Fact]
+    public async Task Without_a_job_the_guard_only_decides()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.WorkerAsync("old", "t0", "dsh", 10, 10, 0.50m, 100, UsageEnv.Utc(2026, 3, 5));
+        env.Time.Now = Now;
+        var guard = Guard(env, b => b.MonthlyMoneyUsd = 0.40m);
+
+        var decision = await guard.CheckWorkerAsync("dsh", ["dsh", "claude"], null, null, false, default);
+
+        Assert.Equal(BudgetAction.Swap, decision.Action);
+        Assert.Equal("claude", decision.Worker);
+        Assert.Empty(await env.Store.ReadByTypesAsync([JobEventTypes.BudgetBlocked], DateTimeOffset.MinValue, DateTimeOffset.MaxValue));
+    }
+
+    [Fact]
+    public async Task Last_months_spend_and_subscription_workers_are_not_gated()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.WorkerAsync("old", "t0", "dsh", 10, 10, 5m, 100, UsageEnv.Utc(2026, 2, 20));
+        await env.WorkerAsync("old", "t1", "codex", 10, 10, 5m, 100, UsageEnv.Utc(2026, 3, 5));
+        env.Time.Now = Now;
+        var guard = Guard(env, b => b.MonthlyMoneyUsd = 1m);
+
+        var dsh = await guard.CheckWorkerAsync("dsh", ["dsh", "codex"], null, null, false, default);
+        var codex = await guard.CheckWorkerAsync("codex", ["codex"], null, null, false, default);
+        var status = await guard.GetStatusAsync(null, default);
+
+        Assert.Equal(BudgetAction.Allow, dsh.Action);
+        Assert.Equal(BudgetAction.Allow, codex.Action);
+        Assert.Equal(0m, status.MoneySpentUsd);
+        Assert.Equal(5m, status.SubscriptionEquivalentUsd);
+        Assert.Equal("2026-03", status.Month);
+        Assert.False(status.MoneyBlocked);
+    }
+
+    [Fact]
+    public async Task Force_does_not_lift_the_money_limit()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.WorkerAsync("old", "t0", "dsh", 10, 10, 1m, 100, UsageEnv.Utc(2026, 3, 5));
+        env.Time.Now = Now;
+        var guard = Guard(env, b => b.MonthlyMoneyUsd = 1m);
+
+        var decision = await guard.CheckWorkerAsync("dsh", ["dsh"], null, null, true, default);
+
+        Assert.Equal(BudgetAction.Refuse, decision.Action);
+    }
+
+    [Fact]
+    public async Task Warns_once_when_money_reaches_the_warn_fraction()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.WorkerAsync("old", "t0", "dsh", 10, 10, 0.85m, 100, UsageEnv.Utc(2026, 3, 5));
+        env.Time.Now = Now;
+        var guard = Guard(env, b => b.MonthlyMoneyUsd = 1m);
+
+        var first = await guard.CheckWorkerAsync("dsh", ["dsh"], "j1", "s1", false, default);
+        var second = await guard.CheckWorkerAsync("dsh", ["dsh"], "j1", "s2", false, default);
+
+        Assert.Equal(BudgetAction.Allow, first.Action);
+        Assert.Equal(BudgetAction.Allow, second.Action);
+        var warning = Assert.Single(await EventsOfAsync(env, "j1", JobEventTypes.BudgetWarning)).GetPayload<BudgetWarning>();
+        Assert.Equal("money", warning.Kind);
+        Assert.Equal(0.85m, warning.Used);
+        Assert.Equal(1m, warning.Limit);
+        Assert.Equal(0.85, warning.Fraction, 6);
+    }
+
+    [Fact]
+    public async Task No_warning_below_the_warn_fraction()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.WorkerAsync("old", "t0", "dsh", 10, 10, 0.50m, 100, UsageEnv.Utc(2026, 3, 5));
+        env.Time.Now = Now;
+        var guard = Guard(env, b => b.MonthlyMoneyUsd = 1m);
+
+        await guard.CheckWorkerAsync("dsh", ["dsh"], "j1", "s1", false, default);
+
+        Assert.Empty(await env.Store.ReadByTypesAsync([JobEventTypes.BudgetWarning], DateTimeOffset.MinValue, DateTimeOffset.MaxValue));
+    }
+
+    [Fact]
+    public async Task Daily_claude_limit_refuses_and_force_overrides()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await SeedClaudeCallsAsync(env, "old", UsageEnv.Utc(2026, 3, 11, 1), 2);
+        await SeedClaudeCallsAsync(env, "older", UsageEnv.Utc(2026, 3, 10, 23), 5); // yesterday: not counted
+        var guard = Guard(env, b => b.ClaudeCallsPerDay = 2);
+
+        var refused = await guard.CheckClaudeCallAsync("j1", false, default);
+        var forced = await guard.CheckClaudeCallAsync("j1", true, default);
+
+        Assert.Equal(BudgetAction.Refuse, refused.Action);
+        Assert.Contains("claude_day", refused.Reason);
+        Assert.Equal(BudgetAction.Allow, forced.Action);
+        var blocked = Assert.Single(await EventsOfAsync(env, "j1", JobEventTypes.BudgetBlocked)).GetPayload<BudgetBlocked>();
+        Assert.Equal(new BudgetBlocked("claude_day", 2, 2, "refused", null, null, "budget_exceeded"), blocked);
+
+        var status = await guard.GetStatusAsync(null, default);
+        Assert.Equal(2, status.ClaudeCallsToday);
+        Assert.Equal(7, status.ClaudeCallsThisWeek);
+        Assert.True(status.ClaudeBlocked);
+    }
+
+    [Fact]
+    public async Task Weekly_claude_limit_counts_from_monday_and_ignores_the_previous_week()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await SeedClaudeCallsAsync(env, "sun", UsageEnv.Utc(2026, 3, 8, 23), 1); // previous week
+        await SeedClaudeCallsAsync(env, "mon", UsageEnv.Utc(2026, 3, 9, 0), 2);
+        await SeedClaudeCallsAsync(env, "tue", UsageEnv.Utc(2026, 3, 10, 9), 1);
+
+        var below = await Guard(env, b => b.ClaudeCallsPerWeek = 4).CheckClaudeCallAsync(null, false, default);
+        var at = await Guard(env, b => b.ClaudeCallsPerWeek = 3).CheckClaudeCallAsync("j1", false, default);
+
+        Assert.Equal(BudgetAction.Allow, below.Action);
+        Assert.Equal(BudgetAction.Refuse, at.Action);
+        Assert.Contains("claude_week", at.Reason);
+        Assert.Equal("claude_week", Assert.Single(await EventsOfAsync(env, "j1", JobEventTypes.BudgetBlocked)).GetPayload<BudgetBlocked>().Kind);
+    }
+
+    [Fact]
+    public async Task Escalation_repairs_count_as_claude_calls_but_rung_one_does_not()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.RepairFinishedAsync("old", 1, "dsh", 1, 1, 0m, 1, UsageEnv.Utc(2026, 3, 11, 2));
+        await env.RepairFinishedAsync("old", 2, "claude", 1, 1, 0m, 1, UsageEnv.Utc(2026, 3, 11, 3));
+        env.Time.Now = Now;
+        var guard = Guard(env, b => b.ClaudeCallsPerDay = 2);
+
+        Assert.Equal(1, (await guard.GetStatusAsync(null, default)).ClaudeCallsToday);
+        Assert.Equal(BudgetAction.Allow, (await guard.CheckClaudeCallAsync(null, false, default)).Action);
+    }
+
+    [Fact]
+    public async Task Warns_once_when_claude_calls_reach_the_warn_fraction()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await SeedClaudeCallsAsync(env, "old", UsageEnv.Utc(2026, 3, 11, 1), 4);
+        var guard = Guard(env, b => b.ClaudeCallsPerDay = 5);
+
+        Assert.Equal(BudgetAction.Allow, (await guard.CheckClaudeCallAsync("j1", false, default)).Action);
+        Assert.Equal(BudgetAction.Allow, (await guard.CheckClaudeCallAsync("j1", false, default)).Action);
+
+        var warning = Assert.Single(await EventsOfAsync(env, "j1", JobEventTypes.BudgetWarning)).GetPayload<BudgetWarning>();
+        Assert.Equal(new BudgetWarning("claude_day", 4, 5, 0.8), warning);
+    }
+
+    [Fact]
+    public async Task Without_limits_everything_is_allowed()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.WorkerAsync("old", "t0", "dsh", 10, 10, 99m, 100, UsageEnv.Utc(2026, 3, 5));
+        await SeedClaudeCallsAsync(env, "old2", UsageEnv.Utc(2026, 3, 11, 1), 50);
+        var guard = Guard(env, _ => { });
+
+        Assert.Equal(BudgetAction.Allow, (await guard.CheckWorkerAsync("dsh", ["dsh"], "j1", "s1", false, default)).Action);
+        Assert.Equal(BudgetAction.Allow, (await guard.CheckClaudeCallAsync("j1", false, default)).Action);
+        var status = await guard.GetStatusAsync(null, default);
+        Assert.False(status.MoneyBlocked);
+        Assert.False(status.ClaudeBlocked);
+        Assert.Equal(99m, status.MoneySpentUsd);
+    }
+}

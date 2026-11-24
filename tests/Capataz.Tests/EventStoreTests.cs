@@ -128,6 +128,27 @@ public class EventStoreTests
     }
 
     [Fact]
+    public async Task ReadByTypes_filters_by_type_and_time_range()
+    {
+        using var dir = new TempDir();
+        var (_, store, _) = await CreateAsync(dir);
+        var before = DateTimeOffset.UtcNow.AddMinutes(-1);
+        await store.AppendAsync("a", EventTypes.TaskCreated, new TaskCreated("r", "p", "fake", "t", 1, "HEAD", "c"));
+        await store.AppendAsync("a", EventTypes.TaskFailed, new TaskFailed("x"));
+        await store.AppendAsync("b", EventTypes.TaskFailed, new TaskFailed("y"));
+        var after = DateTimeOffset.UtcNow.AddMinutes(1);
+
+        var failed = await store.ReadByTypesAsync([EventTypes.TaskFailed], before, after);
+        Assert.Equal(["x", "y"], failed.Select(e => e.GetPayload<TaskFailed>().Reason));
+
+        var both = await store.ReadByTypesAsync([EventTypes.TaskFailed, EventTypes.TaskCreated], before, after);
+        Assert.Equal(3, both.Count);
+
+        Assert.Empty(await store.ReadByTypesAsync([EventTypes.TaskFailed], before.AddHours(-2), before));
+        Assert.Empty(await store.ReadByTypesAsync([EventTypes.TaskFailed], after, after.AddHours(1)));
+    }
+
+    [Fact]
     public async Task Database_rejects_updates_and_deletes()
     {
         using var dir = new TempDir();

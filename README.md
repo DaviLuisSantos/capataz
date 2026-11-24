@@ -3,7 +3,7 @@
 Capataz is a local orchestrator for coding agents. This is milestone **M1**, the backend skeleton:
 a task comes in through the HTTP API, a worker (Codex) edits files in an isolated git worktree, the
 backend verifies the result by running the tests in a **separate clean worktree**, and the diff is
-returned. There is no lead agent, Web UI or CLI yet.
+returned. Later milestones add the lead agent (M2), a CLI and Web UI (M3).
 
 The worker only edits. The backend runs the tests, with a timeout, so a worker stuck in its own test
 loop cannot hang the task.
@@ -209,6 +209,42 @@ skipped without `CAPATAZ_REAL=1`). Real runs: happy path with real lead and DSH 
 a repair that escalated to the real `ClaudeWorker` completed in 14 s (US$ 0.017 for the escalation); cancelling a
 real DSH subtask left no live child process and no worktree. Peak RAM was not measured reliably.
 
+
+## M3: CLI, Web UI, budget and single binary
+
+`capataz.exe` is one self-contained file (about 107 MiB; `dotnet publish src/Capataz.Server -c Release -r win-x64`).
+`capataz serve` runs the server; any other subcommand is the CLI, talking to `CAPATAZ_URL` (default
+`http://127.0.0.1:5317`). `run` starts `serve` in the background when nothing answers `/health`.
+
+| Command | What it does |
+|---|---|
+| `capataz run "<request>"` | Job in the current repo. Options: `--test`, `--build`, `--workers a,b`, `--plan-only`, `--base`, `--worker <name>` (single task, M1 flow), `--include-uncommitted`, `--force-claude`. Command line beats `.capataz.json` (`testCommand`, `buildCommand`, `workers`). Exit 0 only if the job completed (plan-only: planned), 1 on failure or cancel, 2 on usage error |
+| `list`, `status [id]`, `diff <id>`, `cancel <id>` | Inspect and control jobs |
+| `stats [--from --to]`, `budget` | Cost by role and worker, approval rate; this month's budget |
+| `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists) |
+| `stop` | `POST /admin/stop` |
+
+`--include-uncommitted` snapshots tracked and untracked (not ignored) files into a temporary commit built with a
+temporary index, without touching your worktree, index or branches.
+
+The Web UI is served at `/` from files embedded in the exe (no build step): budget bar, job list, new-job form,
+job detail with live events, diff and the merge command. The server answers only to the hosts `127.0.0.1`,
+`localhost` and `[::1]` (421 otherwise).
+
+New routes: `GET /health`, `GET /jobs?limit=`, `GET /stats?from=&to=`, `GET /budget`, `POST /admin/stop`.
+Optional `<DataDirectory>/config.json` has the same shape as `appsettings.json`.
+
+**Budget** (`Capataz:Budget`, no limit by default): `MonthlyMoneyUsd` (workers in `MoneyWorkers`, default `dsh`),
+`ClaudeCallsPerDay`, `ClaudeCallsPerWeek`, `WarnFraction` (0.8). At the money limit a paid worker is swapped for
+the first allowed `SubscriptionWorkers` entry (`budget.blocked`, `swapped`) or refused (`budget_exceeded`). At a
+Claude-call limit the lead and the rung 2 escalation are refused unless the job has `forceClaude`; the money limit
+is never lifted by it. Warnings (`budget.warning`) are emitted once per kind and period.
+
+**Fix.** A subtask that finishes without changing a file now triggers repair with `no_changes` instead of `build_failed`.
+
+**Acceptance (2026-11-24, [docs/M3-acceptance.md](docs/M3-acceptance.md)).** 241 tests pass (3 real-CLI tests
+skipped without `CAPATAZ_REAL=1`). Real happy path: `Completed` in 51 s for US$ 0.239, peak RAM of the process
+tree 710 MB. The budget guard is tested with fake workers only.
 
 ## Layout
 

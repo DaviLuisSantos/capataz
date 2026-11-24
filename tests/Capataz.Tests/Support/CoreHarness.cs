@@ -1,4 +1,5 @@
 using Capataz.Core;
+using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
@@ -68,15 +69,20 @@ public sealed class CoreHarness : IAsyncDisposable
         Queue = new TaskQueue();
         var orchestrator = new TaskOrchestrator(
             Store, Hub, registry, Worktrees, new Verifier(Worktrees), Paths, time, NullLogger<TaskOrchestrator>.Instance);
-        Tasks = new TaskService(Store, Queue, registry, Worktrees);
+        Options = new CapatazOptions();
+        Guard = new BudgetGuard(Store, Microsoft.Extensions.Options.Options.Create(Options), time);
+        Tasks = new TaskService(Store, Queue, registry, Worktrees, Guard);
         Runner = new TaskRunner(Queue, orchestrator, maxConcurrency, NullLogger<TaskRunner>.Instance);
         Repair = new FakeRepairEngine();
-        Scheduler = new JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store, Repair);
+        Scheduler = new JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store, Repair, Guard);
         Initializer = new CapatazInitializer(
             _services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Store, Worktrees, Paths, NullLogger<CapatazInitializer>.Instance);
     }
 
     public DataPaths Paths { get; }
+    /// <summary>The options the budget guard reads on every call: no limits by default; mutate <c>Options.Budget</c> to set them.</summary>
+    public CapatazOptions Options { get; }
+    public IBudgetGuard Guard { get; }
     public TaskEventHub Hub { get; }
     public IEventStore Store { get; }
     public WorktreeManager Worktrees { get; }
