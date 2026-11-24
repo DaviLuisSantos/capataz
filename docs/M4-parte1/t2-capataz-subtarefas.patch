@@ -1,0 +1,4213 @@
+diff --git a/ServidorCameras.slnx b/ServidorCameras.slnx
+index 92a0fca..0ed7bb4 100644
+--- a/ServidorCameras.slnx
++++ b/ServidorCameras.slnx
+@@ -1,9 +1,9 @@
+ <Solution>
+   <Folder Name="/src/">
+-    <Project Path="src/ServidorCameras.Core/ServidorCameras.Core.csproj" />
+-    <Project Path="src/ServidorCameras.Drivers/ServidorCameras.Drivers.csproj" />
+-    <Project Path="src/ServidorCameras.MediaMtx/ServidorCameras.MediaMtx.csproj" />
+-    <Project Path="src/ServidorCameras.Server/ServidorCameras.Server.csproj" />
++    <Project Path="src/Ocelo.Core/Ocelo.Core.csproj" />
++    <Project Path="src/Ocelo.Drivers/Ocelo.Drivers.csproj" />
++    <Project Path="src/Ocelo.MediaMtx/Ocelo.MediaMtx.csproj" />
++    <Project Path="src/Ocelo.Server/Ocelo.Server.csproj" />
+   </Folder>
+   <Folder Name="/tests/">
+     <Project Path="tests/ServidorCameras.Core.Tests/ServidorCameras.Core.Tests.csproj" />
+diff --git a/src/ServidorCameras.Core/Cameras/Camera.cs b/src/Ocelo.Core/Cameras/Camera.cs
+similarity index 97%
+rename from src/ServidorCameras.Core/Cameras/Camera.cs
+rename to src/Ocelo.Core/Cameras/Camera.cs
+index a782944..79bdc75 100644
+--- a/src/ServidorCameras.Core/Cameras/Camera.cs
++++ b/src/Ocelo.Core/Cameras/Camera.cs
+@@ -1,8 +1,8 @@
+ using System.Text.RegularExpressions;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Media;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Core.Cameras;
++namespace Ocelo.Core.Cameras;
+ 
+ /// <summary>
+ /// Uma câmera cadastrada, já com o aparelho resolvido: é isto que o driver recebe. <see cref="Driver"/>, <see cref="Host"/>,
+diff --git a/src/ServidorCameras.Core/Cameras/CameraSettings.cs b/src/Ocelo.Core/Cameras/CameraSettings.cs
+similarity index 99%
+rename from src/ServidorCameras.Core/Cameras/CameraSettings.cs
+rename to src/Ocelo.Core/Cameras/CameraSettings.cs
+index f5e18bd..fbcf243 100644
+--- a/src/ServidorCameras.Core/Cameras/CameraSettings.cs
++++ b/src/Ocelo.Core/Cameras/CameraSettings.cs
+@@ -3,7 +3,7 @@ using System.Globalization;
+ using System.Text.Json;
+ using System.Text.Json.Serialization;
+ 
+-namespace ServidorCameras.Core.Cameras;
++namespace Ocelo.Core.Cameras;
+ 
+ /// <summary>
+ /// Campos específicos do driver da câmera (canal, portas, URLs…), guardados como JSON numa coluna do cadastro.
+diff --git a/src/ServidorCameras.Core/Cameras/ClockCheck.cs b/src/Ocelo.Core/Cameras/ClockCheck.cs
+similarity index 99%
+rename from src/ServidorCameras.Core/Cameras/ClockCheck.cs
+rename to src/Ocelo.Core/Cameras/ClockCheck.cs
+index 29ffd3e..a50da1e 100644
+--- a/src/ServidorCameras.Core/Cameras/ClockCheck.cs
++++ b/src/Ocelo.Core/Cameras/ClockCheck.cs
+@@ -1,6 +1,6 @@
+ using System.Globalization;
+ 
+-namespace ServidorCameras.Core.Cameras;
++namespace Ocelo.Core.Cameras;
+ 
+ /// <summary>
+ /// Relógio de um aparelho medido pelo hub. <see cref="OffsetSeconds"/>: hora do aparelho − hora do hub (negativo = atrasado),
+diff --git a/src/ServidorCameras.Core/Cameras/Device.cs b/src/Ocelo.Core/Cameras/Device.cs
+similarity index 96%
+rename from src/ServidorCameras.Core/Cameras/Device.cs
+rename to src/Ocelo.Core/Cameras/Device.cs
+index 8db86c4..a33b1fb 100644
+--- a/src/ServidorCameras.Core/Cameras/Device.cs
++++ b/src/Ocelo.Core/Cameras/Device.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Cameras;
++namespace Ocelo.Core.Cameras;
+ 
+ /// <summary>
+ /// O aparelho com que o hub fala: uma câmera IP, ou um DVR/NVR com vários canais. Guarda o que é do aparelho — driver,
+diff --git a/src/ServidorCameras.Core/Cameras/ICameraRepository.cs b/src/Ocelo.Core/Cameras/ICameraRepository.cs
+similarity index 97%
+rename from src/ServidorCameras.Core/Cameras/ICameraRepository.cs
+rename to src/Ocelo.Core/Cameras/ICameraRepository.cs
+index 3f3feea..e7a1323 100644
+--- a/src/ServidorCameras.Core/Cameras/ICameraRepository.cs
++++ b/src/Ocelo.Core/Cameras/ICameraRepository.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Cameras;
++namespace Ocelo.Core.Cameras;
+ 
+ /// <summary>Resultado de remover um aparelho: aparelho com câmeras não sai (remova as câmeras antes).</summary>
+ public enum DeviceDeleteResult { Deleted, NotFound, HasCameras }
+diff --git a/src/ServidorCameras.Core/Drivers/DriverRegistry.cs b/src/Ocelo.Core/Drivers/DriverRegistry.cs
+similarity index 99%
+rename from src/ServidorCameras.Core/Drivers/DriverRegistry.cs
+rename to src/Ocelo.Core/Drivers/DriverRegistry.cs
+index 1c92c32..6064ebe 100644
+--- a/src/ServidorCameras.Core/Drivers/DriverRegistry.cs
++++ b/src/Ocelo.Core/Drivers/DriverRegistry.cs
+@@ -1,7 +1,7 @@
+ using System.Collections.Frozen;
+-using ServidorCameras.Core.Cameras;
++using Ocelo.Core.Cameras;
+ 
+-namespace ServidorCameras.Core.Drivers;
++namespace Ocelo.Core.Drivers;
+ 
+ /// <summary>
+ /// Os drivers instalados, por id. Valida o cadastro (comum + campos declarados + regras do driver) e diz o que cada
+diff --git a/src/ServidorCameras.Core/Drivers/ICameraDriver.cs b/src/Ocelo.Core/Drivers/ICameraDriver.cs
+similarity index 99%
+rename from src/ServidorCameras.Core/Drivers/ICameraDriver.cs
+rename to src/Ocelo.Core/Drivers/ICameraDriver.cs
+index ef94955..b48f2b3 100644
+--- a/src/ServidorCameras.Core/Drivers/ICameraDriver.cs
++++ b/src/Ocelo.Core/Drivers/ICameraDriver.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Cameras;
++using Ocelo.Core.Cameras;
+ 
+-namespace ServidorCameras.Core.Drivers;
++namespace Ocelo.Core.Drivers;
+ 
+ /// <summary>Fluxos que entram no motor. Credenciais já na URL (o motor precisa); nunca sai na API sem <see cref="RtspUrl.Redact"/>.</summary>
+ public sealed record StreamSet(Uri Main, Uri? Sub);
+diff --git a/src/ServidorCameras.Core/Drivers/RtspUrl.cs b/src/Ocelo.Core/Drivers/RtspUrl.cs
+similarity index 98%
+rename from src/ServidorCameras.Core/Drivers/RtspUrl.cs
+rename to src/Ocelo.Core/Drivers/RtspUrl.cs
+index 4084228..2867094 100644
+--- a/src/ServidorCameras.Core/Drivers/RtspUrl.cs
++++ b/src/Ocelo.Core/Drivers/RtspUrl.cs
+@@ -1,6 +1,6 @@
+ using System.Text.RegularExpressions;
+ 
+-namespace ServidorCameras.Core.Drivers;
++namespace Ocelo.Core.Drivers;
+ 
+ /// <summary>Credenciais em URLs: pôr (para o motor) e esconder (para exibir/logar). Usado por todos os drivers.</summary>
+ public static class RtspUrl
+diff --git a/src/ServidorCameras.Core/Media/CameraPaths.cs b/src/Ocelo.Core/Media/CameraPaths.cs
+similarity index 92%
+rename from src/ServidorCameras.Core/Media/CameraPaths.cs
+rename to src/Ocelo.Core/Media/CameraPaths.cs
+index 9725557..2eefd8a 100644
+--- a/src/ServidorCameras.Core/Media/CameraPaths.cs
++++ b/src/Ocelo.Core/Media/CameraPaths.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Media;
++namespace Ocelo.Core.Media;
+ 
+ /// <summary>Nome dos caminhos no motor: "{id}" = principal (gravado), "{id}_sub" = substream (só ao vivo).</summary>
+ public static class CameraPaths
+diff --git a/src/ServidorCameras.Core/Media/ClipStart.cs b/src/Ocelo.Core/Media/ClipStart.cs
+similarity index 96%
+rename from src/ServidorCameras.Core/Media/ClipStart.cs
+rename to src/Ocelo.Core/Media/ClipStart.cs
+index d9693e1..cd0d12a 100644
+--- a/src/ServidorCameras.Core/Media/ClipStart.cs
++++ b/src/Ocelo.Core/Media/ClipStart.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Media;
++namespace Ocelo.Core.Media;
+ 
+ public static class ClipStart
+ {
+diff --git a/src/ServidorCameras.Core/Media/EventWatch.cs b/src/Ocelo.Core/Media/EventWatch.cs
+similarity index 95%
+rename from src/ServidorCameras.Core/Media/EventWatch.cs
+rename to src/Ocelo.Core/Media/EventWatch.cs
+index 17c0807..b722f54 100644
+--- a/src/ServidorCameras.Core/Media/EventWatch.cs
++++ b/src/Ocelo.Core/Media/EventWatch.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Media;
++namespace Ocelo.Core.Media;
+ 
+ /// <summary>
+ /// Quando a escuta de eventos de um aparelho conta como caída, para avisar quem integra: com a escuta fora, nem movimento chega
+diff --git a/src/ServidorCameras.Core/Media/IMediaEngine.cs b/src/Ocelo.Core/Media/IMediaEngine.cs
+similarity index 99%
+rename from src/ServidorCameras.Core/Media/IMediaEngine.cs
+rename to src/Ocelo.Core/Media/IMediaEngine.cs
+index 9600586..89dcc58 100644
+--- a/src/ServidorCameras.Core/Media/IMediaEngine.cs
++++ b/src/Ocelo.Core/Media/IMediaEngine.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Media;
++namespace Ocelo.Core.Media;
+ 
+ /// <summary>Um caminho de mídia desejado: de onde puxar, se grava e como puxar o RTSP (null = <see cref="RtspTransport.Tcp"/>).</summary>
+ public sealed record MediaPathSpec(string Name, Uri Source, bool Record, RtspTransport? Transport = null);
+diff --git a/src/ServidorCameras.Core/Media/IMediaEngineProcess.cs b/src/Ocelo.Core/Media/IMediaEngineProcess.cs
+similarity index 97%
+rename from src/ServidorCameras.Core/Media/IMediaEngineProcess.cs
+rename to src/Ocelo.Core/Media/IMediaEngineProcess.cs
+index a622433..c26365d 100644
+--- a/src/ServidorCameras.Core/Media/IMediaEngineProcess.cs
++++ b/src/Ocelo.Core/Media/IMediaEngineProcess.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Core.Media;
++namespace Ocelo.Core.Media;
+ 
+ /// <summary>O processo do motor (hoje o MediaMTX supervisionado): se está rodando e quantas vezes voltou.</summary>
+ public interface IMediaEngineProcess
+diff --git a/src/ServidorCameras.Core/Media/MotionTracker.cs b/src/Ocelo.Core/Media/MotionTracker.cs
+similarity index 97%
+rename from src/ServidorCameras.Core/Media/MotionTracker.cs
+rename to src/Ocelo.Core/Media/MotionTracker.cs
+index 5de2a31..4bf46c0 100644
+--- a/src/ServidorCameras.Core/Media/MotionTracker.cs
++++ b/src/Ocelo.Core/Media/MotionTracker.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Drivers;
++using Ocelo.Core.Drivers;
+ 
+-namespace ServidorCameras.Core.Media;
++namespace Ocelo.Core.Media;
+ 
+ /// <summary>Um intervalo de movimento (ou outro alarme) de uma câmera abriu (<see cref="End"/> null) ou fechou.</summary>
+ public sealed record MotionChange(string CameraId, string Kind, DateTimeOffset Start, DateTimeOffset? End);
+diff --git a/src/ServidorCameras.Core/Media/RecordingProfile.cs b/src/Ocelo.Core/Media/RecordingProfile.cs
+similarity index 98%
+rename from src/ServidorCameras.Core/Media/RecordingProfile.cs
+rename to src/Ocelo.Core/Media/RecordingProfile.cs
+index bceb61d..1845716 100644
+--- a/src/ServidorCameras.Core/Media/RecordingProfile.cs
++++ b/src/Ocelo.Core/Media/RecordingProfile.cs
+@@ -1,6 +1,6 @@
+ using System.Globalization;
+ 
+-namespace ServidorCameras.Core.Media;
++namespace Ocelo.Core.Media;
+ 
+ /// <summary>
+ /// O que está de fato num arquivo gravado, lido das caixas (nada decodificado). <see cref="KeyframeSeconds"/>: intervalo médio
+diff --git a/src/ServidorCameras.Core/Media/RecordingWatch.cs b/src/Ocelo.Core/Media/RecordingWatch.cs
+similarity index 98%
+rename from src/ServidorCameras.Core/Media/RecordingWatch.cs
+rename to src/Ocelo.Core/Media/RecordingWatch.cs
+index 9adb8d1..0f54773 100644
+--- a/src/ServidorCameras.Core/Media/RecordingWatch.cs
++++ b/src/Ocelo.Core/Media/RecordingWatch.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Media;
++namespace Ocelo.Core.Media;
+ 
+ /// <summary>
+ /// Se a gravação de uma câmera está andando. <see cref="Off"/>: não deve gravar (gravar desligado ou câmera desativada);
+diff --git a/src/ServidorCameras.Core/Media/RtspTransport.cs b/src/Ocelo.Core/Media/RtspTransport.cs
+similarity index 93%
+rename from src/ServidorCameras.Core/Media/RtspTransport.cs
+rename to src/Ocelo.Core/Media/RtspTransport.cs
+index 3bce3a9..60747f9 100644
+--- a/src/ServidorCameras.Core/Media/RtspTransport.cs
++++ b/src/Ocelo.Core/Media/RtspTransport.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Media;
++namespace Ocelo.Core.Media;
+ 
+ /// <summary>
+ /// Como o motor puxa o RTSP da câmera. Ajuste por câmera, para quando o fluxo pede (UDP perdendo pacote, câmera que só fala
+diff --git a/src/ServidorCameras.Core/Media/StreamTraits.cs b/src/Ocelo.Core/Media/StreamTraits.cs
+similarity index 97%
+rename from src/ServidorCameras.Core/Media/StreamTraits.cs
+rename to src/Ocelo.Core/Media/StreamTraits.cs
+index 928a979..c3c6468 100644
+--- a/src/ServidorCameras.Core/Media/StreamTraits.cs
++++ b/src/Ocelo.Core/Media/StreamTraits.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Media;
++namespace Ocelo.Core.Media;
+ 
+ /// <summary>Nomes neutros de codec de vídeo (o adaptador traduz os do motor para estes).</summary>
+ public static class VideoCodec
+diff --git a/src/ServidorCameras.Core/Media/SubstreamCheck.cs b/src/Ocelo.Core/Media/SubstreamCheck.cs
+similarity index 97%
+rename from src/ServidorCameras.Core/Media/SubstreamCheck.cs
+rename to src/Ocelo.Core/Media/SubstreamCheck.cs
+index 680baa3..24612d6 100644
+--- a/src/ServidorCameras.Core/Media/SubstreamCheck.cs
++++ b/src/Ocelo.Core/Media/SubstreamCheck.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Media;
++namespace Ocelo.Core.Media;
+ 
+ /// <summary>
+ /// Um caminho como o motor o observou: o vídeo (<see cref="StreamTraits"/>, do SPS) e o bitrate médio desde que ficou online
+diff --git a/src/ServidorCameras.Core/ServidorCameras.Core.csproj b/src/Ocelo.Core/Ocelo.Core.csproj
+similarity index 100%
+rename from src/ServidorCameras.Core/ServidorCameras.Core.csproj
+rename to src/Ocelo.Core/Ocelo.Core.csproj
+diff --git a/src/ServidorCameras.Core/Retention/CameraRetention.cs b/src/Ocelo.Core/Retention/CameraRetention.cs
+similarity index 98%
+rename from src/ServidorCameras.Core/Retention/CameraRetention.cs
+rename to src/Ocelo.Core/Retention/CameraRetention.cs
+index 229c3a4..f41f9b3 100644
+--- a/src/ServidorCameras.Core/Retention/CameraRetention.cs
++++ b/src/Ocelo.Core/Retention/CameraRetention.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Retention;
++namespace Ocelo.Core.Retention;
+ 
+ /// <summary>
+ /// Retenção própria de uma câmera, por cima da do hub (<see cref="RetentionPolicy"/>): campo null = o do hub. Ex.: LPR guarda
+diff --git a/src/ServidorCameras.Core/Retention/ClockGuard.cs b/src/Ocelo.Core/Retention/ClockGuard.cs
+similarity index 98%
+rename from src/ServidorCameras.Core/Retention/ClockGuard.cs
+rename to src/Ocelo.Core/Retention/ClockGuard.cs
+index 1dbf8a7..0b1f543 100644
+--- a/src/ServidorCameras.Core/Retention/ClockGuard.cs
++++ b/src/Ocelo.Core/Retention/ClockGuard.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Retention;
++namespace Ocelo.Core.Retention;
+ 
+ /// <summary>Por que a retenção parou de apagar por idade (None = não parou).</summary>
+ public enum ClockHold { None, JumpedForward, JumpedBack, LongGap, HubClockWrong }
+diff --git a/src/ServidorCameras.Core/Retention/DiskHealth.cs b/src/Ocelo.Core/Retention/DiskHealth.cs
+similarity index 99%
+rename from src/ServidorCameras.Core/Retention/DiskHealth.cs
+rename to src/Ocelo.Core/Retention/DiskHealth.cs
+index 7669411..e3990c6 100644
+--- a/src/ServidorCameras.Core/Retention/DiskHealth.cs
++++ b/src/Ocelo.Core/Retention/DiskHealth.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Retention;
++namespace Ocelo.Core.Retention;
+ 
+ public enum DiskHealthState { Ok, Warning, Failing }
+ 
+diff --git a/src/ServidorCameras.Core/Retention/HubSettings.cs b/src/Ocelo.Core/Retention/HubSettings.cs
+similarity index 98%
+rename from src/ServidorCameras.Core/Retention/HubSettings.cs
+rename to src/Ocelo.Core/Retention/HubSettings.cs
+index 912bdd0..c180926 100644
+--- a/src/ServidorCameras.Core/Retention/HubSettings.cs
++++ b/src/Ocelo.Core/Retention/HubSettings.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Retention;
++namespace Ocelo.Core.Retention;
+ 
+ /// <summary>
+ /// O que se ajusta com o hub rodando (GET/PUT /system/settings): a retenção por espaço, a duração de cada arquivo
+diff --git a/src/ServidorCameras.Core/Retention/KeyframeAging.cs b/src/Ocelo.Core/Retention/KeyframeAging.cs
+similarity index 97%
+rename from src/ServidorCameras.Core/Retention/KeyframeAging.cs
+rename to src/Ocelo.Core/Retention/KeyframeAging.cs
+index 2d5b193..a5c65ae 100644
+--- a/src/ServidorCameras.Core/Retention/KeyframeAging.cs
++++ b/src/Ocelo.Core/Retention/KeyframeAging.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Retention;
++namespace Ocelo.Core.Retention;
+ 
+ /// <summary>Quais arquivos de uma câmera já podem ficar só com os quadros-chave (<see cref="CameraRetention.KeyframesOnlyAfterDays"/>).</summary>
+ public static class KeyframeAging
+diff --git a/src/ServidorCameras.Core/Retention/RecordingFiles.cs b/src/Ocelo.Core/Retention/RecordingFiles.cs
+similarity index 95%
+rename from src/ServidorCameras.Core/Retention/RecordingFiles.cs
+rename to src/Ocelo.Core/Retention/RecordingFiles.cs
+index e4b27bc..b8eec4d 100644
+--- a/src/ServidorCameras.Core/Retention/RecordingFiles.cs
++++ b/src/Ocelo.Core/Retention/RecordingFiles.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Retention;
++namespace Ocelo.Core.Retention;
+ 
+ public static class RecordingFiles
+ {
+diff --git a/src/ServidorCameras.Core/Retention/RecordingHold.cs b/src/Ocelo.Core/Retention/RecordingHold.cs
+similarity index 97%
+rename from src/ServidorCameras.Core/Retention/RecordingHold.cs
+rename to src/Ocelo.Core/Retention/RecordingHold.cs
+index e42faeb..cf094f9 100644
+--- a/src/ServidorCameras.Core/Retention/RecordingHold.cs
++++ b/src/Ocelo.Core/Retention/RecordingHold.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Retention;
++namespace Ocelo.Core.Retention;
+ 
+ /// <summary>
+ /// Trecho protegido de uma câmera (incidente, pedido de cópia): a retenção não apaga os arquivos que tocam o intervalo,
+diff --git a/src/ServidorCameras.Core/Retention/RetentionPlanner.cs b/src/Ocelo.Core/Retention/RetentionPlanner.cs
+similarity index 99%
+rename from src/ServidorCameras.Core/Retention/RetentionPlanner.cs
+rename to src/Ocelo.Core/Retention/RetentionPlanner.cs
+index 04dc207..b2b3cc8 100644
+--- a/src/ServidorCameras.Core/Retention/RetentionPlanner.cs
++++ b/src/Ocelo.Core/Retention/RetentionPlanner.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Retention;
++namespace Ocelo.Core.Retention;
+ 
+ /// <summary>Um arquivo de gravação no disco.</summary>
+ public sealed record RecordingFile(string Path, string FilePath, DateTimeOffset Start, long SizeBytes);
+diff --git a/src/ServidorCameras.Core/Retention/StorageReport.cs b/src/Ocelo.Core/Retention/StorageReport.cs
+similarity index 99%
+rename from src/ServidorCameras.Core/Retention/StorageReport.cs
+rename to src/Ocelo.Core/Retention/StorageReport.cs
+index 03253be..7d9588a 100644
+--- a/src/ServidorCameras.Core/Retention/StorageReport.cs
++++ b/src/Ocelo.Core/Retention/StorageReport.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Core.Retention;
++namespace Ocelo.Core.Retention;
+ 
+ /// <summary>
+ /// O que um caminho (câmera) ocupa no disco. <see cref="BytesPerDay"/>: ritmo das últimas 24 h (com menos de um dia gravado,
+diff --git a/src/ServidorCameras.Drivers/BrandClock.cs b/src/Ocelo.Drivers/BrandClock.cs
+similarity index 98%
+rename from src/ServidorCameras.Drivers/BrandClock.cs
+rename to src/Ocelo.Drivers/BrandClock.cs
+index 70f6114..c4da607 100644
+--- a/src/ServidorCameras.Drivers/BrandClock.cs
++++ b/src/Ocelo.Drivers/BrandClock.cs
+@@ -3,9 +3,9 @@ using System.Net;
+ using System.Text;
+ using System.Text.RegularExpressions;
+ using System.Xml.Linq;
+-using ServidorCameras.Core.Drivers;
++using Ocelo.Core.Drivers;
+ 
+-namespace ServidorCameras.Drivers;
++namespace Ocelo.Drivers;
+ 
+ /// <summary>Como a marca lê e acerta o relógio (porta HTTP do cadastro). None = pelo ONVIF, se houver.</summary>
+ public enum ClockProtocol { None, HikvisionIsapi }
+diff --git a/src/ServidorCameras.Drivers/BrandEvents.cs b/src/Ocelo.Drivers/BrandEvents.cs
+similarity index 99%
+rename from src/ServidorCameras.Drivers/BrandEvents.cs
+rename to src/Ocelo.Drivers/BrandEvents.cs
+index 2621706..6609ecb 100644
+--- a/src/ServidorCameras.Drivers/BrandEvents.cs
++++ b/src/Ocelo.Drivers/BrandEvents.cs
+@@ -4,9 +4,9 @@ using System.Runtime.CompilerServices;
+ using System.Text;
+ using System.Text.RegularExpressions;
+ using System.Xml.Linq;
+-using ServidorCameras.Core.Drivers;
++using Ocelo.Core.Drivers;
+ 
+-namespace ServidorCameras.Drivers;
++namespace Ocelo.Drivers;
+ 
+ /// <summary>Como a marca entrega eventos (dado da <see cref="BrandTemplate"/>, não classe).</summary>
+ public enum EventProtocol { None, HikvisionAlertStream, DahuaEventManager }
+diff --git a/src/ServidorCameras.Drivers/HttpSnapshot.cs b/src/Ocelo.Drivers/HttpSnapshot.cs
+similarity index 99%
+rename from src/ServidorCameras.Drivers/HttpSnapshot.cs
+rename to src/Ocelo.Drivers/HttpSnapshot.cs
+index 54ff2b8..74da852 100644
+--- a/src/ServidorCameras.Drivers/HttpSnapshot.cs
++++ b/src/Ocelo.Drivers/HttpSnapshot.cs
+@@ -1,7 +1,7 @@
+ using System.Collections.Concurrent;
+ using System.Net;
+ 
+-namespace ServidorCameras.Drivers;
++namespace Ocelo.Drivers;
+ 
+ /// <summary>
+ /// JPEG pela URL HTTP(S) da câmera (Digest ou Basic): mais rápido que decodificar e sem CPU no servidor.
+diff --git a/src/ServidorCameras.Drivers/ServidorCameras.Drivers.csproj b/src/Ocelo.Drivers/Ocelo.Drivers.csproj
+similarity index 69%
+rename from src/ServidorCameras.Drivers/ServidorCameras.Drivers.csproj
+rename to src/Ocelo.Drivers/Ocelo.Drivers.csproj
+index 2cf4c6b..67e7b63 100644
+--- a/src/ServidorCameras.Drivers/ServidorCameras.Drivers.csproj
++++ b/src/Ocelo.Drivers/Ocelo.Drivers.csproj
+@@ -1,6 +1,6 @@
+ <Project Sdk="Microsoft.NET.Sdk">
+   <!-- drivers de câmera com padrões abertos (RTSP, HTTP, ONVIF). Só o Core e o BCL: HttpClient e XLinq, sem pacote -->
+   <ItemGroup>
+-    <ProjectReference Include="..\ServidorCameras.Core\ServidorCameras.Core.csproj" />
++    <ProjectReference Include="..\Ocelo.Core\Ocelo.Core.csproj" />
+   </ItemGroup>
+ </Project>
+diff --git a/src/ServidorCameras.Drivers/Onvif/HttpDigest.cs b/src/Ocelo.Drivers/Onvif/HttpDigest.cs
+similarity index 98%
+rename from src/ServidorCameras.Drivers/Onvif/HttpDigest.cs
+rename to src/Ocelo.Drivers/Onvif/HttpDigest.cs
+index 1581365..3e14e17 100644
+--- a/src/ServidorCameras.Drivers/Onvif/HttpDigest.cs
++++ b/src/Ocelo.Drivers/Onvif/HttpDigest.cs
+@@ -2,7 +2,7 @@ using System.Security.Cryptography;
+ using System.Text;
+ using System.Text.RegularExpressions;
+ 
+-namespace ServidorCameras.Drivers.Onvif;
++namespace Ocelo.Drivers.Onvif;
+ 
+ /// <summary>
+ /// Autenticação HTTP Digest (RFC 7616) para câmeras que pedem Digest no ONVIF em vez de (ou além do) WS-UsernameToken.
+diff --git a/src/ServidorCameras.Drivers/Onvif/OnvifClient.cs b/src/Ocelo.Drivers/Onvif/OnvifClient.cs
+similarity index 99%
+rename from src/ServidorCameras.Drivers/Onvif/OnvifClient.cs
+rename to src/Ocelo.Drivers/Onvif/OnvifClient.cs
+index 70768a8..a87f668 100644
+--- a/src/ServidorCameras.Drivers/Onvif/OnvifClient.cs
++++ b/src/Ocelo.Drivers/Onvif/OnvifClient.cs
+@@ -4,10 +4,10 @@ using System.Runtime.CompilerServices;
+ using System.Text;
+ using System.Xml;
+ using System.Xml.Linq;
+-using ServidorCameras.Core.Drivers;
+-using static ServidorCameras.Drivers.Onvif.OnvifSoap;
++using Ocelo.Core.Drivers;
++using static Ocelo.Drivers.Onvif.OnvifSoap;
+ 
+-namespace ServidorCameras.Drivers.Onvif;
++namespace Ocelo.Drivers.Onvif;
+ 
+ /// <summary>
+ /// Um perfil de mídia da câmera: o que ele entrega e de onde (URLs sem credenciais). <see cref="Source"/>: a entrada de
+diff --git a/src/ServidorCameras.Drivers/Onvif/OnvifDriver.cs b/src/Ocelo.Drivers/Onvif/OnvifDriver.cs
+similarity index 98%
+rename from src/ServidorCameras.Drivers/Onvif/OnvifDriver.cs
+rename to src/Ocelo.Drivers/Onvif/OnvifDriver.cs
+index d7a74ad..7f9be80 100644
+--- a/src/ServidorCameras.Drivers/Onvif/OnvifDriver.cs
++++ b/src/Ocelo.Drivers/Onvif/OnvifDriver.cs
+@@ -1,7 +1,7 @@
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
+ 
+-namespace ServidorCameras.Drivers.Onvif;
++namespace Ocelo.Drivers.Onvif;
+ 
+ /// <summary>
+ /// ONVIF só no cadastro (decisão de 14/10): o probe pergunta à câmera os perfis e preenche as URLs que ela mesma
+diff --git a/src/ServidorCameras.Drivers/Onvif/OnvifSoap.cs b/src/Ocelo.Drivers/Onvif/OnvifSoap.cs
+similarity index 98%
+rename from src/ServidorCameras.Drivers/Onvif/OnvifSoap.cs
+rename to src/Ocelo.Drivers/Onvif/OnvifSoap.cs
+index 0bc1102..fd9c948 100644
+--- a/src/ServidorCameras.Drivers/Onvif/OnvifSoap.cs
++++ b/src/Ocelo.Drivers/Onvif/OnvifSoap.cs
+@@ -1,9 +1,9 @@
+ using System.Security.Cryptography;
+ using System.Text;
+ using System.Xml.Linq;
+-using ServidorCameras.Core.Drivers;
++using Ocelo.Core.Drivers;
+ 
+-namespace ServidorCameras.Drivers.Onvif;
++namespace Ocelo.Drivers.Onvif;
+ 
+ /// <summary>Envelope SOAP 1.2 do ONVIF e autenticação WS-UsernameToken (PasswordDigest).</summary>
+ public static class OnvifSoap
+diff --git a/src/ServidorCameras.Drivers/Onvif/WsDiscovery.cs b/src/Ocelo.Drivers/Onvif/WsDiscovery.cs
+similarity index 99%
+rename from src/ServidorCameras.Drivers/Onvif/WsDiscovery.cs
+rename to src/Ocelo.Drivers/Onvif/WsDiscovery.cs
+index f086b64..fa72e8f 100644
+--- a/src/ServidorCameras.Drivers/Onvif/WsDiscovery.cs
++++ b/src/Ocelo.Drivers/Onvif/WsDiscovery.cs
+@@ -5,7 +5,7 @@ using System.Text;
+ using System.Xml;
+ using System.Xml.Linq;
+ 
+-namespace ServidorCameras.Drivers.Onvif;
++namespace Ocelo.Drivers.Onvif;
+ 
+ /// <summary>Aparelho que respondeu ao Probe: onde fica o serviço de dispositivo e o que ele diz ser.</summary>
+ public sealed record DiscoveredDevice(string Id, string Host, IReadOnlyList<string> XAddrs, string? Name, string? Hardware);
+diff --git a/src/ServidorCameras.Drivers/RtspDriver.cs b/src/Ocelo.Drivers/RtspDriver.cs
+similarity index 91%
+rename from src/ServidorCameras.Drivers/RtspDriver.cs
+rename to src/Ocelo.Drivers/RtspDriver.cs
+index 60767ba..c9985d7 100644
+--- a/src/ServidorCameras.Drivers/RtspDriver.cs
++++ b/src/Ocelo.Drivers/RtspDriver.cs
+@@ -1,7 +1,7 @@
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
+ 
+-namespace ServidorCameras.Drivers;
++namespace Ocelo.Drivers;
+ 
+ /// <summary>Qualquer câmera com RTSP: quem cadastra informa as URLs. É o "genérico" (antes Vendor.Generic).</summary>
+ public sealed class RtspDriver : ICameraDriver, ISnapshotCapability
+diff --git a/src/ServidorCameras.Drivers/SafeXml.cs b/src/Ocelo.Drivers/SafeXml.cs
+similarity index 97%
+rename from src/ServidorCameras.Drivers/SafeXml.cs
+rename to src/Ocelo.Drivers/SafeXml.cs
+index 888f9da..adcba10 100644
+--- a/src/ServidorCameras.Drivers/SafeXml.cs
++++ b/src/Ocelo.Drivers/SafeXml.cs
+@@ -1,7 +1,7 @@
+ using System.Xml;
+ using System.Xml.Linq;
+ 
+-namespace ServidorCameras.Drivers;
++namespace Ocelo.Drivers;
+ 
+ /// <summary>
+ /// XML que vem da câmera (ONVIF, ISAPI, descoberta por multicast, que qualquer um na rede pode mandar): DTD proibido, nenhuma
+diff --git a/src/ServidorCameras.Drivers/StandardDrivers.cs b/src/Ocelo.Drivers/StandardDrivers.cs
+similarity index 77%
+rename from src/ServidorCameras.Drivers/StandardDrivers.cs
+rename to src/Ocelo.Drivers/StandardDrivers.cs
+index 195a5c0..210b66c 100644
+--- a/src/ServidorCameras.Drivers/StandardDrivers.cs
++++ b/src/Ocelo.Drivers/StandardDrivers.cs
+@@ -1,7 +1,7 @@
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Drivers.Onvif;
++using Ocelo.Core.Drivers;
++using Ocelo.Drivers.Onvif;
+ 
+-namespace ServidorCameras.Drivers;
++namespace Ocelo.Drivers;
+ 
+ /// <summary>Os drivers de padrões abertos que vêm com o hub. Driver de SDK proprietário entra como mais um <see cref="ICameraDriver"/>.</summary>
+ public static class StandardDrivers
+diff --git a/src/ServidorCameras.Drivers/TemplateDriver.cs b/src/Ocelo.Drivers/TemplateDriver.cs
+similarity index 98%
+rename from src/ServidorCameras.Drivers/TemplateDriver.cs
+rename to src/Ocelo.Drivers/TemplateDriver.cs
+index f3e2404..573eb0f 100644
+--- a/src/ServidorCameras.Drivers/TemplateDriver.cs
++++ b/src/Ocelo.Drivers/TemplateDriver.cs
+@@ -1,8 +1,8 @@
+ using System.Runtime.CompilerServices;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
+ 
+-namespace ServidorCameras.Drivers;
++namespace Ocelo.Drivers;
+ 
+ /// <summary>
+ /// Marca com padrão de URL conhecido, como dado: caminhos com <c>{ch}</c> no lugar do canal (só padrões abertos, RTSP/HTTP,
+diff --git a/src/ServidorCameras.Drivers/UrlFields.cs b/src/Ocelo.Drivers/UrlFields.cs
+similarity index 91%
+rename from src/ServidorCameras.Drivers/UrlFields.cs
+rename to src/Ocelo.Drivers/UrlFields.cs
+index 445f0fc..d7e9349 100644
+--- a/src/ServidorCameras.Drivers/UrlFields.cs
++++ b/src/Ocelo.Drivers/UrlFields.cs
+@@ -1,7 +1,7 @@
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
+ 
+-namespace ServidorCameras.Drivers;
++namespace Ocelo.Drivers;
+ 
+ /// <summary>Campos de URL que vários drivers têm (mesmos nomes em todos: a API fica previsível para o integrador).</summary>
+ public static class UrlFields
+diff --git a/src/ServidorCameras.MediaMtx/Fmp4Inspector.cs b/src/Ocelo.MediaMtx/Fmp4Inspector.cs
+similarity index 99%
+rename from src/ServidorCameras.MediaMtx/Fmp4Inspector.cs
+rename to src/Ocelo.MediaMtx/Fmp4Inspector.cs
+index 145cf76..8ea2655 100644
+--- a/src/ServidorCameras.MediaMtx/Fmp4Inspector.cs
++++ b/src/Ocelo.MediaMtx/Fmp4Inspector.cs
+@@ -1,8 +1,8 @@
+ using System.Buffers.Binary;
+ using System.Text;
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// Lê de um fMP4 gravado o que interessa para avisar sobre a câmera (<see cref="RecordingProfile"/>): codec de cada trilha
+diff --git a/src/ServidorCameras.MediaMtx/Fmp4Repair.cs b/src/Ocelo.MediaMtx/Fmp4Repair.cs
+similarity index 99%
+rename from src/ServidorCameras.MediaMtx/Fmp4Repair.cs
+rename to src/Ocelo.MediaMtx/Fmp4Repair.cs
+index 692db53..ebec9c3 100644
+--- a/src/ServidorCameras.MediaMtx/Fmp4Repair.cs
++++ b/src/Ocelo.MediaMtx/Fmp4Repair.cs
+@@ -1,7 +1,7 @@
+ using System.Buffers.Binary;
+ using System.Text;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>O que o reparo fez com um arquivo gravado.</summary>
+ public enum RepairAction { None, Truncated, Deleted }
+diff --git a/src/ServidorCameras.MediaMtx/Fmp4Stitcher.cs b/src/Ocelo.MediaMtx/Fmp4Stitcher.cs
+similarity index 99%
+rename from src/ServidorCameras.MediaMtx/Fmp4Stitcher.cs
+rename to src/Ocelo.MediaMtx/Fmp4Stitcher.cs
+index ece5b66..6054b39 100644
+--- a/src/ServidorCameras.MediaMtx/Fmp4Stitcher.cs
++++ b/src/Ocelo.MediaMtx/Fmp4Stitcher.cs
+@@ -1,7 +1,7 @@
+ using System.Buffers.Binary;
+ using System.IO.Pipelines;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// Cola em um só MP4 fragmentado vários pedaços pedidos ao <c>get</c> do MediaMTX (format=fmp4), que para em cada emenda
+diff --git a/src/ServidorCameras.MediaMtx/Fmp4Thinner.cs b/src/Ocelo.MediaMtx/Fmp4Thinner.cs
+similarity index 99%
+rename from src/ServidorCameras.MediaMtx/Fmp4Thinner.cs
+rename to src/Ocelo.MediaMtx/Fmp4Thinner.cs
+index 28d98c0..372a882 100644
+--- a/src/ServidorCameras.MediaMtx/Fmp4Thinner.cs
++++ b/src/Ocelo.MediaMtx/Fmp4Thinner.cs
+@@ -1,6 +1,6 @@
+ using System.Buffers.Binary;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// Deixa um arquivo gravado pelo MediaMTX (fMP4: ftyp+moov e depois moof+mdat por pedaço) só com os quadros-chave do vídeo,
+diff --git a/src/ServidorCameras.MediaMtx/MediaMtxAuth.cs b/src/Ocelo.MediaMtx/MediaMtxAuth.cs
+similarity index 95%
+rename from src/ServidorCameras.MediaMtx/MediaMtxAuth.cs
+rename to src/Ocelo.MediaMtx/MediaMtxAuth.cs
+index 3507ff2..5d73e27 100644
+--- a/src/ServidorCameras.MediaMtx/MediaMtxAuth.cs
++++ b/src/Ocelo.MediaMtx/MediaMtxAuth.cs
+@@ -2,9 +2,9 @@ using System.Web;
+ using Microsoft.AspNetCore.Builder;
+ using Microsoft.AspNetCore.Http;
+ using Microsoft.AspNetCore.Routing;
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>Corpo que o MediaMTX envia a cada tentativa de acesso (authMethod: http).</summary>
+ public sealed record MediaMtxAuthRequest(string? User, string? Password, string? Ip, string? Action, string? Path,
+diff --git a/src/ServidorCameras.MediaMtx/MediaMtxConfigWriter.cs b/src/Ocelo.MediaMtx/MediaMtxConfigWriter.cs
+similarity index 99%
+rename from src/ServidorCameras.MediaMtx/MediaMtxConfigWriter.cs
+rename to src/Ocelo.MediaMtx/MediaMtxConfigWriter.cs
+index 646448c..046c01d 100644
+--- a/src/ServidorCameras.MediaMtx/MediaMtxConfigWriter.cs
++++ b/src/Ocelo.MediaMtx/MediaMtxConfigWriter.cs
+@@ -1,7 +1,7 @@
+ using System.Globalization;
+ using System.Text;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// Gera o mediamtx.yml base. Os caminhos (câmeras) NÃO ficam no arquivo: entram pela API
+diff --git a/src/ServidorCameras.MediaMtx/MediaMtxCredential.cs b/src/Ocelo.MediaMtx/MediaMtxCredential.cs
+similarity index 97%
+rename from src/ServidorCameras.MediaMtx/MediaMtxCredential.cs
+rename to src/Ocelo.MediaMtx/MediaMtxCredential.cs
+index a452cac..af6d2c7 100644
+--- a/src/ServidorCameras.MediaMtx/MediaMtxCredential.cs
++++ b/src/Ocelo.MediaMtx/MediaMtxCredential.cs
+@@ -2,7 +2,7 @@ using System.Net.Http.Headers;
+ using System.Security.Cryptography;
+ using System.Text;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// Usuário e senha com que o servidor fala com o MediaMTX (API, playback, HLS/WHEP pelo repasse, RTSP do snapshot e do SPS).
+diff --git a/src/ServidorCameras.MediaMtx/MediaMtxEngine.cs b/src/Ocelo.MediaMtx/MediaMtxEngine.cs
+similarity index 99%
+rename from src/ServidorCameras.MediaMtx/MediaMtxEngine.cs
+rename to src/Ocelo.MediaMtx/MediaMtxEngine.cs
+index 0ebd96c..a0f4026 100644
+--- a/src/ServidorCameras.MediaMtx/MediaMtxEngine.cs
++++ b/src/Ocelo.MediaMtx/MediaMtxEngine.cs
+@@ -5,10 +5,10 @@ using System.Net.Http.Json;
+ using System.Text.Json;
+ using Microsoft.Extensions.Logging;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Drivers;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// Adaptador do <see cref="IMediaEngine"/> para a API v3 do MediaMTX (testado com v1.21.2; antes de 22/10, v1.9.3). Fala com
+diff --git a/src/ServidorCameras.MediaMtx/MediaMtxOptions.cs b/src/Ocelo.MediaMtx/MediaMtxOptions.cs
+similarity index 99%
+rename from src/ServidorCameras.MediaMtx/MediaMtxOptions.cs
+rename to src/Ocelo.MediaMtx/MediaMtxOptions.cs
+index a3e1f9c..3ed8125 100644
+--- a/src/ServidorCameras.MediaMtx/MediaMtxOptions.cs
++++ b/src/Ocelo.MediaMtx/MediaMtxOptions.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ public sealed class MediaMtxOptions
+ {
+diff --git a/src/ServidorCameras.MediaMtx/MediaMtxProcessHost.cs b/src/Ocelo.MediaMtx/MediaMtxProcessHost.cs
+similarity index 98%
+rename from src/ServidorCameras.MediaMtx/MediaMtxProcessHost.cs
+rename to src/Ocelo.MediaMtx/MediaMtxProcessHost.cs
+index efd15cb..3f60a8d 100644
+--- a/src/ServidorCameras.MediaMtx/MediaMtxProcessHost.cs
++++ b/src/Ocelo.MediaMtx/MediaMtxProcessHost.cs
+@@ -2,10 +2,10 @@ using System.Diagnostics;
+ using Microsoft.Extensions.Hosting;
+ using Microsoft.Extensions.Logging;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Drivers;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// Sobe o MediaMTX como processo filho e o mantém vivo: se cair, reinicia com espera crescente (1 s → 30 s).
+diff --git a/src/ServidorCameras.MediaMtx/MediaMtxProxy.cs b/src/Ocelo.MediaMtx/MediaMtxProxy.cs
+similarity index 99%
+rename from src/ServidorCameras.MediaMtx/MediaMtxProxy.cs
+rename to src/Ocelo.MediaMtx/MediaMtxProxy.cs
+index b57d399..4236818 100644
+--- a/src/ServidorCameras.MediaMtx/MediaMtxProxy.cs
++++ b/src/Ocelo.MediaMtx/MediaMtxProxy.cs
+@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Routing;
+ using Microsoft.Extensions.DependencyInjection;
+ using Microsoft.Extensions.Options;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// Repasse do HTTP do motor pela porta da API: WHEP (sinalização do WebRTC: oferta, ICE, encerrar) em
+diff --git a/src/ServidorCameras.MediaMtx/MediaMtxRecordingStore.cs b/src/Ocelo.MediaMtx/MediaMtxRecordingStore.cs
+similarity index 97%
+rename from src/ServidorCameras.MediaMtx/MediaMtxRecordingStore.cs
+rename to src/Ocelo.MediaMtx/MediaMtxRecordingStore.cs
+index 5311bbb..dc41222 100644
+--- a/src/ServidorCameras.MediaMtx/MediaMtxRecordingStore.cs
++++ b/src/Ocelo.MediaMtx/MediaMtxRecordingStore.cs
+@@ -1,10 +1,10 @@
+ using System.Collections.Concurrent;
+ using Microsoft.Extensions.Logging;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Media;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>As gravações do MediaMTX na pasta configurada.</summary>
+ public sealed class MediaMtxRecordingStore(IOptions<MediaMtxOptions> options, ILogger<MediaMtxRecordingStore>? log = null) : IRecordingStore
+diff --git a/src/ServidorCameras.MediaMtx/MediaMtxStreamProbe.cs b/src/Ocelo.MediaMtx/MediaMtxStreamProbe.cs
+similarity index 97%
+rename from src/ServidorCameras.MediaMtx/MediaMtxStreamProbe.cs
+rename to src/Ocelo.MediaMtx/MediaMtxStreamProbe.cs
+index 137a81f..99d9f5b 100644
+--- a/src/ServidorCameras.MediaMtx/MediaMtxStreamProbe.cs
++++ b/src/Ocelo.MediaMtx/MediaMtxStreamProbe.cs
+@@ -4,10 +4,10 @@ using System.Net.Sockets;
+ using System.Text;
+ using Microsoft.Extensions.Logging;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Drivers;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// Completa o <see cref="StreamTraits"/> (B-frames, resolução) com o SPS do SDP: um DESCRIBE no RTSP local do motor
+diff --git a/src/ServidorCameras.MediaMtx/MediaMtxTracks.cs b/src/Ocelo.MediaMtx/MediaMtxTracks.cs
+similarity index 97%
+rename from src/ServidorCameras.MediaMtx/MediaMtxTracks.cs
+rename to src/Ocelo.MediaMtx/MediaMtxTracks.cs
+index 6646a5c..798b6c8 100644
+--- a/src/ServidorCameras.MediaMtx/MediaMtxTracks.cs
++++ b/src/Ocelo.MediaMtx/MediaMtxTracks.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// Tradução entre o MediaMTX 1.9.x e o contrato neutro: nomes de trilha → <see cref="StreamTraits"/>, o que cada saída
+diff --git a/src/ServidorCameras.MediaMtx/ServidorCameras.MediaMtx.csproj b/src/Ocelo.MediaMtx/Ocelo.MediaMtx.csproj
+similarity index 70%
+rename from src/ServidorCameras.MediaMtx/ServidorCameras.MediaMtx.csproj
+rename to src/Ocelo.MediaMtx/Ocelo.MediaMtx.csproj
+index 13cef4b..ea3f6ce 100644
+--- a/src/ServidorCameras.MediaMtx/ServidorCameras.MediaMtx.csproj
++++ b/src/Ocelo.MediaMtx/Ocelo.MediaMtx.csproj
+@@ -1,6 +1,6 @@
+ <Project Sdk="Microsoft.NET.Sdk">
+   <ItemGroup>
+-    <ProjectReference Include="..\ServidorCameras.Core\ServidorCameras.Core.csproj" />
++    <ProjectReference Include="..\Ocelo.Core\Ocelo.Core.csproj" />
+     <!-- Hosting/Logging vêm do shared framework: zero pacote NuGet -->
+     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+   </ItemGroup>
+diff --git a/src/ServidorCameras.MediaMtx/PlaybackSpans.cs b/src/Ocelo.MediaMtx/PlaybackSpans.cs
+similarity index 97%
+rename from src/ServidorCameras.MediaMtx/PlaybackSpans.cs
+rename to src/Ocelo.MediaMtx/PlaybackSpans.cs
+index 654a68b..5a3fb98 100644
+--- a/src/ServidorCameras.MediaMtx/PlaybackSpans.cs
++++ b/src/Ocelo.MediaMtx/PlaybackSpans.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// Junta os trechos do <c>list</c> do MediaMTX que são gravação contínua. Cada arquivo começa na hora (do relógio do
+diff --git a/src/ServidorCameras.MediaMtx/RecordingFileScanner.cs b/src/Ocelo.MediaMtx/RecordingFileScanner.cs
+similarity index 89%
+rename from src/ServidorCameras.MediaMtx/RecordingFileScanner.cs
+rename to src/Ocelo.MediaMtx/RecordingFileScanner.cs
+index ab20ee1..f35aecd 100644
+--- a/src/ServidorCameras.MediaMtx/RecordingFileScanner.cs
++++ b/src/Ocelo.MediaMtx/RecordingFileScanner.cs
+@@ -1,7 +1,7 @@
+ using System.Globalization;
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>Lê as gravações no layout do MediaMTX: {raiz}/{caminho}/{yyyy-MM-dd_HH-mm-ss-ffffff}.mp4 (hora local).</summary>
+ public static class RecordingFileScanner
+diff --git a/src/ServidorCameras.MediaMtx/RecordingIndex.cs b/src/Ocelo.MediaMtx/RecordingIndex.cs
+similarity index 99%
+rename from src/ServidorCameras.MediaMtx/RecordingIndex.cs
+rename to src/Ocelo.MediaMtx/RecordingIndex.cs
+index 3cdbfe2..065be84 100644
+--- a/src/ServidorCameras.MediaMtx/RecordingIndex.cs
++++ b/src/Ocelo.MediaMtx/RecordingIndex.cs
+@@ -1,7 +1,7 @@
+ using System.Globalization;
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// Índice das gravações em memória, para não reler a pasta inteira a cada leitura (docs/producao.md, item 28: 64 câmeras × 30
+diff --git a/src/ServidorCameras.MediaMtx/VideoParameterSets.cs b/src/Ocelo.MediaMtx/VideoParameterSets.cs
+similarity index 99%
+rename from src/ServidorCameras.MediaMtx/VideoParameterSets.cs
+rename to src/Ocelo.MediaMtx/VideoParameterSets.cs
+index 9e11fdb..5f4be1c 100644
+--- a/src/ServidorCameras.MediaMtx/VideoParameterSets.cs
++++ b/src/Ocelo.MediaMtx/VideoParameterSets.cs
+@@ -1,7 +1,7 @@
+ using System.Text.RegularExpressions;
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.MediaMtx;
++namespace Ocelo.MediaMtx;
+ 
+ /// <summary>
+ /// O que o SPS diz sem decodificar nada: resolução e se há B-frames (reordenação). <see cref="HasBFrames"/> null = o SPS
+diff --git a/src/ServidorCameras.Server/Central/CentralService.cs b/src/Ocelo.Server/Central/CentralService.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Central/CentralService.cs
+rename to src/Ocelo.Server/Central/CentralService.cs
+index 728704f..7bab284 100644
+--- a/src/ServidorCameras.Server/Central/CentralService.cs
++++ b/src/Ocelo.Server/Central/CentralService.cs
+@@ -9,10 +9,10 @@ using Microsoft.AspNetCore.Http;
+ using Microsoft.Extensions.Hosting;
+ using Microsoft.Extensions.Logging;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Security;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Central;
++namespace Ocelo.Server.Central;
+ 
+ /// <summary>O que a central pode no hub: "video" (padrão: ver e a saúde) ou "suporte" (também cadastrar e configurar).</summary>
+ public enum CentralProfile { Video, Suporte }
+diff --git a/src/ServidorCameras.Server/Central/CentralStore.cs b/src/Ocelo.Server/Central/CentralStore.cs
+similarity index 96%
+rename from src/ServidorCameras.Server/Central/CentralStore.cs
+rename to src/Ocelo.Server/Central/CentralStore.cs
+index dab80fe..cfee4b2 100644
+--- a/src/ServidorCameras.Server/Central/CentralStore.cs
++++ b/src/Ocelo.Server/Central/CentralStore.cs
+@@ -1,9 +1,9 @@
+ using System.Security.Cryptography;
+ using System.Text.Json;
+ using Microsoft.AspNetCore.DataProtection;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Central;
++namespace Ocelo.Server.Central;
+ 
+ /// <summary>
+ /// Pareamento com a central (um só por hub). <see cref="PublicUrl"/>: o endereço do local na central (as URLs que saem pelo
+diff --git a/src/ServidorCameras.Server/Central/TunnelProtocol.cs b/src/Ocelo.Server/Central/TunnelProtocol.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Central/TunnelProtocol.cs
+rename to src/Ocelo.Server/Central/TunnelProtocol.cs
+index 5455729..2a9daa5 100644
+--- a/src/ServidorCameras.Server/Central/TunnelProtocol.cs
++++ b/src/Ocelo.Server/Central/TunnelProtocol.cs
+@@ -2,7 +2,7 @@ using System.Buffers.Binary;
+ using System.Text;
+ using System.Text.Json.Serialization;
+ 
+-namespace ServidorCameras.Server.Central;
++namespace Ocelo.Server.Central;
+ 
+ /// <summary>
+ /// Protocolo do túnel hub ↔ central, v1 (docs/desenho-central-e-acesso-remoto.md, "Protocolo"). A central implementa o outro
+diff --git a/src/ServidorCameras.Server/Central/TunnelSession.cs b/src/Ocelo.Server/Central/TunnelSession.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Central/TunnelSession.cs
+rename to src/Ocelo.Server/Central/TunnelSession.cs
+index 7bfa9ea..42dff43 100644
+--- a/src/ServidorCameras.Server/Central/TunnelSession.cs
++++ b/src/Ocelo.Server/Central/TunnelSession.cs
+@@ -4,7 +4,7 @@ using System.Text.Json;
+ using System.Threading.Channels;
+ using Microsoft.Extensions.Logging;
+ 
+-namespace ServidorCameras.Server.Central;
++namespace Ocelo.Server.Central;
+ 
+ /// <summary>
+ /// Um túnel já autenticado: a central manda pedidos (vários ao mesmo tempo, cada um num fluxo) e o hub repassa cada um para a
+diff --git a/src/ServidorCameras.Server/Diagnostics/DiagnosticBundle.cs b/src/Ocelo.Server/Diagnostics/DiagnosticBundle.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Diagnostics/DiagnosticBundle.cs
+rename to src/Ocelo.Server/Diagnostics/DiagnosticBundle.cs
+index c5d0087..e43e862 100644
+--- a/src/ServidorCameras.Server/Diagnostics/DiagnosticBundle.cs
++++ b/src/Ocelo.Server/Diagnostics/DiagnosticBundle.cs
+@@ -5,9 +5,9 @@ using System.Text;
+ using System.Text.Json;
+ using System.Text.Json.Nodes;
+ using System.Text.RegularExpressions;
+-using ServidorCameras.Server.Logging;
++using Ocelo.Server.Logging;
+ 
+-namespace ServidorCameras.Server.Diagnostics;
++namespace Ocelo.Server.Diagnostics;
+ 
+ /// <summary>De onde o diagnóstico lê o que é do motor (montado na composição, que é quem conhece o motor).</summary>
+ public sealed record DiagnosticSources(string? RecordingsDirectory, string? EngineConfigFile);
+diff --git a/src/ServidorCameras.Server/Diagnostics/DiagnosticCommand.cs b/src/Ocelo.Server/Diagnostics/DiagnosticCommand.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Diagnostics/DiagnosticCommand.cs
+rename to src/Ocelo.Server/Diagnostics/DiagnosticCommand.cs
+index 1ce3516..90bffc8 100644
+--- a/src/ServidorCameras.Server/Diagnostics/DiagnosticCommand.cs
++++ b/src/Ocelo.Server/Diagnostics/DiagnosticCommand.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Server.Diagnostics;
++namespace Ocelo.Server.Diagnostics;
+ 
+ /// <summary>
+ /// <c>--diagnostico &lt;pasta&gt;</c>: o pacote de diagnóstico sem o hub rodando (o serviço não sobe, ninguém entra na interface).
+diff --git a/src/ServidorCameras.Server/Endpoints/ApiModels.cs b/src/Ocelo.Server/Endpoints/ApiModels.cs
+similarity index 96%
+rename from src/ServidorCameras.Server/Endpoints/ApiModels.cs
+rename to src/Ocelo.Server/Endpoints/ApiModels.cs
+index f124c7c..7dc9460 100644
+--- a/src/ServidorCameras.Server/Endpoints/ApiModels.cs
++++ b/src/Ocelo.Server/Endpoints/ApiModels.cs
+@@ -1,11 +1,11 @@
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Media;
++using Ocelo.Core.Retention;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ // Respostas da API v1 com nome e forma fixos (o OpenAPI descreve estes tipos; os nomes JSON são o contrato).
+ 
+diff --git a/src/ServidorCameras.Server/Endpoints/AuditEndpoints.cs b/src/Ocelo.Server/Endpoints/AuditEndpoints.cs
+similarity index 95%
+rename from src/ServidorCameras.Server/Endpoints/AuditEndpoints.cs
+rename to src/Ocelo.Server/Endpoints/AuditEndpoints.cs
+index f22afaa..122a5a6 100644
+--- a/src/ServidorCameras.Server/Endpoints/AuditEndpoints.cs
++++ b/src/Ocelo.Server/Endpoints/AuditEndpoints.cs
+@@ -1,9 +1,9 @@
+ using System.Globalization;
+ using System.Text;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ /// <summary>Leitura da auditoria (<c>audit:read</c>, que exige todas as câmeras; o modelo Administrador tem).</summary>
+ public static class AuditEndpoints
+diff --git a/src/ServidorCameras.Server/Endpoints/CameraEndpoints.cs b/src/Ocelo.Server/Endpoints/CameraEndpoints.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Endpoints/CameraEndpoints.cs
+rename to src/Ocelo.Server/Endpoints/CameraEndpoints.cs
+index 070ce41..c8c03f9 100644
+--- a/src/ServidorCameras.Server/Endpoints/CameraEndpoints.cs
++++ b/src/Ocelo.Server/Endpoints/CameraEndpoints.cs
+@@ -1,13 +1,13 @@
+ using System.Text.Json.Serialization;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
+-
+-namespace ServidorCameras.Server.Endpoints;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Core.Media;
++using Ocelo.Core.Retention;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
++
++namespace Ocelo.Server.Endpoints;
+ 
+ /// <summary>
+ /// Câmera como a API devolve: sem senha, sem os campos sensíveis do driver, com as URLs do motor mascaradas, o que ela
+diff --git a/src/ServidorCameras.Server/Endpoints/CentralEndpoints.cs b/src/Ocelo.Server/Endpoints/CentralEndpoints.cs
+similarity index 95%
+rename from src/ServidorCameras.Server/Endpoints/CentralEndpoints.cs
+rename to src/Ocelo.Server/Endpoints/CentralEndpoints.cs
+index 06ac768..1fb71b4 100644
+--- a/src/ServidorCameras.Server/Endpoints/CentralEndpoints.cs
++++ b/src/Ocelo.Server/Endpoints/CentralEndpoints.cs
+@@ -1,7 +1,7 @@
+-using ServidorCameras.Server.Central;
+-using ServidorCameras.Server.Security;
++using Ocelo.Server.Central;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ /// <summary>
+ /// <see cref="Code"/>: o código de pareamento que a central mostra (vale 10 min, uso único). <see cref="Profile"/>: "video"
+diff --git a/src/ServidorCameras.Server/Endpoints/DeviceEndpoints.cs b/src/Ocelo.Server/Endpoints/DeviceEndpoints.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Endpoints/DeviceEndpoints.cs
+rename to src/Ocelo.Server/Endpoints/DeviceEndpoints.cs
+index e776e5f..e75dbfd 100644
+--- a/src/ServidorCameras.Server/Endpoints/DeviceEndpoints.cs
++++ b/src/Ocelo.Server/Endpoints/DeviceEndpoints.cs
+@@ -1,9 +1,9 @@
+ using System.Text.Json.Serialization;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Server.Security;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ /// <summary>
+ /// Aparelho como a API devolve: sem senha e sem os campos sensíveis, com as câmeras dele (os canais) e o que o driver
+diff --git a/src/ServidorCameras.Server/Endpoints/DriverEndpoints.cs b/src/Ocelo.Server/Endpoints/DriverEndpoints.cs
+similarity index 95%
+rename from src/ServidorCameras.Server/Endpoints/DriverEndpoints.cs
+rename to src/Ocelo.Server/Endpoints/DriverEndpoints.cs
+index 6022485..1c8ff76 100644
+--- a/src/ServidorCameras.Server/Endpoints/DriverEndpoints.cs
++++ b/src/Ocelo.Server/Endpoints/DriverEndpoints.cs
+@@ -1,12 +1,12 @@
+ using System.Globalization;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Drivers;
+-using ServidorCameras.Drivers.Onvif;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Drivers;
++using Ocelo.Drivers.Onvif;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ /// <summary>Um driver como a API mostra: o que sabe fazer e os campos que pede (a interface monta o formulário só com isto).</summary>
+ public sealed record DriverView(string Id, string Name, string Hint, bool UsesHost, IReadOnlyList<string> Capabilities, IReadOnlyList<DriverField> Fields,
+diff --git a/src/ServidorCameras.Server/Endpoints/EventEndpoints.cs b/src/Ocelo.Server/Endpoints/EventEndpoints.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Endpoints/EventEndpoints.cs
+rename to src/Ocelo.Server/Endpoints/EventEndpoints.cs
+index 61ce04d..8312fd8 100644
+--- a/src/ServidorCameras.Server/Endpoints/EventEndpoints.cs
++++ b/src/Ocelo.Server/Endpoints/EventEndpoints.cs
+@@ -1,10 +1,10 @@
+ using System.Text;
+ using System.Text.Json;
+ using Microsoft.AspNetCore.Http.HttpResults;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ /// <summary>
+ /// Os mesmos eventos dos webhooks, para quem não pode receber POST (navegador, sistema atrás de NAT): consulta pelo
+diff --git a/src/ServidorCameras.Server/Endpoints/ExportEndpoints.cs b/src/Ocelo.Server/Endpoints/ExportEndpoints.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Endpoints/ExportEndpoints.cs
+rename to src/Ocelo.Server/Endpoints/ExportEndpoints.cs
+index 3587671..09e9569 100644
+--- a/src/ServidorCameras.Server/Endpoints/ExportEndpoints.cs
++++ b/src/Ocelo.Server/Endpoints/ExportEndpoints.cs
+@@ -3,14 +3,14 @@ using System.Security.Cryptography;
+ using System.Text;
+ using System.Text.Json;
+ using Microsoft.AspNetCore.Http.Features;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Media;
++using Ocelo.Core.Retention;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ /// <summary>
+ /// O manifesto de uma exportação (manifesto.json no ZIP, assinado em manifesto.sig). <see cref="Clip"/>: o MP4 entregue,
+diff --git a/src/ServidorCameras.Server/Endpoints/HoldEndpoints.cs b/src/Ocelo.Server/Endpoints/HoldEndpoints.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Endpoints/HoldEndpoints.cs
+rename to src/Ocelo.Server/Endpoints/HoldEndpoints.cs
+index a131f84..91ec205 100644
+--- a/src/ServidorCameras.Server/Endpoints/HoldEndpoints.cs
++++ b/src/Ocelo.Server/Endpoints/HoldEndpoints.cs
+@@ -1,10 +1,10 @@
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Retention;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ /// <summary>Entrada do POST: o intervalo a proteger (até 24 h) e uma nota opcional (até 500 caracteres).</summary>
+ public sealed record HoldInput(DateTimeOffset Start, DateTimeOffset End, string? Note = null);
+diff --git a/src/ServidorCameras.Server/Endpoints/IntegrationEndpoints.cs b/src/Ocelo.Server/Endpoints/IntegrationEndpoints.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Endpoints/IntegrationEndpoints.cs
+rename to src/Ocelo.Server/Endpoints/IntegrationEndpoints.cs
+index d51aca9..3638f62 100644
+--- a/src/ServidorCameras.Server/Endpoints/IntegrationEndpoints.cs
++++ b/src/Ocelo.Server/Endpoints/IntegrationEndpoints.cs
+@@ -1,10 +1,10 @@
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ /// <summary>
+ /// Criação/edição de integração. <see cref="Cameras"/> null ou vazio = todas as câmeras. <see cref="Permissions"/> null =
+diff --git a/src/ServidorCameras.Server/Endpoints/OpenApiSetup.cs b/src/Ocelo.Server/Endpoints/OpenApiSetup.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Endpoints/OpenApiSetup.cs
+rename to src/Ocelo.Server/Endpoints/OpenApiSetup.cs
+index e3f8ce6..8c19e7d 100644
+--- a/src/ServidorCameras.Server/Endpoints/OpenApiSetup.cs
++++ b/src/Ocelo.Server/Endpoints/OpenApiSetup.cs
+@@ -1,6 +1,6 @@
+ using Microsoft.OpenApi;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ /// <summary>Documento OpenAPI da v1 (público em /openapi/v1.json; não tem segredo): título, como autenticar e o esquema Bearer.</summary>
+ public static class OpenApiSetup
+diff --git a/src/ServidorCameras.Server/Endpoints/SystemEndpoints.cs b/src/Ocelo.Server/Endpoints/SystemEndpoints.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Endpoints/SystemEndpoints.cs
+rename to src/Ocelo.Server/Endpoints/SystemEndpoints.cs
+index 6346000..5c3f7d6 100644
+--- a/src/ServidorCameras.Server/Endpoints/SystemEndpoints.cs
++++ b/src/Ocelo.Server/Endpoints/SystemEndpoints.cs
+@@ -1,13 +1,13 @@
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Server.Diagnostics;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Diagnostics;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Media;
++using Ocelo.Core.Retention;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ public static class SystemEndpoints
+ {
+diff --git a/src/ServidorCameras.Server/Endpoints/UserEndpoints.cs b/src/Ocelo.Server/Endpoints/UserEndpoints.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Endpoints/UserEndpoints.cs
+rename to src/Ocelo.Server/Endpoints/UserEndpoints.cs
+index b473437..0680e67 100644
+--- a/src/ServidorCameras.Server/Endpoints/UserEndpoints.cs
++++ b/src/Ocelo.Server/Endpoints/UserEndpoints.cs
+@@ -1,9 +1,9 @@
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Storage;
+-using ServidorCameras.Server.Services;
++using Ocelo.Core.Cameras;
++using Ocelo.Server.Security;
++using Ocelo.Server.Storage;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ public sealed record LoginInput(string Login, string Password, bool Remember = false);
+ /// <summary>O token só aparece aqui: mande em <c>Authorization: Bearer</c>. Sem uso por 12 h (30 dias com remember), vence.</summary>
+diff --git a/src/ServidorCameras.Server/Endpoints/UtcJson.cs b/src/Ocelo.Server/Endpoints/UtcJson.cs
+similarity index 96%
+rename from src/ServidorCameras.Server/Endpoints/UtcJson.cs
+rename to src/Ocelo.Server/Endpoints/UtcJson.cs
+index 1cdabd7..250d4ec 100644
+--- a/src/ServidorCameras.Server/Endpoints/UtcJson.cs
++++ b/src/Ocelo.Server/Endpoints/UtcJson.cs
+@@ -2,7 +2,7 @@ using System.Globalization;
+ using System.Text.Json;
+ using System.Text.Json.Serialization;
+ 
+-namespace ServidorCameras.Server.Endpoints;
++namespace Ocelo.Server.Endpoints;
+ 
+ /// <summary>
+ /// Todo horário que o hub expõe (API, eventos, webhooks) sai em UTC (<c>2026-10-15T17:00:00.000Z</c>). Lê qualquer offset.
+diff --git a/src/ServidorCameras.Server/HubSetup.cs b/src/Ocelo.Server/HubSetup.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/HubSetup.cs
+rename to src/Ocelo.Server/HubSetup.cs
+index f107e14..85c6180 100644
+--- a/src/ServidorCameras.Server/HubSetup.cs
++++ b/src/Ocelo.Server/HubSetup.cs
+@@ -6,19 +6,19 @@ using System.Text.Json.Serialization;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Extensions.Configuration.Json;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Drivers;
+-using ServidorCameras.Drivers.Onvif;
+-using ServidorCameras.MediaMtx;
+-using ServidorCameras.Server.Central;
+-using ServidorCameras.Server.Endpoints;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Core.Media;
++using Ocelo.Drivers;
++using Ocelo.Drivers.Onvif;
++using Ocelo.MediaMtx;
++using Ocelo.Server.Central;
++using Ocelo.Server.Endpoints;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server;
++namespace Ocelo.Server;
+ 
+ /// <summary>Serviços e pipeline do servidor, fora do Program para os testes montarem o mesmo app (ex.: conferir as rotas).</summary>
+ public static class HubSetup
+diff --git a/src/ServidorCameras.Server/HubVersion.cs b/src/Ocelo.Server/HubVersion.cs
+similarity index 96%
+rename from src/ServidorCameras.Server/HubVersion.cs
+rename to src/Ocelo.Server/HubVersion.cs
+index b4b5aed..74827aa 100644
+--- a/src/ServidorCameras.Server/HubVersion.cs
++++ b/src/Ocelo.Server/HubVersion.cs
+@@ -1,6 +1,6 @@
+ using System.Reflection;
+ 
+-namespace ServidorCameras.Server;
++namespace Ocelo.Server;
+ 
+ /// <summary>Versão deste hub (Directory.Build.props) e o commit de onde saiu, lidos do próprio executável.</summary>
+ public sealed record HubVersion(string Number, string? Commit)
+diff --git a/src/ServidorCameras.Server/Logging/FileLog.cs b/src/Ocelo.Server/Logging/FileLog.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Logging/FileLog.cs
+rename to src/Ocelo.Server/Logging/FileLog.cs
+index 2efe669..27e7c13 100644
+--- a/src/ServidorCameras.Server/Logging/FileLog.cs
++++ b/src/Ocelo.Server/Logging/FileLog.cs
+@@ -3,7 +3,7 @@ using System.Text;
+ using System.Text.RegularExpressions;
+ using System.Threading.Channels;
+ 
+-namespace ServidorCameras.Server.Logging;
++namespace Ocelo.Server.Logging;
+ 
+ /// <summary>
+ /// Mensagem igual (números à parte) repetida dentro de <see cref="Window"/> depois da última escrita: não escreve, conta.
+@@ -124,9 +124,9 @@ public sealed class FileLoggerProvider : ILoggerProvider
+ 
+     public ILogger CreateLogger(string categoryName) => new FileLogger(this, Short(categoryName));
+ 
+-    // "ServidorCameras.Server.Services.HealthMonitor" → "HealthMonitor"; "Microsoft.AspNetCore.Hosting.Diagnostics" fica inteiro
++    // "Ocelo.Server.Services.HealthMonitor" → "HealthMonitor"; "Microsoft.AspNetCore.Hosting.Diagnostics" fica inteiro
+     private static string Short(string category) =>
+-        category.StartsWith("ServidorCameras.", StringComparison.Ordinal) ? category[(category.LastIndexOf('.') + 1)..] : category;
++        category.StartsWith("Ocelo.", StringComparison.Ordinal) ? category[(category.LastIndexOf('.') + 1)..] : category;
+ 
+     private void Enqueue(string category, LogLevel level, string message, Exception? error) =>
+         _queue.Writer.TryWrite((_clock.GetUtcNow(), category, level, message, error));
+diff --git a/src/ServidorCameras.Server/ServidorCameras.Server.csproj b/src/Ocelo.Server/Ocelo.Server.csproj
+similarity index 64%
+rename from src/ServidorCameras.Server/ServidorCameras.Server.csproj
+rename to src/Ocelo.Server/Ocelo.Server.csproj
+index e7bf7cc..763e4c6 100644
+--- a/src/ServidorCameras.Server/ServidorCameras.Server.csproj
++++ b/src/Ocelo.Server/Ocelo.Server.csproj
+@@ -7,12 +7,12 @@
+     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.12" />
+   </ItemGroup>
+   <ItemGroup>
+-    <ProjectReference Include="..\ServidorCameras.Core\ServidorCameras.Core.csproj" />
+-    <ProjectReference Include="..\ServidorCameras.Drivers\ServidorCameras.Drivers.csproj" />
+-    <ProjectReference Include="..\ServidorCameras.MediaMtx\ServidorCameras.MediaMtx.csproj" />
++    <ProjectReference Include="..\Ocelo.Core\Ocelo.Core.csproj" />
++    <ProjectReference Include="..\Ocelo.Drivers\Ocelo.Drivers.csproj" />
++    <ProjectReference Include="..\Ocelo.MediaMtx\Ocelo.MediaMtx.csproj" />
+   </ItemGroup>
+   <ItemGroup>
+     <!-- Passwords.WorkFactor: os testes baixam as iterações do PBKDF2 -->
+-    <InternalsVisibleTo Include="ServidorCameras.Server.Tests" />
++    <InternalsVisibleTo Include="Ocelo.Server.Tests" />
+   </ItemGroup>
+ </Project>
+diff --git a/src/ServidorCameras.Server/Program.cs b/src/Ocelo.Server/Program.cs
+similarity index 92%
+rename from src/ServidorCameras.Server/Program.cs
+rename to src/Ocelo.Server/Program.cs
+index 3331c0f..a755ffd 100644
+--- a/src/ServidorCameras.Server/Program.cs
++++ b/src/Ocelo.Server/Program.cs
+@@ -1,9 +1,9 @@
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Server;
+-using ServidorCameras.Server.Diagnostics;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Server;
++using Ocelo.Server.Diagnostics;
++using Ocelo.Server.Storage;
+ 
+ // caminhos relativos (data/, wwwroot/) partem da pasta do executável — como serviço, o diretório atual é outro
+ Directory.SetCurrentDirectory(AppContext.BaseDirectory);
+diff --git a/src/ServidorCameras.Server/Properties/launchSettings.json b/src/Ocelo.Server/Properties/launchSettings.json
+similarity index 86%
+rename from src/ServidorCameras.Server/Properties/launchSettings.json
+rename to src/Ocelo.Server/Properties/launchSettings.json
+index 14a54ed..ed58c0a 100644
+--- a/src/ServidorCameras.Server/Properties/launchSettings.json
++++ b/src/Ocelo.Server/Properties/launchSettings.json
+@@ -1,6 +1,6 @@
+ {
+   "profiles": {
+-    "ServidorCameras.Server": {
++    "Ocelo.Server": {
+       "commandName": "Project",
+       "launchBrowser": true,
+       "launchUrl": "http://localhost:5080",
+diff --git a/src/ServidorCameras.Server/Security/Access.cs b/src/Ocelo.Server/Security/Access.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Security/Access.cs
+rename to src/Ocelo.Server/Security/Access.cs
+index 0a0dfb1..a1b0206 100644
+--- a/src/ServidorCameras.Server/Security/Access.cs
++++ b/src/Ocelo.Server/Security/Access.cs
+@@ -1,7 +1,7 @@
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Media;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Security;
++namespace Ocelo.Server.Security;
+ 
+ /// <summary>
+ /// Quem fez a requisição: sempre uma chave de uma integração (a interface também é uma integração) ou um link temporário
+diff --git a/src/ServidorCameras.Server/Security/ApiToken.cs b/src/Ocelo.Server/Security/ApiToken.cs
+similarity index 95%
+rename from src/ServidorCameras.Server/Security/ApiToken.cs
+rename to src/Ocelo.Server/Security/ApiToken.cs
+index 12b1054..24d7a41 100644
+--- a/src/ServidorCameras.Server/Security/ApiToken.cs
++++ b/src/Ocelo.Server/Security/ApiToken.cs
+@@ -1,6 +1,6 @@
+ using System.Net;
+ 
+-namespace ServidorCameras.Server.Security;
++namespace Ocelo.Server.Security;
+ 
+ /// <summary>
+ /// Onde o token vem na requisição: "Authorization: Bearer …" ou "?token=…" (necessário para &lt;img&gt;/&lt;video&gt; no
+diff --git a/src/ServidorCameras.Server/Security/CredentialGuard.cs b/src/Ocelo.Server/Security/CredentialGuard.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Security/CredentialGuard.cs
+rename to src/Ocelo.Server/Security/CredentialGuard.cs
+index a8885f9..98bddcd 100644
+--- a/src/ServidorCameras.Server/Security/CredentialGuard.cs
++++ b/src/Ocelo.Server/Security/CredentialGuard.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Cameras;
++using Ocelo.Core.Cameras;
+ 
+-namespace ServidorCameras.Server.Security;
++namespace Ocelo.Server.Security;
+ 
+ /// <summary>
+ /// A senha guardada só vai para onde foi cadastrada. Quem tem <c>cameras:write</c> nunca lê a senha pela API, mas podia
+diff --git a/src/ServidorCameras.Server/Security/EvidenceSigner.cs b/src/Ocelo.Server/Security/EvidenceSigner.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Security/EvidenceSigner.cs
+rename to src/Ocelo.Server/Security/EvidenceSigner.cs
+index 4d064ba..a798730 100644
+--- a/src/ServidorCameras.Server/Security/EvidenceSigner.cs
++++ b/src/Ocelo.Server/Security/EvidenceSigner.cs
+@@ -2,7 +2,7 @@ using System.Security.Cryptography;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Extensions.Options;
+ 
+-namespace ServidorCameras.Server.Security;
++namespace Ocelo.Server.Security;
+ 
+ /// <summary>
+ /// Chave de assinatura das exportações: ECDSA P-256 deste hub, criada no primeiro uso. A privada fica em
+diff --git a/src/ServidorCameras.Server/Security/HubLimits.cs b/src/Ocelo.Server/Security/HubLimits.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Security/HubLimits.cs
+rename to src/Ocelo.Server/Security/HubLimits.cs
+index 100f300..151b40f 100644
+--- a/src/ServidorCameras.Server/Security/HubLimits.cs
++++ b/src/Ocelo.Server/Security/HubLimits.cs
+@@ -3,7 +3,7 @@ using System.Net;
+ using System.Threading.RateLimiting;
+ using Microsoft.AspNetCore.RateLimiting;
+ 
+-namespace ServidorCameras.Server.Security;
++namespace Ocelo.Server.Security;
+ 
+ /// <summary>
+ /// O que custa caro na máquina barata tem teto (docs/producao.md, item 7): por integração (uma chave e os links que ela emitiu
+diff --git a/src/ServidorCameras.Server/Security/LinkSigner.cs b/src/Ocelo.Server/Security/LinkSigner.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Security/LinkSigner.cs
+rename to src/Ocelo.Server/Security/LinkSigner.cs
+index 014f341..ce3e0ec 100644
+--- a/src/ServidorCameras.Server/Security/LinkSigner.cs
++++ b/src/Ocelo.Server/Security/LinkSigner.cs
+@@ -1,9 +1,9 @@
+ using System.Collections.Frozen;
+ using System.Security.Cryptography;
+ using Microsoft.AspNetCore.DataProtection;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Security;
++namespace Ocelo.Server.Security;
+ 
+ /// <summary>
+ /// Links temporários de uma câmera: o sistema integrador pede no back-end dele e entrega só o link ao navegador,
+diff --git a/src/ServidorCameras.Server/Security/Passwords.cs b/src/Ocelo.Server/Security/Passwords.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Security/Passwords.cs
+rename to src/Ocelo.Server/Security/Passwords.cs
+index 4cfdcf5..5019c0e 100644
+--- a/src/ServidorCameras.Server/Security/Passwords.cs
++++ b/src/Ocelo.Server/Security/Passwords.cs
+@@ -2,7 +2,7 @@ using System.Globalization;
+ using System.Security.Cryptography;
+ using System.Text;
+ 
+-namespace ServidorCameras.Server.Security;
++namespace Ocelo.Server.Security;
+ 
+ /// <summary>
+ /// Senha de pessoa (docs/desenho-login-e-auditoria.md): PBKDF2-SHA256 com 600 mil iterações e sal de 16 bytes, do próprio .NET
+diff --git a/src/ServidorCameras.Server/Security/Permission.cs b/src/Ocelo.Server/Security/Permission.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Security/Permission.cs
+rename to src/Ocelo.Server/Security/Permission.cs
+index 3e74d75..29497f9 100644
+--- a/src/ServidorCameras.Server/Security/Permission.cs
++++ b/src/Ocelo.Server/Security/Permission.cs
+@@ -1,6 +1,6 @@
+ using System.Collections.Frozen;
+ 
+-namespace ServidorCameras.Server.Security;
++namespace Ocelo.Server.Security;
+ 
+ /// <summary>O que uma integração pode fazer. Poucas e grossas; o nome (cameras:read…) é o que a API e o banco usam.</summary>
+ public enum Permission { CamerasRead, Live, Snapshot, Recordings, Links, Trigger, CamerasWrite, SystemRead, SystemWrite, AuditRead, Admin }
+diff --git a/src/ServidorCameras.Server/Security/PlainHttpWatch.cs b/src/Ocelo.Server/Security/PlainHttpWatch.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Security/PlainHttpWatch.cs
+rename to src/Ocelo.Server/Security/PlainHttpWatch.cs
+index f8d32fa..a571229 100644
+--- a/src/ServidorCameras.Server/Security/PlainHttpWatch.cs
++++ b/src/Ocelo.Server/Security/PlainHttpWatch.cs
+@@ -1,7 +1,7 @@
+ using System.Net;
+ using System.Net.Sockets;
+ 
+-namespace ServidorCameras.Server.Security;
++namespace Ocelo.Server.Security;
+ 
+ /// <summary>
+ /// Pedido com token vindo da internet por HTTP puro: a chave (ou a sessão da pessoa) passou em claro por redes de terceiros.
+diff --git a/src/ServidorCameras.Server/Security/PublicAddress.cs b/src/Ocelo.Server/Security/PublicAddress.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Security/PublicAddress.cs
+rename to src/Ocelo.Server/Security/PublicAddress.cs
+index faaf4ce..95f1a1a 100644
+--- a/src/ServidorCameras.Server/Security/PublicAddress.cs
++++ b/src/Ocelo.Server/Security/PublicAddress.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Server.Security;
++namespace Ocelo.Server.Security;
+ 
+ /// <summary>De onde montar as URLs que vão para fora: o <see cref="ServerOptions.PublicUrl"/>, ou o endereço da própria requisição.</summary>
+ public static class PublicAddress
+diff --git a/src/ServidorCameras.Server/Security/WebhookGuard.cs b/src/Ocelo.Server/Security/WebhookGuard.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Security/WebhookGuard.cs
+rename to src/Ocelo.Server/Security/WebhookGuard.cs
+index 8ec7cdf..64b1506 100644
+--- a/src/ServidorCameras.Server/Security/WebhookGuard.cs
++++ b/src/Ocelo.Server/Security/WebhookGuard.cs
+@@ -1,7 +1,7 @@
+ using System.Net;
+ using System.Net.Sockets;
+ 
+-namespace ServidorCameras.Server.Security;
++namespace Ocelo.Server.Security;
+ 
+ /// <summary>
+ /// Para onde o hub pode mandar webhook (docs/producao.md, item 34). Quem cadastra webhook é admin, mas a URL é um pedido que o
+diff --git a/src/ServidorCameras.Server/ServerOptions.cs b/src/Ocelo.Server/ServerOptions.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/ServerOptions.cs
+rename to src/Ocelo.Server/ServerOptions.cs
+index 04abdea..d120603 100644
+--- a/src/ServidorCameras.Server/ServerOptions.cs
++++ b/src/Ocelo.Server/ServerOptions.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Server;
++namespace Ocelo.Server;
+ 
+ public sealed class ServerOptions
+ {
+diff --git a/src/ServidorCameras.Server/Services/AuditActions.cs b/src/Ocelo.Server/Services/AuditActions.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Services/AuditActions.cs
+rename to src/Ocelo.Server/Services/AuditActions.cs
+index 6bbd419..a9b0375 100644
+--- a/src/ServidorCameras.Server/Services/AuditActions.cs
++++ b/src/Ocelo.Server/Services/AuditActions.cs
+@@ -1,7 +1,7 @@
+ using Microsoft.AspNetCore.Routing.Patterns;
+-using ServidorCameras.Server.Security;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Que linha de auditoria um pedido que deu certo vira (o middleware de acesso chama depois da resposta). Mudança (POST/PUT/DELETE)
+diff --git a/src/ServidorCameras.Server/Services/AuditLog.cs b/src/Ocelo.Server/Services/AuditLog.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Services/AuditLog.cs
+rename to src/Ocelo.Server/Services/AuditLog.cs
+index 5f6db3d..e5ab9ff 100644
+--- a/src/ServidorCameras.Server/Services/AuditLog.cs
++++ b/src/Ocelo.Server/Services/AuditLog.cs
+@@ -6,10 +6,10 @@ using System.Text;
+ using System.Text.Json;
+ using System.Threading.Channels;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Security;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Uma linha da auditoria. <see cref="ActorKind"/>: user, integration, link ou system. <see cref="Hash"/> = SHA-256 da anterior
+diff --git a/src/ServidorCameras.Server/Services/CameraEventService.cs b/src/Ocelo.Server/Services/CameraEventService.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Services/CameraEventService.cs
+rename to src/Ocelo.Server/Services/CameraEventService.cs
+index 5e0211a..1b1b723 100644
+--- a/src/ServidorCameras.Server/Services/CameraEventService.cs
++++ b/src/Ocelo.Server/Services/CameraEventService.cs
+@@ -1,10 +1,10 @@
+ using System.Collections.Concurrent;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Core.Media;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ public enum EventListenerState { Connecting, Connected, Retrying, AuthFailed }
+ 
+diff --git a/src/ServidorCameras.Server/Services/ClockService.cs b/src/Ocelo.Server/Services/ClockService.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Services/ClockService.cs
+rename to src/Ocelo.Server/Services/ClockService.cs
+index 42d7a48..afbc52d 100644
+--- a/src/ServidorCameras.Server/Services/ClockService.cs
++++ b/src/Ocelo.Server/Services/ClockService.cs
+@@ -1,9 +1,9 @@
+ using System.Collections.Concurrent;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Mede o relógio de cada aparelho (<see cref="IClockCapability"/>) ao subir e a cada <see cref="Interval"/>: um por aparelho
+diff --git a/src/ServidorCameras.Server/Services/DataDisk.cs b/src/Ocelo.Server/Services/DataDisk.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Services/DataDisk.cs
+rename to src/Ocelo.Server/Services/DataDisk.cs
+index 787cbfc..b0ae945 100644
+--- a/src/ServidorCameras.Server/Services/DataDisk.cs
++++ b/src/Ocelo.Server/Services/DataDisk.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// O volume da pasta de dados (cadastro, auditoria, chaves, logs). <see cref="SameAsRecordings"/>: é o mesmo das gravações, e
+diff --git a/src/ServidorCameras.Server/Services/DiskHealthService.cs b/src/Ocelo.Server/Services/DiskHealthService.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Services/DiskHealthService.cs
+rename to src/Ocelo.Server/Services/DiskHealthService.cs
+index 4047322..4e6915e 100644
+--- a/src/ServidorCameras.Server/Services/DiskHealthService.cs
++++ b/src/Ocelo.Server/Services/DiskHealthService.cs
+@@ -3,11 +3,11 @@ using System.Diagnostics;
+ using System.Text.Json;
+ using System.Text.RegularExpressions;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Media;
++using Ocelo.Core.Retention;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Saúde do disco das gravações como a API devolve. <see cref="Unavailable"/>: por que não deu para ler (sem smartctl e fora
+diff --git a/src/ServidorCameras.Server/Services/DiskPressure.cs b/src/Ocelo.Server/Services/DiskPressure.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Services/DiskPressure.cs
+rename to src/Ocelo.Server/Services/DiskPressure.cs
+index 0a313cf..2bf3350 100644
+--- a/src/ServidorCameras.Server/Services/DiskPressure.cs
++++ b/src/Ocelo.Server/Services/DiskPressure.cs
+@@ -1,7 +1,7 @@
+ using System.Diagnostics;
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// O disco das gravações está sufocado? Mede o que a gravação sente: quanto demora escrever 64 KB direto no disco (sem cache,
+diff --git a/src/ServidorCameras.Server/Services/DropCounter.cs b/src/Ocelo.Server/Services/DropCounter.cs
+similarity index 96%
+rename from src/ServidorCameras.Server/Services/DropCounter.cs
+rename to src/Ocelo.Server/Services/DropCounter.cs
+index c03fc92..e19bd5a 100644
+--- a/src/ServidorCameras.Server/Services/DropCounter.cs
++++ b/src/Ocelo.Server/Services/DropCounter.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Fila cheia que descarta o mais antigo (webhook, diário de eventos): antes, em silêncio. Agora um aviso no log no primeiro
+diff --git a/src/ServidorCameras.Server/Services/EngineWatch.cs b/src/Ocelo.Server/Services/EngineWatch.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Services/EngineWatch.cs
+rename to src/Ocelo.Server/Services/EngineWatch.cs
+index 8d3beb1..7680f1e 100644
+--- a/src/ServidorCameras.Server/Services/EngineWatch.cs
++++ b/src/Ocelo.Server/Services/EngineWatch.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>Mudança de estado do motor que vira evento: <c>engine.down</c> (Down) ou <c>engine.up</c>.</summary>
+ public sealed record EngineChange(bool Down, string Reason, DateTimeOffset Since, int Restarts);
+diff --git a/src/ServidorCameras.Server/Services/EventLog.cs b/src/Ocelo.Server/Services/EventLog.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Services/EventLog.cs
+rename to src/Ocelo.Server/Services/EventLog.cs
+index 35f88cc..49ab121 100644
+--- a/src/ServidorCameras.Server/Services/EventLog.cs
++++ b/src/Ocelo.Server/Services/EventLog.cs
+@@ -2,11 +2,11 @@ using System.Collections.Concurrent;
+ using System.Text.Encodings.Web;
+ using System.Text.Json;
+ using System.Threading.Channels;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Server.Security;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ public sealed record EventCamera(string Id, string? Name);
+ 
+diff --git a/src/ServidorCameras.Server/Services/HealthCheck.cs b/src/Ocelo.Server/Services/HealthCheck.cs
+similarity index 94%
+rename from src/ServidorCameras.Server/Services/HealthCheck.cs
+rename to src/Ocelo.Server/Services/HealthCheck.cs
+index 6fc5ed0..fcbc3d3 100644
+--- a/src/ServidorCameras.Server/Services/HealthCheck.cs
++++ b/src/Ocelo.Server/Services/HealthCheck.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>O que o <c>/healthz</c> responde: fora (503), degradado (de pé, mas algo pede atenção) ou ok.</summary>
+ public sealed record HealthVerdict(bool Down, IReadOnlyList<string> Reasons)
+diff --git a/src/ServidorCameras.Server/Services/HealthMonitor.cs b/src/Ocelo.Server/Services/HealthMonitor.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Services/HealthMonitor.cs
+rename to src/Ocelo.Server/Services/HealthMonitor.cs
+index 9615861..7b0b178 100644
+--- a/src/ServidorCameras.Server/Services/HealthMonitor.cs
++++ b/src/Ocelo.Server/Services/HealthMonitor.cs
+@@ -1,7 +1,7 @@
+ using System.Collections.Concurrent;
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Estado ao vivo de um caminho. <see cref="Stream"/>: o vídeo como o motor o vê agora (codec; resolução e B-frames só se o motor
+diff --git a/src/ServidorCameras.Server/Services/HeartbeatService.cs b/src/Ocelo.Server/Services/HeartbeatService.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Services/HeartbeatService.cs
+rename to src/Ocelo.Server/Services/HeartbeatService.cs
+index a708548..d325aaa 100644
+--- a/src/ServidorCameras.Server/Services/HeartbeatService.cs
++++ b/src/Ocelo.Server/Services/HeartbeatService.cs
+@@ -1,7 +1,7 @@
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Server.Endpoints;
++using Ocelo.Server.Endpoints;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Batimento para um vigia de fora (docs/producao.md, item 42): enquanto o hub está de pé, chama <c>Server:HeartbeatUrl</c> (GET) a
+diff --git a/src/ServidorCameras.Server/Services/HubMetrics.cs b/src/Ocelo.Server/Services/HubMetrics.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Services/HubMetrics.cs
+rename to src/Ocelo.Server/Services/HubMetrics.cs
+index 0bb080b..b5d546e 100644
+--- a/src/ServidorCameras.Server/Services/HubMetrics.cs
++++ b/src/Ocelo.Server/Services/HubMetrics.cs
+@@ -1,11 +1,11 @@
+ using System.Globalization;
+ using System.Text;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.Server.Endpoints;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Media;
++using Ocelo.Core.Retention;
++using Ocelo.Server.Endpoints;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Formato de texto do Prometheus (versão 0.0.4): <c># HELP</c>, <c># TYPE</c> uma vez por nome e uma linha por série. Valor com
+diff --git a/src/ServidorCameras.Server/Services/KeyframeAgingService.cs b/src/Ocelo.Server/Services/KeyframeAgingService.cs
+similarity index 96%
+rename from src/ServidorCameras.Server/Services/KeyframeAgingService.cs
+rename to src/Ocelo.Server/Services/KeyframeAgingService.cs
+index 7f41c14..7d124d8 100644
+--- a/src/ServidorCameras.Server/Services/KeyframeAgingService.cs
++++ b/src/Ocelo.Server/Services/KeyframeAgingService.cs
+@@ -1,9 +1,9 @@
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Media;
++using Ocelo.Core.Retention;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Envelhecimento por quadros-chave como a API devolve: quantos arquivos estão afinados e quanto disco isso poupou;
+diff --git a/src/ServidorCameras.Server/Services/ProbeGuard.cs b/src/Ocelo.Server/Services/ProbeGuard.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Services/ProbeGuard.cs
+rename to src/Ocelo.Server/Services/ProbeGuard.cs
+index aecfed9..d9cac2a 100644
+--- a/src/ServidorCameras.Server/Services/ProbeGuard.cs
++++ b/src/Ocelo.Server/Services/ProbeGuard.cs
+@@ -1,6 +1,6 @@
+ using System.Collections.Concurrent;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Protege a câmera de quem a está cadastrando: senha recusada conta para o bloqueio da câmera (Hikvision, Dahua e
+diff --git a/src/ServidorCameras.Server/Services/ReconcilerService.cs b/src/Ocelo.Server/Services/ReconcilerService.cs
+similarity index 96%
+rename from src/ServidorCameras.Server/Services/ReconcilerService.cs
+rename to src/Ocelo.Server/Services/ReconcilerService.cs
+index 873a867..bc2e469 100644
+--- a/src/ServidorCameras.Server/Services/ReconcilerService.cs
++++ b/src/Ocelo.Server/Services/ReconcilerService.cs
+@@ -1,11 +1,11 @@
+ using System.Threading.Channels;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Core.Media;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Estado desejado → motor. Roda a cada N segundos e logo após qualquer mudança no cadastro.
+diff --git a/src/ServidorCameras.Server/Services/RecordingWatcher.cs b/src/Ocelo.Server/Services/RecordingWatcher.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Services/RecordingWatcher.cs
+rename to src/Ocelo.Server/Services/RecordingWatcher.cs
+index 1f352eb..a18c4af 100644
+--- a/src/ServidorCameras.Server/Services/RecordingWatcher.cs
++++ b/src/Ocelo.Server/Services/RecordingWatcher.cs
+@@ -1,9 +1,9 @@
+ using System.Collections.Concurrent;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Media;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// A gravação de uma câmera como a API devolve. <see cref="LastWrite"/>: última vez que o hub viu o arquivo andar (null = não
+diff --git a/src/ServidorCameras.Server/Services/RetentionService.cs b/src/Ocelo.Server/Services/RetentionService.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Services/RetentionService.cs
+rename to src/Ocelo.Server/Services/RetentionService.cs
+index cba4820..2a58f0e 100644
+--- a/src/ServidorCameras.Server/Services/RetentionService.cs
++++ b/src/Ocelo.Server/Services/RetentionService.cs
+@@ -1,12 +1,12 @@
+ using System.Globalization;
+ using System.Threading.Channels;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Retention;
++using Ocelo.Core.Media;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ public sealed record RetentionStatus(DateTimeOffset? LastRun, double UsedPercent, long FreeBytes, long TotalBytes,
+                                      int FilesDeletedLastRun, long BytesFreedLastRun, DateTimeOffset? OldestRecording,
+diff --git a/src/ServidorCameras.Server/Services/SegmentHasher.cs b/src/Ocelo.Server/Services/SegmentHasher.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Services/SegmentHasher.cs
+rename to src/Ocelo.Server/Services/SegmentHasher.cs
+index 565370e..a5c755d 100644
+--- a/src/ServidorCameras.Server/Services/SegmentHasher.cs
++++ b/src/Ocelo.Server/Services/SegmentHasher.cs
+@@ -1,8 +1,8 @@
+ using System.Security.Cryptography;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Media;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Tira o SHA-256 de cada arquivo gravado logo depois que o motor o fecha (o mais novo de cada caminho está em escrita; os
+diff --git a/src/ServidorCameras.Server/Services/SnapshotCoalescer.cs b/src/Ocelo.Server/Services/SnapshotCoalescer.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Services/SnapshotCoalescer.cs
+rename to src/Ocelo.Server/Services/SnapshotCoalescer.cs
+index 1686ff4..1f201e9 100644
+--- a/src/ServidorCameras.Server/Services/SnapshotCoalescer.cs
++++ b/src/Ocelo.Server/Services/SnapshotCoalescer.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Junta pedidos de snapshot da mesma fonte (o que o hub decodifica com o FFmpeg, 1–2 s e CPU; o da própria câmera, que
+diff --git a/src/ServidorCameras.Server/Services/SnapshotService.cs b/src/Ocelo.Server/Services/SnapshotService.cs
+similarity index 96%
+rename from src/ServidorCameras.Server/Services/SnapshotService.cs
+rename to src/Ocelo.Server/Services/SnapshotService.cs
+index b80da35..527ef91 100644
+--- a/src/ServidorCameras.Server/Services/SnapshotService.cs
++++ b/src/Ocelo.Server/Services/SnapshotService.cs
+@@ -1,10 +1,10 @@
+ using System.Diagnostics;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ public sealed record SnapshotResult(byte[] Jpeg, string Source);
+ 
+diff --git a/src/ServidorCameras.Server/Services/WebhookDispatcher.cs b/src/Ocelo.Server/Services/WebhookDispatcher.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Services/WebhookDispatcher.cs
+rename to src/Ocelo.Server/Services/WebhookDispatcher.cs
+index e15b67d..2deb23a 100644
+--- a/src/ServidorCameras.Server/Services/WebhookDispatcher.cs
++++ b/src/Ocelo.Server/Services/WebhookDispatcher.cs
+@@ -2,11 +2,11 @@ using System.Security.Cryptography;
+ using System.Text;
+ using System.Text.Json;
+ using System.Threading.Channels;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Server.Security;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Services;
++namespace Ocelo.Server.Services;
+ 
+ /// <summary>
+ /// Evento para os sistemas integrados. <see cref="CameraId"/> null = evento do sistema (ex.: disco).
+diff --git a/src/ServidorCameras.Server/Storage/BackupCommand.cs b/src/Ocelo.Server/Storage/BackupCommand.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Storage/BackupCommand.cs
+rename to src/Ocelo.Server/Storage/BackupCommand.cs
+index 52642ab..a4e43f2 100644
+--- a/src/ServidorCameras.Server/Storage/BackupCommand.cs
++++ b/src/Ocelo.Server/Storage/BackupCommand.cs
+@@ -4,7 +4,7 @@ using System.Xml.Linq;
+ using Microsoft.AspNetCore.DataProtection.XmlEncryption;
+ using Microsoft.Extensions.Logging.Abstractions;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ /// <summary>
+ /// <c>--backup &lt;pasta&gt;</c> e <c>--restaurar &lt;arquivo&gt; [--substituir]</c> no console (como administrador, no serviço
+diff --git a/src/ServidorCameras.Server/Storage/HoldStore.cs b/src/Ocelo.Server/Storage/HoldStore.cs
+similarity index 97%
+rename from src/ServidorCameras.Server/Storage/HoldStore.cs
+rename to src/Ocelo.Server/Storage/HoldStore.cs
+index eef50c8..ac2fbe2 100644
+--- a/src/ServidorCameras.Server/Storage/HoldStore.cs
++++ b/src/Ocelo.Server/Storage/HoldStore.cs
+@@ -1,8 +1,8 @@
+ using System.Globalization;
+ using System.Security.Cryptography;
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ /// <summary>Trechos protegidos no cameras.db (a retenção lê a cada rodada; a API cria, lista e tira).</summary>
+ public sealed class HoldStore(SqliteDatabase db)
+diff --git a/src/ServidorCameras.Server/Storage/HubBackup.cs b/src/Ocelo.Server/Storage/HubBackup.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Storage/HubBackup.cs
+rename to src/Ocelo.Server/Storage/HubBackup.cs
+index ddfae28..e5e3bd5 100644
+--- a/src/ServidorCameras.Server/Storage/HubBackup.cs
++++ b/src/Ocelo.Server/Storage/HubBackup.cs
+@@ -5,7 +5,7 @@ using System.Text.Json;
+ using System.Xml.Linq;
+ using Microsoft.Data.Sqlite;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ /// <summary>
+ /// Cópia de segurança do hub (docs/producao.md, item 16): o cadastro (<c>cameras.db</c>, cópia consistente com o hub rodando),
+diff --git a/src/ServidorCameras.Server/Storage/IntegrationStore.cs b/src/Ocelo.Server/Storage/IntegrationStore.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Storage/IntegrationStore.cs
+rename to src/Ocelo.Server/Storage/IntegrationStore.cs
+index 7944ded..baae790 100644
+--- a/src/ServidorCameras.Server/Storage/IntegrationStore.cs
++++ b/src/Ocelo.Server/Storage/IntegrationStore.cs
+@@ -6,9 +6,9 @@ using System.Text.Json;
+ using System.Text.Json.Serialization;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Data.Sqlite;
+-using ServidorCameras.Server.Security;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ /// <summary>Uma credencial de uma integração. A chave em si nunca é guardada (só o SHA-256).</summary>
+ public sealed record ApiKey(string Id, string Name, string Hint, DateTimeOffset CreatedAt, DateTimeOffset? ExpiresAt, DateTimeOffset? LastUsedAt)
+diff --git a/src/ServidorCameras.Server/Storage/JsonCameraImport.cs b/src/Ocelo.Server/Storage/JsonCameraImport.cs
+similarity index 96%
+rename from src/ServidorCameras.Server/Storage/JsonCameraImport.cs
+rename to src/Ocelo.Server/Storage/JsonCameraImport.cs
+index 84f8867..dc58aac 100644
+--- a/src/ServidorCameras.Server/Storage/JsonCameraImport.cs
++++ b/src/Ocelo.Server/Storage/JsonCameraImport.cs
+@@ -1,10 +1,10 @@
+ using System.Text.Json;
+ using System.Text.Json.Serialization;
+ using System.Globalization;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ /// <summary>
+ /// Importa o cadastro antigo (data/cameras.json, de antes do SQLite) uma única vez: só com o banco vazio,
+diff --git a/src/ServidorCameras.Server/Storage/KeyBootstrap.cs b/src/Ocelo.Server/Storage/KeyBootstrap.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Storage/KeyBootstrap.cs
+rename to src/Ocelo.Server/Storage/KeyBootstrap.cs
+index e35d2d2..6fdd459 100644
+--- a/src/ServidorCameras.Server/Storage/KeyBootstrap.cs
++++ b/src/Ocelo.Server/Storage/KeyBootstrap.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Server.Security;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ /// <summary>
+ /// A interface web é uma integração como as outras. Na primeira execução com permissões, cria as integrações
+diff --git a/src/ServidorCameras.Server/Storage/MotionStore.cs b/src/Ocelo.Server/Storage/MotionStore.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Storage/MotionStore.cs
+rename to src/Ocelo.Server/Storage/MotionStore.cs
+index 1d2d033..3201fcb 100644
+--- a/src/ServidorCameras.Server/Storage/MotionStore.cs
++++ b/src/Ocelo.Server/Storage/MotionStore.cs
+@@ -1,8 +1,8 @@
+ using System.Globalization;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Media;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ /// <summary>
+ /// Intervalo de movimento (ou alarme) como a API devolve. <see cref="End"/> null = em andamento. <see cref="Source"/>: de onde veio
+diff --git a/src/ServidorCameras.Server/Storage/SegmentHashStore.cs b/src/Ocelo.Server/Storage/SegmentHashStore.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Storage/SegmentHashStore.cs
+rename to src/Ocelo.Server/Storage/SegmentHashStore.cs
+index 83fff40..6ec338a 100644
+--- a/src/ServidorCameras.Server/Storage/SegmentHashStore.cs
++++ b/src/Ocelo.Server/Storage/SegmentHashStore.cs
+@@ -1,7 +1,7 @@
+ using System.Globalization;
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ /// <summary>SHA-256 de um arquivo gravado, tirado quando o motor o fechou.</summary>
+ public sealed record SegmentHash(string Path, string File, long Size, string Sha256, DateTimeOffset HashedAt);
+diff --git a/src/ServidorCameras.Server/Storage/SettingsStore.cs b/src/Ocelo.Server/Storage/SettingsStore.cs
+similarity index 94%
+rename from src/ServidorCameras.Server/Storage/SettingsStore.cs
+rename to src/Ocelo.Server/Storage/SettingsStore.cs
+index c2f09e2..1b16601 100644
+--- a/src/ServidorCameras.Server/Storage/SettingsStore.cs
++++ b/src/Ocelo.Server/Storage/SettingsStore.cs
+@@ -1,7 +1,7 @@
+ using System.Text.Json;
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ /// <summary>
+ /// Configurações ajustáveis pela API (<see cref="HubSettings"/>), guardadas no cameras.db (tabela meta). Enquanto ninguém
+diff --git a/src/ServidorCameras.Server/Storage/SqliteCameraRepository.cs b/src/Ocelo.Server/Storage/SqliteCameraRepository.cs
+similarity index 98%
+rename from src/ServidorCameras.Server/Storage/SqliteCameraRepository.cs
+rename to src/Ocelo.Server/Storage/SqliteCameraRepository.cs
+index e1a9b10..ddef781 100644
+--- a/src/ServidorCameras.Server/Storage/SqliteCameraRepository.cs
++++ b/src/Ocelo.Server/Storage/SqliteCameraRepository.cs
+@@ -2,12 +2,12 @@ using System.Security.Cryptography;
+ using System.Text.Json;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Data.Sqlite;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Core.Media;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ /// <summary>
+ /// Cadastro em SQLite (data/cameras.db): aparelhos (devices) e as câmeras de cada um. A senha do aparelho vai protegida
+diff --git a/src/ServidorCameras.Server/Storage/SqliteDatabase.cs b/src/Ocelo.Server/Storage/SqliteDatabase.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Storage/SqliteDatabase.cs
+rename to src/Ocelo.Server/Storage/SqliteDatabase.cs
+index de8553f..4435a29 100644
+--- a/src/ServidorCameras.Server/Storage/SqliteDatabase.cs
++++ b/src/Ocelo.Server/Storage/SqliteDatabase.cs
+@@ -1,6 +1,6 @@
+ using Microsoft.Data.Sqlite;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ /// <summary>
+ /// O arquivo data/cameras.db e suas migrações, compartilhado pelos repositórios. Esquema versionado por
+diff --git a/src/ServidorCameras.Server/Storage/UserStore.cs b/src/Ocelo.Server/Storage/UserStore.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Storage/UserStore.cs
+rename to src/Ocelo.Server/Storage/UserStore.cs
+index c2a2a19..7c4094e 100644
+--- a/src/ServidorCameras.Server/Storage/UserStore.cs
++++ b/src/Ocelo.Server/Storage/UserStore.cs
+@@ -6,9 +6,9 @@ using System.Text;
+ using System.Text.Json;
+ using System.Text.RegularExpressions;
+ using Microsoft.Data.Sqlite;
+-using ServidorCameras.Server.Security;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ /// <summary>Pessoa como a API devolve (sem a senha).</summary>
+ public sealed record UserView(string Id, string Login, string Name, IReadOnlyList<string> Permissions, IReadOnlyList<string>? Cameras,
+diff --git a/src/ServidorCameras.Server/Storage/WebhookDeliveryStore.cs b/src/Ocelo.Server/Storage/WebhookDeliveryStore.cs
+similarity index 99%
+rename from src/ServidorCameras.Server/Storage/WebhookDeliveryStore.cs
+rename to src/Ocelo.Server/Storage/WebhookDeliveryStore.cs
+index 77c78e8..d22f60a 100644
+--- a/src/ServidorCameras.Server/Storage/WebhookDeliveryStore.cs
++++ b/src/Ocelo.Server/Storage/WebhookDeliveryStore.cs
+@@ -2,7 +2,7 @@ using System.Security.Cryptography;
+ using System.Text.Json;
+ using Microsoft.Data.Sqlite;
+ 
+-namespace ServidorCameras.Server.Storage;
++namespace Ocelo.Server.Storage;
+ 
+ public static class DeliveryStatus
+ {
+diff --git a/src/ServidorCameras.Server/appsettings.json b/src/Ocelo.Server/appsettings.json
+similarity index 100%
+rename from src/ServidorCameras.Server/appsettings.json
+rename to src/Ocelo.Server/appsettings.json
+diff --git a/Ocelo.slnx b/Ocelo.slnx
+new file mode 100644
+index 0000000..dfe0632
+--- /dev/null
++++ b/Ocelo.slnx
+@@ -0,0 +1,12 @@
++<Solution>
++  <Folder Name="/src/">
++    <Project Path="src/Ocelo.Core/Ocelo.Core.csproj" />
++    <Project Path="src/Ocelo.Drivers/Ocelo.Drivers.csproj" />
++    <Project Path="src/Ocelo.MediaMtx/Ocelo.MediaMtx.csproj" />
++    <Project Path="src/Ocelo.Server/Ocelo.Server.csproj" />
++  </Folder>
++  <Folder Name="/tests/">
++    <Project Path="tests/Ocelo.Core.Tests/Ocelo.Core.Tests.csproj" />
++    <Project Path="tests/Ocelo.Server.Tests/Ocelo.Server.Tests.csproj" />
++  </Folder>
++</Solution>
+\ No newline at end of file
+diff --git a/ServidorCameras.slnx b/ServidorCameras.slnx
+deleted file mode 100644
+index 92a0fca..0000000
+--- a/ServidorCameras.slnx
++++ /dev/null
+@@ -1,12 +0,0 @@
+-<Solution>
+-  <Folder Name="/src/">
+-    <Project Path="src/ServidorCameras.Core/ServidorCameras.Core.csproj" />
+-    <Project Path="src/ServidorCameras.Drivers/ServidorCameras.Drivers.csproj" />
+-    <Project Path="src/ServidorCameras.MediaMtx/ServidorCameras.MediaMtx.csproj" />
+-    <Project Path="src/ServidorCameras.Server/ServidorCameras.Server.csproj" />
+-  </Folder>
+-  <Folder Name="/tests/">
+-    <Project Path="tests/ServidorCameras.Core.Tests/ServidorCameras.Core.Tests.csproj" />
+-    <Project Path="tests/ServidorCameras.Server.Tests/ServidorCameras.Server.Tests.csproj" />
+-  </Folder>
+-</Solution>
+diff --git a/tests/ServidorCameras.Core.Tests/CameraUrlCredentialsTests.cs b/tests/Ocelo.Core.Tests/CameraUrlCredentialsTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Core.Tests/CameraUrlCredentialsTests.cs
+rename to tests/Ocelo.Core.Tests/CameraUrlCredentialsTests.cs
+index 026650c..e253ece 100644
+--- a/tests/ServidorCameras.Core.Tests/CameraUrlCredentialsTests.cs
++++ b/tests/Ocelo.Core.Tests/CameraUrlCredentialsTests.cs
+@@ -1,7 +1,7 @@
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class CameraUrlCredentialsTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/CameraValidateTests.cs b/tests/Ocelo.Core.Tests/CameraValidateTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Core.Tests/CameraValidateTests.cs
+rename to tests/Ocelo.Core.Tests/CameraValidateTests.cs
+index d55e8f8..4ff55a6 100644
+--- a/tests/ServidorCameras.Core.Tests/CameraValidateTests.cs
++++ b/tests/Ocelo.Core.Tests/CameraValidateTests.cs
+@@ -1,8 +1,8 @@
+ using System.Text.Json;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class CameraValidateTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/ClipStartTests.cs b/tests/Ocelo.Core.Tests/ClipStartTests.cs
+similarity index 94%
+rename from tests/ServidorCameras.Core.Tests/ClipStartTests.cs
+rename to tests/Ocelo.Core.Tests/ClipStartTests.cs
+index 4aaf0aa..8a71b5f 100644
+--- a/tests/ServidorCameras.Core.Tests/ClipStartTests.cs
++++ b/tests/Ocelo.Core.Tests/ClipStartTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class ClipStartTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/ClockCheckTests.cs b/tests/Ocelo.Core.Tests/ClockCheckTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Core.Tests/ClockCheckTests.cs
+rename to tests/Ocelo.Core.Tests/ClockCheckTests.cs
+index 23a9153..751a397 100644
+--- a/tests/ServidorCameras.Core.Tests/ClockCheckTests.cs
++++ b/tests/Ocelo.Core.Tests/ClockCheckTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Cameras;
++using Ocelo.Core.Cameras;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class ClockCheckTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/ClockGuardTests.cs b/tests/Ocelo.Core.Tests/ClockGuardTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Core.Tests/ClockGuardTests.cs
+rename to tests/Ocelo.Core.Tests/ClockGuardTests.cs
+index 80b8c02..6c18969 100644
+--- a/tests/ServidorCameras.Core.Tests/ClockGuardTests.cs
++++ b/tests/Ocelo.Core.Tests/ClockGuardTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class ClockGuardTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/DiskHealthTests.cs b/tests/Ocelo.Core.Tests/DiskHealthTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Core.Tests/DiskHealthTests.cs
+rename to tests/Ocelo.Core.Tests/DiskHealthTests.cs
+index 7fac184..bd0af63 100644
+--- a/tests/ServidorCameras.Core.Tests/DiskHealthTests.cs
++++ b/tests/Ocelo.Core.Tests/DiskHealthTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class DiskHealthTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/EventWatchTests.cs b/tests/Ocelo.Core.Tests/EventWatchTests.cs
+similarity index 92%
+rename from tests/ServidorCameras.Core.Tests/EventWatchTests.cs
+rename to tests/Ocelo.Core.Tests/EventWatchTests.cs
+index 624447e..9f2808c 100644
+--- a/tests/ServidorCameras.Core.Tests/EventWatchTests.cs
++++ b/tests/Ocelo.Core.Tests/EventWatchTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class EventWatchTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/HubSettingsTests.cs b/tests/Ocelo.Core.Tests/HubSettingsTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Core.Tests/HubSettingsTests.cs
+rename to tests/Ocelo.Core.Tests/HubSettingsTests.cs
+index 3bf611b..9899e3f 100644
+--- a/tests/ServidorCameras.Core.Tests/HubSettingsTests.cs
++++ b/tests/Ocelo.Core.Tests/HubSettingsTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class HubSettingsTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/KeyframeAgingTests.cs b/tests/Ocelo.Core.Tests/KeyframeAgingTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Core.Tests/KeyframeAgingTests.cs
+rename to tests/Ocelo.Core.Tests/KeyframeAgingTests.cs
+index 9c90edd..b49289b 100644
+--- a/tests/ServidorCameras.Core.Tests/KeyframeAgingTests.cs
++++ b/tests/Ocelo.Core.Tests/KeyframeAgingTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class KeyframeAgingTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/MotionTrackerTests.cs b/tests/Ocelo.Core.Tests/MotionTrackerTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Core.Tests/MotionTrackerTests.cs
+rename to tests/Ocelo.Core.Tests/MotionTrackerTests.cs
+index 84d8573..0d14be4 100644
+--- a/tests/ServidorCameras.Core.Tests/MotionTrackerTests.cs
++++ b/tests/Ocelo.Core.Tests/MotionTrackerTests.cs
+@@ -1,7 +1,7 @@
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Drivers;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class MotionTrackerTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/ServidorCameras.Core.Tests.csproj b/tests/Ocelo.Core.Tests/Ocelo.Core.Tests.csproj
+similarity index 81%
+rename from tests/ServidorCameras.Core.Tests/ServidorCameras.Core.Tests.csproj
+rename to tests/Ocelo.Core.Tests/Ocelo.Core.Tests.csproj
+index 7e12e7f..1b76cc5 100644
+--- a/tests/ServidorCameras.Core.Tests/ServidorCameras.Core.Tests.csproj
++++ b/tests/Ocelo.Core.Tests/Ocelo.Core.Tests.csproj
+@@ -7,6 +7,6 @@
+   </ItemGroup>
+   <ItemGroup>
+     <Using Include="Xunit" />
+-    <ProjectReference Include="..\..\src\ServidorCameras.Core\ServidorCameras.Core.csproj" />
++    <ProjectReference Include="..\..\src\Ocelo.Core\Ocelo.Core.csproj" />
+   </ItemGroup>
+ </Project>
+diff --git a/tests/ServidorCameras.Core.Tests/RecordingAdviceTests.cs b/tests/Ocelo.Core.Tests/RecordingAdviceTests.cs
+similarity index 95%
+rename from tests/ServidorCameras.Core.Tests/RecordingAdviceTests.cs
+rename to tests/Ocelo.Core.Tests/RecordingAdviceTests.cs
+index 08155ff..765feef 100644
+--- a/tests/ServidorCameras.Core.Tests/RecordingAdviceTests.cs
++++ b/tests/Ocelo.Core.Tests/RecordingAdviceTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class RecordingAdviceTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/RecordingFilesTests.cs b/tests/Ocelo.Core.Tests/RecordingFilesTests.cs
+similarity index 92%
+rename from tests/ServidorCameras.Core.Tests/RecordingFilesTests.cs
+rename to tests/Ocelo.Core.Tests/RecordingFilesTests.cs
+index 0d51fd5..5c35860 100644
+--- a/tests/ServidorCameras.Core.Tests/RecordingFilesTests.cs
++++ b/tests/Ocelo.Core.Tests/RecordingFilesTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class RecordingFilesTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/RecordingWatchTests.cs b/tests/Ocelo.Core.Tests/RecordingWatchTests.cs
+similarity index 95%
+rename from tests/ServidorCameras.Core.Tests/RecordingWatchTests.cs
+rename to tests/Ocelo.Core.Tests/RecordingWatchTests.cs
+index a4c4196..71f262b 100644
+--- a/tests/ServidorCameras.Core.Tests/RecordingWatchTests.cs
++++ b/tests/Ocelo.Core.Tests/RecordingWatchTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class RecordingWatchTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/RetentionPlannerTests.cs b/tests/Ocelo.Core.Tests/RetentionPlannerTests.cs
+similarity index 99%
+rename from tests/ServidorCameras.Core.Tests/RetentionPlannerTests.cs
+rename to tests/Ocelo.Core.Tests/RetentionPlannerTests.cs
+index 2708520..0929a95 100644
+--- a/tests/ServidorCameras.Core.Tests/RetentionPlannerTests.cs
++++ b/tests/Ocelo.Core.Tests/RetentionPlannerTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class RetentionPlannerTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/RtspUrlTests.cs b/tests/Ocelo.Core.Tests/RtspUrlTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Core.Tests/RtspUrlTests.cs
+rename to tests/Ocelo.Core.Tests/RtspUrlTests.cs
+index b47c2be..1a28777 100644
+--- a/tests/ServidorCameras.Core.Tests/RtspUrlTests.cs
++++ b/tests/Ocelo.Core.Tests/RtspUrlTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Drivers;
++using Ocelo.Core.Drivers;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class RtspUrlTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/StorageReportTests.cs b/tests/Ocelo.Core.Tests/StorageReportTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Core.Tests/StorageReportTests.cs
+rename to tests/Ocelo.Core.Tests/StorageReportTests.cs
+index a98231c..cef4ae6 100644
+--- a/tests/ServidorCameras.Core.Tests/StorageReportTests.cs
++++ b/tests/Ocelo.Core.Tests/StorageReportTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Retention;
++using Ocelo.Core.Retention;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class StorageReportTests
+ {
+diff --git a/tests/ServidorCameras.Core.Tests/SubstreamCheckTests.cs b/tests/Ocelo.Core.Tests/SubstreamCheckTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Core.Tests/SubstreamCheckTests.cs
+rename to tests/Ocelo.Core.Tests/SubstreamCheckTests.cs
+index 4e7d0f7..dd25fdd 100644
+--- a/tests/ServidorCameras.Core.Tests/SubstreamCheckTests.cs
++++ b/tests/Ocelo.Core.Tests/SubstreamCheckTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Core.Media;
++using Ocelo.Core.Media;
+ 
+-namespace ServidorCameras.Core.Tests;
++namespace Ocelo.Core.Tests;
+ 
+ public class SubstreamCheckTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/AccessTests.cs b/tests/Ocelo.Server.Tests/AccessTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/AccessTests.cs
+rename to tests/Ocelo.Server.Tests/AccessTests.cs
+index fad7db3..ac0150b 100644
+--- a/tests/ServidorCameras.Server.Tests/AccessTests.cs
++++ b/tests/Ocelo.Server.Tests/AccessTests.cs
+@@ -2,11 +2,11 @@ using System.Collections.Frozen;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.AspNetCore.Http;
+ using Microsoft.Data.Sqlite;
+-using ServidorCameras.MediaMtx;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Storage;
++using Ocelo.MediaMtx;
++using Ocelo.Server.Security;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class AccessTests : IDisposable
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/ArchitectureTests.cs b/tests/Ocelo.Server.Tests/ArchitectureTests.cs
+similarity index 78%
+rename from tests/ServidorCameras.Server.Tests/ArchitectureTests.cs
+rename to tests/Ocelo.Server.Tests/ArchitectureTests.cs
+index 95ac252..4a2878f 100644
+--- a/tests/ServidorCameras.Server.Tests/ArchitectureTests.cs
++++ b/tests/Ocelo.Server.Tests/ArchitectureTests.cs
+@@ -1,10 +1,10 @@
+ using System.Reflection;
+ using System.Runtime.CompilerServices;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Drivers;
+-using ServidorCameras.MediaMtx;
++using Ocelo.Core.Cameras;
++using Ocelo.Drivers;
++using Ocelo.MediaMtx;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>As regras de dependência do CLAUDE.md, conferidas (sem pacote: referências do assembly e o código-fonte).</summary>
+ public class ArchitectureTests
+@@ -20,20 +20,20 @@ public class ArchitectureTests
+     public void Core_nao_depende_de_nada() => Assert.Empty(Outside(typeof(Camera).Assembly));
+ 
+     [Fact]
+-    public void Drivers_so_dependem_do_Core() => Assert.Empty(Outside(typeof(RtspDriver).Assembly, "ServidorCameras.Core"));
++    public void Drivers_so_dependem_do_Core() => Assert.Empty(Outside(typeof(RtspDriver).Assembly, "Ocelo.Core"));
+ 
+     [Fact]
+     public void MediaMtx_so_usa_Core_e_shared_framework() =>
+-        Assert.Empty(Outside(typeof(MediaMtxEngine).Assembly, "ServidorCameras.Core", "Microsoft.Extensions", "Microsoft.AspNetCore"));
++        Assert.Empty(Outside(typeof(MediaMtxEngine).Assembly, "Ocelo.Core", "Microsoft.Extensions", "Microsoft.AspNetCore"));
+ 
+     /// <summary>Fora do adaptador, só a composição (HubSetup) conhece o MediaMTX: o resto fala com o IMediaEngine e afins do Core.</summary>
+     [Fact]
+     public void So_a_composicao_conhece_o_MediaMtx()
+     {
+-        var server = Path.Combine(RepoRoot(), "src", "ServidorCameras.Server");
++        var server = Path.Combine(RepoRoot(), "src", "Ocelo.Server");
+         var offenders = Directory.EnumerateFiles(server, "*.cs", SearchOption.AllDirectories)
+             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && Path.GetFileName(f) != "HubSetup.cs")
+-            .Where(f => File.ReadAllText(f).Contains("ServidorCameras.MediaMtx", StringComparison.Ordinal))
++            .Where(f => File.ReadAllText(f).Contains("Ocelo.MediaMtx", StringComparison.Ordinal))
+             .Select(f => Path.GetRelativePath(server, f)).ToList();
+         Assert.Empty(offenders);
+     }
+@@ -42,7 +42,7 @@ public class ArchitectureTests
+     [Fact]
+     public void Servidor_nao_pergunta_pela_marca()
+     {
+-        var server = Path.Combine(RepoRoot(), "src", "ServidorCameras.Server");
++        var server = Path.Combine(RepoRoot(), "src", "Ocelo.Server");
+         string[] brands = ["\"hikvision\"", "\"dahua\"", "\"intelbras\"", "BrandTemplates."];
+         var offenders = Directory.EnumerateFiles(server, "*.cs", SearchOption.AllDirectories)
+             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
+@@ -56,7 +56,7 @@ public class ArchitectureTests
+     {
+         foreach (var start in new[] { Path.GetDirectoryName(here), AppContext.BaseDirectory })
+             for (var dir = string.IsNullOrEmpty(start) ? null : new DirectoryInfo(start); dir is not null; dir = dir.Parent)
+-                if (File.Exists(Path.Combine(dir.FullName, "ServidorCameras.slnx"))) return dir.FullName;
++                if (File.Exists(Path.Combine(dir.FullName, "Ocelo.slnx"))) return dir.FullName;
+         throw new InvalidOperationException("raiz do repositório não encontrada");
+     }
+ }
+diff --git a/tests/ServidorCameras.Server.Tests/AuditLogTests.cs b/tests/Ocelo.Server.Tests/AuditLogTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/AuditLogTests.cs
+rename to tests/Ocelo.Server.Tests/AuditLogTests.cs
+index 6dc6098..ceef2cf 100644
+--- a/tests/ServidorCameras.Server.Tests/AuditLogTests.cs
++++ b/tests/Ocelo.Server.Tests/AuditLogTests.cs
+@@ -3,11 +3,11 @@ using System.Net;
+ using Microsoft.Data.Sqlite;
+ using Microsoft.Extensions.Logging.Abstractions;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Auditoria encadeada (docs/desenho-login-e-auditoria.md, etapa 4).</summary>
+ public sealed class AuditLogTests : IDisposable
+diff --git a/tests/ServidorCameras.Server.Tests/CameraClockTests.cs b/tests/Ocelo.Server.Tests/CameraClockTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/CameraClockTests.cs
+rename to tests/Ocelo.Server.Tests/CameraClockTests.cs
+index 69eff39..e088af2 100644
+--- a/tests/ServidorCameras.Server.Tests/CameraClockTests.cs
++++ b/tests/Ocelo.Server.Tests/CameraClockTests.cs
+@@ -1,11 +1,11 @@
+ using System.Net;
+ using System.Text;
+ using System.Xml.Linq;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Drivers;
+-using ServidorCameras.Drivers.Onvif;
++using Ocelo.Core.Cameras;
++using Ocelo.Drivers;
++using Ocelo.Drivers.Onvif;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public class CameraClockTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/CameraEventTests.cs b/tests/Ocelo.Server.Tests/CameraEventTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/CameraEventTests.cs
+rename to tests/Ocelo.Server.Tests/CameraEventTests.cs
+index a63881e..861dda8 100644
+--- a/tests/ServidorCameras.Server.Tests/CameraEventTests.cs
++++ b/tests/Ocelo.Server.Tests/CameraEventTests.cs
+@@ -1,11 +1,11 @@
+ using System.Net;
+ using System.Net.Sockets;
+ using System.Text;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Drivers;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Drivers;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public class CameraEventTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/CameraInputTests.cs b/tests/Ocelo.Server.Tests/CameraInputTests.cs
+similarity index 93%
+rename from tests/ServidorCameras.Server.Tests/CameraInputTests.cs
+rename to tests/Ocelo.Server.Tests/CameraInputTests.cs
+index 32aff55..c88cc40 100644
+--- a/tests/ServidorCameras.Server.Tests/CameraInputTests.cs
++++ b/tests/Ocelo.Server.Tests/CameraInputTests.cs
+@@ -1,8 +1,8 @@
+ using System.Text.Json;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Server.Endpoints;
++using Ocelo.Core.Cameras;
++using Ocelo.Server.Endpoints;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>PUT /cameras/{id}: enabled e record omitidos na edição mantêm o atual (antes ligavam a câmera e a gravação).</summary>
+ public sealed class CameraInputTests
+diff --git a/tests/ServidorCameras.Server.Tests/CentralTunnelTests.cs b/tests/Ocelo.Server.Tests/CentralTunnelTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/CentralTunnelTests.cs
+rename to tests/Ocelo.Server.Tests/CentralTunnelTests.cs
+index 9456549..adbb0fb 100644
+--- a/tests/ServidorCameras.Server.Tests/CentralTunnelTests.cs
++++ b/tests/Ocelo.Server.Tests/CentralTunnelTests.cs
+@@ -13,11 +13,11 @@ using Microsoft.AspNetCore.Http;
+ using Microsoft.Extensions.DependencyInjection;
+ using Microsoft.Extensions.Logging.Abstractions;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Server.Central;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Central;
++using Ocelo.Server.Security;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public class TunnelProtocolTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/CredentialGuardTests.cs b/tests/Ocelo.Server.Tests/CredentialGuardTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/CredentialGuardTests.cs
+rename to tests/Ocelo.Server.Tests/CredentialGuardTests.cs
+index ee93eb5..90ba76c 100644
+--- a/tests/ServidorCameras.Server.Tests/CredentialGuardTests.cs
++++ b/tests/Ocelo.Server.Tests/CredentialGuardTests.cs
+@@ -1,7 +1,7 @@
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Server.Security;
++using Ocelo.Core.Cameras;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Item 4 de docs/producao.md: quem tem cameras:write não leva a senha guardada para outro endereço.</summary>
+ public class CredentialGuardTests
+diff --git a/tests/ServidorCameras.Server.Tests/DataDiskTests.cs b/tests/Ocelo.Server.Tests/DataDiskTests.cs
+similarity index 93%
+rename from tests/ServidorCameras.Server.Tests/DataDiskTests.cs
+rename to tests/Ocelo.Server.Tests/DataDiskTests.cs
+index cff1a30..a8cd408 100644
+--- a/tests/ServidorCameras.Server.Tests/DataDiskTests.cs
++++ b/tests/Ocelo.Server.Tests/DataDiskTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Server.Services;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Disco da pasta de dados: alerta só quando é outro volume que o das gravações.</summary>
+ public class DataDiskTests
+diff --git a/tests/ServidorCameras.Server.Tests/DeviceTests.cs b/tests/Ocelo.Server.Tests/DeviceTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/DeviceTests.cs
+rename to tests/Ocelo.Server.Tests/DeviceTests.cs
+index 15d9d18..58d7618 100644
+--- a/tests/ServidorCameras.Server.Tests/DeviceTests.cs
++++ b/tests/Ocelo.Server.Tests/DeviceTests.cs
+@@ -2,13 +2,13 @@ using System.Text;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Data.Sqlite;
+ using Microsoft.Extensions.Logging.Abstractions;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Drivers.Onvif;
+-using ServidorCameras.Server.Endpoints;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Drivers.Onvif;
++using Ocelo.Server.Endpoints;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Aparelho (DVR/NVR) com vários canais: senha uma vez só, cada canal é uma câmera.</summary>
+ public sealed class DeviceTests : IDisposable
+diff --git a/tests/ServidorCameras.Server.Tests/DiagnosticBundleTests.cs b/tests/Ocelo.Server.Tests/DiagnosticBundleTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/DiagnosticBundleTests.cs
+rename to tests/Ocelo.Server.Tests/DiagnosticBundleTests.cs
+index 262aa2b..ad496bc 100644
+--- a/tests/ServidorCameras.Server.Tests/DiagnosticBundleTests.cs
++++ b/tests/Ocelo.Server.Tests/DiagnosticBundleTests.cs
+@@ -1,8 +1,8 @@
+ using System.IO.Compression;
+ using Microsoft.Extensions.Configuration;
+-using ServidorCameras.Server.Diagnostics;
++using Ocelo.Server.Diagnostics;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>O pacote de diagnóstico vai para fora (suporte): nenhum segredo pode sair nele.</summary>
+ public sealed class DiagnosticBundleTests : IDisposable
+diff --git a/tests/ServidorCameras.Server.Tests/DiskHealthReadTests.cs b/tests/Ocelo.Server.Tests/DiskHealthReadTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/DiskHealthReadTests.cs
+rename to tests/Ocelo.Server.Tests/DiskHealthReadTests.cs
+index d0303d1..ddee6b8 100644
+--- a/tests/ServidorCameras.Server.Tests/DiskHealthReadTests.cs
++++ b/tests/Ocelo.Server.Tests/DiskHealthReadTests.cs
+@@ -1,8 +1,8 @@
+ using System.Text.Json;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.Server.Services;
++using Ocelo.Core.Retention;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public class DiskHealthReadTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/DiskPressureTests.cs b/tests/Ocelo.Server.Tests/DiskPressureTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/DiskPressureTests.cs
+rename to tests/Ocelo.Server.Tests/DiskPressureTests.cs
+index 1ca948e..e756292 100644
+--- a/tests/ServidorCameras.Server.Tests/DiskPressureTests.cs
++++ b/tests/Ocelo.Server.Tests/DiskPressureTests.cs
+@@ -1,10 +1,10 @@
+ using Microsoft.Extensions.Logging.Abstractions;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.MediaMtx;
+-using ServidorCameras.Server.Services;
++using Ocelo.Core.Retention;
++using Ocelo.MediaMtx;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>
+ /// A volta de uma queda (teste de 7 dias, 26/10): o trabalho que pode esperar cede o disco à gravação. Pressão medida pela
+diff --git a/tests/ServidorCameras.Server.Tests/DriverTests.cs b/tests/Ocelo.Server.Tests/DriverTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/DriverTests.cs
+rename to tests/Ocelo.Server.Tests/DriverTests.cs
+index f0a9c02..934de14 100644
+--- a/tests/ServidorCameras.Server.Tests/DriverTests.cs
++++ b/tests/Ocelo.Server.Tests/DriverTests.cs
+@@ -1,8 +1,8 @@
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Drivers;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Drivers;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>
+ /// Os casos do antigo VendorProfilesTests, com as mesmas URLs esperadas (prova de que nada mudou para a câmera ao trocar
+diff --git a/tests/ServidorCameras.Server.Tests/EndpointRulesTests.cs b/tests/Ocelo.Server.Tests/EndpointRulesTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/EndpointRulesTests.cs
+rename to tests/Ocelo.Server.Tests/EndpointRulesTests.cs
+index 3d28be2..e8a3e74 100644
+--- a/tests/ServidorCameras.Server.Tests/EndpointRulesTests.cs
++++ b/tests/Ocelo.Server.Tests/EndpointRulesTests.cs
+@@ -2,9 +2,9 @@ using Microsoft.AspNetCore.Builder;
+ using Microsoft.AspNetCore.Http.Metadata;
+ using Microsoft.AspNetCore.Routing;
+ using Microsoft.Data.Sqlite;
+-using ServidorCameras.Server.Security;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>
+ /// Regras de arquitetura sobre as rotas reais do app: toda rota da API declara a permissão (esquecer fecha, mas o teste
+diff --git a/tests/ServidorCameras.Server.Tests/EngineProcessTests.cs b/tests/Ocelo.Server.Tests/EngineProcessTests.cs
+similarity index 95%
+rename from tests/ServidorCameras.Server.Tests/EngineProcessTests.cs
+rename to tests/Ocelo.Server.Tests/EngineProcessTests.cs
+index dcd2e7f..ced86d7 100644
+--- a/tests/ServidorCameras.Server.Tests/EngineProcessTests.cs
++++ b/tests/Ocelo.Server.Tests/EngineProcessTests.cs
+@@ -1,8 +1,8 @@
+ using Microsoft.Extensions.Logging.Abstractions;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.MediaMtx;
++using Ocelo.MediaMtx;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public class EngineProcessTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/EngineWatchTests.cs b/tests/Ocelo.Server.Tests/EngineWatchTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/EngineWatchTests.cs
+rename to tests/Ocelo.Server.Tests/EngineWatchTests.cs
+index 4eccd25..0ff4c30 100644
+--- a/tests/ServidorCameras.Server.Tests/EngineWatchTests.cs
++++ b/tests/Ocelo.Server.Tests/EngineWatchTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Server.Services;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Motor fora ou reiniciando em ciclo vira engine.down; reinício normal não alerta.</summary>
+ public class EngineWatchTests
+diff --git a/tests/ServidorCameras.Server.Tests/EventLogTests.cs b/tests/Ocelo.Server.Tests/EventLogTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/EventLogTests.cs
+rename to tests/Ocelo.Server.Tests/EventLogTests.cs
+index 141d974..0a5b30f 100644
+--- a/tests/ServidorCameras.Server.Tests/EventLogTests.cs
++++ b/tests/Ocelo.Server.Tests/EventLogTests.cs
+@@ -2,11 +2,11 @@ using System.Collections.Frozen;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Data.Sqlite;
+ using Microsoft.Extensions.Logging.Abstractions;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class EventLogTests : IDisposable
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/EvidenceTests.cs b/tests/Ocelo.Server.Tests/EvidenceTests.cs
+similarity index 95%
+rename from tests/ServidorCameras.Server.Tests/EvidenceTests.cs
+rename to tests/Ocelo.Server.Tests/EvidenceTests.cs
+index dbd4506..64ff6b2 100644
+--- a/tests/ServidorCameras.Server.Tests/EvidenceTests.cs
++++ b/tests/Ocelo.Server.Tests/EvidenceTests.cs
+@@ -3,13 +3,13 @@ using System.Text;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Extensions.Logging.Abstractions;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.MediaMtx;
+-using ServidorCameras.Server.Endpoints;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
++using Ocelo.MediaMtx;
++using Ocelo.Server.Endpoints;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class EvidenceTests : IDisposable
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/FileLogTests.cs b/tests/Ocelo.Server.Tests/FileLogTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/FileLogTests.cs
+rename to tests/Ocelo.Server.Tests/FileLogTests.cs
+index 071e44e..655cce7 100644
+--- a/tests/ServidorCameras.Server.Tests/FileLogTests.cs
++++ b/tests/Ocelo.Server.Tests/FileLogTests.cs
+@@ -1,7 +1,7 @@
+ using Microsoft.Extensions.Logging;
+-using ServidorCameras.Server.Logging;
++using Ocelo.Server.Logging;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Log em arquivo: repetidas, rotação, poda e pausa com disco cheio.</summary>
+ public sealed class FileLogTests : IDisposable
+@@ -58,7 +58,7 @@ public sealed class FileLogTests : IDisposable
+     {
+         var clock = new Clock();
+         var p = new FileLoggerProvider(_dir, clock: clock, freeBytes: _ => 10L << 30);
+-        var log = p.CreateLogger("ServidorCameras.Server.Services.HealthMonitor");
++        var log = p.CreateLogger("Ocelo.Server.Services.HealthMonitor");
+         log.LogWarning("Câmera {Path} caiu", "portaria");
+         log.LogWarning("Câmera {Path} caiu", "portaria"); // repetida: suprimida
+         clock.Now = clock.Now.AddMinutes(2); // outro dia (UTC)
+diff --git a/tests/ServidorCameras.Server.Tests/FixtureCamera.cs b/tests/Ocelo.Server.Tests/FixtureCamera.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/FixtureCamera.cs
+rename to tests/Ocelo.Server.Tests/FixtureCamera.cs
+index cca7122..858ed26 100644
+--- a/tests/ServidorCameras.Server.Tests/FixtureCamera.cs
++++ b/tests/Ocelo.Server.Tests/FixtureCamera.cs
+@@ -2,7 +2,7 @@ using System.Net;
+ using System.Text;
+ using System.Xml.Linq;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>
+ /// Toca as respostas gravadas de uma câmera real (<c>Fixtures/{nome}</c>): responde pelo nome da operação SOAP
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetCapabilities.xml b/tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetCapabilities.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetCapabilities.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetCapabilities.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetProfiles.xml b/tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetProfiles.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetProfiles.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetProfiles.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetSnapshotUri-profile1_token.xml b/tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetSnapshotUri-profile1_token.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetSnapshotUri-profile1_token.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetSnapshotUri-profile1_token.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetSnapshotUri-profile2_token.xml b/tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetSnapshotUri-profile2_token.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetSnapshotUri-profile2_token.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetSnapshotUri-profile2_token.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetStreamUri-profile1_token.xml b/tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetStreamUri-profile1_token.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetStreamUri-profile1_token.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetStreamUri-profile1_token.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetStreamUri-profile2_token.xml b/tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetStreamUri-profile2_token.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetStreamUri-profile2_token.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetStreamUri-profile2_token.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetSystemDateAndTime.xml b/tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetSystemDateAndTime.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/GetSystemDateAndTime.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/GetSystemDateAndTime.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/README.md b/tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/README.md
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/README.md
+rename to tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/README.md
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/discovery.xml b/tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/discovery.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/alphadigi-lpr/discovery.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/alphadigi-lpr/discovery.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/hik-223/eventos.txt b/tests/Ocelo.Server.Tests/Fixtures/hik-223/eventos.txt
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/hik-223/eventos.txt
+rename to tests/Ocelo.Server.Tests/Fixtures/hik-223/eventos.txt
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetCapabilities.xml b/tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetCapabilities.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetCapabilities.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetCapabilities.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetProfiles.xml b/tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetProfiles.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetProfiles.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetProfiles.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetSnapshotUri-profile_token_1.xml b/tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetSnapshotUri-profile_token_1.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetSnapshotUri-profile_token_1.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetSnapshotUri-profile_token_1.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetSnapshotUri-profile_token_2.xml b/tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetSnapshotUri-profile_token_2.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetSnapshotUri-profile_token_2.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetSnapshotUri-profile_token_2.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetStreamUri-profile_token_1.xml b/tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetStreamUri-profile_token_1.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetStreamUri-profile_token_1.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetStreamUri-profile_token_1.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetStreamUri-profile_token_2.xml b/tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetStreamUri-profile_token_2.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetStreamUri-profile_token_2.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetStreamUri-profile_token_2.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetSystemDateAndTime.xml b/tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetSystemDateAndTime.xml
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/GetSystemDateAndTime.xml
+rename to tests/Ocelo.Server.Tests/Fixtures/moto-ipc/GetSystemDateAndTime.xml
+diff --git a/tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/README.md b/tests/Ocelo.Server.Tests/Fixtures/moto-ipc/README.md
+similarity index 100%
+rename from tests/ServidorCameras.Server.Tests/Fixtures/moto-ipc/README.md
+rename to tests/Ocelo.Server.Tests/Fixtures/moto-ipc/README.md
+diff --git a/tests/ServidorCameras.Server.Tests/Fmp4ThinnerTests.cs b/tests/Ocelo.Server.Tests/Fmp4ThinnerTests.cs
+similarity index 99%
+rename from tests/ServidorCameras.Server.Tests/Fmp4ThinnerTests.cs
+rename to tests/Ocelo.Server.Tests/Fmp4ThinnerTests.cs
+index 740717c..95fd4bc 100644
+--- a/tests/ServidorCameras.Server.Tests/Fmp4ThinnerTests.cs
++++ b/tests/Ocelo.Server.Tests/Fmp4ThinnerTests.cs
+@@ -3,12 +3,12 @@ using System.Text;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Extensions.Logging.Abstractions;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.MediaMtx;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Retention;
++using Ocelo.MediaMtx;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class Fmp4ThinnerTests : IDisposable
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/HoldStoreTests.cs b/tests/Ocelo.Server.Tests/HoldStoreTests.cs
+similarity index 95%
+rename from tests/ServidorCameras.Server.Tests/HoldStoreTests.cs
+rename to tests/Ocelo.Server.Tests/HoldStoreTests.cs
+index 0bba207..ece9a55 100644
+--- a/tests/ServidorCameras.Server.Tests/HoldStoreTests.cs
++++ b/tests/Ocelo.Server.Tests/HoldStoreTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class HoldStoreTests : IDisposable
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/HttpSnapshotTests.cs b/tests/Ocelo.Server.Tests/HttpSnapshotTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/HttpSnapshotTests.cs
+rename to tests/Ocelo.Server.Tests/HttpSnapshotTests.cs
+index 81370ec..b7d516e 100644
+--- a/tests/ServidorCameras.Server.Tests/HttpSnapshotTests.cs
++++ b/tests/Ocelo.Server.Tests/HttpSnapshotTests.cs
+@@ -5,9 +5,9 @@ using Microsoft.AspNetCore.Hosting.Server;
+ using Microsoft.AspNetCore.Hosting.Server.Features;
+ using Microsoft.AspNetCore.Http;
+ using Microsoft.Extensions.DependencyInjection;
+-using ServidorCameras.Drivers;
++using Ocelo.Drivers;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Snapshot HTTP da câmera: uma conexão reaproveitada por câmera, não uma nova por foto.</summary>
+ public sealed class HttpSnapshotTests : IAsyncLifetime
+diff --git a/tests/ServidorCameras.Server.Tests/HubBackupTests.cs b/tests/Ocelo.Server.Tests/HubBackupTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/HubBackupTests.cs
+rename to tests/Ocelo.Server.Tests/HubBackupTests.cs
+index 5b9c53d..8d3c9c3 100644
+--- a/tests/ServidorCameras.Server.Tests/HubBackupTests.cs
++++ b/tests/Ocelo.Server.Tests/HubBackupTests.cs
+@@ -1,9 +1,9 @@
+ using System.Text;
+ using System.Xml.Linq;
+ using Microsoft.AspNetCore.DataProtection;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Item 16 de docs/producao.md: a cópia leva cadastro e chaves para outra máquina, cifrada com a senha de quem fez.</summary>
+ public sealed class HubBackupTests : IDisposable
+diff --git a/tests/ServidorCameras.Server.Tests/HubLimitsTests.cs b/tests/Ocelo.Server.Tests/HubLimitsTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/HubLimitsTests.cs
+rename to tests/Ocelo.Server.Tests/HubLimitsTests.cs
+index f757705..85f3707 100644
+--- a/tests/ServidorCameras.Server.Tests/HubLimitsTests.cs
++++ b/tests/Ocelo.Server.Tests/HubLimitsTests.cs
+@@ -1,9 +1,9 @@
+ using Microsoft.AspNetCore.Builder;
+ using Microsoft.AspNetCore.RateLimiting;
+ using Microsoft.AspNetCore.Routing;
+-using ServidorCameras.Server.Security;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Item 7 de docs/producao.md: teto para o que custa caro e para token recusado em laço.</summary>
+ public sealed class HubLimitsTests : IDisposable
+diff --git a/tests/ServidorCameras.Server.Tests/HubVersionTests.cs b/tests/Ocelo.Server.Tests/HubVersionTests.cs
+similarity index 93%
+rename from tests/ServidorCameras.Server.Tests/HubVersionTests.cs
+rename to tests/Ocelo.Server.Tests/HubVersionTests.cs
+index b578087..bdee914 100644
+--- a/tests/ServidorCameras.Server.Tests/HubVersionTests.cs
++++ b/tests/Ocelo.Server.Tests/HubVersionTests.cs
+@@ -1,4 +1,4 @@
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class HubVersionTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/IntegrationStoreTests.cs b/tests/Ocelo.Server.Tests/IntegrationStoreTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/IntegrationStoreTests.cs
+rename to tests/Ocelo.Server.Tests/IntegrationStoreTests.cs
+index f8fae81..5b59419 100644
+--- a/tests/ServidorCameras.Server.Tests/IntegrationStoreTests.cs
++++ b/tests/Ocelo.Server.Tests/IntegrationStoreTests.cs
+@@ -4,12 +4,12 @@ using System.Text;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Data.Sqlite;
+ using Microsoft.Extensions.Logging.Abstractions;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.MediaMtx;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.MediaMtx;
++using Ocelo.Server.Security;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class IntegrationStoreTests : IDisposable
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/KeyBootstrapTests.cs b/tests/Ocelo.Server.Tests/KeyBootstrapTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/KeyBootstrapTests.cs
+rename to tests/Ocelo.Server.Tests/KeyBootstrapTests.cs
+index abec354..03c5a49 100644
+--- a/tests/ServidorCameras.Server.Tests/KeyBootstrapTests.cs
++++ b/tests/Ocelo.Server.Tests/KeyBootstrapTests.cs
+@@ -1,10 +1,10 @@
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Data.Sqlite;
+ using Microsoft.Extensions.Logging.Abstractions;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Security;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class KeyBootstrapTests : IDisposable
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/LinkSignerTests.cs b/tests/Ocelo.Server.Tests/LinkSignerTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/LinkSignerTests.cs
+rename to tests/Ocelo.Server.Tests/LinkSignerTests.cs
+index 13f3ac1..46c40ea 100644
+--- a/tests/ServidorCameras.Server.Tests/LinkSignerTests.cs
++++ b/tests/Ocelo.Server.Tests/LinkSignerTests.cs
+@@ -1,11 +1,11 @@
+ using System.Collections.Frozen;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Data.Sqlite;
+-using ServidorCameras.MediaMtx;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Storage;
++using Ocelo.MediaMtx;
++using Ocelo.Server.Security;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class LinkSignerTests : IDisposable
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/LinkViewTests.cs b/tests/Ocelo.Server.Tests/LinkViewTests.cs
+similarity index 90%
+rename from tests/ServidorCameras.Server.Tests/LinkViewTests.cs
+rename to tests/Ocelo.Server.Tests/LinkViewTests.cs
+index 4ec82d7..3387c25 100644
+--- a/tests/ServidorCameras.Server.Tests/LinkViewTests.cs
++++ b/tests/Ocelo.Server.Tests/LinkViewTests.cs
+@@ -1,10 +1,10 @@
+ using System.Collections.Frozen;
+ using Microsoft.AspNetCore.Http;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Server.Endpoints;
+-using ServidorCameras.Server.Security;
++using Ocelo.Core.Cameras;
++using Ocelo.Server.Endpoints;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Link temporário vê a câmera sem os dados de cadastro (item 35).</summary>
+ public class LinkViewTests
+diff --git a/tests/ServidorCameras.Server.Tests/MediaProxyTests.cs b/tests/Ocelo.Server.Tests/MediaProxyTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/MediaProxyTests.cs
+rename to tests/Ocelo.Server.Tests/MediaProxyTests.cs
+index 6e327a6..8edce09 100644
+--- a/tests/ServidorCameras.Server.Tests/MediaProxyTests.cs
++++ b/tests/Ocelo.Server.Tests/MediaProxyTests.cs
+@@ -1,8 +1,8 @@
+ using Microsoft.Extensions.Logging.Abstractions;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.MediaMtx;
++using Ocelo.MediaMtx;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public class MediaProxyTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/MetricsTests.cs b/tests/Ocelo.Server.Tests/MetricsTests.cs
+similarity index 95%
+rename from tests/ServidorCameras.Server.Tests/MetricsTests.cs
+rename to tests/Ocelo.Server.Tests/MetricsTests.cs
+index b767cbe..f6a8f6c 100644
+--- a/tests/ServidorCameras.Server.Tests/MetricsTests.cs
++++ b/tests/Ocelo.Server.Tests/MetricsTests.cs
+@@ -1,8 +1,8 @@
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Server.Endpoints;
+-using ServidorCameras.Server.Services;
++using Ocelo.Core.Media;
++using Ocelo.Server.Endpoints;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Métricas no formato do Prometheus e o batimento do vigia externo (item 42).</summary>
+ public class MetricsTests
+diff --git a/tests/ServidorCameras.Server.Tests/ServidorCameras.Server.Tests.csproj b/tests/Ocelo.Server.Tests/Ocelo.Server.Tests.csproj
+similarity index 86%
+rename from tests/ServidorCameras.Server.Tests/ServidorCameras.Server.Tests.csproj
+rename to tests/Ocelo.Server.Tests/Ocelo.Server.Tests.csproj
+index 5e147f0..1b6c835 100644
+--- a/tests/ServidorCameras.Server.Tests/ServidorCameras.Server.Tests.csproj
++++ b/tests/Ocelo.Server.Tests/Ocelo.Server.Tests.csproj
+@@ -8,7 +8,7 @@
+   </ItemGroup>
+   <ItemGroup>
+     <Using Include="Xunit" />
+-    <ProjectReference Include="..\..\src\ServidorCameras.Server\ServidorCameras.Server.csproj" />
++    <ProjectReference Include="..\..\src\Ocelo.Server\Ocelo.Server.csproj" />
+   </ItemGroup>
+   <ItemGroup>
+     <!-- respostas gravadas de câmeras reais (ver FixtureCamera) -->
+diff --git a/tests/ServidorCameras.Server.Tests/OnvifEventTests.cs b/tests/Ocelo.Server.Tests/OnvifEventTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/OnvifEventTests.cs
+rename to tests/Ocelo.Server.Tests/OnvifEventTests.cs
+index a02868a..7aa1e8e 100644
+--- a/tests/ServidorCameras.Server.Tests/OnvifEventTests.cs
++++ b/tests/Ocelo.Server.Tests/OnvifEventTests.cs
+@@ -1,11 +1,11 @@
+ using System.Net;
+ using System.Text;
+ using System.Xml.Linq;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Drivers.Onvif;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Drivers.Onvif;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public class OnvifEventTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/OnvifTests.cs b/tests/Ocelo.Server.Tests/OnvifTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/OnvifTests.cs
+rename to tests/Ocelo.Server.Tests/OnvifTests.cs
+index 01501e0..04fe5d6 100644
+--- a/tests/ServidorCameras.Server.Tests/OnvifTests.cs
++++ b/tests/Ocelo.Server.Tests/OnvifTests.cs
+@@ -1,12 +1,12 @@
+ using System.Net;
+ using System.Text;
+ using System.Xml.Linq;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Drivers.Onvif;
+-using static ServidorCameras.Drivers.Onvif.OnvifSoap;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Drivers.Onvif;
++using static Ocelo.Drivers.Onvif.OnvifSoap;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public class OnvifTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/OperatorSettingsTests.cs b/tests/Ocelo.Server.Tests/OperatorSettingsTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/OperatorSettingsTests.cs
+rename to tests/Ocelo.Server.Tests/OperatorSettingsTests.cs
+index e481247..539aa4c 100644
+--- a/tests/ServidorCameras.Server.Tests/OperatorSettingsTests.cs
++++ b/tests/Ocelo.Server.Tests/OperatorSettingsTests.cs
+@@ -1,7 +1,7 @@
+ using Microsoft.AspNetCore.Builder;
+ using Microsoft.Extensions.Configuration;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Item 14 de docs/producao.md: a configuração de quem instalou fica fora do appsettings.json que a atualização troca.</summary>
+ public sealed class OperatorSettingsTests : IDisposable
+diff --git a/tests/ServidorCameras.Server.Tests/PasswordsTests.cs b/tests/Ocelo.Server.Tests/PasswordsTests.cs
+similarity index 94%
+rename from tests/ServidorCameras.Server.Tests/PasswordsTests.cs
+rename to tests/Ocelo.Server.Tests/PasswordsTests.cs
+index 232a9ba..472d215 100644
+--- a/tests/ServidorCameras.Server.Tests/PasswordsTests.cs
++++ b/tests/Ocelo.Server.Tests/PasswordsTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Server.Security;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public class PasswordsTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/PlainHttpWatchTests.cs b/tests/Ocelo.Server.Tests/PlainHttpWatchTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/PlainHttpWatchTests.cs
+rename to tests/Ocelo.Server.Tests/PlainHttpWatchTests.cs
+index abca848..3ec1da7 100644
+--- a/tests/ServidorCameras.Server.Tests/PlainHttpWatchTests.cs
++++ b/tests/Ocelo.Server.Tests/PlainHttpWatchTests.cs
+@@ -1,8 +1,8 @@
+ using System.Net;
+ using Microsoft.Extensions.Logging.Abstractions;
+-using ServidorCameras.Server.Security;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Token vindo da internet por HTTP puro: o hub avisa, a rede local e a VPN não contam.</summary>
+ public class PlainHttpWatchTests
+diff --git a/tests/ServidorCameras.Server.Tests/PlaybackSpansTests.cs b/tests/Ocelo.Server.Tests/PlaybackSpansTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/PlaybackSpansTests.cs
+rename to tests/Ocelo.Server.Tests/PlaybackSpansTests.cs
+index bc221fb..895f6f3 100644
+--- a/tests/ServidorCameras.Server.Tests/PlaybackSpansTests.cs
++++ b/tests/Ocelo.Server.Tests/PlaybackSpansTests.cs
+@@ -1,10 +1,10 @@
+ using System.Buffers.Binary;
+ using System.IO.Pipelines;
+ using System.Text;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.MediaMtx;
++using Ocelo.Core.Media;
++using Ocelo.MediaMtx;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Emendas falsas do list do MediaMTX 1.9.3 (fonte com relógio diferente do servidor) e o clipe que as atravessa.</summary>
+ public sealed class PlaybackSpansTests
+diff --git a/tests/ServidorCameras.Server.Tests/ProbeGuardTests.cs b/tests/Ocelo.Server.Tests/ProbeGuardTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/ProbeGuardTests.cs
+rename to tests/Ocelo.Server.Tests/ProbeGuardTests.cs
+index d63ae87..9af0380 100644
+--- a/tests/ServidorCameras.Server.Tests/ProbeGuardTests.cs
++++ b/tests/Ocelo.Server.Tests/ProbeGuardTests.cs
+@@ -1,7 +1,7 @@
+-using ServidorCameras.Drivers.Onvif;
+-using ServidorCameras.Server.Services;
++using Ocelo.Drivers.Onvif;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>A trava que impede o hub (ou um integrador num laço) de bloquear a câmera com senha errada.</summary>
+ public class ProbeGuardTests
+diff --git a/tests/ServidorCameras.Server.Tests/PublicAddressTests.cs b/tests/Ocelo.Server.Tests/PublicAddressTests.cs
+similarity index 94%
+rename from tests/ServidorCameras.Server.Tests/PublicAddressTests.cs
+rename to tests/Ocelo.Server.Tests/PublicAddressTests.cs
+index aff6db0..ba4fd7f 100644
+--- a/tests/ServidorCameras.Server.Tests/PublicAddressTests.cs
++++ b/tests/Ocelo.Server.Tests/PublicAddressTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Server.Security;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public class PublicAddressTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/RealCameraTests.cs b/tests/Ocelo.Server.Tests/RealCameraTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/RealCameraTests.cs
+rename to tests/Ocelo.Server.Tests/RealCameraTests.cs
+index f09e2a0..7077232 100644
+--- a/tests/ServidorCameras.Server.Tests/RealCameraTests.cs
++++ b/tests/Ocelo.Server.Tests/RealCameraTests.cs
+@@ -1,10 +1,10 @@
+ using System.Net;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Drivers;
+-using ServidorCameras.Drivers.Onvif;
++using Ocelo.Core.Media;
++using Ocelo.Core.Drivers;
++using Ocelo.Drivers;
++using Ocelo.Drivers.Onvif;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Câmeras reais, pelas respostas gravadas (Fixtures/): peculiaridade achada em campo vira teste e não volta.</summary>
+ public class RealCameraTests
+diff --git a/tests/ServidorCameras.Server.Tests/RecordingIndexTests.cs b/tests/Ocelo.Server.Tests/RecordingIndexTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/RecordingIndexTests.cs
+rename to tests/Ocelo.Server.Tests/RecordingIndexTests.cs
+index 5faf6bc..497eb80 100644
+--- a/tests/ServidorCameras.Server.Tests/RecordingIndexTests.cs
++++ b/tests/Ocelo.Server.Tests/RecordingIndexTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.MediaMtx;
++using Ocelo.MediaMtx;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Índice das gravações: lê a pasta inteira só de vez em quando e vê na hora o que o motor criou.</summary>
+ public sealed class RecordingIndexTests : IDisposable
+diff --git a/tests/ServidorCameras.Server.Tests/RecordingStoreTests.cs b/tests/Ocelo.Server.Tests/RecordingStoreTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/RecordingStoreTests.cs
+rename to tests/Ocelo.Server.Tests/RecordingStoreTests.cs
+index 7ecf729..bcee352 100644
+--- a/tests/ServidorCameras.Server.Tests/RecordingStoreTests.cs
++++ b/tests/Ocelo.Server.Tests/RecordingStoreTests.cs
+@@ -1,7 +1,7 @@
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.MediaMtx;
++using Ocelo.MediaMtx;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class RecordingStoreTests : IDisposable
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/RecordingsWindowTests.cs b/tests/Ocelo.Server.Tests/RecordingsWindowTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/RecordingsWindowTests.cs
+rename to tests/Ocelo.Server.Tests/RecordingsWindowTests.cs
+index 5c7646e..40c0e43 100644
+--- a/tests/ServidorCameras.Server.Tests/RecordingsWindowTests.cs
++++ b/tests/Ocelo.Server.Tests/RecordingsWindowTests.cs
+@@ -1,10 +1,10 @@
+ using Microsoft.Extensions.Logging.Abstractions;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.MediaMtx;
+-using ServidorCameras.Server.Endpoints;
++using Ocelo.Core.Media;
++using Ocelo.MediaMtx;
++using Ocelo.Server.Endpoints;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Janela do <c>/recordings</c>: o motor recebe start/end com margem e a API devolve os trechos cortados na janela.</summary>
+ public sealed class RecordingsWindowTests
+diff --git a/tests/ServidorCameras.Server.Tests/SafeXmlTests.cs b/tests/Ocelo.Server.Tests/SafeXmlTests.cs
+similarity index 93%
+rename from tests/ServidorCameras.Server.Tests/SafeXmlTests.cs
+rename to tests/Ocelo.Server.Tests/SafeXmlTests.cs
+index 40f3bd3..44eb997 100644
+--- a/tests/ServidorCameras.Server.Tests/SafeXmlTests.cs
++++ b/tests/Ocelo.Server.Tests/SafeXmlTests.cs
+@@ -1,7 +1,7 @@
+ using System.Xml;
+-using ServidorCameras.Drivers;
++using Ocelo.Drivers;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>XML da câmera (ou de quem responder na descoberta por multicast) não lê arquivo da máquina nem explode a memória.</summary>
+ public class SafeXmlTests
+diff --git a/tests/ServidorCameras.Server.Tests/SettingsStoreTests.cs b/tests/Ocelo.Server.Tests/SettingsStoreTests.cs
+similarity index 94%
+rename from tests/ServidorCameras.Server.Tests/SettingsStoreTests.cs
+rename to tests/Ocelo.Server.Tests/SettingsStoreTests.cs
+index f740ea5..953fe1e 100644
+--- a/tests/ServidorCameras.Server.Tests/SettingsStoreTests.cs
++++ b/tests/Ocelo.Server.Tests/SettingsStoreTests.cs
+@@ -1,7 +1,7 @@
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Retention;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class SettingsStoreTests : IDisposable
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/SmallFixesTests.cs b/tests/Ocelo.Server.Tests/SmallFixesTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/SmallFixesTests.cs
+rename to tests/Ocelo.Server.Tests/SmallFixesTests.cs
+index 6f859fc..79210d4 100644
+--- a/tests/ServidorCameras.Server.Tests/SmallFixesTests.cs
++++ b/tests/Ocelo.Server.Tests/SmallFixesTests.cs
+@@ -1,8 +1,8 @@
+ using Microsoft.Extensions.Logging;
+-using ServidorCameras.Core.Retention;
+-using ServidorCameras.Server.Services;
++using Ocelo.Core.Retention;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>/healthz com degradado (item 41) e o que vazava (item 47).</summary>
+ public class SmallFixesTests
+diff --git a/tests/ServidorCameras.Server.Tests/SnapshotCoalescerTests.cs b/tests/Ocelo.Server.Tests/SnapshotCoalescerTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/SnapshotCoalescerTests.cs
+rename to tests/Ocelo.Server.Tests/SnapshotCoalescerTests.cs
+index f887494..381c42c 100644
+--- a/tests/ServidorCameras.Server.Tests/SnapshotCoalescerTests.cs
++++ b/tests/Ocelo.Server.Tests/SnapshotCoalescerTests.cs
+@@ -1,6 +1,6 @@
+-using ServidorCameras.Server.Services;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Snapshot decodificado pelo hub: custo por câmera, não por quem pede.</summary>
+ public class SnapshotCoalescerTests
+diff --git a/tests/ServidorCameras.Server.Tests/SnapshotServiceTests.cs b/tests/Ocelo.Server.Tests/SnapshotServiceTests.cs
+similarity index 94%
+rename from tests/ServidorCameras.Server.Tests/SnapshotServiceTests.cs
+rename to tests/Ocelo.Server.Tests/SnapshotServiceTests.cs
+index 41165f4..76a8135 100644
+--- a/tests/ServidorCameras.Server.Tests/SnapshotServiceTests.cs
++++ b/tests/Ocelo.Server.Tests/SnapshotServiceTests.cs
+@@ -1,10 +1,10 @@
+ using Microsoft.Extensions.Logging.Abstractions;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Server.Services;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Snapshot pela própria câmera: a câmera tem CPU fraca, então o custo é por câmera, não por quem pede.</summary>
+ public class SnapshotServiceTests
+diff --git a/tests/ServidorCameras.Server.Tests/SqliteBackupTests.cs b/tests/Ocelo.Server.Tests/SqliteBackupTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/SqliteBackupTests.cs
+rename to tests/Ocelo.Server.Tests/SqliteBackupTests.cs
+index c26e63d..0da9f03 100644
+--- a/tests/ServidorCameras.Server.Tests/SqliteBackupTests.cs
++++ b/tests/Ocelo.Server.Tests/SqliteBackupTests.cs
+@@ -1,7 +1,7 @@
+ using Microsoft.Data.Sqlite;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Item 15 de docs/producao.md: antes de migrar, uma cópia para voltar o binário anterior.</summary>
+ public sealed class SqliteBackupTests : IDisposable
+diff --git a/tests/ServidorCameras.Server.Tests/SqliteCameraRepositoryTests.cs b/tests/Ocelo.Server.Tests/SqliteCameraRepositoryTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/SqliteCameraRepositoryTests.cs
+rename to tests/Ocelo.Server.Tests/SqliteCameraRepositoryTests.cs
+index 182e430..0361298 100644
+--- a/tests/ServidorCameras.Server.Tests/SqliteCameraRepositoryTests.cs
++++ b/tests/Ocelo.Server.Tests/SqliteCameraRepositoryTests.cs
+@@ -2,10 +2,10 @@ using System.Text;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Data.Sqlite;
+ using Microsoft.Extensions.Logging.Abstractions;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class SqliteCameraRepositoryTests : IDisposable
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/StreamTraitsTests.cs b/tests/Ocelo.Server.Tests/StreamTraitsTests.cs
+similarity index 94%
+rename from tests/ServidorCameras.Server.Tests/StreamTraitsTests.cs
+rename to tests/Ocelo.Server.Tests/StreamTraitsTests.cs
+index 6551f68..b2ec763 100644
+--- a/tests/ServidorCameras.Server.Tests/StreamTraitsTests.cs
++++ b/tests/Ocelo.Server.Tests/StreamTraitsTests.cs
+@@ -1,13 +1,13 @@
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Extensions.Logging.Abstractions;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.MediaMtx;
+-using ServidorCameras.Server.Endpoints;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Media;
++using Ocelo.MediaMtx;
++using Ocelo.Server.Endpoints;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Peculiaridade do fluxo observada no motor (codec → WebRTC/HLS) e transporte RTSP ajustado por câmera.</summary>
+ public sealed class StreamTraitsTests : IDisposable
+diff --git a/tests/ServidorCameras.Server.Tests/TestDrivers.cs b/tests/Ocelo.Server.Tests/TestDrivers.cs
+similarity index 72%
+rename from tests/ServidorCameras.Server.Tests/TestDrivers.cs
+rename to tests/Ocelo.Server.Tests/TestDrivers.cs
+index 8b18ea4..42f23d1 100644
+--- a/tests/ServidorCameras.Server.Tests/TestDrivers.cs
++++ b/tests/Ocelo.Server.Tests/TestDrivers.cs
+@@ -1,9 +1,9 @@
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Drivers;
+-using ServidorCameras.Drivers.Onvif;
++using Ocelo.Core.Cameras;
++using Ocelo.Core.Drivers;
++using Ocelo.Drivers;
++using Ocelo.Drivers.Onvif;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Os drivers de verdade (os mesmos do servidor), para os testes que gravam e leem câmeras.</summary>
+ public static class TestDrivers
+diff --git a/tests/ServidorCameras.Server.Tests/TestSetup.cs b/tests/Ocelo.Server.Tests/TestSetup.cs
+similarity index 79%
+rename from tests/ServidorCameras.Server.Tests/TestSetup.cs
+rename to tests/Ocelo.Server.Tests/TestSetup.cs
+index 0fe5bfc..84f98ab 100644
+--- a/tests/ServidorCameras.Server.Tests/TestSetup.cs
++++ b/tests/Ocelo.Server.Tests/TestSetup.cs
+@@ -1,7 +1,7 @@
+ using System.Runtime.CompilerServices;
+-using ServidorCameras.Server.Security;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ internal static class TestSetup
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/TestSqlite.cs b/tests/Ocelo.Server.Tests/TestSqlite.cs
+similarity index 95%
+rename from tests/ServidorCameras.Server.Tests/TestSqlite.cs
+rename to tests/Ocelo.Server.Tests/TestSqlite.cs
+index dfb05a8..dc8bc67 100644
+--- a/tests/ServidorCameras.Server.Tests/TestSqlite.cs
++++ b/tests/Ocelo.Server.Tests/TestSqlite.cs
+@@ -1,6 +1,6 @@
+ using Microsoft.Data.Sqlite;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>
+ /// Solta os bancos de um teste (no Windows o pool segura o arquivo). Nunca <c>TestSqlite.ClearPools(_dir)</c>: é
+diff --git a/tests/ServidorCameras.Server.Tests/TriggerTests.cs b/tests/Ocelo.Server.Tests/TriggerTests.cs
+similarity index 91%
+rename from tests/ServidorCameras.Server.Tests/TriggerTests.cs
+rename to tests/Ocelo.Server.Tests/TriggerTests.cs
+index 0d48ccd..67a1faa 100644
+--- a/tests/ServidorCameras.Server.Tests/TriggerTests.cs
++++ b/tests/Ocelo.Server.Tests/TriggerTests.cs
+@@ -1,7 +1,7 @@
+-using ServidorCameras.Server.Endpoints;
+-using ServidorCameras.Server.Security;
++using Ocelo.Server.Endpoints;
++using Ocelo.Server.Security;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public class TriggerTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/UserStoreTests.cs b/tests/Ocelo.Server.Tests/UserStoreTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/UserStoreTests.cs
+rename to tests/Ocelo.Server.Tests/UserStoreTests.cs
+index 1b3e8c9..37d4e50 100644
+--- a/tests/ServidorCameras.Server.Tests/UserStoreTests.cs
++++ b/tests/Ocelo.Server.Tests/UserStoreTests.cs
+@@ -1,8 +1,8 @@
+ using Microsoft.AspNetCore.DataProtection;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Server.Security;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Login por pessoa (docs/desenho-login-e-auditoria.md, etapa 1).</summary>
+ public sealed class UserStoreTests : IDisposable
+diff --git a/tests/ServidorCameras.Server.Tests/UtcJsonTests.cs b/tests/Ocelo.Server.Tests/UtcJsonTests.cs
+similarity index 91%
+rename from tests/ServidorCameras.Server.Tests/UtcJsonTests.cs
+rename to tests/Ocelo.Server.Tests/UtcJsonTests.cs
+index 0250cac..a1fcade 100644
+--- a/tests/ServidorCameras.Server.Tests/UtcJsonTests.cs
++++ b/tests/Ocelo.Server.Tests/UtcJsonTests.cs
+@@ -1,7 +1,7 @@
+ using System.Text.Json;
+-using ServidorCameras.Server.Endpoints;
++using Ocelo.Server.Endpoints;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public class UtcJsonTests
+ {
+diff --git a/tests/ServidorCameras.Server.Tests/VideoParameterSetsTests.cs b/tests/Ocelo.Server.Tests/VideoParameterSetsTests.cs
+similarity index 98%
+rename from tests/ServidorCameras.Server.Tests/VideoParameterSetsTests.cs
+rename to tests/Ocelo.Server.Tests/VideoParameterSetsTests.cs
+index 9edd516..46df04f 100644
+--- a/tests/ServidorCameras.Server.Tests/VideoParameterSetsTests.cs
++++ b/tests/Ocelo.Server.Tests/VideoParameterSetsTests.cs
+@@ -3,10 +3,10 @@ using System.Net.Sockets;
+ using System.Text;
+ using Microsoft.Extensions.Logging.Abstractions;
+ using Microsoft.Extensions.Options;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.MediaMtx;
++using Ocelo.Core.Media;
++using Ocelo.MediaMtx;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Resolução e B-frames lidos do SPS que vem no SDP (sem decodificar). SPS reais do lab (DESCRIBE no MediaMTX, 15/10).</summary>
+ public sealed class VideoParameterSetsTests
+diff --git a/tests/ServidorCameras.Server.Tests/WebhookGuardTests.cs b/tests/Ocelo.Server.Tests/WebhookGuardTests.cs
+similarity index 96%
+rename from tests/ServidorCameras.Server.Tests/WebhookGuardTests.cs
+rename to tests/Ocelo.Server.Tests/WebhookGuardTests.cs
+index cf834b4..7f01e60 100644
+--- a/tests/ServidorCameras.Server.Tests/WebhookGuardTests.cs
++++ b/tests/Ocelo.Server.Tests/WebhookGuardTests.cs
+@@ -1,9 +1,9 @@
+ using System.Net;
+ using System.Text;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ /// <summary>Webhook não vira porta para a própria máquina nem para o metadado de nuvem; assinatura com horário contra repetição.</summary>
+ public class WebhookGuardTests
+diff --git a/tests/ServidorCameras.Server.Tests/WebhookTests.cs b/tests/Ocelo.Server.Tests/WebhookTests.cs
+similarity index 97%
+rename from tests/ServidorCameras.Server.Tests/WebhookTests.cs
+rename to tests/Ocelo.Server.Tests/WebhookTests.cs
+index 9df1345..8ccbee6 100644
+--- a/tests/ServidorCameras.Server.Tests/WebhookTests.cs
++++ b/tests/Ocelo.Server.Tests/WebhookTests.cs
+@@ -5,12 +5,12 @@ using System.Text.Json;
+ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.Data.Sqlite;
+ using Microsoft.Extensions.Logging.Abstractions;
+-using ServidorCameras.Core.Cameras;
+-using ServidorCameras.Server.Security;
+-using ServidorCameras.Server.Services;
+-using ServidorCameras.Server.Storage;
++using Ocelo.Core.Cameras;
++using Ocelo.Server.Security;
++using Ocelo.Server.Services;
++using Ocelo.Server.Storage;
+ 
+-namespace ServidorCameras.Server.Tests;
++namespace Ocelo.Server.Tests;
+ 
+ public sealed class WebhookTests : IDisposable
+ {
+diff --git a/tools/capturar-fixture.cs b/tools/capturar-fixture.cs
+index 1c7c960..ed1bb84 100644
+--- a/tools/capturar-fixture.cs
++++ b/tools/capturar-fixture.cs
+@@ -1,5 +1,5 @@
+-#:project ../src/ServidorCameras.Drivers/ServidorCameras.Drivers.csproj
+-// Grava as respostas ONVIF de uma câmera real como fixture dos testes (ver tests/ServidorCameras.Server.Tests/FixtureCamera.cs).
++#:project ../src/Ocelo.Drivers/Ocelo.Drivers.csproj
++// Grava as respostas ONVIF de uma câmera real como fixture dos testes (ver tests/Ocelo.Server.Tests/FixtureCamera.cs).
+ //   dotnet run tools/capturar-fixture.cs -- <endereço ONVIF> <usuário> <pasta>
+ //   ex.: dotnet run tools/capturar-fixture.cs -- http://192.168.0.170/onvif/device_service admin moto-ipc
+ // A senha é pedida no console (não aparece nem fica no histórico). Só lê: nada é alterado na câmera. Uma tentativa de login
+@@ -8,14 +8,14 @@
+ using System.Net;
+ using System.Text;
+ using System.Xml.Linq;
+-using ServidorCameras.Drivers.Onvif;
++using Ocelo.Drivers.Onvif;
+ 
+ if (args.Length < 3) { Console.Error.WriteLine("uso: dotnet run tools/capturar-fixture.cs -- <endereço ONVIF> <usuário> <pasta>"); return 1; }
+ var (address, user, name) = (new Uri(args[0]), args[1], args[2]);
+ var root = new DirectoryInfo(Directory.GetCurrentDirectory());
+-while (root is not null && !File.Exists(Path.Combine(root.FullName, "ServidorCameras.slnx"))) root = root.Parent;
++while (root is not null && !File.Exists(Path.Combine(root.FullName, "Ocelo.slnx"))) root = root.Parent;
+ if (root is null) { Console.Error.WriteLine("rode de dentro do repositório"); return 1; }
+-var dir = Path.Combine(root.FullName, "tests", "ServidorCameras.Server.Tests", "Fixtures", name);
++var dir = Path.Combine(root.FullName, "tests", "Ocelo.Server.Tests", "Fixtures", name);
+ Directory.CreateDirectory(dir);
+ 
+ Console.Write($"Senha de {user} em {address.Host} (Enter vazio = sem senha): ");
+diff --git a/tools/ouvir-eventos.cs b/tools/ouvir-eventos.cs
+index aff266b..e6b3409 100644
+--- a/tools/ouvir-eventos.cs
++++ b/tools/ouvir-eventos.cs
+@@ -1,5 +1,5 @@
+-#:project ../src/ServidorCameras.Drivers/ServidorCameras.Drivers.csproj
+-#:project ../src/ServidorCameras.Core/ServidorCameras.Core.csproj
++#:project ../src/Ocelo.Drivers/Ocelo.Drivers.csproj
++#:project ../src/Ocelo.Core/Ocelo.Core.csproj
+ // Ouve os eventos de movimento de um aparelho real pelo mesmo código do hub e mostra o que chega, com os intervalos.
+ //   dotnet run tools/ouvir-eventos.cs -- <hikvision|intelbras|dahua> <host> <usuário> [minutos=5] [porta HTTP=80] [pasta da fixture]
+ //   dotnet run tools/ouvir-eventos.cs -- onvif <endereço ONVIF> <usuário> [minutos=5]
+@@ -10,10 +10,10 @@
+ // confira antes de commitar (o Hikvision manda IP e MAC do aparelho no XML).
+ using System.Runtime.CompilerServices;
+ using System.Text;
+-using ServidorCameras.Core.Drivers;
+-using ServidorCameras.Core.Media;
+-using ServidorCameras.Drivers;
+-using ServidorCameras.Drivers.Onvif;
++using Ocelo.Core.Drivers;
++using Ocelo.Core.Media;
++using Ocelo.Drivers;
++using Ocelo.Drivers.Onvif;
+ 
+ if (args.Length < 3) { Console.Error.WriteLine("uso: dotnet run tools/ouvir-eventos.cs -- <hikvision|intelbras|dahua> <host> <usuário> [minutos] [porta] [pasta]"); return 1; }
+ var (brand, host, user) = (args[0].ToLowerInvariant(), args[1], args[2]);
+@@ -36,9 +36,9 @@ FileStream? raw = null;
+ if (fixture is not null && !onvif)
+ {
+     var root = new DirectoryInfo(Directory.GetCurrentDirectory());
+-    while (root is not null && !File.Exists(Path.Combine(root.FullName, "ServidorCameras.slnx"))) root = root.Parent;
++    while (root is not null && !File.Exists(Path.Combine(root.FullName, "Ocelo.slnx"))) root = root.Parent;
+     if (root is null) { Console.Error.WriteLine("rode de dentro do repositório"); return 1; }
+-    var dir = Path.Combine(root.FullName, "tests", "ServidorCameras.Server.Tests", "Fixtures", fixture);
++    var dir = Path.Combine(root.FullName, "tests", "Ocelo.Server.Tests", "Fixtures", fixture);
+     Directory.CreateDirectory(dir);
+     raw = File.Create(Path.Combine(dir, "eventos.txt"));
+ }
+@@ -83,7 +83,7 @@ foreach (var g in intervals.GroupBy(i => (i.CameraId, i.Kind)))
+     Console.WriteLine($"  {g.Key.CameraId} {g.Key.Kind}: {g.Count()} intervalo(s), {secs:0} s ({100 * secs / total.TotalSeconds:0.#}% do tempo)");
+     foreach (var i in g) Console.WriteLine($"    {i.Start:HH:mm:ss}–{i.End:HH:mm:ss} ({(i.End!.Value - i.Start).TotalSeconds:0} s)");
+ }
+-if (fixture is not null) Console.WriteLine($"Fluxo bruto em tests/ServidorCameras.Server.Tests/Fixtures/{fixture}/eventos.txt (confira IP/MAC antes de commitar).");
++if (fixture is not null) Console.WriteLine($"Fluxo bruto em tests/Ocelo.Server.Tests/Fixtures/{fixture}/eventos.txt (confira IP/MAC antes de commitar).");
+ return 0;
+ 
+ // Hikvision/Dahua: o fluxo HTTP, copiando o bruto para a fixture enquanto lê
