@@ -111,6 +111,29 @@ do Capataz; o do lead e do escalonamento é o que o `claude` informa.
    isoladamente; o reparo por subtarefa não tem como consertar isso.
 5. Teto de US$ 10 atingido antes de T3 (Claude Code) e T4.
 
+## Repetição de T2 e T3 no Capataz depois de B1–B4 (24/11/2026, `dbbb3e1`)
+
+Mesmo texto, mesmos comandos e workers, mesmos commits de partida (Ocelo `01c5959`, Capataz `f47ba63`), clones novos
+sem `origin` (`ocelo-t2-capataz-r2`, `capataz-t3-capataz-r2`). Servidor: binário publicado de `dbbb3e1`, porta 5317.
+As duas rodaram ao mesmo tempo (MaxConcurrency 2). Conferência independente feita numa worktree da branch de
+integração, com o comando da linha de base.
+
+| Tarefa | Estado | Conferência independente | Tempo | Custo (US$) | Tokens | Diff |
+|---|---|---|---|---|---|---|
+| T2 rename | ✅ completed | build Release ok, 0 avisos; 132 + 471 = 603 passam (`Ocelo.*`) | 2m52s | 0,4975 (lead 0,4975; codex 0: assinatura) | 718.328 (out 9.405) | 252 arquivos, +631 −631 (236 renomeações) |
+| T3 bug | ✅ completed | 270 passam, 3 pulados | 5m02s | 0,0459 (worker 0,0278; reparo 0,0181) | 2.831.038 (out 34.074) | 2 arquivos, +19 −6 |
+
+- **T2 (prova do B2):** o lead respondeu `atomic: true` com uma subtarefa (`rename-ocelo`, codex, 40 arquivos
+  listados) e justificou: nada compila feito pela metade. Sem reparo. Manteve de propósito os nomes de runtime
+  (serviço do Windows, nome de aplicação e propósitos do Data Protection, `C:\ProgramData\ServidorCameras`,
+  User-Agent RTSP); 41 arquivos ainda citam `ServidorCameras` (código: só esses nomes; resto em docs e deploy).
+  Os 2 `Assert` alterados só trocam o nome do assembly, como no braço Claude Code. Antes: `needs_human`, US$ 0,62.
+- **T3 (prova do B1):** o DSH bateu no limite de passos de novo; agora o motivo foi `max_steps: step limit 40
+  reached`, o parcial foi commitado e o reparo (degrau 1, dsh, gatilho `max_steps`) entregou. Antes: sem entrega,
+  "Worker timed out after 900s", sem reparo. A correção só centraliza os prazos dos testes de fluxo e sobe de 60 s
+  para 5 min (`TestTimeouts.Flow`); nenhum `Assert` mudou. Resolve o sintoma com folga, não acelera os testes.
+- **B4 visto em uso:** commit da subtarefa da T2 é `capataz: Rename solution, projects, namespaces and references…`.
+
 ## O que este teste NÃO mede
 
 - **O percentual da sua cota semanal** do plano Claude. O "custo equivalente" em dólar é o que o `claude` informa como
