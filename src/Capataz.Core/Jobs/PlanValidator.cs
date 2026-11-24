@@ -1,0 +1,146 @@
+namespace Capataz.Core.Jobs;
+
+public static class PlanValidator
+{
+    public static PlanValidationResult Validate(Plan? plan, IReadOnlyCollection<string> allowedWorkers)
+    {
+        var errors = new List<string>();
+        if (plan?.Subtasks is not { Count: > 0 } subtasks)
+        {
+            errors.Add("The plan has no subtasks.");
+            return new(false, plan, errors, []);
+        }
+
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < subtasks.Count; i++)
+        {
+            var s = subtasks[i];
+            if (s is null)
+            {
+                errors.Add($"Subtask #{i + 1} is null.");
+                continue;
+            }
+            var label = string.IsNullOrWhiteSpace(s.Id) ? $"#{i + 1}" : s.Id;
+            if (string.IsNullOrWhiteSpace(s.Id)) errors.Add($"Subtask {label}: id is empty.");
+            else if (!ids.Add(s.Id)) errors.Add($"Duplicate subtask id '{s.Id}'.");
+            if (string.IsNullOrWhiteSpace(s.Title)) errors.Add($"Subtask {label}: title is empty.");
+            if (string.IsNullOrWhiteSpace(s.Description)) errors.Add($"Subtask {label}: description is empty.");
+            if (string.IsNullOrWhiteSpace(s.Acceptance)) errors.Add($"Subtask {label}: acceptance is empty.");
+            if (s.Files is null) errors.Add($"Subtask {label}: files is missing.");
+            if (s.DependsOn is null) errors.Add($"Subtask {label}: dependsOn is missing.");
+            if (string.IsNullOrWhiteSpace(s.Worker)) errors.Add($"Subtask {label}: worker is empty.");
+            else if (!allowedWorkers.Contains(s.Worker, StringComparer.OrdinalIgnoreCase))
+                errors.Add($"Subtask {label}: worker '{s.Worker}' is not allowed (allowed: {string.Join(", ", allowedWorkers)}).");
+        }
+        if (errors.Count > 0)
+            return new(false, plan, errors, []);
+
+        foreach (var s in subtasks)
+        {
+            foreach (var d in s.DependsOn)
+            {
+                if (d == s.Id) errors.Add($"Subtask {s.Id} depends on itself.");
+                else if (!ids.Contains(d)) errors.Add($"Subtask {s.Id} depends on unknown subtask '{d}'.");
+            }
+        }
+        if (errors.Count > 0)
+            return new(false, plan, errors, []);
+
+        var cycle = FindCycle(subtasks);
+        if (cycle is not null)
+        {
+            errors.Add($"Dependency cycle: {string.Join(" -> ", cycle)}.");
+            return new(false, plan, errors, []);
+        }
+
+        // Add ordering between subtasks that declare the same file and are not already ordered.
+        var deps = subtasks.ToDictionary(s => s.Id, s => new HashSet<string>(s.DependsOn, StringComparer.Ordinal));
+        var added = new List<AddedDependency>();
+        for (var i = 0; i < subtasks.Count; i++)
+        {
+            for (var j = i + 1; j < subtasks.Count; j++)
+            {
+                var a = subtasks[i];
+                var b = subtasks[j];
+                var shared = Normalize(a.Files).Intersect(Normalize(b.Files), StringComparer.Ordinal).FirstOrDefault();
+                if (shared is null) continue;
+                if (Reaches(deps, a.Id, b.Id) || Reaches(deps, b.Id, a.Id)) continue;
+                deps[b.Id].Add(a.Id);
+                added.Add(new AddedDependency(b.Id, a.Id, shared));
+            }
+        }
+
+        var result = new Plan(
+            subtasks.Select(s => s with { DependsOn = deps[s.Id].OrderBy(d => IndexOf(subtasks, d)).ToList() }).ToList(),
+            plan.Summary);
+        return new(true, result, [], added);
+    }
+
+    private static int IndexOf(IReadOnlyList<Subtask> list, string id)
+    {
+        for (var i = 0; i < list.Count; i++)
+            if (list[i].Id == id) return i;
+        return int.MaxValue;
+    }
+
+    private static IEnumerable<string> Normalize(IReadOnlyList<string> files) =>
+        files.Select(NormalizePath).Where(f => f.Length > 0);
+
+    private static string NormalizePath(string path)
+    {
+        var p = path.Trim().Replace('\\', '/');
+        while (p.StartsWith("./", StringComparison.Ordinal)) p = p[2..];
+        return p.ToLowerInvariant();
+    }
+
+    /// <summary>True when <paramref name="from"/> depends, directly or not, on <paramref name="to"/>.</summary>
+    private static bool Reaches(Dictionary<string, HashSet<string>> deps, string from, string to)
+    {
+        var seen = new HashSet<string>();
+        var stack = new Stack<string>();
+        stack.Push(from);
+        while (stack.Count > 0)
+        {
+            var cur = stack.Pop();
+            foreach (var d in deps[cur])
+            {
+                if (d == to) return true;
+                if (seen.Add(d)) stack.Push(d);
+            }
+        }
+        return false;
+    }
+
+    private static List<string>? FindCycle(IReadOnlyList<Subtask> subtasks)
+    {
+        var byId = subtasks.ToDictionary(s => s.Id);
+        var state = new Dictionary<string, int>(); // 1 = visiting, 2 = done
+        var path = new List<string>();
+
+        List<string>? Visit(string id)
+        {
+            state[id] = 1;
+            path.Add(id);
+            foreach (var d in byId[id].DependsOn)
+            {
+                if (state.GetValueOrDefault(d) == 1)
+                {
+                    var start = path.IndexOf(d);
+                    var cycle = path.Skip(start).ToList();
+                    cycle.Add(d);
+                    return cycle;
+                }
+                if (state.GetValueOrDefault(d) == 0 && Visit(d) is { } found)
+                    return found;
+            }
+            path.RemoveAt(path.Count - 1);
+            state[id] = 2;
+            return null;
+        }
+
+        foreach (var s in subtasks)
+            if (state.GetValueOrDefault(s.Id) == 0 && Visit(s.Id) is { } c)
+                return c;
+        return null;
+    }
+}

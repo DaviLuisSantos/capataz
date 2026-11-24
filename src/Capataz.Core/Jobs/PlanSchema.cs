@@ -1,0 +1,54 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>JSON Schema the lead must answer with.</summary>
+public static class PlanSchema
+{
+    /// <summary>Schema with the worker field left as a free string.</summary>
+    public static string Json { get; } = Build(null);
+
+    /// <summary>Schema whose <c>worker</c> is an enum of the allowed workers (cheapest first).</summary>
+    public static string For(IReadOnlyCollection<string> allowedWorkers) => Build(allowedWorkers);
+
+    private static string Build(IReadOnlyCollection<string>? workers)
+    {
+        static JsonObject Str() => new() { ["type"] = "string" };
+        static JsonObject StrList() => new() { ["type"] = "array", ["items"] = Str() };
+
+        var worker = Str();
+        if (workers is { Count: > 0 })
+            worker["enum"] = new JsonArray(workers.Select(w => (JsonNode)JsonValue.Create(w)!).ToArray());
+
+        var subtask = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["id"] = Str(),
+                ["title"] = Str(),
+                ["description"] = Str(),
+                ["files"] = StrList(),
+                ["dependsOn"] = StrList(),
+                ["acceptance"] = Str(),
+                ["worker"] = worker,
+            },
+            ["required"] = new JsonArray("id", "title", "description", "files", "dependsOn", "acceptance", "worker"),
+            ["additionalProperties"] = false,
+        };
+
+        var root = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["summary"] = Str(),
+                ["subtasks"] = new JsonObject { ["type"] = "array", ["minItems"] = 1, ["items"] = subtask },
+            },
+            ["required"] = new JsonArray("subtasks"),
+            ["additionalProperties"] = false,
+        };
+        return root.ToJsonString(new JsonSerializerOptions { WriteIndented = false });
+    }
+}

@@ -1,0 +1,145 @@
+using Capataz.Core;
+using Capataz.Core.Jobs;
+using Capataz.Tests.Support;
+
+namespace Capataz.Tests;
+
+public class ClaudeLeadTests
+{
+    private const string PlanJson =
+        "{\"summary\":\"s\",\"subtasks\":[{\"id\":\"T1\",\"title\":\"t\",\"description\":\"d\",\"files\":[\"a.cs\"],\"dependsOn\":[],\"acceptance\":\"ok\",\"worker\":\"dsh\"}]}";
+
+    private static string Envelope(string body) =>
+        "{\"type\":\"result\",\"is_error\":false,\"duration_ms\":1234,\"total_cost_usd\":0.25," +
+        "\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":1000,\"output_tokens\":50}," +
+        "\"modelUsage\":{\"claude-test\":{}}," + body + "}";
+
+    private static async Task<string> WriteFake(TempDir dir, string output)
+    {
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "out.json"), output);
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "fake-claude.cmd");
+            await File.WriteAllTextAsync(exe,
+                "@echo off\r\necho %*> \"%~dp0args.txt\"\r\nmore > \"%~dp0stdin.txt\"\r\nset > \"%~dp0env.txt\"\r\ntype \"%~dp0out.json\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "fake-claude.sh");
+            await File.WriteAllTextAsync(exe,
+                "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/stdin.txt\"\nenv > \"$d/env.txt\"\ncat \"$d/out.json\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return exe;
+    }
+
+    private static LeadRequest Request(string repo, string? previousError = null) =>
+        new(repo, "Add a Slug.Truncate method", ["dsh", "codex"], "dotnet build", previousError);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Runs_the_cli_with_expected_args_stdin_and_no_api_key(bool lean)
+    {
+        using var dir = new TempDir("capataz-lead");
+        var exe = await WriteFake(dir, Envelope("\"structured_output\":" + PlanJson));
+        var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
+        var previous = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");
+        Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", "sk-should-not-leak");
+        LeadResult result;
+        try
+        {
+            var lead = new ClaudeLead(new LeadOptions { Executable = exe, Lean = lean, Model = "m-test", TimeoutSeconds = 30 });
+            result = await lead.PlanAsync(Request(repo, "cycle A -> B"), CancellationToken.None);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", previous);
+        }
+
+        Assert.Null(result.Error);
+        Assert.Equal("T1", Assert.Single(result.Plan!.Subtasks).Id);
+
+        var args = File.ReadAllText(Path.Combine(dir.Path, "args.txt"));
+        Assert.Contains("-p", args);
+        Assert.Contains("--output-format", args);
+        Assert.Contains("--permission-mode", args);
+        Assert.Contains("plan", args);
+        Assert.Contains("--json-schema", args);
+        Assert.Contains("--disallowedTools Edit,Write,NotebookEdit,Bash", args);
+        Assert.Contains("--no-session-persistence", args);
+        Assert.Contains("--model", args);
+        Assert.Contains("m-test", args);
+        Assert.Equal(lean, args.Contains("--safe-mode"));
+
+        var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
+        Assert.Contains("Add a Slug.Truncate method", stdin);
+        Assert.Contains("cycle A -> B", stdin);
+        Assert.DoesNotContain("ANTHROPIC_API_KEY", File.ReadAllText(Path.Combine(dir.Path, "env.txt")));
+    }
+
+    [Fact]
+    public async Task Parses_structured_output_and_usage()
+    {
+        using var dir = new TempDir("capataz-lead");
+        var exe = await WriteFake(dir, Envelope("\"structured_output\":" + PlanJson));
+        var lead = new ClaudeLead(new LeadOptions { Executable = exe, TimeoutSeconds = 30 });
+        var result = await lead.PlanAsync(Request(dir.Path), CancellationToken.None);
+
+        Assert.Null(result.Error);
+        Assert.Equal(0.25m, result.Usage.CostUsd);
+        Assert.Equal("claude-test", result.Usage.Model);
+        Assert.Equal(1234, result.Usage.DurationMs);
+        Assert.Equal(new Core.Workers.TokenUsage(1110, 1000, 100, 50, 0), result.Usage.Tokens);
+    }
+
+    [Fact]
+    public async Task Parses_fenced_result_string()
+    {
+        using var dir = new TempDir("capataz-lead");
+        var fenced = "```json\n" + PlanJson + "\n```";
+        var exe = await WriteFake(dir, Envelope("\"result\":" + System.Text.Json.JsonSerializer.Serialize(fenced)));
+        var lead = new ClaudeLead(new LeadOptions { Executable = exe, TimeoutSeconds = 30 });
+        var result = await lead.PlanAsync(Request(dir.Path), CancellationToken.None);
+
+        Assert.Null(result.Error);
+        Assert.Equal("T1", Assert.Single(result.Plan!.Subtasks).Id);
+    }
+
+    [Fact]
+    public void Unreadable_result_gives_error_without_plan()
+    {
+        var r = ClaudeLead.Parse(Envelope("\"result\":\"I could not do it\""), 0, "", 10, false);
+        Assert.Null(r.Plan);
+        Assert.NotNull(r.Error);
+    }
+
+    [Fact]
+    public void Is_error_becomes_error_with_text()
+    {
+        var r = ClaudeLead.Parse("{\"is_error\":true,\"result\":\"rate limited\"}", 1, "", 10, false);
+        Assert.Null(r.Plan);
+        Assert.Contains("rate limited", r.Error);
+    }
+
+    [Fact]
+    public void Schema_restricts_worker_to_the_allowed_list()
+    {
+        var schema = PlanSchema.For(["dsh", "codex"]);
+        Assert.Contains("\"enum\":[\"dsh\",\"codex\"]", schema);
+        Assert.DoesNotContain("enum", PlanSchema.Json);
+    }
+
+    [Fact]
+    public void Parses_the_real_sample_usage_when_present()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "capataz-m0", "claude-lead.json");
+        if (!File.Exists(path))
+            return;
+        var r = ClaudeLead.Parse(File.ReadAllText(path), 0, "", 1, false);
+        Assert.Equal(0.4947286m, r.Usage.CostUsd);
+        Assert.Equal("claude-opus-5-5", r.Usage.Model);
+        Assert.Equal(new Core.Workers.TokenUsage(6 + 54658 + 103003, 103003, 54658, 1842, 0), r.Usage.Tokens);
+    }
+}

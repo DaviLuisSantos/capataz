@@ -1,0 +1,118 @@
+using Capataz.Core.Jobs;
+
+namespace Capataz.Tests;
+
+public class PlanValidatorTests
+{
+    private static readonly string[] Workers = ["dsh", "codex"];
+
+    private static Subtask S(string id, string[]? files = null, string[]? dependsOn = null, string worker = "dsh") =>
+        new(id, $"Title {id}", $"Do {id}", files ?? [$"src/{id}.cs"], dependsOn ?? [], $"{id} works", worker);
+
+    private static PlanValidationResult Run(params Subtask[] subtasks) =>
+        PlanValidator.Validate(new Plan(subtasks), Workers);
+
+    [Fact]
+    public void Valid_independent_plan_passes_unchanged()
+    {
+        var r = Run(S("A"), S("B"));
+        Assert.True(r.IsValid);
+        Assert.Empty(r.AddedDependencies);
+        Assert.Empty(r.Plan!.Subtasks[1].DependsOn);
+    }
+
+    [Fact]
+    public void Empty_or_null_plan_is_rejected()
+    {
+        Assert.False(PlanValidator.Validate(null, Workers).IsValid);
+        Assert.False(Run().IsValid);
+    }
+
+    [Fact]
+    public void Duplicate_id_is_rejected_and_cited()
+    {
+        var r = Run(S("A"), S("A"));
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("'A'"));
+    }
+
+    [Fact]
+    public void Unknown_dependency_is_rejected()
+    {
+        var r = Run(S("A", dependsOn: ["Z"]));
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("A") && e.Contains("'Z'"));
+    }
+
+    [Fact]
+    public void Self_dependency_is_rejected()
+    {
+        var r = Run(S("A", dependsOn: ["A"]));
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("depends on itself"));
+    }
+
+    [Fact]
+    public void Cycle_is_rejected_and_names_the_ids()
+    {
+        var r = Run(S("A", dependsOn: ["C"]), S("B", dependsOn: ["A"]), S("C", dependsOn: ["B"]));
+        Assert.False(r.IsValid);
+        var error = Assert.Single(r.Errors);
+        Assert.Contains("cycle", error);
+        Assert.Contains("A", error);
+        Assert.Contains("B", error);
+        Assert.Contains("C", error);
+    }
+
+    [Fact]
+    public void Worker_outside_the_list_is_rejected()
+    {
+        var r = Run(S("A", worker: "gemini"));
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("gemini"));
+    }
+
+    [Fact]
+    public void Empty_required_fields_are_rejected()
+    {
+        var r = Run(new Subtask("A", "", "d", [], [], "a", "dsh"));
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("title"));
+    }
+
+    [Fact]
+    public void Shared_file_adds_a_dependency_with_normalized_paths()
+    {
+        var r = Run(S("A", files: ["src/Foo.cs"]), S("B", files: ["./SRC\\foo.cs"]));
+        Assert.True(r.IsValid);
+        var added = Assert.Single(r.AddedDependencies);
+        Assert.Equal("B", added.Subtask);
+        Assert.Equal("A", added.DependsOn);
+        Assert.Equal(["A"], r.Plan!.Subtasks[1].DependsOn);
+    }
+
+    [Fact]
+    public void Shared_file_already_linked_does_not_duplicate()
+    {
+        var r = Run(S("A", files: ["x.cs"]), S("B", files: ["x.cs"], dependsOn: ["A"]));
+        Assert.True(r.IsValid);
+        Assert.Empty(r.AddedDependencies);
+        Assert.Equal(["A"], r.Plan!.Subtasks[1].DependsOn);
+    }
+
+    [Fact]
+    public void Transitive_link_counts_and_reachability_is_recomputed()
+    {
+        // B -> A already; C shares a file with A and B: only the first addition is needed
+        // for A, and C->A is implied by C->B once B->A exists.
+        var r = Run(
+            S("A", files: ["x.cs"]),
+            S("B", files: ["x.cs"], dependsOn: ["A"]),
+            S("C", files: ["x.cs"]));
+        Assert.True(r.IsValid);
+        // C has no path to/from A yet: A-C adds C->A; then B-C is already ordered? no, C->A only, B->A.
+        // B and C are still unordered, so a second dependency is added.
+        Assert.Equal(2, r.AddedDependencies.Count);
+        Assert.Equal(["A", "B"], r.Plan!.Subtasks[2].DependsOn);
+    }
+}
