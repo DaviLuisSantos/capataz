@@ -25,7 +25,20 @@ public sealed record WorkerResult(
     string? FinalMessage,
     bool TimedOut,
     bool Cancelled,
-    TimeSpan Duration);
+    TimeSpan Duration,
+    decimal? EstimatedCostUsd = null);
+
+public static class WorkerPrompts
+{
+    public const string EditOnly =
+        "<instruction: only edit files; do not run tests, builds or any command that compiles or executes the project>";
+
+    /// <summary>Appends the edit-only instruction unless the prompt already carries it.</summary>
+    public static string EnsureEditOnly(string prompt) =>
+        prompt.Contains(EditOnly, StringComparison.Ordinal)
+            ? prompt
+            : prompt.TrimEnd() + "\n\n" + EditOnly;
+}
 
 public sealed record TokenUsage(
     long InputTokens,

@@ -16,6 +16,43 @@ public sealed class CapatazOptions
 
     /// <summary>Registers the in-process "fake" worker (for local experiments).</summary>
     public bool EnableFakeWorker { get; set; }
+
+    /// <summary>Hard limit for one subtask (worker run), in seconds.</summary>
+    public int SubtaskTimeoutSeconds { get; set; } = 900;
+
+    public DshOptions Dsh { get; set; } = new();
+
+    public LeadOptions Lead { get; set; } = new();
+}
+
+public sealed class DshOptions
+{
+    public string Executable { get; set; } = "dsh";
+    public int MaxSteps { get; set; } = 40;
+    public ModelPrice Price { get; set; } = new();
+}
+
+/// <summary>Price per million tokens in USD, with a multiplier during peak windows.</summary>
+public sealed class ModelPrice
+{
+    public decimal CachedInputPerMillion { get; set; } = 0.003m;
+    public decimal InputPerMillion { get; set; } = 0.15m;
+    public decimal OutputPerMillion { get; set; } = 0.60m;
+    public decimal PeakMultiplier { get; set; } = 2m;
+
+    /// <summary>"HH:mm-HH:mm" windows in UTC.</summary>
+    public string[] PeakWindowsUtc { get; set; } = ["01:00-04:00", "06:00-10:00"];
+
+    public DayOfWeek[] PeakDays { get; set; } =
+        [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday];
+}
+
+public sealed class LeadOptions
+{
+    public string Executable { get; set; } = "claude";
+    public bool Lean { get; set; }
+    public string? Model { get; set; }
+    public int TimeoutSeconds { get; set; } = 300;
 }
 
 /// <summary>Layout of the data directory, which always lives outside the target repository.</summary>

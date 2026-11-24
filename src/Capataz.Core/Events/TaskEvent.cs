@@ -4,7 +4,7 @@ using Capataz.Core.Workers;
 namespace Capataz.Core.Events;
 
 /// <summary>A durable event from the append-only log.</summary>
-public sealed record TaskEvent(long Id, string TaskId, int Seq, string Type, DateTimeOffset OccurredAt, JsonElement Payload)
+public sealed record TaskEvent(long Id, string TaskId, int Seq, string Type, DateTimeOffset OccurredAt, JsonElement Payload, string? JobId = null, string? SubtaskId = null)
 {
     public T GetPayload<T>() =>
         Payload.Deserialize<T>(CapatazJson.Options)
@@ -36,12 +36,19 @@ public sealed record TaskCreated(
     string RepoPath,
     string Prompt,
     string Worker,
-    string TestCommand,
+    string? TestCommand,
     int TimeoutSeconds,
     string BaseRef,
-    string BaseCommit);
+    string BaseCommit,
+    IReadOnlyList<string>? MergeBranches = null,
+    string? Branch = null);
 
-public sealed record WorktreeCreated(string Path, string Branch, string BaseCommit);
+public sealed record WorktreeCreated(
+    string Path,
+    string Branch,
+    string BaseCommit,
+    string? HeadCommit = null,
+    IReadOnlyList<string>? MergedBranches = null);
 
 public sealed record WorkerStarted(string Worker);
 
@@ -51,7 +58,8 @@ public sealed record WorkerFinished(
     long DurationMs,
     bool TimedOut,
     bool Cancelled,
-    string? FinalMessage);
+    string? FinalMessage,
+    decimal? EstimatedCostUsd = null);
 
 public sealed record ChangesCommitted(string Commit, IReadOnlyList<string> Files);
 
@@ -64,7 +72,7 @@ public sealed record VerifyFinished(
     long DurationMs,
     IReadOnlyList<string> OutputTail);
 
-public sealed record TaskCompleted(bool Approved);
+public sealed record TaskCompleted(bool Approved, bool Verified = true);
 
 public sealed record TaskFailed(string Reason);
 

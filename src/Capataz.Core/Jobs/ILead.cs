@@ -1,0 +1,21 @@
+using Capataz.Core.Events;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>The planner that breaks a job prompt into subtasks. It never edits the repository.</summary>
+public interface ILead
+{
+    string Name { get; }
+
+    Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct);
+}
+
+public sealed record LeadRequest(
+    string RepoPath,
+    string Prompt,
+    IReadOnlyList<string> AllowedWorkers,
+    string? BuildCommand,
+    string? PreviousError);
+
+/// <summary>A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why.</summary>
+public sealed record LeadResult(Plan? Plan, string? Error, LeadUsage Usage);

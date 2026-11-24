@@ -13,8 +13,23 @@ public interface IEventStore
 
     Task<IReadOnlyList<TaskEvent>> ReadAsync(string taskId, int afterSeq = 0, CancellationToken ct = default);
 
+    /// <summary>
+    /// Appends an event that belongs to a job (and optionally one of its subtasks). The scope is recorded on the
+    /// event; later appends to the same stream without a scope inherit the scope of the stream's first event.
+    /// </summary>
+    Task<TaskEvent> AppendAsync<T>(string streamId, string type, T payload, EventScope scope, CancellationToken ct = default);
+
+    /// <summary>All events of a job (its own stream and its subtasks' streams) in global id order.</summary>
+    Task<IReadOnlyList<TaskEvent>> ReadJobAsync(string jobId, long afterId = 0, CancellationToken ct = default);
+
+    /// <summary>Streams that are jobs (streamId == jobId).</summary>
+    Task<IReadOnlyList<string>> ListJobIdsAsync(CancellationToken ct = default);
+
+    /// <summary>Task streams only; job streams are excluded.</summary>
     Task<IReadOnlyList<string>> ListTaskIdsAsync(CancellationToken ct = default);
 }
+
+public sealed record EventScope(string JobId, string? SubtaskId);
 
 public sealed class EventRecord
 {
@@ -24,6 +39,8 @@ public sealed class EventRecord
     public required string Type { get; set; }
     public DateTimeOffset OccurredAt { get; set; }
     public required string Payload { get; set; }
+    public string? JobId { get; set; }
+    public string? SubtaskId { get; set; }
 }
 
 public sealed class CapatazDbContext(DbContextOptions<CapatazDbContext> options) : DbContext(options)
@@ -41,7 +58,10 @@ public sealed class CapatazDbContext(DbContextOptions<CapatazDbContext> options)
         e.Property(x => x.Type).HasColumnName("type").IsRequired();
         e.Property(x => x.OccurredAt).HasColumnName("occurredAt");
         e.Property(x => x.Payload).HasColumnName("payload").IsRequired();
+        e.Property(x => x.JobId).HasColumnName("jobId");
+        e.Property(x => x.SubtaskId).HasColumnName("subtaskId");
         e.HasIndex(x => new { x.TaskId, x.Seq }).IsUnique();
+        e.HasIndex(x => x.JobId);
     }
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
@@ -75,7 +95,13 @@ public sealed class SqliteEventStore(IDbContextFactory<CapatazDbContext> factory
     // SQLite has a single writer anyway; one lock keeps seq assignment and publish order consistent.
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
-    public async Task<TaskEvent> AppendAsync<T>(string taskId, string type, T payload, CancellationToken ct = default)
+    public Task<TaskEvent> AppendAsync<T>(string taskId, string type, T payload, CancellationToken ct = default) =>
+        AppendCoreAsync(taskId, type, payload, null, ct);
+
+    public Task<TaskEvent> AppendAsync<T>(string streamId, string type, T payload, EventScope scope, CancellationToken ct = default) =>
+        AppendCoreAsync(streamId, type, payload, scope, ct);
+
+    private async Task<TaskEvent> AppendCoreAsync<T>(string taskId, string type, T payload, EventScope? scope, CancellationToken ct)
     {
         var json = JsonSerializer.Serialize(payload, CapatazJson.Options);
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
@@ -83,6 +109,18 @@ public sealed class SqliteEventStore(IDbContextFactory<CapatazDbContext> factory
         {
             await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
             var last = await db.Events.Where(x => x.TaskId == taskId).MaxAsync(x => (int?)x.Seq, ct).ConfigureAwait(false) ?? 0;
+            var jobId = scope?.JobId;
+            var subtaskId = scope?.SubtaskId;
+            if (scope is null && last > 0)
+            {
+                // Inherit the scope of the stream's first event.
+                var first = await db.Events.AsNoTracking()
+                    .Where(x => x.TaskId == taskId && x.Seq == 1)
+                    .Select(x => new { x.JobId, x.SubtaskId })
+                    .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+                jobId = first?.JobId;
+                subtaskId = first?.SubtaskId;
+            }
             var record = new EventRecord
             {
                 TaskId = taskId,
@@ -90,6 +128,8 @@ public sealed class SqliteEventStore(IDbContextFactory<CapatazDbContext> factory
                 Type = type,
                 OccurredAt = time.GetUtcNow(),
                 Payload = json,
+                JobId = jobId,
+                SubtaskId = subtaskId,
             };
             db.Events.Add(record);
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
@@ -113,15 +153,38 @@ public sealed class SqliteEventStore(IDbContextFactory<CapatazDbContext> factory
         return rows.Select(ToEvent).ToList();
     }
 
+    public async Task<IReadOnlyList<TaskEvent>> ReadJobAsync(string jobId, long afterId = 0, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var rows = await db.Events.AsNoTracking()
+            .Where(x => x.JobId == jobId && x.Id > afterId)
+            .OrderBy(x => x.Id)
+            .ToListAsync(ct).ConfigureAwait(false);
+        return rows.Select(ToEvent).ToList();
+    }
+
+    public async Task<IReadOnlyList<string>> ListJobIdsAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        return await db.Events.AsNoTracking()
+            .Where(x => x.JobId == x.TaskId)
+            .Select(x => x.TaskId).Distinct()
+            .ToListAsync(ct).ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<string>> ListTaskIdsAsync(CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
-        return await db.Events.AsNoTracking().Select(x => x.TaskId).Distinct().ToListAsync(ct).ConfigureAwait(false);
+        var jobs = db.Events.Where(x => x.JobId == x.TaskId).Select(x => x.TaskId);
+        return await db.Events.AsNoTracking()
+            .Where(x => !jobs.Contains(x.TaskId))
+            .Select(x => x.TaskId).Distinct()
+            .ToListAsync(ct).ConfigureAwait(false);
     }
 
     private static TaskEvent ToEvent(EventRecord r)
     {
         using var doc = JsonDocument.Parse(r.Payload);
-        return new TaskEvent(r.Id, r.TaskId, r.Seq, r.Type, r.OccurredAt, doc.RootElement.Clone());
+        return new TaskEvent(r.Id, r.TaskId, r.Seq, r.Type, r.OccurredAt, doc.RootElement.Clone(), r.JobId, r.SubtaskId);
     }
 }

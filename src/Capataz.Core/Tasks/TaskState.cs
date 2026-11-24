@@ -23,7 +23,7 @@ public sealed class TaskState
     public required string RepoPath { get; init; }
     public required string Prompt { get; init; }
     public required string Worker { get; init; }
-    public required string TestCommand { get; init; }
+    public string? TestCommand { get; init; }
     public int TimeoutSeconds { get; init; }
     public required string BaseRef { get; init; }
     public required string BaseCommit { get; init; }
@@ -37,6 +37,10 @@ public sealed class TaskState
     /// <summary>Why the task failed or was cancelled.</summary>
     public string? Reason { get; internal set; }
     public int LastSeq { get; internal set; }
+    public string? JobId { get; init; }
+    public string? SubtaskId { get; init; }
+    public IReadOnlyList<string> MergeBranches { get; init; } = [];
+    public string? HeadCommit { get; internal set; }
 
     public bool IsTerminal => Status is CapatazTaskStatus.Approved or CapatazTaskStatus.Rejected
         or CapatazTaskStatus.Failed or CapatazTaskStatus.Cancelled;
@@ -83,7 +87,10 @@ public static class TaskProjection
                 TimeoutSeconds = c.TimeoutSeconds,
                 BaseRef = c.BaseRef,
                 BaseCommit = c.BaseCommit,
-                Branch = BranchName(e.TaskId),
+                Branch = c.Branch ?? BranchName(e.TaskId),
+                JobId = e.JobId,
+                SubtaskId = e.SubtaskId,
+                MergeBranches = c.MergeBranches ?? [],
                 CreatedAt = e.OccurredAt,
                 UpdatedAt = e.OccurredAt,
                 LastSeq = e.Seq,
@@ -99,6 +106,7 @@ public static class TaskProjection
                 var w = e.GetPayload<WorktreeCreated>();
                 state.WorktreePath = w.Path;
                 state.Branch = w.Branch;
+                state.HeadCommit = w.HeadCommit;
                 state.Status = CapatazTaskStatus.Running;
                 break;
             case EventTypes.WorkerStarted:

@@ -1,0 +1,21 @@
+namespace Capataz.Core.Jobs;
+
+/// <summary>Runs one subtask as a task. Writes <c>subtask.scheduled</c> before queueing the task.</summary>
+public interface ISubtaskRunner
+{
+    Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct);
+}
+
+public sealed record SubtaskRunRequest(
+    string JobId,
+    Subtask Subtask,
+    string RepoPath,
+    string JobPrompt,
+    string BaseRef,
+    string BaseCommit,
+    string Branch,
+    IReadOnlyList<string> MergeBranches,
+    string? BuildCommand,
+    int TimeoutSeconds);
+
+public sealed record SubtaskOutcome(string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit);

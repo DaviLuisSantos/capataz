@@ -24,6 +24,10 @@ namespace Capataz.Core.Persistence.Migrations
                         .HasColumnType("INTEGER")
                         .HasColumnName("id");
 
+                    b.Property<string>("JobId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("jobId");
+
                     b.Property<DateTimeOffset>("OccurredAt")
                         .HasColumnType("TEXT")
                         .HasColumnName("occurredAt");
@@ -37,6 +41,10 @@ namespace Capataz.Core.Persistence.Migrations
                         .HasColumnType("INTEGER")
                         .HasColumnName("seq");
 
+                    b.Property<string>("SubtaskId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("subtaskId");
+
                     b.Property<string>("TaskId")
                         .IsRequired()
                         .HasColumnType("TEXT")
@@ -48,6 +56,8 @@ namespace Capataz.Core.Persistence.Migrations
                         .HasColumnName("type");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("JobId");
 
                     b.HasIndex("TaskId", "Seq")
                         .IsUnique();
