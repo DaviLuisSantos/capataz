@@ -1,0 +1,217 @@
+using System.Text.Json;
+using Capataz.Core;
+using Capataz.Core.Events;
+using Capataz.Core.Jobs;
+using Capataz.Core.Workers;
+
+namespace Capataz.Tests;
+
+public class JobProjectionTests
+{
+    private const string J = "job1";
+    private static readonly DateTimeOffset T0 = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+
+    private static long _id;
+
+    private static TaskEvent E(string type, object payload, int sec, string? taskId = null, string? subtaskId = null) =>
+        new(++_id, taskId ?? J, (int)_id, type, T0.AddSeconds(sec),
+            JsonSerializer.SerializeToElement(payload, CapatazJson.Options), J, subtaskId);
+
+    private static TokenUsage Tok(long i, long o) => new(i, 0, 0, o, 0);
+
+    private static TaskEvent Created(bool planOnly = false, int sec = 0) =>
+        E(JobEventTypes.JobCreated,
+            new JobCreated("C:/repo", "do it", "dotnet test", null, ["dsh", "codex"], "HEAD", "abc", planOnly), sec);
+
+    private static Plan TwoSubtasks() => new([
+        new Subtask("a", "A", "desc", ["a.txt"], [], "ok", "dsh"),
+        new Subtask("b", "B", "desc", ["b.txt"], ["a"], "ok", "codex"),
+    ]);
+
+    private static LeadUsage Lead(long i, long o, decimal cost) => new(Tok(i, o), cost, 1000, "m", false);
+
+    private static TaskEvent PlanCreated(Plan plan, params LeadUsage[] attempts) =>
+        E(JobEventTypes.PlanCreated, new PlanCreated(1, plan, [], attempts), 1);
+
+    [Fact]
+    public void Empty_or_wrong_first_event_throws()
+    {
+        Assert.Throws<InvalidOperationException>(() => JobProjection.Fold([], T0));
+        Assert.Throws<InvalidOperationException>(() =>
+            JobProjection.Fold([E(JobEventTypes.PlanRequested, new PlanRequested(1, "claude", false, null), 1)], T0));
+    }
+
+    [Fact]
+    public void Plan_only_ends_planned()
+    {
+        var s = JobProjection.Fold([
+            Created(planOnly: true),
+            E(JobEventTypes.PlanRequested, new PlanRequested(1, "claude", false, null), 1),
+            PlanCreated(TwoSubtasks(), Lead(100, 50, 0.25m)),
+            E(JobEventTypes.JobCompleted, new JobCompleted(true, [], []), 10),
+        ], T0.AddHours(1));
+
+        Assert.Equal(JobStatus.Planned, s.Status);
+        Assert.True(s.IsTerminal);
+        Assert.Equal(2, s.Subtasks.Count);
+        Assert.All(s.Subtasks, x => Assert.Equal(SubtaskStatus.Pending, x.Status));
+        Assert.Equal(10_000, s.DurationMs);
+        Assert.Equal(0.25m, s.LeadCostUsd);
+        Assert.Equal(0.25m, s.EstimatedCostUsd);
+    }
+
+    [Fact]
+    public void Plan_only_before_completion_is_still_planning()
+    {
+        var s = JobProjection.Fold([Created(planOnly: true), PlanCreated(TwoSubtasks(), Lead(1, 1, 0.1m))], T0.AddSeconds(5));
+        Assert.Equal(JobStatus.Planning, s.Status);
+        Assert.False(s.IsTerminal);
+        Assert.Equal(5_000, s.DurationMs);
+    }
+
+    [Fact]
+    public void Success_with_two_subtasks_and_totals()
+    {
+        var s = JobProjection.Fold([
+            Created(),
+            PlanCreated(TwoSubtasks(), Lead(100, 50, 0.25m)),
+            E(JobEventTypes.SubtaskScheduled, new SubtaskScheduled("a", "ta", "dsh", "capataz/job-job1/a", []), 2),
+            E(EventTypes.WorkerStarted, new WorkerStarted("dsh"), 3, "ta", "a"),
+            E(EventTypes.WorkerFinished, new WorkerFinished(0, Tok(1000, 200), 4000, false, false, "done", 0.10m), 7, "ta", "a"),
+            E(EventTypes.ChangesCommitted, new ChangesCommitted("c1", ["a.txt"]), 8, "ta", "a"),
+            E(EventTypes.VerifyStarted, new VerifyStarted("build", "c1"), 9, "ta", "a"),
+            E(EventTypes.TaskCompleted, new TaskCompleted(true), 10, "ta", "a"),
+            E(JobEventTypes.SubtaskScheduled, new SubtaskScheduled("b", "tb", "codex", "capataz/job-job1/b", ["capataz/job-job1/a"]), 11),
+            E(EventTypes.WorkerStarted, new WorkerStarted("codex"), 12, "tb", "b"),
+            E(EventTypes.WorkerFinished, new WorkerFinished(0, Tok(500, 100), 3000, false, false, "done", 0.05m), 15, "tb", "b"),
+            E(EventTypes.TaskCompleted, new TaskCompleted(true, Verified: false), 16, "tb", "b"),
+            E(JobEventTypes.JobCompleted, new JobCompleted(false, ["a", "b"], ["capataz/job-job1/a", "capataz/job-job1/b"]), 17),
+        ], T0.AddHours(1));
+
+        Assert.Equal(JobStatus.Completed, s.Status);
+        Assert.True(s.IsTerminal);
+        var a = s.Subtasks[0];
+        Assert.Equal(SubtaskStatus.Succeeded, a.Status);
+        Assert.Equal("ta", a.TaskId);
+        Assert.Equal("capataz/job-job1/a", a.Branch);
+        Assert.Equal("c1", a.Commit);
+        Assert.Equal(4000, a.DurationMs);
+        Assert.Equal(0.10m, a.CostUsd);
+        Assert.Equal(SubtaskStatus.Succeeded, s.Subtasks[1].Status);
+        Assert.Equal(["a", "b"], s.CompletedSubtasks);
+
+        // lead 100/50 + workers 1000/200 + 500/100
+        Assert.Equal(1600, s.Tokens.InputTokens);
+        Assert.Equal(350, s.Tokens.OutputTokens);
+        Assert.Equal(0.25m, s.LeadCostUsd);
+        Assert.Equal(0.15m, s.WorkerCostUsd);
+        Assert.Equal(0.40m, s.EstimatedCostUsd);
+        Assert.Equal(17_000, s.DurationMs);
+        Assert.Equal(T0, s.CreatedAt);
+        Assert.Equal(T0.AddSeconds(17), s.UpdatedAt);
+        Assert.Equal(_id, s.LastEventId);
+    }
+
+    [Fact]
+    public void Running_status_statuses_follow_task_events()
+    {
+        var events = new List<TaskEvent>
+        {
+            Created(),
+            PlanCreated(TwoSubtasks(), Lead(1, 1, 0m)),
+            E(JobEventTypes.SubtaskScheduled, new SubtaskScheduled("a", "ta", "dsh", "br", []), 2),
+        };
+        Assert.Equal(SubtaskStatus.Queued, JobProjection.Fold(events, T0).Subtasks[0].Status);
+        Assert.Equal(JobStatus.Running, JobProjection.Fold(events, T0).Status);
+
+        events.Add(E(EventTypes.WorkerStarted, new WorkerStarted("dsh"), 3, "ta", "a"));
+        Assert.Equal(SubtaskStatus.Running, JobProjection.Fold(events, T0).Subtasks[0].Status);
+
+        events.Add(E(EventTypes.VerifyStarted, new VerifyStarted("b", "c"), 4, "ta", "a"));
+        Assert.Equal(SubtaskStatus.Verifying, JobProjection.Fold(events, T0).Subtasks[0].Status);
+    }
+
+    [Fact]
+    public void Failure_marks_dependent_skipped()
+    {
+        var s = JobProjection.Fold([
+            Created(),
+            PlanCreated(TwoSubtasks(), Lead(10, 5, 0.1m)),
+            E(JobEventTypes.SubtaskScheduled, new SubtaskScheduled("a", "ta", "dsh", "br", []), 2),
+            E(EventTypes.WorkerStarted, new WorkerStarted("dsh"), 3, "ta", "a"),
+            E(EventTypes.TaskFailed, new TaskFailed("worker crashed"), 4, "ta", "a"),
+            E(JobEventTypes.SubtaskSkipped, new SubtaskSkipped("b", "dependency a failed"), 5),
+            E(JobEventTypes.JobFailed, new JobFailed("subtask a failed: worker crashed; completed: []", []), 6),
+        ], T0);
+
+        Assert.Equal(JobStatus.Failed, s.Status);
+        Assert.Equal(SubtaskStatus.Failed, s.Subtasks[0].Status);
+        Assert.Equal("worker crashed", s.Subtasks[0].Reason);
+        Assert.Equal(SubtaskStatus.Skipped, s.Subtasks[1].Status);
+        Assert.Equal("dependency a failed", s.Subtasks[1].Reason);
+        Assert.Contains("subtask a failed", s.Reason);
+        Assert.Empty(s.CompletedSubtasks);
+    }
+
+    [Fact]
+    public void Rejected_verification_fails_subtask()
+    {
+        var s = JobProjection.Fold([
+            Created(),
+            PlanCreated(TwoSubtasks(), Lead(1, 1, 0m)),
+            E(JobEventTypes.SubtaskScheduled, new SubtaskScheduled("a", "ta", "dsh", "br", []), 2),
+            E(EventTypes.TaskCompleted, new TaskCompleted(false), 3, "ta", "a"),
+        ], T0);
+        Assert.Equal(SubtaskStatus.Failed, s.Subtasks[0].Status);
+    }
+
+    [Fact]
+    public void Rejected_plan_counts_all_lead_attempts()
+    {
+        var s = JobProjection.Fold([
+            Created(),
+            E(JobEventTypes.PlanRequested, new PlanRequested(1, "claude", false, null), 1),
+            E(JobEventTypes.PlanRequested, new PlanRequested(2, "claude", false, "bad"), 5),
+            E(JobEventTypes.PlanRejected, new PlanRejected("plan has a cycle", [Lead(100, 10, 0.2m), Lead(120, 12, 0.3m)]), 9),
+            E(JobEventTypes.JobFailed, new JobFailed("plan rejected: plan has a cycle", []), 9),
+        ], T0);
+
+        Assert.Equal(JobStatus.Failed, s.Status);
+        Assert.Null(s.Plan);
+        Assert.Empty(s.Subtasks);
+        Assert.Equal(2, s.PlanAttempts.Count);
+        Assert.Equal(0.5m, s.LeadCostUsd);
+        Assert.Equal(220, s.Tokens.InputTokens);
+        Assert.Equal(22, s.Tokens.OutputTokens);
+        Assert.Equal("plan rejected: plan has a cycle", s.Reason);
+    }
+
+    [Fact]
+    public void Cancelled_job()
+    {
+        var s = JobProjection.Fold([
+            Created(),
+            PlanCreated(TwoSubtasks(), Lead(1, 1, 0m)),
+            E(JobEventTypes.SubtaskScheduled, new SubtaskScheduled("a", "ta", "dsh", "br", []), 2),
+            E(EventTypes.WorkerStarted, new WorkerStarted("dsh"), 3, "ta", "a"),
+            E(EventTypes.TaskCancelled, new TaskCancelled("by user"), 4, "ta", "a"),
+            E(JobEventTypes.SubtaskSkipped, new SubtaskSkipped("b", "job cancelled"), 4),
+            E(JobEventTypes.JobCancelled, new JobCancelled("by user", []), 5),
+        ], T0);
+
+        Assert.Equal(JobStatus.Cancelled, s.Status);
+        Assert.True(s.IsTerminal);
+        Assert.Equal(SubtaskStatus.Cancelled, s.Subtasks[0].Status);
+        Assert.Equal(SubtaskStatus.Skipped, s.Subtasks[1].Status);
+        Assert.Equal("by user", s.Reason);
+    }
+
+    [Fact]
+    public void Unfinished_job_duration_runs_until_now()
+    {
+        var s = JobProjection.Fold([Created()], T0.AddSeconds(42));
+        Assert.Equal(JobStatus.Planning, s.Status);
+        Assert.Equal(42_000, s.DurationMs);
+        Assert.False(s.IsTerminal);
+    }
+}

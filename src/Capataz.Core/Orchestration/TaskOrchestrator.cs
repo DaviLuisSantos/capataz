@@ -73,7 +73,7 @@ public sealed class TaskOrchestrator(
     private async Task<Terminal> ExecuteAsync(TaskState state, string worktreePath, CancellationToken cancellationToken)
     {
         var taskId = state.Id;
-        var branch = TaskProjection.BranchName(taskId);
+        var branch = state.Branch;
         var timeout = TimeSpan.FromSeconds(state.TimeoutSeconds);
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -82,7 +82,19 @@ public sealed class TaskOrchestrator(
             return Failed($"Unknown worker '{state.Worker}'.");
 
         await worktrees.CreateBranchWorktreeAsync(state.RepoPath, worktreePath, branch, state.BaseCommit, cancellationToken).ConfigureAwait(false);
-        await AppendAsync(taskId, EventTypes.WorktreeCreated, new WorktreeCreated(worktreePath, branch, state.BaseCommit)).ConfigureAwait(false);
+
+        string? headCommit = null;
+        IReadOnlyList<string>? mergedBranches = null;
+        if (state.MergeBranches.Count > 0)
+        {
+            var merge = await worktrees.MergeAsync(worktreePath, state.MergeBranches, cancellationToken).ConfigureAwait(false);
+            if (!merge.Succeeded)
+                return Failed($"merge conflict with {merge.ConflictBranch}: {string.Join(", ", merge.ConflictFiles)}");
+            headCommit = merge.HeadCommit;
+            mergedBranches = state.MergeBranches;
+        }
+        await AppendAsync(taskId, EventTypes.WorktreeCreated,
+            new WorktreeCreated(worktreePath, branch, state.BaseCommit, headCommit, mergedBranches)).ConfigureAwait(false);
 
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name)).ConfigureAwait(false);
         WorkerResult result;
@@ -95,7 +107,7 @@ public sealed class TaskOrchestrator(
                 async line =>
                 {
                     await log.WriteAsync(line).ConfigureAwait(false);
-                    PublishOutput(taskId, EventTypes.WorkerOutput, line);
+                    PublishOutput(state, EventTypes.WorkerOutput, line);
                 },
                 cancellationToken).ConfigureAwait(false);
         }
@@ -106,7 +118,8 @@ public sealed class TaskOrchestrator(
             (long)result.Duration.TotalMilliseconds,
             result.TimedOut,
             result.Cancelled,
-            result.FinalMessage)).ConfigureAwait(false);
+            result.FinalMessage,
+            result.EstimatedCostUsd)).ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
         if (result.TimedOut)
@@ -121,6 +134,10 @@ public sealed class TaskOrchestrator(
         }
         await AppendAsync(taskId, EventTypes.ChangesCommitted, new ChangesCommitted(commit.Commit, commit.Files)).ConfigureAwait(false);
 
+        // No command: nothing to verify; the task is approved without verification.
+        if (string.IsNullOrWhiteSpace(state.TestCommand))
+            return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false));
+
         await AppendAsync(taskId, EventTypes.VerifyStarted, new VerifyStarted(state.TestCommand, commit.Commit)).ConfigureAwait(false);
         var verification = await verifier.VerifyAsync(
             state.RepoPath,
@@ -130,7 +147,7 @@ public sealed class TaskOrchestrator(
             timeout,
             line =>
             {
-                PublishOutput(taskId, EventTypes.VerifyOutput, line);
+                PublishOutput(state, EventTypes.VerifyOutput, line);
                 return ValueTask.CompletedTask;
             },
             cancellationToken).ConfigureAwait(false);
@@ -150,12 +167,12 @@ public sealed class TaskOrchestrator(
     private Task FailAsync(string taskId, string reason) =>
         AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(reason));
 
-    private void PublishOutput(string taskId, string type, OutputLine line) =>
-        hub.Publish(StreamEvent.Transient(taskId, type, time.GetUtcNow(), new
+    private void PublishOutput(TaskState state, string type, OutputLine line) =>
+        hub.Publish(StreamEvent.Transient(state.Id, type, time.GetUtcNow(), new
         {
             stream = line.Stream == OutputStream.StdOut ? "stdout" : "stderr",
             line = line.Text,
-        }));
+        }, state.JobId, state.SubtaskId));
 
     private static string CommitMessage(string taskId, string prompt)
     {

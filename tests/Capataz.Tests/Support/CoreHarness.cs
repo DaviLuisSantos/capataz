@@ -1,0 +1,121 @@
+using Capataz.Core;
+using Capataz.Core.Events;
+using Capataz.Core.Git;
+using Capataz.Core.Jobs;
+using Capataz.Core.Orchestration;
+using Capataz.Core.Persistence;
+using Capataz.Core.Streaming;
+using Capataz.Core.Verification;
+using Capataz.Core.Workers;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Capataz.Tests.Support;
+
+/// <summary>
+/// The server's core pieces wired by hand (no HTTP): SQLite store in a temp dir, hub, queue, a task runner with
+/// <c>maxConcurrency</c> loops, the orchestrator, fake workers, and the job scheduler on top.
+/// </summary>
+public sealed class CoreHarness : IAsyncDisposable
+{
+    private readonly TempDir _data = new("capataz-core");
+    private readonly ServiceProvider _services;
+    private readonly CancellationTokenSource _stop = new();
+    private Task _runnerTask = Task.CompletedTask;
+
+    private CoreHarness(IEnumerable<FakeWorkerOptions> workerOptions, int maxConcurrency)
+    {
+        Paths = new DataPaths(_data.Path);
+        var services = new ServiceCollection();
+        services.AddDbContextFactory<CapatazDbContext>(o => o.UseSqlite($"Data Source={Paths.DatabasePath}"));
+        _services = services.BuildServiceProvider();
+
+        var time = TimeProvider.System;
+        Hub = new TaskEventHub();
+        Store = new SqliteEventStore(_services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Hub, time);
+        var git = new GitClient();
+        Worktrees = new WorktreeManager(git);
+        var registry = new WorkerRegistry(workerOptions.Select(o => (IWorker)new FakeWorker(o)));
+        Queue = new TaskQueue();
+        var orchestrator = new TaskOrchestrator(
+            Store, Hub, registry, Worktrees, new Verifier(Worktrees), Paths, time, NullLogger<TaskOrchestrator>.Instance);
+        Tasks = new TaskService(Store, Queue, registry, Worktrees);
+        Runner = new TaskRunner(Queue, orchestrator, maxConcurrency, NullLogger<TaskRunner>.Instance);
+        Scheduler = new JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store);
+        Initializer = new CapatazInitializer(
+            _services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Store, Worktrees, Paths, NullLogger<CapatazInitializer>.Instance);
+    }
+
+    public DataPaths Paths { get; }
+    public TaskEventHub Hub { get; }
+    public IEventStore Store { get; }
+    public WorktreeManager Worktrees { get; }
+    public TaskQueue Queue { get; }
+    public TaskService Tasks { get; }
+    public TaskRunner Runner { get; }
+    public JobScheduler Scheduler { get; }
+    private CapatazInitializer Initializer { get; }
+
+    /// <summary>Workers available by default: fake, fake-noop, fake-slow (never finishes on its own).</summary>
+    public static IEnumerable<FakeWorkerOptions> DefaultWorkers() =>
+    [
+        new FakeWorkerOptions(),
+        new FakeWorkerOptions { Name = "fake-noop", MakeChanges = false },
+        new FakeWorkerOptions { Name = "fake-slow", FileName = "slow.txt", Delay = TimeSpan.FromMinutes(5) },
+    ];
+
+    public static async Task<CoreHarness> CreateAsync(int maxConcurrency = 2, params FakeWorkerOptions[] extraWorkers)
+    {
+        var harness = new CoreHarness([.. DefaultWorkers(), .. extraWorkers], maxConcurrency);
+        await harness.Initializer.InitializeAsync();
+        harness._runnerTask = Task.Run(() => harness.Runner.RunAsync(harness._stop.Token));
+        return harness;
+    }
+
+    /// <summary>Writes the job's first event, which establishes the job stream and its scope.</summary>
+    public async Task<(string JobId, JobCreated Job)> CreateJobAsync(TempGitRepo repo, string? buildCommand = null, string prompt = "Build the thing")
+    {
+        var jobId = Guid.CreateVersion7().ToString("N");
+        var job = new JobCreated(repo.Path, prompt, null, buildCommand, ["fake"], "HEAD", repo.InitialCommit, false);
+        await Store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null));
+        return (jobId, job);
+    }
+
+    /// <summary>Events of the subtask's task stream (task.created onwards), in global order.</summary>
+    public async Task<List<TaskEvent>> SubtaskEventsAsync(string jobId, string subtaskId) =>
+        (await Store.ReadJobAsync(jobId)).Where(e => e.SubtaskId == subtaskId && e.TaskId != jobId).ToList();
+
+    public async Task<List<TaskEvent>> JobStreamEventsAsync(string jobId) =>
+        (await Store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId).ToList();
+
+    public async Task<bool> WaitUntilAsync(Func<Task<bool>> condition, int timeoutSeconds = 30)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (await condition())
+                return true;
+            await Task.Delay(50);
+        }
+        return false;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        try
+        {
+            await _runnerTask.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        catch (Exception)
+        {
+            // Shutting down; nothing useful to report.
+        }
+        await _services.DisposeAsync();
+        SqliteConnection.ClearAllPools();
+        _stop.Dispose();
+        _data.Dispose();
+    }
+}

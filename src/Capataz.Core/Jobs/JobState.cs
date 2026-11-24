@@ -1,0 +1,241 @@
+using Capataz.Core.Events;
+using Capataz.Core.Workers;
+
+namespace Capataz.Core.Jobs;
+
+public enum JobStatus { Planning, Planned, Running, Completed, Failed, Cancelled }
+
+public enum SubtaskStatus { Pending, Queued, Running, Verifying, Succeeded, Failed, Skipped, Cancelled }
+
+public sealed record SubtaskState
+{
+    public required string Id { get; init; }
+    public required string Title { get; init; }
+    public required string Worker { get; init; }
+    public required IReadOnlyList<string> DependsOn { get; init; }
+    public SubtaskStatus Status { get; init; } = SubtaskStatus.Pending;
+    public string? TaskId { get; init; }
+    public string? Branch { get; init; }
+    public string? Commit { get; init; }
+    public TokenUsage? Tokens { get; init; }
+    public decimal? CostUsd { get; init; }
+    public long? DurationMs { get; init; }
+    public string? Reason { get; init; }
+}
+
+public sealed record JobState
+{
+    public required string Id { get; init; }
+    public required JobStatus Status { get; init; }
+    public required string RepoPath { get; init; }
+    public required string Prompt { get; init; }
+    public string? TestCommand { get; init; }
+    public string? BuildCommand { get; init; }
+    public required IReadOnlyList<string> AllowedWorkers { get; init; }
+    public required string BaseRef { get; init; }
+    public required string BaseCommit { get; init; }
+    public bool PlanOnly { get; init; }
+    public Plan? Plan { get; init; }
+    public IReadOnlyList<AddedDependency> AddedDependencies { get; init; } = [];
+    public IReadOnlyList<LeadUsage> PlanAttempts { get; init; } = [];
+    public IReadOnlyList<SubtaskState> Subtasks { get; init; } = [];
+    public required TokenUsage Tokens { get; init; }
+    public decimal LeadCostUsd { get; init; }
+    public decimal WorkerCostUsd { get; init; }
+    public decimal EstimatedCostUsd { get; init; }
+    public long DurationMs { get; init; }
+    public string? Reason { get; init; }
+    public IReadOnlyList<string> CompletedSubtasks { get; init; } = [];
+    public DateTimeOffset CreatedAt { get; init; }
+    public DateTimeOffset UpdatedAt { get; init; }
+    public long LastEventId { get; init; }
+    public bool IsTerminal { get; init; }
+}
+
+public static class JobProjection
+{
+    private static readonly TokenUsage ZeroTokens = new(0, 0, 0, 0, 0);
+
+    /// <summary>Folds the output of ReadJobAsync. While not terminal, the duration runs until <paramref name="now"/>.</summary>
+    public static JobState Fold(IEnumerable<TaskEvent> jobEvents, DateTimeOffset now)
+    {
+        var events = jobEvents.ToList();
+        if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
+            throw new InvalidOperationException("A job stream must start with job.created.");
+
+        var first = events[0];
+        var created = first.GetPayload<JobCreated>();
+
+        var status = JobStatus.Planning;
+        Plan? plan = null;
+        IReadOnlyList<AddedDependency> added = [];
+        IReadOnlyList<LeadUsage> attempts = [];
+        var subtasks = new List<SubtaskState>();
+        string? reason = null;
+        IReadOnlyList<string>? terminalCompleted = null;
+        DateTimeOffset? terminalAt = null;
+        var terminal = false;
+
+        void Update(string id, Func<SubtaskState, SubtaskState> change)
+        {
+            var i = subtasks.FindIndex(s => s.Id == id);
+            if (i >= 0) subtasks[i] = change(subtasks[i]);
+        }
+
+        foreach (var e in events.Skip(1))
+        {
+            if (e.SubtaskId is { } sid && !JobEventTypes.IsTerminal(e.Type) && e.Type != JobEventTypes.SubtaskScheduled && e.Type != JobEventTypes.SubtaskSkipped)
+            {
+                ApplyTaskEvent(e, sid, Update);
+                continue;
+            }
+
+            switch (e.Type)
+            {
+                case JobEventTypes.PlanCreated:
+                    var pc = e.GetPayload<PlanCreated>();
+                    plan = pc.Plan;
+                    added = pc.AddedDependencies;
+                    attempts = pc.Attempts;
+                    subtasks = pc.Plan.Subtasks.Select(s => new SubtaskState
+                    {
+                        Id = s.Id, Title = s.Title, Worker = s.Worker, DependsOn = s.DependsOn,
+                    }).ToList();
+                    status = created.PlanOnly ? JobStatus.Planning : JobStatus.Running;
+                    break;
+
+                case JobEventTypes.PlanRejected:
+                    var pr = e.GetPayload<PlanRejected>();
+                    attempts = pr.Attempts;
+                    break;
+
+                case JobEventTypes.SubtaskScheduled:
+                    var sc = e.GetPayload<SubtaskScheduled>();
+                    Update(sc.SubtaskId, s => s with
+                    {
+                        Status = SubtaskStatus.Queued, TaskId = sc.TaskId, Branch = sc.Branch,
+                    });
+                    break;
+
+                case JobEventTypes.SubtaskSkipped:
+                    var sk = e.GetPayload<SubtaskSkipped>();
+                    Update(sk.SubtaskId, s => s with { Status = SubtaskStatus.Skipped, Reason = sk.Reason });
+                    break;
+
+                case JobEventTypes.JobCompleted:
+                    var jc = e.GetPayload<JobCompleted>();
+                    status = jc.PlanOnly ? JobStatus.Planned : JobStatus.Completed;
+                    terminalCompleted = jc.CompletedSubtasks;
+                    Terminal(e);
+                    break;
+
+                case JobEventTypes.JobFailed:
+                    var jf = e.GetPayload<JobFailed>();
+                    status = JobStatus.Failed;
+                    reason = jf.Reason;
+                    terminalCompleted = jf.CompletedSubtasks;
+                    Terminal(e);
+                    break;
+
+                case JobEventTypes.JobCancelled:
+                    var jx = e.GetPayload<JobCancelled>();
+                    status = JobStatus.Cancelled;
+                    reason = jx.Reason;
+                    terminalCompleted = jx.CompletedSubtasks;
+                    Terminal(e);
+                    break;
+            }
+        }
+
+        void Terminal(TaskEvent e)
+        {
+            terminal = true;
+            terminalAt = e.OccurredAt;
+        }
+
+        var tokens = ZeroTokens;
+        foreach (var a in attempts)
+            if (a.Tokens is not null) tokens = tokens.Add(a.Tokens);
+        foreach (var s in subtasks)
+            if (s.Tokens is not null) tokens = tokens.Add(s.Tokens);
+
+        var leadCost = attempts.Sum(a => a.CostUsd ?? 0m);
+        var workerCost = subtasks.Sum(s => s.CostUsd ?? 0m);
+        var last = events[^1];
+        var end = terminalAt ?? now;
+
+        return new JobState
+        {
+            Id = first.TaskId,
+            Status = status,
+            RepoPath = created.RepoPath,
+            Prompt = created.Prompt,
+            TestCommand = created.TestCommand,
+            BuildCommand = created.BuildCommand,
+            AllowedWorkers = created.AllowedWorkers,
+            BaseRef = created.BaseRef,
+            BaseCommit = created.BaseCommit,
+            PlanOnly = created.PlanOnly,
+            Plan = plan,
+            AddedDependencies = added,
+            PlanAttempts = attempts,
+            Subtasks = subtasks,
+            Tokens = tokens,
+            LeadCostUsd = leadCost,
+            WorkerCostUsd = workerCost,
+            EstimatedCostUsd = leadCost + workerCost,
+            DurationMs = Math.Max(0, (long)(end - first.OccurredAt).TotalMilliseconds),
+            Reason = reason,
+            CompletedSubtasks = terminalCompleted
+                ?? subtasks.Where(s => s.Status == SubtaskStatus.Succeeded).Select(s => s.Id).ToList(),
+            CreatedAt = first.OccurredAt,
+            UpdatedAt = last.OccurredAt,
+            LastEventId = events.Max(x => x.Id),
+            IsTerminal = terminal,
+        };
+    }
+
+    private static void ApplyTaskEvent(TaskEvent e, string subtaskId, Action<string, Func<SubtaskState, SubtaskState>> update)
+    {
+        switch (e.Type)
+        {
+            case EventTypes.WorkerStarted:
+                update(subtaskId, s => s with { Status = SubtaskStatus.Running });
+                break;
+
+            case EventTypes.WorkerFinished:
+                var wf = e.GetPayload<WorkerFinished>();
+                update(subtaskId, s => s with
+                {
+                    Tokens = wf.Tokens, CostUsd = wf.EstimatedCostUsd, DurationMs = wf.DurationMs,
+                });
+                break;
+
+            case EventTypes.ChangesCommitted:
+                var cc = e.GetPayload<ChangesCommitted>();
+                update(subtaskId, s => s with { Commit = cc.Commit });
+                break;
+
+            case EventTypes.VerifyStarted:
+                update(subtaskId, s => s with { Status = SubtaskStatus.Verifying });
+                break;
+
+            case EventTypes.TaskCompleted:
+                var tc = e.GetPayload<TaskCompleted>();
+                update(subtaskId, s => tc.Approved
+                    ? s with { Status = SubtaskStatus.Succeeded }
+                    : s with { Status = SubtaskStatus.Failed, Reason = s.Reason ?? "rejected" });
+                break;
+
+            case EventTypes.TaskFailed:
+                var tf = e.GetPayload<TaskFailed>();
+                update(subtaskId, s => s with { Status = SubtaskStatus.Failed, Reason = tf.Reason });
+                break;
+
+            case EventTypes.TaskCancelled:
+                var tx = e.GetPayload<TaskCancelled>();
+                update(subtaskId, s => s with { Status = SubtaskStatus.Cancelled, Reason = tx.Reason });
+                break;
+        }
+    }
+}

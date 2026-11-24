@@ -1,0 +1,94 @@
+using Capataz.Core.Events;
+using Capataz.Core.Orchestration;
+using Capataz.Core.Persistence;
+using Capataz.Core.Streaming;
+using Capataz.Core.Tasks;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>
+/// Runs a subtask as an ordinary task on the shared queue (so MaxConcurrency applies) and waits for its terminal event.
+/// </summary>
+public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, TaskService tasks, TaskEventHub hub) : ISubtaskRunner
+{
+    private const int FailureTailLines = 20;
+
+    public async Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
+    {
+        var subtask = request.Subtask;
+        var taskId = Guid.CreateVersion7().ToString("N");
+
+        // Subscribe before anything is written, so the terminal event cannot be missed.
+        using var subscription = hub.Subscribe(taskId);
+
+        await store.AppendAsync(request.JobId, JobEventTypes.SubtaskScheduled,
+            new SubtaskScheduled(subtask.Id, taskId, subtask.Worker, request.Branch, request.MergeBranches),
+            new EventScope(request.JobId, null), CancellationToken.None).ConfigureAwait(false);
+
+        await store.AppendAsync(taskId, EventTypes.TaskCreated,
+            new TaskCreated(
+                request.RepoPath,
+                SubtaskPrompt.Build(request),
+                subtask.Worker,
+                string.IsNullOrWhiteSpace(request.BuildCommand) ? null : request.BuildCommand,
+                request.TimeoutSeconds,
+                request.BaseRef,
+                request.BaseCommit,
+                request.MergeBranches,
+                request.Branch),
+            new EventScope(request.JobId, subtask.Id), CancellationToken.None).ConfigureAwait(false);
+        queue.Enqueue(taskId);
+
+        await WaitForTerminalAsync(taskId, subscription.Reader, ct).ConfigureAwait(false);
+
+        var state = TaskProjection.Fold(await store.ReadAsync(taskId, 0, CancellationToken.None).ConfigureAwait(false))
+            ?? throw new InvalidOperationException($"Task {taskId} has no events.");
+        return ToOutcome(subtask.Id, state);
+    }
+
+    private async Task WaitForTerminalAsync(string taskId, System.Threading.Channels.ChannelReader<StreamEvent> reader, CancellationToken ct)
+    {
+        var cancelSent = false;
+        // The subscription is already open, so reading the store now cannot lose the terminal event.
+        if (await IsTerminalAsync(taskId).ConfigureAwait(false))
+            return;
+
+        while (true)
+        {
+            try
+            {
+                if (!await reader.WaitToReadAsync(cancelSent ? CancellationToken.None : ct).ConfigureAwait(false))
+                    return;
+                while (reader.TryRead(out var e))
+                {
+                    if (e.Durable && EventTypes.IsTerminal(e.Type))
+                        return;
+                }
+            }
+            catch (OperationCanceledException) when (!cancelSent && ct.IsCancellationRequested)
+            {
+                cancelSent = true;
+                await tasks.CancelAsync(taskId, CancellationToken.None).ConfigureAwait(false);
+                // The cancel may have raced with the terminal event; the store is the source of truth.
+                if (await IsTerminalAsync(taskId).ConfigureAwait(false))
+                    return;
+            }
+        }
+    }
+
+    private async Task<bool> IsTerminalAsync(string taskId) =>
+        TaskProjection.Fold(await store.ReadAsync(taskId, 0, CancellationToken.None).ConfigureAwait(false))?.IsTerminal == true;
+
+    private static SubtaskOutcome ToOutcome(string subtaskId, TaskState state) => state.Status switch
+    {
+        CapatazTaskStatus.Approved => new SubtaskOutcome(subtaskId, state.Id, true, null, state.Changes?.Commit),
+        CapatazTaskStatus.Rejected => new SubtaskOutcome(subtaskId, state.Id, false, $"build failed: {Tail(state)}", state.Changes?.Commit),
+        _ => new SubtaskOutcome(subtaskId, state.Id, false, state.Reason ?? state.Summary, state.Changes?.Commit),
+    };
+
+    private static string Tail(TaskState state)
+    {
+        var lines = state.Verification?.OutputTail ?? [];
+        return string.Join('\n', lines.TakeLast(FailureTailLines));
+    }
+}

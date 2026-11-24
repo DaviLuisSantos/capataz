@@ -2,6 +2,8 @@ namespace Capataz.Core.Git;
 
 public sealed record CommitInfo(string Commit, IReadOnlyList<string> Files);
 
+public sealed record MergeResult(bool Succeeded, string? HeadCommit, string? ConflictBranch, IReadOnlyList<string> ConflictFiles);
+
 /// <summary>Creates, commits in and removes git worktrees for tasks.</summary>
 public sealed class WorktreeManager(GitClient git)
 {
@@ -52,6 +54,31 @@ public sealed class WorktreeManager(GitClient git)
         await git.RunCheckedAsync(worktree, [.. CommitConfig, "commit", "--quiet", "-m", message], ct).ConfigureAwait(false);
         var head = (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
         return new CommitInfo(head, files);
+    }
+
+    /// <summary>
+    /// Merges <paramref name="branches"/> into the worktree's HEAD, one after the other. On the first conflict the merge
+    /// is aborted (the worktree is left clean) and the conflicting branch and files are reported.
+    /// </summary>
+    public async Task<MergeResult> MergeAsync(string worktree, IReadOnlyList<string> branches, CancellationToken ct = default)
+    {
+        foreach (var branch in branches)
+        {
+            var merge = await git.RunAsync(worktree, [.. CommitConfig, "merge", "--no-edit", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
+            if (merge.Success)
+                continue;
+
+            var unmerged = await git.RunAsync(worktree, ["diff", "--name-only", "--diff-filter=U"], ct).ConfigureAwait(false);
+            var files = unmerged.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            // Without a merge in progress (e.g. unknown branch) there is nothing to abort.
+            await git.RunAsync(worktree, ["merge", "--abort"], CancellationToken.None).ConfigureAwait(false);
+            if (files.Length == 0)
+                throw new GitException($"git merge {branch} failed ({merge.ExitCode}): {merge.StdErr.Trim()} {merge.StdOut.Trim()}".Trim());
+            return new MergeResult(false, null, branch, files);
+        }
+
+        var head = (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
+        return new MergeResult(true, head, null, []);
     }
 
     /// <summary>Removes a worktree directory and its registration. Never touches the branch.</summary>

@@ -1,0 +1,186 @@
+using Capataz.Core.Events;
+using Capataz.Core.Persistence;
+
+namespace Capataz.Core.Jobs;
+
+public sealed record ScheduleResult(
+    bool Succeeded,
+    bool Cancelled,
+    IReadOnlyList<string> Completed,
+    IReadOnlyList<string> Branches,
+    string? FailureReason);
+
+/// <summary>
+/// Starts every subtask whose dependencies succeeded. Concurrency is not limited here: the shared task queue does that.
+/// Does not write the job's terminal events.
+/// </summary>
+public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store)
+{
+    public async Task<ScheduleResult> RunAsync(string jobId, Plan plan, JobCreated job, int timeoutSeconds, CancellationToken ct)
+    {
+        var order = plan.Subtasks.Select(s => s.Id).ToList();
+        var byId = plan.Subtasks.ToDictionary(s => s.Id);
+        var topo = TopologicalOrder(plan);
+        var branchOf = plan.Subtasks.ToDictionary(s => s.Id, s => BranchName(jobId, s.Id));
+
+        var pending = new HashSet<string>(order);
+        var succeeded = new HashSet<string>();
+        var running = new Dictionary<Task<Attempt>, string>();
+        string? failureReason = null;
+        string? firstFailed = null;
+
+        async Task SkipAsync(string subtaskId, string reason)
+        {
+            pending.Remove(subtaskId);
+            await store.AppendAsync(jobId, JobEventTypes.SubtaskSkipped, new SubtaskSkipped(subtaskId, reason),
+                new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+        }
+
+        // Completes when the job is cancelled, so the loop does not wait for runners that ignore the token.
+        var cancelWake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var registration = ct.Register(() => cancelWake.TrySetResult());
+        var cancelled = false;
+
+        while (true)
+        {
+            if (!cancelled && ct.IsCancellationRequested)
+                cancelled = true;
+            if (cancelled)
+            {
+                foreach (var id in order.Where(pending.Contains).ToList())
+                    await SkipAsync(id, "job cancelled").ConfigureAwait(false);
+            }
+
+            if (firstFailed is null && !cancelled)
+            {
+                foreach (var id in order.Where(pending.Contains).ToList())
+                {
+                    var s = byId[id];
+                    if (!s.DependsOn.All(succeeded.Contains))
+                        continue;
+                    pending.Remove(id);
+                    var request = new SubtaskRunRequest(
+                        jobId, s, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
+                        branchOf[id],
+                        MergeBranchesFor(s, byId, topo, branchOf),
+                        job.BuildCommand,
+                        timeoutSeconds);
+                    running[StartAsync(runner, request, ct)] = id;
+                }
+            }
+
+            if (running.Count == 0)
+                break;
+
+            var waitFor = running.Keys.Cast<Task>().ToList();
+            if (!cancelled)
+                waitFor.Add(cancelWake.Task);
+            var finished = await Task.WhenAny(waitFor).ConfigureAwait(false);
+            if (finished is not Task<Attempt> done)
+                continue; // woken by cancellation
+
+            var subtaskId = running[done];
+            running.Remove(done);
+            var attempt = await done.ConfigureAwait(false);
+            if (attempt.Outcome is { Succeeded: true })
+            {
+                succeeded.Add(subtaskId);
+                continue;
+            }
+
+            // A cancelled job is reported as cancelled, not as a failure of whatever was running.
+            if (cancelled || ct.IsCancellationRequested)
+                continue;
+
+            if (firstFailed is not null)
+                continue;
+            firstFailed = subtaskId;
+            failureReason = $"subtask {subtaskId} failed: {attempt.Outcome?.Reason ?? attempt.Error ?? "unknown error"}";
+            foreach (var id in topo.Where(pending.Contains).ToList())
+            {
+                var reason = TransitiveDependencies(byId[id], byId).Contains(subtaskId)
+                    ? $"dependency {subtaskId} failed"
+                    : "job failed";
+                await SkipAsync(id, reason).ConfigureAwait(false);
+            }
+        }
+
+        var completed = order.Where(succeeded.Contains).ToList();
+        var branches = completed.Select(id => branchOf[id]).ToList();
+        if (cancelled || ct.IsCancellationRequested)
+            return new ScheduleResult(false, true, completed, branches, null);
+        return new ScheduleResult(firstFailed is null, false, completed, branches, failureReason);
+    }
+
+    private sealed record Attempt(SubtaskOutcome? Outcome, string? Error);
+
+    private static async Task<Attempt> StartAsync(ISubtaskRunner runner, SubtaskRunRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return new Attempt(await runner.RunAsync(request, ct).ConfigureAwait(false), null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return new Attempt(null, "cancelled");
+        }
+        catch (Exception ex)
+        {
+            return new Attempt(null, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Job ids are UUIDv7, whose first 8 hex digits are a timestamp shared by jobs created within about a minute;
+    /// the last 8 are random, so they keep branch names unique across jobs.
+    /// </summary>
+    public static string BranchName(string jobId, string subtaskId) =>
+        $"capataz/job-{jobId[^Math.Min(8, jobId.Length)..]}/{subtaskId}";
+
+    /// <summary>Branches of all direct and transitive dependencies, in topological order.</summary>
+    private static IReadOnlyList<string> MergeBranchesFor(
+        Subtask subtask,
+        Dictionary<string, Subtask> byId,
+        IReadOnlyList<string> topo,
+        Dictionary<string, string> branchOf)
+    {
+        var deps = TransitiveDependencies(subtask, byId);
+        return topo.Where(deps.Contains).Select(id => branchOf[id]).ToList();
+    }
+
+    private static HashSet<string> TransitiveDependencies(Subtask subtask, Dictionary<string, Subtask> byId)
+    {
+        var result = new HashSet<string>();
+        var stack = new Stack<string>(subtask.DependsOn);
+        while (stack.Count > 0)
+        {
+            var id = stack.Pop();
+            if (!result.Add(id) || !byId.TryGetValue(id, out var dep))
+                continue;
+            foreach (var d in dep.DependsOn)
+                stack.Push(d);
+        }
+        return result;
+    }
+
+    /// <summary>Kahn's algorithm; ties follow the plan's order.</summary>
+    private static List<string> TopologicalOrder(Plan plan)
+    {
+        var remaining = plan.Subtasks.ToList();
+        var done = new HashSet<string>();
+        var result = new List<string>();
+        while (remaining.Count > 0)
+        {
+            var ready = remaining.Where(s => s.DependsOn.All(done.Contains)).ToList();
+            if (ready.Count == 0)
+                throw new InvalidOperationException("The plan has a dependency cycle or an unknown dependency.");
+            foreach (var s in ready)
+            {
+                result.Add(s.Id);
+                done.Add(s.Id);
+                remaining.Remove(s);
+            }
+        }
+        return result;
+    }
+}
