@@ -1,3 +1,4 @@
+using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
@@ -20,7 +21,8 @@ public sealed class JobRunner(
     JobVerifier verifier,
     IRepairEngine repairEngine,
     WorktreeManager worktrees,
-    DataPaths paths)
+    DataPaths paths,
+    IBudgetGuard? budget = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -53,7 +55,7 @@ public sealed class JobRunner(
             else
             {
                 var reason = $"{result.FailureReason ?? "job failed"}; completed: [{string.Join(", ", result.Completed)}]";
-                await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed)).ConfigureAwait(false);
+                await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed, result.FailureKind)).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -76,6 +78,18 @@ public sealed class JobRunner(
 
         for (var attempt = 1; attempt <= MaxPlanAttempts; attempt++)
         {
+            if (budget is not null)
+            {
+                var decision = await budget.CheckClaudeCallAsync(jobId, job.ForceClaude, ct).ConfigureAwait(false);
+                if (decision.Action == BudgetAction.Refuse)
+                {
+                    var why = decision.Reason ?? JobScheduler.BudgetExceeded;
+                    await AppendAsync(jobId, JobEventTypes.JobFailed,
+                        new JobFailed($"plan not requested: {why}", [], JobScheduler.BudgetExceeded)).ConfigureAwait(false);
+                    return null;
+                }
+            }
+
             await AppendAsync(jobId, JobEventTypes.PlanRequested, new PlanRequested(attempt, lead.Name, lean, previousError)).ConfigureAwait(false);
 
             LeadResult result;

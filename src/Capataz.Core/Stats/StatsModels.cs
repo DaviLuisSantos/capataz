@@ -1,0 +1,28 @@
+namespace Capataz.Core.Stats;
+
+public sealed record CostPair(decimal MoneyUsd, decimal SubscriptionEquivalentUsd);
+
+public sealed record Totals(long InputTokens, long OutputTokens, CostPair Cost, long DurationMs, int Calls);
+
+public sealed record WorkerStats(string Worker, bool Paid, Totals Totals);
+
+/// <summary>Date is yyyy-MM-dd (UTC).</summary>
+public sealed record DayStats(string Date, Totals Totals, int Jobs);
+
+public sealed record RoleStats(Totals Lead, Totals Workers, Totals Escalation);
+
+public sealed record StatsReport(
+    DateTimeOffset From,
+    DateTimeOffset To,
+    int Jobs,
+    int Approved,
+    double ApprovalRate,
+    Totals Total,
+    RoleStats ByRole,
+    IReadOnlyList<WorkerStats> ByWorker,
+    IReadOnlyList<DayStats> ByDay);
+
+public interface IStatsService
+{
+    Task<StatsReport> GetAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct);
+}

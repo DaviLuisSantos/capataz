@@ -27,6 +27,9 @@ public interface IEventStore
 
     /// <summary>Task streams only; job streams are excluded.</summary>
     Task<IReadOnlyList<string>> ListTaskIdsAsync(CancellationToken ct = default);
+
+    /// <summary>Events of the given types with from &lt;= OccurredAt &lt; to, in global id order.</summary>
+    Task<IReadOnlyList<TaskEvent>> ReadByTypesAsync(IReadOnlyCollection<string> types, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default);
 }
 
 public sealed record EventScope(string JobId, string? SubtaskId);
@@ -180,6 +183,18 @@ public sealed class SqliteEventStore(IDbContextFactory<CapatazDbContext> factory
             .Where(x => !jobs.Contains(x.TaskId))
             .Select(x => x.TaskId).Distinct()
             .ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<TaskEvent>> ReadByTypesAsync(IReadOnlyCollection<string> types, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default)
+    {
+        var typeList = types.ToList();
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var rows = await db.Events.AsNoTracking()
+            .Where(x => typeList.Contains(x.Type))
+            .OrderBy(x => x.Id)
+            .ToListAsync(ct).ConfigureAwait(false);
+        // DateTimeOffset comparisons are not reliably translated by the SQLite provider; filter in memory.
+        return rows.Where(r => r.OccurredAt >= from && r.OccurredAt < to).Select(ToEvent).ToList();
     }
 
     private static TaskEvent ToEvent(EventRecord r)

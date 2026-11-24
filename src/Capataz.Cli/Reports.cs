@@ -1,0 +1,99 @@
+using System.Globalization;
+using Capataz.Core.Api;
+using Capataz.Core.Budget;
+using Capataz.Core.Jobs;
+using Capataz.Core.Stats;
+
+namespace Capataz.Cli;
+
+/// <summary>Plain-text renderings of the read-only API results.</summary>
+public static class Reports
+{
+    public static string StatusName(JobStatus status)
+    {
+        var name = status.ToString();
+        return char.ToLowerInvariant(name[0]) + name[1..];
+    }
+
+    public static string Clip(string text, int max)
+    {
+        var oneLine = text.ReplaceLineEndings(" ").Trim();
+        return oneLine.Length <= max ? oneLine : oneLine[..(max - 1)] + "…";
+    }
+
+    public static void WriteJobList(TextWriter w, IReadOnlyList<JobSummary> jobs)
+    {
+        if (jobs.Count == 0)
+        {
+            w.WriteLine("No jobs yet.");
+            return;
+        }
+        w.WriteLine($"{"ID",-14} {"STATUS",-10} {"COST",9} {"TIME",8}  {"CREATED (UTC)",-16}  PROMPT");
+        foreach (var j in jobs)
+            w.WriteLine($"{j.Id,-14} {StatusName(j.Status),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {Clip(j.Prompt, 60)}");
+    }
+
+    public static void WriteJobDetail(TextWriter w, JobState s)
+    {
+        w.WriteLine($"Job {s.Id}: {StatusName(s.Status)}");
+        w.WriteLine($"  repo:      {s.RepoPath}");
+        w.WriteLine($"  prompt:    {Clip(s.Prompt, 100)}");
+        w.WriteLine($"  base:      {s.BaseRef} ({Short(s.BaseCommit)})");
+        if (s.Reason is not null)
+            w.WriteLine($"  reason:    {s.Reason}{(s.FailureKind is not null ? $" [{s.FailureKind}]" : "")}");
+        foreach (var t in s.Subtasks)
+            w.WriteLine($"  {t.Id,-6} {t.Status,-10} [{t.Worker}] {Clip(t.Title, 60)}{(t.CostUsd is { } c ? " " + EventRenderer.Usd(c) : "")}");
+        WriteJobFooter(w, s);
+    }
+
+    /// <summary>Branch, merge command, cost by role and duration (shared by <c>run</c> and <c>status</c>).</summary>
+    public static void WriteJobFooter(TextWriter w, JobState s)
+    {
+        if (s.IntegrationBranch is not null)
+            w.WriteLine($"  integration branch: {s.IntegrationBranch}");
+        if (s.SuggestedMergeCommand is not null)
+            w.WriteLine($"  merge with:         {s.SuggestedMergeCommand}");
+        var c = s.CostByRole;
+        w.WriteLine($"  cost: lead {EventRenderer.Usd(c.Lead)}, workers {EventRenderer.Usd(c.Workers)}, repair {EventRenderer.Usd(c.Repair)}, escalation {EventRenderer.Usd(c.Escalation)}; total {EventRenderer.Usd(s.EstimatedCostUsd)}");
+        w.WriteLine($"  duration: {EventRenderer.Duration(s.DurationMs)}");
+    }
+
+    public static void WriteHealth(TextWriter w, HealthInfo h) =>
+        w.WriteLine($"Server {h.Status}: version {h.Version}, pid {h.Pid}, {h.WorkingSetBytes / 1024.0 / 1024.0:0} MB");
+
+    public static void WriteBudget(TextWriter w, BudgetStatus b)
+    {
+        w.WriteLine($"Budget for {b.Month} (UTC)");
+        w.WriteLine($"  money (paid workers): {EventRenderer.Usd(b.MoneySpentUsd)} of {(b.MoneyLimitUsd is { } m ? EventRenderer.Usd(m) : "no limit")}{(b.MoneyBlocked ? "  BLOCKED" : "")}");
+        w.WriteLine($"  subscription equivalent: {EventRenderer.Usd(b.SubscriptionEquivalentUsd)}");
+        w.WriteLine($"  Claude calls today:     {b.ClaudeCallsToday} of {(b.ClaudeCallsPerDay is { } d ? d.ToString(CultureInfo.InvariantCulture) : "no limit")}");
+        w.WriteLine($"  Claude calls this week: {b.ClaudeCallsThisWeek} of {(b.ClaudeCallsPerWeek is { } wk ? wk.ToString(CultureInfo.InvariantCulture) : "no limit")}{(b.ClaudeBlocked ? "  BLOCKED" : "")}");
+    }
+
+    public static void WriteStats(TextWriter w, StatsReport r)
+    {
+        w.WriteLine($"Stats {r.From.UtcDateTime:yyyy-MM-dd} .. {r.To.UtcDateTime:yyyy-MM-dd} (UTC)");
+        w.WriteLine($"  jobs: {r.Jobs}, approved: {r.Approved} ({r.ApprovalRate * 100:0}%)");
+        w.WriteLine($"  total:      {TotalsLine(r.Total)}");
+        w.WriteLine($"  lead:       {TotalsLine(r.ByRole.Lead)}");
+        w.WriteLine($"  workers:    {TotalsLine(r.ByRole.Workers)}");
+        w.WriteLine($"  escalation: {TotalsLine(r.ByRole.Escalation)}");
+        if (r.ByWorker.Count > 0)
+        {
+            w.WriteLine("  by worker:");
+            foreach (var x in r.ByWorker)
+                w.WriteLine($"    {x.Worker,-8} {(x.Paid ? "paid" : "sub "),-4} {TotalsLine(x.Totals)}");
+        }
+        if (r.ByDay.Count > 0)
+        {
+            w.WriteLine("  by day:");
+            foreach (var d in r.ByDay)
+                w.WriteLine($"    {d.Date} jobs {d.Jobs,3}  {TotalsLine(d.Totals)}");
+        }
+    }
+
+    private static string TotalsLine(Totals t) =>
+        $"{t.Calls} call(s), {t.InputTokens + t.OutputTokens} tokens, money {EventRenderer.Usd(t.Cost.MoneyUsd)}, subscription-equivalent {EventRenderer.Usd(t.Cost.SubscriptionEquivalentUsd)}, {EventRenderer.Duration(t.DurationMs)}";
+
+    private static string Short(string sha) => sha.Length > 10 ? sha[..10] : sha;
+}

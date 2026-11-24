@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capataz</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>Capataz</h1>
+  <div id="budget" class="budget" aria-live="polite"></div>
+</header>
+<main>
+  <section id="view-list">
+    <details id="new-job">
+      <summary>Novo job</summary>
+      <form id="job-form">
+        <label>Repositório (caminho)<input name="repoPath" required></label>
+        <label>Pedido<textarea name="prompt" rows="4" required></textarea></label>
+        <label>Comando de teste<input name="testCommand"></label>
+        <label>Comando de build<input name="buildCommand"></label>
+        <label>Workers (separados por vírgula)<input name="workers" placeholder="dsh,codex"></label>
+        <label class="check"><input type="checkbox" name="planOnly"> Somente plano</label>
+        <button type="submit">Criar job</button>
+        <p id="form-error" class="error"></p>
+      </form>
+    </details>
+    <h2>Jobs</h2>
+    <ul id="jobs" class="jobs"></ul>
+  </section>
+  <section id="view-detail" hidden>
+    <p><a href="#" id="back">&larr; Jobs</a></p>
+    <div id="detail"></div>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -27,6 +27,18 @@ public sealed class CapatazOptions
     public RepairOptions Repair { get; set; } = new();
 
     public ClaudeWorkerOptions ClaudeWorker { get; set; } = new();
+
+    public BudgetOptions Budget { get; set; } = new();
+}
+
+public sealed class BudgetOptions
+{
+    public decimal? MonthlyMoneyUsd { get; set; }
+    public int? ClaudeCallsPerDay { get; set; }
+    public int? ClaudeCallsPerWeek { get; set; }
+    public double WarnFraction { get; set; } = 0.8;
+    public string[] MoneyWorkers { get; set; } = ["dsh"];
+    public string[] SubscriptionWorkers { get; set; } = ["codex", "claude"];
 }
 
 public sealed class RepairOptions

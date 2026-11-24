@@ -1,0 +1,215 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Capataz.Core;
+using Capataz.Core.Api;
+using Capataz.Core.Budget;
+using Capataz.Core.Jobs;
+using Capataz.Core.Stats;
+
+namespace Capataz.Cli;
+
+/// <summary>The server answered with an error status (ProblemDetails text is folded into the message).</summary>
+public sealed class ApiException(HttpStatusCode status, string message) : Exception(message)
+{
+    public HttpStatusCode Status { get; } = status;
+}
+
+/// <summary>One server-sent event frame.</summary>
+public sealed record SseFrame(string? Id, string Event, JsonElement Data);
+
+/// <summary>Minimal typed HTTP client for the Capataz API.</summary>
+public sealed class CapatazClient : IDisposable
+{
+    public const string DefaultUrl = "http://127.0.0.1:5317";
+    private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
+
+    private readonly HttpClient _http;
+
+    public CapatazClient(Uri baseUri, HttpMessageHandler? handler = null)
+    {
+        _http = handler is null
+            ? new HttpClient { BaseAddress = baseUri, Timeout = Timeout.InfiniteTimeSpan }
+            : new HttpClient(handler, disposeHandler: false) { BaseAddress = baseUri, Timeout = Timeout.InfiniteTimeSpan };
+    }
+
+    public Uri BaseUri => _http.BaseAddress!;
+
+    public static Uri ResolveBaseUri()
+    {
+        var raw = Environment.GetEnvironmentVariable("CAPATAZ_URL");
+        if (string.IsNullOrWhiteSpace(raw)) raw = DefaultUrl;
+        if (!raw.EndsWith('/')) raw += "/";
+        return Uri.TryCreate(raw, UriKind.Absolute, out var uri) ? uri : new Uri(DefaultUrl + "/");
+    }
+
+    public void Dispose() => _http.Dispose();
+
+    /// <summary>GET /health; null when the server is not reachable.</summary>
+    public async Task<HealthInfo?> TryHealthAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(3));
+            using var response = await _http.GetAsync("health", cts.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            return await response.Content.ReadFromJsonAsync<HealthInfo>(CapatazJson.Options, cts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
+    public Task<JobState> CreateJobAsync(CreateJobRequest request, CancellationToken ct) =>
+        SendAsync<JobState>(HttpMethod.Post, "jobs", request, ct);
+
+    public Task<JobState> GetJobAsync(string id, CancellationToken ct) =>
+        SendAsync<JobState>(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(id)}", null, ct);
+
+    public Task<IReadOnlyList<JobSummary>> ListJobsAsync(int limit, CancellationToken ct) =>
+        SendAsync<IReadOnlyList<JobSummary>>(HttpMethod.Get, $"jobs?limit={limit}", null, ct);
+
+    public Task<JsonElement> CancelJobAsync(string id, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/cancel", null, ct);
+
+    public Task<string> GetJobDiffAsync(string id, CancellationToken ct) =>
+        SendTextAsync(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(id)}/diff", null, ct);
+
+    public Task<JsonElement> CreateTaskAsync(object request, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Post, "tasks", request, ct);
+
+    public Task<JsonElement> GetTaskAsync(string id, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Get, $"tasks/{Uri.EscapeDataString(id)}", null, ct);
+
+    public Task<StatsReport> GetStatsAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct)
+    {
+        var query = new List<string>();
+        if (from is { } f) query.Add("from=" + Uri.EscapeDataString(f.UtcDateTime.ToString("O")));
+        if (to is { } t) query.Add("to=" + Uri.EscapeDataString(t.UtcDateTime.ToString("O")));
+        var url = query.Count == 0 ? "stats" : "stats?" + string.Join('&', query);
+        return SendAsync<StatsReport>(HttpMethod.Get, url, null, ct);
+    }
+
+    public Task<BudgetStatus> GetBudgetAsync(CancellationToken ct) =>
+        SendAsync<BudgetStatus>(HttpMethod.Get, "budget", null, ct);
+
+    public async Task StopAsync(CancellationToken ct) =>
+        await SendTextAsync(HttpMethod.Post, "admin/stop", null, ct).ConfigureAwait(false);
+
+    /// <summary>Follows an SSE endpoint until the server ends the stream. Frames without a name are skipped.</summary>
+    public async Task StreamAsync(string url, long? lastEventId, Func<SseFrame, Task> onFrame, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        if (lastEventId is > 0)
+            request.Headers.TryAddWithoutValidation("Last-Event-ID", lastEventId.Value.ToString());
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        string? id = null, name = null;
+        var data = new StringBuilder();
+        while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+        {
+            if (line.Length == 0)
+            {
+                if (name is not null && data.Length > 0)
+                {
+                    JsonElement element;
+                    try
+                    {
+                        element = JsonDocument.Parse(data.ToString()).RootElement.Clone();
+                    }
+                    catch (JsonException)
+                    {
+                        element = default;
+                    }
+                    if (element.ValueKind != JsonValueKind.Undefined)
+                        await onFrame(new SseFrame(id, name, element)).ConfigureAwait(false);
+                }
+                id = null;
+                name = null;
+                data.Clear();
+                continue;
+            }
+
+            if (line[0] == ':') continue; // comment / keep-alive
+            var colon = line.IndexOf(':');
+            var field = colon < 0 ? line : line[..colon];
+            var value = colon < 0 ? "" : line[(colon + 1)..].TrimStart(' ');
+            switch (field)
+            {
+                case "id": id = value; break;
+                case "event": name = value; break;
+                case "data":
+                    if (data.Length > 0) data.Append('\n');
+                    data.Append(value);
+                    break;
+            }
+        }
+    }
+
+    private async Task<T> SendAsync<T>(HttpMethod method, string url, object? body, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(CallTimeout);
+        using var request = new HttpRequestMessage(method, url);
+        if (body is not null)
+            request.Content = JsonContent.Create(body, body.GetType(), options: CapatazJson.Options);
+        using var response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, cts.Token).ConfigureAwait(false);
+        return await response.Content.ReadFromJsonAsync<T>(CapatazJson.Options, cts.Token).ConfigureAwait(false)
+            ?? throw new ApiException(response.StatusCode, "The server returned an empty response.");
+    }
+
+    private async Task<string> SendTextAsync(HttpMethod method, string url, object? body, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(CallTimeout);
+        using var request = new HttpRequestMessage(method, url);
+        if (body is not null)
+            request.Content = JsonContent.Create(body, body.GetType(), options: CapatazJson.Options);
+        using var response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, cts.Token).ConfigureAwait(false);
+        return await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+    }
+
+    private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (response.IsSuccessStatusCode) return;
+        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        throw new ApiException(response.StatusCode, DescribeProblem(response.StatusCode, text));
+    }
+
+    /// <summary>Turns a ProblemDetails / ValidationProblemDetails body into one readable line.</summary>
+    public static string DescribeProblem(HttpStatusCode status, string body)
+    {
+        var message = $"HTTP {(int)status}";
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return message;
+            var parts = new List<string>();
+            if (root.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String)
+                parts.Add(title.GetString()!);
+            if (root.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String)
+                parts.Add(detail.GetString()!);
+            if (root.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Object)
+                foreach (var field in errors.EnumerateObject())
+                    if (field.Value.ValueKind == JsonValueKind.Array)
+                        foreach (var msg in field.Value.EnumerateArray())
+                            parts.Add($"{field.Name}: {msg.GetString()}");
+            return parts.Count == 0 ? message : $"{message} - {string.Join("; ", parts)}";
+        }
+        catch (JsonException)
+        {
+            return string.IsNullOrWhiteSpace(body) ? message : $"{message} - {body.Trim()}";
+        }
+    }
+}

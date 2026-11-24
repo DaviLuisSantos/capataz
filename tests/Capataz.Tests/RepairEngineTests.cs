@@ -109,6 +109,22 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Trigger_is_no_changes_for_empty_work_and_build_failed_for_real_build_failure()
+    {
+        var engine = Engine(Fixer("fixer"), Bad("claude"));
+        var noChanges = new RepairRequest(
+            "job-nc", "s1", RepairKind.SubtaskNoChanges, _repo.Path, Branch, "Make the build pass", "fixer", VerifyCommand,
+            [], [], [], null);
+        await engine.RepairAsync(noChanges, null, CancellationToken.None);
+        var nc = (await _store.ReadJobAsync("job-nc")).First(e => e.Type == JobEventTypes.RepairStarted).GetPayload<RepairStarted>();
+        Assert.Equal("no_changes", nc.Trigger);
+
+        await engine.RepairAsync(Request("job-bf", "fixer"), null, CancellationToken.None);
+        var bf = (await _store.ReadJobAsync("job-bf")).First(e => e.Type == JobEventTypes.RepairStarted).GetPayload<RepairStarted>();
+        Assert.Equal("build_failed", bf.Trigger);
+    }
+
+    [Fact]
     public async Task Fixed_only_on_rung_2()
     {
         var engine = Engine(Bad("weak"), Fixer("claude"));

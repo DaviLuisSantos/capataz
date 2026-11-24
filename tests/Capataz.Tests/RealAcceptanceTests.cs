@@ -269,12 +269,18 @@ public class RealAcceptanceTests(ITestOutputHelper output)
             while (!_cts.IsCancellationRequested)
             {
                 long total = 0;
-                foreach (var name in new[] { Process.GetCurrentProcess().ProcessName, "dsh", "claude", "codex", "node" })
-                    foreach (var p in Process.GetProcessesByName(name))
+                HashSet<int> tree;
+                try { tree = DescendantPids(); } catch (Exception) { tree = []; }
+                tree.Add(Environment.ProcessId);
+                foreach (var pid in tree)
+                {
+                    try
                     {
-                        try { total += p.WorkingSet64; } catch (Exception) { /* exited */ }
-                        p.Dispose();
+                        using var p = Process.GetProcessById(pid);
+                        total += p.WorkingSet64;
                     }
+                    catch (Exception) { /* exited */ }
+                }
                 if (total > Interlocked.Read(ref _peak))
                     Interlocked.Exchange(ref _peak, total);
                 try { await Task.Delay(500, _cts.Token); } catch (OperationCanceledException) { }

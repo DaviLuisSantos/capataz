@@ -1,3 +1,4 @@
+using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 
@@ -8,14 +9,15 @@ public sealed record ScheduleResult(
     bool Cancelled,
     IReadOnlyList<string> Completed,
     IReadOnlyList<string> Branches,
-    string? FailureReason);
+    string? FailureReason,
+    string? FailureKind = null);
 
 /// <summary>
 /// Starts every subtask whose dependencies succeeded. Concurrency is not limited here: the shared task queue does that.
 /// A subtask that fails its build or changes nothing is handed to the repair engine; if that fails too, the
 /// subtask fails with reason <c>needs_human</c>. Does not write the job's terminal events.
 /// </summary>
-public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepairEngine repair)
+public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null)
 {
     public async Task<ScheduleResult> RunAsync(string jobId, Plan plan, JobCreated job, int timeoutSeconds, CancellationToken ct)
     {
@@ -29,6 +31,7 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
         var running = new Dictionary<Task<Attempt>, string>();
         string? failureReason = null;
         string? firstFailed = null;
+        string? failureKind = null;
 
         async Task SkipAsync(string subtaskId, string reason)
         {
@@ -66,7 +69,7 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
                         MergeBranchesFor(s, byId, topo, branchOf),
                         job.BuildCommand,
                         timeoutSeconds);
-                    running[StartAsync(request, ct)] = id;
+                    running[StartAsync(request, job, ct)] = id;
                 }
             }
 
@@ -97,6 +100,7 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
                 continue;
             firstFailed = subtaskId;
             failureReason = $"subtask {subtaskId} failed: {attempt.Outcome?.Reason ?? attempt.Error ?? "unknown error"}";
+            failureKind = attempt.Kind;
             foreach (var id in topo.Where(pending.Contains).ToList())
             {
                 var reason = TransitiveDependencies(byId[id], byId).Contains(subtaskId)
@@ -110,12 +114,13 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
         var branches = completed.Select(id => branchOf[id]).ToList();
         if (cancelled || ct.IsCancellationRequested)
             return new ScheduleResult(false, true, completed, branches, null);
-        return new ScheduleResult(firstFailed is null, false, completed, branches, failureReason);
+        return new ScheduleResult(firstFailed is null, false, completed, branches, failureReason, failureKind);
     }
 
-    private sealed record Attempt(SubtaskOutcome? Outcome, string? Error);
+    private sealed record Attempt(SubtaskOutcome? Outcome, string? Error, string? Kind = null);
 
     public const string NeedsHuman = "needs_human";
+    public const string BudgetExceeded = "budget_exceeded";
     private const string BuildFailedPrefix = "build failed:";
     private const string NoChangesMarker = "without changing any file";
 
@@ -125,10 +130,25 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
         && (reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal)
             || reason.Contains(NoChangesMarker, StringComparison.Ordinal));
 
-    private async Task<Attempt> StartAsync(SubtaskRunRequest request, CancellationToken ct)
+    private async Task<Attempt> StartAsync(SubtaskRunRequest request, JobCreated job, CancellationToken ct)
     {
         try
         {
+            if (budget is not null)
+            {
+                var decision = await budget.CheckWorkerAsync(
+                    request.Subtask.Worker, job.AllowedWorkers, request.JobId, request.Subtask.Id, job.ForceClaude, ct).ConfigureAwait(false);
+                if (decision.Action == BudgetAction.Refuse)
+                {
+                    var reason = decision.Reason ?? BudgetExceeded;
+                    await store.AppendAsync(request.JobId, JobEventTypes.SubtaskSkipped, new SubtaskSkipped(request.Subtask.Id, reason),
+                        new EventScope(request.JobId, null), CancellationToken.None).ConfigureAwait(false);
+                    return new Attempt(new SubtaskOutcome(request.Subtask.Id, "", false, reason, null), null, BudgetExceeded);
+                }
+                if (decision.Action == BudgetAction.Swap)
+                    request = request with { Subtask = request.Subtask with { Worker = decision.Worker } };
+            }
+
             var outcome = await runner.RunAsync(request, ct).ConfigureAwait(false);
             if (outcome.Succeeded || !IsRepairable(outcome) || ct.IsCancellationRequested)
                 return new Attempt(outcome, null);
@@ -147,13 +167,14 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
     private async Task<SubtaskOutcome> RepairAsync(SubtaskRunRequest request, SubtaskOutcome failed, CancellationToken ct)
     {
         var reason = failed.Reason ?? "";
-        var tail = reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal)
+        var isBuild = reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal);
+        var tail = isBuild
             ? reason[BuildFailedPrefix.Length..].Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            : new[] { reason };
+            : Array.Empty<string>();
         var repairRequest = new RepairRequest(
             request.JobId,
             request.Subtask.Id,
-            RepairKind.SubtaskBuild,
+            isBuild ? RepairKind.SubtaskBuild : RepairKind.SubtaskNoChanges,
             request.RepoPath,
             request.Branch,
             SubtaskPrompt.Build(request),

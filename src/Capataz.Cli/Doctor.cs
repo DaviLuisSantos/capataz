@@ -1,0 +1,132 @@
+using System.Text.Json;
+using Capataz.Core;
+using Capataz.Core.Processes;
+
+namespace Capataz.Cli;
+
+/// <summary>
+/// <c>capataz doctor</c>: finds git, codex, dsh and claude, prints their versions and whether a login or key
+/// is present. It only ever prints yes/no for credentials, never a value or a variable name.
+/// </summary>
+public static class Doctor
+{
+    private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(20);
+
+    public static string ConfigPath(string? dataDirectory = null) =>
+        Path.Combine(dataDirectory
+            ?? Environment.GetEnvironmentVariable("Capataz__DataDirectory")
+            ?? DataPaths.DefaultRoot(), "config.json");
+
+    /// <summary>Reads a string from <c>config.json</c> by key path (case-insensitive); null when absent.</summary>
+    public static string? ReadConfigString(string configPath, params string[] keys)
+    {
+        try
+        {
+            if (!File.Exists(configPath)) return null;
+            using var doc = JsonDocument.Parse(File.ReadAllText(configPath),
+                new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            var node = doc.RootElement;
+            foreach (var key in keys)
+            {
+                if (node.ValueKind != JsonValueKind.Object) return null;
+                var found = false;
+                foreach (var prop in node.EnumerateObject())
+                {
+                    if (!string.Equals(prop.Name, key, StringComparison.OrdinalIgnoreCase)) continue;
+                    node = prop.Value;
+                    found = true;
+                    break;
+                }
+                if (!found) return null;
+            }
+            return node.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(node.GetString()) ? node.GetString() : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>dsh executable: config.json <c>Capataz:Dsh:Executable</c>, then env CAPATAZ_DSH, then "dsh" on PATH.</summary>
+    public static string ResolveDshName(string configPath) =>
+        ReadConfigString(configPath, "Capataz", "Dsh", "Executable")
+        ?? (Environment.GetEnvironmentVariable("CAPATAZ_DSH") is { Length: > 0 } env ? env : "dsh");
+
+    public static async Task<int> RunAsync(TextWriter stdout, string? dataDirectory, CancellationToken ct)
+    {
+        var configPath = ConfigPath(dataDirectory);
+        stdout.WriteLine(File.Exists(configPath) ? $"config: {configPath}" : $"config: none ({configPath})");
+
+        var codexName = ReadConfigString(configPath, "Capataz", "CodexExecutable") ?? "codex";
+        var claudeName = ReadConfigString(configPath, "Capataz", "ClaudeWorker", "Executable")
+            ?? ReadConfigString(configPath, "Capataz", "Lead", "Executable") ?? "claude";
+        var dshName = ResolveDshName(configPath);
+
+        var ok = true;
+        ok &= await CheckAsync(stdout, "git", "git", ["--version"], [], null, ct);
+        ok &= await CheckAsync(stdout, "codex", codexName, ["--version"], ["exec", "--help"], ["--json", "--sandbox"], ct,
+            login: () => EnvSet("OPENAI_API_KEY") || FileInHome(".codex", "auth.json"));
+        ok &= await CheckAsync(stdout, "dsh", dshName, ["--version"], [], null, ct);
+        ok &= await CheckAsync(stdout, "claude", claudeName, ["--version"], ["--help"], ["--output-format", "--print"], ct,
+            login: () => EnvSet("ANTHROPIC_API_KEY") || FileInHome(".claude", ".credentials.json") || FileInHome(".claude.json"));
+        return ok ? 0 : 1;
+    }
+
+    private static async Task<bool> CheckAsync(
+        TextWriter stdout,
+        string label,
+        string executable,
+        IReadOnlyList<string> versionArgs,
+        IReadOnlyList<string> helpArgs,
+        string[]? expectedFlags,
+        CancellationToken ct,
+        Func<bool>? login = null)
+    {
+        var path = ExecutableResolver.Resolve(executable);
+        if (path is null)
+        {
+            stdout.WriteLine($"{label,-7} MISSING ('{executable}' not found)");
+            return false;
+        }
+
+        var version = await FirstLineAsync(path, versionArgs, ct);
+        var line = $"{label,-7} ok  {version ?? "(version unknown)"}";
+
+        if (helpArgs.Count > 0 && expectedFlags is { Length: > 0 })
+        {
+            var help = await RunAsync(path, helpArgs, ct);
+            var missing = expectedFlags.Where(f => !help.Contains(f, StringComparison.Ordinal)).ToList();
+            line += missing.Count == 0 ? "; flags ok" : $"; flags NOT FOUND in --help: {string.Join(", ", missing)}";
+        }
+
+        if (login is not null)
+            line += login() ? "; login/key: yes" : "; login/key: no";
+        stdout.WriteLine(line);
+        return true;
+    }
+
+    private static async Task<string?> FirstLineAsync(string path, IReadOnlyList<string> args, CancellationToken ct) =>
+        (await RunAsync(path, args, ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault();
+
+    private static async Task<string> RunAsync(string path, IReadOnlyList<string> args, CancellationToken ct)
+    {
+        try
+        {
+            var r = await Proc.RunAsync(path, args, Environment.CurrentDirectory, null, CommandTimeout, ct);
+            return r.StdOut + r.StdErr;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return "";
+        }
+    }
+
+    private static bool EnvSet(string name) => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name));
+
+    private static bool FileInHome(params string[] parts)
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return !string.IsNullOrEmpty(home) && File.Exists(Path.Combine(new[] { home }.Concat(parts).ToArray()));
+    }
+}

@@ -1,0 +1,425 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using Capataz.Core.Config;
+using Capataz.Core.Jobs;
+
+namespace Capataz.Cli;
+
+/// <summary>
+/// Runs one CLI invocation. Exit codes: 0 success, 1 the job/task did not succeed, 2 usage or connection error,
+/// <see cref="RunServerExitCode"/> when the caller should start the server (<c>serve</c>).
+/// </summary>
+public sealed class CliRunner(
+    TextWriter stdout,
+    TextWriter stderr,
+    HttpMessageHandler? handler = null,
+    Func<CancellationToken, Task<bool>>? serverLauncher = null)
+{
+    public const int RunServerExitCode = -1;
+
+    /// <summary>Repository the commands act on (default: the current directory).</summary>
+    public string WorkingDirectory { get; init; } = Directory.GetCurrentDirectory();
+
+    /// <summary>Overrides the data directory used to find <c>config.json</c> (default: env or the platform default).</summary>
+    public string? DataDirectory { get; init; }
+
+    /// <summary>Pause between SSE reconnects while a job is still running.</summary>
+    public TimeSpan ReconnectDelay { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>How long to wait for a freshly started server to answer /health.</summary>
+    public TimeSpan ServerStartTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    public async Task<int> RunAsync(string[] args, CancellationToken ct)
+    {
+        var parsed = CliArgs.Parse(args);
+        if (parsed.Error is not null)
+        {
+            stderr.WriteLine(parsed.Error);
+            stderr.WriteLine();
+            stderr.WriteLine(CliArgs.Usage);
+            return 2;
+        }
+
+        if (parsed.Command == "help" || parsed.Has("help"))
+        {
+            stdout.WriteLine(CliArgs.Usage);
+            return 0;
+        }
+
+        if (parsed.Command == "serve")
+            return RunServerExitCode;
+
+        if (parsed.Command == "doctor")
+            return await Doctor.RunAsync(stdout, DataDirectory, ct).ConfigureAwait(false);
+
+        using var client = new CapatazClient(CapatazClient.ResolveBaseUri(), handler);
+        try
+        {
+            return parsed.Command switch
+            {
+                "run" => await RunJobAsync(parsed, client, ct).ConfigureAwait(false),
+                "stop" => await StopAsync(client, ct).ConfigureAwait(false),
+                "list" => await ListAsync(client, ct).ConfigureAwait(false),
+                "status" => await StatusAsync(parsed, client, ct).ConfigureAwait(false),
+                "diff" => await DiffAsync(parsed, client, ct).ConfigureAwait(false),
+                "cancel" => await CancelAsync(parsed, client, ct).ConfigureAwait(false),
+                "stats" => await StatsAsync(parsed, client, ct).ConfigureAwait(false),
+                "budget" => await BudgetAsync(client, ct).ConfigureAwait(false),
+                _ => Usage($"Unknown command '{parsed.Command}'."),
+            };
+        }
+        catch (ApiException ex)
+        {
+            stderr.WriteLine($"Error: {ex.Message}");
+            return ex.Status == System.Net.HttpStatusCode.BadRequest || (int)ex.Status == 422 ? 2 : 1;
+        }
+        catch (HttpRequestException ex)
+        {
+            stderr.WriteLine($"Cannot reach the server at {client.BaseUri}: {ex.Message}");
+            stderr.WriteLine("Start it with 'capataz serve'.");
+            return 2;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            stderr.WriteLine("Interrupted. A job already created keeps running on the server ('capataz cancel <id>' stops it).");
+            return 1;
+        }
+        catch (OperationCanceledException)
+        {
+            stderr.WriteLine($"The server at {client.BaseUri} did not answer in time.");
+            return 2;
+        }
+        catch (JsonException ex)
+        {
+            stderr.WriteLine($"Unexpected response from the server: {ex.Message}");
+            return 2;
+        }
+        catch (InvalidDataException ex)
+        {
+            stderr.WriteLine($"Error: {ex.Message}");
+            return 2;
+        }
+        catch (InvalidOperationException ex)
+        {
+            stderr.WriteLine($"Error: {ex.Message}");
+            return 2;
+        }
+    }
+
+    private int Usage(string message)
+    {
+        stderr.WriteLine(message);
+        return 2;
+    }
+
+    // ---------------------------------------------------------------- run
+
+    private async Task<int> RunJobAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        var prompt = args.PositionalText;
+        if (string.IsNullOrWhiteSpace(prompt))
+            return Usage("run needs a request, e.g. capataz run \"add a --version flag\".");
+
+        var repo = RepoConfig.Load(WorkingDirectory); // InvalidDataException -> exit 2
+        var settings = RunSettings.Resolve(args, repo);
+
+        if (args.Get("workers") is { } rawWorkers && CliArgs.SplitList(rawWorkers) is null)
+            return Usage("--workers needs at least one worker name.");
+        if (settings.SingleWorker is not null)
+        {
+            if (settings.PlanOnly) return Usage("--worker runs a single task and cannot be combined with --plan-only.");
+            if (args.Get("workers") is not null) return Usage("Use either --worker or --workers, not both.");
+            if (settings.TestCommand is null)
+                return Usage("--worker needs a test command: pass --test or set testCommand in .capataz.json.");
+        }
+        if (settings.IncludeUncommitted && settings.BaseRef is not null)
+            return Usage("--include-uncommitted builds on HEAD and cannot be combined with --base.");
+
+        // Uncommitted work is invisible to the worktrees: warn, or capture it in a throwaway commit.
+        var baseRef = settings.BaseRef;
+        var pending = await UncommittedSnapshot.PendingAsync(WorkingDirectory, ct).ConfigureAwait(false);
+        if (pending.Count > 0)
+        {
+            if (settings.IncludeUncommitted)
+            {
+                baseRef = await UncommittedSnapshot.CreateAsync(WorkingDirectory, ct).ConfigureAwait(false);
+                stderr.WriteLine($"Including {pending.Count} uncommitted change(s) via temporary commit {baseRef[..Math.Min(10, baseRef.Length)]}.");
+            }
+            else
+            {
+                stderr.WriteLine($"Warning: {pending.Count} uncommitted change(s) are NOT visible to the workers (use --include-uncommitted to include them):");
+                foreach (var p in pending.Take(5))
+                    stderr.WriteLine($"  {p}");
+                if (pending.Count > 5)
+                    stderr.WriteLine($"  ... and {pending.Count - 5} more");
+            }
+        }
+
+        if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
+            return 2;
+
+        return settings.SingleWorker is not null
+            ? await RunSingleTaskAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false)
+            : await RunFullJobAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false);
+    }
+
+    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, CancellationToken ct)
+    {
+        var request = new CreateJobRequest(
+            WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, s.Workers, baseRef,
+            s.PlanOnly ? true : null, s.ForceClaude ? true : null);
+        var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
+        stdout.WriteLine($"Job {created.Id} created.");
+
+        var finished = await FollowAsync(
+            client, $"jobs/{created.Id}/events",
+            async () => (await client.GetJobAsync(created.Id, ct).ConfigureAwait(false)).IsTerminal,
+            ct).ConfigureAwait(false);
+        if (!finished)
+        {
+            stderr.WriteLine($"Lost the event stream; check with 'capataz status {created.Id}'.");
+            return 1;
+        }
+
+        var final = await client.GetJobAsync(created.Id, ct).ConfigureAwait(false);
+        stdout.WriteLine();
+        stdout.WriteLine($"Job {final.Id}: {Reports.StatusName(final.Status)}");
+        if (final.Reason is not null)
+            stdout.WriteLine($"  reason: {final.Reason}{(final.FailureKind is not null ? $" [{final.FailureKind}]" : "")}");
+        if (final.Status == JobStatus.Failed && final.LastTestOutput.Count > 0)
+        {
+            stdout.WriteLine("  last test output:");
+            foreach (var l in final.LastTestOutput.TakeLast(15))
+                stdout.WriteLine($"    {l}");
+        }
+        Reports.WriteJobFooter(stdout, final);
+        return final.Status is JobStatus.Completed or JobStatus.Planned ? 0 : 1;
+    }
+
+    private async Task<int> RunSingleTaskAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, CancellationToken ct)
+    {
+        var created = await client.CreateTaskAsync(new
+        {
+            repoPath = WorkingDirectory,
+            prompt,
+            worker = s.SingleWorker,
+            testCommand = s.TestCommand,
+            baseRef,
+        }, ct).ConfigureAwait(false);
+        var id = created.GetProperty("id").GetString()!;
+        stdout.WriteLine($"Task {id} created ({s.SingleWorker}).");
+
+        var finished = await FollowAsync(
+            client, $"tasks/{id}/events",
+            async () => (await client.GetTaskAsync(id, ct).ConfigureAwait(false)).TryGetProperty("isTerminal", out var t) && t.ValueKind == JsonValueKind.True,
+            ct).ConfigureAwait(false);
+        if (!finished)
+        {
+            stderr.WriteLine($"Lost the event stream for task {id}.");
+            return 1;
+        }
+
+        var task = await client.GetTaskAsync(id, ct).ConfigureAwait(false);
+        var status = Prop(task, "status");
+        stdout.WriteLine();
+        stdout.WriteLine($"Task {id}: {status} - {Prop(task, "summary")}");
+        if (Prop(task, "branch") is { Length: > 0 } branch)
+            stdout.WriteLine($"  branch: {branch}");
+        if (task.TryGetProperty("workerResult", out var wr) && wr.ValueKind == JsonValueKind.Object)
+        {
+            var cost = wr.TryGetProperty("estimatedCostUsd", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetDecimal(out var d) ? EventRenderer.Usd(d) : "n/a";
+            var ms = wr.TryGetProperty("durationMs", out var du) && du.TryGetInt64(out var n) ? EventRenderer.Duration(n) : "n/a";
+            stdout.WriteLine($"  cost: {cost}; duration: {ms}");
+        }
+        return status == "approved" ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Follows the SSE stream until the server closes it and the job is terminal, reconnecting from the last
+    /// durable event when the connection drops. Returns false if it gave up.
+    /// </summary>
+    private async Task<bool> FollowAsync(CapatazClient client, string eventsUrl, Func<Task<bool>> isTerminal, CancellationToken ct)
+    {
+        var renderer = new EventRenderer(stdout);
+        long last = 0;
+        var failures = 0;
+        while (true)
+        {
+            try
+            {
+                await client.StreamAsync(eventsUrl, last, frame =>
+                {
+                    if (long.TryParse(frame.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) && id > last)
+                        last = id;
+                    renderer.Render(frame);
+                    return Task.CompletedTask;
+                }, ct).ConfigureAwait(false);
+                failures = 0;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException)
+            {
+                failures++;
+            }
+
+            if (await isTerminal().ConfigureAwait(false))
+                return true;
+            if (failures >= 5)
+                return false;
+            await Task.Delay(ReconnectDelay, ct).ConfigureAwait(false);
+        }
+    }
+
+    // ---------------------------------------------------------------- server lifecycle
+
+    private async Task<bool> EnsureServerAsync(CapatazClient client, CancellationToken ct)
+    {
+        if (await client.TryHealthAsync(ct).ConfigureAwait(false) is not null)
+            return true;
+
+        stderr.WriteLine($"Server not running at {client.BaseUri}; starting it in the background...");
+        var launcher = serverLauncher ?? LaunchServerAsync;
+        if (!await launcher(ct).ConfigureAwait(false))
+        {
+            stderr.WriteLine("Could not start the server. Run 'capataz serve' in another terminal.");
+            return false;
+        }
+
+        var deadline = DateTime.UtcNow + ServerStartTimeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (await client.TryHealthAsync(ct).ConfigureAwait(false) is not null)
+                return true;
+            await Task.Delay(500, ct).ConfigureAwait(false);
+        }
+        stderr.WriteLine("The server did not become ready in time. Run 'capataz serve' to see its output.");
+        return false;
+    }
+
+    /// <summary>Starts <c>&lt;this exe&gt; serve</c> detached, without a window.</summary>
+    private static Task<bool> LaunchServerAsync(CancellationToken ct)
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (exe is null) return Task.FromResult(false);
+            var args = new List<string>();
+            if (string.Equals(Path.GetFileNameWithoutExtension(exe), "dotnet", StringComparison.OrdinalIgnoreCase))
+            {
+                // Running as "dotnet capataz.dll": relaunch the same entry assembly.
+                var entry = System.Reflection.Assembly.GetEntryAssembly()?.Location;
+                if (string.IsNullOrEmpty(entry)) return Task.FromResult(false);
+                args.Add(entry);
+            }
+            args.Add("serve");
+
+            ProcessStartInfo psi;
+            if (OperatingSystem.IsWindows())
+            {
+                psi = new ProcessStartInfo(exe)
+                {
+                    UseShellExecute = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    WorkingDirectory = AppContext.BaseDirectory,
+                    Arguments = string.Join(' ', args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a)),
+                };
+            }
+            else
+            {
+                psi = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
+                psi.ArgumentList.Add("-c");
+                psi.ArgumentList.Add("nohup \"$0\" \"$@\" >/dev/null 2>&1 &");
+                psi.ArgumentList.Add(exe);
+                foreach (var a in args) psi.ArgumentList.Add(a);
+            }
+            using var process = Process.Start(psi);
+            return Task.FromResult(process is not null);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return Task.FromResult(false);
+        }
+    }
+
+    private async Task<int> StopAsync(CapatazClient client, CancellationToken ct)
+    {
+        if (await client.TryHealthAsync(ct).ConfigureAwait(false) is null)
+        {
+            stdout.WriteLine("Server is not running.");
+            return 0;
+        }
+        await client.StopAsync(ct).ConfigureAwait(false);
+        stdout.WriteLine("Server stopping.");
+        return 0;
+    }
+
+    // ---------------------------------------------------------------- read-only commands
+
+    private async Task<int> ListAsync(CapatazClient client, CancellationToken ct)
+    {
+        Reports.WriteJobList(stdout, await client.ListJobsAsync(20, ct).ConfigureAwait(false));
+        return 0;
+    }
+
+    private async Task<int> StatusAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count == 0)
+        {
+            if (await client.TryHealthAsync(ct).ConfigureAwait(false) is not { } health)
+            {
+                stderr.WriteLine($"Server is not running at {client.BaseUri}.");
+                return 2;
+            }
+            Reports.WriteHealth(stdout, health);
+            return 0;
+        }
+        Reports.WriteJobDetail(stdout, await client.GetJobAsync(args.Positionals[0], ct).ConfigureAwait(false));
+        return 0;
+    }
+
+    private async Task<int> DiffAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 1) return Usage("diff needs a job id.");
+        stdout.Write(await client.GetJobDiffAsync(args.Positionals[0], ct).ConfigureAwait(false));
+        return 0;
+    }
+
+    private async Task<int> CancelAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 1) return Usage("cancel needs a job id.");
+        await client.CancelJobAsync(args.Positionals[0], ct).ConfigureAwait(false);
+        stdout.WriteLine($"Job {args.Positionals[0]}: cancel requested.");
+        return 0;
+    }
+
+    private async Task<int> StatsAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (!TryParseDate(args.Get("from"), out var from)) return Usage($"Invalid --from date '{args.Get("from")}' (use yyyy-MM-dd).");
+        if (!TryParseDate(args.Get("to"), out var to)) return Usage($"Invalid --to date '{args.Get("to")}' (use yyyy-MM-dd).");
+        // A bare date for --to means "through that day".
+        if (to is { } end && args.Get("to") is { Length: <= 10 })
+            to = end.AddDays(1);
+        Reports.WriteStats(stdout, await client.GetStatsAsync(from, to, ct).ConfigureAwait(false));
+        return 0;
+    }
+
+    private async Task<int> BudgetAsync(CapatazClient client, CancellationToken ct)
+    {
+        Reports.WriteBudget(stdout, await client.GetBudgetAsync(ct).ConfigureAwait(false));
+        return 0;
+    }
+
+    private static bool TryParseDate(string? raw, out DateTimeOffset? value)
+    {
+        value = null;
+        if (raw is null) return true;
+        if (!DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
+            return false;
+        value = parsed;
+        return true;
+    }
+
+    private static string Prop(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+}

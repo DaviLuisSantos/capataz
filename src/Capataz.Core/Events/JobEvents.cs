@@ -22,6 +22,8 @@ public static class JobEventTypes
     public const string RepairStarted = "repair.started";
     public const string RepairFinished = "repair.finished";
     public const string EscalationStarted = "escalation.started";
+    public const string BudgetWarning = "budget.warning";
+    public const string BudgetBlocked = "budget.blocked";
 
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
@@ -35,7 +37,8 @@ public sealed record JobCreated(
     IReadOnlyList<string> AllowedWorkers,
     string BaseRef,
     string BaseCommit,
-    bool PlanOnly);
+    bool PlanOnly,
+    bool ForceClaude = false);
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError);
 
@@ -98,3 +101,9 @@ public sealed record RepairFinished(
     string? Reason);
 
 public sealed record EscalationStarted(string Target, int FromRung, int ToRung, string Worker);
+
+/// <summary>Kind is money, claude_day or claude_week.</summary>
+public sealed record BudgetWarning(string Kind, decimal Used, decimal Limit, double Fraction);
+
+/// <summary>Action is swapped or refused; Reason is "budget_exceeded".</summary>
+public sealed record BudgetBlocked(string Kind, decimal Used, decimal Limit, string Action, string? FromWorker, string? ToWorker, string Reason);

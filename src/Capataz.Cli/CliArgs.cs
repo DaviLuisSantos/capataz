@@ -1,0 +1,167 @@
+namespace Capataz.Cli;
+
+/// <summary>Result of parsing the command line by hand (no package). <see cref="Error"/> set means a usage error (exit 2).</summary>
+public sealed class CliArgs
+{
+    /// <summary>Options that take a value, with the commands that accept them.</summary>
+    private static readonly Dictionary<string, string[]> ValueOptions = new(StringComparer.Ordinal)
+    {
+        ["test"] = ["run"],
+        ["build"] = ["run"],
+        ["workers"] = ["run"],
+        ["base"] = ["run"],
+        ["worker"] = ["run"],
+        ["from"] = ["stats"],
+        ["to"] = ["stats"],
+    };
+
+    /// <summary>Boolean flags, with the commands that accept them ("*" = all).</summary>
+    private static readonly Dictionary<string, string[]> Flags = new(StringComparer.Ordinal)
+    {
+        ["plan-only"] = ["run"],
+        ["include-uncommitted"] = ["run"],
+        ["force-claude"] = ["run"],
+        ["help"] = ["*"],
+    };
+
+    public static readonly IReadOnlyList<string> Commands =
+        ["serve", "stop", "run", "list", "status", "diff", "cancel", "stats", "budget", "doctor", "help"];
+
+    private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
+    private readonly List<string> _positionals = [];
+
+    public string? Command { get; private set; }
+    public IReadOnlyList<string> Positionals => _positionals;
+    public string? Error { get; private set; }
+
+    public bool Has(string flag) => _flags.Contains(flag);
+
+    public string? Get(string option) => _options.GetValueOrDefault(option);
+
+    /// <summary>The positionals joined with single spaces (so <c>run fix the bug</c> works without quotes).</summary>
+    public string PositionalText => string.Join(' ', _positionals);
+
+    public static CliArgs Parse(string[] args)
+    {
+        var result = new CliArgs();
+        if (args.Length == 0)
+        {
+            result.Error = "No command given.";
+            return result;
+        }
+
+        var first = args[0];
+        if (first is "--help" or "-h" or "-?")
+            first = "help";
+        result.Command = first;
+        if (!Commands.Contains(first))
+        {
+            result.Error = $"Unknown command '{first}'.";
+            return result;
+        }
+
+        // Everything after a bare "--" is positional.
+        var literal = false;
+        for (var i = 1; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (literal || !arg.StartsWith("--", StringComparison.Ordinal) || arg.Length == 2)
+            {
+                if (!literal && arg == "--")
+                {
+                    literal = true;
+                    continue;
+                }
+                if (!literal && arg is "-h" or "-?")
+                {
+                    result._flags.Add("help");
+                    continue;
+                }
+                result._positionals.Add(arg);
+                continue;
+            }
+
+            var name = arg[2..];
+            string? inlineValue = null;
+            var eq = name.IndexOf('=');
+            if (eq >= 0)
+            {
+                inlineValue = name[(eq + 1)..];
+                name = name[..eq];
+            }
+
+            if (Flags.TryGetValue(name, out var flagCommands))
+            {
+                if (!Accepts(flagCommands, first))
+                    return result.Fail($"Option '--{name}' does not apply to '{first}'.");
+                if (inlineValue is not null)
+                    return result.Fail($"Option '--{name}' takes no value.");
+                result._flags.Add(name);
+            }
+            else if (ValueOptions.TryGetValue(name, out var valueCommands))
+            {
+                if (!Accepts(valueCommands, first))
+                    return result.Fail($"Option '--{name}' does not apply to '{first}'.");
+                if (inlineValue is null)
+                {
+                    if (i + 1 >= args.Length)
+                        return result.Fail($"Option '--{name}' needs a value.");
+                    inlineValue = args[++i];
+                }
+                result._options[name] = inlineValue;
+            }
+            else
+            {
+                return result.Fail($"Unknown option '--{name}'.");
+            }
+        }
+
+        return result;
+    }
+
+    private static bool Accepts(string[] commands, string command) =>
+        commands.Contains("*") || commands.Contains(command);
+
+    private CliArgs Fail(string message)
+    {
+        Error = message;
+        return this;
+    }
+
+    /// <summary>Splits "a, b,c" into trimmed non-empty names; null when nothing is left.</summary>
+    public static IReadOnlyList<string>? SplitList(string? value)
+    {
+        if (value is null) return null;
+        var parts = value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return parts.Length == 0 ? null : parts;
+    }
+
+    public const string Usage = """
+        Usage: capataz <command> [options]
+
+        Commands:
+          serve                      Run the server in the foreground
+          stop                       Stop the running server
+          run "<request>"            Plan and run a job in the current repository
+          list                       List recent jobs
+          status [id]                Show a job (or the server health when no id)
+          diff <id>                  Print the integration diff of a job
+          cancel <id>                Cancel a job
+          stats [--from D] [--to D]  Usage and cost report (default: this month, UTC)
+          budget                     Show the monthly budget and Claude call limits
+          doctor                     Check git, codex, dsh and claude
+
+        Options for run:
+          --test <cmd>               Test command (default: .capataz.json testCommand)
+          --build <cmd>              Build command (default: .capataz.json buildCommand)
+          --workers a,b              Allowed workers (default: .capataz.json workers)
+          --plan-only                Only plan; do not run subtasks
+          --base <ref>               Base ref (default: HEAD)
+          --worker <name>            Skip the lead: run one task with this worker (needs --test)
+          --include-uncommitted      Include uncommitted and untracked files (temporary commit)
+          --force-claude             Ignore the Claude call limits for this job
+
+        Environment: CAPATAZ_URL (default http://127.0.0.1:5317)
+        """;
+}
