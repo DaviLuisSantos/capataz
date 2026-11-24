@@ -38,7 +38,13 @@ of the project" before it recovered. Cause: the server was launched from inside 
 path succeeds. Capataz now resolves the data directory, the repository root and the worker's working
 directory to their real path. Checked live from inside the Claude app: the fake task's worktree is
 recorded under `Packages\Claude_…\LocalCache\Local\Capataz\worktrees`, and `codex sandbox` runs there
-(exit 0). Not yet confirmed with a full Codex run (that would spend quota).
+(exit 0).
+
+**Confirmation run with Codex (same day, same prompt and repo, server again launched from inside the
+Claude app):** `approved`, 8 durable events, **no stderr at all** (no error 267, no rejected patch), Codex ran
+2 commands (both read-only, exit 0) plus one file change. Worker 37.7 s, tokens in 78,505 (57,600 cached) /
+out 839 (213 reasoning); verification 4/4 in 8.3 s; 47 s in total (versus 151 s before the fix). Diff:
+`src/Slugs/Slug.cs` only (+35/−1). Server RAM: 83.7 MB idle, 112.1 MB peak; tree 566 MB sampled.
 
 ## 3. Server RAM
 
