@@ -22,6 +22,32 @@ public class PlanValidatorTests
     }
 
     [Fact]
+    public void Atomic_plan_must_have_exactly_one_subtask()
+    {
+        var split = PlanValidator.Validate(new Plan([S("A"), S("B"), S("C")], "rename", Atomic: true), Workers);
+        Assert.False(split.IsValid);
+        Assert.Contains(split.Errors, e => e.Contains("atomic", StringComparison.Ordinal));
+
+        var single = PlanValidator.Validate(new Plan([S("A", ["src/a.cs", "src/b.cs"])], "rename", Atomic: true), Workers);
+        Assert.True(single.IsValid);
+        Assert.True(single.Plan!.Atomic);
+    }
+
+    [Fact]
+    public void Lead_answer_without_new_fields_defaults_to_not_atomic_and_verify_alone()
+    {
+        var plan = System.Text.Json.JsonSerializer.Deserialize<Plan>(
+            """{"subtasks":[{"id":"A","title":"t","description":"d","files":["a.cs"],"dependsOn":[],"acceptance":"x","worker":"dsh"}]}""",
+            Capataz.Core.CapatazJson.Options)!;
+        Assert.False(plan.Atomic);
+        Assert.True(plan.Subtasks[0].VerifyAlone);
+
+        var schema = PlanSchema.For(Workers);
+        Assert.Contains("\"atomic\"", schema);
+        Assert.Contains("\"verifyAlone\"", schema);
+    }
+
+    [Fact]
     public void Empty_or_null_plan_is_rejected()
     {
         Assert.False(PlanValidator.Validate(null, Workers).IsValid);

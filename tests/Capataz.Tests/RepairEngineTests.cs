@@ -125,6 +125,26 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Max_steps_repair_verifies_partial_work_from_a_step_limited_attempt()
+    {
+        var stopped = Fixer("fixer");
+        stopped.StepLimitHit = true;
+        var engine = Engine(stopped, Bad("claude"));
+        var request = new RepairRequest(
+            "job-ms", "s1", RepairKind.SubtaskMaxSteps, _repo.Path, Branch, "Make the build pass", "fixer", VerifyCommand,
+            [], [], [], null);
+
+        var outcome = await engine.RepairAsync(request, null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(1, outcome.RungUsed);
+        var started = (await _store.ReadJobAsync("job-ms")).First(e => e.Type == JobEventTypes.RepairStarted).GetPayload<RepairStarted>();
+        Assert.Equal("max_steps", started.Trigger);
+        Assert.Contains("ran out of steps", RepairPrompt.Build(request, [], []));
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
     public async Task Fixed_only_on_rung_2()
     {
         var engine = Engine(Bad("weak"), Fixer("claude"));

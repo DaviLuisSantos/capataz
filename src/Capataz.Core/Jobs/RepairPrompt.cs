@@ -49,6 +49,13 @@ public static class RepairPrompt
                 sb.AppendLine(line);
             sb.AppendLine("```");
         }
+        else if (request.Kind == RepairKind.SubtaskMaxSteps)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Problem");
+            sb.AppendLine("The previous attempt ran out of steps before finishing. Any partial changes it made are already in this");
+            sb.AppendLine("working copy: check what is done, then finish the remaining edits directly, without re-exploring the project.");
+        }
         else if (conflictFiles.Count == 0)
         {
             sb.AppendLine();

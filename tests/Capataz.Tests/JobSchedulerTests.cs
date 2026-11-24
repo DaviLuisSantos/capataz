@@ -102,6 +102,57 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    public async Task Subtask_commit_subject_is_the_subtask_title()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        var (jobId, job) = await h.CreateJobAsync(repo);
+
+        var result = await h.Scheduler.RunAsync(jobId, P(S("A")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+        Assert.True(result.Succeeded, result.FailureReason);
+
+        var subject = await repo.Git.RunCheckedAsync(repo.Path, ["log", "-1", "--format=%s", JobScheduler.BranchName(jobId, "A")]);
+        Assert.Equal("capataz: Title A", subject.Trim());
+    }
+
+    [Fact]
+    public async Task Subtask_that_cannot_compile_alone_skips_its_build_check()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        // A build command that always fails: only a subtask that skips its build check can succeed.
+        var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "exit 1");
+
+        var plan = P(S("A") with { VerifyAlone = false }, S("B"));
+        var result = await h.Scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.Contains("A", result.Completed);
+        Assert.DoesNotContain("B", result.Completed);
+        Assert.Null(Single(await h.SubtaskEventsAsync(jobId, "A"), EventTypes.TaskCreated).GetPayload<TaskCreated>().TestCommand);
+        Assert.Equal("exit 1", Single(await h.SubtaskEventsAsync(jobId, "B"), EventTypes.TaskCreated).GetPayload<TaskCreated>().TestCommand);
+    }
+
+    [Fact]
+    public async Task Step_limit_keeps_partial_work_and_triggers_max_steps_repair()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, new FakeWorkerOptions { Name = "fake-steps", FileName = "A.txt", StepLimitHit = true });
+        var (jobId, job) = await h.CreateJobAsync(repo);
+
+        var result = await h.Scheduler.RunAsync(jobId, P(S("A", "fake-steps")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.False(result.Succeeded);
+        var call = Assert.Single(h.Repair.Calls);
+        Assert.Equal((RepairKind.SubtaskMaxSteps, "A"), (call.Kind, call.SubtaskId));
+
+        var events = await h.SubtaskEventsAsync(jobId, "A");
+        Assert.True(Single(events, EventTypes.WorkerFinished).GetPayload<WorkerFinished>().StepLimitHit);
+        var committed = Single(events, EventTypes.ChangesCommitted).GetPayload<ChangesCommitted>();
+        Assert.Contains("A.txt", committed.Files);
+        Assert.StartsWith("max_steps: ", Single(events, EventTypes.TaskFailed).GetPayload<TaskFailed>().Reason);
+    }
+
+    [Fact]
     public async Task Merge_conflict_fails_the_dependent_subtask()
     {
         using var repo = await TempGitRepo.CreateAsync();

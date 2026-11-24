@@ -1,6 +1,7 @@
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
+using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
 
@@ -67,7 +68,8 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
                         jobId, s, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
                         branchOf[id],
                         MergeBranchesFor(s, byId, topo, branchOf),
-                        job.BuildCommand,
+                        // A subtask that does not compile on its own is checked only at integration.
+                        s.VerifyAlone ? job.BuildCommand : null,
                         timeoutSeconds);
                     running[StartAsync(request, job, ct)] = id;
                 }
@@ -124,10 +126,14 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
     private const string BuildFailedPrefix = "build failed:";
     private const string NoChangesMarker = "without changing any file";
 
-    /// <summary>Only a rejected build or a worker that changed nothing is worth repairing; timeouts, unknown workers and cancellation are not.</summary>
+    /// <summary>
+    /// A rejected build, a worker that changed nothing or a worker stopped by its step limit is worth repairing;
+    /// timeouts, unknown workers and cancellation are not.
+    /// </summary>
     private static bool IsRepairable(SubtaskOutcome outcome) =>
         outcome.Reason is { } reason
         && (reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal)
+            || reason.StartsWith(WorkerFailures.MaxSteps, StringComparison.Ordinal)
             || reason.Contains(NoChangesMarker, StringComparison.Ordinal));
 
     private async Task<Attempt> StartAsync(SubtaskRunRequest request, JobCreated job, CancellationToken ct)
@@ -171,10 +177,13 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
         var tail = isBuild
             ? reason[BuildFailedPrefix.Length..].Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             : Array.Empty<string>();
+        var kind = isBuild ? RepairKind.SubtaskBuild
+            : reason.StartsWith(WorkerFailures.MaxSteps, StringComparison.Ordinal) ? RepairKind.SubtaskMaxSteps
+            : RepairKind.SubtaskNoChanges;
         var repairRequest = new RepairRequest(
             request.JobId,
             request.Subtask.Id,
-            isBuild ? RepairKind.SubtaskBuild : RepairKind.SubtaskNoChanges,
+            kind,
             request.RepoPath,
             request.Branch,
             SubtaskPrompt.Build(request),

@@ -144,12 +144,11 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : I
             timeLimit,
             stepCts.Token).ConfigureAwait(false);
 
-        var timedOut = result.TimedOut;
         var cancelled = result.Cancelled && !stepLimitHit || cancellationToken.IsCancellationRequested;
+        var stepLimit = stepLimitHit && !cancellationToken.IsCancellationRequested;
         string? message = acc.FinalMessage;
-        if (stepLimitHit && !cancellationToken.IsCancellationRequested)
+        if (stepLimit)
         {
-            timedOut = true;
             cancelled = false;
             message = $"step limit {options.MaxSteps} reached";
         }
@@ -162,9 +161,10 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : I
             result.ExitCode,
             acc.Usage,
             message,
-            timedOut,
+            result.TimedOut,
             cancelled,
             result.Duration,
-            acc.EstimatedCostUsd);
+            acc.EstimatedCostUsd,
+            stepLimit);
     }
 }

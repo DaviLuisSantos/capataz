@@ -33,7 +33,7 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
             Arguments = args,
             WorkingDirectory = RealPath.Resolve(request.RepoPath),
             StandardInput = LeadPrompt.Build(request),
-            Environment = new Dictionary<string, string?> { ["ANTHROPIC_API_KEY"] = null },
+            Environment = ClaudeEnvironment.Overrides(),
         };
 
         var stdout = new StringBuilder();

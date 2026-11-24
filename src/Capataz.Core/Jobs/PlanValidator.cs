@@ -34,6 +34,8 @@ public static class PlanValidator
             else if (!allowedWorkers.Contains(s.Worker, StringComparer.OrdinalIgnoreCase))
                 errors.Add($"Subtask {label}: worker '{s.Worker}' is not allowed (allowed: {string.Join(", ", allowedWorkers)}).");
         }
+        if (plan.Atomic && subtasks.Count != 1)
+            errors.Add($"The plan is atomic but has {subtasks.Count} subtasks; an atomic (coupled) change must be exactly one subtask listing every file.");
         if (errors.Count > 0)
             return new(false, plan, errors, []);
 
@@ -74,7 +76,8 @@ public static class PlanValidator
 
         var result = new Plan(
             subtasks.Select(s => s with { DependsOn = deps[s.Id].OrderBy(d => IndexOf(subtasks, d)).ToList() }).ToList(),
-            plan.Summary);
+            plan.Summary,
+            plan.Atomic);
         return new(true, result, [], added);
     }
 

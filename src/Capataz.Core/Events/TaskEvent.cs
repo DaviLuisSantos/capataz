@@ -41,7 +41,8 @@ public sealed record TaskCreated(
     string BaseRef,
     string BaseCommit,
     IReadOnlyList<string>? MergeBranches = null,
-    string? Branch = null);
+    string? Branch = null,
+    string? Title = null);
 
 public sealed record WorktreeCreated(
     string Path,
@@ -59,7 +60,8 @@ public sealed record WorkerFinished(
     bool TimedOut,
     bool Cancelled,
     string? FinalMessage,
-    decimal? EstimatedCostUsd = null);
+    decimal? EstimatedCostUsd = null,
+    bool StepLimitHit = false);
 
 public sealed record ChangesCommitted(string Commit, IReadOnlyList<string> Files);
 

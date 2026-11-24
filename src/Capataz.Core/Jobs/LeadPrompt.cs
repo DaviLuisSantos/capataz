@@ -11,6 +11,8 @@ public static class LeadPrompt
         sb.AppendLine();
         sb.AppendLine("Rules:");
         sb.AppendLine("- Use the SMALLEST number of subtasks that makes sense. If the job is small, return exactly ONE subtask.");
+        sb.AppendLine("- Coupled changes are ONE subtask. A rename, a moved or renamed type, a changed signature used across files, or anything where a part of the edits does not compile without the rest: set \"atomic\": true and return exactly ONE subtask whose \"files\" lists every file involved. Otherwise set \"atomic\": false.");
+        sb.AppendLine("- Each subtask is built on its own before integration. Set \"verifyAlone\": false only for a subtask that cannot compile until other subtasks are merged (it is then checked only at integration); otherwise true.");
         sb.AppendLine("- Subtasks that can run in parallel must NOT touch the same files. If two subtasks need the same file, make one depend on the other via dependsOn.");
         sb.AppendLine("- \"files\" must list every file the subtask creates or edits (paths relative to the repository root, using forward slashes).");
         sb.AppendLine("- Each subtask needs a short unique id, a title, a self-contained description (the worker sees only its own subtask and the job prompt), and an acceptance criterion.");

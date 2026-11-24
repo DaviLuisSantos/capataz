@@ -137,22 +137,20 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 
 ### A. Antes de gastar mais no M4
 
-- [ ] **B1. Limite de passos do DSH tratado como falha com reparo.**
-  Hoje, ao atingir `Dsh:MaxSteps`, o motivo registrado é "Worker timed out after 900s" (aconteceu em 183 s
-  e 212 s) e o reparo não é tentado.
-  Pronto quando: o motivo é `max_steps`, o reparo e o escalonamento disparam, e há teste cobrindo.
-- [ ] **B2. Mudança atômica não pode ser decomposta.**
-  No rename, o lead criou 3 subtarefas paralelas que não compilam sozinhas.
-  Pronto quando: o plano pode declarar "uma subtarefa só" para mudança acoplada; subtarefas que dependem
-  umas das outras para compilar são verificadas na integração, não isoladas; o rename do Ocelo entrega.
-- [ ] **B3. Limpar o ambiente ao subir o `claude`.**
-  Com `ANTHROPIC_API_KEY` no ambiente, os filhos herdam a variável e a chamada pode ser cobrada na chave de
-  API em vez da assinatura. A T1 do M4 rodou assim.
-  Pronto quando: o Capataz remove `ANTHROPIC_API_KEY` e `CLAUDE_CODE_*` dos processos `claude`, e o
-  `doctor` avisa quando elas estão definidas.
+- [x] **B1. Limite de passos do DSH tratado como falha com reparo.** ✅ 24/11, com testes.
+  O worker reporta `StepLimitHit` (não mais timeout); o trabalho parcial é commitado na branch; a subtarefa
+  falha com `max_steps: ...` e vai para reparo (gatilho `max_steps`), que continua de onde parou. Um reparo
+  que também bate no limite ainda tem o parcial commitado e verificado.
+- [x] **B2. Mudança atômica não pode ser decomposta.** ✅ 24/11 no código, com testes; ❓ falta a prova real.
+  O plano tem `atomic` (mudança acoplada: exatamente uma subtarefa, o validador recusa o contrário) e cada
+  subtarefa tem `verifyAlone` (com `false`, o build isolado é pulado e a verificação fica para a integração).
+  Falta: o rename do Ocelo entregar (repetir T2 do M4).
+- [x] **B3. Limpar o ambiente ao subir o `claude`.** ✅ 24/11, com testes.
+  Lead e worker Claude removem `ANTHROPIC_API_KEY`, `CLAUDECODE` e `CLAUDE_CODE_*` (menos
+  `CLAUDE_CODE_OAUTH_TOKEN`, que é o login da assinatura). O `doctor` avisa quando estão definidas e não conta
+  mais `ANTHROPIC_API_KEY` como login. (O `ANTHROPIC_API_KEY` já era removido antes.)
   ❓ Conferir no Console da Anthropic se a T1 foi cobrada na chave.
-- [ ] **B4. Mensagem de commit das subtarefas.** Hoje é o começo do prompt do worker.
-  Pronto quando: usa o título da subtarefa.
+- [x] **B4. Mensagem de commit das subtarefas.** ✅ 24/11, com teste. O assunto é `capataz: <título da subtarefa>`.
 
 ### B. Terminar o M4
 
