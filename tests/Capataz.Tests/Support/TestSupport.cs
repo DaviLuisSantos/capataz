@@ -3,6 +3,7 @@ using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Jobs;
 using Capataz.Core.Workers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -82,6 +83,9 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
     }
 
     public string DataDirectory { get; }
+
+    /// <summary>The planner the server uses in tests; queue plans or errors on it, and call Reset between tests.</summary>
+    public FakeLead Lead { get; } = new();
     public DataPaths Paths => Services.GetRequiredService<DataPaths>();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -90,10 +94,14 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
         builder.UseSetting("Capataz:MaxConcurrency", "2");
         builder.ConfigureServices(services =>
         {
+            services.AddSingleton<ILead>(Lead);
             services.AddSingleton<IWorker>(new FakeWorker());
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-delayed", Delay = TimeSpan.FromSeconds(2) }));
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-slow", Delay = TimeSpan.FromMinutes(5) }));
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-noop", MakeChanges = false }));
+            // Distinct file names, so parallel subtasks of a job merge cleanly.
+            foreach (var name in new[] { "a", "b", "c" })
+                services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = $"fake-{name}", FileName = $"{name}.txt" }));
         });
     }
 
@@ -149,9 +157,12 @@ public static class ApiExtensions
         client.WaitForAsync(id, t => t.Status is "approved" or "rejected" or "failed" or "cancelled");
 
     /// <summary>Reads the SSE stream until the server closes it.</summary>
-    public static async Task<List<SseFrame>> ReadEventsAsync(this HttpClient client, string id, int? lastEventId = null)
+    public static Task<List<SseFrame>> ReadEventsAsync(this HttpClient client, string id, int? lastEventId = null) =>
+        client.ReadSseAsync($"/tasks/{id}/events", lastEventId);
+
+    private static async Task<List<SseFrame>> ReadSseAsync(this HttpClient client, string url, long? lastEventId)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"/tasks/{id}/events");
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (lastEventId is { } last)
             request.Headers.Add("Last-Event-ID", last.ToString());
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -176,6 +187,37 @@ public static class ApiExtensions
         }
         return frames;
     }
+
+    public static async Task<JobState> CreateJobAsync(this HttpClient client, object body)
+    {
+        var response = await client.PostAsJsonAsync("/jobs", body);
+        Assert.Equal(System.Net.HttpStatusCode.Accepted, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<JobState>(CapatazJson.Options))!;
+    }
+
+    public static async Task<JobState> GetJobAsync(this HttpClient client, string id) =>
+        (await client.GetFromJsonAsync<JobState>($"/jobs/{id}", CapatazJson.Options))!;
+
+    public static async Task<JobState> WaitForJobAsync(this HttpClient client, string id, Func<JobState, bool> condition, int timeoutSeconds = 60)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        while (true)
+        {
+            var job = await client.GetJobAsync(id);
+            if (condition(job))
+                return job;
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException($"Job {id} stuck in {job.Status}.");
+            await Task.Delay(100);
+        }
+    }
+
+    public static Task<JobState> WaitForJobTerminalAsync(this HttpClient client, string id) =>
+        client.WaitForJobAsync(id, j => j.IsTerminal);
+
+    /// <summary>Reads the job's SSE stream until the server closes it.</summary>
+    public static Task<List<SseFrame>> ReadJobEventsAsync(this HttpClient client, string id, long? lastEventId = null) =>
+        client.ReadSseAsync($"/jobs/{id}/events", lastEventId);
 
     public static IEnumerable<string> DurableTypes(this IEnumerable<SseFrame> frames) =>
         frames.Where(f => f.Id is not null).Select(f => f.Event);

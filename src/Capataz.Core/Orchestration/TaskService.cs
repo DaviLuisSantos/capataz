@@ -1,5 +1,6 @@
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Tasks;
 using Capataz.Core.Workers;
@@ -171,6 +172,19 @@ public sealed class CapatazInitializer(
 
             await store.AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(InterruptedReason), ct).ConfigureAwait(false);
             logger.LogInformation("Task {TaskId} was in progress at startup and is now failed (interrupted)", taskId);
+        }
+
+        // Jobs last: their subtasks' tasks were just closed above.
+        foreach (var jobId in await store.ListJobIdsAsync(ct).ConfigureAwait(false))
+        {
+            var job = JobProjection.Fold(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false), DateTimeOffset.UtcNow);
+            if (job.IsTerminal)
+                continue;
+
+            var completed = job.Subtasks.Where(s => s.Status == SubtaskStatus.Succeeded).Select(s => s.Id).ToList();
+            await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(InterruptedReason, completed),
+                new EventScope(jobId, null), ct).ConfigureAwait(false);
+            logger.LogInformation("Job {JobId} was in progress at startup and is now failed (interrupted)", jobId);
         }
     }
 }

@@ -1,5 +1,6 @@
 using Capataz.Core;
 using Capataz.Core.Git;
+using Capataz.Core.Jobs;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
@@ -29,6 +30,8 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<IWorker>(sp =>
             new CodexWorker(new CodexWorkerOptions { Executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CodexExecutable }));
+        services.AddSingleton<IWorker>(sp =>
+            new DshWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, sp.GetRequiredService<TimeProvider>()));
         if (configuration.GetValue<bool>($"{CapatazOptions.Section}:{nameof(CapatazOptions.EnableFakeWorker)}"))
             services.AddSingleton<IWorker>(new FakeWorker());
         services.AddSingleton<WorkerRegistry>();
@@ -43,9 +46,18 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.MaxConcurrency,
             sp.GetRequiredService<ILogger<TaskRunner>>()));
 
-        // Hosted services start in order, and before the server accepts requests.
+        services.AddSingleton<ILead>(sp => new ClaudeLead(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Lead));
+        services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
+        services.AddSingleton<JobScheduler>();
+        services.AddSingleton<JobRunner>();
+        services.AddSingleton<JobRunnerHost>();
+        services.AddSingleton<JobService>();
+
+        // Hosted services start in order, and before the server accepts requests; they stop in reverse order,
+        // so running jobs are interrupted (and their tasks cancelled) while the task runner is still alive.
         services.AddHostedService<InitializerHostedService>();
         services.AddHostedService<TaskRunnerHostedService>();
+        services.AddHostedService<JobRunnerHostedService>();
         return services;
     }
 }
@@ -55,6 +67,13 @@ internal sealed class InitializerHostedService(CapatazInitializer initializer) :
     public Task StartAsync(CancellationToken cancellationToken) => initializer.InitializeAsync(cancellationToken);
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+internal sealed class JobRunnerHostedService(JobRunnerHost host) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StopAsync(CancellationToken cancellationToken) => host.StopAsync(cancellationToken);
 }
 
 internal sealed class TaskRunnerHostedService(TaskRunner runner) : BackgroundService

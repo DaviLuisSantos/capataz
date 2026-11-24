@@ -17,6 +17,7 @@ var app = builder.Build();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.MapTaskEndpoints();
+app.MapJobEndpoints();
 
 app.Run();
 

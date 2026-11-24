@@ -1,0 +1,147 @@
+using System.Text;
+using System.Text.Json;
+using Capataz.Core;
+using Capataz.Core.Events;
+using Capataz.Core.Jobs;
+using Capataz.Core.Orchestration;
+using Capataz.Core.Persistence;
+using Capataz.Core.Streaming;
+using Microsoft.AspNetCore.Http.Features;
+
+namespace Capataz.Server;
+
+public static class JobEndpoints
+{
+    private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
+
+    public static IEndpointRouteBuilder MapJobEndpoints(this IEndpointRouteBuilder app)
+    {
+        var jobs = app.MapGroup("/jobs");
+        jobs.MapPost("", CreateAsync);
+        jobs.MapGet("/{id}", GetAsync);
+        jobs.MapGet("/{id}/events", StreamEventsAsync);
+        jobs.MapPost("/{id}/cancel", CancelAsync);
+        return app;
+    }
+
+    private static async Task<IResult> CreateAsync(CreateJobRequest? request, JobService service, CancellationToken ct)
+    {
+        if (request is null)
+            return Results.Problem(statusCode: 400, title: "A JSON body is required.");
+        try
+        {
+            var state = await service.CreateAsync(request, ct);
+            return Results.Accepted($"/jobs/{state.Id}", state);
+        }
+        catch (JobValidationException ex)
+        {
+            return Results.ValidationProblem(ex.Errors);
+        }
+    }
+
+    private static async Task<IResult> GetAsync(string id, JobService service, CancellationToken ct) =>
+        await service.GetAsync(id, ct) is { } state ? Results.Ok(state) : JobNotFound(id);
+
+    private static async Task<IResult> CancelAsync(string id, JobService service, CancellationToken ct) =>
+        await service.CancelAsync(id, ct) switch
+        {
+            CancelOutcome.NotFound => JobNotFound(id),
+            CancelOutcome.AlreadyFinished => Results.Problem(statusCode: 409, title: "Job already finished.", detail: $"Job '{id}' is no longer running."),
+            CancelOutcome.Cancelled => Results.Ok(await service.GetAsync(id, ct)),
+            _ => Results.Accepted($"/jobs/{id}", new { id, status = "cancelling" }),
+        };
+
+    /// <summary>
+    /// SSE for a whole job: its own events and its subtasks' task events, plus live worker output (no id).
+    /// Durable frames carry the global event id as the SSE id, so Last-Event-ID resumes across all streams.
+    /// Ends after the job's terminal event.
+    /// </summary>
+    private static async Task StreamEventsAsync(string id, HttpContext context, IEventStore store, TaskEventHub hub, CancellationToken ct)
+    {
+        var lastEventId = ParseLastEventId(context.Request);
+
+        // Subscribe before reading history so nothing falls in between; duplicates are dropped by id.
+        using var subscription = hub.SubscribeJob(id);
+        var history = await store.ReadJobAsync(id, 0, ct);
+        if (history.Count == 0 || history[0].Type != JobEventTypes.JobCreated)
+        {
+            await JobNotFound(id).ExecuteAsync(context);
+            return;
+        }
+
+        var response = context.Response;
+        response.ContentType = "text/event-stream";
+        response.Headers.CacheControl = "no-cache";
+        response.Headers["X-Accel-Buffering"] = "no";
+        context.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+        await response.Body.FlushAsync(ct);
+
+        var sentId = lastEventId;
+        var finished = history.Any(IsJobTerminal);
+        foreach (var e in history.Where(e => e.Id > lastEventId))
+        {
+            await WriteAsync(response, StreamEvent.FromDurable(e), id, ct);
+            sentId = e.Id;
+        }
+
+        try
+        {
+            while (!finished)
+            {
+                StreamEvent item;
+                using (var wait = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    wait.CancelAfter(KeepAliveInterval);
+                    try
+                    {
+                        item = await subscription.Reader.ReadAsync(wait.Token);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        await response.WriteAsync(": keep-alive\n\n", ct);
+                        await response.Body.FlushAsync(ct);
+                        continue;
+                    }
+                }
+
+                if (item.Durable)
+                {
+                    if (item.Id is not { } eventId || eventId <= sentId)
+                        continue;
+                    sentId = eventId;
+                    finished = item.TaskId == id && JobEventTypes.IsTerminal(item.Type);
+                }
+                await WriteAsync(response, item, id, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Client went away.
+        }
+    }
+
+    private static bool IsJobTerminal(TaskEvent e) => e.TaskId == e.JobId && JobEventTypes.IsTerminal(e.Type);
+
+    private static long ParseLastEventId(HttpRequest request)
+    {
+        var raw = request.Headers["Last-Event-ID"].FirstOrDefault() ?? request.Query["lastEventId"].FirstOrDefault();
+        return long.TryParse(raw, out var n) && n > 0 ? n : 0;
+    }
+
+    private static async Task WriteAsync(HttpResponse response, StreamEvent e, string jobId, CancellationToken ct)
+    {
+        var sb = new StringBuilder();
+        if (e.Id is { } id)
+            sb.Append("id: ").Append(id).Append('\n');
+        sb.Append("event: ").Append(e.Type).Append('\n');
+        object body = e.Durable
+            ? new { JobId = e.JobId ?? jobId, e.TaskId, e.SubtaskId, e.Id, e.Seq, e.Type, e.OccurredAt, Payload = e.Data }
+            : new { JobId = e.JobId ?? jobId, e.TaskId, e.SubtaskId, e.Type, e.OccurredAt, Data = e.Data };
+        sb.Append("data: ").Append(JsonSerializer.Serialize(body, CapatazJson.Options)).Append("\n\n");
+        await response.WriteAsync(sb.ToString(), ct);
+        await response.Body.FlushAsync(ct);
+    }
+
+    private static IResult JobNotFound(string id) =>
+        Results.Problem(statusCode: 404, title: "Job not found.", detail: $"No job with id '{id}'.");
+}
