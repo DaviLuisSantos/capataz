@@ -1,0 +1,1542 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 1909d22..d4835c8 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,10 @@ commit com a tag `vX.Y.Z`.
+ ## Não lançado
+ 
+ ### Novo
++- Avisos por Telegram e e-mail quando uma câmera fica sem imagem (depois de um prazo, padrão 60 s) e quando volta, com as
++  câmeras que caem juntas numa mensagem só: `GET/PUT /api/v1/notifications` e `POST /api/v1/notifications/test` (mudar e testar:
++  admin), token do bot e senha do SMTP cifrados e nunca devolvidos; bloco "Avisos de câmera sem imagem" na aba Sistema.
++  Nova opção `Server:TelegramApiUrl` (padrão: a oficial).
+ - Pareamento com a central do Ocelo (fase C0 do acesso remoto, lado do hub): `GET/POST/DELETE /api/v1/central`, túnel de saída
+   por WebSocket que repassa à API do próprio hub só a lista de caminhos permitida, sem porta aberta no roteador; desligado até
+   parear; bloco "Central do Ocelo" na aba Sistema (administrador). A central em si ainda não existe.
+diff --git a/docs/decisoes.md b/docs/decisoes.md
+index dd24420..8cb74f3 100644
+--- a/docs/decisoes.md
++++ b/docs/decisoes.md
+@@ -107,3 +107,4 @@
+ | 24/10/2026 | **Repositório público só no lançamento, num repositório novo com histórico limpo** e só o que é produto (sem `CLAUDE.md`, `reports/`, `research_notes/`); este continua privado, de trabalho. Antes: pedido de marca no INPI e domínio, advogado na licença/CLA/contrato, CLA Assistant ligado, teste de 7 dias feito, e-mail de segurança e contato comercial preenchidos. Titular no `LICENSE` e no `CLA.md` só pelo nome (CPF no contrato comercial, fora do git) | O código público é o marketing e o currículo, e a licença comercial só pesa se for visível; a receita está na central, que não sai do repositório. Abrir sem anúncio gasta a primeira impressão. O histórico tem o que não é produto (anotações pessoais, caminhos desta máquina, IPs e modelos das câmeras de casa). Nome com CPF em arquivo público é material de fraude. Riscos e o que fazer com cada um em [modelo-de-negocio.md](modelo-de-negocio.md) |
+ | 24/10/2026 | **Segmix como piloto nº 1, em fases** (0: 1 local, 30 dias; 1: 10–20 locais, 60 dias; 2: implantação), licença sem custo nas fases 0 e 1 em troca de retorno, números e citação; depois desconto de fundadora de 30–40% por 24 meses, sem exclusividade. **"Local" é cada condomínio, empresa ou endereço atendido**, também quando um hub central atende vários (corrige "cada hub é um local"). Contrato de licença separado do contrato PJ, com a Segmix reconhecendo que o Ocelo é do Davi e anterior à parceria; sem ele, nada é instalado | Cliente da Segmix é condomínio ou empresa (~300); câmera/NVR não aguenta várias pessoas ao mesmo tempo. Com hub central na Segmix, "por hub" deixaria 300 locais numa licença só. Lei 9.609 art. 4º: vender ao próprio contratante pede a propriedade escrita. Proposta para apresentar em [proposta-segmix.md](proposta-segmix.md); notas internas e o que falta no produto em [parceria-segmix.md](parceria-segmix.md) |
+ | 24/10/2026 | **Central de vários locais e acesso remoto** ([desenho-central-e-acesso-remoto.md](desenho-central-e-acesso-remoto.md)): o hub abre um **túnel de saída** (WebSocket na 443) até a central do Ocelo, que repassa só pedidos HTTP para a API do próprio hub (nunca para a rede do local); **a central é uma integração do hub** (API pública, chave criada no pareamento, permissão padrão "Vídeo + saúde", sem admin); um **subdomínio por local**; opt-in por código de pareamento; vídeo não fica na central; **a central vive num repositório à parte e fechado**; começa pela fase C0 (túnel e acesso remoto). Hospedagem e TURN ficam para quando houver o domínio | O hub atrás de CGNAT não é alcançável de fora: alguém com endereço fixo precisa ficar no meio, e isso é um serviço com custo contínuo (servidor, banda, certificado, plantão), o que justifica a cobrança por local por mês e é o que não se copia do código visível. Túnel próprio no lugar de WireGuard: nenhuma dependência, só HTTP para a API do próprio hub (WireGuard daria a rede inteira do local). Central como integração: nada exclusivo dela no hub, o mesmo controle de acesso e auditoria de qualquer integração |
++| 24/11/2026 | **Aviso de câmera sem imagem e de volta por Telegram e e-mail no próprio hub** (pedido do Davi; muda a linha "Telegram, e-mail" de [desenho-eventos-e-nvr.md](desenho-eventos-e-nvr.md) só para este caso): `OfflineAlerts` no Core (puro: aviso só depois de `offlineDelaySeconds` sem imagem, padrão 60 s; "voltou" só de queda avisada; quedas juntas numa mensagem), `NotificationService` lendo os `camera.offline`/`online` do diário, canais `TelegramChannel` (Bot API, texto simples) e `EmailChannel` (`System.Net.Mail`, STARTTLS ou sem cifra e sem senha), configuração na tabela meta com token e senha pelo Data Protection; `/api/v1/notifications` (ler `system:read`, mudar e testar `admin`). Os outros eventos e os canais de vários locais continuam na central | Quem usa o hub sozinho (grátis, sem central nem sistema que receba webhook) não tinha como saber que a câmera caiu; é o alerta mais básico de um VMS (producao.md item 43). O prazo evita acordar alguém a cada reconexão de segundos (reinício do motor, troca de configuração). Sem pacote novo: `SmtpClient` faz STARTTLS (não faz TLS direto na 465, documentado) e o Telegram é um POST. A senha salva do SMTP só vale para o servidor, porta, usuário e segurança para os quais foi digitada: quem troca o servidor pela API não a desvia. Mudar e testar é admin porque guarda credencial de terceiros e manda mensagem para fora |
+diff --git a/docs/desenho-eventos-e-nvr.md b/docs/desenho-eventos-e-nvr.md
+index ea77630..8db2f0c 100644
+--- a/docs/desenho-eventos-e-nvr.md
++++ b/docs/desenho-eventos-e-nvr.md
+@@ -23,7 +23,7 @@ NVR (entrada de alarme, perda de vídeo, HD, login inválido, placa, face), o qu
+ | Regras da instalação | **sim**: valem sem internet (sirene, proteger gravação, alerta na guarita) | edita pela API pública do hub, como qualquer integração |
+ | Alarme com estado (aberto, visto, tratado) | **sim**: uma fonte da verdade, a guarita e a central reconhecem o mesmo alarme | lê e reconhece pela API |
+ | Webhook e SSE | já existem | consome o SSE de cada hub pelo túnel |
+-| Telegram, e-mail, WhatsApp, push | não (webhook continua a saída genérica de quem usa de graça) | **sim**: configura uma vez para todos os locais |
++| Telegram, e-mail, WhatsApp, push | só câmera sem imagem e de volta, por Telegram e e-mail (24/11, `/api/v1/notifications`, decisoes.md); o resto, não (webhook continua a saída genérica de quem usa de graça) | **sim**: configura uma vez para todos os locais |
+ | Receptora de alarme (Contact ID / SIA DC-09) | só se a receptora estiver na rede do local | **sim** no caso comum |
+ | Console de monitoramento (fila de todos os locais com o ao vivo ao lado) | a tela da guarita é só do local | **sim** |
+ | Modelos de regra aplicados a vários locais | — | **sim** |
+diff --git a/docs/integracao.md b/docs/integracao.md
+index cf815f6..dc8d2e9 100644
+--- a/docs/integracao.md
++++ b/docs/integracao.md
+@@ -290,6 +290,40 @@ es.addEventListener('camera.offline', m => console.log(JSON.parse(m.data)))
+ mesmo do `X-Hub-Delivery` do webhook. O fluxo manda um comentário a cada 25 s e fecha se a chave (ou o link) deixar de valer.
+ No navegador, cada `EventSource` ocupa uma das ~6 conexões HTTP/1.1 por endereço: abra um só por página.
+ 
++### Avisos por Telegram e e-mail (câmera sem imagem e de volta)
++
++Para quem não tem sistema para receber webhook: o próprio hub manda uma mensagem quando uma câmera fica sem imagem por mais que
++`offlineDelaySeconds` (padrão 60 s; quem volta antes disso não gera aviso) e outra quando ela volta, dizendo quanto tempo ficou
++fora. Câmeras que caem juntas (um switch, a luz de um bloco) saem numa mensagem só. Ler a configuração pede `system:read`;
++mudar e testar, `admin` (o token do bot e a senha do SMTP ficam cifrados no hub e nunca voltam pela API: só `hasBotToken` e
++`hasPassword`). Na interface: aba Sistema, **Avisos de câmera sem imagem**.
++
++```bash
++curl -X PUT -H "Authorization: Bearer $ADMIN" -H "Content-Type: application/json" "$HUB/api/v1/notifications" -d '{
++  "offlineDelaySeconds": 120, "siteName": "Condomínio Sol",
++  "telegram": { "enabled": true, "botToken": "123456789:AAE…", "chatId": "-1001234567890" },
++  "email": { "enabled": true, "host": "smtp.exemplo.com.br", "port": 587, "security": "starttls",
++             "user": "avisos@exemplo.com.br", "password": "…", "from": "avisos@exemplo.com.br", "to": ["portaria@exemplo.com.br"] } }'
++
++# manda uma mensagem de teste agora (channel: telegram, email ou nenhum = todos os configurados)
++curl -X POST -H "Authorization: Bearer $ADMIN" -H "Content-Type: application/json" "$HUB/api/v1/notifications/test" -d '{"channel":"telegram"}'
++# [{"channel":"telegram","ok":false,"error":"Telegram: HTTP 400: Bad Request: chat not found"}]
++```
++
++- **Segredos**: `botToken`/`password` ausentes ou `null` mantêm o salvo; `""` apaga. Trocar o servidor, a porta, o usuário ou a
++  segurança do SMTP pede a senha de novo: a senha salva só vai para o servidor para o qual foi digitada.
++- **Telegram**: crie o bot com o @BotFather (ele dá o token), mande uma mensagem ao bot (ou ponha o bot no grupo) e pegue o
++  `chat.id` em `https://api.telegram.org/bot<token>/getUpdates`. Grupo tem id negativo; canal público pode ser `@nome`.
++  Texto simples, sem formatação. O hub precisa alcançar `api.telegram.org` na 443 (`Server:TelegramApiUrl` troca, para um
++  servidor próprio da Bot API).
++- **E-mail**: SMTP com STARTTLS (porta 587; se o servidor não oferecer STARTTLS, o envio falha em vez de mandar a senha aberta).
++  TLS direto na 465 não é suportado. `security: "none"` só sem usuário e senha (relay da rede local).
++- **Entrega**: cada canal com 4 tentativas (5 s, 30 s e 2 min entre elas), um não atrasa o outro. A última entrega e o último
++  erro de cada canal aparecem no `GET /api/v1/notifications` (`status`, zera quando o hub reinicia) e no log.
++- **Limites**: câmera que já estava sem imagem quando o hub subiu não gera aviso (o hub nunca a viu com imagem), e o "voltou"
++  de uma queda avisada antes de o hub reiniciar não sai. Hub desligado não avisa nada: para isso, o batimento (`Server:HeartbeatUrl`,
++  [operacao.md](operacao.md)).
++
+ ## 7. Chamando a API do navegador (CORS)
+ 
+ Para um front-end em outro domínio chamar a API direto, o admin libera a origem no `appsettings.json`:
+diff --git a/docs/pendencias.md b/docs/pendencias.md
+index 080ce23..90259ba 100644
+--- a/docs/pendencias.md
++++ b/docs/pendencias.md
+@@ -85,7 +85,8 @@ em janela de Chrome visível) (o 500 isolado na exportação da .224 já foi exp
+      quadro abre aquela câmera no mesmo instante. Sem decodificar no servidor: cada quadro é o clipe da própria câmera.
+    - O grosso dos VMS de guarita (Milestone, Nx, Digifort, Blue Iris) tem reprodução sincronizada na tela deles, mas não como
+      API de integrador nem leve o bastante para celular: aqui o diferencial é a API e a tela no celular.
+-3. Alerta por Telegram e e-mail ([producao.md](producao.md), item 43).
++3. ~~Alerta por Telegram e e-mail~~ ([producao.md](producao.md), item 43): câmera sem imagem e de volta feito em 24/11
++   (`/api/v1/notifications`, aba Sistema), testado só com servidores falsos; falta conferir com um bot e um SMTP de verdade.
+ 4. HTTPS público na máquina do piloto da Segmix (fase 0, item 1: o acesso de fora foi conferido só pela VPN).
+ 5. Interface e código com o nome Ocelo (hoje "Servidor de Câmeras").
+ 6. Os demais itens abertos de [producao.md](producao.md): Linux/Docker (29), prova com carimbo do tempo (38), patentes (39),
+diff --git a/docs/producao.md b/docs/producao.md
+index 413e2c2..706ba94 100644
+--- a/docs/producao.md
++++ b/docs/producao.md
+@@ -239,6 +239,7 @@ Ao resolver um item, risque aqui (com o commit) e registre a decisão em [deciso
+ 41. ~~`/healthz` só olha o motor~~ (feito em 23/10): devolver também `degraded` (disco crítico, gravação parada, relógio).
+ 42. ~~Métricas para monitoramento externo~~ (feito em 23/10) (Prometheus); vigia externo do `/healthz` (hub morto não alerta ninguém).
+ 43. Alertas além de webhook/SSE: e-mail, Telegram, push no celular (Web Push exige HTTPS; Frigate, Digifort e Blue Iris têm push).
++    E-mail e Telegram para câmera sem imagem e de volta feitos em 24/11 (`/api/v1/notifications`); push no celular, não.
+ 44. Acesso remoto sem abrir porta (P2P/túnel), como o SIM Play/Remotizze da Intelbras; app ou PWA.
+ 45. ~~Cache dos assets~~ (feito em 23/10): `no-cache` no `index.html`, `immutable` em `/assets/*` (`HubSetup.cs:155-156,180`).
+ 46. ~~Instalador ajustar plano de energia (sem suspensão).~~ (feito em 23/10, com o NTP do item 20)
+diff --git a/src/ServidorCameras.Core/Notifications/OfflineAlerts.cs b/src/ServidorCameras.Core/Notifications/OfflineAlerts.cs
+new file mode 100644
+index 0000000..4322550
+--- /dev/null
++++ b/src/ServidorCameras.Core/Notifications/OfflineAlerts.cs
+@@ -0,0 +1,117 @@
++using System.Globalization;
++using System.Text;
++
++namespace ServidorCameras.Core.Notifications;
++
++public enum AlertKind { Offline, Online }
++
++/// <summary>
++/// Um aviso a mandar. <see cref="DownSince"/>: quando a câmera ficou sem imagem; <see cref="At"/>: agora (Offline) ou quando
++/// a imagem voltou (Online).
++/// </summary>
++public sealed record CameraAlert(AlertKind Kind, string CameraId, string? CameraName, DateTimeOffset DownSince, DateTimeOffset At)
++{
++    public string Label => string.IsNullOrWhiteSpace(CameraName) ? CameraId : CameraName;
++}
++
++/// <summary>
++/// Quando avisar que a câmera caiu e voltou (Telegram, e-mail). Puro: quem chama entrega as quedas e voltas (os eventos
++/// <c>camera.offline</c>/<c>camera.online</c>) e pergunta de tempos em tempos o que já venceu.
++/// <list type="bullet">
++/// <item>Queda só vira aviso depois de <c>delay</c> sem imagem: a câmera que reconecta em segundos (reinício do motor, troca de
++/// configuração, rede piscando) não acorda ninguém.</item>
++/// <item>"Voltou" só sai de quem teve o aviso de queda: sem a queda avisada, a volta não interessa.</item>
++/// <item>Uma queda, um aviso: cair de novo antes de voltar não repete.</item>
++/// </list>
++/// Não é thread-safe: quem usa serializa.
++/// </summary>
++public sealed class OfflineAlerts
++{
++    private sealed class Down
++    {
++        public required DateTimeOffset Since;
++        public string? Name;
++        public bool Notified;
++    }
++
++    private readonly Dictionary<string, Down> _down = new(StringComparer.Ordinal);
++
++    /// <summary>Câmeras sem imagem que a regra conhece (avisadas ou esperando o prazo).</summary>
++    public IReadOnlyCollection<string> DownCameras => _down.Keys;
++
++    public void Offline(string cameraId, string? name, DateTimeOffset at)
++    {
++        if (_down.TryGetValue(cameraId, out var d)) { d.Name = name ?? d.Name; return; } // já estava caída: vale a primeira queda
++        _down[cameraId] = new Down { Since = at, Name = name };
++    }
++
++    /// <summary>A imagem voltou: o aviso de volta, só se a queda foi avisada.</summary>
++    public CameraAlert? Online(string cameraId, string? name, DateTimeOffset at)
++    {
++        if (!_down.Remove(cameraId, out var d) || !d.Notified) return null;
++        return new CameraAlert(AlertKind.Online, cameraId, name ?? d.Name, d.Since, at);
++    }
++
++    /// <summary>A câmera saiu do cadastro: esquece (não avisa queda nem volta).</summary>
++    public void Forget(string cameraId) => _down.Remove(cameraId);
++
++    /// <summary>Quedas que passaram do prazo e ainda não foram avisadas (cada uma sai uma vez só), em ordem de queda.</summary>
++    public IReadOnlyList<CameraAlert> Due(DateTimeOffset now, TimeSpan delay)
++    {
++        var due = new List<CameraAlert>();
++        foreach (var (id, d) in _down.OrderBy(kv => kv.Value.Since).ThenBy(kv => kv.Key, StringComparer.Ordinal))
++        {
++            if (d.Notified || now - d.Since < delay) continue;
++            d.Notified = true;
++            due.Add(new CameraAlert(AlertKind.Offline, id, d.Name, d.Since, now));
++        }
++        return due;
++    }
++}
++
++/// <summary>Assunto e texto do aviso (o mesmo para todo canal; o e-mail usa o assunto, o Telegram junta os dois).</summary>
++public sealed record AlertMessage(string Subject, string Body)
++{
++    /// <summary>
++    /// Um aviso para vários: as câmeras que caíram juntas (um switch, a luz de um bloco) saem numa mensagem só, não uma por câmera.
++    /// Horários no fuso <paramref name="zone"/> (o da máquina do hub), para quem lê no celular.
++    /// </summary>
++    public static AlertMessage Build(string site, IReadOnlyList<CameraAlert> alerts, TimeZoneInfo zone)
++    {
++        if (alerts.Count == 0) throw new ArgumentException("nada a avisar", nameof(alerts));
++        var down = alerts.Where(a => a.Kind == AlertKind.Offline).ToList();
++        var up = alerts.Where(a => a.Kind == AlertKind.Online).ToList();
++        var subject = new StringBuilder($"[{site}] ");
++        if (down.Count > 0) subject.Append(down.Count == 1 ? $"{down[0].Label} sem imagem" : $"{down.Count} câmeras sem imagem");
++        if (down.Count > 0 && up.Count > 0) subject.Append("; ");
++        if (up.Count > 0) subject.Append(up.Count == 1 ? $"{up[0].Label} voltou" : $"{up.Count} câmeras voltaram");
++
++        var body = new StringBuilder();
++        if (down.Count > 0)
++        {
++            body.AppendLine(down.Count == 1 ? "Câmera sem imagem:" : "Câmeras sem imagem:");
++            foreach (var a in down) body.AppendLine($"- {a.Label}: desde {Time(a.DownSince, zone)}");
++        }
++        if (up.Count > 0)
++        {
++            if (down.Count > 0) body.AppendLine();
++            body.AppendLine(up.Count == 1 ? "Câmera voltou:" : "Câmeras voltaram:");
++            foreach (var a in up) body.AppendLine($"- {a.Label}: às {Time(a.At, zone)}, depois de {Duration(a.At - a.DownSince)} sem imagem");
++        }
++        body.Append($"Local: {site}");
++        return new AlertMessage(subject.ToString(), body.ToString());
++    }
++
++    public static string Time(DateTimeOffset at, TimeZoneInfo zone) =>
++        TimeZoneInfo.ConvertTime(at, zone).ToString("dd/MM/yyyy HH:mm:ss", CultureInfo.InvariantCulture);
++
++    /// <summary>"40 s", "5 min", "2 h 05 min", "3 d 4 h".</summary>
++    public static string Duration(TimeSpan d)
++    {
++        if (d < TimeSpan.Zero) d = TimeSpan.Zero;
++        if (d.TotalMinutes < 1) return $"{(int)d.TotalSeconds} s";
++        if (d.TotalHours < 1) return $"{(int)d.TotalMinutes} min";
++        if (d.TotalDays < 1) return $"{(int)d.TotalHours} h {d.Minutes:00} min";
++        return $"{(int)d.TotalDays} d {d.Hours} h";
++    }
++}
+diff --git a/src/ServidorCameras.Server/Endpoints/NotificationEndpoints.cs b/src/ServidorCameras.Server/Endpoints/NotificationEndpoints.cs
+new file mode 100644
+index 0000000..0af0976
+--- /dev/null
++++ b/src/ServidorCameras.Server/Endpoints/NotificationEndpoints.cs
+@@ -0,0 +1,57 @@
++using ServidorCameras.Server.Notifications;
++using ServidorCameras.Server.Security;
++
++namespace ServidorCameras.Server.Endpoints;
++
++/// <summary>
++/// Avisos de câmera sem imagem e de volta por Telegram e e-mail (docs/integracao.md, "Avisos"). Ler: system:read (sem os
++/// segredos); mudar e testar: admin (guarda o token do bot e a senha do SMTP).
++/// </summary>
++public static class NotificationEndpoints
++{
++    public static void MapNotificationEndpoints(this IEndpointRouteBuilder app, string api)
++    {
++        var g = app.MapGroup($"{api}/notifications").WithTags("Avisos");
++
++        g.MapGet("/", (NotificationStore store, NotificationService service) => View(store, service))
++          .Produces<NotificationView>().Require(Permission.SystemRead)
++          .WithSummary("Avisos por Telegram e e-mail: como estão configurados (o token do bot e a senha do SMTP só como hasBotToken/" +
++                       "hasPassword) e a última entrega ou erro de cada canal (desde que o hub subiu)");
++
++        g.MapPut("/", (NotificationInput input, NotificationStore store, NotificationService service) =>
++            store.Save(input) is { Count: > 0 } errors
++                ? Results.ValidationProblem(new Dictionary<string, string[]> { ["notifications"] = errors.ToArray() })
++                : Results.Ok(View(store, service)))
++          .Produces<NotificationView>().ProducesValidationProblem().Require(Permission.Admin)
++          .WithSummary("Troca a configuração dos avisos (admin). Manda tudo (o que faltar volta ao padrão), menos os segredos: " +
++                       "telegram.botToken e email.password null = mantém o salvo, \"\" = apaga. offlineDelaySeconds (0–86400, padrão 60): " +
++                       "tempo sem imagem antes de avisar (a câmera que volta antes disso não gera aviso; \"voltou\" só sai de quem teve " +
++                       "o aviso de queda). siteName: o nome do local na mensagem (vazio = nome da máquina). telegram: botToken do " +
++                       "@BotFather e chatId (número do chat/grupo ou @canal). email: host, port (587), security (starttls ou none; " +
++                       "com senha, só starttls), user, password, from e to (até 20). Trocar host, porta, usuário ou security pede a " +
++                       "senha de novo (a salva não vai para outro servidor)");
++
++        g.MapPost("/test", async (NotificationTestInput? input, NotificationService service, CancellationToken ct) =>
++        {
++            var channel = input?.Channel?.Trim().ToLowerInvariant();
++            if (channel is not (null or "" or "telegram" or "email"))
++                return Results.ValidationProblem(new Dictionary<string, string[]> { ["channel"] = ["telegram, email ou vazio (todos)"] });
++            var results = await service.TestAsync(string.IsNullOrEmpty(channel) ? null : channel, ct);
++            return results.Count == 0
++                ? Results.Problem("nenhum canal configurado" + (string.IsNullOrEmpty(channel) ? "" : $" ({channel})"), statusCode: 409)
++                : Results.Ok(results);
++        }).Produces<IReadOnlyList<NotificationTestResult>>().ProducesValidationProblem().ProducesProblem(409).Require(Permission.Admin)
++          .WithSummary("Manda uma mensagem de teste agora pelos canais configurados (ligados ou não; channel = só esse), uma " +
++                       "tentativa, e diz o resultado de cada um. 409 se nenhum está configurado");
++    }
++
++    private static NotificationView View(NotificationStore store, NotificationService service)
++    {
++        var s = store.Current;
++        var t = s.TelegramOrDefault;
++        var e = s.EmailOrDefault;
++        return new NotificationView(s.OfflineDelaySeconds, s.SiteName, service.SiteName,
++            new TelegramView(t.Enabled, t.ChatId, store.BotToken() is not null, service.Status("telegram")),
++            new EmailView(e.Enabled, e.Host, e.Port, e.Security, e.User, store.SmtpPassword() is not null, e.From, e.Recipients, service.Status("email")));
++    }
++}
+diff --git a/src/ServidorCameras.Server/HubSetup.cs b/src/ServidorCameras.Server/HubSetup.cs
+index f107e14..e1460ef 100644
+--- a/src/ServidorCameras.Server/HubSetup.cs
++++ b/src/ServidorCameras.Server/HubSetup.cs
+@@ -14,6 +14,7 @@ using ServidorCameras.Drivers.Onvif;
+ using ServidorCameras.MediaMtx;
+ using ServidorCameras.Server.Central;
+ using ServidorCameras.Server.Endpoints;
++using ServidorCameras.Server.Notifications;
+ using ServidorCameras.Server.Security;
+ using ServidorCameras.Server.Services;
+ using ServidorCameras.Server.Storage;
+@@ -166,6 +167,13 @@ public static class HubSetup
+                 AllowAutoRedirect = false, UseCookies = false, UseProxy = false, AutomaticDecompression = DecompressionMethods.None,
+                 SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true },
+             });
++        // avisos de câmera sem imagem e de volta (Telegram, e-mail): só com canal ligado
++        builder.Services.AddSingleton<NotificationStore>();
++        builder.Services.AddSingleton<INotificationChannel, TelegramChannel>();
++        builder.Services.AddSingleton<INotificationChannel, EmailChannel>();
++        builder.Services.AddSingleton<NotificationService>();
++        builder.Services.AddHttpClient(TelegramChannel.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(20))
++            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+         builder.Services.AddHostedService(sp => sp.GetRequiredService<MediaMtxProcessHost>());
+         builder.Services.AddHostedService(sp => sp.GetRequiredService<ReconcilerService>());
+         builder.Services.AddHostedService(sp => sp.GetRequiredService<HealthMonitor>());
+@@ -182,6 +190,7 @@ public static class HubSetup
+         builder.Services.AddHostedService(sp => sp.GetRequiredService<EventLog>());
+         builder.Services.AddHostedService(sp => sp.GetRequiredService<AuditLog>());
+         builder.Services.AddHostedService(sp => sp.GetRequiredService<CentralService>());
++        builder.Services.AddHostedService(sp => sp.GetRequiredService<NotificationService>());
+     }
+ 
+     public static void UseHub(this WebApplication app)
+@@ -302,6 +311,7 @@ public static class HubSetup
+         app.MapHoldEndpoints(Api);
+         app.MapExportEndpoints(Api);
+         app.MapCentralEndpoints(Api);
++        app.MapNotificationEndpoints(Api);
+         // WebRTC (sinalização) e HLS pela porta da API: um endereço só atrás de um proxy HTTPS. Quem decide é o servidor, a cada
+         // requisição: o motor confia em tudo que vem da própria máquina, e o repasse vem dela
+         app.MapMediaMtxProxy(MediaPrefix, (ctx, path) =>
+diff --git a/src/ServidorCameras.Server/Notifications/NotificationChannels.cs b/src/ServidorCameras.Server/Notifications/NotificationChannels.cs
+new file mode 100644
+index 0000000..48ca0e5
+--- /dev/null
++++ b/src/ServidorCameras.Server/Notifications/NotificationChannels.cs
+@@ -0,0 +1,115 @@
++using System.Net.Mail;
++using System.Text;
++using System.Text.Json;
++using Microsoft.Extensions.Options;
++using ServidorCameras.Core.Notifications;
++
++namespace ServidorCameras.Server.Notifications;
++
++/// <summary>Falha de entrega com um texto que pode ir para a API e o log (sem token nem senha).</summary>
++public sealed class NotificationException(string message, Exception? inner = null) : Exception(message, inner);
++
++/// <summary>Um canal de aviso. Lê a configuração na hora de mandar (mudou pela API, vale no próximo aviso).</summary>
++public interface INotificationChannel
++{
++    /// <summary>"telegram" ou "email" (o nome na API).</summary>
++    string Name { get; }
++
++    /// <summary>Tem o que precisa para mandar (ligado ou não).</summary>
++    bool Configured { get; }
++
++    bool Enabled { get; }
++
++    /// <summary>Manda uma vez; falha = <see cref="NotificationException"/>.</summary>
++    Task SendAsync(AlertMessage message, CancellationToken ct);
++}
++
++/// <summary>
++/// Telegram pela Bot API (<c>sendMessage</c>), texto simples (sem Markdown: nome de câmera com _ ou * não quebra a mensagem).
++/// O endereço é o oficial (<c>Server:TelegramApiUrl</c> troca, para um servidor próprio da Bot API).
++/// </summary>
++public sealed class TelegramChannel(NotificationStore store, IHttpClientFactory http, IOptions<ServerOptions> options) : INotificationChannel
++{
++    public const string HttpClientName = "telegram";
++    public const int MaxText = 4096;
++
++    public string Name => "telegram";
++    public bool Configured => store.Current.TelegramOrDefault.ChatId is not null && store.BotToken() is not null;
++    public bool Enabled => store.Current.TelegramOrDefault.Enabled;
++
++    public async Task SendAsync(AlertMessage message, CancellationToken ct)
++    {
++        var chat = store.Current.TelegramOrDefault.ChatId;
++        var token = store.BotToken();
++        if (chat is null || token is null) throw new NotificationException("Telegram sem token ou sem chat");
++        var text = $"{message.Subject}\n\n{message.Body}";
++        if (text.Length > MaxText) text = text[..(MaxText - 1)] + "…";
++        var url = $"{options.Value.TelegramApiUrl.TrimEnd('/')}/bot{token}/sendMessage";
++        try
++        {
++            using var resp = await http.CreateClient(HttpClientName).PostAsJsonAsync(url,
++                new { chat_id = chat, text, disable_web_page_preview = true }, ct);
++            if (resp.IsSuccessStatusCode) return;
++            throw new NotificationException($"Telegram: HTTP {(int)resp.StatusCode}{Describe(await resp.Content.ReadAsStringAsync(ct))}");
++        }
++        catch (NotificationException) { throw; }
++        catch (Exception ex) when (!ct.IsCancellationRequested)
++        {
++            // o token vai no caminho da URL: nada da mensagem de erro sai sem tirar ele
++            var why = ex is TaskCanceledException ? "sem resposta" : ex.Message.Replace(token, "***", StringComparison.Ordinal);
++            throw new NotificationException($"Telegram: {why}", ex);
++        }
++    }
++
++    /// <summary>O "description" da resposta de erro (ex.: "Bad Request: chat not found").</summary>
++    private static string Describe(string body)
++    {
++        try
++        {
++            using var doc = JsonDocument.Parse(body);
++            return doc.RootElement.TryGetProperty("description", out var d) && d.GetString() is { Length: > 0 } s
++                ? ": " + (s.Length > 200 ? s[..200] : s) : "";
++        }
++        catch (JsonException) { return ""; }
++    }
++}
++
++/// <summary>
++/// E-mail por SMTP (System.Net.Mail: sem pacote novo). STARTTLS ou sem cifra; TLS direto (porta 465) não é suportado por ele,
++/// então use a 587. Texto simples em UTF-8.
++/// </summary>
++public sealed class EmailChannel(NotificationStore store) : INotificationChannel
++{
++    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
++
++    public string Name => "email";
++    public bool Configured => store.Current.EmailOrDefault is { Host: not null, From: not null, Recipients.Count: > 0 } e
++                              && (e.User is null || store.SmtpPassword() is not null);
++    public bool Enabled => store.Current.EmailOrDefault.Enabled;
++
++    public async Task SendAsync(AlertMessage message, CancellationToken ct)
++    {
++        var e = store.Current.EmailOrDefault;
++        if (e.Host is null || e.From is null || e.Recipients.Count == 0) throw new NotificationException("E-mail sem servidor, remetente ou destinatário");
++        using var mail = new MailMessage
++        {
++            From = new MailAddress(e.From), Subject = message.Subject, Body = message.Body,
++            SubjectEncoding = Encoding.UTF8, BodyEncoding = Encoding.UTF8, HeadersEncoding = Encoding.UTF8, IsBodyHtml = false,
++        };
++        foreach (var to in e.Recipients) mail.To.Add(to);
++        using var smtp = new SmtpClient(e.Host, e.Port)
++        {
++            EnableSsl = e.Security == SmtpSecurity.StartTls, DeliveryMethod = SmtpDeliveryMethod.Network, UseDefaultCredentials = false,
++        };
++        if (e.User is not null) smtp.Credentials = new System.Net.NetworkCredential(e.User, store.SmtpPassword());
++        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
++        limit.CancelAfter(Timeout);
++        try { await smtp.SendMailAsync(mail, limit.Token); }
++        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new NotificationException($"E-mail: sem resposta de {e.Host}:{e.Port} em {Timeout.TotalSeconds:0} s"); }
++        catch (Exception ex) when (ex is SmtpException or InvalidOperationException or IOException or System.Net.Sockets.SocketException)
++        {
++            var inner = ex.InnerException is { } i && i.Message != ex.Message ? $" ({i.Message})" : "";
++            throw new NotificationException($"E-mail: {ex.Message}{inner}", ex);
++        }
++    }
++}
+diff --git a/src/ServidorCameras.Server/Notifications/NotificationService.cs b/src/ServidorCameras.Server/Notifications/NotificationService.cs
+new file mode 100644
+index 0000000..5547e9a
+--- /dev/null
++++ b/src/ServidorCameras.Server/Notifications/NotificationService.cs
+@@ -0,0 +1,170 @@
++using System.Collections.Concurrent;
++using ServidorCameras.Core.Cameras;
++using ServidorCameras.Core.Notifications;
++using ServidorCameras.Server.Services;
++
++namespace ServidorCameras.Server.Notifications;
++
++/// <summary>
++/// Avisa por Telegram e e-mail quando uma câmera fica sem imagem e quando volta. Lê os mesmos <c>camera.offline</c>/<c>online</c>
++/// do diário de eventos (o que o webhook e o SSE entregam) e decide pelo <see cref="OfflineAlerts"/> (Core): espera o prazo da
++/// configuração antes de avisar a queda e junta numa mensagem só as câmeras que caíram juntas. Cada canal no seu ritmo, com 3
++/// tentativas: um SMTP lento não atrasa o Telegram, e quem publica o evento nunca espera.
++/// </summary>
++public sealed class NotificationService(EventLog events, NotificationStore store, IEnumerable<INotificationChannel> channels,
++                                        ICameraRepository cameras, TimeProvider time, ILogger<NotificationService> log) : BackgroundService
++{
++    private readonly IReadOnlyList<INotificationChannel> _channels = channels.ToList();
++    private readonly OfflineAlerts _alerts = new();
++    private readonly List<CameraAlert> _pending = []; // voltas esperando o próximo ciclo
++    private readonly Lock _gate = new();
++    private readonly ConcurrentDictionary<string, ChannelStatus> _status = new();
++    private long _seq;
++
++    /// <summary>De quanto em quanto tempo confere o prazo e manda o que juntou.</summary>
++    internal TimeSpan Tick { get; init; } = TimeSpan.FromSeconds(5);
++
++    /// <summary>Espera entre as tentativas (3 tentativas além da primeira, como o webhook).</summary>
++    internal TimeSpan[] Retries { get; init; } = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)];
++
++    /// <summary>Fuso dos horários na mensagem (o da máquina).</summary>
++    internal TimeZoneInfo Zone { get; init; } = TimeZoneInfo.Local;
++
++    /// <summary>Até onde o diário foi lido (para os testes saberem que o evento chegou).</summary>
++    internal long ObservedSeq => Interlocked.Read(ref _seq);
++
++    public ChannelStatus Status(string channel) => _status.GetValueOrDefault(channel) ?? new ChannelStatus();
++
++    public string SiteName => store.Current.SiteName ?? Environment.MachineName;
++
++    /// <summary>
++    /// Manda uma mensagem de teste agora, uma tentativa, pelos canais configurados (ligados ou não; <paramref name="channel"/>
++    /// = só esse). Vazio = nenhum canal configurado.
++    /// </summary>
++    public async Task<IReadOnlyList<NotificationTestResult>> TestAsync(string? channel, CancellationToken ct)
++    {
++        var message = new AlertMessage($"[{SiteName}] Teste de aviso",
++                                       $"Teste dos avisos de câmera às {AlertMessage.Time(time.GetUtcNow(), Zone)}. Se chegou, este canal está certo.\nLocal: {SiteName}");
++        var results = new List<NotificationTestResult>();
++        foreach (var c in _channels.Where(c => c.Configured && (channel is null || c.Name == channel)))
++        {
++            try { await c.SendAsync(message, ct); Mark(c, null); results.Add(new(c.Name, true, null)); }
++            catch (NotificationException ex) { Mark(c, ex.Message); results.Add(new(c.Name, false, ex.Message)); }
++        }
++        return results;
++    }
++
++    public override Task StartAsync(CancellationToken ct)
++    {
++        // marca daqui, antes de o ExecuteAsync rodar (em outra thread): o que entrar no diário depois é lido pelo seq,
++        // mesmo que chegue antes de a assinatura existir
++        Interlocked.Exchange(ref _seq, events.LastSeq);
++        return base.StartAsync(ct);
++    }
++
++    protected override async Task ExecuteAsync(CancellationToken stop)
++    {
++        var reading = ReadEventsAsync(stop);
++        using var timer = new PeriodicTimer(Tick, time);
++        try
++        {
++            while (await timer.WaitForNextTickAsync(stop))
++            {
++                try { await FlushAsync(stop); }
++                catch (Exception ex) when (ex is not OperationCanceledException) { log.LogError(ex, "Avisos: falha ao conferir as câmeras sem imagem"); }
++            }
++        }
++        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
++        await reading;
++    }
++
++    /// <summary>
++    /// Assina o diário; se a assinatura fechar (leitor atrasado), assina de novo e pega pelo seq o que passou no meio.
++    /// </summary>
++    private async Task ReadEventsAsync(CancellationToken stop)
++    {
++        while (!stop.IsCancellationRequested)
++        {
++            using var sub = events.Subscribe();
++            try
++            {
++                var page = events.Read(Interlocked.Read(ref _seq), EventLog.MaxPage, _ => true);
++                foreach (var e in page.Items) Observe(e);
++                await foreach (var e in sub.Reader.ReadAllAsync(stop)) Observe(e);
++                log.LogWarning("Avisos: a escuta dos eventos atrasou e foi refeita");
++            }
++            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
++            catch (Exception ex) { log.LogWarning(ex, "Avisos: falha ao ler o diário de eventos"); await Delay(TimeSpan.FromSeconds(5), stop); }
++        }
++    }
++
++    private void Observe(EventView e)
++    {
++        if (e.Seq <= Interlocked.Read(ref _seq)) return;
++        Interlocked.Exchange(ref _seq, e.Seq);
++        if (e.Camera is not { } cam) return;
++        lock (_gate)
++        {
++            if (e.Event == "camera.offline") _alerts.Offline(cam.Id, cam.Name, e.At);
++            else if (e.Event == "camera.online" && _alerts.Online(cam.Id, cam.Name, e.At) is { } back) _pending.Add(back);
++        }
++    }
++
++    internal async Task FlushAsync(CancellationToken stop)
++    {
++        var ready = _channels.Where(c => c.Enabled && c.Configured).ToList();
++        List<CameraAlert> batch;
++        lock (_gate)
++        {
++            // sem canal: a queda fica esperando (ligar o canal depois ainda avisa quem continua sem imagem)
++            if (ready.Count == 0) { _pending.Clear(); return; }
++            batch = [.. _alerts.Due(time.GetUtcNow(), TimeSpan.FromSeconds(store.Current.OfflineDelaySeconds)), .. _pending];
++            _pending.Clear();
++        }
++        if (batch.Count == 0) return;
++        var keep = new List<CameraAlert>(batch.Count);
++        foreach (var a in batch)
++        {
++            if (await cameras.GetAsync(a.CameraId, stop) is not null) { keep.Add(a); continue; }
++            lock (_gate) _alerts.Forget(a.CameraId); // saiu do cadastro: não é queda
++        }
++        if (keep.Count == 0) return;
++        var message = AlertMessage.Build(SiteName, keep, Zone);
++        log.LogInformation("Avisos: {Subject} (por {Channels})", message.Subject, string.Join(", ", ready.Select(c => c.Name)));
++        foreach (var c in ready) _ = DeliverAsync(c, message, stop);
++    }
++
++    private async Task DeliverAsync(INotificationChannel c, AlertMessage message, CancellationToken stop)
++    {
++        for (var attempt = 0; ; attempt++)
++        {
++            try { await c.SendAsync(message, stop); Mark(c, null); return; }
++            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
++            catch (Exception ex)
++            {
++                var why = ex is NotificationException ? ex.Message : $"{c.Name}: {ex.Message}";
++                Mark(c, why);
++                if (attempt >= Retries.Length)
++                {
++                    log.LogError("Avisos: {Channel} desistiu de \"{Subject}\" depois de {N} tentativas: {Error}", c.Name, message.Subject, attempt + 1, why);
++                    return;
++                }
++                log.LogWarning("Avisos: {Channel} falhou ({Error}); tenta de novo", c.Name, why);
++            }
++            if (!await Delay(Retries[attempt], stop)) return;
++        }
++    }
++
++    private void Mark(INotificationChannel c, string? error)
++    {
++        var now = time.GetUtcNow();
++        _status.AddOrUpdate(c.Name, _ => error is null ? new(now) : new(null, now, error),
++                            (_, s) => error is null ? s with { LastSentAt = now } : s with { LastErrorAt = now, LastError = error });
++    }
++
++    private async Task<bool> Delay(TimeSpan d, CancellationToken stop)
++    {
++        try { await Task.Delay(d, time, stop); return true; }
++        catch (OperationCanceledException) { return false; }
++    }
++}
+diff --git a/src/ServidorCameras.Server/Notifications/NotificationSettings.cs b/src/ServidorCameras.Server/Notifications/NotificationSettings.cs
+new file mode 100644
+index 0000000..096b8d1
+--- /dev/null
++++ b/src/ServidorCameras.Server/Notifications/NotificationSettings.cs
+@@ -0,0 +1,137 @@
++using System.Net.Mail;
++using System.Text.RegularExpressions;
++
++namespace ServidorCameras.Server.Notifications;
++
++public static class SmtpSecurity
++{
++    /// <summary>STARTTLS (porta 587, o comum): a senha só passa depois de cifrar; servidor sem STARTTLS = recusa, não cai para texto aberto.</summary>
++    public const string StartTls = "starttls";
++    /// <summary>Sem cifra: só relay da rede local sem senha (a senha em texto aberto é recusada na validação).</summary>
++    public const string None = "none";
++}
++
++/// <summary>Telegram: o bot (token, guardado à parte e cifrado) manda para <see cref="ChatId"/> (número do chat/grupo ou @canal).</summary>
++public sealed record TelegramSettings(bool Enabled = false, string? ChatId = null);
++
++/// <summary>E-mail por SMTP. A senha fica à parte e cifrada.</summary>
++public sealed record EmailSettings(bool Enabled = false, string? Host = null, int Port = 587, string Security = SmtpSecurity.StartTls,
++                                   string? User = null, string? From = null, IReadOnlyList<string>? To = null)
++{
++    public IReadOnlyList<string> Recipients => To ?? [];
++}
++
++/// <summary>
++/// Avisos de câmera sem imagem e de volta. <see cref="OfflineDelaySeconds"/>: quanto tempo sem imagem antes de avisar (0 = no
++/// próximo ciclo, ~5 s). <see cref="SiteName"/>: o nome do local na mensagem (vazio = nome da máquina).
++/// </summary>
++public sealed record NotificationSettings(int OfflineDelaySeconds = 60, string? SiteName = null,
++                                          TelegramSettings? Telegram = null, EmailSettings? Email = null)
++{
++    public TelegramSettings TelegramOrDefault => Telegram ?? new();
++    public EmailSettings EmailOrDefault => Email ?? new();
++}
++
++/// <summary>Segredos no pedido: null = manter o salvo; "" = apagar.</summary>
++public sealed record TelegramInput(bool Enabled = false, string? ChatId = null, string? BotToken = null);
++
++public sealed record EmailInput(bool Enabled = false, string? Host = null, int Port = 587, string? Security = null, string? User = null,
++                                string? Password = null, string? From = null, IReadOnlyList<string>? To = null);
++
++public sealed record NotificationInput(int OfflineDelaySeconds = 60, string? SiteName = null, TelegramInput? Telegram = null, EmailInput? Email = null);
++
++/// <summary>Última entrega de cada canal (em memória: zera quando o hub reinicia).</summary>
++public sealed record ChannelStatus(DateTimeOffset? LastSentAt = null, DateTimeOffset? LastErrorAt = null, string? LastError = null);
++
++public sealed record TelegramView(bool Enabled, string? ChatId, bool HasBotToken, ChannelStatus Status);
++
++public sealed record EmailView(bool Enabled, string? Host, int Port, string Security, string? User, bool HasPassword, string? From,
++                               IReadOnlyList<string> To, ChannelStatus Status);
++
++/// <summary>Como sai na API: os segredos só como "tem"/"não tem".</summary>
++public sealed record NotificationView(int OfflineDelaySeconds, string? SiteName, string EffectiveSiteName, TelegramView Telegram, EmailView Email);
++
++public sealed record NotificationTestInput(string? Channel = null);
++
++public sealed record NotificationTestResult(string Channel, bool Ok, string? Error);
++
++/// <summary>Regras do que pode ser salvo (puras: sem banco, sem rede).</summary>
++public static partial class NotificationRules
++{
++    public const int MaxDelaySeconds = 86_400;
++    public const int MaxRecipients = 20;
++
++    [GeneratedRegex(@"^-?\d{1,20}$|^@[A-Za-z][A-Za-z0-9_]{4,31}$")]
++    private static partial Regex ChatIdPattern();
++
++    [GeneratedRegex(@"^\d{1,20}:[A-Za-z0-9_-]{20,100}$")]
++    private static partial Regex BotTokenPattern();
++
++    [GeneratedRegex(@"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$|^\[[0-9A-Fa-f:.]+\]$")]
++    private static partial Regex HostPattern();
++
++    /// <summary>
++    /// Junta o pedido com o salvo e confere. <paramref name="token"/> e <paramref name="password"/>: os segredos salvos na entrada,
++    /// os que ficam na saída. Com erro, a saída não vale.
++    /// </summary>
++    public static IReadOnlyList<string> Merge(NotificationSettings saved, NotificationInput input,
++                                              ref string? token, ref string? password, out NotificationSettings result)
++    {
++        var errors = new List<string>();
++        var t = input.Telegram ?? new TelegramInput();
++        var m = input.Email ?? new EmailInput();
++        var oldEmail = saved.EmailOrDefault;
++
++        if (input.OfflineDelaySeconds is < 0 or > MaxDelaySeconds)
++            errors.Add($"offlineDelaySeconds: de 0 a {MaxDelaySeconds}");
++        var site = Clean(input.SiteName);
++        if (site is { Length: > 80 }) errors.Add("siteName: até 80 caracteres");
++
++        // Telegram
++        var chat = Clean(t.ChatId);
++        if (t.BotToken is not null) token = Clean(t.BotToken);
++        if (chat is not null && !ChatIdPattern().IsMatch(chat))
++            errors.Add("telegram.chatId: o número do chat ou do grupo (ex.: 123456789 ou -1001234567890) ou o @canal");
++        if (token is not null && !BotTokenPattern().IsMatch(token))
++            errors.Add("telegram.botToken: o token que o @BotFather mostra (ex.: 123456789:AAE…)");
++        if (t.Enabled && (chat is null || token is null))
++            errors.Add("telegram: para ligar, informe o botToken e o chatId");
++
++        // e-mail
++        var host = Clean(m.Host);
++        var user = Clean(m.User);
++        var from = Clean(m.From);
++        var security = (Clean(m.Security) ?? SmtpSecurity.StartTls).ToLowerInvariant();
++        var to = (m.To ?? []).Select(Clean).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
++        if (m.Password is not null) password = m.Password.Length == 0 ? null : m.Password;
++        else if (password is not null && user is null) password = null; // sem usuário não há senha a guardar
++        else if (password is not null && (!Same(host, oldEmail.Host) || m.Port != oldEmail.Port || !Same(user, oldEmail.User)
++                                          || security != oldEmail.Security))
++            // a senha salva só vai para o servidor e o usuário para os quais foi digitada: quem troca o servidor não a desvia
++            errors.Add("email.password: o servidor ou o usuário mudou; informe a senha de novo");
++
++        if (host is not null && !HostPattern().IsMatch(host)) errors.Add("email.host: nome ou IP do servidor SMTP");
++        if (m.Port is < 1 or > 65535) errors.Add("email.port: de 1 a 65535 (587 para STARTTLS)");
++        if (security is not (SmtpSecurity.StartTls or SmtpSecurity.None)) errors.Add("email.security: starttls ou none");
++        if (user is { Length: > 256 }) errors.Add("email.user: até 256 caracteres");
++        if (password is not null && user is null) errors.Add("email.password: só com email.user");
++        if (password is not null && security == SmtpSecurity.None) errors.Add("email.security: com senha, só starttls (a senha não passa em texto aberto)");
++        if (from is not null && !IsAddress(from)) errors.Add("email.from: endereço de e-mail");
++        if (to.Count > MaxRecipients) errors.Add($"email.to: até {MaxRecipients} destinatários");
++        foreach (var bad in to.Where(a => !IsAddress(a))) errors.Add($"email.to: \"{bad}\" não é um endereço de e-mail");
++        if (m.Enabled && (host is null || from is null || to.Count == 0))
++            errors.Add("email: para ligar, informe host, from e ao menos um endereço em to");
++        if (m.Enabled && user is not null && password is null) errors.Add("email: com usuário, informe a senha");
++
++        result = new NotificationSettings(input.OfflineDelaySeconds, site, new TelegramSettings(t.Enabled, chat),
++                                          new EmailSettings(m.Enabled, host, m.Port, security, user, from, to));
++        return errors;
++    }
++
++    private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
++
++    private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
++
++    private static bool IsAddress(string s) =>
++        s.Length <= 254 && MailAddress.TryCreate(s, out var a) && a.Address == s && a.Host.Contains('.', StringComparison.Ordinal);
++}
+diff --git a/src/ServidorCameras.Server/Notifications/NotificationStore.cs b/src/ServidorCameras.Server/Notifications/NotificationStore.cs
+new file mode 100644
+index 0000000..2b86431
+--- /dev/null
++++ b/src/ServidorCameras.Server/Notifications/NotificationStore.cs
+@@ -0,0 +1,55 @@
++using System.Text.Json;
++using Microsoft.AspNetCore.DataProtection;
++using ServidorCameras.Server.Storage;
++
++namespace ServidorCameras.Server.Notifications;
++
++/// <summary>
++/// Configuração dos avisos na tabela meta do cameras.db (uma linha, sem migração; o backup leva). O token do bot e a senha do
++/// SMTP vão cifrados pelo Data Protection, como as senhas das câmeras, e nunca saem pela API.
++/// </summary>
++public sealed class NotificationStore(SqliteDatabase db, IDataProtectionProvider dataProtection)
++{
++    private const string MetaKey = "notifications";
++    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
++    private readonly IDataProtector _protector = dataProtection.CreateProtector("ServidorCameras.Notifications.v1");
++    private readonly Lock _gate = new();
++    private Saved? _cache;
++
++    private sealed record Saved(NotificationSettings Settings, string? BotToken = null, string? SmtpPassword = null);
++
++    public NotificationSettings Current => Load().Settings;
++
++    public string? BotToken() => Unprotect(Load().BotToken);
++
++    public string? SmtpPassword() => Unprotect(Load().SmtpPassword);
++
++    /// <summary>Confere e salva; com erro, nada muda.</summary>
++    public IReadOnlyList<string> Save(NotificationInput input)
++    {
++        lock (_gate)
++        {
++            var saved = Load();
++            var token = Unprotect(saved.BotToken);
++            var password = Unprotect(saved.SmtpPassword);
++            var errors = NotificationRules.Merge(saved.Settings, input, ref token, ref password, out var settings);
++            if (errors.Count > 0) return errors;
++            var next = new Saved(settings, Protect(token), Protect(password));
++            db.SetMeta(MetaKey, JsonSerializer.Serialize(next, Json));
++            _cache = next;
++            return [];
++        }
++    }
++
++    private Saved Load()
++    {
++        lock (_gate)
++            return _cache ??= db.GetMeta(MetaKey) is { Length: > 0 } v
++                ? JsonSerializer.Deserialize<Saved>(v, Json) ?? new Saved(new NotificationSettings())
++                : new Saved(new NotificationSettings());
++    }
++
++    private string? Protect(string? s) => s is null ? null : _protector.Protect(s);
++
++    private string? Unprotect(string? s) => s is null ? null : _protector.Unprotect(s);
++}
+diff --git a/src/ServidorCameras.Server/ServerOptions.cs b/src/ServidorCameras.Server/ServerOptions.cs
+index 04abdea..cae5439 100644
+--- a/src/ServidorCameras.Server/ServerOptions.cs
++++ b/src/ServidorCameras.Server/ServerOptions.cs
+@@ -60,6 +60,8 @@ public sealed class ServerOptions
+     /// pareamento pode mandar o endereço. Sem pareamento, o hub nunca fala com a central.
+     /// </summary>
+     public string CentralUrl { get; set; } = "";
++    /// <summary>Bot API do Telegram para os avisos de câmera (docs/integracao.md, "Avisos"); só muda com servidor próprio da Bot API.</summary>
++    public string TelegramApiUrl { get; set; } = "https://api.telegram.org";
+     public int ReconcileSeconds { get; set; } = 10;
+     public int RetentionMinutes { get; set; } = 5;
+     /// <summary>Ponto de partida: depois de salvas pela API (/system/settings), valem as do banco (SettingsStore).</summary>
+diff --git a/src/ServidorCameras.Server/Services/AuditActions.cs b/src/ServidorCameras.Server/Services/AuditActions.cs
+index 6bbd419..ce56765 100644
+--- a/src/ServidorCameras.Server/Services/AuditActions.cs
++++ b/src/ServidorCameras.Server/Services/AuditActions.cs
+@@ -38,6 +38,8 @@ public static class AuditActions
+         [("PUT", $"{Api}/me/password")] = "password.changed",
+         [("DELETE", $"{Api}/sessions/current")] = "logout",
+         [("PUT", $"{Api}/system/settings")] = "settings.changed",
++        [("PUT", $"{Api}/notifications/")] = "notifications.changed",
++        [("POST", $"{Api}/notifications/test")] = "notifications.test",
+         [("POST", $"{Api}/system/retention/run")] = "retention.run",
+         [("POST", $"{Api}/system/retention/resume")] = "retention.resumed",
+         [("POST", $"{Api}/system/sync")] = "engine.sync",
+diff --git a/tests/ServidorCameras.Core.Tests/OfflineAlertsTests.cs b/tests/ServidorCameras.Core.Tests/OfflineAlertsTests.cs
+new file mode 100644
+index 0000000..fa6a647
+--- /dev/null
++++ b/tests/ServidorCameras.Core.Tests/OfflineAlertsTests.cs
+@@ -0,0 +1,100 @@
++using ServidorCameras.Core.Notifications;
++
++namespace ServidorCameras.Core.Tests;
++
++public class OfflineAlertsTests
++{
++    private static readonly DateTimeOffset T = new(2026, 11, 24, 17, 0, 0, TimeSpan.Zero);
++    private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
++
++    [Fact]
++    public void Queda_so_vira_aviso_depois_do_prazo_e_uma_vez_so()
++    {
++        var a = new OfflineAlerts();
++        a.Offline("entrada", "Entrada", T);
++        Assert.Empty(a.Due(T.AddSeconds(59), Minute));
++        var due = Assert.Single(a.Due(T.AddSeconds(60), Minute));
++        Assert.Equal(new CameraAlert(AlertKind.Offline, "entrada", "Entrada", T, T.AddSeconds(60)), due);
++        Assert.Empty(a.Due(T.AddHours(1), Minute)); // não repete
++    }
++
++    [Fact]
++    public void Volta_antes_do_prazo_nao_avisa_nada()
++    {
++        var a = new OfflineAlerts();
++        a.Offline("entrada", null, T);
++        Assert.Null(a.Online("entrada", null, T.AddSeconds(20)));
++        Assert.Empty(a.Due(T.AddHours(1), Minute));
++        Assert.Empty(a.DownCameras);
++    }
++
++    [Fact]
++    public void Volta_depois_do_aviso_diz_quanto_tempo_ficou_sem_imagem()
++    {
++        var a = new OfflineAlerts();
++        a.Offline("entrada", "Entrada", T);
++        a.Due(T.AddMinutes(2), Minute);
++        var back = a.Online("entrada", "Entrada", T.AddMinutes(7));
++        Assert.Equal(new CameraAlert(AlertKind.Online, "entrada", "Entrada", T, T.AddMinutes(7)), back);
++        Assert.Null(a.Online("entrada", "Entrada", T.AddMinutes(8))); // voltar de novo sem cair não avisa
++    }
++
++    [Fact]
++    public void Cair_de_novo_antes_de_voltar_conta_da_primeira_queda()
++    {
++        var a = new OfflineAlerts();
++        a.Offline("entrada", null, T);
++        a.Offline("entrada", "Entrada", T.AddSeconds(50));
++        var due = Assert.Single(a.Due(T.AddSeconds(60), Minute));
++        Assert.Equal(T, due.DownSince);
++        Assert.Equal("Entrada", due.Label);
++    }
++
++    [Fact]
++    public void Prazo_zero_avisa_na_proxima_conferencia_e_varias_saem_em_ordem_de_queda()
++    {
++        var a = new OfflineAlerts();
++        a.Offline("b", null, T.AddSeconds(2));
++        a.Offline("a", null, T.AddSeconds(1));
++        a.Offline("c", null, T.AddSeconds(2));
++        Assert.Equal(["a", "b", "c"], a.Due(T.AddSeconds(2), TimeSpan.Zero).Select(x => x.CameraId));
++    }
++
++    [Fact]
++    public void Camera_esquecida_nao_avisa_nem_volta()
++    {
++        var a = new OfflineAlerts();
++        a.Offline("entrada", null, T);
++        a.Forget("entrada");
++        Assert.Empty(a.Due(T.AddHours(1), Minute));
++        Assert.Null(a.Online("entrada", null, T.AddHours(2)));
++    }
++
++    [Fact]
++    public void Mensagem_junta_quedas_e_voltas_com_hora_local_e_sem_nome_usa_o_id()
++    {
++        var brasilia = TimeZoneInfo.CreateCustomTimeZone("BRT", TimeSpan.FromHours(-3), "BRT", "BRT");
++        var m = AlertMessage.Build("Condomínio Sol", [
++            new CameraAlert(AlertKind.Offline, "entrada", "Entrada", T, T.AddMinutes(1)),
++            new CameraAlert(AlertKind.Offline, "garagem", null, T.AddSeconds(3), T.AddMinutes(1)),
++            new CameraAlert(AlertKind.Online, "portao", "Portão", T.AddHours(-2).AddMinutes(-5), T),
++        ], brasilia);
++        Assert.Equal("[Condomínio Sol] 2 câmeras sem imagem; Portão voltou", m.Subject);
++        Assert.Contains("- Entrada: desde 24/11/2026 14:00:00", m.Body, StringComparison.Ordinal);
++        Assert.Contains("- garagem: desde 24/11/2026 14:00:03", m.Body, StringComparison.Ordinal);
++        Assert.Contains("- Portão: às 24/11/2026 14:00:00, depois de 2 h 05 min sem imagem", m.Body, StringComparison.Ordinal);
++        Assert.EndsWith("Local: Condomínio Sol", m.Body, StringComparison.Ordinal);
++
++        var one = AlertMessage.Build("Sol", [new CameraAlert(AlertKind.Offline, "entrada", "Entrada", T, T)], brasilia);
++        Assert.Equal("[Sol] Entrada sem imagem", one.Subject);
++        Assert.StartsWith("Câmera sem imagem:", one.Body, StringComparison.Ordinal);
++    }
++
++    [Theory]
++    [InlineData(40, "40 s")]
++    [InlineData(300, "5 min")]
++    [InlineData(7500, "2 h 05 min")]
++    [InlineData(273600, "3 d 4 h")]
++    [InlineData(-5, "0 s")]
++    public void Duracao_legivel(int seconds, string text) => Assert.Equal(text, AlertMessage.Duration(TimeSpan.FromSeconds(seconds)));
++}
+diff --git a/tests/ServidorCameras.Server.Tests/NotificationTests.cs b/tests/ServidorCameras.Server.Tests/NotificationTests.cs
+new file mode 100644
+index 0000000..2df6ee2
+--- /dev/null
++++ b/tests/ServidorCameras.Server.Tests/NotificationTests.cs
+@@ -0,0 +1,401 @@
++using System.Net;
++using System.Net.Sockets;
++using System.Text;
++using System.Text.Json;
++using Microsoft.AspNetCore.DataProtection;
++using Microsoft.Extensions.Logging.Abstractions;
++using Microsoft.Extensions.Options;
++using ServidorCameras.Core.Notifications;
++using ServidorCameras.Server.Notifications;
++using ServidorCameras.Server.Services;
++using ServidorCameras.Server.Storage;
++
++namespace ServidorCameras.Server.Tests;
++
++/// <summary>
++/// Avisos por Telegram e e-mail. Nada sai da máquina: o Telegram fala com um HttpMessageHandler falso e o e-mail com um
++/// servidor SMTP falso no loopback; o serviço é testado com canais falsos.
++/// </summary>
++public sealed class NotificationTests : IDisposable
++{
++    private const string Token = "123456789:AAEhBP0av28AbCdEfGhIjKlMnOpQrStUvWx";
++    private readonly string _dir = Directory.CreateTempSubdirectory("servidor-cameras-tests-").FullName;
++    private readonly CancellationTokenSource _cts = new();
++    private readonly EphemeralDataProtectionProvider _keys = new();
++    private readonly SqliteDatabase _db;
++    private readonly NotificationStore _store;
++
++    public NotificationTests()
++    {
++        _db = new SqliteDatabase(Path.Combine(_dir, "cameras.db"));
++        _store = new NotificationStore(_db, _keys);
++    }
++
++    public void Dispose()
++    {
++        _cts.Cancel();
++        TestSqlite.ClearPools(_dir);
++        try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
++    }
++
++    private static NotificationInput Email(string host = "smtp.exemplo.com.br", int port = 587, string? user = "avisos@exemplo.com.br",
++                                           string? password = "s3nha", string security = "starttls", bool enabled = true) =>
++        new(Email: new EmailInput(enabled, host, port, security, user, password, "avisos@exemplo.com.br", ["portaria@exemplo.com.br"]));
++
++    // ---------- regras e armazenamento ----------
++
++    [Fact]
++    public void Telegram_ligado_pede_token_e_chat_validos()
++    {
++        Assert.Contains(_store.Save(new(Telegram: new TelegramInput(true, "123"))), e => e.StartsWith("telegram:", StringComparison.Ordinal));
++        Assert.Contains(_store.Save(new(Telegram: new TelegramInput(true, "123", "nao-e-token"))), e => e.StartsWith("telegram.botToken", StringComparison.Ordinal));
++        Assert.Contains(_store.Save(new(Telegram: new TelegramInput(true, "chat errado", Token))), e => e.StartsWith("telegram.chatId", StringComparison.Ordinal));
++        Assert.Empty(_store.Save(new(Telegram: new TelegramInput(true, "-1001234567890", Token))));
++        Assert.Empty(_store.Save(new(Telegram: new TelegramInput(true, "@portaria_sol", null)))); // token null: mantém o salvo
++        Assert.Equal(Token, _store.BotToken());
++        Assert.Equal("@portaria_sol", _store.Current.TelegramOrDefault.ChatId);
++    }
++
++    [Fact]
++    public void Segredos_ficam_cifrados_no_banco_e_vazio_apaga()
++    {
++        Assert.Empty(_store.Save(new NotificationInput(Telegram: new TelegramInput(true, "123", Token)) with { Email = Email().Email }));
++        var raw = _db.GetMeta("notifications")!;
++        Assert.DoesNotContain(Token, raw, StringComparison.Ordinal);
++        Assert.DoesNotContain("s3nha", raw, StringComparison.Ordinal);
++
++        var reopened = new NotificationStore(_db, _keys); // lê do banco
++        Assert.Equal(Token, reopened.BotToken());
++        Assert.Equal("s3nha", reopened.SmtpPassword());
++
++        Assert.Empty(reopened.Save(new(Telegram: new TelegramInput(false, "123", ""))));
++        Assert.Null(reopened.BotToken());
++        Assert.Null(reopened.SmtpPassword()); // o pedido sem e-mail apaga a configuração do e-mail; a senha (null = manter) só fica se o servidor for o mesmo
++    }
++
++    [Fact]
++    public void Senha_salva_nao_vai_para_outro_servidor_nem_outro_usuario()
++    {
++        Assert.Empty(_store.Save(Email()));
++        Assert.Empty(_store.Save(Email(password: null))); // mesmo servidor: mantém
++        Assert.Equal("s3nha", _store.SmtpPassword());
++        Assert.Contains(_store.Save(Email(host: "smtp.outro.com", password: null)), e => e.StartsWith("email.password", StringComparison.Ordinal));
++        Assert.Contains(_store.Save(Email(port: 2525, password: null)), e => e.StartsWith("email.password", StringComparison.Ordinal));
++        Assert.Contains(_store.Save(Email(user: "outro@exemplo.com.br", password: null)), e => e.StartsWith("email.password", StringComparison.Ordinal));
++        Assert.Equal("smtp.exemplo.com.br", _store.Current.EmailOrDefault.Host); // com erro, nada mudou
++        Assert.Empty(_store.Save(Email(host: "smtp.outro.com", password: "nova")));
++        Assert.Equal("nova", _store.SmtpPassword());
++    }
++
++    [Fact]
++    public void Email_confere_enderecos_porta_e_senha_so_com_starttls()
++    {
++        Assert.Contains(_store.Save(Email(security: "none")), e => e.Contains("só starttls", StringComparison.Ordinal));
++        Assert.Contains(_store.Save(Email(security: "ssl")), e => e.StartsWith("email.security", StringComparison.Ordinal));
++        Assert.Contains(_store.Save(Email(port: 0)), e => e.StartsWith("email.port", StringComparison.Ordinal));
++        Assert.Contains(_store.Save(Email(host: "smtp exemplo")), e => e.StartsWith("email.host", StringComparison.Ordinal));
++        Assert.Contains(_store.Save(Email(user: null)), e => e.Contains("só com email.user", StringComparison.Ordinal));
++        Assert.Contains(_store.Save(Email(password: null)), e => e.Contains("informe a senha", StringComparison.Ordinal));
++        var badTo = new NotificationInput(Email: new EmailInput(true, "smtp.x.com", To: ["portaria", "ok@x.com"], From: "a@x.com"));
++        Assert.Contains(_store.Save(badTo), e => e.Contains("\"portaria\"", StringComparison.Ordinal));
++        Assert.Contains(_store.Save(new(Email: new EmailInput(true, "smtp.x.com", From: "a@x.com"))), e => e.StartsWith("email:", StringComparison.Ordinal));
++        Assert.Contains(_store.Save(new(OfflineDelaySeconds: -1)), e => e.StartsWith("offlineDelaySeconds", StringComparison.Ordinal));
++        // relay da rede local sem senha e sem cifra
++        Assert.Empty(_store.Save(new(Email: new EmailInput(true, "192.168.0.5", 25, "none", null, null, "hub@x.com", ["a@x.com", " A@x.com "]))));
++        Assert.Equal(["a@x.com"], _store.Current.EmailOrDefault.Recipients);
++    }
++
++    // ---------- Telegram ----------
++
++    private sealed class FakeTelegram(HttpStatusCode status = HttpStatusCode.OK, string body = """{"ok":true}""") : HttpMessageHandler, IHttpClientFactory
++    {
++        public List<(Uri Uri, JsonElement Body)> Requests { get; } = [];
++        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
++        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
++        {
++            Requests.Add((request.RequestUri!, JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)).RootElement.Clone()));
++            return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
++        }
++    }
++
++    private TelegramChannel Telegram(FakeTelegram fake) =>
++        new(_store, fake, Options.Create(new ServerOptions { TelegramApiUrl = "https://telegram.invalid/" }));
++
++    [Fact]
++    public async Task Telegram_manda_texto_simples_para_o_chat_pelo_bot()
++    {
++        Assert.Empty(_store.Save(new(Telegram: new TelegramInput(true, "-1001234567890", Token))));
++        var fake = new FakeTelegram();
++        var channel = Telegram(fake);
++        Assert.True(channel.Configured && channel.Enabled);
++
++        await channel.SendAsync(new AlertMessage("[Sol] Entrada sem imagem", "Câmera sem imagem:\n- Entrada_1 *externa*"), _cts.Token);
++
++        var (uri, body) = Assert.Single(fake.Requests);
++        Assert.Equal($"https://telegram.invalid/bot{Token}/sendMessage", uri.ToString());
++        Assert.Equal("-1001234567890", body.GetProperty("chat_id").GetString());
++        Assert.Equal("[Sol] Entrada sem imagem\n\nCâmera sem imagem:\n- Entrada_1 *externa*", body.GetProperty("text").GetString());
++        Assert.False(body.TryGetProperty("parse_mode", out _)); // texto simples: _ e * do nome não viram formatação
++    }
++
++    [Fact]
++    public async Task Telegram_recusado_traz_o_motivo_sem_o_token()
++    {
++        Assert.Empty(_store.Save(new(Telegram: new TelegramInput(true, "123", Token))));
++        var fake = new FakeTelegram(HttpStatusCode.BadRequest, """{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}""");
++        var ex = await Assert.ThrowsAsync<NotificationException>(() => Telegram(fake).SendAsync(new AlertMessage("a", "b"), _cts.Token));
++        Assert.Equal("Telegram: HTTP 400: Bad Request: chat not found", ex.Message);
++        Assert.DoesNotContain(Token, ex.Message, StringComparison.Ordinal);
++    }
++
++    // ---------- e-mail ----------
++
++    /// <summary>Servidor SMTP de mentira no loopback: aceita uma conexão, responde o mínimo e guarda o que recebeu.</summary>
++    private sealed class FakeSmtp : IDisposable
++    {
++        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
++        public List<string> Commands { get; } = [];
++        public StringBuilder Data { get; } = new();
++        public Task Run { get; }
++        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
++
++        public FakeSmtp()
++        {
++            _listener.Start();
++            Run = Serve();
++        }
++
++        private async Task Serve()
++        {
++            using var client = await _listener.AcceptTcpClientAsync();
++            using var stream = client.GetStream();
++            using var reader = new StreamReader(stream, Encoding.ASCII);
++            await using var writer = new StreamWriter(stream, Encoding.ASCII) { NewLine = "\r\n", AutoFlush = true };
++            await writer.WriteLineAsync("220 fake ESMTP");
++            while (await reader.ReadLineAsync() is { } line)
++            {
++                Commands.Add(line);
++                var verb = line.Split(' ')[0].ToUpperInvariant();
++                if (verb is "EHLO" or "HELO") await writer.WriteLineAsync("250 fake"); // sem STARTTLS nem AUTH
++                else if (verb is "MAIL" or "RCPT" or "RSET" or "NOOP") await writer.WriteLineAsync("250 OK");
++                else if (verb == "DATA")
++                {
++                    await writer.WriteLineAsync("354 manda");
++                    while (await reader.ReadLineAsync() is { } d && d != ".") Data.AppendLine(d);
++                    await writer.WriteLineAsync("250 OK guardado");
++                }
++                else if (verb == "QUIT") { await writer.WriteLineAsync("221 tchau"); break; }
++                else await writer.WriteLineAsync("502 não");
++            }
++        }
++
++        public void Dispose() => _listener.Stop();
++    }
++
++    [Fact]
++    public async Task Email_entrega_ao_servidor_smtp_com_remetente_e_destinatarios()
++    {
++        using var smtp = new FakeSmtp();
++        Assert.Empty(_store.Save(new(Email: new EmailInput(true, "127.0.0.1", smtp.Port, "none", null, null, "hub@exemplo.com.br",
++                                                           ["portaria@exemplo.com.br", "sindico@exemplo.com.br"]))));
++        var channel = new EmailChannel(_store);
++        Assert.True(channel.Configured && channel.Enabled);
++
++        await channel.SendAsync(new AlertMessage("[Sol] Entrada sem imagem", "Camera sem imagem: Entrada"), _cts.Token);
++        await smtp.Run.WaitAsync(TimeSpan.FromSeconds(10));
++
++        Assert.Contains("MAIL FROM:<hub@exemplo.com.br>", smtp.Commands);
++        Assert.Contains("RCPT TO:<portaria@exemplo.com.br>", smtp.Commands);
++        Assert.Contains("RCPT TO:<sindico@exemplo.com.br>", smtp.Commands);
++        Assert.DoesNotContain(smtp.Commands, c => c.StartsWith("AUTH", StringComparison.OrdinalIgnoreCase));
++        Assert.Contains("Subject: ", smtp.Data.ToString(), StringComparison.Ordinal);
++    }
++
++    [Fact]
++    public async Task Email_com_starttls_nao_cai_para_texto_aberto_quando_o_servidor_nao_oferece()
++    {
++        using var smtp = new FakeSmtp();
++        Assert.Empty(_store.Save(new(Email: new EmailInput(true, "127.0.0.1", smtp.Port, "starttls", "hub@exemplo.com.br", "s3nha",
++                                                           "hub@exemplo.com.br", ["portaria@exemplo.com.br"]))));
++        await Assert.ThrowsAsync<NotificationException>(() => new EmailChannel(_store).SendAsync(new AlertMessage("a", "b"), _cts.Token));
++        Assert.DoesNotContain(smtp.Commands, c => c.StartsWith("AUTH", StringComparison.OrdinalIgnoreCase) || c.StartsWith("MAIL", StringComparison.OrdinalIgnoreCase));
++    }
++
++    // ---------- serviço ----------
++
++    private sealed class FakeChannel(string name, int failures = 0) : INotificationChannel
++    {
++        private int _failures = failures;
++        public string Name => name;
++        public bool Configured { get; set; } = true;
++        public bool Enabled { get; set; } = true;
++        public List<AlertMessage> Sent { get; } = [];
++        public int Attempts;
++
++        public Task SendAsync(AlertMessage message, CancellationToken ct)
++        {
++            lock (Sent)
++            {
++                Attempts++;
++                if (_failures-- > 0) throw new NotificationException($"{name}: fora do ar");
++                Sent.Add(message);
++            }
++            return Task.CompletedTask;
++        }
++
++        public async Task<AlertMessage> Next(int count = 1)
++        {
++            for (var i = 0; i < 250; i++)
++            {
++                lock (Sent) if (Sent.Count >= count) return Sent[count - 1];
++                await Task.Delay(20);
++            }
++            throw new TimeoutException($"{name}: nada chegou");
++        }
++    }
++
++    private sealed class Clock : TimeProvider
++    {
++        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
++        public override DateTimeOffset GetUtcNow() => Now;
++    }
++
++    private sealed record Hub(EventLog Events, NotificationService Service, Clock Clock, SqliteCameraRepository Cameras);
++
++    private async Task<Hub> Start(params INotificationChannel[] channels)
++    {
++        var cams = new SqliteCameraRepository(_db, _keys, TestDrivers.Registry, NullLogger<SqliteCameraRepository>.Instance);
++        await cams.UpsertAsync(TestDrivers.Rtsp("entrada", "rtsp://x/y", "Entrada"));
++        await cams.UpsertAsync(TestDrivers.Rtsp("garagem", "rtsp://x/z", "Garagem"));
++        var hooks = new WebhookDispatcher(new IntegrationStore(_db, _keys), cams, new WebhookDeliveryStore(_db), new NoHttp(), NullLogger<WebhookDispatcher>.Instance);
++        var events = new EventLog(_db, cams, hooks, NullLogger<EventLog>.Instance);
++        await events.StartAsync(_cts.Token);
++        var clock = new Clock();
++        var service = new NotificationService(events, _store, channels, cams, clock, NullLogger<NotificationService>.Instance)
++        {
++            Tick = TimeSpan.FromHours(1), // o teste chama FlushAsync na hora que quer
++            Retries = [TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(10)],
++            Zone = TimeZoneInfo.Utc,
++        };
++        Assert.Empty(_store.Save(new(OfflineDelaySeconds: 60, SiteName: "Condomínio Sol")));
++        await service.StartAsync(_cts.Token);
++        for (var i = 0; i < 100 && service.ObservedSeq < events.LastSeq; i++) await Task.Delay(10);
++        return new Hub(events, service, clock, cams);
++    }
++
++    private sealed class NoHttp : IHttpClientFactory
++    {
++        public HttpClient CreateClient(string name) => throw new InvalidOperationException("sem rede nos testes");
++    }
++
++    private static async Task Publish(Hub hub, params HubEvent[] events)
++    {
++        var target = hub.Events.LastSeq + events.Length;
++        foreach (var e in events) hub.Events.Publish(e);
++        for (var i = 0; i < 250 && hub.Service.ObservedSeq < target; i++) await Task.Delay(20);
++        Assert.Equal(target, hub.Service.ObservedSeq);
++    }
++
++    [Fact]
++    public async Task Queda_avisa_depois_do_prazo_em_todos_os_canais_e_a_volta_tambem()
++    {
++        var telegram = new FakeChannel("telegram");
++        var email = new FakeChannel("email");
++        var hub = await Start(telegram, email);
++
++        await Publish(hub, new HubEvent("camera.offline", "entrada", new { drops = 1 }));
++        await hub.Service.FlushAsync(_cts.Token);
++        Assert.Empty(telegram.Sent); // ainda no prazo
++
++        hub.Clock.Now = DateTimeOffset.UtcNow.AddSeconds(61);
++        await hub.Service.FlushAsync(_cts.Token);
++        var down = await telegram.Next();
++        Assert.Equal("[Condomínio Sol] Entrada sem imagem", down.Subject);
++        Assert.Equal(down, await email.Next());
++
++        await Publish(hub, new HubEvent("camera.online", "entrada"));
++        await hub.Service.FlushAsync(_cts.Token);
++        Assert.Equal("[Condomínio Sol] Entrada voltou", (await telegram.Next(2)).Subject);
++        Assert.Equal("[Condomínio Sol] Entrada voltou", (await email.Next(2)).Subject);
++        Assert.NotNull(hub.Service.Status("telegram").LastSentAt);
++    }
++
++    [Fact]
++    public async Task Queda_curta_nao_avisa_e_varias_juntas_saem_numa_mensagem()
++    {
++        var telegram = new FakeChannel("telegram");
++        var hub = await Start(telegram);
++
++        await Publish(hub, new HubEvent("camera.offline", "entrada"), new HubEvent("camera.online", "entrada"));
++        hub.Clock.Now = DateTimeOffset.UtcNow.AddHours(1);
++        await hub.Service.FlushAsync(_cts.Token);
++        await Task.Delay(100);
++        Assert.Empty(telegram.Sent);
++
++        await Publish(hub, new HubEvent("camera.offline", "entrada"), new HubEvent("camera.offline", "garagem"));
++        hub.Clock.Now = DateTimeOffset.UtcNow.AddHours(2);
++        await hub.Service.FlushAsync(_cts.Token);
++        Assert.Equal("[Condomínio Sol] 2 câmeras sem imagem", (await telegram.Next()).Subject);
++    }
++
++    [Fact]
++    public async Task Canal_desligado_nao_manda_e_ligar_depois_ainda_avisa_quem_continua_sem_imagem()
++    {
++        var telegram = new FakeChannel("telegram") { Enabled = false };
++        var hub = await Start(telegram);
++        await Publish(hub, new HubEvent("camera.offline", "entrada"));
++        hub.Clock.Now = DateTimeOffset.UtcNow.AddHours(1);
++        await hub.Service.FlushAsync(_cts.Token);
++        await Task.Delay(100);
++        Assert.Equal(0, telegram.Attempts);
++
++        telegram.Enabled = true;
++        await hub.Service.FlushAsync(_cts.Token);
++        Assert.Equal("[Condomínio Sol] Entrada sem imagem", (await telegram.Next()).Subject);
++    }
++
++    [Fact]
++    public async Task Camera_removida_do_cadastro_nao_vira_aviso()
++    {
++        var telegram = new FakeChannel("telegram");
++        var hub = await Start(telegram);
++        await Publish(hub, new HubEvent("camera.offline", "entrada"));
++        await hub.Cameras.DeleteAsync("entrada");
++        hub.Clock.Now = DateTimeOffset.UtcNow.AddHours(1);
++        await hub.Service.FlushAsync(_cts.Token);
++        await Task.Delay(100);
++        Assert.Empty(telegram.Sent);
++    }
++
++    [Fact]
++    public async Task Falha_tenta_de_novo_e_registra_o_erro_sem_atrasar_o_outro_canal()
++    {
++        var telegram = new FakeChannel("telegram", failures: 2);
++        var email = new FakeChannel("email", failures: 10);
++        var hub = await Start(telegram, email);
++        await Publish(hub, new HubEvent("camera.offline", "entrada"));
++        hub.Clock.Now = DateTimeOffset.UtcNow.AddHours(1);
++        await hub.Service.FlushAsync(_cts.Token);
++
++        await telegram.Next(); // terceira tentativa
++        Assert.Equal(3, telegram.Attempts);
++        for (var i = 0; i < 100 && email.Attempts < 3; i++) await Task.Delay(20);
++        await Task.Delay(50);
++        Assert.Equal(3, email.Attempts); // 1 + 2 novas tentativas, e desiste
++        Assert.Equal("email: fora do ar", hub.Service.Status("email").LastError);
++    }
++
++    [Fact]
++    public async Task Teste_manda_pelos_configurados_mesmo_desligados_e_diz_o_resultado()
++    {
++        var telegram = new FakeChannel("telegram") { Enabled = false };
++        var email = new FakeChannel("email", failures: 1);
++        var naoConfigurado = new FakeChannel("outro") { Configured = false };
++        var hub = await Start(telegram, email, naoConfigurado);
++
++        var results = await hub.Service.TestAsync(null, _cts.Token);
++        Assert.Equal([new NotificationTestResult("telegram", true, null), new NotificationTestResult("email", false, "email: fora do ar")], results);
++        Assert.StartsWith("[Condomínio Sol] Teste de aviso", telegram.Sent[0].Subject, StringComparison.Ordinal);
++        Assert.Empty(await hub.Service.TestAsync("outro", _cts.Token));
++    }
++}
+diff --git a/ui/src/api.ts b/ui/src/api.ts
+index b2273f9..c5c3dac 100644
+--- a/ui/src/api.ts
++++ b/ui/src/api.ts
+@@ -132,7 +132,26 @@ const auditQuery = (f: AuditFilter) => new URLSearchParams(Object.entries({
+ export interface CentralStatus { paired: boolean; centralUrl: string | null; hubId: string | null; publicUrl: string | null; integrationId: string | null;
+   pairedAt: string | null; connected: boolean; connectedSince: string | null; lastError: string | null; removedByCentral: boolean }
+ 
++/** Avisos de câmera sem imagem e de volta (GET/PUT /api/v1/notifications). Os segredos só como hasBotToken/hasPassword. */
++export interface ChannelStatus { lastSentAt: string | null; lastErrorAt: string | null; lastError: string | null }
++export interface NotificationView {
++  offlineDelaySeconds: number; siteName: string | null; effectiveSiteName: string
++  telegram: { enabled: boolean; chatId: string | null; hasBotToken: boolean; status: ChannelStatus }
++  email: { enabled: boolean; host: string | null; port: number; security: 'starttls' | 'none'; user: string | null; hasPassword: boolean
++    from: string | null; to: string[]; status: ChannelStatus }
++}
++/** botToken e password: null = manter o salvo, '' = apagar. */
++export interface NotificationInput {
++  offlineDelaySeconds: number; siteName: string | null
++  telegram: { enabled: boolean; chatId: string | null; botToken: string | null }
++  email: { enabled: boolean; host: string | null; port: number; security: string; user: string | null; password: string | null; from: string | null; to: string[] }
++}
++export interface NotificationTestResult { channel: string; ok: boolean; error: string | null }
++
+ export const api = {
++  notifications: () => call<NotificationView>('GET', '/api/v1/notifications'),
++  saveNotifications: (n: NotificationInput) => call<NotificationView>('PUT', '/api/v1/notifications', n),
++  testNotifications: (channel?: 'telegram' | 'email') => call<NotificationTestResult[]>('POST', '/api/v1/notifications/test', { channel: channel ?? null }),
+   central: () => call<CentralStatus>('GET', '/api/v1/central'),
+   pairCentral: (code: string, profile: 'video' | 'suporte', centralUrl?: string) =>
+     call<CentralStatus>('POST', '/api/v1/central/pair', { code, profile, centralUrl: centralUrl || null }),
+diff --git a/ui/src/views/System.tsx b/ui/src/views/System.tsx
+index bc16a0f..69d2b0e 100644
+--- a/ui/src/views/System.tsx
++++ b/ui/src/views/System.tsx
+@@ -1,5 +1,6 @@
+ import { useEffect, useState, type FormEvent } from 'react'
+-import { api, type CameraView, type CentralStatus, type HubEventView, type HubSettings, type StorageForecast, type SystemInfo } from '../api'
++import { api, type CameraView, type CentralStatus, type ChannelStatus, type HubEventView, type HubSettings, type NotificationInput,
++  type NotificationView, type StorageForecast, type SystemInfo } from '../api'
+ 
+ const gb = (b: number) => `${(b / 1e9).toFixed(0)} GB`
+ const gb1 = (b: number) => (b < 1e9 ? `${(b / 1e6).toFixed(0)} MB` : `${(b / 1e9).toFixed(1)} GB`)
+@@ -228,6 +229,114 @@ function CentralBox() {
+   )
+ }
+ 
++const toInput = (v: NotificationView): NotificationInput => ({
++  offlineDelaySeconds: v.offlineDelaySeconds, siteName: v.siteName,
++  telegram: { enabled: v.telegram.enabled, chatId: v.telegram.chatId, botToken: null },
++  email: { enabled: v.email.enabled, host: v.email.host, port: v.email.port, security: v.email.security, user: v.email.user, password: null,
++    from: v.email.from, to: v.email.to },
++})
++const orNull = (s: string) => (s.trim() ? s : null)
++
++function ChannelLine({ st }: { st: ChannelStatus }) {
++  if (!st.lastSentAt && !st.lastError) return null
++  const failedLast = st.lastErrorAt && (!st.lastSentAt || st.lastErrorAt > st.lastSentAt)
++  return <small className={failedLast ? 'meta warn' : 'meta'}>
++    {failedLast ? `último erro ${when(st.lastErrorAt)}: ${st.lastError}` : `último aviso entregue ${when(st.lastSentAt)}`}
++  </small>
++}
++
++/**
++ * Avisos por Telegram e e-mail quando uma câmera fica sem imagem e quando volta (GET/PUT /notifications, a mesma API de
++ * qualquer integração). Ver: system:read; mudar e testar: admin (guarda o token do bot e a senha do SMTP, que nunca voltam).
++ */
++function NotificationsBox({ isAdmin }: { isAdmin: boolean }) {
++  const [view, setView] = useState<NotificationView | null>(null)
++  const [form, setForm] = useState<NotificationInput | null>(null)
++  const [busy, setBusy] = useState(false)
++  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null)
++  const apply = (v: NotificationView) => { setView(v); setForm(toInput(v)) }
++  useEffect(() => { api.notifications().then(apply).catch(e => setMsg({ text: String(e.message ?? e), ok: false })) }, [])
++  if (!view || !form) return msg ? <p className="err" role="alert">{msg.text}</p> : null
++  const t = form.telegram, m = form.email
++  const setT = (p: Partial<NotificationInput['telegram']>) => setForm({ ...form, telegram: { ...t, ...p } })
++  const setM = (p: Partial<NotificationInput['email']>) => setForm({ ...form, email: { ...m, ...p } })
++  const dirty = JSON.stringify(form) !== JSON.stringify(toInput(view))
++
++  const submit = async (e: FormEvent) => {
++    e.preventDefault()
++    setBusy(true); setMsg(null)
++    try { apply(await api.saveNotifications(form)); setMsg({ text: 'Salvo.', ok: true }) }
++    catch (err) { setMsg({ text: (err as Error).message, ok: false }) }
++    finally { setBusy(false) }
++  }
++  const test = async (channel: 'telegram' | 'email') => {
++    setBusy(true); setMsg(null)
++    try {
++      const r = (await api.testNotifications(channel))[0]
++      setMsg(r.ok ? { text: 'Mensagem de teste enviada: confira se chegou.', ok: true } : { text: r.error ?? 'falhou', ok: false })
++      setView(await api.notifications())
++    } catch (err) { setMsg({ text: (err as Error).message, ok: false }) }
++    finally { setBusy(false) }
++  }
++  const ro = !isAdmin || busy
++
++  return (
++    <form className="camform" onSubmit={submit}>
++      <h2>Avisos de câmera sem imagem</h2>
++      <p className="hint">Manda uma mensagem quando uma câmera fica sem imagem por mais que o prazo, e outra quando ela volta.
++        Câmeras que caem juntas saem numa mensagem só. Webhook e eventos (aba Integrações) continuam valendo.</p>
++      <label>Avisar depois de (s) sem imagem
++        <input type="number" min={0} max={86400} required disabled={ro} value={form.offlineDelaySeconds}
++               onChange={e => setForm({ ...form, offlineDelaySeconds: e.target.valueAsNumber })} />
++        <span className="hint">quem volta antes disso não gera aviso (0 = em até 5 s)</span></label>
++      <label>Nome do local na mensagem
++        <input disabled={ro} value={form.siteName ?? ''} placeholder={view.effectiveSiteName} onChange={e => setForm({ ...form, siteName: orNull(e.target.value) })} /></label>
++
++      <fieldset className="scope">
++        <legend><label><input type="checkbox" disabled={ro} checked={t.enabled} onChange={e => setT({ enabled: e.target.checked })} /> Telegram</label></legend>
++        <label>Token do bot <small>(do @BotFather)</small>
++          <input type="password" autoComplete="off" disabled={ro} value={t.botToken ?? ''}
++                 placeholder={view.telegram.hasBotToken ? 'salvo (deixe vazio para manter)' : '123456789:AAE…'}
++                 onChange={e => setT({ botToken: orNull(e.target.value) })} /></label>
++        <label>Chat <small>(número do chat ou grupo, ou @canal)</small>
++          <input disabled={ro} value={t.chatId ?? ''} onChange={e => setT({ chatId: orNull(e.target.value) })} placeholder="-1001234567890" /></label>
++        <ChannelLine st={view.telegram.status} />
++        {isAdmin && <div className="actions"><button type="button" disabled={busy || dirty || !view.telegram.hasBotToken} onClick={() => test('telegram')}>Testar Telegram</button></div>}
++      </fieldset>
++
++      <fieldset className="scope">
++        <legend><label><input type="checkbox" disabled={ro} checked={m.enabled} onChange={e => setM({ enabled: e.target.checked })} /> E-mail</label></legend>
++        <label>Servidor SMTP<input disabled={ro} value={m.host ?? ''} placeholder="smtp.exemplo.com.br" onChange={e => setM({ host: orNull(e.target.value) })} /></label>
++        <label>Porta<input type="number" min={1} max={65535} disabled={ro} value={m.port} onChange={e => setM({ port: e.target.valueAsNumber })} /></label>
++        <label>Segurança
++          <select disabled={ro} value={m.security} onChange={e => setM({ security: e.target.value })}>
++            <option value="starttls">STARTTLS (587)</option>
++            <option value="none">sem cifra (relay da rede local, sem senha)</option>
++          </select></label>
++        <label>Usuário<input disabled={ro} autoComplete="off" value={m.user ?? ''} onChange={e => setM({ user: orNull(e.target.value) })} /></label>
++        <label>Senha
++          <input type="password" autoComplete="new-password" disabled={ro} value={m.password ?? ''}
++                 placeholder={view.email.hasPassword ? 'salva (deixe vazio para manter)' : ''} onChange={e => setM({ password: orNull(e.target.value) })} />
++          <span className="hint">trocar servidor, porta, usuário ou segurança pede a senha de novo</span></label>
++        <label>Remetente<input type="email" disabled={ro} value={m.from ?? ''} onChange={e => setM({ from: orNull(e.target.value) })} /></label>
++        <label>Destinatários <small>(um por linha ou separados por vírgula)</small>
++          <textarea rows={2} disabled={ro} value={m.to.join('\n')}
++                    onChange={e => setM({ to: e.target.value.split(/[\n,;]/).map(s => s.trim()).filter(Boolean) })} /></label>
++        <ChannelLine st={view.email.status} />
++        {isAdmin && <div className="actions"><button type="button" disabled={busy || dirty || !view.email.host} onClick={() => test('email')}>Testar e-mail</button></div>}
++      </fieldset>
++
++      {msg && <p className={msg.ok ? 'hint' : 'err'} role="status">{msg.text}</p>}
++      {isAdmin
++        ? <div className="actions">
++            <button className="primary" disabled={busy || !dirty}>Salvar</button>
++            <button type="button" disabled={busy || !dirty} onClick={() => { setForm(toInput(view)); setMsg(null) }}>Desfazer</button>
++          </div>
++        : <p className="hint">Para mudar, só administrador (guarda o token do bot e a senha do e-mail).</p>}
++    </form>
++  )
++}
++
+ export default function SystemView({ canEdit, isAdmin }: { canEdit: boolean; isAdmin: boolean }) {
+   const [s, setS] = useState<SystemInfo | null>(null)
+   const [events, setEvents] = useState<HubEventView[]>([])
+@@ -276,6 +385,7 @@ export default function SystemView({ canEdit, isAdmin }: { canEdit: boolean; isA
+       {isAdmin && <CentralBox />}
+       {s.storage && <Storage st={s.storage} names={new Map(cams.map(c => [c.id, c.name]))} />}
+       <RecentEvents events={events} />
++      <NotificationsBox isAdmin={isAdmin} />
+       <SettingsForm canEdit={canEdit} onSaved={load} />
+     </section>
+   )
