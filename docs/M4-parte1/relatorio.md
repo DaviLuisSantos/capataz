@@ -134,6 +134,41 @@ integração, com o comando da linha de base.
   para 5 min (`TestTimeouts.Flow`); nenhum `Assert` mudou. Resolve o sintoma com folga, não acelera os testes.
 - **B4 visto em uso:** commit da subtarefa da T2 é `capataz: Rename solution, projects, namespaces and references…`.
 
+## T3 no Claude Code e T4 nos dois braços (24/11/2026)
+
+Mesmo harness da 1ª rodada (`logs/run-claude.sh` com `--max-budget-usd 5`, `logs/measure.sh`); Capataz `dbbb3e1`.
+As três execuções rodaram ao mesmo tempo. T4: clones novos de `83e3636` (`arco-t4-capataz`, `arco-t4-claude`).
+Comando de verificação da T4, igual nos dois braços: `cd web && npm ci && npm run lint && npm run build && npm test`
+(o `npm test` não existia: criar o runner é parte da tarefa).
+
+| Tarefa | Braço | Estado | Verificação | Tempo | Custo (US$) | Tokens | Diff |
+|---|---|---|---|---|---|---|---|
+| T3 | Claude Code | ✅ sucesso | 270 passam, 3 pulados | 5m33s | 1,9429 | in 6, cache read 350.944, cache write 1.895, out 1.390 | 2 arquivos, +47 −20 |
+| T4 | Claude Code | ✅ sucesso, 5 negações de permissão | 6 arquivos, 59 testes passam; lint (1 aviso, já existia) e build ok | 6m09s | 2,2688 | in 84, cache read 4.092.732, cache write 110.516, out 28.287 | 17 arquivos, +1603 −5 |
+| T4 | Capataz | ❌ `needs_human` | sem entrega | 4m45s | 0,3642 (lead 0,3195; escalonamento 0,0447) | 616.311 (out 14.139) | 0 (subtarefa: `t4-capataz-subtarefa-setup.patch`, 11 arquivos) |
+
+- **T3 Claude Code:** mesma solução do Capataz (prazo de 60 s para 300 s num helper comum, `FlowTimeout`), com
+  ajuste por variável de ambiente e com os dois testes identificados (carregou a máquina com 3 suítes em paralelo).
+  O único `Assert` acusado pelo `measure.sh` foi só reindentado.
+- **T4 Claude Code:** Vitest + Testing Library + jsdom, `renderWithProviders`, `mockApi`, testes de `lib/quantity`,
+  `lib/dates`, `lib/errors`, `api/client` e do componente `HabitCheckInCard`. Rodou `npm install` (ele executa
+  comandos).
+- **T4 Capataz:** plano com 2 subtarefas em sequência (`setup` → `components`, codex). O `setup` escreveu Vitest e
+  4 arquivos de teste, mas **não conseguiu regenerar o `package-lock.json`** (o worker só edita; o `npm install`
+  travou no sandbox do codex). O `npm ci` do build recusou o lockfile. Reparo degrau 1 (codex) falhou na
+  verificação; degrau 2 (Claude) terminou sem alterar nada. Não é defeito pontual: nenhum papel do Capataz instala
+  dependência (backlog B5).
+
+## Totais com as repetições
+
+| Braço | Execuções | Com entrega | Custo (US$) |
+|---|---|---|---|
+| Capataz | 6 (T1, T2, T3, T2 rep., T3 rep., T4) | 3 (T1, T2 rep., T3 rep.) | 2,07 |
+| Claude Code | 5 (T1, T2 ×2, T3, T4) | 4 (T1, T2 2ª, T3, T4) | 12,02 |
+
+Por tarefa, na melhor execução de cada braço: T1 0,51 × 5,26; T2 0,50 × 1,22; T3 0,05 × 1,94; T4 sem entrega
+(0,36) × 2,27. Gasto desta segunda rodada: US$ 5,12.
+
 ## O que este teste NÃO mede
 
 - **O percentual da sua cota semanal** do plano Claude. O "custo equivalente" em dólar é o que o `claude` informa como

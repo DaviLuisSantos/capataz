@@ -1,0 +1,117 @@
+diff --git a/docs/M3-acceptance.md b/docs/M3-acceptance.md
+index 4a88b5a..c5bd133 100644
+--- a/docs/M3-acceptance.md
++++ b/docs/M3-acceptance.md
+@@ -8,6 +8,13 @@ Windows 10 Pro 19045, .NET SDK 10, Claude Code 2.1.331, codex-cli 0.169.0, DSH 0
+ runs each lost one flow test to its timeout while other processes were loading the machine; the same tests pass
+ alone and on the next full run (2 min 14 s), so they are load-sensitive, not broken.
+ 
++Follow-up: with three full suites running at once, the two heaviest job flows
++(`Job_with_three_subtasks_runs_to_completion_with_full_sse`, `Unrepairable_job_fails_with_needs_human_and_keeps_all_branches`)
++went from ~2 s to 11–15 s, against a fixed 60 s cap in the test helpers' SSE read and polling. Those caps only catch
++hangs, so they now share one limit, `ApiExtensions.FlowTimeout` (300 s, overridable with `CAPATAZ_TEST_TIMEOUT_SECONDS`).
++A stalled SSE stream now fails with a `TimeoutException` naming the last durable events, not a bare cancellation.
++No assertion changed.
++
+ ## 2. Real run (budget: 1 lead call, 1 job)
+ 
+ `CAPATAZ_REAL=1 CAPATAZ_DSH=<dsh.cmd>`, happy path with real lead and real DSH workers on the M0 test repo:
+diff --git a/tests/Capataz.Tests/Support/TestSupport.cs b/tests/Capataz.Tests/Support/TestSupport.cs
+index 3b9fdba..d29b898 100644
+--- a/tests/Capataz.Tests/Support/TestSupport.cs
++++ b/tests/Capataz.Tests/Support/TestSupport.cs
+@@ -191,6 +191,16 @@ public sealed record SseFrame(string? Id, string Event, JsonElement Data);
+ 
+ public static class ApiExtensions
+ {
++    /// <summary>
++    /// How long a flow helper waits before declaring a hang. It only catches hangs and checks nothing about speed:
++    /// idle, the heaviest job flows take ~2 s, but on a loaded machine they ran 6x slower and a 60 s cap was hit.
++    /// Override with CAPATAZ_TEST_TIMEOUT_SECONDS.
++    /// </summary>
++    public static readonly TimeSpan FlowTimeout = TimeSpan.FromSeconds(
++        int.TryParse(Environment.GetEnvironmentVariable("CAPATAZ_TEST_TIMEOUT_SECONDS"), out var s) && s > 0 ? s : 300);
++
++    private static int FlowTimeoutSeconds => (int)FlowTimeout.TotalSeconds;
++
+     public static async Task<TaskDto> CreateTaskAsync(this HttpClient client, string repo, string worker, string testCommand, int timeoutSeconds = 60, string prompt = "Do the thing")
+     {
+         var response = await client.PostAsJsonAsync("/tasks", new { repoPath = repo, prompt, worker, testCommand, timeoutSeconds });
+@@ -201,9 +211,9 @@ public static class ApiExtensions
+     public static async Task<TaskDto> GetTaskAsync(this HttpClient client, string id) =>
+         (await client.GetFromJsonAsync<TaskDto>($"/tasks/{id}", CapatazJson.Options))!;
+ 
+-    public static async Task<TaskDto> WaitForAsync(this HttpClient client, string id, Func<TaskDto, bool> condition, int timeoutSeconds = 60)
++    public static async Task<TaskDto> WaitForAsync(this HttpClient client, string id, Func<TaskDto, bool> condition, int? timeoutSeconds = null)
+     {
+-        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
++        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds ?? FlowTimeoutSeconds);
+         while (true)
+         {
+             var task = await client.GetTaskAsync(id);
+@@ -227,27 +237,37 @@ public static class ApiExtensions
+         using var request = new HttpRequestMessage(HttpMethod.Get, url);
+         if (lastEventId is { } last)
+             request.Headers.Add("Last-Event-ID", last.ToString());
+-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+-        response.EnsureSuccessStatusCode();
+-        Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+-
+-        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cts.Token));
++        using var cts = new CancellationTokenSource(FlowTimeout);
+         var frames = new List<SseFrame>();
+-        string? frameId = null, frameEvent = null, data = null;
+-        while (await reader.ReadLineAsync(cts.Token) is { } line)
++        try
+         {
+-            if (line.Length == 0)
++            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
++            response.EnsureSuccessStatusCode();
++            Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
++
++            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cts.Token));
++            string? frameId = null, frameEvent = null, data = null;
++            while (await reader.ReadLineAsync(cts.Token) is { } line)
+             {
+-                if (frameEvent is not null && data is not null)
+-                    frames.Add(new SseFrame(frameId, frameEvent, JsonDocument.Parse(data).RootElement.Clone()));
+-                frameId = frameEvent = data = null;
++                if (line.Length == 0)
++                {
++                    if (frameEvent is not null && data is not null)
++                        frames.Add(new SseFrame(frameId, frameEvent, JsonDocument.Parse(data).RootElement.Clone()));
++                    frameId = frameEvent = data = null;
++                }
++                else if (line.StartsWith("id: ")) frameId = line[4..];
++                else if (line.StartsWith("event: ")) frameEvent = line[7..];
++                else if (line.StartsWith("data: ")) data = line[6..];
+             }
+-            else if (line.StartsWith("id: ")) frameId = line[4..];
+-            else if (line.StartsWith("event: ")) frameEvent = line[7..];
+-            else if (line.StartsWith("data: ")) data = line[6..];
++            return frames;
++        }
++        catch (OperationCanceledException) when (cts.IsCancellationRequested)
++        {
++            // Say where the stream stalled instead of a bare cancellation.
++            throw new TimeoutException(
++                $"{url} did not end within {FlowTimeout.TotalSeconds:0} s; last durable events: " +
++                string.Join(", ", frames.DurableTypes().TakeLast(5)));
+         }
+-        return frames;
+     }
+ 
+     public static async Task<JobState> CreateJobAsync(this HttpClient client, object body)
+@@ -263,9 +283,9 @@ public static class ApiExtensions
+     public static async Task<JobState> GetJobAsync(this HttpClient client, string id) =>
+         (await client.GetFromJsonAsync<JobState>($"/jobs/{id}", CapatazJson.Options))!;
+ 
+-    public static async Task<JobState> WaitForJobAsync(this HttpClient client, string id, Func<JobState, bool> condition, int timeoutSeconds = 60)
++    public static async Task<JobState> WaitForJobAsync(this HttpClient client, string id, Func<JobState, bool> condition, int? timeoutSeconds = null)
+     {
+-        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
++        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds ?? FlowTimeoutSeconds);
+         while (true)
+         {
+             var job = await client.GetJobAsync(id);
