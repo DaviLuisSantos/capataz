@@ -1,0 +1,176 @@
+using Capataz.Core.Events;
+using Capataz.Core.Git;
+using Capataz.Core.Persistence;
+using Capataz.Core.Tasks;
+using Capataz.Core.Workers;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace Capataz.Core.Orchestration;
+
+public sealed record CreateTaskRequest(
+    string? RepoPath,
+    string? Prompt,
+    string? Worker,
+    string? TestCommand,
+    int? TimeoutSeconds,
+    string? BaseRef);
+
+public sealed class TaskValidationException(IDictionary<string, string[]> errors)
+    : Exception("The task request is invalid.")
+{
+    public IDictionary<string, string[]> Errors { get; } = errors;
+}
+
+public enum CancelOutcome
+{
+    NotFound,
+    AlreadyFinished,
+    Cancelled,
+    CancellationRequested,
+}
+
+public abstract record DiffOutcome
+{
+    public sealed record NotFound : DiffOutcome;
+    public sealed record NoChanges(string Reason) : DiffOutcome;
+    public sealed record Ok(string BaseCommit, string Commit, string Diff) : DiffOutcome;
+}
+
+/// <summary>Application service behind the HTTP API.</summary>
+public sealed class TaskService(IEventStore store, TaskQueue queue, WorkerRegistry workers, WorktreeManager worktrees)
+{
+    public const int MaxTimeoutSeconds = 24 * 60 * 60;
+
+    public async Task<TaskState> CreateAsync(CreateTaskRequest request, CancellationToken ct = default)
+    {
+        var errors = new Dictionary<string, string[]>();
+        void Error(string field, string message) => errors[field] = [message];
+
+        if (string.IsNullOrWhiteSpace(request.Prompt))
+            Error("prompt", "A prompt is required.");
+        if (string.IsNullOrWhiteSpace(request.TestCommand))
+            Error("testCommand", "A test command is required.");
+        if (string.IsNullOrWhiteSpace(request.Worker))
+            Error("worker", "A worker is required.");
+        else if (workers.Find(request.Worker) is null)
+            Error("worker", $"Unknown worker '{request.Worker}'. Available: {string.Join(", ", workers.Names.Order())}.");
+        if (request.TimeoutSeconds is not { } timeout || timeout < 1 || timeout > MaxTimeoutSeconds)
+            Error("timeoutSeconds", $"timeoutSeconds must be between 1 and {MaxTimeoutSeconds}.");
+
+        string? repoRoot = null;
+        string? baseCommit = null;
+        var baseRef = string.IsNullOrWhiteSpace(request.BaseRef) ? "HEAD" : request.BaseRef.Trim();
+        if (string.IsNullOrWhiteSpace(request.RepoPath))
+            Error("repoPath", "repoPath is required.");
+        else if (!Path.IsPathFullyQualified(request.RepoPath))
+            Error("repoPath", "repoPath must be an absolute path.");
+        else
+        {
+            repoRoot = await worktrees.GetRepositoryRootAsync(request.RepoPath, ct).ConfigureAwait(false);
+            if (repoRoot is null)
+                Error("repoPath", $"'{request.RepoPath}' is not a git repository.");
+            else
+            {
+                baseCommit = await worktrees.ResolveCommitAsync(repoRoot, baseRef, ct).ConfigureAwait(false);
+                if (baseCommit is null)
+                    Error("baseRef", $"'{baseRef}' does not resolve to a commit in {repoRoot}.");
+            }
+        }
+
+        if (errors.Count > 0)
+            throw new TaskValidationException(errors);
+
+        var taskId = Guid.CreateVersion7().ToString("N");
+        var created = await store.AppendAsync(taskId, EventTypes.TaskCreated, new TaskCreated(
+            repoRoot!,
+            request.Prompt!,
+            workers.Find(request.Worker!)!.Name,
+            request.TestCommand!,
+            request.TimeoutSeconds!.Value,
+            baseRef,
+            baseCommit!), ct).ConfigureAwait(false);
+        queue.Enqueue(taskId);
+        return TaskProjection.Fold([created])!;
+    }
+
+    public async Task<TaskState?> GetAsync(string taskId, CancellationToken ct = default) =>
+        TaskProjection.Fold(await store.ReadAsync(taskId, 0, ct).ConfigureAwait(false));
+
+    public async Task<CancelOutcome> CancelAsync(string taskId, CancellationToken ct = default)
+    {
+        var state = await GetAsync(taskId, ct).ConfigureAwait(false);
+        if (state is null)
+            return CancelOutcome.NotFound;
+        if (state.IsTerminal)
+            return CancelOutcome.AlreadyFinished;
+
+        switch (queue.TryCancel(taskId))
+        {
+            case QueueCancelResult.CancellationRequested:
+                return CancelOutcome.CancellationRequested;
+            case QueueCancelResult.NotTracked when (await GetAsync(taskId, ct).ConfigureAwait(false))!.IsTerminal:
+                return CancelOutcome.AlreadyFinished; // finished between our read and the cancel
+            default:
+                // Still queued (or orphaned): nothing runs, so record the cancellation directly.
+                await store.AppendAsync(taskId, EventTypes.TaskCancelled, new TaskCancelled("Cancelled before start."), CancellationToken.None).ConfigureAwait(false);
+                return CancelOutcome.Cancelled;
+        }
+    }
+
+    public async Task<DiffOutcome> GetDiffAsync(string taskId, CancellationToken ct = default)
+    {
+        var state = await GetAsync(taskId, ct).ConfigureAwait(false);
+        if (state is null)
+            return new DiffOutcome.NotFound();
+        if (state.Changes is null)
+            return new DiffOutcome.NoChanges(state.IsTerminal
+                ? $"The task ended without committed changes ({state.Summary})."
+                : "The worker has not committed changes yet.");
+        var diff = await worktrees.DiffAsync(state.RepoPath, state.BaseCommit, state.Changes.Commit, ct).ConfigureAwait(false);
+        return new DiffOutcome.Ok(state.BaseCommit, state.Changes.Commit, diff);
+    }
+}
+
+/// <summary>Applies migrations and fails tasks left in progress by a previous run.</summary>
+public sealed class CapatazInitializer(
+    IDbContextFactory<CapatazDbContext> dbFactory,
+    IEventStore store,
+    WorktreeManager worktrees,
+    DataPaths paths,
+    ILogger<CapatazInitializer> logger)
+{
+    public const string InterruptedReason = "interrupted";
+
+    public async Task InitializeAsync(CancellationToken ct = default)
+    {
+        await using (var db = await dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
+        {
+            await db.Database.MigrateAsync(ct).ConfigureAwait(false);
+            await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct).ConfigureAwait(false);
+        }
+
+        foreach (var taskId in await store.ListTaskIdsAsync(ct).ConfigureAwait(false))
+        {
+            var state = TaskProjection.Fold(await store.ReadAsync(taskId, 0, ct).ConfigureAwait(false));
+            if (state is null || state.IsTerminal)
+                continue;
+
+            foreach (var path in new[] { paths.TaskWorktree(taskId), paths.VerifyWorktree(taskId) })
+            {
+                try
+                {
+                    if (Directory.Exists(path))
+                        await worktrees.RemoveWorktreeAsync(state.RepoPath, path, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Could not clean worktree {Path} of interrupted task {TaskId}", path, taskId);
+                }
+            }
+
+            await store.AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(InterruptedReason), ct).ConfigureAwait(false);
+            logger.LogInformation("Task {TaskId} was in progress at startup and is now failed (interrupted)", taskId);
+        }
+    }
+}

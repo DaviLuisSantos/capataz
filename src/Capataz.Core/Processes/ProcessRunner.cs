@@ -1,0 +1,226 @@
+using System.Diagnostics;
+using System.Text;
+
+namespace Capataz.Core.Processes;
+
+public enum OutputStream
+{
+    StdOut,
+    StdErr,
+}
+
+public readonly record struct OutputLine(OutputStream Stream, string Text);
+
+public sealed class ProcessSpec
+{
+    public required string FileName { get; init; }
+    public IReadOnlyList<string> Arguments { get; init; } = [];
+    /// <summary>Raw command line; used instead of <see cref="Arguments"/> when set (needed for cmd.exe quoting).</summary>
+    public string? RawArguments { get; init; }
+    public required string WorkingDirectory { get; init; }
+    public string? StandardInput { get; init; }
+    public IReadOnlyDictionary<string, string?> Environment { get; init; } = new Dictionary<string, string?>();
+}
+
+public sealed record ProcessResult(int ExitCode, bool TimedOut, bool Cancelled, TimeSpan Duration);
+
+/// <summary>
+/// Runs a child process, streams its output line by line, and kills the whole
+/// process tree on timeout or cancellation.
+/// </summary>
+public static class ProcessRunner
+{
+    /// <summary>How long to wait for the output pipes to close after the process exits.</summary>
+    public static TimeSpan DrainTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    public static async Task<ProcessResult> RunAsync(
+        ProcessSpec spec,
+        Func<OutputLine, ValueTask>? onOutput,
+        TimeSpan? timeout,
+        CancellationToken cancellationToken)
+    {
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        var psi = new ProcessStartInfo(spec.FileName)
+        {
+            WorkingDirectory = spec.WorkingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = spec.StandardInput is not null,
+            StandardOutputEncoding = utf8,
+            StandardErrorEncoding = utf8,
+        };
+        if (spec.StandardInput is not null)
+            psi.StandardInputEncoding = utf8;
+        if (spec.RawArguments is not null)
+            psi.Arguments = spec.RawArguments;
+        else
+            foreach (var arg in spec.Arguments)
+                psi.ArgumentList.Add(arg);
+        foreach (var (key, value) in spec.Environment)
+        {
+            if (value is null)
+                psi.Environment.Remove(key);
+            else
+                psi.Environment[key] = value;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var process = new Process { StartInfo = psi };
+        var stopwatch = Stopwatch.StartNew();
+        process.Start();
+
+        var gate = new SemaphoreSlim(1, 1);
+        var stdout = PumpAsync(process.StandardOutput, OutputStream.StdOut, onOutput, gate);
+        var stderr = PumpAsync(process.StandardError, OutputStream.StdErr, onOutput, gate);
+        if (spec.StandardInput is not null)
+            _ = WriteInputAsync(process, spec.StandardInput);
+
+        using var timeoutCts = timeout is { } t ? new CancellationTokenSource(t) : new CancellationTokenSource();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+
+        var killed = false;
+        try
+        {
+            await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            killed = true;
+            KillTree(process);
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        // A surviving grandchild could keep the pipes open forever; never wait unbounded.
+        await Task.WhenAny(Task.WhenAll(stdout, stderr), Task.Delay(DrainTimeout)).ConfigureAwait(false);
+        stopwatch.Stop();
+
+        var cancelled = killed && cancellationToken.IsCancellationRequested;
+        var timedOut = killed && !cancelled;
+        return new ProcessResult(killed ? -1 : process.ExitCode, timedOut, cancelled, stopwatch.Elapsed);
+    }
+
+    public static void KillTree(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+            // Already exited.
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // Access denied while exiting; nothing else to do.
+        }
+    }
+
+    private static async Task WriteInputAsync(Process process, string input)
+    {
+        try
+        {
+            await process.StandardInput.WriteAsync(input).ConfigureAwait(false);
+            process.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // The process exited before reading its input.
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private static async Task PumpAsync(StreamReader reader, OutputStream stream, Func<OutputLine, ValueTask>? onOutput, SemaphoreSlim gate)
+    {
+        try
+        {
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                if (onOutput is null)
+                    continue;
+                await gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    await onOutput(new OutputLine(stream, line)).ConfigureAwait(false);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (IOException)
+        {
+        }
+    }
+}
+
+public static class Shell
+{
+    /// <summary>Builds a spec that runs <paramref name="command"/> through the platform shell.</summary>
+    public static ProcessSpec Command(string command, string workingDirectory, IReadOnlyDictionary<string, string?>? environment = null)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // /s strips the outer quotes and runs the rest verbatim.
+            return new ProcessSpec
+            {
+                FileName = System.Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
+                RawArguments = $"/d /s /c \"{command}\"",
+                WorkingDirectory = workingDirectory,
+                Environment = environment ?? new Dictionary<string, string?>(),
+            };
+        }
+
+        return new ProcessSpec
+        {
+            FileName = "/bin/sh",
+            Arguments = ["-c", command],
+            WorkingDirectory = workingDirectory,
+            Environment = environment ?? new Dictionary<string, string?>(),
+        };
+    }
+}
+
+public static class ExecutableResolver
+{
+    /// <summary>Finds an executable on PATH, honouring PATHEXT on Windows (so "codex" finds codex.cmd).</summary>
+    public static string? Resolve(string name)
+    {
+        if (Path.IsPathRooted(name))
+            return File.Exists(name) ? name : null;
+
+        var extensions = OperatingSystem.IsWindows()
+            ? (System.Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD")
+                .Split(';', StringSplitOptions.RemoveEmptyEntries)
+            : [];
+        var hasExtension = Path.HasExtension(name);
+
+        foreach (var dir in (System.Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = Path.Combine(dir.Trim('"'), name);
+            if (OperatingSystem.IsWindows())
+            {
+                if (hasExtension && File.Exists(candidate))
+                    return candidate;
+                foreach (var ext in extensions)
+                    if (File.Exists(candidate + ext))
+                        return candidate + ext;
+            }
+            else if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+}

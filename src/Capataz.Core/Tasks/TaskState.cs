@@ -1,0 +1,141 @@
+using Capataz.Core.Events;
+
+namespace Capataz.Core.Tasks;
+
+public enum CapatazTaskStatus
+{
+    Queued,
+    Running,
+    Verifying,
+    /// <summary>Verified and approved: the test command passed.</summary>
+    Approved,
+    /// <summary>Verified and rejected: the test command failed.</summary>
+    Rejected,
+    Failed,
+    Cancelled,
+}
+
+/// <summary>State of a task, always derived by folding its events.</summary>
+public sealed class TaskState
+{
+    public required string Id { get; init; }
+    public CapatazTaskStatus Status { get; internal set; }
+    public required string RepoPath { get; init; }
+    public required string Prompt { get; init; }
+    public required string Worker { get; init; }
+    public required string TestCommand { get; init; }
+    public int TimeoutSeconds { get; init; }
+    public required string BaseRef { get; init; }
+    public required string BaseCommit { get; init; }
+    public string Branch { get; internal set; } = "";
+    public string? WorktreePath { get; internal set; }
+    public DateTimeOffset CreatedAt { get; init; }
+    public DateTimeOffset UpdatedAt { get; internal set; }
+    public WorkerFinished? WorkerResult { get; internal set; }
+    public ChangesCommitted? Changes { get; internal set; }
+    public VerifyFinished? Verification { get; internal set; }
+    /// <summary>Why the task failed or was cancelled.</summary>
+    public string? Reason { get; internal set; }
+    public int LastSeq { get; internal set; }
+
+    public bool IsTerminal => Status is CapatazTaskStatus.Approved or CapatazTaskStatus.Rejected
+        or CapatazTaskStatus.Failed or CapatazTaskStatus.Cancelled;
+
+    public string Summary => Status switch
+    {
+        CapatazTaskStatus.Queued => "queued",
+        CapatazTaskStatus.Running => "worker running",
+        CapatazTaskStatus.Verifying => "verifying",
+        CapatazTaskStatus.Approved => "verified and approved",
+        CapatazTaskStatus.Rejected => "verified and rejected (tests failed)",
+        CapatazTaskStatus.Failed => $"failed: {Reason}",
+        CapatazTaskStatus.Cancelled => $"cancelled: {Reason}",
+        _ => Status.ToString(),
+    };
+}
+
+public static class TaskProjection
+{
+    /// <summary>Folds an ordered event stream into the task state. Returns null for an empty stream.</summary>
+    public static TaskState? Fold(IEnumerable<TaskEvent> events)
+    {
+        TaskState? state = null;
+        foreach (var e in events)
+            state = Apply(state, e);
+        return state;
+    }
+
+    public static TaskState Apply(TaskState? state, TaskEvent e)
+    {
+        if (e.Type == EventTypes.TaskCreated)
+        {
+            if (state is not null)
+                throw new InvalidOperationException($"Task {e.TaskId} has more than one {EventTypes.TaskCreated} event.");
+            var c = e.GetPayload<TaskCreated>();
+            return new TaskState
+            {
+                Id = e.TaskId,
+                Status = CapatazTaskStatus.Queued,
+                RepoPath = c.RepoPath,
+                Prompt = c.Prompt,
+                Worker = c.Worker,
+                TestCommand = c.TestCommand,
+                TimeoutSeconds = c.TimeoutSeconds,
+                BaseRef = c.BaseRef,
+                BaseCommit = c.BaseCommit,
+                Branch = BranchName(e.TaskId),
+                CreatedAt = e.OccurredAt,
+                UpdatedAt = e.OccurredAt,
+                LastSeq = e.Seq,
+            };
+        }
+
+        if (state is null)
+            throw new InvalidOperationException($"Task {e.TaskId}: first event must be {EventTypes.TaskCreated}, got {e.Type}.");
+
+        switch (e.Type)
+        {
+            case EventTypes.WorktreeCreated:
+                var w = e.GetPayload<WorktreeCreated>();
+                state.WorktreePath = w.Path;
+                state.Branch = w.Branch;
+                state.Status = CapatazTaskStatus.Running;
+                break;
+            case EventTypes.WorkerStarted:
+                state.Status = CapatazTaskStatus.Running;
+                break;
+            case EventTypes.WorkerFinished:
+                state.WorkerResult = e.GetPayload<WorkerFinished>();
+                break;
+            case EventTypes.ChangesCommitted:
+                state.Changes = e.GetPayload<ChangesCommitted>();
+                break;
+            case EventTypes.VerifyStarted:
+                state.Status = CapatazTaskStatus.Verifying;
+                break;
+            case EventTypes.VerifyFinished:
+                state.Verification = e.GetPayload<VerifyFinished>();
+                break;
+            case EventTypes.TaskCompleted:
+                state.Status = e.GetPayload<TaskCompleted>().Approved ? CapatazTaskStatus.Approved : CapatazTaskStatus.Rejected;
+                break;
+            case EventTypes.TaskFailed:
+                state.Status = CapatazTaskStatus.Failed;
+                state.Reason = e.GetPayload<TaskFailed>().Reason;
+                break;
+            case EventTypes.TaskCancelled:
+                state.Status = CapatazTaskStatus.Cancelled;
+                state.Reason = e.GetPayload<TaskCancelled>().Reason;
+                break;
+            default:
+                // Unknown event types are ignored so older code can read newer logs.
+                break;
+        }
+
+        state.LastSeq = e.Seq;
+        state.UpdatedAt = e.OccurredAt;
+        return state;
+    }
+
+    public static string BranchName(string taskId) => $"capataz/{taskId}";
+}

@@ -1,0 +1,65 @@
+using System.Diagnostics;
+using System.Text;
+using Capataz.Core.Processes;
+
+namespace Capataz.Core.Git;
+
+public sealed record GitResult(int ExitCode, string StdOut, string StdErr)
+{
+    public bool Success => ExitCode == 0;
+}
+
+public sealed class GitException(string message) : Exception(message);
+
+/// <summary>Thin wrapper over the git CLI. Reads whole outputs (diffs must keep their exact bytes).</summary>
+public sealed class GitClient(string executable = "git")
+{
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(2);
+
+    public async Task<GitResult> RunAsync(string workingDirectory, IEnumerable<string> args, CancellationToken cancellationToken = default)
+    {
+        var utf8 = new UTF8Encoding(false);
+        var psi = new ProcessStartInfo(executable)
+        {
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = utf8,
+            StandardErrorEncoding = utf8,
+        };
+        foreach (var a in args)
+            psi.ArgumentList.Add(a);
+        psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        psi.Environment["LC_ALL"] = "C";
+
+        using var process = Process.Start(psi) ?? throw new GitException("Failed to start git.");
+        var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        using var timeout = new CancellationTokenSource(DefaultTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        try
+        {
+            await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            ProcessRunner.KillTree(process);
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new GitException($"git {string.Join(' ', psi.ArgumentList)} timed out.");
+        }
+
+        return new GitResult(process.ExitCode, await stdout.ConfigureAwait(false), await stderr.ConfigureAwait(false));
+    }
+
+    public async Task<string> RunCheckedAsync(string workingDirectory, IEnumerable<string> args, CancellationToken cancellationToken = default)
+    {
+        var list = args.ToList();
+        var r = await RunAsync(workingDirectory, list, cancellationToken).ConfigureAwait(false);
+        if (!r.Success)
+            throw new GitException($"git {string.Join(' ', list)} failed ({r.ExitCode}): {r.StdErr.Trim()}");
+        return r.StdOut;
+    }
+}

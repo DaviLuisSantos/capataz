@@ -1,0 +1,71 @@
+using System.Text.Json;
+using Capataz.Core.Workers;
+
+namespace Capataz.Core.Events;
+
+/// <summary>A durable event from the append-only log.</summary>
+public sealed record TaskEvent(long Id, string TaskId, int Seq, string Type, DateTimeOffset OccurredAt, JsonElement Payload)
+{
+    public T GetPayload<T>() =>
+        Payload.Deserialize<T>(CapatazJson.Options)
+        ?? throw new InvalidOperationException($"Event {TaskId}#{Seq} ({Type}) has an empty payload.");
+}
+
+public static class EventTypes
+{
+    public const string TaskCreated = "task.created";
+    public const string WorktreeCreated = "worktree.created";
+    public const string WorkerStarted = "worker.started";
+    public const string WorkerFinished = "worker.finished";
+    public const string ChangesCommitted = "changes.committed";
+    public const string VerifyStarted = "verify.started";
+    public const string VerifyFinished = "verify.finished";
+    public const string TaskCompleted = "task.completed";
+    public const string TaskFailed = "task.failed";
+    public const string TaskCancelled = "task.cancelled";
+
+    // Non-durable, streamed only.
+    public const string WorkerOutput = "worker.output";
+    public const string VerifyOutput = "verify.output";
+
+    public static bool IsTerminal(string type) =>
+        type is TaskCompleted or TaskFailed or TaskCancelled;
+}
+
+public sealed record TaskCreated(
+    string RepoPath,
+    string Prompt,
+    string Worker,
+    string TestCommand,
+    int TimeoutSeconds,
+    string BaseRef,
+    string BaseCommit);
+
+public sealed record WorktreeCreated(string Path, string Branch, string BaseCommit);
+
+public sealed record WorkerStarted(string Worker);
+
+public sealed record WorkerFinished(
+    int ExitCode,
+    TokenUsage? Tokens,
+    long DurationMs,
+    bool TimedOut,
+    bool Cancelled,
+    string? FinalMessage);
+
+public sealed record ChangesCommitted(string Commit, IReadOnlyList<string> Files);
+
+public sealed record VerifyStarted(string Command, string Commit);
+
+public sealed record VerifyFinished(
+    bool Passed,
+    int ExitCode,
+    bool TimedOut,
+    long DurationMs,
+    IReadOnlyList<string> OutputTail);
+
+public sealed record TaskCompleted(bool Approved);
+
+public sealed record TaskFailed(string Reason);
+
+public sealed record TaskCancelled(string Reason);

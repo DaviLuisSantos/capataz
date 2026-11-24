@@ -1,0 +1,57 @@
+using Capataz.Core.Processes;
+
+namespace Capataz.Core.Workers;
+
+/// <summary>A coding agent that edits files in a working directory. It never runs the verification.</summary>
+public interface IWorker
+{
+    string Name { get; }
+
+    /// <param name="workingDirectory">Isolated worktree the worker may edit.</param>
+    /// <param name="prompt">Task instructions.</param>
+    /// <param name="timeLimit">Hard limit; on expiry the whole process tree is killed.</param>
+    /// <param name="onProgress">Receives each raw output line as it arrives.</param>
+    Task<WorkerResult> RunAsync(
+        string workingDirectory,
+        string prompt,
+        TimeSpan timeLimit,
+        Func<OutputLine, ValueTask> onProgress,
+        CancellationToken cancellationToken);
+}
+
+public sealed record WorkerResult(
+    int ExitCode,
+    TokenUsage? Tokens,
+    string? FinalMessage,
+    bool TimedOut,
+    bool Cancelled,
+    TimeSpan Duration);
+
+public sealed record TokenUsage(
+    long InputTokens,
+    long CachedInputTokens,
+    long CacheWriteInputTokens,
+    long OutputTokens,
+    long ReasoningOutputTokens)
+{
+    public long TotalTokens => InputTokens + OutputTokens;
+
+    public TokenUsage Add(TokenUsage other) => new(
+        InputTokens + other.InputTokens,
+        CachedInputTokens + other.CachedInputTokens,
+        CacheWriteInputTokens + other.CacheWriteInputTokens,
+        OutputTokens + other.OutputTokens,
+        ReasoningOutputTokens + other.ReasoningOutputTokens);
+}
+
+public sealed class WorkerRegistry(IEnumerable<IWorker> workers)
+{
+    // Later registrations win, so tests can override a worker by name.
+    private readonly Dictionary<string, IWorker> _byName = workers
+        .GroupBy(w => w.Name, StringComparer.OrdinalIgnoreCase)
+        .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
+
+    public IReadOnlyCollection<string> Names => _byName.Keys;
+
+    public IWorker? Find(string name) => _byName.GetValueOrDefault(name);
+}

@@ -1,0 +1,127 @@
+using System.Text.Json;
+using Capataz.Core.Processes;
+
+namespace Capataz.Core.Workers;
+
+/// <summary>Accumulates the facts Capataz needs from a `codex exec --json` stream.</summary>
+public sealed class CodexRunAccumulator
+{
+    public TokenUsage? Usage { get; private set; }
+    public string? FinalMessage { get; private set; }
+    public bool TurnCompleted { get; private set; }
+    public string? Error { get; private set; }
+    public string? ThreadId { get; private set; }
+    public int EventCount { get; private set; }
+
+    /// <summary>Feeds one stdout line. Non-JSON lines are ignored.</summary>
+    public void Add(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+            return;
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(line);
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var typeEl))
+                return;
+            EventCount++;
+            switch (typeEl.GetString())
+            {
+                case "thread.started":
+                    ThreadId = GetString(root, "thread_id");
+                    break;
+                case "item.completed":
+                    if (root.TryGetProperty("item", out var item)
+                        && GetString(item, "type") == "agent_message"
+                        && GetString(item, "text") is { } text)
+                        FinalMessage = text;
+                    break;
+                case "turn.completed":
+                    TurnCompleted = true;
+                    if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+                    {
+                        var u = new TokenUsage(
+                            GetLong(usage, "input_tokens"),
+                            GetLong(usage, "cached_input_tokens"),
+                            GetLong(usage, "cache_write_input_tokens"),
+                            GetLong(usage, "output_tokens"),
+                            GetLong(usage, "reasoning_output_tokens"));
+                        Usage = Usage is null ? u : Usage.Add(u);
+                    }
+                    break;
+                case "turn.failed":
+                    Error = root.TryGetProperty("error", out var err) ? GetString(err, "message") ?? err.ToString() : "turn failed";
+                    break;
+                case "error":
+                    Error = GetString(root, "message") ?? "error";
+                    break;
+            }
+        }
+    }
+
+    private static string? GetString(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static long GetLong(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
+}
+
+public sealed class CodexWorkerOptions
+{
+    /// <summary>Executable name or path. On Windows "codex" resolves to the npm shim codex.cmd.</summary>
+    public string Executable { get; set; } = "codex";
+}
+
+/// <summary>Runs `codex exec --json --sandbox workspace-write -C &lt;dir&gt; -` with the prompt on stdin.</summary>
+public sealed class CodexWorker(CodexWorkerOptions options) : IWorker
+{
+    public string Name => "codex";
+
+    public async Task<WorkerResult> RunAsync(
+        string workingDirectory,
+        string prompt,
+        TimeSpan timeLimit,
+        Func<OutputLine, ValueTask> onProgress,
+        CancellationToken cancellationToken)
+    {
+        var exe = ExecutableResolver.Resolve(options.Executable)
+            ?? throw new InvalidOperationException($"Codex executable '{options.Executable}' was not found on PATH.");
+
+        var spec = new ProcessSpec
+        {
+            FileName = exe,
+            Arguments = ["exec", "--json", "--sandbox", "workspace-write", "-C", workingDirectory, "-"],
+            WorkingDirectory = workingDirectory,
+            StandardInput = prompt,
+        };
+
+        var acc = new CodexRunAccumulator();
+        var result = await ProcessRunner.RunAsync(
+            spec,
+            line =>
+            {
+                if (line.Stream == OutputStream.StdOut)
+                    acc.Add(line.Text);
+                return onProgress(line);
+            },
+            timeLimit,
+            cancellationToken).ConfigureAwait(false);
+
+        return new WorkerResult(
+            result.ExitCode,
+            acc.Usage,
+            acc.FinalMessage ?? acc.Error,
+            result.TimedOut,
+            result.Cancelled,
+            result.Duration);
+    }
+}

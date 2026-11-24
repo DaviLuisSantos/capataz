@@ -1,0 +1,64 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Capataz.Core.Processes;
+
+namespace Capataz.Core.Workers;
+
+public sealed class FakeWorkerOptions
+{
+    public string Name { get; set; } = "fake";
+    public string FileName { get; set; } = "FAKE_WORKER.txt";
+    /// <summary>Simulated work time; honours the time limit and cancellation.</summary>
+    public TimeSpan Delay { get; set; } = TimeSpan.Zero;
+    public bool MakeChanges { get; set; } = true;
+    public int ExitCode { get; set; }
+}
+
+/// <summary>In-process worker for tests: writes one deterministic file and finishes.</summary>
+public sealed class FakeWorker(FakeWorkerOptions options) : IWorker
+{
+    public FakeWorker() : this(new FakeWorkerOptions()) { }
+
+    public string Name => options.Name;
+
+    public async Task<WorkerResult> RunAsync(
+        string workingDirectory,
+        string prompt,
+        TimeSpan timeLimit,
+        Func<OutputLine, ValueTask> onProgress,
+        CancellationToken cancellationToken)
+    {
+        var sw = Stopwatch.StartNew();
+        await Emit(onProgress, new { type = "fake.started" });
+
+        using var timeout = new CancellationTokenSource(timeLimit);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        try
+        {
+            if (options.Delay > TimeSpan.Zero)
+                await Task.Delay(options.Delay, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            var cancelled = cancellationToken.IsCancellationRequested;
+            return new WorkerResult(-1, null, null, TimedOut: !cancelled, Cancelled: cancelled, sw.Elapsed);
+        }
+
+        if (options.MakeChanges)
+        {
+            var path = Path.Combine(workingDirectory, options.FileName);
+            await File.WriteAllTextAsync(path, Content(prompt), CancellationToken.None).ConfigureAwait(false);
+            await Emit(onProgress, new { type = "fake.file_written", path = options.FileName });
+        }
+
+        var usage = new TokenUsage(10, 0, 0, 5, 0);
+        await Emit(onProgress, new { type = "turn.completed", usage = new { input_tokens = 10, output_tokens = 5 } });
+        var message = options.MakeChanges ? $"Wrote {options.FileName}." : "Nothing to do.";
+        return new WorkerResult(options.ExitCode, usage, message, false, false, sw.Elapsed);
+    }
+
+    public static string Content(string prompt) => $"Written by FakeWorker.\nPrompt: {prompt}\n";
+
+    private static ValueTask Emit(Func<OutputLine, ValueTask> onProgress, object payload) =>
+        onProgress(new OutputLine(OutputStream.StdOut, JsonSerializer.Serialize(payload)));
+}
