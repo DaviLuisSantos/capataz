@@ -98,6 +98,78 @@ test command there with a timeout, remove it → remove the task worktree (the b
 terminal event. On timeout or cancel the whole process tree is killed. Tasks are queued in memory;
 on startup any task without a terminal event becomes `task.failed` with reason `interrupted`.
 
+## M2a: jobs (lead + subtasks)
+
+A **job** is a request in plain language. A *lead* (the `claude` CLI, planning only, never editing) turns it
+into a plan of **subtasks**; each subtask then runs as an ordinary task (worker edits in its own worktree,
+Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole server. Workers: `dsh`
+(DeepSeek, priced per token) and `codex`. `/tasks` works exactly as in M1.
+
+1. `plan.requested` / `plan.created`: the lead gets up to **two attempts**; the second one receives the error
+   of the first (unreadable answer or validation errors). Two failures give `plan.rejected` + `job.failed`.
+   The validator checks ids, dependencies, cycles and allowed workers, and **adds a dependency** between two
+   subtasks that declare the same file (reported in `addedDependencies`).
+2. `planOnly: true` stops there (`job.completed` with `planOnly`, job status `planned`).
+3. Otherwise every subtask whose dependencies succeeded starts. Its branch is
+   `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its
+   direct and transitive dependencies are merged into its worktree (a conflict fails the subtask).
+4. `buildCommand` (optional) is the verification of each subtask; without it a subtask is approved without
+   verification (`task.completed` has `verified: false`). `testCommand` is required and recorded for the
+   final check of the whole job (planned for M2b, not run yet).
+5. A failed subtask marks its transitive dependents `subtask.skipped` ("dependency X failed"), lets the
+   running ones finish and ends the job with `job.failed` ("subtask X failed: ...; completed: [...]").
+   Nothing is merged into your branch: results stay in the `capataz/job-*` branches.
+
+| Method | Path | Result |
+|---|---|---|
+| `POST` | `/jobs` | `202` + job state. Body: `{ repoPath, prompt, testCommand, buildCommand?, allowedWorkers?, baseRef?, planOnly? }`. `allowedWorkers` defaults to `["dsh","codex"]`; **list them from cheapest to most expensive**, the lead prefers the first |
+| `GET` | `/jobs/{id}` | State, folded from the events (404 if unknown) |
+| `GET` | `/jobs/{id}/events` | SSE of the whole job: its own events plus every subtask's task events and live worker output |
+| `POST` | `/jobs/{id}/cancel` | `202` cancelling, `200` cancelled before start, `409` already finished, `404` unknown |
+
+The job state has `status` (`planning`, `planned`, `running`, `completed`, `failed`, `cancelled`), `plan`,
+`addedDependencies`, `planAttempts`, `subtasks[]` (`status`: `pending`, `queued`, `running`, `verifying`,
+`succeeded`, `failed`, `skipped`, `cancelled`, plus `taskId`, `branch`, `commit`, `tokens`, `costUsd`,
+`durationMs`, `reason`), `tokens` (lead + workers), `leadCostUsd`, `workerCostUsd`, `estimatedCostUsd`,
+`durationMs`, `reason` and `completedSubtasks`.
+
+**Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.created`, `plan.rejected`,
+`subtask.scheduled`, `subtask.skipped` and one terminal `job.completed` / `job.failed` / `job.cancelled`.
+Each subtask also writes the usual task events (`task.created` ... `task.completed`) in its own stream, tagged
+with `jobId` and `subtaskId`. `worker.finished` carries `estimatedCostUsd` (DSH, from the price table).
+In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes across all streams. A durable frame is
+`{jobId, taskId, subtaskId, id, seq, type, occurredAt, payload}`; a live one (worker output, no id) is
+`{jobId, taskId, subtaskId, type, occurredAt, data}`. The stream closes after the job's terminal event.
+
+**Configuration.**
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Capataz:SubtaskTimeoutSeconds` | `900` | Time limit of one worker run |
+| `Capataz:Dsh:Executable` | `dsh` | Resolved through `PATH`/`PATHEXT` |
+| `Capataz:Dsh:MaxSteps` | `40` | Step limit; the process tree is killed beyond it |
+| `Capataz:Dsh:Price:*` | 0.003 / 0.15 / 0.60 | USD per million tokens: `CachedInputPerMillion`, `InputPerMillion`, `OutputPerMillion` |
+| `Capataz:Dsh:Price:PeakMultiplier` | `2` | Applied inside `PeakWindowsUtc` (`["01:00-04:00","06:00-10:00"]`) on `PeakDays` (Mon-Fri), UTC |
+| `Capataz:Lead:Executable` | `claude` | The planner CLI (uses your Claude login, not an API key) |
+| `Capataz:Lead:Lean` | `false` | Adds `--safe-mode` (smaller context, cheaper) |
+| `Capataz:Lead:Model` | unset | Passed as `--model` when set |
+| `Capataz:Lead:TimeoutSeconds` | `300` | Time limit of one planning call |
+
+**Limitations.** A job that is running when the server stops is marked `failed` (`interrupted`); there is no
+resume. Subtasks are not merged back into the base branch and the job's `testCommand` is not executed yet.
+Parallel subtasks must not touch the same files; the validator serializes them when the lead declares it,
+but an undeclared overlap fails the dependent subtask with a merge conflict. Costs are estimates: the lead's
+cost is what the CLI reports, a DSH cost comes from the configured price table.
+
+**Acceptance (2026-11-24, details in [docs/M2a-acceptance.md](docs/M2a-acceptance.md)).** Real lead and real
+DSH workers on the M0 test repo: planning only cost US$ 0.41 with the default lead and US$ 0.16 with
+`Lead:Lean=true` (same quality, 27 s versus 29 s). A real job (lean lead, 2 parallel DSH subtasks, `dotnet build`
+as verification) completed in 55 s for US$ 0.147 (lead 0.143, DSH 0.004), left two `capataz/job-*` branches and
+peaked at 121.6 MB for the server and about 800 MB for the whole process tree (sampled). 101 tests pass.
+Known gap: DSH's real `final` line carries `reason` as an object, which the parser does not read yet (no effect
+on results).
+
+
 ## Layout
 
 - `src/Capataz.Core` — domain: events and fold, workers (`IWorker`, `CodexWorker`, `FakeWorker`), process
