@@ -96,15 +96,16 @@ Uma execução por braço e por tarefa: indício, não benchmark.
 | # | Tarefa | Capataz | Claude Code sozinho |
 |---|---|---|---|
 | 1 | Feature no Ocelo: avisos por Telegram e e-mail | ✅ entregou, 627 testes, 4m36s, US$ 0,51 | ✅ entregou, 629 testes, 12m32s, US$ 5,26 |
-| 2 | Refactor no Ocelo: renomear para Ocelo | ❌ `needs_human`, sem entrega, US$ 0,62 | ✅ entregou, 603 testes, 2m56s, US$ 1,22 |
-| 3 | Bug no Capataz: testes que estouram timeout sob carga | ❌ sem entrega, US$ 0,03 | ❓ não rodado (teto) |
+| 2 | Refactor no Ocelo: renomear para Ocelo | ❌ `needs_human`, US$ 0,62 → **repetida após B1–B4: ✅ entregou, 603 testes, 2m52s, US$ 0,50** | ✅ entregou, 603 testes, 2m56s, US$ 1,22 |
+| 3 | Bug no Capataz: testes que estouram timeout sob carga | ❌ sem entrega, US$ 0,03 → **repetida: ✅ entregou (reparo `max_steps`), 270 testes, 5m02s, US$ 0,05** | ❓ não rodado (teto) |
 | 4 | Testes no Arco: unidade e componente no frontend | ❓ não rodada | ❓ não rodada |
 | 5 | Docs no Capataz: README | pulada: já estava atualizado | |
 
 Totais: Capataz 3 execuções, 1 entrega, US$ 1,16. Claude Code 3 execuções, 2 entregas, US$ 7,80.
 
 Leitura 💭: onde entrega, o Capataz custa um décimo e faz só o que foi pedido (9 arquivos contra 19).
-Hoje ele entrega pouco: as duas falhas são defeito do orquestrador (itens B1 e B2 do backlog).
+As duas falhas eram defeito do orquestrador (B1 e B2); corrigidos, T2 e T3 entregaram na repetição de 24/11
+(detalhes em `docs/M4-parte1/relatorio.md`). Com as repetições: Capataz 3 de 3 entregas no próprio braço.
 
 Falta: T3 no Claude Code, a T4, e a escolha de qual diff da T1 seria usado de verdade
 (`t1-capataz.patch` × `t1-claude.patch`).
@@ -141,10 +142,9 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   O worker reporta `StepLimitHit` (não mais timeout); o trabalho parcial é commitado na branch; a subtarefa
   falha com `max_steps: ...` e vai para reparo (gatilho `max_steps`), que continua de onde parou. Um reparo
   que também bate no limite ainda tem o parcial commitado e verificado.
-- [x] **B2. Mudança atômica não pode ser decomposta.** ✅ 24/11 no código, com testes; ❓ falta a prova real.
+- [x] **B2. Mudança atômica não pode ser decomposta.** ✅ 24/11, com testes e prova real (T2 repetida entregou).
   O plano tem `atomic` (mudança acoplada: exatamente uma subtarefa, o validador recusa o contrário) e cada
   subtarefa tem `verifyAlone` (com `false`, o build isolado é pulado e a verificação fica para a integração).
-  Falta: o rename do Ocelo entregar (repetir T2 do M4).
 - [x] **B3. Limpar o ambiente ao subir o `claude`.** ✅ 24/11, com testes.
   Lead e worker Claude removem `ANTHROPIC_API_KEY`, `CLAUDECODE` e `CLAUDE_CODE_*` (menos
   `CLAUDE_CODE_OAUTH_TOKEN`, que é o login da assinatura). O `doctor` avisa quando estão definidas e não conta
@@ -154,7 +154,7 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 
 ### B. Terminar o M4
 
-- [ ] Repetir T2 e T3 no Capataz depois de B1 e B2.
+- [x] Repetir T2 e T3 no Capataz depois de B1 e B2. ✅ 24/11: as duas entregaram (US$ 0,54 no total).
 - [ ] Rodar T3 no Claude Code e a T4 nos dois braços (~US$ 7 a 10 de cota equivalente).
 - [ ] Preencher a Parte 2 e aplicar a regra de decisão até 08/12.
 

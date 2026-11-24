@@ -1,0 +1,82 @@
+diff --git a/tests/Capataz.Tests/BudgetFlowTests.cs b/tests/Capataz.Tests/BudgetFlowTests.cs
+index 8f11ec2..0350bdb 100644
+--- a/tests/Capataz.Tests/BudgetFlowTests.cs
++++ b/tests/Capataz.Tests/BudgetFlowTests.cs
+@@ -15,7 +15,7 @@ namespace Capataz.Tests;
+ /// <summary>The budget guard wired into the scheduler, the job runner and the task service (real guard, real store).</summary>
+ public class BudgetFlowTests
+ {
+-    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(90);
++    private static readonly TimeSpan TestTimeout = TestTimeouts.Flow;
+ 
+     private static readonly FakeWorkerOptions Paid = new() { Name = "fake-paid", FileName = "paid.txt" };
+ 
+diff --git a/tests/Capataz.Tests/Support/TestSupport.cs b/tests/Capataz.Tests/Support/TestSupport.cs
+index 3b9fdba..ea2a22e 100644
+--- a/tests/Capataz.Tests/Support/TestSupport.cs
++++ b/tests/Capataz.Tests/Support/TestSupport.cs
+@@ -189,6 +189,19 @@ public sealed record TaskDto(
+ 
+ public sealed record SseFrame(string? Id, string Event, JsonElement Data);
+ 
++/// <summary>
++/// Wall-clock budgets for the end-to-end flow tests. They drive real git repositories, worktrees and child
++/// processes, so their runtime tracks how loaded the machine is. A fixed 60 s deadline was tight enough to fail
++/// flows that were still making progress when other processes were using the machine; the ceiling is still
++/// finite so a genuinely stuck flow fails instead of hanging the run.
++/// </summary>
++public static class TestTimeouts
++{
++    public const int FlowSeconds = 5 * 60;
++    public static readonly TimeSpan Flow = TimeSpan.FromSeconds(FlowSeconds);
++    public static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(100);
++}
++
+ public static class ApiExtensions
+ {
+     public static async Task<TaskDto> CreateTaskAsync(this HttpClient client, string repo, string worker, string testCommand, int timeoutSeconds = 60, string prompt = "Do the thing")
+@@ -201,7 +214,7 @@ public static class ApiExtensions
+     public static async Task<TaskDto> GetTaskAsync(this HttpClient client, string id) =>
+         (await client.GetFromJsonAsync<TaskDto>($"/tasks/{id}", CapatazJson.Options))!;
+ 
+-    public static async Task<TaskDto> WaitForAsync(this HttpClient client, string id, Func<TaskDto, bool> condition, int timeoutSeconds = 60)
++    public static async Task<TaskDto> WaitForAsync(this HttpClient client, string id, Func<TaskDto, bool> condition, int timeoutSeconds = TestTimeouts.FlowSeconds)
+     {
+         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+         while (true)
+@@ -211,7 +224,7 @@ public static class ApiExtensions
+                 return task;
+             if (DateTime.UtcNow > deadline)
+                 throw new TimeoutException($"Task {id} stuck in {task.Status}.");
+-            await Task.Delay(100);
++            await Task.Delay(TestTimeouts.PollInterval);
+         }
+     }
+ 
+@@ -227,7 +240,7 @@ public static class ApiExtensions
+         using var request = new HttpRequestMessage(HttpMethod.Get, url);
+         if (lastEventId is { } last)
+             request.Headers.Add("Last-Event-ID", last.ToString());
+-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
++        using var cts = new CancellationTokenSource(TestTimeouts.Flow);
+         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+         response.EnsureSuccessStatusCode();
+         Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+@@ -263,7 +276,7 @@ public static class ApiExtensions
+     public static async Task<JobState> GetJobAsync(this HttpClient client, string id) =>
+         (await client.GetFromJsonAsync<JobState>($"/jobs/{id}", CapatazJson.Options))!;
+ 
+-    public static async Task<JobState> WaitForJobAsync(this HttpClient client, string id, Func<JobState, bool> condition, int timeoutSeconds = 60)
++    public static async Task<JobState> WaitForJobAsync(this HttpClient client, string id, Func<JobState, bool> condition, int timeoutSeconds = TestTimeouts.FlowSeconds)
+     {
+         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+         while (true)
+@@ -273,7 +286,7 @@ public static class ApiExtensions
+                 return job;
+             if (DateTime.UtcNow > deadline)
+                 throw new TimeoutException($"Job {id} stuck in {job.Status}.");
+-            await Task.Delay(100);
++            await Task.Delay(TestTimeouts.PollInterval);
+         }
+     }
+ 
