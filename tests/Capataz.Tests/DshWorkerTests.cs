@@ -126,7 +126,7 @@ public class DshWorkerTests
     }
 
     [Fact]
-    public async Task Step_limit_kills_the_process_and_reports_timeout()
+    public async Task Step_limit_kills_the_process_and_reports_step_limit_not_timeout()
     {
         using var dir = new TempDir("capataz-dsh");
         var exe = await WriteFakeAsync(dir, extraSteps: 5);
@@ -136,7 +136,8 @@ public class DshWorkerTests
         var result = await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(60),
             _ => ValueTask.CompletedTask, CancellationToken.None);
 
-        Assert.True(result.TimedOut);
+        Assert.True(result.StepLimitHit);
+        Assert.False(result.TimedOut);
         Assert.False(result.Cancelled);
         Assert.Equal("step limit 2 reached", result.FinalMessage);
         Assert.True(result.Duration < TimeSpan.FromSeconds(25));

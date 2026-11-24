@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Processes;
+using Capataz.Core.Workers;
 
 namespace Capataz.Cli;
 
@@ -67,8 +68,12 @@ public static class Doctor
         ok &= await CheckAsync(stdout, "codex", codexName, ["--version"], ["exec", "--help"], ["--json", "--sandbox"], ct,
             login: () => EnvSet("OPENAI_API_KEY") || FileInHome(".codex", "auth.json"));
         ok &= await CheckAsync(stdout, "dsh", dshName, ["--version"], [], null, ct);
+        // ANTHROPIC_API_KEY does not count as a login: Capataz removes it from every claude process.
         ok &= await CheckAsync(stdout, "claude", claudeName, ["--version"], ["--help"], ["--output-format", "--print"], ct,
-            login: () => EnvSet("ANTHROPIC_API_KEY") || FileInHome(".claude", ".credentials.json") || FileInHome(".claude.json"));
+            login: () => EnvSet(ClaudeEnvironment.OAuthToken) || FileInHome(".claude", ".credentials.json") || FileInHome(".claude.json"));
+        var stripped = ClaudeEnvironment.PresentInEnvironment();
+        if (stripped.Count > 0)
+            stdout.WriteLine($"warning: {string.Join(", ", stripped)} set here; Capataz removes them from claude processes, so calls use the subscription login.");
         return ok ? 0 : 1;
     }
 

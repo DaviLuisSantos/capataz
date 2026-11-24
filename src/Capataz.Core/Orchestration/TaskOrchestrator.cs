@@ -119,13 +119,22 @@ public sealed class TaskOrchestrator(
             result.TimedOut,
             result.Cancelled,
             result.FinalMessage,
-            result.EstimatedCostUsd)).ConfigureAwait(false);
+            result.EstimatedCostUsd,
+            result.StepLimitHit)).ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
         if (result.TimedOut)
             return Failed($"Worker timed out after {state.TimeoutSeconds}s; process tree killed.");
 
-        var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Prompt), cancellationToken).ConfigureAwait(false);
+        var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Title, state.Prompt), cancellationToken).ConfigureAwait(false);
+        if (result.StepLimitHit)
+        {
+            // Keep the partial work on the branch so a repair can continue from it.
+            if (commit is not null)
+                await AppendAsync(taskId, EventTypes.ChangesCommitted, new ChangesCommitted(commit.Commit, commit.Files)).ConfigureAwait(false);
+            return Failed($"{WorkerFailures.MaxSteps}: {result.FinalMessage ?? "step limit reached"}");
+        }
+
         if (commit is null)
         {
             return Failed(result.ExitCode == 0
@@ -174,12 +183,13 @@ public sealed class TaskOrchestrator(
             line = line.Text,
         }, state.JobId, state.SubtaskId));
 
-    private static string CommitMessage(string taskId, string prompt)
+    /// <summary>The subject is the task's title (a subtask's title) when it has one, else the prompt's first line.</summary>
+    internal static string CommitMessage(string taskId, string? title, string prompt)
     {
-        var firstLine = prompt.Split('\n', 2)[0].Trim();
-        if (firstLine.Length > 60)
-            firstLine = firstLine[..60] + "…";
-        return $"capataz: {firstLine}\n\nTask {taskId}\n\n{prompt.Trim()}\n";
+        var subject = (string.IsNullOrWhiteSpace(title) ? prompt : title).Split('\n', 2)[0].Trim();
+        if (subject.Length > 60)
+            subject = subject[..60] + "…";
+        return $"capataz: {subject}\n\nTask {taskId}\n\n{prompt.Trim()}\n";
     }
 }
 

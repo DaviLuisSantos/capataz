@@ -14,6 +14,8 @@ public sealed class FakeWorkerOptions
     public string? Content { get; set; }
     public bool MakeChanges { get; set; } = true;
     public int ExitCode { get; set; }
+    /// <summary>Reports that the step limit stopped the run (after writing the file when <see cref="MakeChanges"/>).</summary>
+    public bool StepLimitHit { get; set; }
 }
 
 /// <summary>In-process worker for tests: writes one deterministic file and finishes.</summary>
@@ -55,6 +57,8 @@ public sealed class FakeWorker(FakeWorkerOptions options) : IWorker
 
         var usage = new TokenUsage(10, 0, 0, 5, 0);
         await Emit(onProgress, new { type = "turn.completed", usage = new { input_tokens = 10, output_tokens = 5 } });
+        if (options.StepLimitHit)
+            return new WorkerResult(-1, usage, "step limit reached", false, false, sw.Elapsed, StepLimitHit: true);
         var message = options.MakeChanges ? $"Wrote {options.FileName}." : "Nothing to do.";
         return new WorkerResult(options.ExitCode, usage, message, false, false, sw.Elapsed);
     }

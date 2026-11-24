@@ -64,7 +64,7 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker
             WorkingDirectory = workingDirectory,
             StandardInput = WorkerPrompts.EnsureEditOnly(prompt),
             // Force the subscription login; an API key in the environment would bill the API instead.
-            Environment = new Dictionary<string, string?> { ["ANTHROPIC_API_KEY"] = null },
+            Environment = ClaudeEnvironment.Overrides(),
         };
 
         var stdout = new System.Text.StringBuilder();

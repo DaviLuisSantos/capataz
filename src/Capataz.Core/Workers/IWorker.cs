@@ -26,7 +26,15 @@ public sealed record WorkerResult(
     bool TimedOut,
     bool Cancelled,
     TimeSpan Duration,
-    decimal? EstimatedCostUsd = null);
+    decimal? EstimatedCostUsd = null,
+    bool StepLimitHit = false);
+
+/// <summary>Failure reasons that other components match on.</summary>
+public static class WorkerFailures
+{
+    /// <summary>Prefix of a task failure caused by the worker's step limit; the partial work is committed on the branch.</summary>
+    public const string MaxSteps = "max_steps";
+}
 
 public static class WorkerPrompts
 {

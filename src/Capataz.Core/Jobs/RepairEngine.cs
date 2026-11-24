@@ -43,6 +43,7 @@ public sealed class RepairEngine(
             RepairKind.IntegrationConflict => "merge_conflict",
             RepairKind.IntegrationTest => "test_failed",
             RepairKind.SubtaskNoChanges => "no_changes",
+            RepairKind.SubtaskMaxSteps => WorkerFailures.MaxSteps,
             _ => request.FailureOutputTail.Count == 0 ? "no_changes" : "build_failed",
         };
 
@@ -191,6 +192,8 @@ public sealed class RepairEngine(
                 throw new OperationCanceledException(ct);
             if (work.TimedOut)
                 return new AttemptResult(null, tokens, cost, [], "worker timed out");
+            // A repair stopped by the step limit still gets its partial work committed and verified: it may be enough,
+            // and if not, the next attempt continues from it.
 
             string commit;
             if (conflicts.Count > 0)
@@ -204,7 +207,7 @@ public sealed class RepairEngine(
             {
                 var committed = await worktrees.CommitAllAsync(worktree, $"capataz: repair {request.Branch}", ct).ConfigureAwait(false);
                 if (committed is null)
-                    return new AttemptResult(null, tokens, cost, [], "no changes");
+                    return new AttemptResult(null, tokens, cost, [], work.StepLimitHit ? WorkerFailures.MaxSteps : "no changes");
                 commit = committed.Commit;
             }
 

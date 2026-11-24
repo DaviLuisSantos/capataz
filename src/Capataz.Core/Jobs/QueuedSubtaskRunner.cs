@@ -35,7 +35,8 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
                 request.BaseRef,
                 request.BaseCommit,
                 request.MergeBranches,
-                request.Branch),
+                request.Branch,
+                subtask.Title),
             new EventScope(request.JobId, subtask.Id), CancellationToken.None).ConfigureAwait(false);
         queue.Enqueue(taskId);
 

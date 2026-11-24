@@ -22,6 +22,8 @@ public sealed class TaskState
     public CapatazTaskStatus Status { get; internal set; }
     public required string RepoPath { get; init; }
     public required string Prompt { get; init; }
+    /// <summary>Short title (a subtask's title); used as the commit subject when present.</summary>
+    public string? Title { get; init; }
     public required string Worker { get; init; }
     public string? TestCommand { get; init; }
     public int TimeoutSeconds { get; init; }
@@ -82,6 +84,7 @@ public static class TaskProjection
                 Status = CapatazTaskStatus.Queued,
                 RepoPath = c.RepoPath,
                 Prompt = c.Prompt,
+                Title = c.Title,
                 Worker = c.Worker,
                 TestCommand = c.TestCommand,
                 TimeoutSeconds = c.TimeoutSeconds,

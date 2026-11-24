@@ -1,3 +1,4 @@
+using Capataz.Core.Workers;
 using Capataz.Core;
 using Capataz.Core.Jobs;
 using Capataz.Tests.Support;
@@ -45,8 +46,10 @@ public class ClaudeLeadTests
         using var dir = new TempDir("capataz-lead");
         var exe = await WriteFake(dir, Envelope("\"structured_output\":" + PlanJson));
         var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
-        var previous = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");
-        Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", "sk-should-not-leak");
+        string[] leaked = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_CAPATAZ_TEST"];
+        var previous = leaked.ToDictionary(n => n, Environment.GetEnvironmentVariable);
+        foreach (var n in leaked)
+            Environment.SetEnvironmentVariable(n, "should-not-leak");
         LeadResult result;
         try
         {
@@ -55,7 +58,8 @@ public class ClaudeLeadTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", previous);
+            foreach (var (n, v) in previous)
+                Environment.SetEnvironmentVariable(n, v);
         }
 
         Assert.Null(result.Error);
@@ -76,7 +80,28 @@ public class ClaudeLeadTests
         var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
         Assert.Contains("Add a Slug.Truncate method", stdin);
         Assert.Contains("cycle A -> B", stdin);
-        Assert.DoesNotContain("ANTHROPIC_API_KEY", File.ReadAllText(Path.Combine(dir.Path, "env.txt")));
+        var env = File.ReadAllText(Path.Combine(dir.Path, "env.txt"));
+        Assert.DoesNotContain("ANTHROPIC_API_KEY", env);
+        Assert.DoesNotContain("CLAUDE_CODE_CAPATAZ_TEST", env);
+    }
+
+    [Fact]
+    public void Claude_environment_strips_api_key_and_session_vars_but_keeps_the_oauth_token()
+    {
+        var env = new System.Collections.Hashtable
+        {
+            ["ANTHROPIC_API_KEY"] = "k",
+            ["CLAUDE_CODE_ENTRYPOINT"] = "cli",
+            ["CLAUDE_CODE_OAUTH_TOKEN"] = "t",
+            ["PATH"] = "p",
+        };
+
+        var stripped = ClaudeEnvironment.Stripped(env);
+        Assert.Contains("CLAUDE_CODE_ENTRYPOINT", stripped);
+        Assert.Contains("CLAUDECODE", stripped);
+        Assert.DoesNotContain("CLAUDE_CODE_OAUTH_TOKEN", stripped);
+        Assert.DoesNotContain("PATH", stripped);
+        Assert.Equal(["ANTHROPIC_API_KEY", "CLAUDE_CODE_ENTRYPOINT"], ClaudeEnvironment.PresentInEnvironment(env).Order());
     }
 
     [Fact]

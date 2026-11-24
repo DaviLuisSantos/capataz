@@ -7,9 +7,16 @@ public sealed record Subtask(
     IReadOnlyList<string> Files,
     IReadOnlyList<string> DependsOn,
     string Acceptance,
-    string Worker);
+    string Worker,
+    bool VerifyAlone = true);
 
-public sealed record Plan(IReadOnlyList<Subtask> Subtasks, string? Summary = null);
+/// <summary>
+/// <paramref name="Atomic"/>: the job is one coupled change (a rename, a signature change used across files) that only
+/// compiles as a whole; such a plan must have exactly one subtask.
+/// </summary>
+/// <remarks>A subtask with <c>VerifyAlone = false</c> does not compile on its own; its build check is skipped and it is
+/// verified only at integration, with the job's test command.</remarks>
+public sealed record Plan(IReadOnlyList<Subtask> Subtasks, string? Summary = null, bool Atomic = false);
 
 /// <summary>A dependency the validator added because two subtasks declare the same file.</summary>
 public sealed record AddedDependency(string Subtask, string DependsOn, string File);

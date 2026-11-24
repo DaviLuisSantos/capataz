@@ -33,8 +33,9 @@ public static class PlanSchema
                 ["dependsOn"] = StrList(),
                 ["acceptance"] = Str(),
                 ["worker"] = worker,
+                ["verifyAlone"] = new JsonObject { ["type"] = "boolean" },
             },
-            ["required"] = new JsonArray("id", "title", "description", "files", "dependsOn", "acceptance", "worker"),
+            ["required"] = new JsonArray("id", "title", "description", "files", "dependsOn", "acceptance", "worker", "verifyAlone"),
             ["additionalProperties"] = false,
         };
 
@@ -44,9 +45,10 @@ public static class PlanSchema
             ["properties"] = new JsonObject
             {
                 ["summary"] = Str(),
+                ["atomic"] = new JsonObject { ["type"] = "boolean" },
                 ["subtasks"] = new JsonObject { ["type"] = "array", ["minItems"] = 1, ["items"] = subtask },
             },
-            ["required"] = new JsonArray("subtasks"),
+            ["required"] = new JsonArray("atomic", "subtasks"),
             ["additionalProperties"] = false,
         };
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = false });
