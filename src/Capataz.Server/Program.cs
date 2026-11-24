@@ -26,6 +26,11 @@ if (File.Exists(globalConfig))
     builder.Configuration.AddCommandLine(serverArgs);
 }
 
+// CAPATAZ_DSH is the fallback `capataz doctor` checks, so the server must honor it too (explicit config wins).
+var dshKey = $"{CapatazOptions.Section}:{nameof(CapatazOptions.Dsh)}:{nameof(DshOptions.Executable)}";
+if (builder.Configuration[dshKey] is not { Length: > 0 } && Environment.GetEnvironmentVariable("CAPATAZ_DSH") is { Length: > 0 } dshEnv)
+    builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { [dshKey] = dshEnv });
+
 // Loopback only, whatever --urls or ASPNETCORE_URLS say.
 var port = builder.Configuration.GetValue($"{CapatazOptions.Section}:{nameof(CapatazOptions.Port)}", new CapatazOptions().Port);
 builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, port));
