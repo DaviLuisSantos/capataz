@@ -1,0 +1,5 @@
+{"type":"session","sessionId":"session-test-2","cwd":"C:\\work"}
+{"type":"status","phase":"step_start","turn":1,"step":1}
+{"type":"text","text":"All done."}
+{"type":"status","phase":"step_end","turn":1,"step":1,"usage":{"inputTokens":100,"outputTokens":10,"cacheReadTokens":1000,"cacheWriteTokens":5,"totalTokens":110}}
+{"type":"final","reason":{"kind":"completed"}}

@@ -12,6 +12,10 @@ public sealed class JobValidationException(IDictionary<string, string[]> errors)
     public IDictionary<string, string[]> Errors { get; } = errors;
 }
 
+public enum JobDiffStatus { Ok, NotFound, NotFinished, NoIntegration }
+
+public sealed record JobDiff(JobDiffStatus Status, string? Diff);
+
 /// <summary>Application service behind the /jobs API.</summary>
 public sealed class JobService(
     IEventStore store,
@@ -89,6 +93,20 @@ public sealed class JobService(
         return events.Count == 0 || events[0].Type != JobEventTypes.JobCreated
             ? null
             : JobProjection.Fold(events, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>Unified diff from the job's base commit to its integration branch.</summary>
+    public async Task<JobDiff> DiffAsync(string jobId, CancellationToken ct = default)
+    {
+        var state = await GetAsync(jobId, ct).ConfigureAwait(false);
+        if (state is null)
+            return new JobDiff(JobDiffStatus.NotFound, null);
+        if (!state.IsTerminal)
+            return new JobDiff(JobDiffStatus.NotFinished, null);
+        if (state.IntegrationBranch is not { } branch
+            || !await worktrees.BranchExistsAsync(state.RepoPath, branch, ct).ConfigureAwait(false))
+            return new JobDiff(JobDiffStatus.NoIntegration, null);
+        return new JobDiff(JobDiffStatus.Ok, await worktrees.DiffAsync(state.RepoPath, state.BaseCommit, branch, ct).ConfigureAwait(false));
     }
 
     public async Task<CancelOutcome> CancelAsync(string jobId, CancellationToken ct = default)

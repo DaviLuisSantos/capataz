@@ -1,0 +1,68 @@
+using Capataz.Core.Events;
+using Capataz.Core.Git;
+using Capataz.Core.Persistence;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>
+/// Merges the subtask branches of a job, in order, into a dedicated integration branch created from the job's base commit.
+/// The user's branch and the target repo's main are never touched: only the integration branch is created.
+/// </summary>
+public sealed class JobIntegrator(WorktreeManager worktrees, DataPaths paths, IEventStore store)
+{
+    /// <summary>Same suffix rule as <see cref="JobScheduler.BranchName"/>: the last 8 characters of the job id.</summary>
+    public static string BranchName(string jobId) =>
+        $"capataz/job-{JobSuffix(jobId)}/integration";
+
+    private static string JobSuffix(string jobId) => jobId[^Math.Min(8, jobId.Length)..];
+
+    /// <summary>
+    /// On a conflict the merge is dropped (never committed), the integration branch keeps pointing at the last good
+    /// merge and the outcome reports the conflicting branch and files; <see cref="IntegrationOutcome.Commit"/> is then
+    /// that last good commit. The temporary worktree is always removed; branches are always preserved.
+    /// </summary>
+    public async Task<IntegrationOutcome> IntegrateAsync(IntegrationRequest r, CancellationToken ct)
+    {
+        var branch = BranchName(r.JobId);
+        if (await worktrees.BranchExistsAsync(r.RepoPath, branch, CancellationToken.None).ConfigureAwait(false))
+            throw new InvalidOperationException($"The integration branch '{branch}' already exists.");
+
+        await AppendAsync(r.JobId, JobEventTypes.IntegrationStarted, new IntegrationStarted(branch, r.OrderedBranches)).ConfigureAwait(false);
+
+        var path = Path.Combine(paths.WorktreesDirectory, $"integ-{JobSuffix(r.JobId)}");
+        if (Directory.Exists(path))
+            await worktrees.RemoveWorktreeAsync(r.RepoPath, path, CancellationToken.None).ConfigureAwait(false);
+
+        var head = r.BaseCommit;
+        try
+        {
+            await worktrees.CreateBranchWorktreeAsync(r.RepoPath, path, branch, r.BaseCommit, ct).ConfigureAwait(false);
+            foreach (var merge in r.OrderedBranches)
+            {
+                ct.ThrowIfCancellationRequested();
+                var conflicts = await worktrees.StartMergeAsync(path, merge, ct).ConfigureAwait(false);
+                if (conflicts.Count > 0)
+                {
+                    // The merge was never committed: removing the worktree drops it and leaves the branch at `head`.
+                    await AppendAsync(r.JobId, JobEventTypes.IntegrationConflict, new IntegrationConflict(merge, conflicts)).ConfigureAwait(false);
+                    return new IntegrationOutcome(IntegrationStatus.Conflict, branch, head, merge, conflicts);
+                }
+                head = await worktrees.CommitMergeAsync(path, $"Merge {merge} into {branch}", ct).ConfigureAwait(false);
+            }
+
+            await AppendAsync(r.JobId, JobEventTypes.IntegrationMerged, new IntegrationMerged(branch, head)).ConfigureAwait(false);
+            return new IntegrationOutcome(IntegrationStatus.Merged, branch, head, null, []);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return new IntegrationOutcome(IntegrationStatus.Cancelled, branch, null, null, []);
+        }
+        finally
+        {
+            await worktrees.RemoveWorktreeAsync(r.RepoPath, path, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    private Task AppendAsync<T>(string jobId, string type, T payload) =>
+        store.AppendAsync(jobId, type, payload, new EventScope(jobId, null), CancellationToken.None);
+}

@@ -4,6 +4,7 @@ using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -67,6 +68,36 @@ public sealed class TempGitRepo : IDisposable
     public void Dispose() => _dir.Dispose();
 }
 
+/// <summary>
+/// Worker whose behaviour depends on how many times it was called: it writes the file returned by
+/// <see cref="FileForCall"/> for the n-th call (1-based), or nothing when that is null. Costs 0.05 USD per call.
+/// </summary>
+public sealed class ScriptedWorker(string name, Func<int, string?> fileForCall) : IWorker
+{
+    private int _calls;
+
+    public string Name => name;
+    public Func<int, string?> FileForCall { get; set; } = fileForCall;
+    public int Calls => Volatile.Read(ref _calls);
+
+    public void Reset(Func<int, string?>? fileForCall = null)
+    {
+        Interlocked.Exchange(ref _calls, 0);
+        FileForCall = fileForCall ?? (_ => null);
+    }
+
+    public async Task<WorkerResult> RunAsync(
+        string workingDirectory, string prompt, TimeSpan timeLimit, Func<OutputLine, ValueTask> onProgress, CancellationToken cancellationToken)
+    {
+        var call = Interlocked.Increment(ref _calls);
+        var file = FileForCall(call);
+        if (file is not null)
+            await File.WriteAllTextAsync(System.IO.Path.Combine(workingDirectory, file), $"call {call}\n", cancellationToken);
+        return new WorkerResult(0, new TokenUsage(10, 0, 0, 5, 0), file is null ? "Nothing to do." : $"Wrote {file}.", false, false,
+            TimeSpan.Zero, 0.05m);
+    }
+}
+
 /// <summary>Hosts the real server in memory with fake workers and a private data directory.</summary>
 public sealed class CapatazFactory : WebApplicationFactory<Program>
 {
@@ -88,6 +119,28 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
     public FakeLead Lead { get; } = new();
     public DataPaths Paths => Services.GetRequiredService<DataPaths>();
 
+    /// <summary>
+    /// Subtask worker "fake-fix": writes a.txt on its first call (the subtask) and fixed.txt on later calls (the repair).
+    /// </summary>
+    public ScriptedWorker FixWorker { get; } = new("fake-fix", n => n == 1 ? "a.txt" : "fixed.txt");
+
+    /// <summary>Subtask worker "fake-stubborn": writes a different file each call and never produces fixed.txt.</summary>
+    public ScriptedWorker StubbornWorker { get; } = new("fake-stubborn", n => n == 1 ? "a.txt" : $"try{n}.txt");
+
+    /// <summary>
+    /// Stands in for the Claude escalation worker (never the real one). By default it changes nothing;
+    /// set <see cref="ScriptedWorker.FileForCall"/> or call Reset to script it.
+    /// </summary>
+    public ScriptedWorker Escalation { get; } = new("claude", _ => null);
+
+    /// <summary>Restores the scripted workers; call at the start of each test.</summary>
+    public void ResetWorkers()
+    {
+        FixWorker.Reset(n => n == 1 ? "a.txt" : "fixed.txt");
+        StubbornWorker.Reset(n => n == 1 ? "a.txt" : $"try{n}.txt");
+        Escalation.Reset();
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("Capataz:DataDirectory", DataDirectory);
@@ -95,6 +148,10 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
         builder.ConfigureServices(services =>
         {
             services.AddSingleton<ILead>(Lead);
+            services.AddSingleton<IWorker>(FixWorker);
+            services.AddSingleton<IWorker>(StubbornWorker);
+            // Replaces the ClaudeWorker the server registers for repair escalation; not an IWorker of the registry.
+            services.AddKeyedSingleton<IWorker>(Capataz.Server.ServiceCollectionExtensions.EscalationWorkerKey, Escalation);
             services.AddSingleton<IWorker>(new FakeWorker());
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-delayed", Delay = TimeSpan.FromSeconds(2) }));
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-slow", Delay = TimeSpan.FromMinutes(5) }));
@@ -194,6 +251,9 @@ public static class ApiExtensions
         Assert.Equal(System.Net.HttpStatusCode.Accepted, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<JobState>(CapatazJson.Options))!;
     }
+
+    public static async Task<string> GetJobDiffAsync(this HttpClient client, string id) =>
+        await client.GetStringAsync($"/jobs/{id}/diff");
 
     public static async Task<JobState> GetJobAsync(this HttpClient client, string id) =>
         (await client.GetFromJsonAsync<JobState>($"/jobs/{id}", CapatazJson.Options))!;

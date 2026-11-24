@@ -1,21 +1,31 @@
 using Capataz.Core.Events;
+using Capataz.Core.Git;
 using Capataz.Core.Persistence;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
-/// <summary>Drives one job: asks the lead for a plan (up to two attempts), validates it, runs it and writes the terminal event.</summary>
+/// <summary>
+/// Drives one job: asks the lead for a plan (up to two attempts), validates it, runs it, integrates the subtask branches,
+/// verifies the integration (repairing it when needed) and writes the terminal event.
+/// </summary>
 public sealed class JobRunner(
     ILead lead,
     JobScheduler scheduler,
     IEventStore store,
     IOptions<CapatazOptions> options,
-    ILogger<JobRunner> logger)
+    ILogger<JobRunner> logger,
+    JobIntegrator integrator,
+    JobVerifier verifier,
+    IRepairEngine repairEngine,
+    WorktreeManager worktrees,
+    DataPaths paths)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
     public const string CancelledReason = "cancelled";
+    public const string NeedsHuman = "needs_human";
 
     /// <param name="ct">Cancelled by a user cancel or by the shutdown.</param>
     /// <param name="shutdown">Tells a shutdown apart from a user cancel.</param>
@@ -39,7 +49,7 @@ public sealed class JobRunner(
             if (result.Cancelled)
                 await AppendCancelledAsync(jobId, completed, shutdown).ConfigureAwait(false);
             else if (result.Succeeded)
-                await AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, result.Completed, result.Branches)).ConfigureAwait(false);
+                await IntegrateAndFinishAsync(jobId, job, plan, result, ct, shutdown).ConfigureAwait(false);
             else
             {
                 var reason = $"{result.FailureReason ?? "job failed"}; completed: [{string.Join(", ", result.Completed)}]";
@@ -104,6 +114,170 @@ public sealed class JobRunner(
         await AppendAsync(jobId, JobEventTypes.PlanRejected, new PlanRejected(reason, attempts)).ConfigureAwait(false);
         await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"plan rejected: {reason}", [])).ConfigureAwait(false);
         return null;
+    }
+
+    /// <summary>
+    /// Merges the completed subtask branches, repairs conflicts, verifies the result with the job's test command (repairing
+    /// once) and writes the terminal event. Branches are never deleted.
+    /// </summary>
+    private async Task IntegrateAndFinishAsync(
+        string jobId, JobCreated job, Plan plan, ScheduleResult result, CancellationToken ct, CancellationToken shutdown)
+    {
+        var ordered = TopologicalBranches(jobId, plan, result.Completed);
+        var workerOf = plan.Subtasks.ToDictionary(s => JobScheduler.BranchName(jobId, s.Id), s => s.Worker);
+        var defaultWorker = plan.Subtasks.FirstOrDefault(s => result.Completed.Contains(s.Id))?.Worker ?? job.AllowedWorkers.FirstOrDefault() ?? "";
+
+        var outcome = await integrator.IntegrateAsync(
+            new IntegrationRequest(jobId, job.RepoPath, job.BaseRef, job.BaseCommit, ordered), ct).ConfigureAwait(false);
+        if (outcome.Status == IntegrationStatus.Cancelled)
+        {
+            await AppendCancelledAsync(jobId, result.Completed, shutdown).ConfigureAwait(false);
+            return;
+        }
+
+        var branch = outcome.Branch;
+        var commit = outcome.Commit ?? job.BaseCommit;
+        var repaired = false;
+        while (outcome.Status == IntegrationStatus.Conflict)
+        {
+            var conflictBranch = outcome.ConflictBranch ?? throw new InvalidOperationException("The integration conflict has no branch.");
+            var request = new RepairRequest(
+                jobId, null, RepairKind.IntegrationConflict, job.RepoPath, branch, job.Prompt,
+                workerOf.GetValueOrDefault(conflictBranch, defaultWorker), job.BuildCommand ?? "",
+                [], [], outcome.ConflictFiles, conflictBranch);
+            var repair = await repairEngine.RepairAsync(request, logger, ct).ConfigureAwait(false);
+            if (!repair.Succeeded || repair.Commit is null)
+            {
+                await FailNeedsHumanAsync(jobId, result.Completed, $"merge of {conflictBranch} conflicted and could not be repaired", repair.LastOutput).ConfigureAwait(false);
+                return;
+            }
+
+            await EnsureBranchAtAsync(job.RepoPath, branch, repair.Commit, ct).ConfigureAwait(false);
+            repaired = true;
+            var remaining = ordered.SkipWhile(b => b != conflictBranch).Skip(1).ToList();
+            var next = await MergeRemainingAsync(jobId, job.RepoPath, branch, remaining, ct).ConfigureAwait(false);
+            commit = next.Commit;
+            outcome = new IntegrationOutcome(
+                next.ConflictBranch is null ? IntegrationStatus.Merged : IntegrationStatus.Conflict,
+                branch, commit, next.ConflictBranch, next.ConflictFiles);
+        }
+
+        if (repaired)
+            await AppendAsync(jobId, JobEventTypes.IntegrationMerged, new IntegrationMerged(branch, commit)).ConfigureAwait(false);
+
+        if (!string.IsNullOrWhiteSpace(job.TestCommand))
+        {
+            var testCommand = job.TestCommand!;
+            var verification = await verifier.VerifyAsync(jobId, job.RepoPath, commit, testCommand, ct).ConfigureAwait(false);
+            if (verification.Cancelled || ct.IsCancellationRequested)
+            {
+                await AppendCancelledAsync(jobId, result.Completed, shutdown).ConfigureAwait(false);
+                return;
+            }
+
+            if (!verification.Passed)
+            {
+                var request = new RepairRequest(
+                    jobId, null, RepairKind.IntegrationTest, job.RepoPath, branch, job.Prompt, defaultWorker, testCommand,
+                    [], verification.OutputTail, [], null);
+                var repair = await repairEngine.RepairAsync(request, logger, ct).ConfigureAwait(false);
+                if (!repair.Succeeded || repair.Commit is null)
+                {
+                    await FailNeedsHumanAsync(jobId, result.Completed, "integration tests failed and could not be repaired",
+                        repair.LastOutput.Count > 0 ? repair.LastOutput : verification.OutputTail).ConfigureAwait(false);
+                    return;
+                }
+
+                await EnsureBranchAtAsync(job.RepoPath, branch, repair.Commit, ct).ConfigureAwait(false);
+                commit = repair.Commit;
+                verification = await verifier.VerifyAsync(jobId, job.RepoPath, commit, testCommand, ct).ConfigureAwait(false);
+                if (verification.Cancelled || ct.IsCancellationRequested)
+                {
+                    await AppendCancelledAsync(jobId, result.Completed, shutdown).ConfigureAwait(false);
+                    return;
+                }
+                if (!verification.Passed)
+                {
+                    await FailNeedsHumanAsync(jobId, result.Completed, "integration tests still fail after the repair", verification.OutputTail).ConfigureAwait(false);
+                    return;
+                }
+            }
+        }
+
+        await AppendAsync(jobId, JobEventTypes.JobCompleted,
+            new JobCompleted(false, result.Completed, result.Branches, branch, commit)).ConfigureAwait(false);
+    }
+
+    /// <summary>The repair engine commits on the integration branch itself; this guards the contract.</summary>
+    private async Task EnsureBranchAtAsync(string repo, string branch, string commit, CancellationToken ct)
+    {
+        var tip = await worktrees.ResolveCommitAsync(repo, $"refs/heads/{branch}", ct).ConfigureAwait(false);
+        if (!string.Equals(tip, commit, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"The repair commit {commit} is not the tip of {branch}.");
+    }
+
+    private Task FailNeedsHumanAsync(string jobId, IReadOnlyList<string> completed, string detail, IReadOnlyList<string> lastOutput)
+    {
+        logger.LogWarning("Job {JobId} needs a human: {Detail}", jobId, detail);
+        return AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(NeedsHuman, completed, NeedsHuman, lastOutput));
+    }
+
+    private sealed record ContinueResult(string Commit, string? ConflictBranch, IReadOnlyList<string> ConflictFiles);
+
+    /// <summary>Merges the remaining branches onto the (repaired) integration branch; stops, uncommitted, at the first conflict.</summary>
+    private async Task<ContinueResult> MergeRemainingAsync(
+        string jobId, string repo, string branch, IReadOnlyList<string> remaining, CancellationToken ct)
+    {
+        var tip = await worktrees.ResolveCommitAsync(repo, $"refs/heads/{branch}", ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"The integration branch {branch} does not exist.");
+        if (remaining.Count == 0)
+            return new ContinueResult(tip, null, []);
+
+        var path = Path.Combine(paths.WorktreesDirectory, $"integ2-{jobId[^Math.Min(8, jobId.Length)..]}");
+        if (Directory.Exists(path))
+            await worktrees.RemoveWorktreeAsync(repo, path, CancellationToken.None).ConfigureAwait(false);
+        await worktrees.CreateWorktreeOnBranchAsync(repo, path, branch, ct).ConfigureAwait(false);
+        try
+        {
+            var head = tip;
+            foreach (var merge in remaining)
+            {
+                ct.ThrowIfCancellationRequested();
+                var conflicts = await worktrees.StartMergeAsync(path, merge, ct).ConfigureAwait(false);
+                if (conflicts.Count > 0)
+                {
+                    await AppendAsync(jobId, JobEventTypes.IntegrationConflict, new IntegrationConflict(merge, conflicts)).ConfigureAwait(false);
+                    return new ContinueResult(head, merge, conflicts);
+                }
+                head = await worktrees.CommitMergeAsync(path, $"Merge {merge} into {branch}", ct).ConfigureAwait(false);
+            }
+            return new ContinueResult(head, null, []);
+        }
+        finally
+        {
+            await worktrees.RemoveWorktreeAsync(repo, path, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Branches of the completed subtasks in dependency order (ties follow the plan's order).</summary>
+    private static List<string> TopologicalBranches(string jobId, Plan plan, IReadOnlyList<string> completed)
+    {
+        var remaining = plan.Subtasks.Where(s => completed.Contains(s.Id)).ToList();
+        var done = new HashSet<string>();
+        var result = new List<string>();
+        while (remaining.Count > 0)
+        {
+            var ready = remaining.Where(s => s.DependsOn.All(d => done.Contains(d) || !completed.Contains(d))).ToList();
+            if (ready.Count == 0)
+                throw new InvalidOperationException("The plan has a dependency cycle.");
+            foreach (var s in ready)
+            {
+                result.Add(JobScheduler.BranchName(jobId, s.Id));
+                done.Add(s.Id);
+                remaining.Remove(s);
+            }
+        }
+        return result;
     }
 
     private Task AppendCancelledAsync(string jobId, IReadOnlyList<string> completed, CancellationToken shutdown) =>

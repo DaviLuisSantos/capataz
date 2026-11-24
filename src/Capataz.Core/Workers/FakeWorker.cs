@@ -10,6 +10,8 @@ public sealed class FakeWorkerOptions
     public string FileName { get; set; } = "FAKE_WORKER.txt";
     /// <summary>Simulated work time; honours the time limit and cancellation.</summary>
     public TimeSpan Delay { get; set; } = TimeSpan.Zero;
+    /// <summary>File content to write; null = the default text (see <see cref="FakeWorker.Content"/>).</summary>
+    public string? Content { get; set; }
     public bool MakeChanges { get; set; } = true;
     public int ExitCode { get; set; }
 }
@@ -47,7 +49,7 @@ public sealed class FakeWorker(FakeWorkerOptions options) : IWorker
         if (options.MakeChanges)
         {
             var path = Path.Combine(workingDirectory, options.FileName);
-            await File.WriteAllTextAsync(path, Content(prompt), CancellationToken.None).ConfigureAwait(false);
+            await File.WriteAllTextAsync(path, options.Content ?? Content(prompt), CancellationToken.None).ConfigureAwait(false);
             await Emit(onProgress, new { type = "fake.file_written", path = options.FileName });
         }
 

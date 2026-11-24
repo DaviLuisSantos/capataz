@@ -37,6 +37,14 @@ public class PlanValidatorTests
     }
 
     [Fact]
+    public void Reserved_integration_id_is_rejected()
+    {
+        var r = Run(S("A"), S("integration"));
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("'integration'") && e.Contains("reserved"));
+    }
+
+    [Fact]
     public void Unknown_dependency_is_rejected()
     {
         var r = Run(S("A", dependsOn: ["Z"]));

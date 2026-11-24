@@ -21,7 +21,20 @@ public static class JobEndpoints
         jobs.MapGet("/{id}", GetAsync);
         jobs.MapGet("/{id}/events", StreamEventsAsync);
         jobs.MapPost("/{id}/cancel", CancelAsync);
+        jobs.MapGet("/{id}/diff", DiffAsync);
         return app;
+    }
+
+    private static async Task<IResult> DiffAsync(string id, JobService service, CancellationToken ct)
+    {
+        var result = await service.DiffAsync(id, ct);
+        return result.Status switch
+        {
+            JobDiffStatus.NotFound => JobNotFound(id),
+            JobDiffStatus.NotFinished => Results.Problem(statusCode: 409, title: "Job not finished.", detail: $"Job '{id}' is still running."),
+            JobDiffStatus.NoIntegration => Results.Problem(statusCode: 404, title: "No integration branch.", detail: $"Job '{id}' has no integration branch."),
+            _ => Results.Text(result.Diff ?? "", "text/plain"),
+        };
     }
 
     private static async Task<IResult> CreateAsync(CreateJobRequest? request, JobService service, CancellationToken ct)

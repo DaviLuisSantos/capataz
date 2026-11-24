@@ -12,9 +12,10 @@ public sealed record ScheduleResult(
 
 /// <summary>
 /// Starts every subtask whose dependencies succeeded. Concurrency is not limited here: the shared task queue does that.
-/// Does not write the job's terminal events.
+/// A subtask that fails its build or changes nothing is handed to the repair engine; if that fails too, the
+/// subtask fails with reason <c>needs_human</c>. Does not write the job's terminal events.
 /// </summary>
-public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store)
+public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepairEngine repair)
 {
     public async Task<ScheduleResult> RunAsync(string jobId, Plan plan, JobCreated job, int timeoutSeconds, CancellationToken ct)
     {
@@ -65,7 +66,7 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store)
                         MergeBranchesFor(s, byId, topo, branchOf),
                         job.BuildCommand,
                         timeoutSeconds);
-                    running[StartAsync(runner, request, ct)] = id;
+                    running[StartAsync(request, ct)] = id;
                 }
             }
 
@@ -114,11 +115,24 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store)
 
     private sealed record Attempt(SubtaskOutcome? Outcome, string? Error);
 
-    private static async Task<Attempt> StartAsync(ISubtaskRunner runner, SubtaskRunRequest request, CancellationToken ct)
+    public const string NeedsHuman = "needs_human";
+    private const string BuildFailedPrefix = "build failed:";
+    private const string NoChangesMarker = "without changing any file";
+
+    /// <summary>Only a rejected build or a worker that changed nothing is worth repairing; timeouts, unknown workers and cancellation are not.</summary>
+    private static bool IsRepairable(SubtaskOutcome outcome) =>
+        outcome.Reason is { } reason
+        && (reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal)
+            || reason.Contains(NoChangesMarker, StringComparison.Ordinal));
+
+    private async Task<Attempt> StartAsync(SubtaskRunRequest request, CancellationToken ct)
     {
         try
         {
-            return new Attempt(await runner.RunAsync(request, ct).ConfigureAwait(false), null);
+            var outcome = await runner.RunAsync(request, ct).ConfigureAwait(false);
+            if (outcome.Succeeded || !IsRepairable(outcome) || ct.IsCancellationRequested)
+                return new Attempt(outcome, null);
+            return new Attempt(await RepairAsync(request, outcome, ct).ConfigureAwait(false), null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -128,6 +142,31 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store)
         {
             return new Attempt(null, ex.Message);
         }
+    }
+
+    private async Task<SubtaskOutcome> RepairAsync(SubtaskRunRequest request, SubtaskOutcome failed, CancellationToken ct)
+    {
+        var reason = failed.Reason ?? "";
+        var tail = reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal)
+            ? reason[BuildFailedPrefix.Length..].Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : new[] { reason };
+        var repairRequest = new RepairRequest(
+            request.JobId,
+            request.Subtask.Id,
+            RepairKind.SubtaskBuild,
+            request.RepoPath,
+            request.Branch,
+            SubtaskPrompt.Build(request),
+            request.Subtask.Worker,
+            request.BuildCommand ?? "",
+            [],
+            tail,
+            [],
+            null);
+        var repaired = await repair.RepairAsync(repairRequest, null, ct).ConfigureAwait(false);
+        return repaired.Succeeded
+            ? new SubtaskOutcome(failed.SubtaskId, failed.TaskId, true, null, repaired.Commit ?? failed.Commit)
+            : new SubtaskOutcome(failed.SubtaskId, failed.TaskId, false, NeedsHuman, failed.Commit);
     }
 
     /// <summary>

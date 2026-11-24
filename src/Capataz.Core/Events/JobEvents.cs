@@ -14,6 +14,14 @@ public static class JobEventTypes
     public const string JobCompleted = "job.completed";
     public const string JobFailed = "job.failed";
     public const string JobCancelled = "job.cancelled";
+    public const string IntegrationStarted = "integration.started";
+    public const string IntegrationMerged = "integration.merged";
+    public const string IntegrationConflict = "integration.conflict";
+    public const string JobVerifyStarted = "job.verify.started";
+    public const string JobVerifyFinished = "job.verify.finished";
+    public const string RepairStarted = "repair.started";
+    public const string RepairFinished = "repair.finished";
+    public const string EscalationStarted = "escalation.started";
 
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
@@ -53,8 +61,40 @@ public sealed record SubtaskSkipped(string SubtaskId, string Reason);
 public sealed record JobCompleted(
     bool PlanOnly,
     IReadOnlyList<string> CompletedSubtasks,
-    IReadOnlyList<string> Branches);
+    IReadOnlyList<string> Branches,
+    string? IntegrationBranch = null,
+    string? IntegrationCommit = null);
 
-public sealed record JobFailed(string Reason, IReadOnlyList<string> CompletedSubtasks);
+public sealed record JobFailed(
+    string Reason,
+    IReadOnlyList<string> CompletedSubtasks,
+    string? FailureKind = null,
+    IReadOnlyList<string>? LastTestOutput = null);
 
 public sealed record JobCancelled(string Reason, IReadOnlyList<string> CompletedSubtasks);
+
+public sealed record IntegrationStarted(string Branch, IReadOnlyList<string> Branches);
+
+public sealed record IntegrationMerged(string Branch, string Commit);
+
+public sealed record IntegrationConflict(string ConflictBranch, IReadOnlyList<string> ConflictFiles);
+
+public sealed record JobVerifyStarted(string Command, string Commit);
+
+public sealed record JobVerifyFinished(bool Passed, int ExitCode, bool TimedOut, IReadOnlyList<string> OutputTail);
+
+/// <summary>Target is "subtask:{id}" or "integration"; Trigger is build_failed, no_changes, merge_conflict or test_failed.</summary>
+public sealed record RepairStarted(string Target, int Rung, int Attempt, string Worker, string Trigger);
+
+public sealed record RepairFinished(
+    string Target,
+    int Rung,
+    int Attempt,
+    bool Succeeded,
+    string Worker,
+    TokenUsage? Tokens,
+    decimal? CostUsd,
+    long DurationMs,
+    string? Reason);
+
+public sealed record EscalationStarted(string Target, int FromRung, int ToRung, string Worker);

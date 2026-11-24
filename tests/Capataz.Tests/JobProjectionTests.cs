@@ -207,6 +207,60 @@ public class JobProjectionTests
     }
 
     [Fact]
+    public void Integration_repair_and_cost_by_role()
+    {
+        var s = JobProjection.Fold([
+            Created(),
+            PlanCreated(TwoSubtasks(), Lead(100, 50, 0.25m)),
+            E(JobEventTypes.SubtaskScheduled, new SubtaskScheduled("a", "ta", "dsh", "br", []), 2),
+            E(EventTypes.WorkerFinished, new WorkerFinished(0, Tok(1000, 200), 4000, false, false, "done", 0.10m), 3, "ta", "a"),
+            E(JobEventTypes.RepairFinished, new RepairFinished("subtask:a", 1, 1, true, "dsh", Tok(10, 5), 0.02m, 100, null), 4, "ta", "a"),
+            E(JobEventTypes.IntegrationMerged, new IntegrationMerged("capataz/job-job1/integration", "m1"), 5),
+            E(JobEventTypes.JobVerifyFinished, new JobVerifyFinished(false, 1, false, ["fail1"]), 6),
+            E(JobEventTypes.RepairFinished, new RepairFinished("integration", 1, 1, false, "dsh", Tok(20, 5), 0.03m, 100, "x"), 7),
+            E(JobEventTypes.RepairFinished, new RepairFinished("integration", 2, 1, true, "claude", Tok(30, 5), 0.50m, 100, null), 8),
+            E(JobEventTypes.JobVerifyFinished, new JobVerifyFinished(true, 0, false, ["ok"]), 9),
+            E(JobEventTypes.JobCompleted, new JobCompleted(false, ["a"], [], "capataz/job-job1/integration", "m2"), 10),
+        ], T0);
+
+        Assert.Equal("capataz/job-job1/integration", s.IntegrationBranch);
+        Assert.Equal("m2", s.IntegrationCommit);
+        Assert.Equal("git merge capataz/job-job1/integration", s.SuggestedMergeCommand);
+        Assert.Equal(["ok"], s.LastTestOutput);
+        Assert.Null(s.FailureKind);
+        Assert.Equal(new CostByRole(0.25m, 0.10m, 0.50m, 0.05m), s.CostByRole);
+        Assert.Equal(0.90m, s.EstimatedCostUsd);
+        Assert.Equal(100 + 1000 + 10 + 20 + 30, s.Tokens.InputTokens);
+    }
+
+    [Fact]
+    public void Needs_human_failure_keeps_test_output()
+    {
+        var s = JobProjection.Fold([
+            Created(),
+            PlanCreated(TwoSubtasks(), Lead(1, 1, 0m)),
+            E(JobEventTypes.JobFailed, new JobFailed("needs_human", [], "needs_human", ["boom"]), 5),
+        ], T0);
+        Assert.Equal("needs_human", s.FailureKind);
+        Assert.Equal(["boom"], s.LastTestOutput);
+        Assert.Null(s.SuggestedMergeCommand);
+    }
+
+    [Fact]
+    public void Old_stream_has_safe_defaults()
+    {
+        var s = JobProjection.Fold([
+            Created(),
+            PlanCreated(TwoSubtasks(), Lead(1, 1, 0.1m)),
+            E(JobEventTypes.JobCompleted, new JobCompleted(false, [], []), 5),
+        ], T0);
+        Assert.Null(s.IntegrationBranch);
+        Assert.Null(s.SuggestedMergeCommand);
+        Assert.Empty(s.LastTestOutput);
+        Assert.Equal(new CostByRole(0.1m, 0m, 0m, 0m), s.CostByRole);
+    }
+
+    [Fact]
     public void Unfinished_job_duration_runs_until_now()
     {
         var s = JobProjection.Fold([Created()], T0.AddSeconds(42));

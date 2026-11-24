@@ -1,0 +1,32 @@
+using Capataz.Core.Events;
+using Capataz.Core.Persistence;
+using Capataz.Core.Verification;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>Runs the job's test command against the integration commit, in a clean worktree, with a timeout.</summary>
+public sealed class JobVerifier(Verifier verifier, IEventStore store, IOptions<CapatazOptions> options, DataPaths paths)
+{
+    public async Task<VerificationResult> VerifyAsync(string jobId, string repoPath, string commit, string testCommand, CancellationToken ct)
+    {
+        var repair = options.Value.Repair;
+        var scope = new EventScope(jobId, null);
+        await store.AppendAsync(jobId, JobEventTypes.JobVerifyStarted, new JobVerifyStarted(testCommand, commit), scope, CancellationToken.None)
+            .ConfigureAwait(false);
+
+        var verifyPath = paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}");
+        var result = await verifier.VerifyAsync(
+            repoPath, commit, verifyPath, testCommand,
+            TimeSpan.FromSeconds(repair.JobVerifyTimeoutSeconds),
+            _ => ValueTask.CompletedTask,
+            ct).ConfigureAwait(false);
+
+        var tail = repair.OutputTailLines > 0 ? result.OutputTail.TakeLast(repair.OutputTailLines).ToArray() : [];
+        result = result with { OutputTail = tail };
+        await store.AppendAsync(jobId, JobEventTypes.JobVerifyFinished,
+            new JobVerifyFinished(result.Passed, result.ExitCode, result.TimedOut, tail), scope, CancellationToken.None)
+            .ConfigureAwait(false);
+        return result;
+    }
+}

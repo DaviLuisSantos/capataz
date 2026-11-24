@@ -43,6 +43,37 @@ public sealed class WorktreeManager(GitClient git)
         await git.RunCheckedAsync(repo, ["worktree", "add", "--detach", path, commit], ct).ConfigureAwait(false);
     }
 
+    /// <summary>Checks out an existing branch into a new worktree.</summary>
+    public async Task CreateWorktreeOnBranchAsync(string repo, string path, string branch, CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await git.RunCheckedAsync(repo, ["worktree", "add", path, branch], ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Starts <c>git merge --no-commit --no-ff</c> of <paramref name="branch"/>, leaving any conflict in place.
+    /// Returns the conflicting files (empty = clean merge, still to be committed with <see cref="CommitMergeAsync"/>).
+    /// </summary>
+    public async Task<IReadOnlyList<string>> StartMergeAsync(string worktree, string branch, CancellationToken ct = default)
+    {
+        var merge = await git.RunAsync(worktree, [.. CommitConfig, "merge", "--no-commit", "--no-ff", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
+        if (merge.Success)
+            return [];
+        var unmerged = await git.RunAsync(worktree, ["diff", "--name-only", "--diff-filter=U"], ct).ConfigureAwait(false);
+        var files = unmerged.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (files.Length == 0)
+            throw new GitException($"git merge {branch} failed ({merge.ExitCode}): {merge.StdErr.Trim()} {merge.StdOut.Trim()}".Trim());
+        return files;
+    }
+
+    /// <summary>Stages everything, commits (concluding a merge in progress) and returns the new HEAD.</summary>
+    public async Task<string> CommitMergeAsync(string worktree, string message, CancellationToken ct = default)
+    {
+        await git.RunCheckedAsync(worktree, ["add", "-A"], ct).ConfigureAwait(false);
+        await git.RunCheckedAsync(worktree, [.. CommitConfig, "commit", "--quiet", "--allow-empty", "-m", message], ct).ConfigureAwait(false);
+        return (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
+    }
+
     /// <summary>Stages everything and commits. Returns null when there is nothing to commit.</summary>
     public async Task<CommitInfo?> CommitAllAsync(string worktree, string message, CancellationToken ct = default)
     {

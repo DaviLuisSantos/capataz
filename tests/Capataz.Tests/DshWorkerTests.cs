@@ -29,6 +29,30 @@ public class DshWorkerTests
     }
 
     [Fact]
+    public void Final_with_object_reason_is_completed()
+    {
+        var acc = new DshRunAccumulator();
+        foreach (var line in File.ReadLines(Path.Combine(AppContext.BaseDirectory, "Fixtures", "dsh-sample-final-object.jsonl")))
+            acc.Add(line, OffPeak);
+
+        Assert.True(acc.FinalSeen);
+        Assert.True(acc.Completed);
+        Assert.Equal("completed", acc.FinalReason);
+        Assert.Equal("All done.", acc.FinalMessage);
+    }
+
+    [Fact]
+    public void Final_with_non_completed_object_reason_is_not_completed()
+    {
+        var acc = new DshRunAccumulator();
+        acc.Add("{\"type\":\"final\",\"reason\":{\"kind\":\"max_steps\"}}", OffPeak);
+
+        Assert.True(acc.FinalSeen);
+        Assert.False(acc.Completed);
+        Assert.Equal("max_steps", acc.FinalReason);
+    }
+
+    [Fact]
     public void Real_m0_sample_matches_the_recorded_totals()
     {
         var path = Path.Combine(Path.GetTempPath(), "capataz-m0", "wt-dsh.jsonl");

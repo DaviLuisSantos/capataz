@@ -33,6 +33,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         _factory = host.Factory;
         _client = host.Client;
         Lead.Reset();
+        _factory.ResetWorkers();
     }
 
     private static Subtask S(string id, string worker, params string[] dependsOn) =>
@@ -40,12 +41,14 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
 
     private static Plan P(params Subtask[] subtasks) => new(subtasks, "A plan");
 
-    private Task<JobState> CreateJobAsync(string repo, string[] workers, string? buildCommand = null, bool planOnly = false, string prompt = "Build the thing") =>
+    private Task<JobState> CreateJobAsync(
+        string repo, string[] workers, string? buildCommand = null, bool planOnly = false, string prompt = "Build the thing",
+        string testCommand = PassingBuild) =>
         _client.CreateJobAsync(new
         {
             repoPath = repo,
             prompt,
-            testCommand = "dotnet test",
+            testCommand,
             buildCommand,
             allowedWorkers = workers,
             planOnly,
@@ -279,6 +282,159 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/jobs/nope")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/jobs/nope/events")).StatusCode);
         Assert.Equal(0, Lead.Calls);
+    }
+
+    private const string NeedsFixedFile = "git cat-file -e HEAD:fixed.txt";
+
+    private static string[] Types(IEnumerable<TaskEvent> events) => events.Select(e => e.Type).ToArray();
+
+    private async Task<List<TaskEvent>> JobEventsAsync(string jobId) =>
+        (await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(jobId)).Where(e => e.TaskId == jobId).ToList();
+
+    [Fact]
+    public async Task Completed_job_exposes_integration_branch_diff_and_cost_by_role()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        Lead.Enqueue(P(S("A", "fake-a"), S("B", "fake-b")));
+
+        var created = await CreateJobAsync(repo.Path, ["fake-a", "fake-b"], PassingBuild);
+        var frames = await _client.ReadJobEventsAsync(created.Id);
+        var types = frames.DurableTypes().ToList();
+        Assert.Contains(JobEventTypes.IntegrationStarted, types);
+        Assert.Contains(JobEventTypes.JobVerifyStarted, types);
+        Assert.Contains(JobEventTypes.JobVerifyFinished, types);
+        Assert.Equal(JobEventTypes.JobCompleted, types[^1]);
+        Assert.DoesNotContain(JobEventTypes.RepairStarted, types);
+
+        var job = await _client.GetJobAsync(created.Id);
+        var branch = JobIntegrator.BranchName(created.Id);
+        Assert.Equal(JobStatus.Completed, job.Status);
+        Assert.Equal(branch, job.IntegrationBranch);
+        Assert.Equal($"git merge {branch}", job.SuggestedMergeCommand);
+        Assert.Equal(await new WorktreeManager(repo.Git).ResolveCommitAsync(repo.Path, $"refs/heads/{branch}"), job.IntegrationCommit);
+        Assert.Equal(0.01m, job.CostByRole.Lead);
+        Assert.Equal(0m, job.CostByRole.Repair);
+        Assert.Equal(0m, job.CostByRole.Escalation);
+        Assert.Equal(job.EstimatedCostUsd, job.CostByRole.Lead + job.CostByRole.Workers + job.CostByRole.Escalation + job.CostByRole.Repair);
+
+        // The user's branch is untouched; the delivery is the integration branch.
+        Assert.Equal(repo.InitialCommit, await new WorktreeManager(repo.Git).ResolveCommitAsync(repo.Path, "refs/heads/main"));
+
+        var diff = await _client.GetAsync($"/jobs/{created.Id}/diff");
+        Assert.Equal(HttpStatusCode.OK, diff.StatusCode);
+        Assert.Equal("text/plain", diff.Content.Headers.ContentType?.MediaType);
+        var text = await diff.Content.ReadAsStringAsync();
+        Assert.Contains("a.txt", text);
+        Assert.Contains("b.txt", text);
+    }
+
+    [Fact]
+    public async Task Failing_job_test_is_repaired_at_rung_1_by_the_same_worker()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        Lead.Enqueue(P(S("A", "fake-fix")));
+
+        var created = await CreateJobAsync(repo.Path, ["fake-fix"], PassingBuild, testCommand: NeedsFixedFile);
+        await _client.ReadJobEventsAsync(created.Id);
+
+        var job = await _client.GetJobAsync(created.Id);
+        Assert.Equal(JobStatus.Completed, job.Status);
+        var events = await JobEventsAsync(created.Id);
+        var started = Assert.Single(events, e => e.Type == JobEventTypes.RepairStarted).GetPayload<RepairStarted>();
+        Assert.Equal(("integration", 1, "fake-fix", "test_failed"), (started.Target, started.Rung, started.Worker, started.Trigger));
+        Assert.True(Assert.Single(events, e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>().Succeeded);
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.EscalationStarted);
+        Assert.Equal(0, _factory.Escalation.Calls);
+        Assert.Equal(2, _factory.FixWorker.Calls);
+        Assert.Equal(0.05m, job.CostByRole.Repair);
+        Assert.Equal(0m, job.CostByRole.Escalation);
+        Assert.Contains("fixed.txt", await _client.GetJobDiffAsync(created.Id));
+    }
+
+    [Fact]
+    public async Task Failing_job_test_is_repaired_only_at_rung_2_by_the_escalation_worker()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        _factory.Escalation.Reset(_ => "fixed.txt");
+        Lead.Enqueue(P(S("A", "fake-stubborn")));
+
+        var created = await CreateJobAsync(repo.Path, ["fake-stubborn"], PassingBuild, testCommand: NeedsFixedFile);
+        await _client.ReadJobEventsAsync(created.Id);
+
+        var job = await _client.GetJobAsync(created.Id);
+        Assert.Equal(JobStatus.Completed, job.Status);
+        var events = await JobEventsAsync(created.Id);
+        var repairs = events.Where(e => e.Type == JobEventTypes.RepairStarted).Select(e => e.GetPayload<RepairStarted>()).ToList();
+        Assert.Equal([1, 2], repairs.Select(r => r.Rung));
+        Assert.Equal(["fake-stubborn", "claude"], repairs.Select(r => r.Worker));
+        var escalation = Assert.Single(events, e => e.Type == JobEventTypes.EscalationStarted).GetPayload<EscalationStarted>();
+        Assert.Equal((1, 2, "claude"), (escalation.FromRung, escalation.ToRung, escalation.Worker));
+        Assert.Equal(1, _factory.Escalation.Calls);
+        Assert.Equal(0.05m, job.CostByRole.Repair);
+        Assert.Equal(0.05m, job.CostByRole.Escalation);
+        Assert.Contains("fixed.txt", await _client.GetJobDiffAsync(created.Id));
+    }
+
+    [Fact]
+    public async Task Unrepairable_job_fails_with_needs_human_and_keeps_all_branches()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        Lead.Enqueue(P(S("A", "fake-stubborn")));
+
+        var created = await CreateJobAsync(repo.Path, ["fake-stubborn"], PassingBuild, testCommand: NeedsFixedFile);
+        var frames = await _client.ReadJobEventsAsync(created.Id);
+        Assert.Equal(JobEventTypes.JobFailed, frames.Last(f => f.Id is not null).Event);
+
+        var job = await _client.GetJobAsync(created.Id);
+        Assert.Equal(JobStatus.Failed, job.Status);
+        Assert.Equal("needs_human", job.Reason);
+        Assert.Equal("needs_human", job.FailureKind);
+        Assert.NotEmpty(job.LastTestOutput);
+        Assert.Null(job.SuggestedMergeCommand);
+        Assert.Equal(["A"], job.CompletedSubtasks);
+        Assert.Equal(1, _factory.Escalation.Calls);
+
+        var git = new WorktreeManager(repo.Git);
+        Assert.True(await git.BranchExistsAsync(repo.Path, JobScheduler.BranchName(created.Id, "A")));
+        Assert.True(await git.BranchExistsAsync(repo.Path, JobIntegrator.BranchName(created.Id)));
+        Assert.Equal(repo.InitialCommit, await git.ResolveCommitAsync(repo.Path, "refs/heads/main"));
+        // The preserved integration branch can still be inspected.
+        Assert.Contains("a.txt", await _client.GetJobDiffAsync(created.Id));
+    }
+
+    [Fact]
+    public async Task Failing_subtask_build_is_repaired_by_the_escalation_worker()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        _factory.Escalation.Reset(_ => "fixed.txt");
+        Lead.Enqueue(P(S("A", "fake-noop")));
+
+        var created = await CreateJobAsync(repo.Path, ["fake-noop"], NeedsFixedFile);
+        await _client.ReadJobEventsAsync(created.Id);
+
+        var job = await _client.GetJobAsync(created.Id);
+        Assert.Equal(JobStatus.Completed, job.Status);
+        var events = await JobEventsAsync(created.Id);
+        var repairs = events.Where(e => e.Type == JobEventTypes.RepairStarted).ToList();
+        Assert.Equal(2, repairs.Count);
+        Assert.All(repairs, e => Assert.Equal("A", e.SubtaskId));
+        Assert.Equal("subtask:A", repairs[0].GetPayload<RepairStarted>().Target);
+    }
+
+    [Fact]
+    public async Task Diff_endpoint_distinguishes_unknown_running_and_finished_jobs()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/jobs/nope/diff")).StatusCode);
+
+        Lead.Enqueue(P(S("A", "fake-slow")));
+        var created = await CreateJobAsync(repo.Path, ["fake-slow"]);
+        await _client.WaitForJobAsync(created.Id, j => j.Subtasks.Any(s => s.Status == SubtaskStatus.Running));
+        Assert.Equal(HttpStatusCode.Conflict, (await _client.GetAsync($"/jobs/{created.Id}/diff")).StatusCode);
+
+        await _client.PostAsync($"/jobs/{created.Id}/cancel", null);
+        await _client.WaitForJobTerminalAsync(created.Id);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/jobs/{created.Id}/diff")).StatusCode);
     }
 
     [Fact]

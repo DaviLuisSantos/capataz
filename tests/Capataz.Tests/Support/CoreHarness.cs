@@ -10,9 +10,36 @@ using Capataz.Core.Workers;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capataz.Tests.Support;
+
+/// <summary>Records repair requests and answers them with <see cref="Handler"/> (default: failure with needs_human).</summary>
+public sealed class FakeRepairEngine : IRepairEngine
+{
+    private readonly List<RepairRequest> _calls = [];
+
+    public Func<RepairRequest, RepairOutcome>? Handler { get; set; }
+
+    public IReadOnlyList<RepairRequest> Calls
+    {
+        get { lock (_calls) return [.. _calls]; }
+    }
+
+    public static RepairOutcome Failure() =>
+        new(false, null, 2, 0, [], null, 0m, 0m, "needs_human");
+
+    public static RepairOutcome Success(string commit) =>
+        new(true, commit, 1, 0, [], null, 0m, 0m, null);
+
+    public Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
+    {
+        lock (_calls)
+            _calls.Add(request);
+        return Task.FromResult(Handler?.Invoke(request) ?? Failure());
+    }
+}
 
 /// <summary>
 /// The server's core pieces wired by hand (no HTTP): SQLite store in a temp dir, hub, queue, a task runner with
@@ -43,7 +70,8 @@ public sealed class CoreHarness : IAsyncDisposable
             Store, Hub, registry, Worktrees, new Verifier(Worktrees), Paths, time, NullLogger<TaskOrchestrator>.Instance);
         Tasks = new TaskService(Store, Queue, registry, Worktrees);
         Runner = new TaskRunner(Queue, orchestrator, maxConcurrency, NullLogger<TaskRunner>.Instance);
-        Scheduler = new JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store);
+        Repair = new FakeRepairEngine();
+        Scheduler = new JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store, Repair);
         Initializer = new CapatazInitializer(
             _services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Store, Worktrees, Paths, NullLogger<CapatazInitializer>.Instance);
     }
@@ -56,6 +84,8 @@ public sealed class CoreHarness : IAsyncDisposable
     public TaskService Tasks { get; }
     public TaskRunner Runner { get; }
     public JobScheduler Scheduler { get; }
+    /// <summary>The scheduler's repair engine; fails with needs_human unless <see cref="FakeRepairEngine.Handler"/> is set.</summary>
+    public FakeRepairEngine Repair { get; }
     private CapatazInitializer Initializer { get; }
 
     /// <summary>Workers available by default: fake, fake-noop, fake-slow (never finishes on its own).</summary>

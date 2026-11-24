@@ -1,0 +1,67 @@
+using System.Text;
+using Capataz.Core.Workers;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>Builds the instructions handed to a worker that has to repair a failed subtask or integration.</summary>
+public static class RepairPrompt
+{
+    private const int MaxOutputLines = 60;
+
+    /// <param name="conflictFiles">Files currently in conflict in the worktree (empty when there is no merge conflict to resolve).</param>
+    /// <param name="failureOutput">Tail of the build/test output that failed (empty when none).</param>
+    public static string Build(RepairRequest request, IReadOnlyList<string> conflictFiles, IReadOnlyList<string> failureOutput)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("You are repairing work that did not pass verification. Fix it with the smallest possible change.");
+        sb.AppendLine();
+        sb.AppendLine("## Original task");
+        sb.AppendLine(request.OriginalPrompt.Trim());
+
+        if (request.ChangedFiles.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Files changed by the original work");
+            foreach (var f in request.ChangedFiles)
+                sb.Append("- ").AppendLine(f);
+        }
+
+        if (conflictFiles.Count > 0)
+        {
+            sb.AppendLine();
+            sb.Append("## Merge conflict");
+            if (request.MergeBranch is not null)
+                sb.Append(" (merging ").Append(request.MergeBranch).Append(')');
+            sb.AppendLine();
+            sb.AppendLine("These files contain conflict markers (<<<<<<<, =======, >>>>>>>). Resolve every conflict keeping the intent of both sides and remove all markers:");
+            foreach (var f in conflictFiles)
+                sb.Append("- ").AppendLine(f);
+        }
+
+        if (failureOutput.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine(request.Kind == RepairKind.IntegrationTest
+                ? "## Failing test output (end)"
+                : "## Failing build/verification output (end)");
+            sb.AppendLine("```");
+            foreach (var line in failureOutput.TakeLast(MaxOutputLines))
+                sb.AppendLine(line);
+            sb.AppendLine("```");
+        }
+        else if (conflictFiles.Count == 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Problem");
+            sb.AppendLine("The previous attempt produced no file changes. Make the edits the task requires.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.VerifyCommand))
+        {
+            sb.AppendLine();
+            sb.Append("The work will be verified with: `").Append(request.VerifyCommand.Trim()).AppendLine("` (do not run it yourself).");
+        }
+
+        return WorkerPrompts.EnsureEditOnly(sb.ToString());
+    }
+}

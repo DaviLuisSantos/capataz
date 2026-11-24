@@ -22,6 +22,8 @@ public static class PlanValidator
             }
             var label = string.IsNullOrWhiteSpace(s.Id) ? $"#{i + 1}" : s.Id;
             if (string.IsNullOrWhiteSpace(s.Id)) errors.Add($"Subtask {label}: id is empty.");
+            else if (string.Equals(s.Id, "integration", StringComparison.OrdinalIgnoreCase))
+                errors.Add("Subtask id 'integration' is reserved.");
             else if (!ids.Add(s.Id)) errors.Add($"Duplicate subtask id '{s.Id}'.");
             if (string.IsNullOrWhiteSpace(s.Title)) errors.Add($"Subtask {label}: title is empty.");
             if (string.IsNullOrWhiteSpace(s.Description)) errors.Add($"Subtask {label}: description is empty.");

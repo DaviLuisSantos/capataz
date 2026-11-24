@@ -23,6 +23,28 @@ public sealed class CapatazOptions
     public DshOptions Dsh { get; set; } = new();
 
     public LeadOptions Lead { get; set; } = new();
+
+    public RepairOptions Repair { get; set; } = new();
+
+    public ClaudeWorkerOptions ClaudeWorker { get; set; } = new();
+}
+
+public sealed class RepairOptions
+{
+    public int Rung1Attempts { get; set; } = 1;
+    public int Rung2Attempts { get; set; } = 1;
+    public int MaxClaudeCalls { get; set; } = 2;
+    public string? Rung1Worker { get; set; }
+    public int JobVerifyTimeoutSeconds { get; set; } = 900;
+    public int OutputTailLines { get; set; } = 60;
+}
+
+public sealed class ClaudeWorkerOptions
+{
+    public string Executable { get; set; } = "claude";
+    public string Model { get; set; } = "sonnet";
+    public bool Lean { get; set; } = true;
+    public int TimeoutSeconds { get; set; } = 600;
 }
 
 public sealed class DshOptions
@@ -50,7 +72,7 @@ public sealed class ModelPrice
 public sealed class LeadOptions
 {
     public string Executable { get; set; } = "claude";
-    public bool Lean { get; set; }
+    public bool Lean { get; set; } = true;
     public string? Model { get; set; }
     public int TimeoutSeconds { get; set; } = 300;
 }

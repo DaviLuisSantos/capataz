@@ -88,7 +88,10 @@ public class JobSchedulerTests
         Assert.False(result.Cancelled);
         Assert.Empty(result.Completed);
         Assert.Contains("subtask A failed", result.FailureReason);
-        Assert.Contains("without changing any file", result.FailureReason);
+        Assert.Contains("needs_human", result.FailureReason);
+        var call = Assert.Single(h.Repair.Calls);
+        Assert.Equal((RepairKind.SubtaskBuild, "A"), (call.Kind, call.SubtaskId));
+        Assert.Equal(JobScheduler.BranchName(jobId, "A"), call.Branch);
 
         var skipped = (await h.JobStreamEventsAsync(jobId)).Where(e => e.Type == JobEventTypes.SubtaskSkipped)
             .Select(e => e.GetPayload<SubtaskSkipped>()).ToDictionary(s => s.SubtaskId);
@@ -215,10 +218,70 @@ public class JobSchedulerTests
         var result = await h.Scheduler.RunAsync(jobId, P(S("A"), S("B", "fake", "A")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
 
         Assert.False(result.Succeeded);
-        Assert.True(result.FailureReason!.Contains("subtask A failed: build failed"), result.FailureReason);
+        Assert.True(result.FailureReason!.Contains("subtask A failed: needs_human"), result.FailureReason);
+        var request = Assert.Single(h.Repair.Calls);
+        Assert.Equal(RepairKind.SubtaskBuild, request.Kind);
+        Assert.Equal("exit 1", request.VerifyCommand);
+        Assert.Equal("fake", request.RepairedWorkerName);
         var events = await h.SubtaskEventsAsync(jobId, "A");
         Assert.False(Single(events, EventTypes.TaskCompleted).GetPayload<TaskCompleted>().Approved);
         var skipped = (await h.JobStreamEventsAsync(jobId)).Single(e => e.Type == JobEventTypes.SubtaskSkipped).GetPayload<SubtaskSkipped>();
         Assert.Equal("B", skipped.SubtaskId);
+    }
+
+    [Fact]
+    public async Task Repaired_subtask_counts_as_approved_and_releases_its_dependents()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2,
+            new FakeWorkerOptions { Name = "fake-a", FileName = "a.txt" },
+            new FakeWorkerOptions { Name = "fake-b", FileName = "b.txt" });
+        h.Repair.Handler = request => FakeRepairEngine.Success($"repair-{request.SubtaskId}");
+        var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "exit 1");
+
+        var result = await h.Scheduler.RunAsync(jobId, P(S("A", "fake-a"), S("B", "fake-b", "A")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal(["A", "B"], result.Completed);
+        Assert.Equal([JobScheduler.BranchName(jobId, "A"), JobScheduler.BranchName(jobId, "B")], result.Branches);
+        Assert.Equal(["A", "B"], h.Repair.Calls.Select(c => c.SubtaskId).Order());
+        var callA = h.Repair.Calls.Single(c => c.SubtaskId == "A");
+        Assert.Equal(RepairKind.SubtaskBuild, callA.Kind);
+        Assert.Equal("exit 1", callA.VerifyCommand);
+        Assert.Equal("fake-a", callA.RepairedWorkerName);
+        Assert.Equal(JobScheduler.BranchName(jobId, "A"), callA.Branch);
+        Assert.DoesNotContain(await h.JobStreamEventsAsync(jobId), e => e.Type == JobEventTypes.SubtaskSkipped);
+    }
+
+    [Fact]
+    public async Task Unrepaired_subtask_fails_the_job_with_needs_human_and_skips_dependents()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        var (jobId, job) = await h.CreateJobAsync(repo);
+
+        var result = await h.Scheduler.RunAsync(jobId, P(S("A", "fake-noop"), S("B", "fake", "A")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.False(result.Succeeded);
+        Assert.Empty(result.Completed);
+        Assert.Equal("subtask A failed: needs_human", result.FailureReason);
+        Assert.Single(h.Repair.Calls);
+        var skipped = (await h.JobStreamEventsAsync(jobId)).Single(e => e.Type == JobEventTypes.SubtaskSkipped).GetPayload<SubtaskSkipped>();
+        Assert.Equal(("B", "dependency A failed"), (skipped.SubtaskId, skipped.Reason));
+    }
+
+    [Fact]
+    public async Task Worker_that_cannot_run_is_not_repaired()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        h.Repair.Handler = request => FakeRepairEngine.Success("unexpected");
+        var (jobId, job) = await h.CreateJobAsync(repo);
+
+        var result = await h.Scheduler.RunAsync(jobId, P(S("A", "no-such-worker")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("Unknown worker", result.FailureReason);
+        Assert.Empty(h.Repair.Calls);
     }
 }

@@ -5,72 +5,75 @@ namespace Capataz.Tests;
 
 public class WorktreeMergeTests
 {
-    private static async Task MakeBranchAsync(TempGitRepo repo, WorktreeManager wt, TempDir data, string branch, string file, string content)
+    private static async Task<string> BranchWithFileAsync(WorktreeManager wt, TempGitRepo repo, TempDir data, string branch, string file, string content)
     {
         var path = Path.Combine(data.Path, branch.Replace('/', '_'));
         await wt.CreateBranchWorktreeAsync(repo.Path, path, branch, repo.InitialCommit);
         await File.WriteAllTextAsync(Path.Combine(path, file), content);
-        Assert.NotNull(await wt.CommitAllAsync(path, $"add {file}"));
+        await wt.CommitAllAsync(path, "change");
         await wt.RemoveWorktreeAsync(repo.Path, path);
+        return branch;
     }
 
     [Fact]
-    public async Task Merges_several_branches_in_order()
+    public async Task Clean_merge_is_committed_by_CommitMergeAsync()
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-merge");
         var wt = new WorktreeManager(repo.Git);
-        await MakeBranchAsync(repo, wt, data, "capataz/a", "a.txt", "a\n");
-        await MakeBranchAsync(repo, wt, data, "capataz/b", "b.txt", "b\n");
+        await BranchWithFileAsync(wt, repo, data, "capataz/a", "a.txt", "a\n");
+        await BranchWithFileAsync(wt, repo, data, "capataz/integ-src", "b.txt", "b\n");
 
-        var target = Path.Combine(data.Path, "target");
-        await wt.CreateBranchWorktreeAsync(repo.Path, target, "capataz/c", repo.InitialCommit);
-        var result = await wt.MergeAsync(target, ["capataz/a", "capataz/b"]);
+        var integ = Path.Combine(data.Path, "integ");
+        await wt.CreateBranchWorktreeAsync(repo.Path, integ, "capataz/integ", repo.InitialCommit);
+        Assert.Empty(await wt.StartMergeAsync(integ, "capataz/a"));
+        var c1 = await wt.CommitMergeAsync(integ, "merge a");
+        Assert.Empty(await wt.StartMergeAsync(integ, "capataz/integ-src"));
+        var c2 = await wt.CommitMergeAsync(integ, "merge b");
 
-        Assert.True(result.Succeeded);
-        Assert.Null(result.ConflictBranch);
-        Assert.Empty(result.ConflictFiles);
-        Assert.Equal((await repo.Git.RunCheckedAsync(target, ["rev-parse", "HEAD"])).Trim(), result.HeadCommit);
-        Assert.True(File.Exists(Path.Combine(target, "a.txt")));
-        Assert.True(File.Exists(Path.Combine(target, "b.txt")));
-
-        // Nothing to merge is a success at the current HEAD.
-        var none = await wt.MergeAsync(target, []);
-        Assert.True(none.Succeeded);
-        Assert.Equal(result.HeadCommit, none.HeadCommit);
+        Assert.NotEqual(c1, c2);
+        Assert.True(File.Exists(Path.Combine(integ, "a.txt")));
+        Assert.True(File.Exists(Path.Combine(integ, "b.txt")));
+        await wt.RemoveWorktreeAsync(repo.Path, integ);
+        Assert.Equal(c2, await wt.ResolveCommitAsync(repo.Path, "capataz/integ"));
     }
 
     [Fact]
-    public async Task Conflict_reports_branch_and_files_and_leaves_the_worktree_clean()
+    public async Task Conflict_is_left_in_place_and_can_be_resolved()
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-merge");
         var wt = new WorktreeManager(repo.Git);
-        await MakeBranchAsync(repo, wt, data, "capataz/a", "x.txt", "from a\n");
-        await MakeBranchAsync(repo, wt, data, "capataz/b", "x.txt", "from b\n");
+        await BranchWithFileAsync(wt, repo, data, "capataz/x", "same.txt", "x\n");
+        await BranchWithFileAsync(wt, repo, data, "capataz/y", "same.txt", "y\n");
 
-        var target = Path.Combine(data.Path, "target");
-        await wt.CreateBranchWorktreeAsync(repo.Path, target, "capataz/c", repo.InitialCommit);
-        var result = await wt.MergeAsync(target, ["capataz/a", "capataz/b"]);
+        var integ = Path.Combine(data.Path, "integ");
+        await wt.CreateBranchWorktreeAsync(repo.Path, integ, "capataz/integ", repo.InitialCommit);
+        Assert.Empty(await wt.StartMergeAsync(integ, "capataz/x"));
+        await wt.CommitMergeAsync(integ, "merge x");
 
-        Assert.False(result.Succeeded);
-        Assert.Null(result.HeadCommit);
-        Assert.Equal("capataz/b", result.ConflictBranch);
-        Assert.Equal(["x.txt"], result.ConflictFiles);
-        // The merge was aborted: no conflict markers, no pending merge; the first merge stays.
-        Assert.Equal("", (await repo.Git.RunCheckedAsync(target, ["status", "--porcelain"])).Trim());
-        Assert.Equal("from a\n", (await File.ReadAllTextAsync(Path.Combine(target, "x.txt"))).Replace("\r\n", "\n"));
+        var conflicts = await wt.StartMergeAsync(integ, "capataz/y");
+        Assert.Equal(["same.txt"], conflicts);
+        Assert.Contains("<<<<<<<", await File.ReadAllTextAsync(Path.Combine(integ, "same.txt")));
+
+        await File.WriteAllTextAsync(Path.Combine(integ, "same.txt"), "resolved\n");
+        var head = await wt.CommitMergeAsync(integ, "resolve");
+        Assert.Equal(head, await wt.ResolveCommitAsync(integ, "HEAD"));
+        await wt.RemoveWorktreeAsync(repo.Path, integ);
     }
 
     [Fact]
-    public async Task Unknown_branch_throws()
+    public async Task Worktree_can_be_created_on_an_existing_branch()
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-merge");
         var wt = new WorktreeManager(repo.Git);
-        var target = Path.Combine(data.Path, "target");
-        await wt.CreateBranchWorktreeAsync(repo.Path, target, "capataz/c", repo.InitialCommit);
+        await BranchWithFileAsync(wt, repo, data, "capataz/a", "a.txt", "a\n");
 
-        await Assert.ThrowsAsync<GitException>(() => wt.MergeAsync(target, ["capataz/does-not-exist"]));
+        var path = Path.Combine(data.Path, "again");
+        await wt.CreateWorktreeOnBranchAsync(repo.Path, path, "capataz/a");
+        Assert.True(File.Exists(Path.Combine(path, "a.txt")));
+        await wt.RemoveWorktreeAsync(repo.Path, path);
+        Assert.True(await wt.BranchExistsAsync(repo.Path, "capataz/a"));
     }
 }

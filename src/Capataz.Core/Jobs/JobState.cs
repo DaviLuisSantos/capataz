@@ -23,6 +23,9 @@ public sealed record SubtaskState
     public string? Reason { get; init; }
 }
 
+/// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2).</summary>
+public sealed record CostByRole(decimal Lead, decimal Workers, decimal Escalation, decimal Repair);
+
 public sealed record JobState
 {
     public required string Id { get; init; }
@@ -43,6 +46,12 @@ public sealed record JobState
     public decimal LeadCostUsd { get; init; }
     public decimal WorkerCostUsd { get; init; }
     public decimal EstimatedCostUsd { get; init; }
+    public CostByRole CostByRole { get; init; } = new(0m, 0m, 0m, 0m);
+    public string? IntegrationBranch { get; init; }
+    public string? IntegrationCommit { get; init; }
+    public string? SuggestedMergeCommand { get; init; }
+    public IReadOnlyList<string> LastTestOutput { get; init; } = [];
+    public string? FailureKind { get; init; }
     public long DurationMs { get; init; }
     public string? Reason { get; init; }
     public IReadOnlyList<string> CompletedSubtasks { get; init; } = [];
@@ -82,8 +91,37 @@ public static class JobProjection
             if (i >= 0) subtasks[i] = change(subtasks[i]);
         }
 
+        string? integrationBranch = null, integrationCommit = null, failureKind = null;
+        IReadOnlyList<string> lastTestOutput = [];
+        var repairCost = 0m;
+        var escalationCost = 0m;
+        var repairTokens = ZeroTokens;
+
         foreach (var e in events.Skip(1))
         {
+            if (e.Type == JobEventTypes.RepairFinished)
+            {
+                var rf = e.GetPayload<RepairFinished>();
+                if (rf.Rung >= 2) escalationCost += rf.CostUsd ?? 0m;
+                else repairCost += rf.CostUsd ?? 0m;
+                if (rf.Tokens is not null) repairTokens = repairTokens.Add(rf.Tokens);
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.JobVerifyFinished)
+            {
+                lastTestOutput = e.GetPayload<JobVerifyFinished>().OutputTail ?? [];
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.IntegrationMerged)
+            {
+                var im = e.GetPayload<IntegrationMerged>();
+                integrationBranch = im.Branch;
+                integrationCommit = im.Commit;
+                continue;
+            }
+
             if (e.SubtaskId is { } sid && !JobEventTypes.IsTerminal(e.Type) && e.Type != JobEventTypes.SubtaskScheduled && e.Type != JobEventTypes.SubtaskSkipped)
             {
                 ApplyTaskEvent(e, sid, Update);
@@ -126,6 +164,8 @@ public static class JobProjection
                     var jc = e.GetPayload<JobCompleted>();
                     status = jc.PlanOnly ? JobStatus.Planned : JobStatus.Completed;
                     terminalCompleted = jc.CompletedSubtasks;
+                    if (jc.IntegrationBranch is not null) integrationBranch = jc.IntegrationBranch;
+                    if (jc.IntegrationCommit is not null) integrationCommit = jc.IntegrationCommit;
                     Terminal(e);
                     break;
 
@@ -133,6 +173,8 @@ public static class JobProjection
                     var jf = e.GetPayload<JobFailed>();
                     status = JobStatus.Failed;
                     reason = jf.Reason;
+                    failureKind = jf.FailureKind;
+                    if (jf.LastTestOutput is not null) lastTestOutput = jf.LastTestOutput;
                     terminalCompleted = jf.CompletedSubtasks;
                     Terminal(e);
                     break;
@@ -158,6 +200,7 @@ public static class JobProjection
             if (a.Tokens is not null) tokens = tokens.Add(a.Tokens);
         foreach (var s in subtasks)
             if (s.Tokens is not null) tokens = tokens.Add(s.Tokens);
+        tokens = tokens.Add(repairTokens);
 
         var leadCost = attempts.Sum(a => a.CostUsd ?? 0m);
         var workerCost = subtasks.Sum(s => s.CostUsd ?? 0m);
@@ -183,7 +226,14 @@ public static class JobProjection
             Tokens = tokens,
             LeadCostUsd = leadCost,
             WorkerCostUsd = workerCost,
-            EstimatedCostUsd = leadCost + workerCost,
+            EstimatedCostUsd = leadCost + workerCost + repairCost + escalationCost,
+            CostByRole = new CostByRole(leadCost, workerCost, escalationCost, repairCost),
+            IntegrationBranch = integrationBranch,
+            IntegrationCommit = integrationCommit,
+            SuggestedMergeCommand = status == JobStatus.Completed && integrationBranch is not null
+                ? $"git merge {integrationBranch}" : null,
+            LastTestOutput = lastTestOutput,
+            FailureKind = failureKind,
             DurationMs = Math.Max(0, (long)(end - first.OccurredAt).TotalMilliseconds),
             Reason = reason,
             CompletedSubtasks = terminalCompleted

@@ -61,13 +61,16 @@ public sealed class DshRunAccumulator(ModelPrice? price = null)
                 case "final":
                     FinalSeen = true;
                     FinalReason = GetString(root, "reason");
-                    if (root.TryGetProperty("reason", out var rs) && rs.ValueKind == JsonValueKind.Object)
+                    var reasonIsObject = root.TryGetProperty("reason", out var rs) && rs.ValueKind == JsonValueKind.Object;
+                    if (reasonIsObject)
                         FinalReason = GetString(rs, "kind");
-                    Completed = root.TryGetProperty("completed", out var c) && (c.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                        ? c.GetBoolean()
-                        : GetString(root, "status") is { } st
-                            ? st == "completed"
-                            : FinalReason is null or "completed";
+                    Completed = reasonIsObject
+                        ? FinalReason == "completed"
+                        : root.TryGetProperty("completed", out var c) && (c.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                            ? c.GetBoolean()
+                            : GetString(root, "status") is { } st
+                                ? st == "completed"
+                                : FinalReason is null or "completed";
                     break;
             }
         }

@@ -1,0 +1,299 @@
+using Capataz.Core;
+using Capataz.Core.Events;
+using Capataz.Core.Git;
+using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
+using Capataz.Core.Streaming;
+using Capataz.Core.Verification;
+using Capataz.Tests.Support;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Tests;
+
+/// <summary>Job runner flow with a real git repo and event store, a fake subtask runner and a scripted repair engine.</summary>
+public sealed class JobRunnerTests : IAsyncLifetime
+{
+    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(90);
+
+    private readonly TempDir _data = new("capataz-runner");
+    private TempGitRepo _repo = null!;
+    private DataPaths _paths = null!;
+    private WorktreeManager _wt = null!;
+    private IEventStore _store = null!;
+    private readonly ScriptedRepairEngine _repair = new();
+    private readonly SemaphoreSlim _git = new(1, 1);
+
+    public async Task InitializeAsync()
+    {
+        _repo = await TempGitRepo.CreateAsync();
+        _paths = new DataPaths(_data.Path);
+        var dbOptions = new DbContextOptionsBuilder<CapatazDbContext>()
+            .UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options;
+        var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
+        _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
+        _wt = new WorktreeManager(_repo.Git);
+    }
+
+    public Task DisposeAsync()
+    {
+        SqliteConnection.ClearAllPools();
+        _repo.Dispose();
+        _data.Dispose();
+        return Task.CompletedTask;
+    }
+
+    private static Subtask S(string id) => new(id, $"Title {id}", $"Do {id}", [$"{id}.txt"], [], "done", "fake");
+
+    private sealed class ScriptedRepairEngine : IRepairEngine
+    {
+        public List<RepairRequest> Requests { get; } = [];
+        public Func<RepairRequest, CancellationToken, Task<RepairOutcome>> Handler { get; set; } =
+            (_, _) => Task.FromResult(Failed());
+
+        public Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
+        {
+            lock (Requests)
+                Requests.Add(request);
+            return Handler(request, ct);
+        }
+
+        public static RepairOutcome Failed(params string[] output) =>
+            new(false, null, 2, 1, output, null, 0m, 0m, "needs_human");
+
+        public static RepairOutcome Succeeded(string commit) =>
+            new(true, commit, 1, 0, [], null, 0m, 0m, null);
+    }
+
+    /// <summary>Creates each subtask's branch from the base commit with the files the test scripted for it.</summary>
+    private sealed class FileWritingSubtaskRunner(JobRunnerTests owner, Dictionary<string, (string File, string Content)> files) : ISubtaskRunner
+    {
+        public async Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
+        {
+            var (file, content) = files[request.Subtask.Id];
+            await owner._git.WaitAsync(ct);
+            try
+            {
+                var path = Path.Combine(owner._data.Path, "sub-" + request.Subtask.Id);
+                await owner._wt.CreateBranchWorktreeAsync(request.RepoPath, path, request.Branch, request.BaseCommit, ct);
+                await File.WriteAllTextAsync(Path.Combine(path, file), content, ct);
+                var commit = await owner._wt.CommitAllAsync(path, "change " + file, ct);
+                await owner._wt.RemoveWorktreeAsync(request.RepoPath, path, ct);
+                return new SubtaskOutcome(request.Subtask.Id, "task-" + request.Subtask.Id, true, null, commit?.Commit);
+            }
+            finally
+            {
+                owner._git.Release();
+            }
+        }
+    }
+
+    private async Task<string> RepairOnBranchAsync(RepairRequest r, Func<string, Task> edit)
+    {
+        var path = Path.Combine(_data.Path, "repair-" + Guid.NewGuid().ToString("N")[..8]);
+        await _wt.CreateWorktreeOnBranchAsync(r.RepoPath, path, r.Branch);
+        try
+        {
+            var merging = r.Kind == RepairKind.IntegrationConflict;
+            if (merging)
+                await _wt.StartMergeAsync(path, r.MergeBranch!);
+            await edit(path);
+            return merging
+                ? await _wt.CommitMergeAsync(path, "resolve")
+                : (await _wt.CommitAllAsync(path, "fix"))!.Commit;
+        }
+        finally
+        {
+            await _wt.RemoveWorktreeAsync(r.RepoPath, path);
+        }
+    }
+
+    private async Task<(string JobId, List<TaskEvent> Events)> RunJobAsync(
+        string[] subtasks, Dictionary<string, (string File, string Content)> files, string? testCommand,
+        CancellationToken ct = default)
+    {
+        var jobId = Guid.CreateVersion7().ToString("N");
+        var job = new JobCreated(_repo.Path, "Build the thing", testCommand, null, ["fake"], "HEAD", _repo.InitialCommit, false);
+        await _store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null));
+
+        var lead = new FakeLead().Enqueue(new Plan([.. subtasks.Select(S)]));
+        var options = Options.Create(new CapatazOptions());
+        var scheduler = new JobScheduler(new FileWritingSubtaskRunner(this, files), _store, _repair);
+        var runner = new JobRunner(
+            lead, scheduler, _store, options, NullLogger<JobRunner>.Instance,
+            new JobIntegrator(_wt, _paths, _store),
+            new JobVerifier(new Verifier(_wt), _store, options, _paths),
+            _repair, _wt, _paths);
+
+        await runner.RunAsync(jobId, job, ct, CancellationToken.None).WaitAsync(TestTimeout);
+        return (jobId, [.. (await _store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)]);
+    }
+
+    private async Task<string> GitAsync(params string[] args) => (await _repo.Git.RunCheckedAsync(_repo.Path, args)).Trim();
+
+    private static T Payload<T>(IEnumerable<TaskEvent> events, string type) => events.Single(e => e.Type == type).GetPayload<T>();
+
+    private static Dictionary<string, (string, string)> Files(params (string Id, string File, string Content)[] items) =>
+        items.ToDictionary(i => i.Id, i => (i.File, i.Content));
+
+    private const string FileExists = "git cat-file -e HEAD:{0}";
+
+    [Fact]
+    public async Task Merges_verifies_and_completes_with_the_integration_branch()
+    {
+        var (jobId, events) = await RunJobAsync(
+            ["A", "B"], Files(("A", "a.txt", "a\n"), ("B", "b.txt", "b\n")), string.Format(FileExists, "b.txt"));
+
+        var completed = Payload<JobCompleted>(events, JobEventTypes.JobCompleted);
+        Assert.Equal(JobIntegrator.BranchName(jobId), completed.IntegrationBranch);
+        Assert.Equal(await GitAsync("rev-parse", completed.IntegrationBranch!), completed.IntegrationCommit);
+        Assert.Equal("a", await GitAsync("show", $"{completed.IntegrationBranch}:a.txt"));
+        Assert.Equal("b", await GitAsync("show", $"{completed.IntegrationBranch}:b.txt"));
+        Assert.Empty(_repair.Requests);
+
+        var types = events.Select(e => e.Type).ToList();
+        Assert.Contains(JobEventTypes.IntegrationStarted, types);
+        Assert.Contains(JobEventTypes.IntegrationMerged, types);
+        Assert.Contains(JobEventTypes.JobVerifyStarted, types);
+        Assert.True(Payload<JobVerifyFinished>(events, JobEventTypes.JobVerifyFinished).Passed);
+        Assert.Equal(JobEventTypes.JobCompleted, types[^1]);
+        Assert.Equal("main", await GitAsync("rev-parse", "--abbrev-ref", "HEAD"));
+    }
+
+    [Fact]
+    public async Task Without_a_test_command_the_job_completes_right_after_integrating()
+    {
+        var (_, events) = await RunJobAsync(["A"], Files(("A", "a.txt", "a\n")), null);
+
+        Assert.NotNull(Payload<JobCompleted>(events, JobEventTypes.JobCompleted).IntegrationCommit);
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.JobVerifyStarted);
+    }
+
+    [Fact]
+    public async Task A_repaired_conflict_continues_with_the_remaining_branches()
+    {
+        _repair.Handler = async (request, _) =>
+        {
+            var commit = await RepairOnBranchAsync(request, path => File.WriteAllTextAsync(Path.Combine(path, "same.txt"), "resolved\n"));
+            return ScriptedRepairEngine.Succeeded(commit);
+        };
+
+        var (jobId, events) = await RunJobAsync(
+            ["A", "B", "C"],
+            Files(("A", "same.txt", "from a\n"), ("B", "same.txt", "from b\n"), ("C", "c.txt", "c\n")),
+            string.Format(FileExists, "c.txt"));
+
+        var request = Assert.Single(_repair.Requests);
+        Assert.Equal(RepairKind.IntegrationConflict, request.Kind);
+        Assert.Null(request.SubtaskId);
+        Assert.Equal(JobIntegrator.BranchName(jobId), request.Branch);
+        Assert.Equal(JobScheduler.BranchName(jobId, "B"), request.MergeBranch);
+        Assert.Contains("same.txt", request.ConflictFiles);
+
+        var completed = Payload<JobCompleted>(events, JobEventTypes.JobCompleted);
+        Assert.Equal(await GitAsync("rev-parse", completed.IntegrationBranch!), completed.IntegrationCommit);
+        Assert.Equal("resolved", await GitAsync("show", $"{completed.IntegrationBranch}:same.txt"));
+        Assert.Equal("c", await GitAsync("show", $"{completed.IntegrationBranch}:c.txt"));
+        Assert.Contains(events, e => e.Type == JobEventTypes.IntegrationConflict);
+        Assert.Contains(events, e => e.Type == JobEventTypes.IntegrationMerged);
+    }
+
+    [Fact]
+    public async Task A_failing_test_is_repaired_and_reverified()
+    {
+        _repair.Handler = async (request, _) =>
+        {
+            var commit = await RepairOnBranchAsync(request, path => File.WriteAllTextAsync(Path.Combine(path, "fixed.txt"), "ok\n"));
+            return ScriptedRepairEngine.Succeeded(commit);
+        };
+
+        var (jobId, events) = await RunJobAsync(
+            ["A"], Files(("A", "a.txt", "a\n")), string.Format(FileExists, "fixed.txt"));
+
+        var request = Assert.Single(_repair.Requests);
+        Assert.Equal(RepairKind.IntegrationTest, request.Kind);
+        Assert.Equal(string.Format(FileExists, "fixed.txt"), request.VerifyCommand);
+        Assert.Equal(JobIntegrator.BranchName(jobId), request.Branch);
+
+        var finished = events.Where(e => e.Type == JobEventTypes.JobVerifyFinished).Select(e => e.GetPayload<JobVerifyFinished>()).ToList();
+        Assert.Equal([false, true], finished.Select(f => f.Passed));
+
+        var completed = Payload<JobCompleted>(events, JobEventTypes.JobCompleted);
+        Assert.Equal(await GitAsync("rev-parse", JobIntegrator.BranchName(jobId)), completed.IntegrationCommit);
+        Assert.Equal("ok", await GitAsync("show", $"{completed.IntegrationBranch}:fixed.txt"));
+    }
+
+    [Fact]
+    public async Task An_unrepairable_conflict_fails_as_needs_human_and_keeps_the_branches()
+    {
+        var (jobId, events) = await RunJobAsync(
+            ["A", "B"], Files(("A", "same.txt", "from a\n"), ("B", "same.txt", "from b\n")), null);
+
+        var failed = Payload<JobFailed>(events, JobEventTypes.JobFailed);
+        Assert.Equal("needs_human", failed.Reason);
+        Assert.Equal("needs_human", failed.FailureKind);
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.JobCompleted);
+        foreach (var id in new[] { "A", "B" })
+            Assert.Equal(JobScheduler.BranchName(jobId, id), await GitAsync("branch", "--list", JobScheduler.BranchName(jobId, id), "--format=%(refname:short)"));
+        Assert.Equal(JobIntegrator.BranchName(jobId), await GitAsync("branch", "--list", JobIntegrator.BranchName(jobId), "--format=%(refname:short)"));
+    }
+
+    [Fact]
+    public async Task An_unrepairable_test_failure_fails_as_needs_human_with_the_last_output()
+    {
+        _repair.Handler = (_, _) => Task.FromResult(ScriptedRepairEngine.Failed("boom", "still broken"));
+
+        var (jobId, events) = await RunJobAsync(
+            ["A"], Files(("A", "a.txt", "a\n")), string.Format(FileExists, "never.txt"));
+
+        var failed = Payload<JobFailed>(events, JobEventTypes.JobFailed);
+        Assert.Equal("needs_human", failed.Reason);
+        Assert.Equal("needs_human", failed.FailureKind);
+        Assert.Equal(["boom", "still broken"], failed.LastTestOutput);
+        Assert.Equal(["A"], failed.CompletedSubtasks);
+        Assert.Equal(JobIntegrator.BranchName(jobId), await GitAsync("branch", "--list", JobIntegrator.BranchName(jobId), "--format=%(refname:short)"));
+    }
+
+    [Fact]
+    public async Task A_repair_that_does_not_fix_the_test_fails_as_needs_human()
+    {
+        _repair.Handler = async (request, _) =>
+        {
+            var commit = await RepairOnBranchAsync(request, path => File.WriteAllTextAsync(Path.Combine(path, "other.txt"), "x\n"));
+            return ScriptedRepairEngine.Succeeded(commit);
+        };
+
+        var (_, events) = await RunJobAsync(
+            ["A"], Files(("A", "a.txt", "a\n")), string.Format(FileExists, "never.txt"));
+
+        var failed = Payload<JobFailed>(events, JobEventTypes.JobFailed);
+        Assert.Equal("needs_human", failed.FailureKind);
+        Assert.NotNull(failed.LastTestOutput);
+        Assert.Equal(2, events.Count(e => e.Type == JobEventTypes.JobVerifyFinished));
+    }
+
+    [Fact]
+    public async Task Cancelling_during_a_repair_ends_the_job_as_cancelled()
+    {
+        using var cts = new CancellationTokenSource();
+        _repair.Handler = async (_, ct) =>
+        {
+            await cts.CancelAsync();
+            await Task.Delay(Timeout.Infinite, ct);
+            return ScriptedRepairEngine.Failed();
+        };
+
+        var (_, events) = await RunJobAsync(
+            ["A"], Files(("A", "a.txt", "a\n")), string.Format(FileExists, "never.txt"), cts.Token);
+
+        var cancelled = Payload<JobCancelled>(events, JobEventTypes.JobCancelled);
+        Assert.Equal(JobRunner.CancelledReason, cancelled.Reason);
+        Assert.DoesNotContain(events, e => e.Type is JobEventTypes.JobCompleted or JobEventTypes.JobFailed);
+    }
+}

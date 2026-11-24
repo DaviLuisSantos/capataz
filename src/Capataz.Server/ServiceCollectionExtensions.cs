@@ -13,6 +13,9 @@ namespace Capataz.Server;
 
 public static class ServiceCollectionExtensions
 {
+    /// <summary>Key of the worker used for repair escalation (Claude); tests replace it with a fake.</summary>
+    public const string EscalationWorkerKey = "capataz-escalation";
+
     public static IServiceCollection AddCapataz(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<CapatazOptions>().Bind(configuration.GetSection(CapatazOptions.Section));
@@ -26,7 +29,11 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IEventStore, SqliteEventStore>();
         services.AddSingleton(new GitClient());
         services.AddSingleton<WorktreeManager>();
-        services.AddSingleton<Verifier>();
+        // The tail must be able to hold what the repair prompts and job.verify.finished report.
+        services.AddSingleton(sp => new Verifier(sp.GetRequiredService<WorktreeManager>())
+        {
+            TailLines = Math.Max(40, sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Repair.OutputTailLines),
+        });
 
         services.AddSingleton<IWorker>(sp =>
             new CodexWorker(new CodexWorkerOptions { Executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CodexExecutable }));
@@ -48,6 +55,20 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<ILead>(sp => new ClaudeLead(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Lead));
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
+        // The escalation worker is deliberately not an IWorker: it must never reach the WorkerRegistry (the lead cannot pick it).
+        services.AddSingleton(sp => new ClaudeWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.ClaudeWorker));
+        services.AddKeyedSingleton<IWorker>(EscalationWorkerKey, (sp, _) => sp.GetRequiredService<ClaudeWorker>());
+        services.AddSingleton<IRepairEngine>(sp => new RepairEngine(
+            sp.GetRequiredService<WorkerRegistry>(),
+            sp.GetRequiredKeyedService<IWorker>(EscalationWorkerKey),
+            sp.GetRequiredService<WorktreeManager>(),
+            sp.GetRequiredService<Verifier>(),
+            sp.GetRequiredService<IEventStore>(),
+            sp.GetRequiredService<DataPaths>(),
+            sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<JobIntegrator>();
+        services.AddSingleton<JobVerifier>();
         services.AddSingleton<JobScheduler>();
         services.AddSingleton<JobRunner>();
         services.AddSingleton<JobRunnerHost>();
