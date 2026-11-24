@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capataz — referência visual da Web UI (desenho aprovado em 24/11/2026)</title>
+<style>
+body{margin:0;background:#0E1014;color:#E6E9EF;font-family:'Segoe UI',system-ui,sans-serif;font-size:14px;line-height:1.45}
+a{color:#7AB0FF}a:hover{color:#A9CBFF}
+button{font:inherit;cursor:pointer}
+textarea,select{font:inherit}
+*{box-sizing:border-box}
+</style>
+</head>
+<body>
+<!-- Referência visual estática. Os dados são de exemplo. Não é o código final. -->
+
+<div style="min-height:100vh;display:flex;flex-direction:column">
+
+<header style="display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;justify-content:space-between;padding:12px 24px;border-bottom:1px solid #262C37;background:#12151B">
+<div style="display:flex;align-items:center;gap:12px">
+<span style="font-weight:600;font-size:17px;letter-spacing:.2px">Capataz</span>
+<span style="display:flex;align-items:center;gap:6px;color:#9AA4B5;font-size:12px"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#5DD39E;display:inline-block"></span>servidor no ar · 88 MB</span>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;font-size:12px;color:#9AA4B5">
+<div style="display:flex;flex-direction:column;gap:4px;min-width:210px">
+<span>Dinheiro real no mês · <b style="color:#E6E9EF;font-weight:500">US$ 0,02</b> de 22,00</span>
+<span aria-hidden="true" style="height:4px;border-radius:2px;background:#262C37;display:block"><span style="display:block;width:2%;height:4px;border-radius:2px;background:#5DD39E"></span></span>
+</div>
+<span>Claude hoje · <b style="color:#E6E9EF;font-weight:500">3 planos</b> · US$ 0,64 em cota</span>
+</div>
+</header>
+
+<div style="display:flex;flex-wrap:wrap;flex:1">
+
+<nav aria-label="Pedidos recentes" style="flex:1 1 300px;max-width:100%;border-right:1px solid #262C37;padding:18px 16px;display:flex;flex-direction:column;gap:10px">
+<div style="font-size:11px;letter-spacing:.8px;text-transform:uppercase;color:#9AA4B5;padding:0 6px">Pedidos · capataz-m0</div>
+<a href="#job" style="display:block;text-decoration:none;color:#E6E9EF;background:#1B2029;border:1px solid #F0B352;border-radius:8px;padding:10px 12px">
+<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:#5DD39E">aprovado</span><span style="color:#9AA4B5">17:28 · 1m39s · US$ 0,15</span></div>
+<div style="margin-top:4px">add Slug.Truncate(string, int) with tests and document both methods…</div>
+</a>
+<a href="#job" style="display:block;text-decoration:none;color:#E6E9EF;background:#161A21;border:1px solid #262C37;border-radius:8px;padding:10px 12px">
+<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:#FF8A80">falhou · dsh não encontrado</span><span style="color:#9AA4B5">17:24 · US$ 0,25</span></div>
+<div style="margin-top:4px;color:#C5CCD8">add Slug.Truncate(string, int) with tests and document both methods…</div>
+</a>
+<a href="#job" style="display:block;text-decoration:none;color:#E6E9EF;background:#161A21;border:1px solid #262C37;border-radius:8px;padding:10px 12px">
+<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:#5DD39E">aprovado</span><span style="color:#9AA4B5">17:12 · 51s · US$ 0,24</span></div>
+<div style="margin-top:4px;color:#C5CCD8">add Slug.Truncate(string, int) with tests and document both methods…</div>
+</a>
+<a href="#job" style="display:block;text-decoration:none;color:#E6E9EF;background:#161A21;border:1px solid #262C37;border-radius:8px;padding:10px 12px">
+<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:#5DD39E">aprovado</span><span style="color:#9AA4B5">16:10 · 57s · US$ 0,24</span></div>
+<div style="margin-top:4px;color:#C5CCD8">add Slug.Truncate(string, int) with tests and document both methods…</div>
+</a>
+</nav>
+
+<main style="flex:999 1 620px;min-width:0;padding:22px 28px 40px;display:flex;flex-direction:column;gap:22px">
+
+<section aria-label="Novo pedido" style="background:#161A21;border:1px solid #3A4352;border-radius:12px;padding:6px 6px 6px 16px;display:flex;flex-direction:column;gap:0">
+<div style="display:flex;gap:10px;align-items:flex-end">
+<label for="pedido" style="position:absolute;left:-9999px">Pedido</label>
+<textarea id="pedido" rows="2" placeholder="Diga o que você quer que seja feito e aperte Enter" style="flex:1;min-width:0;resize:none;background:transparent;color:#E6E9EF;border:0;outline:0;padding:12px 0;font-size:15px"></textarea>
+<button type="button" aria-label="Enviar" style="background:#F0B352;color:#1A1407;border:0;border-radius:8px;width:44px;height:44px;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:12px;color:#9AA4B5;padding:4px 0 8px">
+<label for="plano" style="display:flex;align-items:center;gap:8px;min-height:32px;color:#E6E9EF;cursor:pointer"><input id="plano" type="checkbox" style="width:16px;height:16px;accent-color:#F0B352;margin:0"> Planejar antes <span style="color:#9AA4B5">(usa o Claude)</span></label>
+<button type="button" aria-label="Escolher a pasta do projeto" style="display:flex;align-items:center;gap:8px;background:#0E1014;color:#E6E9EF;border:1px solid #2F3643;border-radius:6px;padding:0 12px;min-height:36px;max-width:100%"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F0B352" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span style="font-weight:500">capataz</span><span style="font-family:'Cascadia Mono',Consolas,monospace;font-size:12px;color:#9AA4B5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">D:\Desenvolvimento\capataz</span><span style="color:#9AA4B5">· trocar</span></button>
+<span style="font-family:'Cascadia Mono',Consolas,monospace">dotnet build · dotnet test</span>
+</div>
+</section>
+
+<section id="job" aria-label="Pedido selecionado" style="display:flex;flex-direction:column;gap:16px">
+<div style="display:flex;flex-wrap:wrap;gap:10px 24px;justify-content:space-between;align-items:flex-start">
+<div style="min-width:0;flex:1 1 420px">
+<div style="font-size:12px;color:#5DD39E">aprovado · testes passaram · 1m39s</div>
+<h1 style="margin:4px 0 0;font-size:19px;font-weight:600;line-height:1.3">add Slug.Truncate(string, int) with tests and document both methods in the README</h1>
+</div>
+<div style="font-size:12px;color:#9AA4B5;min-width:230px">
+<div style="display:flex;justify-content:space-between"><span>Custo total</span><b style="color:#E6E9EF;font-weight:600">US$ 0,1534</b></div>
+<div aria-hidden="true" style="display:flex;height:6px;border-radius:3px;overflow:hidden;margin:6px 0;background:#262C37"><span style="width:95.4%;background:#F0B352"></span><span style="width:3%;background:#7AB0FF"></span><span style="width:1.6%;background:#5DD39E"></span></div>
+<div style="display:flex;flex-wrap:wrap;gap:4px 12px"><span><span style="color:#F0B352">plano</span> 0,1463</span><span><span style="color:#7AB0FF">execução</span> 0,0046</span><span><span style="color:#5DD39E">reparo</span> 0,0026</span></div>
+</div>
+</div>
+
+<ol aria-label="Etapas" style="list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4, minmax(0, 1fr));gap:10px">
+<li style="background:#161A21;border:1px solid #262C37;border-radius:8px;padding:10px 12px"><div style="font-size:11px;color:#9AA4B5;text-transform:uppercase;letter-spacing:.6px">1 · Plano</div><div style="margin-top:4px">Claude · 2 subtarefas</div><div style="font-size:12px;color:#5DD39E">feito</div></li>
+<li style="background:#161A21;border:1px solid #262C37;border-radius:8px;padding:10px 12px"><div style="font-size:11px;color:#9AA4B5;text-transform:uppercase;letter-spacing:.6px">2 · Execução</div><div style="margin-top:4px">2 em paralelo · DeepSeek</div><div style="font-size:12px;color:#5DD39E">feito · 1 reparo</div></li>
+<li style="background:#161A21;border:1px solid #262C37;border-radius:8px;padding:10px 12px"><div style="font-size:11px;color:#9AA4B5;text-transform:uppercase;letter-spacing:.6px">3 · Integração</div><div style="margin-top:4px">2 branches unidas</div><div style="font-size:12px;color:#5DD39E">sem conflito</div></li>
+<li style="background:#161A21;border:1px solid #262C37;border-radius:8px;padding:10px 12px"><div style="font-size:11px;color:#9AA4B5;text-transform:uppercase;letter-spacing:.6px">4 · Testes</div><div style="margin-top:4px;font-family:'Cascadia Mono',Consolas,monospace;font-size:13px">dotnet test</div><div style="font-size:12px;color:#5DD39E">passaram</div></li>
+</ol>
+
+<div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:10px">
+<div style="background:#161A21;border:1px solid #262C37;border-radius:8px;padding:12px 14px">
+<div style="display:flex;justify-content:space-between;gap:8px"><b style="font-weight:600;font-family:'Cascadia Mono',Consolas,monospace;font-size:13px">truncate-impl</b><span style="font-size:12px;color:#5DD39E">aprovada</span></div>
+<div style="margin-top:4px;color:#C5CCD8">Implementar Slug.Truncate e os testes</div>
+<div style="margin-top:8px;font-size:12px;color:#9AA4B5">DeepSeek (dsh) · 17,7 s · 36 mil tokens · 2 arquivos, +41</div>
+</div>
+<div style="background:#161A21;border:1px solid #262C37;border-radius:8px;padding:12px 14px">
+<div style="display:flex;justify-content:space-between;gap:8px"><b style="font-weight:600;font-family:'Cascadia Mono',Consolas,monospace;font-size:13px">readme</b><span style="font-size:12px;color:#5DD39E">aprovada</span></div>
+<div style="margin-top:4px;color:#C5CCD8">Documentar os dois métodos no README</div>
+<div style="margin-top:8px;font-size:12px;color:#9AA4B5">DeepSeek (dsh) · 24,0 s · 71 mil tokens · 1 arquivo</div>
+</div>
+</div>
+
+<div style="background:#14201A;border:1px solid #2B5A44;border-radius:10px;padding:14px 16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between">
+<div style="min-width:0;flex:1 1 380px">
+<div style="font-size:12px;color:#9AA4B5">Pronto para você juntar. Sua branch não foi tocada.</div>
+<code style="display:block;margin-top:6px;font-family:'Cascadia Mono',Consolas,monospace;font-size:13px;overflow-x:auto;white-space:nowrap">git merge capataz/job-1ce596af/integration</code>
+</div>
+<div style="display:flex;gap:8px">
+<button type="button" style="background:#5DD39E;color:#06231A;border:0;border-radius:8px;padding:0 18px;min-height:44px;font-weight:600">Copiar comando</button>
+<button type="button" style="background:transparent;color:#E6E9EF;border:1px solid #3A4352;border-radius:8px;padding:0 18px;min-height:44px">Descartar</button>
+</div>
+</div>
+
+<div>
+<div role="tablist" style="display:flex;gap:4px;border-bottom:1px solid #262C37">
+<button type="button" role="tab" id="t-diff" style="background:transparent;border:0;border-bottom:2px solid #F0B352;color:#E6E9EF;padding:0 14px;min-height:44px;font-weight:500">Alterações · 3 arquivos</button>
+<button type="button" role="tab" id="t-log" style="background:transparent;border:0;border-bottom:2px solid transparent;color:#9AA4B5;padding:0 14px;min-height:44px;font-weight:500">Atividade</button>
+</div>
+
+<div id="p-diff">
+<div style="display:flex;flex-wrap:wrap;gap:0;border:1px solid #262C37;border-top:0;border-radius:0 0 10px 10px;overflow:hidden">
+<ul style="list-style:none;margin:0;padding:10px;flex:1 1 220px;border-right:1px solid #262C37;font-family:'Cascadia Mono',Consolas,monospace;font-size:12px;display:flex;flex-direction:column;gap:2px">
+<li style="background:#1B2029;border-radius:6px;padding:8px 10px;display:flex;justify-content:space-between;gap:8px"><span>src/Slugs/Slug.cs</span><span style="color:#5DD39E">+19</span></li>
+<li style="padding:8px 10px;display:flex;justify-content:space-between;gap:8px;color:#C5CCD8"><span>tests/SlugTests.cs</span><span style="color:#5DD39E">+22</span></li>
+<li style="padding:8px 10px;display:flex;justify-content:space-between;gap:8px;color:#C5CCD8"><span>README.md</span><span style="color:#5DD39E">+85</span></li>
+</ul>
+<pre style="margin:0;flex:999 1 460px;min-width:0;overflow-x:auto;padding:12px 0;font-family:'Cascadia Mono',Consolas,monospace;font-size:12.5px;line-height:1.6;background:#0E1014"><span style="display:block;padding:0 14px;color:#7AB0FF">@@ -18,6 +18,25 @@ public static class Slug</span><span style="display:block;padding:0 14px;color:#9AA4B5">         return builder.ToString().Trim('-');</span><span style="display:block;padding:0 14px;color:#9AA4B5">     }</span><span style="display:block;padding:0 14px;background:#12301F;color:#B9F0D2">+</span><span style="display:block;padding:0 14px;background:#12301F;color:#B9F0D2">+    public static string Truncate(string slug, int maxLength)</span><span style="display:block;padding:0 14px;background:#12301F;color:#B9F0D2">+    {</span><span style="display:block;padding:0 14px;background:#12301F;color:#B9F0D2">+        ArgumentNullException.ThrowIfNull(slug);</span><span style="display:block;padding:0 14px;background:#12301F;color:#B9F0D2">+        if (maxLength &lt;= 0) return string.Empty;</span><span style="display:block;padding:0 14px;background:#12301F;color:#B9F0D2">+        if (slug.Length &lt;= maxLength) return slug;</span><span style="display:block;padding:0 14px;background:#12301F;color:#B9F0D2">+        return slug[..maxLength].TrimEnd('-');</span><span style="display:block;padding:0 14px;background:#12301F;color:#B9F0D2">+    }</span><span style="display:block;padding:0 14px;color:#9AA4B5"> }</span></pre>
+</div>
+</div>
+
+<div id="p-log" hidden>
+<pre style="margin:0;border:1px solid #262C37;border-top:0;border-radius:0 0 10px 10px;padding:14px;overflow-x:auto;font-family:'Cascadia Mono',Consolas,monospace;font-size:12.5px;line-height:1.7;background:#0E1014;color:#C5CCD8">17:26:41  plano pedido ao Claude
+17:27:09  plano criado · 2 subtarefas · US$ 0,1463
+17:27:10  truncate-impl → dsh    readme → dsh
+17:27:28  truncate-impl terminou · build passou
+17:27:34  readme sem alterações · reparo no degrau 1
+17:27:58  readme reparada · build passou
+17:28:01  integração · 2 branches unidas, sem conflito
+17:28:20  dotnet test · passou
+17:28:20  aprovado em 1m39s</pre>
+</div>
+</div>
+</section>
+</main>
+</div>
+</div>
+
+<script>
+var d=document, on='#F0B352';
+function tab(x){var a=x==='diff';d.getElementById('p-diff').hidden=!a;d.getElementById('p-log').hidden=a;
+var td=d.getElementById('t-diff'),tl=d.getElementById('t-log');
+td.style.borderBottomColor=a?on:'transparent';td.style.color=a?'#E6E9EF':'#9AA4B5';
+tl.style.borderBottomColor=a?'transparent':on;tl.style.color=a?'#9AA4B5':'#E6E9EF';}
+d.getElementById('t-diff').onclick=function(){tab('diff')};d.getElementById('t-log').onclick=function(){tab('log')};
+</script>
+</body>
+</html>

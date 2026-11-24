@@ -21,6 +21,7 @@ public sealed record SubtaskState
     public decimal? CostUsd { get; init; }
     public long? DurationMs { get; init; }
     public string? Reason { get; init; }
+    public IReadOnlyList<string> Files { get; init; } = [];
 }
 
 /// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2).</summary>
@@ -39,6 +40,7 @@ public sealed record JobState
     public required string BaseCommit { get; init; }
     public bool PlanOnly { get; init; }
     public bool ForceClaude { get; init; }
+    public bool SkipPlan { get; init; }
     public Plan? Plan { get; init; }
     public IReadOnlyList<AddedDependency> AddedDependencies { get; init; } = [];
     public IReadOnlyList<LeadUsage> PlanAttempts { get; init; } = [];
@@ -221,6 +223,7 @@ public static class JobProjection
             BaseCommit = created.BaseCommit,
             PlanOnly = created.PlanOnly,
             ForceClaude = created.ForceClaude,
+            SkipPlan = created.SkipPlan,
             Plan = plan,
             AddedDependencies = added,
             PlanAttempts = attempts,
@@ -265,7 +268,7 @@ public static class JobProjection
 
             case EventTypes.ChangesCommitted:
                 var cc = e.GetPayload<ChangesCommitted>();
-                update(subtaskId, s => s with { Commit = cc.Commit });
+                update(subtaskId, s => s with { Commit = cc.Commit, Files = cc.Files ?? [] });
                 break;
 
             case EventTypes.VerifyStarted:

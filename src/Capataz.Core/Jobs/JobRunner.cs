@@ -72,6 +72,13 @@ public sealed class JobRunner(
     /// <summary>Returns the validated plan, or null after writing plan.rejected and job.failed.</summary>
     private async Task<Plan?> PlanAsync(string jobId, JobCreated job, CancellationToken ct)
     {
+        if (job.SkipPlan)
+        {
+            var plan = SyntheticPlan(job);
+            await AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, plan, [], [])).ConfigureAwait(false);
+            return plan;
+        }
+
         var lean = options.Value.Lead.Lean;
         var attempts = new List<LeadUsage>();
         string? previousError = null;
@@ -128,6 +135,17 @@ public sealed class JobRunner(
         await AppendAsync(jobId, JobEventTypes.PlanRejected, new PlanRejected(reason, attempts)).ConfigureAwait(false);
         await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"plan rejected: {reason}", [])).ConfigureAwait(false);
         return null;
+    }
+
+    /// <summary>The single-subtask plan used when the user skips the lead.</summary>
+    private static Plan SyntheticPlan(JobCreated job)
+    {
+        var line = string.Join(' ', job.Prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var title = line.Length <= 80 ? line : line[..77].TrimEnd() + "...";
+        return new Plan([
+            new Subtask("main", title, job.Prompt, [], [],
+                "The request is done and the build and tests pass.", job.AllowedWorkers[0]),
+        ]);
     }
 
     /// <summary>

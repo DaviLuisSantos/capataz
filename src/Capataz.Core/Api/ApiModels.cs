@@ -10,6 +10,9 @@ public sealed record JobSummary(
     decimal EstimatedCostUsd,
     long DurationMs,
     DateTimeOffset CreatedAt,
-    bool IsTerminal);
+    bool IsTerminal,
+    string? Reason = null,
+    string? FailureKind = null,
+    bool SkipPlan = false);
 
 public sealed record HealthInfo(string Status, string Version, int Pid, long WorkingSetBytes);

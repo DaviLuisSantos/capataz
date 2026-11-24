@@ -232,6 +232,24 @@ job detail with live events, diff and the merge command. The server answers only
 `localhost` and `[::1]` (421 otherwise).
 
 New routes: `GET /health`, `GET /jobs?limit=`, `GET /stats?from=&to=`, `GET /budget`, `POST /admin/stop`.
+
+**Web UI endpoints.** The screen remembers folders and per-project commands in `<DataDirectory>/ui-state.json`
+(never in your repository).
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/jobs?repo=<path>&limit=` | `repo` filters by repository (case-insensitive, `\` and `/` equal, trailing slash ignored); each item also has `reason`, `failureKind` and `skipPlan` |
+| `POST` | `/jobs/{id}/discard` | Deletes the integration and subtask branches of a finished job: `200 { "deleted": [...] }`, `404` unknown, `409` still running. Never touches your branch |
+| `GET` | `/ui/folders` | `{ "last", "recent" }` (up to 10, most recent first) |
+| `POST` | `/ui/folders` | Body `{ "path" }`; returns the project info (`path`, `name`, `isRepo`, `testCommand`, `buildCommand`, `configured`). Only a git repository is remembered; anything else answers `200` with `isRepo:false` |
+| `GET` | `/ui/project?path=` | Project info without remembering the folder. Commands come from `.capataz.json` if it has `testCommand`, else from `ui-state.json` |
+| `PUT` | `/ui/project` | Body `{ "path", "testCommand", "buildCommand" }`; saves to `ui-state.json`. `400` if the path is not a repository or `testCommand` is empty |
+| `POST` | `/ui/pick-folder` | Opens a folder dialog on the server machine (Windows only): `200 { "path" }`, `204` cancelled, `501` no dialog available (type the path), `403` if the request is not from loopback |
+
+**Jobs without a plan.** `POST /jobs` accepts `"skipPlan": true`: the lead (Claude) is not called and its budget is
+not used; the job gets one subtask (`main`) that carries the whole prompt, run by the first of `allowedWorkers`
+(`dsh` when empty). `testCommand` is still required, and repair, integration and verification run as usual.
+
 Optional `<DataDirectory>/config.json` has the same shape as `appsettings.json`.
 
 **Budget** (`Capataz:Budget`, no limit by default): `MonthlyMoneyUsd` (workers in `MoneyWorkers`, default `dsh`),

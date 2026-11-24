@@ -38,7 +38,8 @@ public sealed record JobCreated(
     string BaseRef,
     string BaseCommit,
     bool PlanOnly,
-    bool ForceClaude = false);
+    bool ForceClaude = false,
+    bool SkipPlan = false);
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError);
 

@@ -5,6 +5,7 @@ using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
+using Capataz.Core.Projects;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
@@ -34,6 +35,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IStatsService, StatsService>();
         services.AddSingleton(new GitClient());
         services.AddSingleton<WorktreeManager>();
+        services.AddSingleton<ProjectStore>();
+        services.AddSingleton(FolderPickers.Create());
         // The tail must be able to hold what the repair prompts and job.verify.finished report.
         services.AddSingleton(sp => new Verifier(sp.GetRequiredService<WorktreeManager>())
         {

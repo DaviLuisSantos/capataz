@@ -24,25 +24,47 @@ public static class JobEndpoints
         jobs.MapGet("/{id}/events", StreamEventsAsync);
         jobs.MapPost("/{id}/cancel", CancelAsync);
         jobs.MapGet("/{id}/diff", DiffAsync);
+        jobs.MapPost("/{id}/discard", DiscardAsync);
         return app;
     }
 
     /// <summary>Newest jobs first (job ids are time-ordered UUIDv7); only the requested page is folded.</summary>
-    private static async Task<IResult> ListAsync(int? limit, IEventStore store, TimeProvider time, CancellationToken ct)
+    private static async Task<IResult> ListAsync(int? limit, string? repo, IEventStore store, TimeProvider time, CancellationToken ct)
     {
         var take = Math.Clamp(limit ?? 50, 1, 500);
-        var ids = (await store.ListJobIdsAsync(ct)).OrderByDescending(i => i, StringComparer.Ordinal).Take(take);
+        var ordered = (await store.ListJobIdsAsync(ct)).OrderByDescending(i => i, StringComparer.Ordinal);
+        var wanted = string.IsNullOrWhiteSpace(repo) ? null : NormalizePath(repo);
         var now = time.GetUtcNow();
         var list = new List<JobSummary>();
-        foreach (var id in ids)
+        foreach (var id in ordered)
         {
+            if (list.Count >= take)
+                break;
             var events = await store.ReadJobAsync(id, 0, ct);
             if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
                 continue;
             var s = JobProjection.Fold(events, now);
-            list.Add(new JobSummary(s.Id, s.Status, s.RepoPath, s.Prompt, s.EstimatedCostUsd, s.DurationMs, s.CreatedAt, s.IsTerminal));
+            if (wanted is not null && NormalizePath(s.RepoPath) != wanted)
+                continue;
+            list.Add(new JobSummary(s.Id, s.Status, s.RepoPath, s.Prompt, s.EstimatedCostUsd, s.DurationMs, s.CreatedAt, s.IsTerminal,
+                s.Reason, s.FailureKind, s.SkipPlan));
         }
         return Results.Ok(list.OrderByDescending(j => j.CreatedAt));
+    }
+
+    /// <summary>Case-insensitive comparison key: forward slashes, no trailing separator.</summary>
+    internal static string NormalizePath(string path) =>
+        path.Trim().Replace('\\', '/').TrimEnd('/').ToUpperInvariant();
+
+    private static async Task<IResult> DiscardAsync(string id, JobService service, CancellationToken ct)
+    {
+        var result = await service.DiscardAsync(id, ct);
+        return result.Status switch
+        {
+            JobDiscardStatus.NotFound => JobNotFound(id),
+            JobDiscardStatus.NotFinished => Results.Problem(statusCode: 409, title: "Job not finished.", detail: $"Job '{id}' is still running."),
+            _ => Results.Ok(new { deleted = result.Deleted }),
+        };
     }
 
     private static async Task<IResult> DiffAsync(string id, JobService service, CancellationToken ct)
