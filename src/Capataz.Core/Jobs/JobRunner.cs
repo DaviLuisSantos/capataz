@@ -57,7 +57,8 @@ public sealed class JobRunner(
                 return;
             }
 
-            var result = await scheduler.RunAsync(jobId, plan, job, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded).ConfigureAwait(false);
+            var repoMap = job.Question ? await RepoMapAsync(job, ct).ConfigureAwait(false) : null;
+            var result = await scheduler.RunAsync(jobId, plan, job, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap).ConfigureAwait(false);
             completed = result.Completed;
             if (job.Question)
                 await DeleteSubtaskBranchesAsync(jobId, job.RepoPath, plan).ConfigureAwait(false);
@@ -103,9 +104,7 @@ public sealed class JobRunner(
         string? previousError = null;
 
         var leadPrompt = await PromptForWorkersAsync(job, ct).ConfigureAwait(false);
-        string? repoMap = null;
-        if (leadOptions.RepoMap)
-            repoMap = await RepoMap.BuildAsync(_git, job.RepoPath, job.BaseCommit, leadOptions.RepoMapMaxChars, ct).ConfigureAwait(false);
+        var repoMap = await RepoMapAsync(job, ct).ConfigureAwait(false);
 
         for (var attempt = 1; attempt <= MaxPlanAttempts; attempt++)
         {
@@ -176,6 +175,15 @@ public sealed class JobRunner(
         return null;
     }
 
+    /// <summary>The repository map at the job's base commit, or null when it is turned off or cannot be built.</summary>
+    private async Task<string?> RepoMapAsync(JobCreated job, CancellationToken ct)
+    {
+        var leadOptions = options.Value.Lead;
+        return leadOptions.RepoMap
+            ? await RepoMap.BuildAsync(_git, job.RepoPath, job.BaseCommit, leadOptions.RepoMapMaxChars, ct).ConfigureAwait(false)
+            : null;
+    }
+
     /// <summary>
     /// The text handed to the lead and to the synthetic subtask: the user's prompt, plus the earlier request when this job
     /// continues one (that request is already applied on the base this job starts from), or the earlier question and its
@@ -210,6 +218,9 @@ public sealed class JobRunner(
             var branch = JobScheduler.BranchName(jobId, subtask.Id);
             try
             {
+                // A question that ran in the shared worktree never created its branch.
+                if (!await worktrees.BranchExistsAsync(repo, branch, CancellationToken.None).ConfigureAwait(false))
+                    continue;
                 await worktrees.DeleteBranchAsync(repo, branch, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)

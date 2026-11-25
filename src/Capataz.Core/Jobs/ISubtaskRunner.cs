@@ -17,6 +17,7 @@ public sealed record SubtaskRunRequest(
     IReadOnlyList<string> MergeBranches,
     string? BuildCommand,
     int TimeoutSeconds,
-    bool Question = false);
+    bool Question = false,
+    string? RepoMap = null);
 
 public sealed record SubtaskOutcome(string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit);

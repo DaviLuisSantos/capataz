@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Capataz.Core;
 
 public sealed class CapatazOptions
@@ -19,6 +22,9 @@ public sealed class CapatazOptions
 
     /// <summary>Hard limit for one subtask (worker run), in seconds.</summary>
     public int SubtaskTimeoutSeconds { get; set; } = 900;
+
+    /// <summary>Question jobs reuse one worktree per repository.</summary>
+    public bool ReuseQuestionWorktree { get; set; } = true;
 
     public DshOptions Dsh { get; set; } = new();
 
@@ -173,6 +179,14 @@ public sealed class DataPaths
     public string WorkerStderrLog(string taskId) => Path.Combine(LogsDirectory, $"{taskId}.stderr.log");
     public string TaskWorktree(string taskId) => Path.Combine(WorktreesDirectory, taskId);
     public string VerifyWorktree(string taskId) => Path.Combine(VerifyDirectory, taskId);
+
+    /// <summary>Reusable worktree of question jobs, one per repository.</summary>
+    public string QuestionWorktree(string repoPath)
+    {
+        var key = Processes.RealPath.Resolve(repoPath).ToLowerInvariant();
+        var hash = SHA1.HashData(Encoding.UTF8.GetBytes(key));
+        return Path.Combine(Root, "qworktrees", Convert.ToHexStringLower(hash)[..12]);
+    }
 
     public static string DefaultRoot()
     {

@@ -29,6 +29,7 @@ public static class EventTypes
     // Non-durable, streamed only.
     public const string WorkerOutput = "worker.output";
     public const string VerifyOutput = "verify.output";
+    public const string WorkerActivity = "worker.activity";
 
     public static bool IsTerminal(string type) =>
         type is TaskCompleted or TaskFailed or TaskCancelled;

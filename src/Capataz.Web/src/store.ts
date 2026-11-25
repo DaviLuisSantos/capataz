@@ -3,7 +3,7 @@ import { api, getJson, postJson, sendJson } from './api';
 import { buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, norm, unique } from './fmt';
 import type {
-  BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LogLine, MergeResponse, ProjectInfo, Thread,
+  BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LogLine, MergeResponse, ProjectInfo, Thread, WorkerActivity,
 } from './types';
 
 // ---------------------------------------------------------------- small persistence helpers
@@ -31,6 +31,8 @@ export interface JobData {
   j: JobState | null;
   events: JobEvent[];
   log: LogLine[];
+  /** Latest live activity of each running subtask. */
+  activity: Record<string, WorkerActivity>;
 }
 export const jobData = signal<Record<string, JobData>>({});
 
@@ -103,16 +105,18 @@ const TYPES = [
   'job.completed', 'job.failed', 'job.cancelled',
   'worker.started', 'worker.finished', 'changes.committed', 'verify.started', 'verify.finished',
   'task.completed', 'task.failed', 'task.cancelled',
-  'worker.output', 'verify.output',
+  'worker.output', 'verify.output', 'worker.activity',
 ];
 const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
+// Events after which a subtask's last activity is stale.
+const ACTIVITY_END = ['worker.started', 'worker.finished', 'task.completed', 'task.failed', 'task.cancelled', ...TERMINAL];
 const MAX_LOG = 400;
 
 interface Stream { es: EventSource; seen: Set<number>; timer: number | null; ended: boolean }
 const streams = new Map<string, Stream>();
 
 function patchJob(id: string, f: (d: JobData) => JobData) {
-  const cur = jobData.value[id] ?? { j: null, events: [], log: [] };
+  const cur = jobData.value[id] ?? { j: null, events: [], log: [], activity: {} };
   jobData.value = { ...jobData.value, [id]: f(cur) };
 }
 
@@ -138,6 +142,13 @@ function outputText(data: unknown): string {
   return JSON.stringify(data);
 }
 
+/** Drops one subtask's activity, or all of them for a job-wide event. */
+function withoutActivity(all: Record<string, WorkerActivity>, subtaskId: string | null) {
+  if (!subtaskId) return {};
+  const { [subtaskId]: _, ...rest } = all;
+  return rest;
+}
+
 function onFrame(id: string, type: string, e: MessageEvent) {
   const st = streams.get(id);
   if (!st) return;
@@ -146,7 +157,14 @@ function onFrame(id: string, type: string, e: MessageEvent) {
   if (!f) return;
 
   if (f.id === undefined || f.id === null) {
-    // Live worker output has no id (it is not stored): show it in the log only.
+    // Live frames have no id (they are not stored).
+    if (type === 'worker.activity') {
+      const sub: string | undefined = f.subtaskId;
+      const a = f.data as WorkerActivity | undefined;
+      if (sub && a?.tool) patchJob(id, (d) => ({ ...d, activity: { ...d.activity, [sub]: a } }));
+      return;
+    }
+    // Worker and test output goes to the log only.
     if (type !== 'worker.output' && type !== 'verify.output') return;
     const text = outputText(f.data).replace(/\s+$/, '');
     if (!text) return;
@@ -162,7 +180,10 @@ function onFrame(id: string, type: string, e: MessageEvent) {
   st.seen.add(f.id);
   const ev: JobEvent = { id: f.id, type, at: f.occurredAt, subtaskId: f.subtaskId || null, payload: f.payload || {} };
   const line = describeEvent(ev);
-  patchJob(id, (d) => ({ ...d, events: [...d.events, ev], log: line ? [...d.log, line].slice(-MAX_LOG) : d.log }));
+  patchJob(id, (d) => ({
+    ...d, events: [...d.events, ev], log: line ? [...d.log, line].slice(-MAX_LOG) : d.log,
+    activity: ACTIVITY_END.includes(type) ? withoutActivity(d.activity, ev.subtaskId) : d.activity,
+  }));
   if (st.timer) clearTimeout(st.timer);
   st.timer = window.setTimeout(() => { st.timer = null; refreshJob(id); }, 300);
   if (TERMINAL.includes(type)) { st.ended = true; st.es.close(); }
@@ -187,6 +208,7 @@ function closeStream(id: string) {
   st.es.close();
   if (st.timer) clearTimeout(st.timer);
   streams.delete(id);
+  patchJob(id, (d) => ({ ...d, activity: {} }));
 }
 
 export function ensureJob(id: string) {

@@ -32,9 +32,11 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 | `Capataz:DataDirectory` | `%LOCALAPPDATA%\Capataz` / `~/.local/share/capataz` | Database, logs, worktrees |
 | `Capataz:CodexExecutable` | `codex` | Resolved through `PATH`/`PATHEXT` (`codex.cmd` on Windows) |
 | `Capataz:EnableFakeWorker` | `false` | Registers the in-process `fake` worker |
+| `Capataz:ReuseQuestionWorktree` | `true` | Questions reuse one worktree per repository (see "Question mode") |
 
 Data directory layout: `capataz.db` (event log), `logs/{taskId}.jsonl` (raw worker stdout),
-`logs/{taskId}.stderr.log`, `worktrees/{taskId}` and `verify/{taskId}` (both removed when the task ends).
+`logs/{taskId}.stderr.log`, `worktrees/{taskId}` and `verify/{taskId}` (both removed when the task ends), and
+`qworktrees/{hash}` (the shared question worktree of each repository, kept between runs).
 
 ## API
 
@@ -65,6 +67,10 @@ The stream replays the durable events after `Last-Event-ID` (header, or `?lastEv
 live and closes after the terminal event. Durable events carry `id: <seq>`; worker and test output is
 streamed as non-durable `worker.output` / `verify.output` events **without** an id, so a reconnect
 resumes from the last durable event. A `: keep-alive` comment is sent every 15 s.
+
+For DSH runs, each tool call is also streamed as a transient `worker.activity` event (never stored), with `data`
+`{ step, tool, target, scope, description }` (unknown values are `null`), for example
+`{"step":12,"tool":"read","target":"scripts/status.ts","scope":null,"description":null}`.
 
 ```
 id: 8
@@ -332,10 +338,25 @@ Piped input or redirected output does not open the session (the usual usage erro
 
 A **question** job answers on screen without changing anything: no lead or plan, no build or tests, no integration
 branch, no repair or escalation. One worker runs the request as a read-only task (DSH with
-`--permission-mode read-only`); whatever it leaves in its worktree is discarded and its branch is deleted. The worker
+`--permission-mode read-only`); whatever it leaves in its worktree is discarded. The worker
 is DeepSeek (`dsh`) unless the request lists other workers (`allowedWorkers` in the API, `--workers` on
 `capataz run`), in which case the first one answers. `workers` in `.capataz.json` and the interactive session's
 workers do not apply to questions.
+
+**Shared worktree.** To avoid a new checkout per question, each repository has one reusable detached worktree in
+`<DataDirectory>/qworktrees/{12 hex of the SHA-1 of the repo path}`. It is reset to the job's base commit
+(`git checkout --force --detach` and `git clean -fdx`) when a question takes it, is recreated if that fails, and
+gets no branch. It serves one task at a time: when it is busy or cannot be prepared (or
+`Capataz:ReuseQuestionWorktree` is `false`), the question gets its own temporary worktree and branch, both removed
+as before.
+
+**Prompt.** The worker is told to read and search with its file tools (shell only for what they cannot do, such as
+git history), to call independent tools in the same step and, when `Capataz:Lead:RepoMap` is on, to start from the
+repository map sent in the prompt (the same map the lead receives, limited by `Capataz:Lead:RepoMapMaxChars`).
+
+**Live progress.** While the worker runs, the Web UI subtask card and the CLI status line show its latest tool call
+(`worker.activity`, see "Server-Sent Events"; DSH only), for example `passo 3 - lendo src/a.cs` in the CLI. It is not
+stored, so a finished job does not replay it. The CLI status line needs a real console.
 
 - **Web UI:** the **pergunta** toggle in the composer, or `/pergunta [text]`. The toggle also turns on by itself when
   the text looks like a question (ends in `?` or starts with words such as "como", "qual" or "explique", and has no

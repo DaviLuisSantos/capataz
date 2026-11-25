@@ -67,10 +67,11 @@ public sealed class CoreHarness : IAsyncDisposable
         Worktrees = new WorktreeManager(git);
         var registry = new WorkerRegistry(workerOptions.Select(o => (IWorker)new FakeWorker(o)));
         Queue = new TaskQueue();
+        Options = new CapatazOptions();
+        QuestionWorktrees = new SharedWorktreePool(git, Worktrees, Paths, Microsoft.Extensions.Options.Options.Create(Options));
         var orchestrator = new TaskOrchestrator(
             Store, Hub, registry, Worktrees, new Verifier(Worktrees), Paths, time, NullLogger<TaskOrchestrator>.Instance,
-            new DependencySync(TestDependencySync.Options, Worktrees));
-        Options = new CapatazOptions();
+            new DependencySync(TestDependencySync.Options, Worktrees), QuestionWorktrees);
         Guard = new BudgetGuard(Store, Microsoft.Extensions.Options.Options.Create(Options), time);
         Tasks = new TaskService(Store, Queue, registry, Worktrees, Guard);
         Runner = new TaskRunner(Queue, orchestrator, maxConcurrency, NullLogger<TaskRunner>.Instance);
@@ -87,6 +88,8 @@ public sealed class CoreHarness : IAsyncDisposable
     public TaskEventHub Hub { get; }
     public IEventStore Store { get; }
     public WorktreeManager Worktrees { get; }
+    /// <summary>The orchestrator's pool, on by default as in production (see <c>Options.ReuseQuestionWorktree</c>).</summary>
+    public SharedWorktreePool QuestionWorktrees { get; }
     public TaskQueue Queue { get; }
     public TaskService Tasks { get; }
     public TaskRunner Runner { get; }
