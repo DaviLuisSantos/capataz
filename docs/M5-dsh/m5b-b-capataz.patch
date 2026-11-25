@@ -1,0 +1,231 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b1c07ff..007b2f2 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -11,7 +11,7 @@ Resolve as issues abertas do repositório. Tem duas mudanças de comportamento:
+ - **Capacidades por firmware** (#34, [ADR 0027](docs/adr/0027-capacidades-por-firmware.md)): `GetCapabilitiesAsync` e `DeviceCapabilities`; um comando que o firmware conhecido não tem, ou que o equipamento já recusou, lança `ControlIdNotSupportedException` sem fazer requisição.
+ - **Upsert e lotes** (#33, #35): `CreateOrModifyObjectsAsync` cai para `modify_objects` e `create_objects` quando o equipamento não tem `create_or_modify_objects`; `CreateObjectsAsync` e o upsert dividem em lotes de `MaxObjectsPerRequest` (200). O `PushServer` volta a envios individuais quando o equipamento recusa `transactions` (`PushServerOptions.UseTransactions`).
+ - **Validação e lotes de fotos** (#56, #35): `ValidateImages` confere formato e dimensões (`MaxImageLongSide`, `MaxImageShortSide`, `MaxImageBytes`) antes da requisição e lança `ControlIdImageRejectedException`; `SetUserImagesAsync` valida cada foto, divide em lotes (`MaxImageBatchBytes`, `MaxImagesPerBatch`) e cai para `user_set_image` quando o equipamento recusa o lote.
+-- **`ConnectTimeout`** (#53): prazo de conexão separado do `Timeout` (padrão 5 s), no `AccessClient` e no `RepClient` criados direto, no `net8.0` ou superior.
++- **`ConnectTimeout`** (#53): prazo de conexão separado do `Timeout` (padrão 5 s), no `AccessClient` e no `RepClient` criados direto e nos registrados pelo pacote de DI — inclusive a nova propriedade `ControlIdRepOptions.ConnectTimeout` —, no `net8.0` ou superior. Com um `HttpClient` próprio, o prazo de conexão é de quem o cria.
+ - **Hora local dos eventos** (#50, [ADR 0028](docs/adr/0028-hora-local-dos-eventos.md)): `AccessLog.LocalTime`, `AccessDeviceEvent.LocalTimestamp`, `AlarmLog.LocalTime`, `ChangeLog.LocalTimestamp`, `ExitButtonLog.LocalTime` e `OnlineIdentificationEvent.LocalTime`, com `Kind` `Unspecified`.
+ - **Modo online** (#51, #52): `device_is_alive.fcgi` e `session_is_valid.fcgi` em GET e POST; `ControlIdOnlineOptions` (`FallbackAuthorization`, `DecisionTimeout`), log 2014 e contador `controlid.server.online.fallbacks`.
+ - **`CardNumber`** (#57): converte entre `facility,número` e o inteiro do equipamento (`FromFacility`, `ToFacility`, `Parse`, `TryParse`, `Format`).
+diff --git a/docs/guia.md b/docs/guia.md
+index ef80891..664cdd1 100644
+--- a/docs/guia.md
++++ b/docs/guia.md
+@@ -1348,6 +1348,21 @@ não nos 30 s do `Timeout`. O prazo vencido vira `ControlIdConnectionException`.
+ `HttpClientHandler` não tem prazo de conexão e o `ConnectTimeout` é **ignorado**: só o `Timeout` vale. Com um `HttpClient`
+ externo, veja [HttpClient externo](#httpclient-externo).
+ 
++Vale também para os equipamentos registrados pelo pacote de DI — `AddControlIdAccess`, `AddControlIdAccessDevices`,
++`AddControlIdRep` e `AddControlIdRepDevices` — no `net8.0` ou superior, configurável por código ou no `appsettings.json`:
++
++```csharp
++builder.Services.AddControlIdAccess(o => o.ConnectTimeout = TimeSpan.FromSeconds(3));
++builder.Services.AddControlIdRep(o => o.ConnectTimeout = TimeSpan.FromSeconds(3));
++```
++
++```json
++"portaria": { "BaseAddress": "http://192.168.0.129", "ConnectTimeout": "00:00:03", "Timeout": "00:00:30" }
++```
++
++O pacote aplica o prazo quando cria o `HttpClient`. Quem troca o handler primário pelo `IHttpClientBuilder`
++(`ConfigurePrimaryHttpMessageHandler`) passa a ser responsável pelo prazo de conexão.
++
+ ### O que o pacote registra e o que não registra (LGPD) (#39)
+ 
+ Nome, cartão, foto, PIN e senha são dados pessoais. O pacote **não** os leva para logs, traces, métricas nem mensagens de exceção:
+diff --git a/src/ControlId.Net.DependencyInjection/ControlIdDeviceServiceCollectionExtensions.cs b/src/ControlId.Net.DependencyInjection/ControlIdDeviceServiceCollectionExtensions.cs
+index 71240fe..58f9e8d 100644
+--- a/src/ControlId.Net.DependencyInjection/ControlIdDeviceServiceCollectionExtensions.cs
++++ b/src/ControlId.Net.DependencyInjection/ControlIdDeviceServiceCollectionExtensions.cs
+@@ -51,7 +51,7 @@ public static class ControlIdDeviceServiceCollectionExtensions
+ 
+     /// <summary>
+     /// Registra um equipamento de acesso com nome a partir de uma seção de configuração
+-    /// (<c>BaseAddress</c>, <c>Login</c>, <c>Password</c>, <c>Timeout</c>, <c>AcceptAnyServerCertificate</c>, <c>ServerCertificateSha256</c>,
++    /// (<c>BaseAddress</c>, <c>Login</c>, <c>Password</c>, <c>Timeout</c>, <c>ConnectTimeout</c>, <c>AcceptAnyServerCertificate</c>, <c>ServerCertificateSha256</c>,
+     /// <c>MaxConcurrentRequests</c>).
+     /// </summary>
+     public static IHttpClientBuilder AddControlIdAccess(this IServiceCollection services, string name, IConfiguration configuration)
+@@ -165,7 +165,7 @@ public static class ControlIdDeviceServiceCollectionExtensions
+         return AddHttpClient(services, ControlIdRegistry.RepHttpClientName(name), sp =>
+         {
+             var options = sp.GetRequiredService<IOptionsMonitor<ControlIdRepOptions>>().Get(name);
+-            return (options.AcceptAnyServerCertificate, options.ServerCertificateSha256, options.MaxConcurrentRequests, (TimeSpan?)null);
++            return (options.AcceptAnyServerCertificate, options.ServerCertificateSha256, options.MaxConcurrentRequests, options.ConnectTimeout);
+         });
+     }
+ 
+diff --git a/src/ControlId.Net.DependencyInjection/ControlIdRepOptions.cs b/src/ControlId.Net.DependencyInjection/ControlIdRepOptions.cs
+index 4bbf593..cbc2195 100644
+--- a/src/ControlId.Net.DependencyInjection/ControlIdRepOptions.cs
++++ b/src/ControlId.Net.DependencyInjection/ControlIdRepOptions.cs
+@@ -21,6 +21,9 @@ public sealed class ControlIdRepOptions
+     /// <summary>Timeout de cada requisição. Padrão: 30 segundos.</summary>
+     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
+ 
++    /// <inheritdoc cref="ControlIdDeviceOptions.ConnectTimeout"/>
++    public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(5);
++
+     /// <summary>
+     /// Aceita qualquer certificado TLS do REP, sem validação. Padrão: <c>false</c> (o certificado é validado).
+     /// <para>
+@@ -62,6 +65,7 @@ public sealed class ControlIdRepOptions
+         Login = Login,
+         Password = Password,
+         Timeout = Timeout,
++        ConnectTimeout = ConnectTimeout,
+         AcceptAnyServerCertificate = AcceptAnyServerCertificate,
+         ServerCertificateSha256 = ServerCertificateSha256,
+         MaxConcurrentRequests = MaxConcurrentRequests,
+diff --git a/src/ControlId.Net.DependencyInjection/PublicAPI.Unshipped.txt b/src/ControlId.Net.DependencyInjection/PublicAPI.Unshipped.txt
+index 049d2b3..ef3398b 100644
+--- a/src/ControlId.Net.DependencyInjection/PublicAPI.Unshipped.txt
++++ b/src/ControlId.Net.DependencyInjection/PublicAPI.Unshipped.txt
+@@ -8,6 +8,8 @@ ControlId.DependencyInjection.ControlIdConfigurationGuardOptions.Interval.get ->
+ ControlId.DependencyInjection.ControlIdConfigurationGuardOptions.Interval.set -> void
+ ControlId.DependencyInjection.ControlIdConfigurationGuardOptions.TimeZone.get -> System.TimeZoneInfo!
+ ControlId.DependencyInjection.ControlIdConfigurationGuardOptions.TimeZone.set -> void
++ControlId.DependencyInjection.ControlIdRepOptions.ConnectTimeout.get -> System.TimeSpan
++ControlId.DependencyInjection.ControlIdRepOptions.ConnectTimeout.set -> void
+ ControlId.DependencyInjection.DesiredDeviceConfiguration
+ ControlId.DependencyInjection.DesiredDeviceConfiguration.DesiredDeviceConfiguration() -> void
+ ControlId.DependencyInjection.DesiredDeviceConfiguration.Monitor.get -> ControlId.DependencyInjection.MonitorTarget?
+diff --git a/src/ControlId.Net/Internal/HttpHandlers.cs b/src/ControlId.Net/Internal/HttpHandlers.cs
+index d1cdb56..45be926 100644
+--- a/src/ControlId.Net/Internal/HttpHandlers.cs
++++ b/src/ControlId.Net/Internal/HttpHandlers.cs
+@@ -16,7 +16,7 @@ internal static class HttpHandlers
+ #if NET8_0_OR_GREATER
+         // No .NET moderno só o SocketsHttpHandler tem prazo de conexão próprio. O prazo geral da requisição
+         // (HttpClient.Timeout) continua valendo por cima: se for menor que o de conexão, é ele que vence.
+-        // Sem prazo de conexão (o REP passa null), fica o HttpClientHandler de sempre.
++        // Sem prazo de conexão (null), fica o HttpClientHandler de sempre.
+         if (connectTimeout is { } connect)
+         {
+             var sockets = new SocketsHttpHandler { MaxConnectionsPerServer = maxConnections };
+diff --git a/tests/ControlId.Net.Tests/ConnectTimeoutTests.cs b/tests/ControlId.Net.Tests/ConnectTimeoutTests.cs
+index d72d982..54a2472 100644
+--- a/tests/ControlId.Net.Tests/ConnectTimeoutTests.cs
++++ b/tests/ControlId.Net.Tests/ConnectTimeoutTests.cs
+@@ -1,6 +1,12 @@
+ using System.Diagnostics;
++using System.Net.Http;
+ using ControlId.Access;
++using ControlId.DependencyInjection;
+ using ControlId.Internal;
++using ControlId.Rep;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Options;
+ 
+ namespace ControlId.Tests;
+ 
+@@ -56,7 +62,7 @@ public class ConnectTimeoutTests
+         using var none = HttpHandlers.CreatePrimaryHandler(1, null, null, false);
+         using var infinite = HttpHandlers.CreatePrimaryHandler(1, Timeout.InfiniteTimeSpan, null, false);
+ 
+-        // Sem prazo (null, como o REP), fica o HttpClientHandler de sempre; infinito usa o SocketsHttpHandler sem prazo.
++        // Sem prazo (null), fica o HttpClientHandler de sempre; infinito usa o SocketsHttpHandler sem prazo.
+         Assert.IsType<HttpClientHandler>(none);
+         Assert.Equal(Timeout.InfiniteTimeSpan, Assert.IsType<SocketsHttpHandler>(infinite).ConnectTimeout);
+     }
+@@ -87,6 +93,95 @@ public class ConnectTimeoutTests
+         var callback = Assert.IsType<SocketsHttpHandler>(handler).SslOptions.RemoteCertificateValidationCallback!;
+         Assert.True(callback(this, null, null, System.Net.Security.SslPolicyErrors.RemoteCertificateNotAvailable));
+     }
++
++    private static IConfiguration Config(Dictionary<string, string?> values) =>
++        new ConfigurationBuilder().AddInMemoryCollection(values).Build();
++
++    [Fact]
++    public async Task Access_registered_from_configuration_fails_near_the_connect_timeout()
++    {
++        var configuration = Config(new()
++        {
++            ["ControlId:Access:portaria:BaseAddress"] = "http://10.255.255.1",
++            ["ControlId:Access:portaria:ConnectTimeout"] = "00:00:01",
++            ["ControlId:Access:portaria:Timeout"] = "00:00:30",
++        });
++
++        var services = new ServiceCollection();
++        services.AddControlIdAccessDevices(configuration.GetSection("ControlId:Access"));
++
++        await using var provider = services.BuildServiceProvider();
++        var client = provider.GetRequiredService<IControlIdClientFactory>().GetAccessClient("portaria");
++
++        var watch = Stopwatch.StartNew();
++        await Assert.ThrowsAsync<ControlIdConnectionException>(() => client.GetUsersAsync());
++        watch.Stop();
++
++        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"Levou {watch.Elapsed}.");
++    }
++
++    [Fact]
++    public async Task Rep_registered_from_configuration_fails_near_the_connect_timeout()
++    {
++        var configuration = Config(new()
++        {
++            ["ControlId:Rep:rh:BaseAddress"] = "http://10.255.255.1",
++            ["ControlId:Rep:rh:ConnectTimeout"] = "00:00:01",
++            ["ControlId:Rep:rh:Timeout"] = "00:00:30",
++        });
++
++        var services = new ServiceCollection();
++        services.AddControlIdRepDevices(configuration.GetSection("ControlId:Rep"));
++
++        await using var provider = services.BuildServiceProvider();
++        var client = provider.GetRequiredService<IControlIdClientFactory>().GetRepClient("rh");
++
++        var watch = Stopwatch.StartNew();
++        await Assert.ThrowsAsync<ControlIdConnectionException>(() => client.GetAboutAsync());
++        watch.Stop();
++
++        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"Levou {watch.Elapsed}.");
++    }
++
++    [Fact]
++    public async Task Rep_registered_by_di_applies_the_connect_timeout_to_the_sockets_handler()
++    {
++        var services = new ServiceCollection();
++        services.AddControlIdRep(o => o.BaseAddress = new Uri("https://10.0.0.3"));
++
++        await using var provider = services.BuildServiceProvider();
++        var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler("ControlId.Rep:");
++        while (handler is DelegatingHandler delegating)
++        {
++            handler = delegating.InnerHandler!;
++        }
++
++        var sockets = Assert.IsType<SocketsHttpHandler>(handler);
++        Assert.NotNull(sockets.ConnectCallback);
++    }
++
++    [Fact]
++    public void Rep_options_default_connect_timeout_is_five_seconds()
++    {
++        Assert.Equal(TimeSpan.FromSeconds(5), new ControlIdRepOptions().ConnectTimeout);
++    }
++
++    [Fact]
++    public async Task Rep_options_validation_rejects_a_zero_connect_timeout()
++    {
++        var services = new ServiceCollection();
++        services.AddControlIdRep("rh", o =>
++        {
++            o.BaseAddress = new Uri("https://10.0.0.3");
++            o.ConnectTimeout = TimeSpan.Zero;
++        });
++
++        await using var provider = services.BuildServiceProvider();
++        var ex = Assert.Throws<OptionsValidationException>(
++            () => provider.GetRequiredService<IOptionsMonitor<ControlIdRepOptions>>().Get("rh"));
++
++        Assert.Contains("ConnectTimeout", ex.Message);
++    }
+ #else
+     [Fact]
+     public void Connect_timeout_is_ignored_on_the_framework_handler()
