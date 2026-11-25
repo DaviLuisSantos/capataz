@@ -7,6 +7,7 @@ import {
 import type { JobState, JobSummary, MergeResponse, SubtaskState, Tone } from './types';
 import { Dot, Elapsed } from './ui';
 import { hms } from './derive';
+import { markdownHtml } from './markdown';
 
 const SUB_STATE: Record<string, [string, Tone]> = {
   succeeded: ['aprovada', 'ok'], running: ['rodando', 'run'], verifying: ['verificando', 'run'], failed: ['falhou', 'bad'],
@@ -213,7 +214,7 @@ function Answer({ text }: { text: string }) {
   };
   return (
     <>
-      <div class="answer" tabIndex={0} aria-label="Resposta">{text}</div>
+      <div class="answer md" tabIndex={0} aria-label="Resposta" dangerouslySetInnerHTML={{ __html: markdownHtml(text) }} />
       <div class="row-btns">
         <button type="button" class="btn" onClick={copy}>{copied === 'ok' ? 'Copiado' : 'Copiar'}</button>
         {copied === 'bad' && <span class="msg-res t-bad" role="alert">Não consegui copiar; selecione o texto.</span>}
