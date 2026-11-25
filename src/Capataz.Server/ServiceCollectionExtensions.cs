@@ -60,6 +60,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<TaskQueue>();
         services.AddSingleton(sp => new DependencySync(
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DependencySync, sp.GetRequiredService<WorktreeManager>()));
+        services.AddSingleton<SharedWorktreePool>();
         services.AddSingleton<TaskOrchestrator>();
         services.AddSingleton<TaskService>();
         services.AddSingleton<CapatazInitializer>();

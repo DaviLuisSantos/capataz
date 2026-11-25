@@ -120,6 +120,15 @@ export interface JobEvent {
   payload: Record<string, any>;
 }
 
+/** What a worker is doing right now (`worker.activity`, live only). */
+export interface WorkerActivity {
+  step?: number | null;
+  tool: string;
+  target?: string | null;
+  scope?: string | null;
+  description?: string | null;
+}
+
 /** One line of the live log: a durable event or a line of live worker output. */
 export interface LogLine {
   key: string;

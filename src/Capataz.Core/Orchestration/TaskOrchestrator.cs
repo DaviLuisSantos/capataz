@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
@@ -13,7 +14,8 @@ namespace Capataz.Core.Orchestration;
 
 /// <summary>
 /// Runs one task end to end: worktree → worker (edits only) → commit → verify in a clean worktree → cleanup.
-/// A read-only task stops after the worker: its answer is the result. Every step is recorded as a durable event.
+/// A read-only task stops after the worker: its answer is the result, and it runs in the repository's shared worktree
+/// when that one is free. Every step is recorded as a durable event.
 /// </summary>
 public sealed class TaskOrchestrator(
     IEventStore store,
@@ -24,7 +26,8 @@ public sealed class TaskOrchestrator(
     DataPaths paths,
     TimeProvider time,
     ILogger<TaskOrchestrator> logger,
-    DependencySync? dependencySync = null)
+    DependencySync? dependencySync = null,
+    SharedWorktreePool? sharedWorktrees = null)
 {
     public async Task RunAsync(string taskId, CancellationToken cancellationToken, CancellationToken shutdownToken)
     {
@@ -82,7 +85,12 @@ public sealed class TaskOrchestrator(
         if (worker is null)
             return Failed($"Unknown worker '{state.Worker}'.");
 
-        await worktrees.CreateBranchWorktreeAsync(state.RepoPath, worktreePath, branch, state.BaseCommit, cancellationToken).ConfigureAwait(false);
+        // Released on return, so a finished task has already freed the shared worktree. It gets no branch and stays.
+        await using var shared = await TryAcquireSharedWorktreeAsync(state, cancellationToken).ConfigureAwait(false);
+        if (shared is not null)
+            worktreePath = shared.Path;
+        else
+            await worktrees.CreateBranchWorktreeAsync(state.RepoPath, worktreePath, branch, state.BaseCommit, cancellationToken).ConfigureAwait(false);
 
         string? headCommit = null;
         IReadOnlyList<string>? mergedBranches = null;
@@ -99,6 +107,7 @@ public sealed class TaskOrchestrator(
 
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name)).ConfigureAwait(false);
         WorkerResult result;
+        var activities = new WorkerActivityParser();
         await using (var log = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
         {
             result = await worker.RunAsync(
@@ -109,6 +118,8 @@ public sealed class TaskOrchestrator(
                 {
                     await log.WriteAsync(line).ConfigureAwait(false);
                     PublishOutput(state, EventTypes.WorkerOutput, line);
+                    if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
+                        PublishActivity(state, activity);
                 },
                 cancellationToken).ConfigureAwait(false);
         }
@@ -166,6 +177,25 @@ public sealed class TaskOrchestrator(
         if (!passed && result.StepLimitHit)
             return StepLimitFailure(result.FinalMessage);
         return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(passed, true, warning));
+    }
+
+    /// <summary>
+    /// The shared worktree for a read-only task with nothing to merge; null when the task needs one of its own (also
+    /// when the shared one is busy or cannot be prepared).
+    /// </summary>
+    private async Task<SharedWorktreeLease?> TryAcquireSharedWorktreeAsync(TaskState state, CancellationToken cancellationToken)
+    {
+        if (sharedWorktrees is null || state.MergeBranches.Count > 0 || !WorkerPrompts.IsReadOnly(state.Prompt))
+            return null;
+        try
+        {
+            return await sharedWorktrees.TryAcquireAsync(state.RepoPath, state.BaseCommit, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Could not prepare the shared worktree of {Repo}; task {TaskId} uses its own", state.RepoPath, state.Id);
+            return null;
+        }
     }
 
     private static Terminal StepLimitFailure(string? message) =>
@@ -230,6 +260,11 @@ public sealed class TaskOrchestrator(
             stream = line.Stream == OutputStream.StdOut ? "stdout" : "stderr",
             line = line.Text,
         }, state.JobId, state.SubtaskId));
+
+    // Serialized here with the plain web options: the payload keeps its null fields.
+    private void PublishActivity(TaskState state, WorkerActivity activity) =>
+        hub.Publish(StreamEvent.Transient(state.Id, EventTypes.WorkerActivity, time.GetUtcNow(),
+            JsonSerializer.SerializeToElement(activity, JsonSerializerOptions.Web), state.JobId, state.SubtaskId));
 
     /// <summary>The subject is the task's title (a subtask's title) when it has one, else the prompt's first line.</summary>
     internal static string CommitMessage(string taskId, string? title, string prompt)

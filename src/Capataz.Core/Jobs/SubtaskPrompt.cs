@@ -9,7 +9,7 @@ public static class SubtaskPrompt
     public static string Build(SubtaskRunRequest request)
     {
         if (request.Question)
-            return BuildQuestion(request.JobPrompt);
+            return BuildQuestion(request.JobPrompt, request.RepoMap);
 
         var s = request.Subtask;
         var sb = new StringBuilder();
@@ -35,7 +35,7 @@ public static class SubtaskPrompt
         return sb.ToString();
     }
 
-    private static string BuildQuestion(string question)
+    private static string BuildQuestion(string question, string? repoMap)
     {
         var sb = new StringBuilder();
         sb.AppendLine("Answer the question below about the code in this repository.");
@@ -46,6 +46,19 @@ public static class SubtaskPrompt
         sb.AppendLine("## Answer format");
         sb.AppendLine("Reply directly, in markdown, in the same language as the question. Cite file:line when useful.");
         sb.AppendLine();
+        sb.AppendLine("## How to work");
+        sb.AppendLine("- Read and search with your file tools (read, grep, glob). Use the shell only for what they cannot do, such as git history or counts over many files.");
+        sb.AppendLine("- Call independent tools together in the same step, for example read several files at once.");
+        var hasMap = !string.IsNullOrWhiteSpace(repoMap);
+        if (hasMap)
+            sb.AppendLine("- Start from the repository map below and do not list folders it already shows.");
+        sb.AppendLine();
+        if (hasMap)
+        {
+            sb.AppendLine("## Repository map");
+            sb.AppendLine(repoMap);
+            sb.AppendLine();
+        }
         sb.Append(WorkerPrompts.ReadOnly);
         return sb.ToString();
     }

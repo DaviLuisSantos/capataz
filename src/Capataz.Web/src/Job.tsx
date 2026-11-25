@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { integrationInfo, mergeText, pipeline, testInfo } from './derive';
-import { clip, dur, plural, secs, tokensLabel, unique, usd4, whenLong, workerFull, workerShort } from './fmt';
+import { activityText, clip, dur, plural, secs, tokensLabel, unique, usd4, whenLong, workerFull, workerShort } from './fmt';
 import {
   announce, cancelJob, dialog, discardJob, escalatedFrom, isDiscarded, isMerged, jobData, mergeJob, resumeJob,
 } from './store';
@@ -23,12 +23,13 @@ function subtaskMeta(s: SubtaskState): string {
   return parts.join(' · ');
 }
 
-function SubtaskCard({ s, note }: { s: SubtaskState; note: string }) {
+function SubtaskCard({ s, note, activity }: { s: SubtaskState; note: string; activity: string }) {
   const [label, tone] = SUB_STATE[s.status] ?? [s.status, 'muted' as Tone];
   return (
     <div class={`card b-${tone}`} role="group" aria-label={`Subtarefa ${s.id}: ${label}`}>
       <div class="card-top"><span class="mono accent">{s.id} · {workerShort(s.worker)}</span><span class={`state t-${tone}`}><Dot tone={tone} /> {label}</span></div>
       <div class="card-title">{s.title}</div>
+      {activity && <div class="card-activity" title={activity}>{activity}</div>}
       <div class="card-meta mono">{subtaskMeta(s)}</div>
       {note && <div class="card-meta t-info">{note}</div>}
     </div>
@@ -117,6 +118,12 @@ export function JobBlock({ sum, onDiff, onError }: JobBlockProps) {
   const [discardErr, setDiscardErr] = useState('');
   const replanned = !!escalatedFrom.value[sum.id];
 
+  // Only while the subtask runs; a question stops showing it once the answer is there.
+  const activityOf = (s: SubtaskState) => {
+    const a = d?.activity[s.id];
+    return a && s.status === 'running' && !(j?.question && j.answer) ? activityText(a) : '';
+  };
+
   const fail = (e: unknown) => onError((e as Error).message);
 
   const doMerge = async () => {
@@ -143,7 +150,7 @@ export function JobBlock({ sum, onDiff, onError }: JobBlockProps) {
           <Pipeline j={j} />
           {!j.question && <PlanCard j={j} open={planOpen} onToggle={() => setPlanOpen(!planOpen)} />}
           {j.subtasks.length > 0 && (
-            <div class="grid-cards">{j.subtasks.map((s) => <SubtaskCard key={s.id} s={s} note={repairNote(j, s.id)} />)}</div>
+            <div class="grid-cards">{j.subtasks.map((s) => <SubtaskCard key={s.id} s={s} note={repairNote(j, s.id)} activity={activityOf(s)} />)}</div>
           )}
           <LiveLog id={j.id} running={!j.isTerminal} />
           {!j.question && (() => { const ig = integrationInfo(j, d?.events ?? []); return ig && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />; })()}

@@ -11,6 +11,7 @@ namespace Capataz.Cli;
 /// </summary>
 public sealed class LiveRenderer(TextWriter output, bool live)
 {
+    private const int MaxActivity = 80;
     private static readonly string[] Spinner = ["|", "/", "-", "\\"];
 
     private readonly object _gate = new();
@@ -38,7 +39,15 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         lock (_gate)
         {
             if (!frame.Data.TryGetProperty("payload", out var p))
-                return; // live worker output: too noisy
+            {
+                // Transient frames: only the worker activity feeds the status line; raw output is too noisy.
+                if (frame.Event == EventTypes.WorkerActivity && frame.Data.TryGetProperty("data", out var activity))
+                {
+                    _status = SubtaskPrefix(frame) + ActivityText(activity);
+                    Draw();
+                }
+                return;
+            }
 
             Track(frame, p);
             var line = Milestone(frame, p);
@@ -98,8 +107,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     /// <summary>Updates the status text and the running cost from one frame.</summary>
     private void Track(SseFrame frame, JsonElement p)
     {
-        var sub = frame.Data.TryGetProperty("subtaskId", out var sid) && sid.ValueKind == JsonValueKind.String
-            ? sid.GetString() + " " : "";
+        var sub = SubtaskPrefix(frame);
         switch (frame.Event)
         {
             case JobEventTypes.PlanRequested:
@@ -138,6 +146,31 @@ public sealed class LiveRenderer(TextWriter output, bool live)
                 _cost += Dec(p, "costUsd");
                 break;
         }
+    }
+
+    private static string SubtaskPrefix(SseFrame frame) =>
+        Str(frame.Data, "subtaskId") is { Length: > 0 } id ? id + " " : "";
+
+    /// <summary>One line describing a worker's tool call, e.g. "passo 3 - lendo src/a.cs".</summary>
+    private static string ActivityText(JsonElement a)
+    {
+        var tool = Str(a, "tool");
+        var target = Str(a, "target");
+        var scope = Str(a, "scope");
+        var description = Str(a, "description");
+        var text = tool switch
+        {
+            "read" => $"lendo {target}",
+            "grep" => scope.Length == 0 ? $"buscando \"{target}\"" : $"buscando \"{target}\" em {scope}",
+            "glob" => $"listando {target}",
+            "pwsh" or "bash" or "shell" => description.Length == 0 ? "executando comando" : description,
+            _ => tool,
+        };
+        if (a.ValueKind == JsonValueKind.Object && a.TryGetProperty("step", out var step) && step.ValueKind == JsonValueKind.Number)
+            text = $"passo {step.GetRawText()} - {text}";
+        // A line break or a wrapped line would defeat the in-place rewrite.
+        text = text.ReplaceLineEndings(" ");
+        return text.Length <= MaxActivity ? text : text[..(MaxActivity - 3)] + "...";
     }
 
     private void AddAttemptsCost(JsonElement p)
