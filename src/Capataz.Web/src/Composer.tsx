@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { dur, plural, tokensLabel, usd4 } from './fmt';
 import {
-  CMDS, activeProject, drafts, isDraft, liveSummary, pickFolder, planOn, projectInfo, projectList, setPlan,
+  CMDS, activeProject, drafts, isDraft, liveSummary, pickFolder, planChoice, projectInfo, projectList, setPlan, setWorker,
+  workerChoice,
 } from './store';
-import type { JobState, Thread } from './types';
+import type { JobState, ModeChoice, PlanChoice, Thread, WorkerChoice } from './types';
 import { Icon } from './ui';
 import { jobData } from './store';
 
@@ -15,14 +16,14 @@ interface Props {
   onSubmit: () => void;
   sending: boolean;
   disabledHint: string | null;
-  question: boolean;
-  onQuestion: (on: boolean) => void;
+  mode: ModeChoice;
+  onMode: (m: ModeChoice) => void;
   onPickProject: (path: string) => void;
   autoFocus?: boolean;
 }
 
 /** The slash-command menu opens while the text is "/word" and Enter runs the highlighted command. */
-export function Composer({ k, thread, value, onValue, onSubmit, sending, disabledHint, question, onQuestion, onPickProject }: Props) {
+export function Composer({ k, thread, value, onValue, onSubmit, sending, disabledHint, mode, onMode, onPickProject }: Props) {
   const ta = useRef<HTMLTextAreaElement>(null);
   const [idx, setIdx] = useState(0);
   const [slashOff, setSlashOff] = useState(false);
@@ -103,14 +104,16 @@ export function Composer({ k, thread, value, onValue, onSubmit, sending, disable
               <option value="__add">+ Adicionar pasta…</option>
             </select>
           )}
-          <button type="button" role="switch" aria-checked={question} class={`pill toggle${question ? ' on' : ''}`}
-            title={question ? 'O DeepSeek responde sem alterar arquivos' : 'O pedido pode alterar arquivos'}
-            onClick={() => onQuestion(!question)}>pergunta</button>
-          <button type="button" role="switch" aria-checked={planOn.value} class={`pill toggle${planOn.value ? ' on' : ''}`}
-            disabled={question}
-            title={question ? 'Pergunta não usa plano' : planOn.value ? 'O Claude monta um plano antes de executar' : 'Execução direta, sem plano (mais barato)'}
-            onClick={() => setPlan(!planOn.value)}>{planOn.value ? 'plano ligado' : 'sem plano'}</button>
-          {!question && info && !info.testCommand && info.isRepo && <span class="pill warn" title="Sem comando de teste: o pedido termina sem verificação">sem testes</span>}
+          <Choice label="Modo do pedido" value={mode} onChange={onMode}
+            title={mode === 'read' ? 'Só responde, sem alterar arquivos' : mode === 'change' ? 'O pedido altera arquivos' : 'O Capataz decide se o pedido só lê ou altera'}
+            options={[['auto', 'modo: auto'], ['read', 'só leitura'], ['change', 'alterar']]} />
+          <Choice<PlanChoice> label="Plano" value={mode === 'read' ? 'auto' : planChoice.value} onChange={setPlan} disabled={mode === 'read'}
+            title={mode === 'read' ? 'Leitura não usa essa escolha' : planChoice.value === 'plan' ? 'O Claude monta um plano antes de executar' : planChoice.value === 'direct' ? 'Execução direta, sem plano (mais barato)' : 'O Capataz decide se há plano'}
+            options={[['auto', 'plano: auto'], ['plan', 'com plano'], ['direct', 'sem plano']]} />
+          <Choice<WorkerChoice> label="Executor" value={workerChoice.value} onChange={setWorker}
+            title={workerChoice.value === 'auto' ? 'O Capataz escolhe o executor' : 'Só este executor pode ser usado'}
+            options={[['auto', 'executor: auto'], ['dsh', 'dsh'], ['codex', 'codex'], ['claude', 'claude']]} />
+          {mode !== 'read' && info && !info.testCommand && info.isRepo && <span class="pill warn" title="Sem comando de teste: o pedido termina sem verificação">sem testes</span>}
           {info && !info.isRepo && <span class="pill bad">não é um repositório git</span>}
           <span class="grow" />
           <button type="button" class="send" aria-label="Enviar" disabled={sending || !value.trim()} onClick={onSubmit}>
@@ -120,6 +123,18 @@ export function Composer({ k, thread, value, onValue, onSubmit, sending, disable
       </div>
       <Metrics thread={thread} />
     </div>
+  );
+}
+
+/** A pill-shaped selector; highlighted when the choice is not "auto". */
+function Choice<T extends string>({ label, title, value, options, onChange, disabled }: {
+  label: string; title: string; value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean;
+}) {
+  return (
+    <select class={`pill select${value !== 'auto' ? ' on' : ''}`} aria-label={label} title={title} value={value} disabled={disabled}
+      onChange={(e) => onChange(e.currentTarget.value as T)}>
+      {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+    </select>
   );
 }
 

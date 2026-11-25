@@ -19,6 +19,13 @@ public static class Reports
     public static string StatusLabel(JobState job) =>
         job.Unverified ? "completed (unverified)" : StatusName(job.Status);
 
+    /// <summary>The router's decision in one line (shared by <c>run</c>, <c>chat</c> and <c>status</c>).</summary>
+    public static string DecisionLine(bool question, string worker, string? model, string? effort, bool plan, string source)
+    {
+        var who = string.Join(' ', new[] { worker, model, effort }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        return $"{(question ? "leitura" : "alteração")} · {who} · {(plan ? "plano" : "direto")}{(source == "rules" ? " · regras" : "")}";
+    }
+
     public static string Clip(string text, int max)
     {
         var oneLine = text.ReplaceLineEndings(" ").Trim();
@@ -50,6 +57,8 @@ public static class Reports
         w.WriteLine($"  repo:      {s.RepoPath}");
         w.WriteLine($"  prompt:    {Clip(s.Prompt, 100)}");
         w.WriteLine($"  base:      {s.BaseRef} ({Short(s.BaseCommit)})");
+        if (s.Decision is { } d)
+            w.WriteLine($"  decision:  {DecisionLine(d.Question, d.Worker, d.Model, d.Effort, d.Plan, d.Source)}");
         if (s.Reason is not null)
             w.WriteLine($"  reason:    {s.Reason}{(s.FailureKind is not null ? $" [{s.FailureKind}]" : "")}");
         foreach (var t in s.Subtasks)
@@ -57,10 +66,10 @@ public static class Reports
         WriteJobFooter(w, s);
     }
 
-    /// <summary>Answer (question jobs), branch, merge command, cost by role and duration (shared by <c>run</c> and <c>status</c>).</summary>
+    /// <summary>Answer (question and no-change jobs), branch, merge command, cost by role and duration (shared by <c>run</c> and <c>status</c>).</summary>
     public static void WriteJobFooter(TextWriter w, JobState s)
     {
-        if (s.Question && s.Answer is not null)
+        if ((s.Question || s.NoChanges) && s.Answer is not null)
         {
             w.WriteLine();
             w.WriteLine(s.Answer.TrimEnd());

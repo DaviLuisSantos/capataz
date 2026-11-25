@@ -141,9 +141,9 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
         using var repo = await TempGitRepo.CreateAsync();
         _factory.Lead.Enqueue(PlanWith("fake-a"));
 
-        // fake-noop (the first worker) changes nothing, so the no-plan job fails.
+        // fake-silent (the first worker) changes nothing and gives no answer, so the no-plan job fails.
         var created = await Service.CreateAsync(new CreateJobRequest(
-            repo.Path, "Build the thing", PassingBuild, PassingBuild, ["fake-noop", "fake-a"], null, null, null, true, true));
+            repo.Path, "Build the thing", PassingBuild, PassingBuild, ["fake-silent", "fake-a"], null, null, null, true, true));
         Assert.True(created.EscalateOnFailure);
         var frames = await _client.ReadJobEventsAsync(created.Id);
 
@@ -174,7 +174,7 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
         using var repo = await TempGitRepo.CreateAsync();
 
         var created = await Service.CreateAsync(new CreateJobRequest(
-            repo.Path, "Build the thing", PassingBuild, PassingBuild, ["fake-noop", "fake-a"], null, null, null, true, escalateOnFailure));
+            repo.Path, "Build the thing", PassingBuild, PassingBuild, ["fake-silent", "fake-a"], null, null, null, true, escalateOnFailure));
         var frames = await _client.ReadJobEventsAsync(created.Id);
 
         var failed = await _client.GetJobAsync(created.Id);

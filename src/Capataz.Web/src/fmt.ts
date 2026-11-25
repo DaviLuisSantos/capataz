@@ -1,4 +1,4 @@
-import type { WorkerActivity } from './types';
+import type { WorkerActivity, RouteDecision } from './types';
 
 const nf2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf4 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
@@ -41,15 +41,6 @@ export const clip = (t: string | null | undefined, n: number) => {
   return s.length > n ? s.slice(0, n - 1) + '…' : s;
 };
 
-const QUESTION_START = /^(como|por que|qual|quais|o que|onde|quando|quem|explique|analise|verifique|investigue|liste)\b/;
-const CHANGE_VERB = /\b(implemente|corrija|adicione|crie|remova|altere|ajuste|refatore)\b/;
-
-/** Guesses whether a prompt only asks something (ignores accents and case). */
-export function looksLikeQuestion(text: string): boolean {
-  const t = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
-  return (t.endsWith('?') || QUESTION_START.test(t)) && !CHANGE_VERB.test(t);
-}
-
 export const unique = <T,>(a: T[]) => a.filter((x, i) => a.indexOf(x) === i);
 
 export function tokensLabel(n: number): string {
@@ -59,6 +50,17 @@ export function tokensLabel(n: number): string {
 const WORKERS: Record<string, string> = { dsh: 'DeepSeek', codex: 'Codex', claude: 'Claude' };
 export const workerShort = (w: string) => WORKERS[w] || w;
 export const workerFull = (w: string) => (WORKERS[w] ? `${WORKERS[w]} (${w})` : w);
+
+/** A job warning worth flagging: "no files changed" is a normal outcome, not a partial delivery. */
+export const stepLimited = (warning?: string | null) => !!warning && warning !== 'no files changed';
+
+/** The routing decision, e.g. "alteração · codex high · direto". */
+export function decisionLine(d: RouteDecision): string {
+  const who = [d.worker, d.model, d.effort].filter(Boolean).join(' ');
+  const parts = [d.question ? 'leitura' : 'alteração', who, d.plan ? 'plano' : 'direto'];
+  if (d.source === 'rules') parts.push('regras');
+  return parts.join(' · ');
+}
 
 /** One line saying what a worker is doing, e.g. "passo 3 · lendo README.md". */
 export function activityText(a: WorkerActivity): string {

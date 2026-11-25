@@ -74,6 +74,42 @@ public class ClaudeWorkerTests
     }
 
     [Fact]
+    public void Request_settings_override_the_configured_model_and_add_effort()
+    {
+        var args = ClaudeWorker.BuildArguments(
+            new ClaudeWorkerOptions { Model = "sonnet" }, "/w", new WorkerSettings("opus", "high"));
+
+        Assert.Equal("opus", ValueAfter(args, "--model"));
+        Assert.Equal("high", ValueAfter(args, "--effort"));
+        Assert.Single(args, a => a == "--model");
+    }
+
+    [Fact]
+    public void Empty_settings_keep_the_configured_model_and_omit_effort()
+    {
+        var args = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions { Model = "sonnet" }, "/w", new WorkerSettings());
+
+        Assert.Equal("sonnet", ValueAfter(args, "--model"));
+        Assert.DoesNotContain("--effort", args);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("opus", "low")]
+    public void Read_only_arguments_have_no_editing_tools(string? model, string? effort)
+    {
+        var args = ClaudeWorker.BuildArguments(
+            new ClaudeWorkerOptions(), "/w", new WorkerSettings(model, effort), readOnly: true);
+
+        Assert.Equal("Read,Glob,Grep", ValueAfter(args, "--tools"));
+        Assert.DoesNotContain("--permission-mode", args);
+        Assert.DoesNotContain("acceptEdits", args);
+        Assert.Contains("--restricted", args);
+        Assert.Equal("/w", ValueAfter(args, "--add-dir"));
+        Assert.Equal(effort is not null, args.Contains("--effort"));
+    }
+
+    [Fact]
     public void Worker_is_named_claude()
     {
         Assert.Equal("claude", new ClaudeWorker(new ClaudeWorkerOptions()).Name);

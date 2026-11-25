@@ -185,6 +185,35 @@ public class InteractiveSessionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Alterar_marks_only_the_next_request_as_a_change()
+    {
+        var (runner, server, _, _) = Setup("/alterar first\nsecond\n/sair\n");
+
+        await runner.RunAsync(["chat", "--workers", "codex"], CancellationToken.None);
+
+        var posts = JobPosts(server);
+        Assert.False(posts[0].RootElement.GetProperty("question").GetBoolean());
+        Assert.Equal("codex", posts[0].RootElement.GetProperty("allowedWorkers")[0].GetString());
+        Assert.False(posts[1].RootElement.TryGetProperty("question", out _));
+    }
+
+    [Fact]
+    public async Task A_job_without_changes_prints_the_answer_and_is_continued()
+    {
+        var (runner, server, stdout, _) = Setup("first\nsecond\n/sair\n");
+        server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", JobStatus.Completed) with
+            {
+                NoChanges = true, Answer = "nothing to change", IntegrationBranch = null, SuggestedMergeCommand = null,
+            });
+
+        await runner.RunAsync(["chat"], CancellationToken.None);
+
+        Assert.Contains("nothing to change", stdout.ToString());
+        Assert.Equal("job-1", JobPosts(server)[1].RootElement.GetProperty("continuesFrom").GetString());
+    }
+
+    [Fact]
     public async Task A_step_limit_warning_is_reported_in_the_outcome()
     {
         var (runner, server, _, stderr) = Setup("first\n/sair\n");

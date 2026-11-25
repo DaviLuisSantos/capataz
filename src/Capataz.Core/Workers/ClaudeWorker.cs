@@ -11,38 +11,44 @@ public sealed record ClaudeWorkerOutput(
     decimal? CostUsd);
 
 /// <summary>
-/// Edit-only worker that runs `claude -p` inside the worktree. It is the escalation rung of the repair
-/// ladder and is deliberately not registered in the <see cref="WorkerRegistry"/>, so the lead cannot pick it.
+/// Worker that runs `claude -p` inside the worktree, editing only (or just reading, for a question). It is the escalation
+/// rung of the repair ladder and is also in the <see cref="WorkerRegistry"/>, where the router can pick it; the default
+/// worker lists leave it out, so the lead only gets it when a request names it.
 /// </summary>
 public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker
 {
     /// <summary>Built-in tools the worker may use: file editing and search only, no shell, no network.</summary>
     internal const string AllowedTools = "Read,Edit,Write,Glob,Grep";
 
+    /// <summary>Tools of a read-only task: nothing that changes a file.</summary>
+    internal const string ReadOnlyTools = "Read,Glob,Grep";
+
     internal const string DeniedTools = "Bash,PowerShell,WebFetch,WebSearch";
 
     public string Name => "claude";
 
     /// <summary>Builds the argument list. The prompt is sent on stdin, never as an argument.</summary>
-    public static IReadOnlyList<string> BuildArguments(ClaudeWorkerOptions options, string workingDirectory)
+    public static IReadOnlyList<string> BuildArguments(
+        ClaudeWorkerOptions options, string workingDirectory, WorkerSettings? settings = null, bool readOnly = false)
     {
         var args = new List<string>
         {
             "-p",
             "--output-format", "json",
-            "--permission-mode", "acceptEdits",
+        };
+        if (!readOnly) args.AddRange(["--permission-mode", "acceptEdits"]);
+        args.AddRange(
+        [
             "--restricted",
-            "--tools", AllowedTools,
+            "--tools", readOnly ? ReadOnlyTools : AllowedTools,
             "--disallowedTools", DeniedTools,
             "--add-dir", workingDirectory,
             "--no-session-persistence",
-        };
+        ]);
         if (options.Lean) args.Add("--safe-mode");
-        if (!string.IsNullOrWhiteSpace(options.Model))
-        {
-            args.Add("--model");
-            args.Add(options.Model);
-        }
+        var model = string.IsNullOrWhiteSpace(settings?.Model) ? options.Model : settings.Model;
+        if (!string.IsNullOrWhiteSpace(model)) args.AddRange(["--model", model]);
+        if (!string.IsNullOrWhiteSpace(settings?.Effort)) args.AddRange(["--effort", settings.Effort]);
         return args;
     }
 
@@ -51,7 +57,8 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker
         string prompt,
         TimeSpan timeLimit,
         Func<OutputLine, ValueTask> onProgress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        WorkerSettings? settings = null)
     {
         var exe = ExecutableResolver.Resolve(options.Executable)
             ?? throw new InvalidOperationException($"Claude executable '{options.Executable}' was not found on PATH.");
@@ -60,7 +67,7 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker
         var spec = new ProcessSpec
         {
             FileName = exe,
-            Arguments = BuildArguments(options, workingDirectory),
+            Arguments = BuildArguments(options, workingDirectory, settings, WorkerPrompts.IsReadOnly(prompt)),
             WorkingDirectory = workingDirectory,
             StandardInput = WorkerPrompts.EnsureEditOnly(prompt),
             // Force the subscription login; an API key in the environment would bill the API instead.

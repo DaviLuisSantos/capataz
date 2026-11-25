@@ -24,6 +24,7 @@ internal static class UsageCollector
 {
     public static readonly string[] UsageTypes =
     [
+        JobEventTypes.JobCreated,
         JobEventTypes.PlanCreated,
         JobEventTypes.PlanRejected,
         EventTypes.WorkerFinished,
@@ -31,6 +32,8 @@ internal static class UsageCollector
     ];
 
     public const string LeadName = "lead";
+    public const string RouterName = "router";
+    private const string ClaudeWorkerName = "claude";
 
     public static bool IsMoneyWorker(BudgetOptions budget, string worker) =>
         budget.MoneyWorkers.Contains(worker, StringComparer.OrdinalIgnoreCase);
@@ -50,6 +53,11 @@ internal static class UsageCollector
         {
             switch (e.Type)
             {
+                // The entry router's Claude call: it counts as a call, but it is not a plan.
+                case JobEventTypes.JobCreated:
+                    if (e.GetPayload<JobCreated>().Decision?.Usage is { } route)
+                        records.Add(Lead(route, e.OccurredAt) with { Worker = RouterName });
+                    break;
                 case JobEventTypes.PlanCreated:
                     foreach (var u in e.GetPayload<PlanCreated>().Attempts)
                         records.Add(Lead(u, e.OccurredAt));
@@ -67,7 +75,8 @@ internal static class UsageCollector
                         foreach (var (seq, name) in list)
                             if (seq < e.Seq) worker = name;
                     }
-                    records.Add(Make(UsageRole.Worker, worker, p.Tokens, p.EstimatedCostUsd, p.DurationMs, e.OccurredAt, false, budget));
+                    records.Add(Make(UsageRole.Worker, worker, p.Tokens, p.EstimatedCostUsd, p.DurationMs, e.OccurredAt,
+                        string.Equals(worker, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase), budget));
                     break;
                 }
                 case JobEventTypes.RepairFinished:

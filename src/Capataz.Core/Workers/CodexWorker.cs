@@ -81,17 +81,37 @@ public sealed class CodexWorkerOptions
     public string Executable { get; set; } = "codex";
 }
 
-/// <summary>Runs `codex exec --json --sandbox workspace-write -C &lt;dir&gt; -` with the prompt on stdin.</summary>
+/// <summary>
+/// Runs `codex exec --json --sandbox workspace-write -C &lt;dir&gt; -` with the prompt on stdin; a read-only prompt
+/// uses the read-only sandbox.
+/// </summary>
 public sealed class CodexWorker(CodexWorkerOptions options) : IWorker
 {
     public string Name => "codex";
+
+    /// <summary>Builds the argument list. The prompt is sent on stdin (the trailing "-").</summary>
+    public static IReadOnlyList<string> BuildArguments(
+        string workingDirectory, WorkerSettings? settings = null, bool readOnly = false)
+    {
+        var args = new List<string>
+        {
+            "exec", "--json",
+            "--sandbox", readOnly ? "read-only" : "workspace-write",
+            "-C", workingDirectory,
+        };
+        if (!string.IsNullOrWhiteSpace(settings?.Model)) args.AddRange(["-m", settings.Model]);
+        if (!string.IsNullOrWhiteSpace(settings?.Effort)) args.AddRange(["-c", $"model_reasoning_effort={settings.Effort}"]);
+        args.Add("-");
+        return args;
+    }
 
     public async Task<WorkerResult> RunAsync(
         string workingDirectory,
         string prompt,
         TimeSpan timeLimit,
         Func<OutputLine, ValueTask> onProgress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        WorkerSettings? settings = null)
     {
         var exe = ExecutableResolver.Resolve(options.Executable)
             ?? throw new InvalidOperationException($"Codex executable '{options.Executable}' was not found on PATH.");
@@ -101,7 +121,7 @@ public sealed class CodexWorker(CodexWorkerOptions options) : IWorker
         var spec = new ProcessSpec
         {
             FileName = exe,
-            Arguments = ["exec", "--json", "--sandbox", "workspace-write", "-C", workingDirectory, "-"],
+            Arguments = BuildArguments(workingDirectory, settings, WorkerPrompts.IsReadOnly(prompt)),
             WorkingDirectory = workingDirectory,
             StandardInput = prompt,
         };

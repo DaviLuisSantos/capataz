@@ -190,6 +190,21 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Rung_1_is_skipped_when_its_worker_would_be_claude()
+    {
+        var engine = Engine(Bad("claude"), Fixer("claude"));
+
+        var outcome = await engine.RepairAsync(Request("job-cl", "claude"), null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(2, outcome.RungUsed);
+        Assert.Equal(1, outcome.ClaudeCalls);
+        var started = Assert.Single(await _store.ReadJobAsync("job-cl"), e => e.Type == JobEventTypes.RepairStarted).GetPayload<RepairStarted>();
+        Assert.Equal(2, started.Rung);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
     public async Task Not_fixed_needs_human_and_keeps_the_branch()
     {
         var engine = Engine(Bad("weak"), Bad("claude"));

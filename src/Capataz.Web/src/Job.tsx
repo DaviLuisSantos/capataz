@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { integrationInfo, mergeText, pipeline, testInfo } from './derive';
-import { activityText, clip, dur, plural, secs, tokensLabel, unique, usd4, whenLong, workerFull, workerShort } from './fmt';
+import { activityText, clip, decisionLine, dur, plural, secs, stepLimited, tokensLabel, unique, usd4, whenLong, workerFull, workerShort } from './fmt';
 import {
   announce, cancelJob, dialog, discardJob, escalatedFrom, isDiscarded, isMerged, jobData, mergeJob, resumeJob,
 } from './store';
@@ -147,14 +147,15 @@ export function JobBlock({ sum, onDiff, onError }: JobBlockProps) {
       )}
       {!j ? <div class="sys-note">carregando…</div> : (
         <>
+          {j.decision && <div class="card-meta mono" title={j.decision.reason}>{decisionLine(j.decision)}</div>}
           <Pipeline j={j} />
           {!j.question && <PlanCard j={j} open={planOpen} onToggle={() => setPlanOpen(!planOpen)} />}
           {j.subtasks.length > 0 && (
             <div class="grid-cards">{j.subtasks.map((s) => <SubtaskCard key={s.id} s={s} note={repairNote(j, s.id)} activity={activityOf(s)} />)}</div>
           )}
           <LiveLog id={j.id} running={!j.isTerminal} />
-          {!j.question && (() => { const ig = integrationInfo(j, d?.events ?? []); return ig && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />; })()}
-          {!j.question && (() => { const ts = testInfo(j, d?.events ?? []); return ts && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />; })()}
+          {!j.question && !j.noChanges && (() => { const ig = integrationInfo(j, d?.events ?? []); return ig && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />; })()}
+          {!j.question && !j.noChanges && (() => { const ts = testInfo(j, d?.events ?? []); return ts && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />; })()}
           <FinalCard j={j} merge={merge} discardErr={discardErr}
             onDiff={() => onDiff(j.id)}
             onMerge={() => dialog.value = {
@@ -249,18 +250,21 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
     );
   }
 
-  if (j.status === 'completed' && j.question) {
+  const limited = stepLimited(j.warning);
+
+  if (j.status === 'completed' && (j.question || j.noChanges)) {
     return (
-      <div class={`card final ${j.warning ? 'b-warn' : 'b-ok'}`} role="group" aria-label="Pergunta respondida">
-        <div class={`final-title ${j.warning ? 't-warn' : 't-ok'}`}>{j.warning ? 'Entregue com aviso' : 'Respondido'}</div>
+      <div class={`card final ${limited ? 'b-warn' : 'b-ok'}`} role="group" aria-label={j.question ? 'Pergunta respondida' : 'Respondido sem alterar arquivos'}>
+        <div class={`final-title ${limited ? 't-warn' : 't-ok'}`}>{limited ? 'Entregue com aviso' : 'Respondido'}</div>
         <div class="card-meta mono">{time} · {cost}</div>
-        {j.warning && <div class="warn-band">O worker atingiu o limite de passos; a resposta pode estar incompleta.</div>}
+        {j.noChanges && <div class="card-meta">Nenhum arquivo foi alterado.</div>}
+        {limited && <div class="warn-band">O worker atingiu o limite de passos; a resposta pode estar incompleta.</div>}
         {j.answer ? <Answer text={j.answer} /> : <div class="card-meta">O worker não deixou uma resposta final.</div>}
       </div>
     );
   }
 
-  const stepWarning = j.warning && <div class="warn-band">O worker atingiu o limite de passos; o trabalho feito foi entregue. Revise o diff.</div>;
+  const stepWarning = limited && <div class="warn-band">O worker atingiu o limite de passos; o trabalho feito foi entregue. Revise o diff.</div>;
 
   if (j.status === 'completed' && j.integrationBranch) {
     if (isDiscarded(j.id)) {
@@ -273,8 +277,8 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
     }
     const files = unique(j.subtasks.flatMap((s) => s.files));
     const merged = isMerged(j.id) || merge?.res?.status === 'merged';
-    const warn = !!j.warning || !!j.unverified;
-    const title = j.warning ? 'Entregue com aviso' : j.unverified ? 'Concluído sem verificação' : 'Entregue';
+    const warn = limited || !!j.unverified;
+    const title = limited ? 'Entregue com aviso' : j.unverified ? 'Concluído sem verificação' : 'Entregue';
     const mt = merge?.res ? mergeText(merge.res) : null;
     return (
       <div class={`card final ${warn ? 'b-warn' : 'b-ok'}`} role="group" aria-label={title === 'Entregue' ? 'Pedido entregue' : title}>

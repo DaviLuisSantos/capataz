@@ -18,6 +18,8 @@ public sealed record SubtaskRunRequest(
     string? BuildCommand,
     int TimeoutSeconds,
     bool Question = false,
-    string? RepoMap = null);
+    string? RepoMap = null,
+    string? Model = null,
+    string? Effort = null);
 
-public sealed record SubtaskOutcome(string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit);
+public sealed record SubtaskOutcome(string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false);

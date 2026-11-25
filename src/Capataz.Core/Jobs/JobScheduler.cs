@@ -15,8 +15,8 @@ public sealed record ScheduleResult(
 
 /// <summary>
 /// Starts every subtask whose dependencies succeeded. Concurrency is not limited here: the shared task queue does that.
-/// A subtask that fails its build or changes nothing is handed to the repair engine; if that fails too, the
-/// subtask fails with reason <c>needs_human</c>. Subtasks of a question job are never repaired.
+/// A subtask that fails its build, or changes nothing without answering, is handed to the repair engine; if that fails
+/// too, the subtask fails with reason <c>needs_human</c>. Subtasks of a question job are never repaired.
 /// Does not write the job's terminal events.
 /// </summary>
 public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null)
@@ -165,6 +165,10 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
                 if (decision.Action == BudgetAction.Swap)
                     request = request with { Subtask = request.Subtask with { Worker = decision.Worker } };
             }
+
+            // The decision's model and effort belong to the worker it chose; checked after a budget swap.
+            if (job.Decision is { } route && string.Equals(route.Worker, request.Subtask.Worker, StringComparison.OrdinalIgnoreCase))
+                request = request with { Model = route.Model, Effort = route.Effort };
 
             var outcome = await runner.RunAsync(request, ct).ConfigureAwait(false);
             if (outcome.Succeeded || job.Question || !IsRepairable(outcome) || ct.IsCancellationRequested)

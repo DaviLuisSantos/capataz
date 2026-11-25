@@ -16,8 +16,12 @@ public interface IWorker
         string prompt,
         TimeSpan timeLimit,
         Func<OutputLine, ValueTask> onProgress,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        WorkerSettings? settings = null);
 }
+
+/// <summary>Per-run overrides of the worker's model and effort; null keeps the worker's configuration.</summary>
+public sealed record WorkerSettings(string? Model = null, string? Effort = null);
 
 public sealed record WorkerResult(
     int ExitCode,
@@ -32,6 +36,9 @@ public sealed record WorkerResult(
 /// <summary>Failure reasons that other components match on.</summary>
 public static class WorkerFailures
 {
+    /// <summary>Warning of a task that succeeded without changing any file.</summary>
+    public const string NoChangesWarning = "no files changed";
+
     /// <summary>Prefix of a task failure caused by the worker's step limit; the partial work is committed on the branch.</summary>
     public const string MaxSteps = "max_steps";
 

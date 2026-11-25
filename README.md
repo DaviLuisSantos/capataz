@@ -1,9 +1,10 @@
 # Capataz
 
-Capataz is a local orchestrator for coding agents. This is milestone **M1**, the backend skeleton:
-a task comes in through the HTTP API, a worker (Codex) edits files in an isolated git worktree, the
-backend verifies the result by running the tests in a **separate clean worktree**, and the diff is
-returned. Later milestones add the lead agent (M2), a CLI and Web UI (M3).
+Capataz is a local orchestrator for coding agents. You write a request in plain language; a router decides whether
+it only reads the repository or changes it, which worker runs it and whether it needs a plan. Workers (DeepSeek
+`dsh`, Codex, Claude) work in isolated git worktrees, the backend verifies changes by running the tests in a
+**separate clean worktree**, and the result (an answer, or an integration branch and its diff) is returned through an
+HTTP API, a CLI and a Web UI.
 
 The worker only edits. The backend runs the tests, with a timeout, so a worker stuck in its own test
 loop cannot hang the task.
@@ -12,7 +13,8 @@ Plan, status and backlog (in Portuguese): [`docs/PLANO.md`](docs/PLANO.md).
 
 ## Run
 
-Requirements: .NET 10 SDK, git, and the `codex` CLI on `PATH` (logged in).
+Requirements: .NET 10 SDK, git, and on `PATH` the CLIs you use: `dsh` (with its API key), `codex` and `claude`
+(logged in; `claude` runs the router, the lead and the Claude worker).
 
 ```powershell
 dotnet test
@@ -52,7 +54,7 @@ Errors use `application/problem+json` (ProblemDetails; validation errors under `
 
 `repoPath` must be an absolute path inside a git work tree (it is normalised to the top level).
 `baseRef` defaults to `HEAD`. `timeoutSeconds` (1–86400) applies to the worker and, separately,
-to the test command. `worker` is `codex` (or `fake` when enabled).
+to the test command. `worker` is `dsh`, `codex` or `claude` (or `fake` when enabled).
 
 ```powershell
 $body = @{ repoPath = "C:\src\myrepo"; prompt = "Make the tests pass"; worker = "codex";
@@ -89,22 +91,22 @@ A task's state is always computed by folding its events (`TaskProjection.Fold`).
 
 | Event | Payload |
 |---|---|
-| `task.created` | `repoPath, prompt, worker, testCommand, timeoutSeconds, baseRef, baseCommit` |
+| `task.created` | `repoPath, prompt, worker, testCommand, timeoutSeconds, baseRef, baseCommit, model, effort` |
 | `worktree.created` | `path, branch` (`capataz/{taskId}`), `baseCommit` |
 | `worker.started` | `worker` |
 | `worker.finished` | `exitCode, tokens, durationMs, timedOut, cancelled, finalMessage` |
 | `changes.committed` | `commit, files` (`git add -A` + commit in the task worktree) |
 | `verify.started` | `command, commit` |
 | `verify.finished` | `passed, exitCode, timedOut, durationMs, outputTail` (last 40 lines) |
-| `task.completed` | `approved` (tests passed or not) |
-| `task.failed` | `reason` (timeout, no changes, `interrupted`, unexpected error) |
+| `task.completed` | `approved` (tests passed or not), `verified`, `noChanges` (see "No file changed") |
+| `task.failed` | `reason` (timeout, no changes and no answer, `interrupted`, unexpected error) |
 | `task.cancelled` | `reason` |
 
 Derived status: `queued → running → verifying →` one of `approved` ("verified and approved"),
 `rejected` (tests failed), `failed`, `cancelled`.
 
 Lifecycle: create branch `capataz/{id}` + worktree at the base commit → run the worker → commit
-everything → if nothing changed, `task.failed` → create a clean detached worktree at the commit, run the
+everything → if nothing changed, finish as described in "No file changed" → otherwise create a clean detached worktree at the commit, run the
 test command there with a timeout, remove it → remove the task worktree (the branch is kept) →
 terminal event. On timeout or cancel the whole process tree is killed. Tasks are queued in memory;
 on startup any task without a terminal event becomes `task.failed` with reason `interrupted`.
@@ -114,7 +116,7 @@ on startup any task without a terminal event becomes `task.failed` with reason `
 A **job** is a request in plain language. A *lead* (the `claude` CLI, planning only, never editing) turns it
 into a plan of **subtasks**; each subtask then runs as an ordinary task (worker edits in its own worktree,
 Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole server. Workers: `dsh`
-(DeepSeek, priced per token) and `codex`. `/tasks` works exactly as in M1.
+(DeepSeek, priced per token), `codex` and `claude`. `/tasks` works exactly as in M1.
 
 1. `plan.requested` / `plan.created`: the lead gets up to **two attempts**; the second one receives the error
    of the first (unreadable answer or validation errors). Two failures give `plan.rejected` + `job.failed`.
@@ -134,7 +136,7 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
 
 | Method | Path | Result |
 |---|---|---|
-| `POST` | `/jobs` | `202` + job state. Body: `{ repoPath, prompt, testCommand, buildCommand?, allowedWorkers?, baseRef?, planOnly?, question? }` (see "Question mode"). `allowedWorkers` defaults to `["dsh","codex"]`; **list them from cheapest to most expensive**, the lead prefers the first |
+| `POST` | `/jobs` | `202` + job state. Body: `{ repoPath, prompt, testCommand, buildCommand?, allowedWorkers?, baseRef?, planOnly?, question?, skipPlan?, model?, effort? }` (see "Router"). Omitted choices are made by the router; a planned job gets `["dsh","codex"]` unless `allowedWorkers` says otherwise; **list them from cheapest to most expensive**, the lead prefers the first |
 | `GET` | `/jobs/{id}` | State, folded from the events (404 if unknown) |
 | `GET` | `/jobs/{id}/events` | SSE of the whole job: its own events plus every subtask's task events and live worker output |
 | `POST` | `/jobs/{id}/cancel` | `202` cancelling, `200` cancelled before start, `409` already finished, `404` unknown |
@@ -143,7 +145,7 @@ The job state has `status` (`planning`, `planned`, `running`, `completed`, `fail
 `addedDependencies`, `planAttempts`, `subtasks[]` (`status`: `pending`, `queued`, `running`, `verifying`,
 `succeeded`, `failed`, `skipped`, `cancelled`, plus `taskId`, `branch`, `commit`, `tokens`, `costUsd`,
 `durationMs`, `reason`), `tokens` (lead + workers), `leadCostUsd`, `workerCostUsd`, `estimatedCostUsd`,
-`durationMs`, `reason` and `completedSubtasks`.
+`durationMs`, `reason`, `completedSubtasks`, `decision` and `noChanges`.
 
 **Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.created`, `plan.rejected`,
 `subtask.scheduled`, `subtask.skipped` and one terminal `job.completed` / `job.failed` / `job.cancelled`.
@@ -174,17 +176,18 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Lead:CodexModel` | unset | Passed as `-m` to the Codex lead |
 | `Capataz:Lead:RepoMap` | `true` | Sends a map of the repository files (at the base commit) in the lead prompt, so it explores less |
 | `Capataz:Lead:RepoMapMaxChars` | `12000` | Size limit of the map (cut with `... (+N files)`) |
-| `Capataz:Lead:AutoSkipPlan` | `true` | A classifier decides whether to skip the plan when the request does not say |
+| `Capataz:Lead:AutoSkipPlan` | `true` | With the router disabled, a local classifier decides whether to skip the plan when the request does not say |
 | `Capataz:Lead:EscalateSkipPlanFailures` | `true` | A failed job without plan (with `escalateOnFailure`) is rerun as a planned job |
 | `Capataz:Lead:TimeoutSeconds` | `300` | Time limit of one planning call |
 
 **Cheaper lead.** Planning is most of a job's cost, so the lead defaults to Sonnet with medium effort, and Opus is
 used only for retries. With `Provider = claude`, `Fallback = codex` keeps jobs planning when the Claude budget refuses
-the call (`plan.requested` records which lead ran). The classifier (`AutoSkipPlan`) skips the plan for short,
-single-action requests (up to 300 characters, no list markers, no broad-change words such as rename, refactor,
-migrate, "whole project", "and then", at most 2 files cited). A job skipped this way (or sent with
-`skipPlan: true` and `escalateOnFailure: true`) that fails is escalated: Capataz creates a new planned job linked to it
-(`escalatedTo` / `escalatedFrom`), passing the failure reason and the last output lines to the lead.
+the call (`plan.requested` records which lead ran). With the router disabled, the classifier (`AutoSkipPlan`) skips the
+plan for short, single-action requests (up to 300 characters, no list markers, no broad-change words such as rename, refactor,
+migrate, "whole project", "and then", at most 2 files cited). A change job skipped this way, run directly by the
+router, or sent with `skipPlan: true` and `escalateOnFailure: true`, that fails is escalated: Capataz creates a new planned job linked to it
+(`escalatedTo` / `escalatedFrom`), passing the failure reason and the last output lines to the lead. When the router
+had chosen the workers, the new job uses the default ones (`dsh`, `codex`) without its model or effort.
 `capataz stats` prints a lead line: plans (Codex plans counted apart and not as Claude calls), average turns, cache
 read/write tokens and plans by model.
 
@@ -222,9 +225,9 @@ review anything: **the tests are the judge**.
    the delivery is the integration branch plus its diff.
 2. **Verify.** The job's `testCommand` runs on the integration commit in a clean worktree, with a timeout
    (`job.verify.started` / `job.verify.finished`).
-3. **Repair ladder.** A subtask whose build fails or that changed nothing, a merge conflict or a failing job
+3. **Repair ladder.** A subtask whose build fails or that changed nothing and gave no answer, a merge conflict or a failing job
    test is repaired in a worktree at the failing point: rung 1 is a cheap worker (default: the one that failed)
-   for `Rung1Attempts` tries, rung 2 is the `ClaudeWorker` (`claude -p`, file tools confined to the worktree, no
+   for `Rung1Attempts` tries (never `claude`: that goes straight to rung 2), rung 2 is the `ClaudeWorker` (`claude -p`, file tools confined to the worktree, no
    shell) for `Rung2Attempts` tries, at most `MaxClaudeCalls` per job. The backend commits and re-runs the same
    check; the worker only edits (`repair.started`, `repair.finished`, `escalation.started`).
 4. **Outcome.** Success: `job.completed` with `integrationBranch` and `integrationCommit`. Otherwise
@@ -236,8 +239,8 @@ review anything: **the tests are the judge**.
 
 The job state adds `integrationBranch`, `integrationCommit`, `suggestedMergeCommand` (`git merge <branch>`, only
 when completed), `lastTestOutput`, `failureKind` and `costByRole` (`lead`, `workers`, `escalation` = Claude
-worker, `repair` = rung 1); `estimatedCostUsd` is their sum. The `ClaudeWorker` is not in the worker registry,
-so the lead cannot pick it.
+worker, `repair` = rung 1); `estimatedCostUsd` is their sum. The `ClaudeWorker` is also registered as the `claude`
+worker, but the lead only gets it when you list it in `allowedWorkers`.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -246,7 +249,7 @@ so the lead cannot pick it.
 | `Capataz:Repair:Rung1Worker` | unset | Rung-1 worker; default is the worker being repaired |
 | `Capataz:Repair:JobVerifyTimeoutSeconds` | `900` | Time limit of the job-level test run |
 | `Capataz:Repair:OutputTailLines` | `60` | Failure output lines given to the repairer |
-| `Capataz:ClaudeWorker:Executable` / `Model` / `Lean` / `TimeoutSeconds` | `claude` / `sonnet` / `true` / `600` | The escalation worker |
+| `Capataz:ClaudeWorker:Executable` / `Model` / `Lean` / `TimeoutSeconds` | `claude` / `sonnet` / `true` / `600` | The `claude` worker (direct jobs and escalation) |
 
 **Acceptance (2026-11-24, [docs/M2b-acceptance.md](docs/M2b-acceptance.md)).** 144 tests pass (3 real-CLI tests
 skipped without `CAPATAZ_REAL=1`). Real runs: happy path with real lead and DSH completed in 57 s for US$ 0.245;
@@ -262,7 +265,7 @@ real DSH subtask left no live child process and no worktree. Peak RAM was not me
 
 | Command | What it does |
 |---|---|
-| `capataz run "<request>"` | Job in the current repo. Options: `--test`, `--build`, `--workers a,b`, `--plan-only`, `--skip-plan` (no lead, one subtask), `--question` (see "Question mode"), `--base`, `--worker <name>` (single task, M1 flow), `--include-uncommitted`, `--force-claude`. Command line beats `.capataz.json` (`testCommand`, `buildCommand`, `workers`); with neither giving a command, the project's commands are detected. Without a test command the job ends `completed (unverified)` with a warning. Exit 0 only if the job completed (plan-only: planned), 1 on failure or cancel, 2 on usage error |
+| `capataz run "<request>"` | Job in the current repo. Options: `--test`, `--build`, `--workers a,b`, `--plan-only`, `--plan` (force the lead), `--skip-plan` (no lead, one subtask), `--question` (read only), `--change` (change files), `--model`, `--effort` (see "Router"), `--base`, `--worker <name>` (single task, M1 flow), `--include-uncommitted`, `--force-claude`. Command line beats `.capataz.json` (`testCommand`, `buildCommand`, `workers`, the latter restricting the router's choice); with neither giving a command, the project's commands are detected. Without a test command the job ends `completed (unverified)` with a warning. Exit 0 only if the job completed (plan-only: planned), 1 on failure or cancel, 2 on usage error |
 | `list`, `status [id]`, `diff <id>`, `cancel <id>` | Inspect and control jobs |
 | `stats [--from --to]`, `budget` | Cost by role and worker, approval rate; this month's budget |
 | `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists) |
@@ -298,12 +301,12 @@ and, if the call ever reaches a model, stops asking until the next restart.
 | `PUT` | `/ui/project` | Body `{ "path", "testCommand", "buildCommand" }`; saves to `ui-state.json`; both commands are optional (empty test = no tests). `400` if the path is not a repository |
 | `POST` | `/ui/pick-folder` | Opens a folder dialog on the server machine (Windows only): `200 { "path" }`, `204` cancelled, `501` no dialog available (type the path), `403` if the request is not from loopback |
 
-**Jobs without a plan.** `POST /jobs` accepts `"skipPlan": true`: the lead (Claude) is not called and its budget is
-not used; the job gets one subtask (`main`) that carries the whole prompt, run by the first of `allowedWorkers`
-(`dsh` when empty). `testCommand` is still required, and repair, integration and verification run as usual.
-Omit `skipPlan` to let the classifier decide; `escalateOnFailure` (default on for an automatic skip) reruns a failed
-unplanned job with a plan. CLI: `--plan` forces the lead, `--skip-plan` skips it (and escalates on failure); they
-cannot be combined. The CLI follows the planned job when the first one escalates ("Escalated to planned job <id>").
+**Jobs without a plan.** `POST /jobs` accepts `"skipPlan": true`: the lead is not called; the job gets one subtask
+(`main`) that carries the whole prompt, run by the first of `allowedWorkers` (the router's choice, or `dsh`).
+Repair, integration and verification run as usual. Omit `skipPlan` to let the router decide;
+`escalateOnFailure` (on by default for a change the router runs directly) reruns a failed unplanned job with a plan.
+CLI: `--plan` forces the lead, `--skip-plan` skips it (and escalates on failure); they cannot be combined. The CLI
+follows the planned job when the first one escalates ("Escalated to planned job <id>").
 
 Optional `<DataDirectory>/config.json` has the same shape as `appsettings.json`.
 
@@ -330,18 +333,57 @@ runs at a time. If your git identity is not configured, a fallback identity is u
 background if needed and uses the folder's `.capataz.json` or detected commands). Text without `/` creates a job;
 if the previous job was delivered, it continues it. Job events stream live; Ctrl+C stops following (the job keeps
 running), twice at the prompt exits. Commands: `/status [id]`, `/diff [id]`, `/merge [id]`, `/descartar [id]`,
-`/cancelar [id]`, `/planejar [text]` (next request goes through the lead), `/pergunta [text]` (next request is a question), `/novo` (next request does not continue
+`/cancelar [id]`, `/planejar [text]` (next request goes through the lead), `/pergunta [text]` (next request is a question), `/alterar [text]` (next request changes files), `/novo` (next request does not continue
 the previous one), `/jobs`, `/stats`, `/budget`, `/ajuda`, `/sair`. Without an id, commands act on the last job.
 Piped input or redirected output does not open the session (the usual usage error appears).
+
+### Router
+
+You only need to write the request. Before creating a job the server asks a router (`claude -p --model haiku` with a
+JSON schema, no tools, 30 s timeout) whether it is a **question** (read only) or a **change**, which worker runs it
+(`dsh`, `codex` or `claude`), the model and effort, and whether it needs a plan.
+
+- **Explicit fields win** (`question`, `skipPlan`, `allowedWorkers`, `model`, `effort`); the router only fills what is
+  missing. It does not run with `planOnly`, when disabled, or when `question`, `skipPlan` and `allowedWorkers` are
+  all given.
+- **Candidates** are `allowedWorkers`, or `dsh`, `codex` and `claude`. A direct job runs only the chosen worker and,
+  for a change, escalates to a plan if it fails. A planned job gives the lead `dsh` and `codex` (never `claude`
+  automatically); choosing `claude` always runs directly.
+- **Model and effort:** Claude gets `sonnet` or `opus` and `low`, `medium` or `high`; Codex only an effort; DSH
+  neither. They apply only to subtasks run by the chosen worker.
+- **Doubt and failure:** an unsure answer becomes a question. A failed, slow or unreadable call, or one the budget
+  refuses, falls back to local rules: a question, answered by `dsh`, without a plan.
+- **Budget:** the router call and each `claude` worker run count as Claude calls. If the budget refuses a chosen
+  `claude` worker, `codex` is used.
+
+The job state has `decision: { question, worker, model, effort, plan, reason, source }` (`source` is `haiku` or
+`rules`; the router's cost is added to the lead cost). The Web UI and the CLI show it as one line,
+`leitura|alteração · <worker>[ <model>][ <effort>] · direto|plano`, followed by ` · regras` when the local rules
+decided.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Capataz:Router:Enabled` | `true` | `false` turns the router off |
+| `Capataz:Router:Executable` | `claude` | The router CLI |
+| `Capataz:Router:Model` | `haiku` | Passed as `--model` |
+| `Capataz:Router:TimeoutSeconds` | `30` | Time limit of the call; beyond it the local rules decide |
+
+### No file changed
+
+A change task whose worker exits with code 0, gives a non-empty answer and commits nothing **succeeds** with
+`noChanges` and the warning `no files changed`: no repair and no escalation. When every subtask of a job ends this
+way, the job skips integration and tests and ends `completed` with `noChanges` and the text in `answer`; it is not
+`unverified` and can be continued like a question. The CLI shows the answer and exits 0. Without an answer, with a
+non-zero exit code or at the step limit, the subtask fails as before and goes through the repair ladder.
 
 ### Question mode
 
 A **question** job answers on screen without changing anything: no lead or plan, no build or tests, no integration
 branch, no repair or escalation. One worker runs the request as a read-only task (DSH with
-`--permission-mode read-only`); whatever it leaves in its worktree is discarded. The worker
-is DeepSeek (`dsh`) unless the request lists other workers (`allowedWorkers` in the API, `--workers` on
-`capataz run`), in which case the first one answers. `workers` in `.capataz.json` and the interactive session's
-workers do not apply to questions.
+`--permission-mode read-only`, Codex with `--sandbox read-only`, Claude with only the `Read`, `Glob` and `Grep`
+tools); whatever it leaves in its worktree is discarded. The router picks the worker among the allowed ones
+(`allowedWorkers` in the API, `--workers` on `capataz run`, `workers` in `.capataz.json`); when the request says it is
+a question and the router does not run, the first listed worker answers, or `dsh`.
 
 **Shared worktree.** To avoid a new checkout per question, each repository has one reusable detached worktree in
 `<DataDirectory>/qworktrees/{12 hex of the SHA-1 of the repo path}`. It is reset to the job's base commit
@@ -358,14 +400,13 @@ repository map sent in the prompt (the same map the lead receives, limited by `C
 (`worker.activity`, see "Server-Sent Events"; DSH only), for example `passo 3 - lendo src/a.cs` in the CLI. It is not
 stored, so a finished job does not replay it. The CLI status line needs a real console.
 
-- **Web UI:** the **pergunta** toggle in the composer, or `/pergunta [text]`. The toggle also turns on by itself when
-  the text looks like a question (ends in `?` or starts with words such as "como", "qual" or "explique", and has no
-  change verb such as "corrija" or "adicione"). The detection is visible and one click turns it off.
-- **CLI:** `capataz run --question "<question>"` (not combinable with `--plan-only` or `--worker`), or
-  `/pergunta [text]` in the interactive session. The CLI has no automatic detection.
-- **API:** `POST /jobs` with `"question": true` (`testCommand` and `buildCommand` are ignored; `planOnly` is
-  rejected). The job state has `question` and `answer`; items of `GET /jobs` have `question`. The server never
-  guesses that a request is a question.
+- **Web UI:** by default only the prompt is sent and the router decides. The composer has "auto" controls for mode
+  (read or change) and plan, a worker selector (auto, `dsh`, `codex`, `claude`), and `/pergunta [text]`.
+- **CLI:** `capataz run --question "<question>"` (not combinable with `--plan-only` or `--worker`) or `--change`, and
+  `/pergunta [text]` or `/alterar [text]` in the interactive session. Without them the router decides.
+- **API:** `POST /jobs` with `"question": true` or `false` (`testCommand` and `buildCommand` are ignored for a
+  question; `planOnly` is rejected with `true`). Omitted, the router decides. The job state has `question` and
+  `answer`; items of `GET /jobs` have `question`.
 
 Limits: the worker only sees what is committed (`capataz run --include-uncommitted` snapshots local changes first),
 and it cannot run tests, builds or the project. A question that hits the step limit or otherwise fails is not retried;
@@ -375,7 +416,7 @@ receives the earlier question and answer, and so does a follow-up change request
 Screenshots: [`docs/ui/conversa-vazia.png`](docs/ui/conversa-vazia.png), [`docs/ui/conversa-fio.png`](docs/ui/conversa-fio.png).
 
 **Budget** (`Capataz:Budget`, no limit by default): `MonthlyMoneyUsd` (workers in `MoneyWorkers`, default `dsh`),
-`ClaudeCallsPerDay`, `ClaudeCallsPerWeek`, `WarnFraction` (0.8). At the money limit a paid worker is swapped for
+`ClaudeCallsPerDay`, `ClaudeCallsPerWeek` (router, lead and Claude worker calls), `WarnFraction` (0.8). At the money limit a paid worker is swapped for
 the first allowed `SubscriptionWorkers` entry (`budget.blocked`, `swapped`) or refused (`budget_exceeded`). At a
 Claude-call limit the lead and the rung 2 escalation are refused unless the job has `forceClaude`; the money limit
 is never lifted by it. Warnings (`budget.warning`) are emitted once per kind and period.
@@ -403,9 +444,12 @@ tree 710 MB. The budget guard is tested with fake workers only.
 
 ## Layout
 
-- `src/Capataz.Core` — domain: events and fold, workers (`IWorker`, `CodexWorker`, `FakeWorker`), process
-  runner, git worktrees, verification, queue and orchestrator, EF Core event store. No ASP.NET dependency.
-- `src/Capataz.Server` — ASP.NET Core Minimal API and hosted services.
+- `src/Capataz.Core` — domain: events and fold, workers (`IWorker`: `dsh`, `codex`, `claude`, fake), router, lead,
+  jobs, budget, process runner, git worktrees, verification, queue and orchestrator, EF Core event store. No ASP.NET
+  dependency.
+- `src/Capataz.Server` — ASP.NET Core Minimal API, hosted services and the embedded Web UI; builds `capataz.exe`.
+- `src/Capataz.Cli` — command line and interactive session.
+- `src/Capataz.Web` — Web UI source (Preact + TypeScript).
 - `tests/Capataz.Tests` — xUnit: fold, Codex JSONL parser (uses `%TEMP%\capataz-m0\wt-codex.jsonl` when
   present), process-tree kill, worktree manager, event store, full API flow with the fake worker.
 
@@ -418,4 +462,4 @@ tree 710 MB. The budget guard is tested with fake workers only.
   symbolic links are resolved the same way. On Linux paths are only made absolute.
 - The queue is in memory: queued tasks are lost (and marked `interrupted`) on restart.
 - "The worker only edits" is enforced by the prompt and by Capataz running the tests itself; Codex's
-  `workspace-write` sandbox can still run commands.
+  `workspace-write` sandbox (used for changes) can still run commands.

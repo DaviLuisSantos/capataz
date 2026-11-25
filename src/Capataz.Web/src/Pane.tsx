@@ -3,14 +3,15 @@ import { Composer } from './Composer';
 import { DiffView } from './DiffView';
 import { JobBlock } from './Job';
 import { statusOf } from './derive';
-import { baseName, clip, looksLikeQuestion, plural, usd4 } from './fmt';
+import { baseName, clip, plural, usd4 } from './fmt';
 import {
   activeProject, cancelJob, closePane, dialog, discardJob, drafts, ensureProject, escalatedFrom, focused, isDiscarded,
-  isDraft, isMerged, jobData, jobsLoaded, liveSummary, mergeJob, newSession, panes, planOn, projectInfo, resumeJob,
+  isDraft, isMerged, jobData, jobsLoaded, liveSummary, mergeJob, newSession, panes, planChoice, projectInfo, resumeJob,
   sendPrompt, setPlan, threadOfKey, CMDS,
 } from './store';
 import { announce } from './store';
 import { mergeText } from './derive';
+import type { ModeChoice, PlanChoice } from './types';
 import { Chip, Dot, Elapsed, Icon } from './ui';
 
 export function Pane({ k }: { k: string }) {
@@ -20,8 +21,8 @@ export function Pane({ k }: { k: string }) {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
-  // null = automatic detection; a click or /pergunta pins the choice until the prompt is sent.
-  const [questionChoice, setQuestionChoice] = useState<boolean | null>(null);
+  // Read/change choice for the next prompt only; it goes back to "auto" once sent.
+  const [modeChoice, setModeChoice] = useState<ModeChoice>('auto');
   const [diffFor, setDiffFor] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const near = useRef(true);
@@ -49,15 +50,15 @@ export function Pane({ k }: { k: string }) {
 
   const reset = () => { setText(''); setError(''); setNote(''); };
 
-  // What the toggle shows follows what Enter would send: /pergunta turns it on, the plan commands with text turn it off.
+  // What the selector shows follows what Enter would send: /pergunta means read, the plan commands with text drop it.
   const typed = text.trim();
-  const question = /^\/pergunta(\s|$)/i.test(typed) ? true
-    : /^\/(planejar|sem-plano)\s/i.test(typed) ? false
-      : questionChoice ?? (!typed.startsWith('/') && looksLikeQuestion(typed));
+  const mode: ModeChoice = /^\/pergunta(\s|$)/i.test(typed) ? 'read'
+    : /^\/(planejar|sem-plano)\s/i.test(typed) && modeChoice === 'read' ? 'auto'
+      : modeChoice;
 
-  const send = async (t: string, planOverride?: boolean, asQuestion = false) => {
+  const send = async (t: string, asMode: ModeChoice, planOverride?: PlanChoice) => {
     setSending(true); setError(''); setNote('');
-    try { await sendPrompt(k, t, planOverride, asQuestion); setText(''); setQuestionChoice(null); } catch (e) { fail(e); } finally { setSending(false); }
+    try { await sendPrompt(k, t, asMode, planOverride); setText(''); setModeChoice('auto'); } catch (e) { fail(e); } finally { setSending(false); }
   };
 
   const mergeNow = (id: string) => {
@@ -73,9 +74,9 @@ export function Pane({ k }: { k: string }) {
     const noRun = () => setError('Não há pedido rodando nesta sessão.');
     const delivered = last && last.status === 'completed' && last.integrationBranch && !isDiscarded(last.id);
     switch (name) {
-      case 'planejar': if (arg) { send(arg, true); return; } setPlan(true); reset(); setNote('Planejar ligado: o próximo pedido passa pelo Claude.'); return;
-      case 'sem-plano': if (arg) { send(arg, false); return; } setPlan(false); reset(); setNote('Planejar desligado: execução direta.'); return;
-      case 'pergunta': if (arg) { send(arg, undefined, true); return; } setQuestionChoice(true); reset(); setNote('Pergunta ligada: o próximo pedido só responde, sem alterar arquivos.'); return;
+      case 'planejar': if (arg) { send(arg, mode, 'plan'); return; } setPlan('plan'); reset(); setNote('Planejar ligado: o próximo pedido passa pelo Claude.'); return;
+      case 'sem-plano': if (arg) { send(arg, mode, 'direct'); return; } setPlan('direct'); reset(); setNote('Planejar desligado: execução direta.'); return;
+      case 'pergunta': if (arg) { send(arg, 'read'); return; } setModeChoice('read'); reset(); setNote('Pergunta ligada: o próximo pedido só responde, sem alterar arquivos.'); return;
       case 'novo': reset(); newSession(projectPath); return;
       case 'cancelar': if (!live || !last) { noRun(); return; } reset(); cancelJob(last.id).catch(fail); return;
       case 'retomar':
@@ -99,7 +100,7 @@ export function Pane({ k }: { k: string }) {
     const m = /^\/([^\s]*)(?:\s+([\s\S]*))?$/.exec(t);
     if (m) { run(m[1].toLowerCase(), (m[2] || '').trim()); return; }
     if (live) { setError('Há um pedido rodando nesta sessão. Use /cancelar para interromper.'); return; }
-    send(t, undefined, question);
+    send(t, mode);
   };
 
   // header
@@ -132,7 +133,7 @@ export function Pane({ k }: { k: string }) {
       {(error || note) && <p class={`pane-msg ${error ? 't-bad' : 't-ok'}`} role={error ? 'alert' : 'status'}>{error || note}</p>}
 
       <Composer k={k} thread={thread} value={text} onValue={setText} onSubmit={submit} sending={sending} disabledHint={disabledHint}
-        question={question} onQuestion={setQuestionChoice}
+        mode={mode} onMode={setModeChoice}
         onPickProject={(p) => { if (isDraft(k)) { drafts.value = { ...drafts.value, [k]: { projectPath: p } }; activeProject.value = p; ensureProject(p); } }} />
 
       {diffFor && <DiffView id={diffFor} onClose={() => setDiffFor(null)} />}
@@ -157,7 +158,7 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
         </>
       )}
       <p>Digite <code>/</code> para ver os comandos: /planejar, /sem-plano, /pergunta, /diff, /merge, /descartar, /retomar, /cancelar, /novo.</p>
-      <p class="muted">{planOn.value ? 'O lead monta um plano antes de executar.' : 'Execução direta, sem plano (mais barato).'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+      <p class="muted">{planChoice.value === 'plan' ? 'O lead monta um plano antes de executar.' : planChoice.value === 'direct' ? 'Execução direta, sem plano (mais barato).' : 'O Capataz decide o modo, o executor e se há plano.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
     </div>
   );
 }

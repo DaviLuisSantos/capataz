@@ -11,6 +11,8 @@ public sealed class CliArgs
         ["workers"] = ["run", "chat"],
         ["base"] = ["run"],
         ["worker"] = ["run"],
+        ["model"] = ["run"],
+        ["effort"] = ["run"],
         ["from"] = ["stats"],
         ["to"] = ["stats"],
     };
@@ -24,6 +26,7 @@ public sealed class CliArgs
         ["include-uncommitted"] = ["run"],
         ["force-claude"] = ["run", "chat"],
         ["question"] = ["run"],
+        ["change"] = ["run"],
         ["help"] = ["*"],
     };
 
@@ -149,7 +152,7 @@ public sealed class CliArgs
           run "<request>"            Plan and run a job in the current repository
           chat                       Interactive session in the current repository (also: capataz with no arguments
                                      in a terminal): each request is a job, the next one continues from it;
-                                     /ajuda lists the slash commands (/status /diff /merge /pergunta /novo ... /sair)
+                                     /ajuda lists the slash commands (/status /diff /merge /pergunta /alterar /novo ... /sair)
           list                       List recent jobs
           status [id]                Show a job (or the server health when no id)
           diff <id>                  Print the integration diff of a job
@@ -164,14 +167,17 @@ public sealed class CliArgs
           --build <cmd>              Build command (default: .capataz.json buildCommand, else detected)
           --workers a,b              Allowed workers (default: .capataz.json workers)
           --plan-only                Only plan; do not run subtasks
-          --skip-plan                No lead: one subtask with the whole request (first allowed worker); escalates to a plan on failure
-          --plan                     Force the lead to plan (default: a classifier decides)
+          --skip-plan                No lead: one subtask with the whole request; escalates to a plan on failure
+          --plan                     Force the lead to plan (default: the router decides)
           --base <ref>               Base ref (default: HEAD)
           --worker <name>            Skip the lead: run one task with this worker (needs --test)
           --include-uncommitted      Include uncommitted and untracked files (temporary commit)
           --force-claude             Ignore the Claude call limits for this job
           --question                 Read-only job: answer the request without changing, building or testing
-                                     anything (not with --plan-only or --worker)
+                                     anything (not with --plan-only or --worker; default: the router decides)
+          --change                   Change job: the router may not treat the request as a question
+          --model <name>             Worker model (default: the router decides)
+          --effort <level>           Worker reasoning effort: low, medium or high (default: the router decides)
 
         Environment: CAPATAZ_URL (default http://127.0.0.1:5317)
         """;

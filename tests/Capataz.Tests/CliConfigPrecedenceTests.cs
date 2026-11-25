@@ -40,6 +40,8 @@ public class CliConfigPrecedenceTests
         Assert.False(s.PlanOnly);
         Assert.False(s.IncludeUncommitted);
         Assert.False(s.ForceClaude);
+        Assert.Null(s.Model);
+        Assert.Null(s.Effort);
     }
 
     [Fact]

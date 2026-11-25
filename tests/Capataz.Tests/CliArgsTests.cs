@@ -133,6 +133,29 @@ public class CliArgsTests
     }
 
     [Fact]
+    public void Change_model_and_effort_are_accepted_for_run_only()
+    {
+        var a = CliArgs.Parse(["run", "x", "--change", "--model", "opus", "--effort=high"]);
+        Assert.Null(a.Error);
+        Assert.True(a.Has("change"));
+        var s = RunSettings.Resolve(a, null);
+        Assert.Equal("opus", s.Model);
+        Assert.Equal("high", s.Effort);
+        Assert.NotNull(CliArgs.Parse(["chat", "--change"]).Error);
+        Assert.NotNull(CliArgs.Parse(["list", "--model", "opus"]).Error);
+    }
+
+    [Fact]
+    public async Task Question_and_change_are_exclusive()
+    {
+        var stderr = new StringWriter();
+        var runner = new CliRunner(new StringWriter(), stderr);
+
+        Assert.Equal(2, await runner.RunAsync(["run", "x", "--question", "--change"], CancellationToken.None));
+        Assert.Contains("--change", stderr.ToString());
+    }
+
+    [Fact]
     public void Run_settings_default_to_automatic_plan_and_separate_plan_from_skip_plan()
     {
         var none = RunSettings.Resolve(CliArgs.Parse(["run", "x"]), null);

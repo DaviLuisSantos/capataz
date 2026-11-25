@@ -198,6 +198,21 @@ public class BudgetGuardTests
     }
 
     [Fact]
+    public async Task Router_calls_and_claude_workers_count_toward_the_claude_limit()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.JobCreatedAsync("routed", UsageEnv.Utc(2026, 3, 11, 1), UsageEnv.Lead(1, 1, 0m, 1));
+        await env.JobCreatedAsync("rules", UsageEnv.Utc(2026, 3, 11, 2), null);
+        await env.WorkerAsync("routed", "t0", "claude", 1, 1, 0m, 1, UsageEnv.Utc(2026, 3, 11, 3));
+        await env.WorkerAsync("rules", "t1", "codex", 1, 1, 0m, 1, UsageEnv.Utc(2026, 3, 11, 4));
+        env.Time.Now = Now;
+        var guard = Guard(env, b => b.ClaudeCallsPerDay = 2);
+
+        Assert.Equal(2, (await guard.GetStatusAsync(null, default)).ClaudeCallsToday);
+        Assert.Equal(BudgetAction.Refuse, (await guard.CheckClaudeCallAsync(null, false, default)).Action);
+    }
+
+    [Fact]
     public async Task Warns_once_when_claude_calls_reach_the_warn_fraction()
     {
         using var env = await UsageEnv.CreateAsync(Now);

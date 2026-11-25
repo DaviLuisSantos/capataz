@@ -1,4 +1,4 @@
-import { clip, dur, plural, workerShort } from './fmt';
+import { clip, dur, plural, stepLimited, workerShort } from './fmt';
 import type { DiffFile, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
 
 /** A thread is a root job plus its continuations (continuesFrom) and its replanned jobs (escalatedTo). */
@@ -45,6 +45,7 @@ export const summaryOf = (j: JobState): JobSummary => ({
   durationMs: j.durationMs, createdAt: j.createdAt, isTerminal: j.isTerminal, reason: j.reason, failureKind: j.failureKind,
   skipPlan: j.skipPlan, unverified: j.unverified, escalatedTo: j.escalatedTo, continuesFrom: j.continuesFrom,
   integrationBranch: j.integrationBranch, question: j.question, warning: j.warning,
+  decision: j.decision, noChanges: j.noChanges,
 });
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {
@@ -62,8 +63,8 @@ export interface StatusInfo {
 export function statusOf(j: JobSummary, replanned = false): StatusInfo {
   switch (j.status) {
     case 'completed':
-      if (j.warning) return { text: 'entregue com aviso', tone: 'warn' };
-      if (j.question) return { text: 'respondido', tone: 'ok' };
+      if (stepLimited(j.warning)) return { text: 'entregue com aviso', tone: 'warn' };
+      if (j.question || j.noChanges) return { text: 'respondido', tone: 'ok' };
       return j.unverified ? { text: 'sem verificação', tone: 'warn' } : { text: 'aprovado', tone: 'ok' };
     case 'failed':
       if (j.escalatedTo) return { text: 'replanejado', tone: 'info' };
@@ -112,7 +113,8 @@ export interface Step {
   state: StepState;
 }
 
-/** The pipeline strip: plan, subtasks, integration, verification. A question only has its answer. */
+/** The pipeline strip: plan, subtasks, integration, verification. A question only has its answer;
+ * a job that changed no file skips integration and verification. */
 export function pipeline(j: JobState, evs: JobEvent[]): Step[] {
   const term = j.isTerminal;
   if (j.question)
@@ -129,6 +131,7 @@ export function pipeline(j: JobState, evs: JobEvent[]): Step[] {
     label: total ? `subtarefas ${ok}/${total}` : 'subtarefas',
     state: !total ? 'wait' : ok === total ? 'done' : anyBad ? 'bad' : term ? 'bad' : 'run',
   };
+  if (j.noChanges) return [plan, subs, { label: 'resposta', state: 'done' }];
   const ig = integrationInfo(j, evs);
   const integ: Step = {
     label: 'integração',

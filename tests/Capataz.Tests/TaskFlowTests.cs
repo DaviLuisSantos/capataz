@@ -135,15 +135,21 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
     }
 
     [Fact]
-    public async Task Worker_without_changes_fails_with_clear_reason()
+    public async Task Worker_that_answers_without_changes_succeeds_without_verification()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        var created = await _client.CreateTaskAsync(repo.Path, "fake-noop", PassingTest);
+        // The test command would fail: it must not run.
+        var created = await _client.CreateTaskAsync(repo.Path, "fake-noop", FailingTest);
         var task = await _client.WaitForTerminalAsync(created.Id);
 
-        Assert.Equal("failed", task.Status);
-        Assert.Equal("Worker finished without changing any file.", task.Reason);
+        Assert.Equal("approved", task.Status);
+        Assert.Null(task.Reason);
+        Assert.Null(task.Changes);
         Assert.Null(task.Verification);
+        var events = await _factory.Services.GetRequiredService<IEventStore>().ReadAsync(created.Id);
+        var completed = events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>();
+        Assert.True(completed.NoChanges);
+        Assert.Equal(WorkerFailures.NoChangesWarning, completed.Warning);
     }
 
     [Fact]

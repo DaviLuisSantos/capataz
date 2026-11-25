@@ -55,6 +55,8 @@ public static class ServiceCollectionExtensions
             new DshWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, sp.GetRequiredService<TimeProvider>()));
         if (configuration.GetValue<bool>($"{CapatazOptions.Section}:{nameof(CapatazOptions.EnableFakeWorker)}"))
             services.AddSingleton<IWorker>(new FakeWorker());
+        // Claude as a subtask worker: only a routed or explicit choice puts it in a job's allowed workers.
+        services.AddSingleton<IWorker>(sp => sp.GetRequiredService<ClaudeWorker>());
         services.AddSingleton<WorkerRegistry>();
 
         services.AddSingleton<TaskQueue>();
@@ -76,7 +78,7 @@ public static class ServiceCollectionExtensions
             return CreateLead(o, o.Lead.Provider) ?? CreateLead(o, "claude")!;
         });
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
-        // The escalation worker is deliberately not an IWorker: it must never reach the WorkerRegistry (the lead cannot pick it).
+        // The escalation worker is the registry's "claude" under its own key, so it can be replaced separately.
         services.AddSingleton(sp => new ClaudeWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.ClaudeWorker));
         services.AddKeyedSingleton<IWorker>(EscalationWorkerKey, (sp, _) => sp.GetRequiredService<ClaudeWorker>());
         services.AddSingleton<IRepairEngine>(sp => new RepairEngine(
@@ -121,6 +123,8 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<IJobEscalator>());
         });
         services.AddSingleton<JobRunnerHost>();
+        services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, sp.GetService<IBudgetGuard>()));
         services.AddSingleton<JobService>();
         services.AddSingleton<JobMerger>();
 

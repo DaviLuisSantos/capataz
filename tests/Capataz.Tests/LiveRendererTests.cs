@@ -30,6 +30,17 @@ public class LiveRendererTests
         Assert.Contains(expected, Render(EventTypes.WorkerActivity, data));
 
     [Fact]
+    public void Job_created_shows_the_decision_line()
+    {
+        using var doc = JsonDocument.Parse("""{"type":"job.created","payload":{"baseRef":"HEAD","decision":{"question":false,"worker":"codex","model":null,"effort":"high","plan":true,"reason":"r","source":"haiku"}}}""");
+        var output = new StringWriter();
+
+        new LiveRenderer(output, live: false).Render(new SseFrame("1", JobEventTypes.JobCreated, doc.RootElement.Clone()));
+
+        Assert.Equal("alteração · codex high · plano", output.ToString().TrimEnd());
+    }
+
+    [Fact]
     public void Worker_output_is_ignored() =>
         Assert.Empty(Render(EventTypes.WorkerOutput, """{"stream":"stdout","line":"x"}"""));
 }

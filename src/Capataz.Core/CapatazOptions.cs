@@ -37,6 +37,16 @@ public sealed class CapatazOptions
     public BudgetOptions Budget { get; set; } = new();
 
     public DependencySyncOptions DependencySync { get; set; } = new();
+
+    public RouterOptions Router { get; set; } = new();
+}
+
+public sealed class RouterOptions
+{
+    public bool Enabled { get; set; } = true;
+    public string Executable { get; set; } = "claude";
+    public string Model { get; set; } = "haiku";
+    public int TimeoutSeconds { get; set; } = 30;
 }
 
 /// <summary>

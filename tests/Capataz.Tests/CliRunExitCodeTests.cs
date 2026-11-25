@@ -157,6 +157,65 @@ public class CliRunExitCodeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Without_flags_the_mode_plan_model_and_effort_are_left_to_the_server()
+    {
+        var (runner, server, _, _) = Setup(JobStatus.Completed);
+
+        await runner.RunAsync(["run", "do it"], CancellationToken.None);
+
+        using var body = JsonDocument.Parse(server.BodyOf("POST", "jobs")!);
+        foreach (var name in new[] { "question", "skipPlan", "model", "effort" })
+            Assert.False(body.RootElement.TryGetProperty(name, out _), name);
+    }
+
+    [Fact]
+    public async Task Change_model_and_effort_are_sent()
+    {
+        var (runner, server, _, _) = Setup(JobStatus.Completed);
+
+        await runner.RunAsync(["run", "do it", "--change", "--model", "opus", "--effort", "high"], CancellationToken.None);
+
+        using var body = JsonDocument.Parse(server.BodyOf("POST", "jobs")!);
+        Assert.False(body.RootElement.GetProperty("question").GetBoolean());
+        Assert.Equal("opus", body.RootElement.GetProperty("model").GetString());
+        Assert.Equal("high", body.RootElement.GetProperty("effort").GetString());
+    }
+
+    [Fact]
+    public async Task A_job_without_changes_prints_the_decision_and_the_answer_and_exits_0()
+    {
+        var (runner, server, stdout, _) = Setup(JobStatus.Completed);
+        server.Routes["GET jobs/job-1/events"] = _ => FakeCapatazHandler.Sse(
+            ("1", "job.created", new { baseRef = "HEAD", decision = new { question = false, worker = "claude", model = "sonnet", effort = "low", plan = false, reason = "r", source = "haiku" } }),
+            ("2", "job.completed", new { planOnly = false }));
+        server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", JobStatus.Completed) with
+            {
+                NoChanges = true, Answer = "nothing to change", IntegrationBranch = null, SuggestedMergeCommand = null,
+            });
+
+        var code = await runner.RunAsync(["run", "do it"], CancellationToken.None);
+
+        Assert.Equal(0, code);
+        Assert.Contains("alteração · claude sonnet low · direto", stdout.ToString());
+        Assert.Contains("nothing to change", stdout.ToString());
+    }
+
+    [Fact]
+    public async Task Status_shows_the_decision_line()
+    {
+        var (runner, server, stdout, _) = Setup(JobStatus.Completed);
+        server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", JobStatus.Completed) with
+            {
+                Decision = new RouteDecision(true, "dsh", null, null, false, "r", "rules"),
+            });
+
+        Assert.Equal(0, await runner.RunAsync(["status", "job-1"], CancellationToken.None));
+        Assert.Contains("leitura · dsh · direto · regras", stdout.ToString());
+    }
+
+    [Fact]
     public async Task Uncommitted_changes_only_warn_without_the_flag()
     {
         await File.WriteAllTextAsync(Path.Combine(_repo.Path, "wip.txt"), "wip");

@@ -25,6 +25,8 @@ public sealed class TaskState
     /// <summary>Short title (a subtask's title); used as the commit subject when present.</summary>
     public string? Title { get; init; }
     public required string Worker { get; init; }
+    public string? Model { get; init; }
+    public string? Effort { get; init; }
     public string? TestCommand { get; init; }
     public int TimeoutSeconds { get; init; }
     public required string BaseRef { get; init; }
@@ -36,6 +38,8 @@ public sealed class TaskState
     public WorkerFinished? WorkerResult { get; internal set; }
     public ChangesCommitted? Changes { get; internal set; }
     public VerifyFinished? Verification { get; internal set; }
+    /// <summary>The worker answered and succeeded without changing any file.</summary>
+    public bool NoChanges { get; internal set; }
     /// <summary>Why the task failed or was cancelled.</summary>
     public string? Reason { get; internal set; }
     public int LastSeq { get; internal set; }
@@ -86,6 +90,8 @@ public static class TaskProjection
                 Prompt = c.Prompt,
                 Title = c.Title,
                 Worker = c.Worker,
+                Model = c.Model,
+                Effort = c.Effort,
                 TestCommand = c.TestCommand,
                 TimeoutSeconds = c.TimeoutSeconds,
                 BaseRef = c.BaseRef,
@@ -128,7 +134,9 @@ public static class TaskProjection
                 state.Verification = e.GetPayload<VerifyFinished>();
                 break;
             case EventTypes.TaskCompleted:
-                state.Status = e.GetPayload<TaskCompleted>().Approved ? CapatazTaskStatus.Approved : CapatazTaskStatus.Rejected;
+                var completed = e.GetPayload<TaskCompleted>();
+                state.Status = completed.Approved ? CapatazTaskStatus.Approved : CapatazTaskStatus.Rejected;
+                state.NoChanges = completed.NoChanges;
                 break;
             case EventTypes.TaskFailed:
                 state.Status = CapatazTaskStatus.Failed;

@@ -18,7 +18,8 @@ public sealed record SessionSettings(
 
 /// <summary>
 /// The conversational CLI: every line is a job request (or a slash command). While the last job of the session is
-/// <c>completed</c> with an integration branch (or is a completed question), the next request continues from it,
+/// <c>completed</c> with an integration branch (or is a completed question
+/// or a job that changed no file), the next request continues from it,
 /// until <c>/novo</c>.
 /// Ctrl+C while a job is followed stops following (the job keeps running); twice at the prompt leaves the session.
 /// </summary>
@@ -44,7 +45,8 @@ public sealed class InteractiveSession(
     private string? _lastJobId;
     private string? _continuesFrom;
     private bool _planNext;
-    private bool _questionNext;
+    /// <summary>Mode of the next request: true = question, false = change, null = the server decides.</summary>
+    private bool? _questionNext;
 
     /// <summary>Id of the job the next request would continue (null: the next one starts from the repository HEAD).</summary>
     public string? ContinuesFrom => _continuesFrom;
@@ -183,12 +185,13 @@ public sealed class InteractiveSession(
             case "novo":
                 _continuesFrom = null;
                 _planNext = false;
-                _questionNext = false;
+                _questionNext = null;
                 stdout.WriteLine("Nova conversa: o proximo pedido parte do HEAD atual do repositorio.");
                 break;
             case "planejar":
                 _planNext = true;
-                _questionNext = false;
+                if (_questionNext is true)
+                    _questionNext = null;
                 if (arg is null)
                     stdout.WriteLine("O proximo pedido passa pelo lead (plano), sem atalho de tarefa unica.");
                 else
@@ -199,6 +202,13 @@ public sealed class InteractiveSession(
                 _planNext = false;
                 if (arg is null)
                     stdout.WriteLine("O proximo pedido e uma pergunta: so leitura, nada e alterado nem testado.");
+                else
+                    await RequestAsync(arg).ConfigureAwait(false);
+                break;
+            case "alterar":
+                _questionNext = false;
+                if (arg is null)
+                    stdout.WriteLine("O proximo pedido e uma alteracao: os arquivos podem ser modificados.");
                 else
                     await RequestAsync(arg).ConfigureAwait(false);
                 break;
@@ -252,6 +262,7 @@ public sealed class InteractiveSession(
         stdout.WriteLine("  /cancelar [id]    cancela um job em andamento");
         stdout.WriteLine("  /planejar [texto] forca o lead a planejar o proximo pedido");
         stdout.WriteLine("  /pergunta [texto] o proximo pedido e uma pergunta (so leitura, responde na tela)");
+        stdout.WriteLine("  /alterar [texto]  o proximo pedido e uma alteracao (sem /pergunta nem /alterar, o servidor decide)");
         stdout.WriteLine("  /novo             recomeca: o proximo pedido nao continua o anterior");
         stdout.WriteLine("  /jobs             lista os jobs recentes");
         stdout.WriteLine("  /stats            uso e custo do mes");
@@ -323,8 +334,8 @@ public sealed class InteractiveSession(
         var continuing = _continuesFrom is not null;
         bool? skipPlan = _planNext ? false : null;
         _planNext = false;
-        bool? question = _questionNext ? true : null;
-        _questionNext = false;
+        var question = _questionNext;
+        _questionNext = null;
 
         if (!continuing)
             await WarnUncommittedAsync().ConfigureAwait(false);
@@ -396,9 +407,9 @@ public sealed class InteractiveSession(
             var final = await client.GetJobAsync(current, ct).ConfigureAwait(false);
             WriteOutcome(final, renderer.CostUsd);
             _lastJobId = final.Id;
-            // Only a delivered job (completed with an integration branch) or an answered question can be continued;
-            // anything else starts over.
-            _continuesFrom = final.Status == JobStatus.Completed && (final.Question || final.IntegrationBranch is not null)
+            // Only a delivered job (completed with an integration branch), an answered question or a job that changed
+            // nothing can be continued; anything else starts over.
+            _continuesFrom = final.Status == JobStatus.Completed && (final.Question || final.NoChanges || final.IntegrationBranch is not null)
                 ? final.Id : null;
 
             if (final.EscalatedTo is not { Length: > 0 } next)
@@ -429,7 +440,7 @@ public sealed class InteractiveSession(
         Reports.WriteJobFooter(stdout, final);
         if (final.Status == JobStatus.Completed && final.IntegrationBranch is not null)
             stdout.WriteLine("  /diff para ver, /merge para trazer para a sua branch; o proximo pedido continua deste job (/novo recomeca).");
-        else if (final.Status == JobStatus.Completed && final.Question)
+        else if (final.Status == JobStatus.Completed && (final.Question || final.NoChanges))
             stdout.WriteLine("  o proximo pedido continua deste job (/novo recomeca).");
     }
 

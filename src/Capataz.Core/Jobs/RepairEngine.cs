@@ -65,6 +65,10 @@ public sealed class RepairEngine(
                     rung1Name = decision.Worker;
             }
 
+            // Claude is never the cheap worker: it only repairs on rung 2, under the Claude call limits.
+            if (string.Equals(rung1Name, "claude", StringComparison.OrdinalIgnoreCase))
+                break;
+
             var rung1Worker = workers.Find(rung1Name);
             run.RungUsed = 1;
             var commit = await RunAttemptAsync(request, target, trigger, 1, attempt, rung1Name, rung1Worker, run, o, log, ct).ConfigureAwait(false);

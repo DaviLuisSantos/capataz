@@ -36,7 +36,9 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
                 request.BaseCommit,
                 request.MergeBranches,
                 request.Branch,
-                subtask.Title),
+                subtask.Title,
+                request.Model,
+                request.Effort),
             new EventScope(request.JobId, subtask.Id), CancellationToken.None).ConfigureAwait(false);
         queue.Enqueue(taskId);
 
@@ -82,7 +84,7 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
 
     private static SubtaskOutcome ToOutcome(string subtaskId, TaskState state) => state.Status switch
     {
-        CapatazTaskStatus.Approved => new SubtaskOutcome(subtaskId, state.Id, true, null, state.Changes?.Commit),
+        CapatazTaskStatus.Approved => new SubtaskOutcome(subtaskId, state.Id, true, null, state.Changes?.Commit, state.NoChanges),
         CapatazTaskStatus.Rejected => new SubtaskOutcome(subtaskId, state.Id, false, $"build failed: {Tail(state)}", state.Changes?.Commit),
         _ => new SubtaskOutcome(subtaskId, state.Id, false, state.Reason ?? state.Summary, state.Changes?.Commit),
     };

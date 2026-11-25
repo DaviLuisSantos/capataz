@@ -192,9 +192,9 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     public async Task Failing_subtask_skips_dependents_and_fails_the_job()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        Lead.Enqueue(P(S("A", "fake-noop"), S("B", "fake", "A")));
+        Lead.Enqueue(P(S("A", "fake-silent"), S("B", "fake", "A")));
 
-        var created = await CreateJobAsync(repo.Path, ["fake", "fake-noop"], PassingBuild);
+        var created = await CreateJobAsync(repo.Path, ["fake", "fake-silent"], PassingBuild);
         var frames = await _client.ReadJobEventsAsync(created.Id);
 
         var skipped = frames.Single(f => f.Event == JobEventTypes.SubtaskSkipped).Data.GetProperty("payload");
@@ -447,9 +447,9 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     {
         using var repo = await TempGitRepo.CreateAsync();
         _factory.Escalation.Reset(_ => "fixed.txt");
-        Lead.Enqueue(P(S("A", "fake-noop")));
+        Lead.Enqueue(P(S("A", "fake-silent")));
 
-        var created = await CreateJobAsync(repo.Path, ["fake-noop"], NeedsFixedFile);
+        var created = await CreateJobAsync(repo.Path, ["fake-silent"], NeedsFixedFile);
         await _client.ReadJobEventsAsync(created.Id);
 
         var job = await _client.GetJobAsync(created.Id);
