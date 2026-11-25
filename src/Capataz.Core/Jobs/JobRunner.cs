@@ -38,12 +38,13 @@ public sealed class JobRunner(
 
     /// <param name="ct">Cancelled by a user cancel or by the shutdown.</param>
     /// <param name="shutdown">Tells a shutdown apart from a user cancel.</param>
-    public async Task RunAsync(string jobId, JobCreated job, CancellationToken ct, CancellationToken shutdown)
+    /// <param name="resume">Set when an interrupted job runs again: its saved plan is reused and finished subtasks are kept.</param>
+    public async Task RunAsync(string jobId, JobCreated job, CancellationToken ct, CancellationToken shutdown, JobResume? resume = null)
     {
-        IReadOnlyList<string> completed = [];
+        IReadOnlyList<string> completed = resume?.Succeeded ?? [];
         try
         {
-            var plan = await PlanAsync(jobId, job, ct).ConfigureAwait(false);
+            var plan = resume?.Plan ?? await PlanAsync(jobId, job, ct).ConfigureAwait(false);
             if (plan is null)
                 return; // plan.rejected and job.failed are already written
 
@@ -53,7 +54,7 @@ public sealed class JobRunner(
                 return;
             }
 
-            var result = await scheduler.RunAsync(jobId, plan, job, options.Value.SubtaskTimeoutSeconds, ct).ConfigureAwait(false);
+            var result = await scheduler.RunAsync(jobId, plan, job, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded).ConfigureAwait(false);
             completed = result.Completed;
             if (result.Cancelled)
                 await AppendCancelledAsync(jobId, completed, shutdown).ConfigureAwait(false);

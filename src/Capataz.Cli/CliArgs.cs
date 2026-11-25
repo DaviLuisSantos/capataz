@@ -27,7 +27,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "stats", "budget", "doctor", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "resume", "stats", "budget", "doctor", "help"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -153,6 +153,7 @@ public sealed class CliArgs
           status [id]                Show a job (or the server health when no id)
           diff <id>                  Print the integration diff of a job
           cancel <id>                Cancel a job
+          resume <id>                Resume a job the server interrupted, keeping finished subtasks
           stats [--from D] [--to D]  Usage and cost report (default: this month, UTC)
           budget                     Show the monthly budget and Claude call limits
           doctor                     Check git, codex, dsh and claude

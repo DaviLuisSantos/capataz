@@ -13,7 +13,9 @@ public sealed class JobRunnerHost(JobRunner runner, ILogger<JobRunnerHost> logge
     public int Running => _jobs.Count;
 
     /// <summary>Starts running the job (its job.created event is already written).</summary>
-    public void Start(string jobId, JobCreated job)
+    public bool IsRunning(string jobId) => _jobs.ContainsKey(jobId);
+
+    public void Start(string jobId, JobCreated job, JobResume? resume = null)
     {
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
         var entry = new Entry(cts);
@@ -27,7 +29,7 @@ public sealed class JobRunnerHost(JobRunner runner, ILogger<JobRunnerHost> logge
         {
             try
             {
-                await runner.RunAsync(jobId, job, cts.Token, _shutdown.Token).ConfigureAwait(false);
+                await runner.RunAsync(jobId, job, cts.Token, _shutdown.Token, resume).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

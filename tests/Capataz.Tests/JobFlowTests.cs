@@ -291,6 +291,46 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     private async Task<List<TaskEvent>> JobEventsAsync(string jobId) =>
         (await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(jobId)).Where(e => e.TaskId == jobId).ToList();
 
+    private async Task<string> InterruptedJobAsync(string repo, string commit, string reason = "interrupted")
+    {
+        var store = _factory.Services.GetRequiredService<IEventStore>();
+        var jobId = Guid.CreateVersion7().ToString("N");
+        var scope = new EventScope(jobId, null);
+        await store.AppendAsync(jobId, JobEventTypes.JobCreated,
+            new JobCreated(repo, "Build the thing", PassingBuild, null, ["fake-a", "fake-b"], "HEAD", commit, false), scope);
+        await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, []), scope);
+        return jobId;
+    }
+
+    [Fact]
+    public async Task Interrupted_job_is_resumed_in_the_same_job_and_completes()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var jobId = await InterruptedJobAsync(repo.Path, repo.InitialCommit);
+        Lead.Enqueue(P(S("A", "fake-a"), S("B", "fake-b")));
+
+        var response = await _client.PostAsync($"/jobs/{jobId}/resume", null);
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+
+        var job = await _client.WaitForJobAsync(jobId, j => j.IsTerminal && j.Status != JobStatus.Failed);
+        Assert.Equal(JobStatus.Completed, job.Status);
+        Assert.Equal(jobId, job.Id);
+        Assert.NotNull(job.IntegrationBranch);
+        var types = Types(await JobEventsAsync(jobId));
+        Assert.Contains(JobEventTypes.JobResumed, types);
+        Assert.Equal(JobEventTypes.JobCompleted, types[^1]);
+    }
+
+    [Fact]
+    public async Task Only_an_interrupted_job_can_be_resumed()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var failed = await InterruptedJobAsync(repo.Path, repo.InitialCommit, reason: "needs_human");
+
+        Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsync($"/jobs/{failed}/resume", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/jobs/nope/resume", null)).StatusCode);
+    }
+
     [Fact]
     public async Task Completed_job_exposes_integration_branch_diff_and_cost_by_role()
     {

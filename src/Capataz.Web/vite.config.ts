@@ -1,0 +1,33 @@
+import { defineConfig } from 'vite';
+import preact from '@preact/preset-vite';
+
+// The build goes straight into the server's wwwroot, with fixed file names: the server serves
+// exactly /, /app.js and /app.css from files embedded in the exe, so there is no hashing.
+export default defineConfig({
+  plugins: [preact()],
+  build: {
+    outDir: '../Capataz.Server/wwwroot',
+    emptyOutDir: true,
+    cssCodeSplit: false,
+    sourcemap: false,
+    rollupOptions: {
+      input: 'index.html',
+      output: {
+        entryFileNames: 'app.js',
+        chunkFileNames: 'app-[name].js',
+        assetFileNames: (info) => (info.names?.some((n) => n.endsWith('.css')) ? 'app.css' : '[name][extname]'),
+      },
+    },
+  },
+  server: {
+    port: 5173,
+    proxy: {
+      '/jobs': 'http://127.0.0.1:5317',
+      '/ui': 'http://127.0.0.1:5317',
+      '/health': 'http://127.0.0.1:5317',
+      '/budget': 'http://127.0.0.1:5317',
+      '/claude': 'http://127.0.0.1:5317',
+      '/stats': 'http://127.0.0.1:5317',
+    },
+  },
+});

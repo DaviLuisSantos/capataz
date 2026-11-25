@@ -54,6 +54,30 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    public async Task Resumed_job_does_not_run_kept_subtasks_again_and_dependents_see_their_branch()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, new FakeWorkerOptions { Name = "fake-a", FileName = "a.txt" },
+            new FakeWorkerOptions { Name = "fake-b", FileName = "b.txt" });
+        var (jobId, job) = await h.CreateJobAsync(repo);
+
+        // Before the interruption only A got done.
+        var first = await h.Scheduler.RunAsync(jobId, P(S("A", "fake-a")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+        Assert.Equal(["A"], first.Completed);
+        var scheduledBefore = (await h.JobStreamEventsAsync(jobId)).Count(e => e.Type == JobEventTypes.SubtaskScheduled);
+
+        var plan = P(S("A", "fake-a"), S("B", "fake-b", "A"));
+        var result = await h.Scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None, ["A"]).WaitAsync(TestTimeout);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal(["A", "B"], result.Completed);
+        var scheduled = (await h.JobStreamEventsAsync(jobId)).Where(e => e.Type == JobEventTypes.SubtaskScheduled)
+            .Select(e => e.GetPayload<SubtaskScheduled>()).ToList();
+        Assert.Equal(scheduledBefore + 1, scheduled.Count); // only B was scheduled again
+        Assert.Equal([JobScheduler.BranchName(jobId, "A")], scheduled.Last().MergeBranches);
+    }
+
+    [Fact]
     public async Task Concurrency_is_limited_by_the_queue_not_the_scheduler()
     {
         using var repo = await TempGitRepo.CreateAsync();

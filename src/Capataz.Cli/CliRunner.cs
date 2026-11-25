@@ -73,6 +73,7 @@ public sealed class CliRunner(
                 "status" => await StatusAsync(parsed, client, ct).ConfigureAwait(false),
                 "diff" => await DiffAsync(parsed, client, ct).ConfigureAwait(false),
                 "cancel" => await CancelAsync(parsed, client, ct).ConfigureAwait(false),
+                "resume" => await ResumeAsync(parsed, client, ct).ConfigureAwait(false),
                 "stats" => await StatsAsync(parsed, client, ct).ConfigureAwait(false),
                 "budget" => await BudgetAsync(client, ct).ConfigureAwait(false),
                 _ => Usage($"Unknown command '{parsed.Command}'."),
@@ -217,12 +218,12 @@ public sealed class CliRunner(
         return await FollowJobAsync(client, created.Id, ct).ConfigureAwait(false);
     }
 
-    private async Task<int> FollowJobAsync(CapatazClient client, string jobId, CancellationToken ct)
+    private async Task<int> FollowJobAsync(CapatazClient client, string jobId, CancellationToken ct, long afterEventId = 0)
     {
         var finished = await FollowAsync(
             client, $"jobs/{jobId}/events",
             async () => (await client.GetJobAsync(jobId, ct).ConfigureAwait(false)).IsTerminal,
-            ct).ConfigureAwait(false);
+            ct, afterEventId).ConfigureAwait(false);
         if (!finished)
         {
             stderr.WriteLine($"Lost the event stream; check with 'capataz status {jobId}'.");
@@ -294,10 +295,10 @@ public sealed class CliRunner(
     /// Follows the SSE stream until the server closes it and the job is terminal, reconnecting from the last
     /// durable event when the connection drops. Returns false if it gave up.
     /// </summary>
-    private async Task<bool> FollowAsync(CapatazClient client, string eventsUrl, Func<Task<bool>> isTerminal, CancellationToken ct)
+    private async Task<bool> FollowAsync(CapatazClient client, string eventsUrl, Func<Task<bool>> isTerminal, CancellationToken ct, long afterEventId = 0)
     {
         var renderer = new EventRenderer(stdout);
-        long last = 0;
+        long last = afterEventId;
         var failures = 0;
         while (true)
         {
@@ -437,6 +438,14 @@ public sealed class CliRunner(
         if (args.Positionals.Count != 1) return Usage("diff needs a job id.");
         stdout.Write(await client.GetJobDiffAsync(args.Positionals[0], ct).ConfigureAwait(false));
         return 0;
+    }
+
+    private async Task<int> ResumeAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 1) return Usage("resume needs a job id.");
+        var state = await client.ResumeJobAsync(args.Positionals[0], ct).ConfigureAwait(false);
+        stdout.WriteLine($"Job {state.Id}: resumed ({state.CompletedSubtasks.Count} of {state.Subtasks.Count} subtasks kept).");
+        return await FollowJobAsync(client, state.Id, ct, state.LastEventId).ConfigureAwait(false);
     }
 
     private async Task<int> CancelAsync(CliArgs args, CapatazClient client, CancellationToken ct)

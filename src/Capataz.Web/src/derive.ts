@@ -1,0 +1,246 @@
+import { clip, dur, plural, workerShort } from './fmt';
+import type { DiffFile, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
+
+/** A thread is a root job plus its continuations (continuesFrom) and its replanned jobs (escalatedTo). */
+export function buildThreads(list: JobSummary[]): { threads: Thread[]; escalatedFrom: Record<string, string> } {
+  const all: Record<string, JobSummary> = {};
+  list.forEach((j) => (all[j.id] = j));
+  const parent: Record<string, string> = {};
+  const escalatedFrom: Record<string, string> = {};
+  list.forEach((j) => {
+    if (j.continuesFrom && all[j.continuesFrom]) parent[j.id] = j.continuesFrom;
+  });
+  list.forEach((j) => {
+    if (j.escalatedTo && all[j.escalatedTo]) {
+      parent[j.escalatedTo] = j.id;
+      escalatedFrom[j.escalatedTo] = j.id;
+    }
+  });
+  const children: Record<string, JobSummary[]> = {};
+  list.forEach((j) => {
+    if (parent[j.id]) (children[parent[j.id]] ||= []).push(j);
+  });
+  const byDate = (a: JobSummary, b: JobSummary) => Date.parse(a.createdAt) - Date.parse(b.createdAt);
+  const walk = (j: JobSummary, out: JobSummary[], seen: Set<string>) => {
+    if (seen.has(j.id)) return;
+    seen.add(j.id);
+    out.push(j);
+    (children[j.id] || []).sort(byDate).forEach((c) => walk(c, out, seen));
+  };
+  const threads: Thread[] = [];
+  list
+    .filter((j) => !parent[j.id])
+    .forEach((r) => {
+      const jobs: JobSummary[] = [];
+      walk(r, jobs, new Set());
+      const last = jobs.reduce((a, b) => (Date.parse(b.createdAt) >= Date.parse(a.createdAt) ? b : a));
+      threads.push({ rootId: r.id, jobs, last });
+    });
+  threads.sort((a, b) => Date.parse(b.last.createdAt) - Date.parse(a.last.createdAt));
+  return { threads, escalatedFrom };
+}
+
+export const summaryOf = (j: JobState): JobSummary => ({
+  id: j.id, status: j.status, repoPath: j.repoPath, prompt: j.prompt, estimatedCostUsd: j.estimatedCostUsd,
+  durationMs: j.durationMs, createdAt: j.createdAt, isTerminal: j.isTerminal, reason: j.reason, failureKind: j.failureKind,
+  skipPlan: j.skipPlan, unverified: j.unverified, escalatedTo: j.escalatedTo, continuesFrom: j.continuesFrom,
+  integrationBranch: j.integrationBranch,
+});
+
+export function reasonShort(kind?: string | null, reason?: string | null): string {
+  if (kind === 'needs_human') return 'precisa de você';
+  if (kind === 'budget_exceeded') return 'orçamento';
+  return clip(reason || kind || '', 48);
+}
+
+export interface StatusInfo {
+  text: string;
+  tone: Tone;
+}
+
+/** The status shown for a job in the sidebar and in the pane header. */
+export function statusOf(j: JobSummary, replanned = false): StatusInfo {
+  switch (j.status) {
+    case 'completed':
+      return j.unverified ? { text: 'sem verificação', tone: 'warn' } : { text: 'aprovado', tone: 'ok' };
+    case 'failed':
+      if (j.escalatedTo) return { text: 'replanejado', tone: 'info' };
+      if (/^interrupted/.test(j.reason || '')) return { text: 'interrompido', tone: 'warn' };
+      return { text: 'falhou · ' + reasonShort(j.failureKind, j.reason), tone: 'bad' };
+    case 'cancelled':
+      return { text: 'cancelado', tone: 'muted' };
+    case 'planned':
+      return { text: 'plano pronto', tone: 'info' };
+    case 'planning':
+      return { text: replanned ? 'replanejando' : 'planejando', tone: 'run' };
+    default:
+      return { text: 'rodando', tone: 'run' };
+  }
+}
+
+export const lastOf = (events: JobEvent[], types: string[]) => {
+  for (let i = events.length - 1; i >= 0; i--) if (types.includes(events[i].type)) return events[i];
+  return null;
+};
+
+export function integrationInfo(j: JobState, evs: JobEvent[]): { text: string; line: string; tone: Tone } | null {
+  const started = lastOf(evs, ['integration.started']);
+  const res = lastOf(evs, ['integration.merged', 'integration.conflict', 'integration.started']);
+  if (!res && !j.integrationBranch) return null;
+  const n = started?.payload.branches ? (started.payload.branches as string[]).length : j.completedSubtasks.length;
+  if ((res && res.type === 'integration.merged') || (!res && j.integrationBranch))
+    return { line: plural(n, 'branch unida', 'branches unidas'), text: 'sem conflito', tone: 'ok' };
+  if (res?.type === 'integration.conflict') return { line: plural(n, 'branch', 'branches'), text: 'conflito', tone: 'bad' };
+  return { line: plural(n, 'branch', 'branches'), text: j.isTerminal ? 'interrompido' : 'rodando', tone: j.isTerminal ? 'muted' : 'run' };
+}
+
+export function testInfo(j: JobState, evs: JobEvent[]): { text: string; line: string; tone: Tone } | null {
+  const lv = lastOf(evs, ['job.verify.started', 'job.verify.finished']);
+  const cmd = j.testCommand || '';
+  if (lv && lv.type === 'job.verify.finished')
+    return { line: cmd, text: lv.payload.passed ? 'passaram' : 'falharam', tone: lv.payload.passed ? 'ok' : 'bad' };
+  if (lv) return { line: cmd, text: j.isTerminal ? 'interrompido' : 'rodando', tone: j.isTerminal ? 'muted' : 'run' };
+  if (j.status === 'completed' && j.testCommand) return { line: cmd, text: 'passaram', tone: 'ok' };
+  return null;
+}
+
+export type StepState = 'done' | 'run' | 'bad' | 'wait' | 'skip';
+export interface Step {
+  label: string;
+  state: StepState;
+}
+
+/** The pipeline strip: plan, subtasks, integration, verification. */
+export function pipeline(j: JobState, evs: JobEvent[]): Step[] {
+  const term = j.isTerminal;
+  const plan: Step = j.skipPlan
+    ? { label: 'sem plano', state: 'skip' }
+    : j.plan
+      ? { label: 'plano', state: 'done' }
+      : { label: 'plano', state: j.status === 'failed' || j.status === 'cancelled' ? 'bad' : 'run' };
+  const total = j.subtasks.length;
+  const ok = j.subtasks.filter((s) => s.status === 'succeeded').length;
+  const anyBad = j.subtasks.some((s) => s.status === 'failed');
+  const subs: Step = {
+    label: total ? `subtarefas ${ok}/${total}` : 'subtarefas',
+    state: !total ? 'wait' : ok === total ? 'done' : anyBad ? 'bad' : term ? 'bad' : 'run',
+  };
+  const ig = integrationInfo(j, evs);
+  const integ: Step = {
+    label: 'integração',
+    state: !ig ? 'wait' : ig.tone === 'ok' ? 'done' : ig.tone === 'bad' ? 'bad' : ig.tone === 'run' ? 'run' : 'wait',
+  };
+  const ts = testInfo(j, evs);
+  const ver: Step = {
+    label: 'verificação',
+    state: !ts ? (j.status === 'completed' ? 'skip' : 'wait') : ts.tone === 'ok' ? 'done' : ts.tone === 'bad' ? 'bad' : ts.tone === 'run' ? 'run' : 'wait',
+  };
+  return [plan, subs, integ, ver];
+}
+
+export function mergeText(res: MergeResponse): { ok: boolean; text: string } {
+  const br = res.branch ? ` (${res.branch})` : '';
+  switch (res.status) {
+    case 'merged':
+      return { ok: true, text: 'Merge feito na sua branch' + (res.commit ? ' · ' + String(res.commit).slice(0, 8) : '') + '.' };
+    case 'dirty':
+      return { ok: false, text: 'Sua árvore de trabalho tem alterações não commitadas. Faça commit ou stash e tente de novo. Nada foi alterado.' };
+    case 'detached':
+      return { ok: false, text: 'O repositório está com HEAD solto (sem branch). Entre numa branch e tente de novo.' };
+    case 'conflict':
+      return { ok: false, text: `Conflito ao juntar${br}. O merge foi abortado e o repositório ficou como estava.` };
+    case 'no_integration':
+      return { ok: false, text: 'Este pedido não tem branch de integração.' };
+    case 'not_finished':
+      return { ok: false, text: 'O pedido ainda está rodando.' };
+    case 'not_found':
+      return { ok: false, text: 'Pedido não encontrado no servidor.' };
+    default:
+      return { ok: false, text: res.message || 'Não foi possível fazer o merge.' };
+  }
+}
+
+export function parseDiff(text: string): DiffFile[] {
+  const files: (DiffFile & { head: string[] })[] = [];
+  let cur: (DiffFile & { head: string[] }) | null = null;
+  let inHunk = false;
+  text.split(/\r?\n/).forEach((line) => {
+    if (line.startsWith('diff --git ')) {
+      const m = /^diff --git a\/(.*?) b\/(.*)$/.exec(line);
+      cur = { name: m ? m[2] : line.slice(11), add: 0, del: 0, lines: [], head: [] };
+      files.push(cur);
+      inHunk = false;
+      return;
+    }
+    if (!cur) return;
+    if (line.startsWith('@@')) {
+      inHunk = true;
+      cur.lines.push({ k: 'hunk', t: line });
+      return;
+    }
+    if (!inHunk) {
+      if (line) cur.head.push(line);
+      return;
+    }
+    if (line.startsWith('+')) {
+      cur.add++;
+      cur.lines.push({ k: 'add', t: line });
+    } else if (line.startsWith('-')) {
+      cur.del++;
+      cur.lines.push({ k: 'del', t: line });
+    } else cur.lines.push({ k: 'ctx', t: line });
+  });
+  files.forEach((f) => {
+    const l = f.lines[f.lines.length - 1];
+    if (l && l.k === 'ctx' && l.t === '') f.lines.pop();
+    if (!f.lines.length && f.head.length)
+      f.lines = f.head.filter((h) => !/^(index |--- |\+\+\+ )/.test(h)).map((h) => ({ k: 'ctx' as const, t: h }));
+  });
+  return files;
+}
+
+const hms = (iso: string) => {
+  const d = new Date(iso);
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
+};
+export { hms };
+
+/** One log line for a durable event, or null when the event is not worth a line. */
+export function describeEvent(e: JobEvent): LogLine | null {
+  const p = e.payload || {};
+  const mk = (tag: string, tone: Tone, text: string): LogLine => ({
+    key: 'e' + e.id, at: e.at, subtaskId: e.subtaskId, tag, tone, text,
+  });
+  const sub = e.subtaskId ? ' ' + e.subtaskId : '';
+  switch (e.type) {
+    case 'job.created': return mk('job', 'info', 'pedido criado');
+    case 'job.resumed': return mk('retomada', 'info', `retomado, ${plural((p.reusedSubtasks || []).length, 'subtarefa mantida', 'subtarefas mantidas')}`);
+    case 'plan.requested': return mk('plano', 'run', `o lead está planejando (tentativa ${p.attempt ?? 1})`);
+    case 'plan.created': return mk('plano', 'ok', `${plural(p.plan?.subtasks?.length ?? 0, 'subtarefa', 'subtarefas')}${p.plan?.summary ? ' · ' + clip(p.plan.summary, 90) : ''}`);
+    case 'plan.rejected': return mk('plano', 'bad', 'rejeitado: ' + clip(p.reason, 120));
+    case 'subtask.scheduled': return mk('fila', 'info', `${sub} em ${workerShort(p.worker)}`.trim());
+    case 'subtask.skipped': return mk('ignorada', 'muted', `${sub}: ${p.reason}`.trim());
+    case 'worker.started': return mk('worker', 'run', `${sub} ${workerShort(p.worker)} começou`.trim());
+    case 'worker.finished': return mk('worker', p.timedOut ? 'bad' : 'ok', `${sub} terminou em ${dur(p.durationMs)}${p.timedOut ? ' (estourou o tempo)' : ''}`.trim());
+    case 'changes.committed': return mk('commit', 'ok', `${sub} ${plural((p.files || []).length, 'arquivo alterado', 'arquivos alterados')}`.trim());
+    case 'verify.started': return mk('build', 'run', `${sub} verificando`.trim());
+    case 'verify.finished': return mk('build', p.passed ? 'ok' : 'bad', `${sub} ${p.passed ? 'passou' : 'falhou'}`.trim());
+    case 'task.completed': return mk('subtarefa', p.approved ? 'ok' : 'bad', `${sub} ${p.approved ? 'aprovada' : 'rejeitada'}`.trim());
+    case 'task.failed': return mk('subtarefa', 'bad', `${sub}: ${clip(p.reason, 120)}`.trim());
+    case 'task.cancelled': return mk('subtarefa', 'muted', `${sub} cancelada`.trim());
+    case 'integration.started': return mk('integração', 'run', `unindo ${plural((p.branches || []).length, 'branch', 'branches')}`);
+    case 'integration.merged': return mk('integração', 'ok', 'sem conflito');
+    case 'integration.conflict': return mk('integração', 'bad', 'conflito em ' + (p.conflictFiles || []).join(', '));
+    case 'job.verify.started': return mk('testes', 'run', clip(p.command, 100));
+    case 'job.verify.finished': return mk('testes', p.passed ? 'ok' : 'bad', p.passed ? 'passaram' : 'falharam');
+    case 'repair.started': return mk('reparo', 'warn', `${clip(String(p.target || '').replace('subtask:', ''), 40)} com ${workerShort(p.worker)}`);
+    case 'repair.finished': return mk('reparo', p.succeeded ? 'ok' : 'bad', p.succeeded ? 'reparado' : 'não resolveu');
+    case 'escalation.started': return mk('escalonado', 'warn', `para ${workerShort(p.worker)}`);
+    case 'budget.warning': return mk('orçamento', 'warn', `aviso (${p.kind})`);
+    case 'budget.blocked': return mk('orçamento', 'bad', `${p.action} (${p.kind})`);
+    case 'job.completed': return mk('job', 'ok', p.planOnly ? 'plano pronto' : 'concluído');
+    case 'job.failed': return mk('job', 'bad', clip(p.reason, 140));
+    case 'job.cancelled': return mk('job', 'muted', 'cancelado');
+    default: return null;
+  }
+}

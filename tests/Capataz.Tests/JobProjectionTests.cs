@@ -61,6 +61,41 @@ public class JobProjectionTests
     }
 
     [Fact]
+    public void Resumed_job_is_running_again_and_keeps_only_finished_subtasks()
+    {
+        var s = JobProjection.Fold([
+            Created(),
+            PlanCreated(TwoSubtasks(), Lead(100, 50, 0.25m)),
+            E(EventTypes.TaskCompleted, new TaskCompleted(true), 3, "t-a", "a"),
+            E(JobEventTypes.SubtaskSkipped, new SubtaskSkipped("b", "job cancelled"), 4),
+            E(JobEventTypes.JobFailed, new JobFailed("interrupted", ["a"]), 5),
+            E(JobEventTypes.JobResumed, new JobResumed(["a"]), 6),
+        ], T0.AddMinutes(1));
+
+        Assert.Equal(JobStatus.Running, s.Status);
+        Assert.False(s.IsTerminal);
+        Assert.Null(s.Reason);
+        Assert.Equal(SubtaskStatus.Succeeded, s.Subtasks.Single(x => x.Id == "a").Status);
+        var b = s.Subtasks.Single(x => x.Id == "b");
+        Assert.Equal(SubtaskStatus.Pending, b.Status);
+        Assert.Null(b.Reason);
+        Assert.Equal(["a"], s.CompletedSubtasks);
+    }
+
+    [Fact]
+    public void Resumed_job_without_a_plan_is_planning_again()
+    {
+        var s = JobProjection.Fold([
+            Created(),
+            E(JobEventTypes.JobFailed, new JobFailed("interrupted", []), 2),
+            E(JobEventTypes.JobResumed, new JobResumed([]), 3),
+        ], T0.AddMinutes(1));
+
+        Assert.Equal(JobStatus.Planning, s.Status);
+        Assert.False(s.IsTerminal);
+    }
+
+    [Fact]
     public void Plan_only_before_completion_is_still_planning()
     {
         var s = JobProjection.Fold([Created(planOnly: true), PlanCreated(TwoSubtasks(), Lead(1, 1, 0.1m))], T0.AddSeconds(5));

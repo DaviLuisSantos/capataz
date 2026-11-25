@@ -1,0 +1,76 @@
+using System.Text.Json;
+using Capataz.Core.Budget;
+
+namespace Capataz.Tests;
+
+public class ClaudeUsageTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 11, 25, 15, 0, 0, TimeSpan.Zero);
+
+    private static string Output(string result, int turns = 0) =>
+        JsonSerializer.Serialize(new { num_turns = turns, result });
+
+    private const string Report =
+        "You are currently using your subscription to power your Claude Code usage\n\n"
+        + "Current session: 6% used · resets Nov 25, 4:30pm (America/Sao_Paulo)\n"
+        + "Current week (all models): 20% used · resets Dec 1, 11am (America/Sao_Paulo)\n"
+        + "Current week (Fable): 13% used · resets Jan 1, 11am (America/Sao_Paulo)\n\n"
+        + "Last 24h · 1727 requests\n  42%  Start fresh when you switch tasks";
+
+    [Fact]
+    public void Parse_ReadsSessionAndWeeks()
+    {
+        var (windows, error, billed) = ClaudeUsageReader.Parse(Output(Report), Now);
+
+        Assert.Null(error);
+        Assert.False(billed);
+        Assert.Equal(["session", "week", "week"], windows.Select(w => w.Kind));
+        Assert.Equal([null, null, "Fable"], windows.Select(w => w.Scope));
+        Assert.Equal([6d, 20d, 13d], windows.Select(w => w.UsedPercent));
+        Assert.Equal(new DateTimeOffset(2026, 11, 25, 19, 30, 0, TimeSpan.Zero), windows[0].ResetsAt);
+        Assert.Equal(new DateTimeOffset(2026, 12, 1, 14, 0, 0, TimeSpan.Zero), windows[1].ResetsAt);
+        Assert.Equal(2027, windows[2].ResetsAt!.Value.Year);
+    }
+
+    [Fact]
+    public async Task Reader_CachesAndKeepsLastWindowsOnFailure()
+    {
+        var time = new ManualTime(Now);
+        var calls = 0;
+        var answer = Output(Report);
+        var reader = new ClaudeUsageReader(_ => { calls++; return Task.FromResult(answer); }, time);
+
+        await reader.GetAsync(default);
+        await reader.GetAsync(default);
+        Assert.Equal(1, calls);
+
+        answer = "not json";
+        time.Now += ClaudeUsageReader.CacheFor;
+        var stale = await reader.GetAsync(default);
+        Assert.Equal(2, calls);
+        Assert.NotNull(stale.Error);
+        Assert.Equal(3, stale.Windows.Count);
+        Assert.Equal(Now, stale.FetchedAt);
+    }
+
+    [Fact]
+    public async Task Reader_StopsAskingWhenTheCallReachesAModel()
+    {
+        var time = new ManualTime(Now);
+        var calls = 0;
+        var reader = new ClaudeUsageReader(_ => { calls++; return Task.FromResult(Output("hello", turns: 1)); }, time);
+
+        await reader.GetAsync(default);
+        time.Now += TimeSpan.FromHours(1);
+        var status = await reader.GetAsync(default);
+
+        Assert.Equal(1, calls);
+        Assert.NotNull(status.Error);
+    }
+
+    private sealed class ManualTime(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+}

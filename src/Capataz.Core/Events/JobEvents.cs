@@ -15,6 +15,7 @@ public static class JobEventTypes
     public const string JobFailed = "job.failed";
     public const string JobCancelled = "job.cancelled";
     public const string JobEscalated = "job.escalated";
+    public const string JobResumed = "job.resumed";
     public const string IntegrationStarted = "integration.started";
     public const string IntegrationMerged = "integration.merged";
     public const string IntegrationConflict = "integration.conflict";
@@ -83,6 +84,9 @@ public sealed record JobFailed(
 public sealed record JobCancelled(string Reason, IReadOnlyList<string> CompletedSubtasks);
 
 public sealed record JobEscalated(string NewJobId, string Reason);
+
+/// <summary>Written after a job.failed whose reason starts with "interrupted": the job runs again, keeping <paramref name="ReusedSubtasks"/>.</summary>
+public sealed record JobResumed(IReadOnlyList<string> ReusedSubtasks);
 
 public sealed record IntegrationStarted(string Branch, IReadOnlyList<string> Branches);
 

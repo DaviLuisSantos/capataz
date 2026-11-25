@@ -20,7 +20,10 @@ public sealed record ScheduleResult(
 /// </summary>
 public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null)
 {
-    public async Task<ScheduleResult> RunAsync(string jobId, Plan plan, JobCreated job, int timeoutSeconds, CancellationToken ct)
+    /// <param name="alreadySucceeded">Subtasks of a resumed job that finished before the interruption; they are not run again.</param>
+    public async Task<ScheduleResult> RunAsync(
+        string jobId, Plan plan, JobCreated job, int timeoutSeconds, CancellationToken ct,
+        IReadOnlyCollection<string>? alreadySucceeded = null)
     {
         var order = plan.Subtasks.Select(s => s.Id).ToList();
         var byId = plan.Subtasks.ToDictionary(s => s.Id);
@@ -29,6 +32,11 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
 
         var pending = new HashSet<string>(order);
         var succeeded = new HashSet<string>();
+        foreach (var kept in alreadySucceeded ?? [])
+        {
+            if (pending.Remove(kept))
+                succeeded.Add(kept);
+        }
         var running = new Dictionary<Task<Attempt>, string>();
         string? failureReason = null;
         string? firstFailed = null;

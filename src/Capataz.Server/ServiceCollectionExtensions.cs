@@ -33,6 +33,12 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IBudgetGuard>(sp => new BudgetGuard(
             sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(), TimeProvider.System));
         services.AddSingleton<IStatsService, StatsService>();
+        services.AddSingleton(sp =>
+        {
+            var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Lead.Executable;
+            var directory = sp.GetRequiredService<DataPaths>().Root;
+            return new ClaudeUsageReader(ct => ClaudeUsageReader.RunClaudeAsync(executable, directory, ct), TimeProvider.System);
+        });
         services.AddSingleton(new GitClient());
         services.AddSingleton<WorktreeManager>();
         services.AddSingleton<ProjectStore>();

@@ -1,0 +1,154 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { Composer } from './Composer';
+import { DiffView } from './DiffView';
+import { JobBlock } from './Job';
+import { statusOf } from './derive';
+import { baseName, clip, plural, usd4 } from './fmt';
+import {
+  activeProject, cancelJob, closePane, dialog, discardJob, drafts, ensureProject, escalatedFrom, focused, isDiscarded,
+  isDraft, isMerged, jobData, jobsLoaded, liveSummary, mergeJob, newSession, panes, planOn, projectInfo, resumeJob,
+  sendPrompt, setPlan, threadOfKey, CMDS,
+} from './store';
+import { announce } from './store';
+import { mergeText } from './derive';
+import { Chip, Dot, Elapsed, Icon } from './ui';
+
+export function Pane({ k }: { k: string }) {
+  const draft = isDraft(k) ? drafts.value[k] : null;
+  const thread = threadOfKey(k);
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const [sending, setSending] = useState(false);
+  const [diffFor, setDiffFor] = useState<string | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const near = useRef(true);
+  const multi = panes.value.length > 1;
+  const isFocus = focused.value === k;
+
+  const last = thread ? liveSummary(thread.last) : null;
+  const live = !!last && !last.isTerminal;
+  const projectPath = thread ? thread.last.repoPath : draft?.projectPath ?? activeProject.value;
+
+  useEffect(() => { if (projectPath) ensureProject(projectPath); }, [projectPath]);
+
+  // Follow the conversation while the reader is at the bottom; leave the scroll alone otherwise.
+  const sig = thread ? thread.jobs.map((s) => {
+    const d = jobData.value[s.id];
+    return `${s.id}:${d?.j?.status ?? ''}:${d?.log.length ?? 0}:${d?.j?.subtasks.length ?? 0}`;
+  }).join('|') : '';
+  useLayoutEffect(() => {
+    const n = scroller.current;
+    if (n && near.current) n.scrollTop = n.scrollHeight;
+  }, [sig]);
+  useEffect(() => { near.current = true; const n = scroller.current; if (n) n.scrollTop = n.scrollHeight; }, [k]);
+
+  const fail = (e: unknown) => setError((e as Error).message);
+
+  const reset = () => { setText(''); setError(''); setNote(''); };
+
+  const send = async (t: string, planOverride?: boolean) => {
+    setSending(true); setError(''); setNote('');
+    try { await sendPrompt(k, t, planOverride); setText(''); } catch (e) { fail(e); } finally { setSending(false); }
+  };
+
+  const mergeNow = (id: string) => {
+    dialog.value = {
+      text: 'Juntar a branch de integração na branch atual do seu repositório com git merge --no-ff? É a única ação do Capataz que altera a sua branch.',
+      okLabel: 'Fazer merge',
+      onOk: async () => { const res = await mergeJob(id); const t = mergeText(res); announce(t.text); res.status === 'merged' ? setNote(t.text) : setError(t.text); },
+    };
+  };
+
+  const run = (name: string, arg: string) => {
+    if (!CMDS.some((c) => c.name === name)) { setError(`Comando desconhecido: /${name}. Digite / para ver a lista.`); return; }
+    const noRun = () => setError('Não há pedido rodando nesta sessão.');
+    const delivered = last && last.status === 'completed' && last.integrationBranch && !isDiscarded(last.id);
+    switch (name) {
+      case 'planejar': if (arg) { send(arg, true); return; } setPlan(true); reset(); setNote('Planejar ligado: o próximo pedido passa pelo Claude.'); return;
+      case 'sem-plano': if (arg) { send(arg, false); return; } setPlan(false); reset(); setNote('Planejar desligado: execução direta.'); return;
+      case 'novo': reset(); newSession(projectPath); return;
+      case 'cancelar': if (!live || !last) { noRun(); return; } reset(); cancelJob(last.id).catch(fail); return;
+      case 'retomar':
+        if (!last || !/^interrupted/.test(last.reason || '') || last.status !== 'failed') { setError('O último pedido desta sessão não foi interrompido pelo servidor.'); return; }
+        reset(); resumeJob(last.id).catch(fail); return;
+      case 'diff': if (!delivered || !last) { setError('O último pedido desta sessão não tem alterações para mostrar.'); return; } reset(); setDiffFor(last.id); return;
+      case 'merge':
+        if (!delivered || !last) { setError('O último pedido desta sessão não tem branch para juntar.'); return; }
+        if (isMerged(last.id)) { setError('O último pedido já foi juntado.'); return; }
+        reset(); mergeNow(last.id); return;
+      case 'descartar':
+        if (!delivered || !last) { setError('O último pedido desta sessão não tem branches para descartar.'); return; }
+        reset(); { const id = last.id; dialog.value = { text: 'Apagar as branches deste pedido? Isso não mexe na sua branch.', okLabel: 'Apagar', danger: true, onOk: () => discardJob(id).catch(fail) }; } return;
+    }
+  };
+
+  const submit = () => {
+    const t = text.trim();
+    if (!t || sending) return;
+    setError(''); setNote('');
+    const m = /^\/([^\s]*)(?:\s+([\s\S]*))?$/.exec(t);
+    if (m) { run(m[1].toLowerCase(), (m[2] || '').trim()); return; }
+    if (live) { setError('Há um pedido rodando nesta sessão. Use /cancelar para interromper.'); return; }
+    send(t);
+  };
+
+  // header
+  const st = last ? statusOf(last, !!escalatedFrom.value[last.id]) : null;
+  const title = thread ? clip(thread.jobs[0].prompt, 80) : 'Nova sessão';
+  const costAll = thread ? thread.jobs.reduce((a, s) => a + (liveSummary(s).estimatedCostUsd || 0), 0) : 0;
+  const disabledHint = live ? 'Há um pedido rodando nesta sessão. Só /cancelar por enquanto.' : null;
+
+  return (
+    <section class={`pane${isFocus && multi ? ' focus' : ''}`} aria-label={`Sessão: ${title}`} onMouseDown={() => { if (!isFocus) focused.value = k; }}>
+      <header class="pane-head">
+        <Dot tone={st?.tone ?? 'muted'} />
+        <h2 title={thread?.jobs[0].prompt}>{title}</h2>
+        {projectPath && <span class="pane-proj">{baseName(projectPath)}</span>}
+        <span class="grow" />
+        {st && <Chip tone={st.tone}>{st.text}{live && last ? <> · <Elapsed since={last.createdAt} /></> : null}</Chip>}
+        {thread && <Chip>{usd4(costAll)}</Chip>}
+        {multi && <button type="button" class="icon-btn" title="Fechar o painel (a aba continua aberta)" aria-label="Fechar o painel" onClick={() => closePane(k)}><Icon name="close" /></button>}
+      </header>
+
+      <div class="pane-scroll" ref={scroller}
+        onScroll={(e) => { const n = e.currentTarget; near.current = n.scrollHeight - n.scrollTop - n.clientHeight < 90; }}>
+        <div class="pane-inner">
+          {thread
+            ? thread.jobs.map((s) => <JobBlock key={s.id} sum={s} onDiff={setDiffFor} onError={setError} />)
+            : <Empty k={k} loading={!draft && !jobsLoaded.value} missing={!draft && jobsLoaded.value} />}
+        </div>
+      </div>
+
+      {(error || note) && <p class={`pane-msg ${error ? 't-bad' : 't-ok'}`} role={error ? 'alert' : 'status'}>{error || note}</p>}
+
+      <Composer k={k} thread={thread} value={text} onValue={setText} onSubmit={submit} sending={sending} disabledHint={disabledHint}
+        onPickProject={(p) => { if (isDraft(k)) { drafts.value = { ...drafts.value, [k]: { projectPath: p } }; activeProject.value = p; ensureProject(p); } }} />
+
+      {diffFor && <DiffView id={diffFor} onClose={() => setDiffFor(null)} />}
+    </section>
+  );
+}
+
+function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: boolean }) {
+  if (loading) return <div class="empty"><p>Carregando…</p></div>;
+  if (missing) return <div class="empty"><h1>Sessão não encontrada</h1><p>Ela pode ter sido apagada. Use + Nova sessão para começar outra.</p></div>;
+  const path = drafts.value[k]?.projectPath ?? activeProject.value;
+  const info = projectInfo(path);
+  return (
+    <div class="empty">
+      <h1>O que você quer que seja feito?</h1>
+      {!path && <p>Escolha o projeto da sessão no seletor embaixo, ou adicione uma pasta na lateral.</p>}
+      {path && info && !info.isRepo && <p class="t-warn">A pasta {info.name} não é um repositório git.</p>}
+      {path && (!info || info.isRepo) && (
+        <>
+          <p>Projeto <b>{info?.name ?? baseName(path)}</b>. Escreva o pedido e aperte Enter; os workers fazem o trabalho em branches separadas.</p>
+          <p>Depois de entregue, escreva na mesma sessão para continuar de onde ela parou.</p>
+        </>
+      )}
+      <p>Digite <code>/</code> para ver os comandos: /planejar, /sem-plano, /diff, /merge, /descartar, /retomar, /cancelar, /novo.</p>
+      <p class="muted">{planOn.value ? 'O lead monta um plano antes de executar.' : 'Execução direta, sem plano (mais barato).'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+    </div>
+  );
+}
+
