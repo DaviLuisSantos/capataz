@@ -34,6 +34,9 @@ public static class WorkerFailures
 {
     /// <summary>Prefix of a task failure caused by the worker's step limit; the partial work is committed on the branch.</summary>
     public const string MaxSteps = "max_steps";
+
+    /// <summary>Warning of a task delivered although the worker hit its step limit.</summary>
+    public const string StepLimitWarning = "step limit reached: partial work delivered";
 }
 
 public static class WorkerPrompts
@@ -41,9 +44,14 @@ public static class WorkerPrompts
     public const string EditOnly =
         "<instruction: only edit files; do not run tests, builds or any command that compiles or executes the project>";
 
-    /// <summary>Appends the edit-only instruction unless the prompt already carries it.</summary>
+    public const string ReadOnly =
+        "<instruction: read-only task; do not create or change any file; do not run tests, builds or any command that compiles or executes the project; reply with the answer as your final message>";
+
+    public static bool IsReadOnly(string prompt) => prompt.Contains(ReadOnly, StringComparison.Ordinal);
+
+    /// <summary>Appends the edit-only instruction unless the prompt already carries it or is read-only.</summary>
     public static string EnsureEditOnly(string prompt) =>
-        prompt.Contains(EditOnly, StringComparison.Ordinal)
+        IsReadOnly(prompt) || prompt.Contains(EditOnly, StringComparison.Ordinal)
             ? prompt
             : prompt.TrimEnd() + "\n\n" + EditOnly;
 }

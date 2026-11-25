@@ -34,7 +34,7 @@ public static class Reports
         }
         w.WriteLine($"{"ID",-32} {"STATUS",-10} {"COST",9} {"TIME",8}  {"CREATED (UTC)",-16}  PROMPT");
         foreach (var j in jobs)
-            w.WriteLine($"{j.Id,-32} {(j.Unverified ? "unverified" : StatusName(j.Status)),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {OneLine(j.Prompt)}");
+            w.WriteLine($"{j.Id,-32} {(j.Unverified ? "unverified" : StatusName(j.Status)),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {(j.Warning is { } warning ? $"[warning: {warning}] " : "")}{OneLine(j.Prompt)}");
     }
 
     private static string OneLine(string text) =>
@@ -45,6 +45,8 @@ public static class Reports
         w.WriteLine($"Job {s.Id}: {StatusLabel(s)}");
         if (s.Unverified)
             w.WriteLine("  WARNING:   nothing was tested (no test command)");
+        if (s.Warning is not null)
+            w.WriteLine($"  WARNING:   {s.Warning}");
         w.WriteLine($"  repo:      {s.RepoPath}");
         w.WriteLine($"  prompt:    {Clip(s.Prompt, 100)}");
         w.WriteLine($"  base:      {s.BaseRef} ({Short(s.BaseCommit)})");
@@ -55,9 +57,15 @@ public static class Reports
         WriteJobFooter(w, s);
     }
 
-    /// <summary>Branch, merge command, cost by role and duration (shared by <c>run</c> and <c>status</c>).</summary>
+    /// <summary>Answer (question jobs), branch, merge command, cost by role and duration (shared by <c>run</c> and <c>status</c>).</summary>
     public static void WriteJobFooter(TextWriter w, JobState s)
     {
+        if (s.Question && s.Answer is not null)
+        {
+            w.WriteLine();
+            w.WriteLine(s.Answer.TrimEnd());
+            w.WriteLine();
+        }
         if (s.IntegrationBranch is not null)
             w.WriteLine($"  integration branch: {s.IntegrationBranch}");
         if (s.SuggestedMergeCommand is not null)

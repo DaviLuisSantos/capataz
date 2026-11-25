@@ -169,6 +169,9 @@ kbd { font-family: var(--mono); font-size: 10px; color: var(--muted); border: 1p
 .msg-res { margin: 0; font-size: 12px; }
 .fail-out { margin: 0; background: var(--bg-3); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 11px/1.6 var(--mono); max-height: 180px; overflow: auto; color: var(--fg-2); white-space: pre-wrap; }
 
+.answer { background: var(--bg-3); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6; color: var(--fg); }
+.warn-band { color: var(--orange); background: rgba(255, 184, 108, .12); border-left: 3px solid var(--orange); border-radius: 6px; padding: 7px 10px; font-size: 12px; }
+
 .logwrap { display: flex; flex-direction: column; gap: 6px; }
 .log { background: var(--bg-3); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; max-height: 240px; overflow-y: auto; font: 11px/1.7 var(--mono); color: var(--fg-2); }
 .log-line { display: flex; gap: 10px; }

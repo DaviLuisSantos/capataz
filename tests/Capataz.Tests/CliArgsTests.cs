@@ -112,6 +112,27 @@ public class CliArgsTests
     }
 
     [Fact]
+    public void Question_flag_is_accepted_for_run_only()
+    {
+        var a = CliArgs.Parse(["run", "x", "--question"]);
+        Assert.Null(a.Error);
+        Assert.True(a.Has("question"));
+        Assert.NotNull(CliArgs.Parse(["chat", "--question"]).Error);
+    }
+
+    [Theory]
+    [InlineData("--plan-only")]
+    [InlineData("--worker=dsh")]
+    public async Task Question_cannot_be_combined_with(string option)
+    {
+        var stderr = new StringWriter();
+        var runner = new CliRunner(new StringWriter(), stderr);
+
+        Assert.Equal(2, await runner.RunAsync(["run", "x", "--question", option], CancellationToken.None));
+        Assert.Contains("--question", stderr.ToString());
+    }
+
+    [Fact]
     public void Run_settings_default_to_automatic_plan_and_separate_plan_from_skip_plan()
     {
         var none = RunSettings.Resolve(CliArgs.Parse(["run", "x"]), null);

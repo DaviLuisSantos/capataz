@@ -153,6 +153,11 @@ public sealed class CliRunner(
         var prompt = args.PositionalText;
         if (string.IsNullOrWhiteSpace(prompt))
             return Usage("run needs a request, e.g. capataz run \"add a --version flag\".");
+        var question = args.Has("question");
+        if (question && args.Has("plan-only"))
+            return Usage("--question answers without a plan and cannot be combined with --plan-only.");
+        if (question && args.Get("worker") is not null)
+            return Usage("Use either --question or --worker, not both.");
 
         var repo = RepoConfig.Load(WorkingDirectory); // InvalidDataException -> exit 2
         var settings = RunSettings.Resolve(args, repo, WorkingDirectory);
@@ -164,7 +169,7 @@ public sealed class CliRunner(
             return Usage("Use either --skip-plan or --worker, not both.");
         if (settings.DetectedKind is not null)
             stdout.WriteLine($"Detected {settings.DetectedKind} project: build `{settings.BuildCommand ?? "-"}`, test `{settings.TestCommand ?? "-"}`.");
-        if (settings.TestCommand is null && settings.SingleWorker is null && !settings.PlanOnly)
+        if (settings.TestCommand is null && settings.SingleWorker is null && !settings.PlanOnly && !question)
             stderr.WriteLine("Warning: no test command (pass --test or set testCommand in .capataz.json); the job will end without verification.");
 
         if (args.Get("workers") is { } rawWorkers && CliArgs.SplitList(rawWorkers) is null)
@@ -204,15 +209,16 @@ public sealed class CliRunner(
 
         return settings.SingleWorker is not null
             ? await RunSingleTaskAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false)
-            : await RunFullJobAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false);
+            : await RunFullJobAsync(client, prompt, settings, baseRef, question, ct).ConfigureAwait(false);
     }
 
-    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, CancellationToken ct)
+    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool question, CancellationToken ct)
     {
         var request = new CreateJobRequest(
-            WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, s.Workers, baseRef,
+            WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, question && !s.ExplicitWorkers ? null : s.Workers, baseRef,
             s.PlanOnly ? true : null, s.ForceClaude ? true : null,
-            s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null);
+            s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
+            Question: question ? true : null);
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine($"Job {created.Id} created.");
         return await FollowJobAsync(client, created.Id, ct).ConfigureAwait(false);
@@ -235,6 +241,8 @@ public sealed class CliRunner(
         stdout.WriteLine($"Job {final.Id}: {Reports.StatusLabel(final)}");
         if (final.Unverified)
             stderr.WriteLine("Warning: completed WITHOUT verification: there was no test command, so nothing was tested.");
+        if (final.Warning is not null)
+            stderr.WriteLine($"Warning: {final.Warning}");
         if (final.Reason is not null)
             stdout.WriteLine($"  reason: {final.Reason}{(final.FailureKind is not null ? $" [{final.FailureKind}]" : "")}");
         if (final.Status == JobStatus.Failed && final.LastTestOutput.Count > 0)

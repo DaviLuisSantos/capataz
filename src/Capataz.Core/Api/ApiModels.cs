@@ -17,7 +17,9 @@ public sealed record JobSummary(
     bool Unverified = false,
     string? EscalatedTo = null,
     string? ContinuesFrom = null,
-    string? IntegrationBranch = null);
+    string? IntegrationBranch = null,
+    bool Question = false,
+    string? Warning = null);
 
 public sealed record MergeResponse(string Status, string? Branch, string? Commit, string? Message);
 

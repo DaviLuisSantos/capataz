@@ -128,7 +128,7 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
 
 | Method | Path | Result |
 |---|---|---|
-| `POST` | `/jobs` | `202` + job state. Body: `{ repoPath, prompt, testCommand, buildCommand?, allowedWorkers?, baseRef?, planOnly? }`. `allowedWorkers` defaults to `["dsh","codex"]`; **list them from cheapest to most expensive**, the lead prefers the first |
+| `POST` | `/jobs` | `202` + job state. Body: `{ repoPath, prompt, testCommand, buildCommand?, allowedWorkers?, baseRef?, planOnly?, question? }` (see "Question mode"). `allowedWorkers` defaults to `["dsh","codex"]`; **list them from cheapest to most expensive**, the lead prefers the first |
 | `GET` | `/jobs/{id}` | State, folded from the events (404 if unknown) |
 | `GET` | `/jobs/{id}/events` | SSE of the whole job: its own events plus every subtask's task events and live worker output |
 | `POST` | `/jobs/{id}/cancel` | `202` cancelling, `200` cancelled before start, `409` already finished, `404` unknown |
@@ -153,7 +153,7 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 |---|---|---|
 | `Capataz:SubtaskTimeoutSeconds` | `900` | Time limit of one worker run |
 | `Capataz:Dsh:Executable` | `dsh` | Resolved through `PATH`/`PATHEXT` |
-| `Capataz:Dsh:MaxSteps` | `40` | Step limit; the process tree is killed beyond it |
+| `Capataz:Dsh:MaxSteps` | `80` | Step limit; the process tree is killed beyond it (see "Step limit" below) |
 | `Capataz:Dsh:Price:*` | 0.003 / 0.15 / 0.60 | USD per million tokens: `CachedInputPerMillion`, `InputPerMillion`, `OutputPerMillion` |
 | `Capataz:Dsh:Price:PeakMultiplier` | `2` | Applied inside `PeakWindowsUtc` (`["01:00-04:00","06:00-10:00"]`) on `PeakDays` (Mon-Fri), UTC |
 | `Capataz:Lead:Executable` | `claude` | The planner CLI (uses your Claude login, not an API key) |
@@ -181,6 +181,12 @@ migrate, "whole project", "and then", at most 2 files cited). A job skipped this
 (`escalatedTo` / `escalatedFrom`), passing the failure reason and the last output lines to the lead.
 `capataz stats` prints a lead line: plans (Codex plans counted apart and not as Claude calls), average turns, cache
 read/write tokens and plans by model.
+
+**Step limit.** When a DSH worker hits `Capataz:Dsh:MaxSteps` after changing files, the partial work is committed and
+verified as usual. If verification passes, or there is no command to run, the subtask succeeds with the warning
+`step limit reached: partial work delivered` (`warning` on the subtask, the job and the job list; shown by the CLI and
+the Web UI). If verification fails or nothing changed, the subtask fails with `max_steps: ...` and goes through the
+repair and escalation ladder below; partial work stays on the branch.
 
 **Resume.** A job that is running when the server stops is marked `failed` (`interrupted`). `POST /jobs/{id}/resume`
 (`capataz resume <id>`, or the **Retomar** button in the Web UI) runs it again in the same job: it writes `job.resumed`,
@@ -250,7 +256,7 @@ real DSH subtask left no live child process and no worktree. Peak RAM was not me
 
 | Command | What it does |
 |---|---|
-| `capataz run "<request>"` | Job in the current repo. Options: `--test`, `--build`, `--workers a,b`, `--plan-only`, `--skip-plan` (no lead, one subtask), `--base`, `--worker <name>` (single task, M1 flow), `--include-uncommitted`, `--force-claude`. Command line beats `.capataz.json` (`testCommand`, `buildCommand`, `workers`); with neither giving a command, the project's commands are detected. Without a test command the job ends `completed (unverified)` with a warning. Exit 0 only if the job completed (plan-only: planned), 1 on failure or cancel, 2 on usage error |
+| `capataz run "<request>"` | Job in the current repo. Options: `--test`, `--build`, `--workers a,b`, `--plan-only`, `--skip-plan` (no lead, one subtask), `--question` (see "Question mode"), `--base`, `--worker <name>` (single task, M1 flow), `--include-uncommitted`, `--force-claude`. Command line beats `.capataz.json` (`testCommand`, `buildCommand`, `workers`); with neither giving a command, the project's commands are detected. Without a test command the job ends `completed (unverified)` with a warning. Exit 0 only if the job completed (plan-only: planned), 1 on failure or cancel, 2 on usage error |
 | `list`, `status [id]`, `diff <id>`, `cancel <id>` | Inspect and control jobs |
 | `stats [--from --to]`, `budget` | Cost by role and worker, approval rate; this month's budget |
 | `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists) |
@@ -302,7 +308,7 @@ tests, delivery). The composer at the bottom takes the next message; a message w
 was delivered is a **continuation**: `POST /jobs` with `continuesFrom: "<job id>"`. `repoPath` is then optional
 (taken from that job) and the new job starts from the previous job's integration branch instead of `HEAD`.
 The composer opens a command list with `/`: `/planejar`, `/sem-plano`, `/diff`, `/merge`, `/descartar`,
-`/cancelar`, `/novo` (starts a new thread). A thread is the root job plus its continuations and replanned
+`/cancelar`, `/pergunta`, `/retomar`, `/novo` (starts a new thread). A thread is the root job plus its continuations and replanned
 (escalated) jobs; `JobSummary` carries `continuesFrom`, `escalatedTo` and `integrationBranch`. Open a thread
 directly with `#/job/<id>`.
 
@@ -318,9 +324,32 @@ runs at a time. If your git identity is not configured, a fallback identity is u
 background if needed and uses the folder's `.capataz.json` or detected commands). Text without `/` creates a job;
 if the previous job was delivered, it continues it. Job events stream live; Ctrl+C stops following (the job keeps
 running), twice at the prompt exits. Commands: `/status [id]`, `/diff [id]`, `/merge [id]`, `/descartar [id]`,
-`/cancelar [id]`, `/planejar [text]` (next request goes through the lead), `/novo` (next request does not continue
+`/cancelar [id]`, `/planejar [text]` (next request goes through the lead), `/pergunta [text]` (next request is a question), `/novo` (next request does not continue
 the previous one), `/jobs`, `/stats`, `/budget`, `/ajuda`, `/sair`. Without an id, commands act on the last job.
 Piped input or redirected output does not open the session (the usual usage error appears).
+
+### Question mode
+
+A **question** job answers on screen without changing anything: no lead or plan, no build or tests, no integration
+branch, no repair or escalation. One worker runs the request as a read-only task (DSH with
+`--permission-mode read-only`); whatever it leaves in its worktree is discarded and its branch is deleted. The worker
+is DeepSeek (`dsh`) unless the request lists other workers (`allowedWorkers` in the API, `--workers` on
+`capataz run`), in which case the first one answers. `workers` in `.capataz.json` and the interactive session's
+workers do not apply to questions.
+
+- **Web UI:** the **pergunta** toggle in the composer, or `/pergunta [text]`. The toggle also turns on by itself when
+  the text looks like a question (ends in `?` or starts with words such as "como", "qual" or "explique", and has no
+  change verb such as "corrija" or "adicione"). The detection is visible and one click turns it off.
+- **CLI:** `capataz run --question "<question>"` (not combinable with `--plan-only` or `--worker`), or
+  `/pergunta [text]` in the interactive session. The CLI has no automatic detection.
+- **API:** `POST /jobs` with `"question": true` (`testCommand` and `buildCommand` are ignored; `planOnly` is
+  rejected). The job state has `question` and `answer`; items of `GET /jobs` have `question`. The server never
+  guesses that a request is a question.
+
+Limits: the worker only sees what is committed (`capataz run --include-uncommitted` snapshots local changes first),
+and it cannot run tests, builds or the project. A question that hits the step limit or otherwise fails is not retried;
+`answer` keeps the last text the worker produced, if any. A completed question can be continued: a follow-up question
+receives the earlier question and answer, and so does a follow-up change request.
 
 Screenshots: [`docs/ui/conversa-vazia.png`](docs/ui/conversa-vazia.png), [`docs/ui/conversa-fio.png`](docs/ui/conversa-fio.png).
 

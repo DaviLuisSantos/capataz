@@ -53,6 +53,16 @@ public class DshWorkerTests
     }
 
     [Fact]
+    public void Final_text_is_preferred_over_the_last_text_event()
+    {
+        var acc = new DshRunAccumulator();
+        acc.Add("{\"type\":\"text\",\"text\":\"Looking.\"}", OffPeak);
+        acc.Add("{\"type\":\"final\",\"status\":\"completed\",\"text\":\"The whole answer.\"}", OffPeak);
+
+        Assert.Equal("The whole answer.", acc.FinalMessage);
+    }
+
+    [Fact]
     public void Real_m0_sample_matches_the_recorded_totals()
     {
         var path = Path.Combine(Path.GetTempPath(), "capataz-m0", "wt-dsh.jsonl");
@@ -68,9 +78,11 @@ public class DshWorkerTests
         Assert.Equal(15_420, acc.Usage.OutputTokens);
     }
 
-    private static async Task<string> WriteFakeAsync(TempDir dir, int extraSteps = 0, bool fail = false)
+    private static async Task<string> WriteFakeAsync(TempDir dir, int extraSteps = 0, bool fail = false, string? text = null)
     {
         File.Copy(FixturePath, Path.Combine(dir.Path, "sample.jsonl"));
+        // Emitted before the extra steps, as the model's last words before the limit.
+        var textLine = text is null ? null : $"{{\"type\":\"text\",\"text\":\"{text}\"}}";
         var stepLine = "{\"type\":\"status\",\"phase\":\"step_end\",\"turn\":1,\"step\":1,\"usage\":{\"inputTokens\":1,\"outputTokens\":1,\"cacheReadTokens\":0,\"cacheWriteTokens\":0}}";
         string exe;
         if (OperatingSystem.IsWindows())
@@ -80,7 +92,8 @@ public class DshWorkerTests
             if (fail)
                 body += "echo dsh: AUTH_FAILED: bad key 1>&2\r\nexit /b 3\r\n";
             else if (extraSteps > 0)
-                body += string.Concat(Enumerable.Repeat($"echo {stepLine}\r\n", extraSteps)) + "ping -n 30 127.0.0.1 >nul\r\n";
+                body += (textLine is null ? "" : $"echo {textLine}\r\n")
+                    + string.Concat(Enumerable.Repeat($"echo {stepLine}\r\n", extraSteps)) + "ping -n 30 127.0.0.1 >nul\r\n";
             else
                 body += "type \"%~dp0sample.jsonl\"\r\n";
             await File.WriteAllTextAsync(exe, body);
@@ -92,7 +105,8 @@ public class DshWorkerTests
             if (fail)
                 body += "echo 'dsh: AUTH_FAILED: bad key' >&2\nexit 3\n";
             else if (extraSteps > 0)
-                body += string.Concat(Enumerable.Repeat($"echo '{stepLine}'\n", extraSteps)) + "sleep 30\n";
+                body += (textLine is null ? "" : $"echo '{textLine}'\n")
+                    + string.Concat(Enumerable.Repeat($"echo '{stepLine}'\n", extraSteps)) + "sleep 30\n";
             else
                 body += "cat \"$d/sample.jsonl\"\n";
             await File.WriteAllTextAsync(exe, body);
@@ -141,6 +155,40 @@ public class DshWorkerTests
         Assert.False(result.Cancelled);
         Assert.Equal("step limit 2 reached", result.FinalMessage);
         Assert.True(result.Duration < TimeSpan.FromSeconds(25));
+    }
+
+    [Fact]
+    public async Task Read_only_prompt_runs_in_read_only_mode_without_a_writable_dir()
+    {
+        using var dir = new TempDir("capataz-dsh");
+        var exe = await WriteFakeAsync(dir);
+        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+        var worker = new DshWorker(new DshOptions { Executable = exe });
+
+        await worker.RunAsync(workDir, "Where is the slug?\n\n" + WorkerPrompts.ReadOnly, TimeSpan.FromSeconds(30),
+            _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.Equal("--profile headless --json --permission-mode read-only --approval-policy never -",
+            File.ReadAllText(Path.Combine(dir.Path, "args.txt")).Trim());
+        var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
+        Assert.Contains(WorkerPrompts.ReadOnly, stdin);
+        Assert.DoesNotContain(WorkerPrompts.EditOnly, stdin);
+    }
+
+    [Fact]
+    public async Task Step_limit_on_a_read_only_run_keeps_the_last_model_text()
+    {
+        using var dir = new TempDir("capataz-dsh");
+        var exe = await WriteFakeAsync(dir, extraSteps: 5, text: "Partial answer.");
+        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+        var worker = new DshWorker(new DshOptions { Executable = exe, MaxSteps = 2 });
+
+        var result = await worker.RunAsync(workDir, "x\n\n" + WorkerPrompts.ReadOnly, TimeSpan.FromSeconds(60),
+            _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.True(result.StepLimitHit);
+        Assert.False(result.Cancelled);
+        Assert.Equal("Partial answer.", result.FinalMessage);
     }
 
     [Fact]

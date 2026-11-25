@@ -60,6 +60,9 @@ public sealed class DshRunAccumulator(ModelPrice? price = null)
                     break;
                 case "final":
                     FinalSeen = true;
+                    // The final event's text, when present, is the answer; otherwise the last text event stands.
+                    if (GetString(root, "text") is { Length: > 0 } finalText)
+                        FinalMessage = finalText;
                     FinalReason = GetString(root, "reason");
                     var reasonIsObject = root.TryGetProperty("reason", out var rs) && rs.ValueKind == JsonValueKind.Object;
                     if (reasonIsObject)
@@ -101,6 +104,9 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : I
             ?? throw new InvalidOperationException($"DSH executable '{options.Executable}' was not found on PATH.");
         workingDirectory = RealPath.Resolve(workingDirectory);
 
+        var readOnly = WorkerPrompts.IsReadOnly(prompt);
+        string[] writableDir = readOnly ? [] : ["--add-dir", workingDirectory];
+
         // The API key is inherited from the process environment; it is never logged or passed explicitly.
         var spec = new ProcessSpec
         {
@@ -108,9 +114,9 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : I
             Arguments =
             [
                 "--profile", "headless", "--json",
-                "--permission-mode", "workspace-write",
+                "--permission-mode", readOnly ? "read-only" : "workspace-write",
                 "--approval-policy", "never",
-                "--add-dir", workingDirectory,
+                .. writableDir,
                 "-",
             ],
             WorkingDirectory = workingDirectory,
@@ -150,7 +156,9 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : I
         if (stepLimit)
         {
             cancelled = false;
-            message = $"step limit {options.MaxSteps} reached";
+            // A read-only run delivers text, so what the model last said is kept.
+            if (!readOnly)
+                message = $"step limit {options.MaxSteps} reached";
         }
         else if (!acc.FinalSeen && result.ExitCode != 0 && lastError is not null)
         {

@@ -45,7 +45,8 @@ public sealed record JobCreated(
     bool EscalateOnFailure = false,
     string? EscalatedFrom = null,
     string? PriorFailure = null,
-    string? ContinuesFrom = null);
+    string? ContinuesFrom = null,
+    bool Question = false);
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError);
 

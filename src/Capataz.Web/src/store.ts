@@ -62,7 +62,7 @@ export const isMerged = (id: string) => (marks.value, lsGet('capataz.merged.' + 
 const mark = (kind: 'discarded' | 'merged', id: string) => { lsSet(`capataz.${kind}.${id}`, '1'); marks.value++; };
 
 export const canContinue = (s: JobSummary | null | undefined) =>
-  !!s && s.status === 'completed' && !!s.integrationBranch && !isDiscarded(s.id);
+  !!s && s.status === 'completed' && (!!s.integrationBranch || !!s.question) && !isDiscarded(s.id);
 
 // ---------------------------------------------------------------- header data
 async function refreshClaudeUsage() {
@@ -122,7 +122,10 @@ export async function refreshJob(id: string) {
     const was = jobData.value[id]?.j;
     patchJob(id, (d) => ({ ...d, j }));
     if (was && !was.isTerminal && j.isTerminal) { refreshJobs(); refreshHeader(); }
-    if (j.status === 'completed' && was && was.status !== 'completed') announce(j.unverified ? 'Pedido concluído sem verificação' : 'Pedido entregue');
+    if (j.status === 'completed' && was && was.status !== 'completed') announce(
+      j.warning ? 'Pedido entregue com aviso'
+        : j.question ? 'Pergunta respondida'
+          : j.unverified ? 'Pedido concluído sem verificação' : 'Pedido entregue');
   } catch { /* ignore */ }
 }
 
@@ -390,6 +393,7 @@ export function setPlan(on: boolean) { planOn.value = on; lsSet('capataz.plan', 
 export const CMDS = [
   { name: 'planejar', desc: 'Ligar o plano com o Claude (ou /planejar texto: envia já com plano)', arg: true },
   { name: 'sem-plano', desc: 'Execução direta, sem plano (ou /sem-plano texto)', arg: true },
+  { name: 'pergunta', desc: 'Só perguntar, sem alterar arquivos (ou /pergunta texto: envia já)', arg: true },
   { name: 'diff', desc: 'Ver as alterações do último pedido' },
   { name: 'merge', desc: 'Juntar o último pedido na sua branch' },
   { name: 'descartar', desc: 'Apagar as branches do último pedido' },
@@ -402,14 +406,14 @@ export const CMDS = [
 export interface Dialog { text: string; okLabel: string; danger?: boolean; onOk: () => void }
 export const dialog = signal<Dialog | null>(null);
 
-export async function sendPrompt(key: string, text: string, planOverride?: boolean): Promise<void> {
+export async function sendPrompt(key: string, text: string, planOverride?: boolean, question = false): Promise<void> {
   const thread = threadOfKey(key);
   const last = thread ? liveSummary(thread.last) : null;
   if (last && !last.isTerminal) throw new Error('Há um pedido rodando nesta sessão. Use /cancelar para interromper.');
 
   const plan = planOverride ?? planOn.value;
-  const body: Record<string, unknown> = { prompt: text, skipPlan: !plan };
-  if (!plan) body.escalateOnFailure = true;
+  const body: Record<string, unknown> = question ? { prompt: text, question: true } : { prompt: text, skipPlan: !plan };
+  if (!question && !plan) body.escalateOnFailure = true;
   if (last && canContinue(last)) {
     body.continuesFrom = last.id;
   } else {
@@ -419,8 +423,8 @@ export async function sendPrompt(key: string, text: string, planOverride?: boole
     if (!info) throw new Error('Não consegui ler o projeto.');
     if (!info.isRepo) throw new Error('Esta pasta não é um repositório git.');
     body.repoPath = info.path;
-    if (info.testCommand) body.testCommand = info.testCommand;
-    if (info.buildCommand) body.buildCommand = info.buildCommand;
+    if (!question && info.testCommand) body.testCommand = info.testCommand;
+    if (!question && info.buildCommand) body.buildCommand = info.buildCommand;
   }
   const s = await postJson<JobState>('/jobs', body);
   extra.value = { ...extra.value, [s.id]: summaryOf(s) };

@@ -18,7 +18,8 @@ public sealed record RunSettings(
     bool ForceClaude,
     bool SkipPlan = false,
     string? DetectedKind = null,
-    bool ForcePlan = false)
+    bool ForcePlan = false,
+    bool ExplicitWorkers = false)
 {
     public static RunSettings Resolve(CliArgs args, RepoConfig? repo, string? workingDirectory = null)
     {
@@ -44,7 +45,8 @@ public sealed record RunSettings(
             args.Has("force-claude"),
             args.Has("skip-plan"),
             kind,
-            args.Has("plan"));
+            args.Has("plan"),
+            CliArgs.SplitList(args.Get("workers")) is not null);
     }
 
     private static string? Pick(string? cli, string? repo) =>

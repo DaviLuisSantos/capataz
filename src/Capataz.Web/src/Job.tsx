@@ -141,13 +141,13 @@ export function JobBlock({ sum, onDiff, onError }: JobBlockProps) {
       {!j ? <div class="sys-note">carregando…</div> : (
         <>
           <Pipeline j={j} />
-          <PlanCard j={j} open={planOpen} onToggle={() => setPlanOpen(!planOpen)} />
+          {!j.question && <PlanCard j={j} open={planOpen} onToggle={() => setPlanOpen(!planOpen)} />}
           {j.subtasks.length > 0 && (
             <div class="grid-cards">{j.subtasks.map((s) => <SubtaskCard key={s.id} s={s} note={repairNote(j, s.id)} />)}</div>
           )}
           <LiveLog id={j.id} running={!j.isTerminal} />
-          {(() => { const ig = integrationInfo(j, d?.events ?? []); return ig && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />; })()}
-          {(() => { const ts = testInfo(j, d?.events ?? []); return ts && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />; })()}
+          {!j.question && (() => { const ig = integrationInfo(j, d?.events ?? []); return ig && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />; })()}
+          {!j.question && (() => { const ts = testInfo(j, d?.events ?? []); return ts && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />; })()}
           <FinalCard j={j} merge={merge} discardErr={discardErr}
             onDiff={() => onDiff(j.id)}
             onMerge={() => dialog.value = {
@@ -198,6 +198,22 @@ function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; onToggle:
   );
 }
 
+function Answer({ text }: { text: string }) {
+  const [copied, setCopied] = useState<'ok' | 'bad' | null>(null);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); setCopied('ok'); announce('Resposta copiada'); } catch { setCopied('bad'); }
+  };
+  return (
+    <>
+      <div class="answer" tabIndex={0} aria-label="Resposta">{text}</div>
+      <div class="row-btns">
+        <button type="button" class="btn" onClick={copy}>{copied === 'ok' ? 'Copiado' : 'Copiar'}</button>
+        {copied === 'bad' && <span class="msg-res t-bad" role="alert">Não consegui copiar; selecione o texto.</span>}
+      </div>
+    </>
+  );
+}
+
 interface FinalProps {
   j: JobState;
   merge: { busy?: boolean; res?: MergeResponse } | null;
@@ -226,6 +242,19 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
     );
   }
 
+  if (j.status === 'completed' && j.question) {
+    return (
+      <div class={`card final ${j.warning ? 'b-warn' : 'b-ok'}`} role="group" aria-label="Pergunta respondida">
+        <div class={`final-title ${j.warning ? 't-warn' : 't-ok'}`}>{j.warning ? 'Entregue com aviso' : 'Respondido'}</div>
+        <div class="card-meta mono">{time} · {cost}</div>
+        {j.warning && <div class="warn-band">O worker atingiu o limite de passos; a resposta pode estar incompleta.</div>}
+        {j.answer ? <Answer text={j.answer} /> : <div class="card-meta">O worker não deixou uma resposta final.</div>}
+      </div>
+    );
+  }
+
+  const stepWarning = j.warning && <div class="warn-band">O worker atingiu o limite de passos; o trabalho feito foi entregue. Revise o diff.</div>;
+
   if (j.status === 'completed' && j.integrationBranch) {
     if (isDiscarded(j.id)) {
       return (
@@ -237,13 +266,15 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
     }
     const files = unique(j.subtasks.flatMap((s) => s.files));
     const merged = isMerged(j.id) || merge?.res?.status === 'merged';
-    const warn = j.unverified;
+    const warn = !!j.warning || !!j.unverified;
+    const title = j.warning ? 'Entregue com aviso' : j.unverified ? 'Concluído sem verificação' : 'Entregue';
     const mt = merge?.res ? mergeText(merge.res) : null;
     return (
-      <div class={`card final ${warn ? 'b-warn' : 'b-ok'}`} role="group" aria-label={warn ? 'Concluído sem verificação' : 'Pedido entregue'}>
-        <div class={`final-title ${warn ? 't-warn' : 't-ok'}`}>{warn ? 'Concluído sem verificação' : 'Entregue'}</div>
+      <div class={`card final ${warn ? 'b-warn' : 'b-ok'}`} role="group" aria-label={title === 'Entregue' ? 'Pedido entregue' : title}>
+        <div class={`final-title ${warn ? 't-warn' : 't-ok'}`}>{title}</div>
         <div class="card-meta mono">{[files.length ? plural(files.length, 'arquivo', 'arquivos') : null, time, cost].filter(Boolean).join(' · ')}</div>
-        {warn && <div class="card-meta t-warn">Nada foi testado: este projeto não tem comando de teste. Confira o diff antes de juntar.</div>}
+        {stepWarning}
+        {j.unverified && <div class="card-meta t-warn">Nada foi testado: este projeto não tem comando de teste. Confira o diff antes de juntar.</div>}
         <code class="branch">{j.integrationBranch}</code>
         <div class="card-meta">{merged ? 'Sua branch recebeu este pedido.' : 'Sua branch não foi tocada. O merge junta com git merge --no-ff.'}</div>
         <div class="row-btns">
@@ -263,6 +294,7 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
       <div class="card b-info final" role="group" aria-label="Concluído sem alterações">
         <div class="final-title t-info">{j.unverified ? 'Concluído sem verificação' : 'Concluído'}</div>
         <div class="card-meta">Este pedido não deixou alterações para juntar. {time} · {cost}</div>
+        {stepWarning}
       </div>
     );
   }
@@ -294,6 +326,12 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
         <div class={`final-title ${interrupted ? 't-warn' : 't-bad'}`}>{title}</div>
         {j.reason && <div class="card-meta">{j.reason}</div>}
         <div class="card-meta mono">{time} · {cost}</div>
+        {j.question && j.answer && (
+          <>
+            <div class="card-meta">Resposta parcial:</div>
+            <Answer text={j.answer} />
+          </>
+        )}
         {out.length > 0 && <pre class="fail-out" tabIndex={0} aria-label="Final da saída dos testes">{out.join('\n')}</pre>}
         {interrupted && (
           <>
@@ -312,6 +350,7 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
     <div class="card b-muted final" role="group" aria-label="Cancelado">
       <div class="final-title t-muted">Cancelado</div>
       {j.reason && <div class="card-meta">{j.reason}</div>}
+      {j.question && j.answer && <Answer text={j.answer} />}
     </div>
   );
 }

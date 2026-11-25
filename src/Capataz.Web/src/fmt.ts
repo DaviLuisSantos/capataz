@@ -39,6 +39,15 @@ export const clip = (t: string | null | undefined, n: number) => {
   return s.length > n ? s.slice(0, n - 1) + '…' : s;
 };
 
+const QUESTION_START = /^(como|por que|qual|quais|o que|onde|quando|quem|explique|analise|verifique|investigue|liste)\b/;
+const CHANGE_VERB = /\b(implemente|corrija|adicione|crie|remova|altere|ajuste|refatore)\b/;
+
+/** Guesses whether a prompt only asks something (ignores accents and case). */
+export function looksLikeQuestion(text: string): boolean {
+  const t = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
+  return (t.endsWith('?') || QUESTION_START.test(t)) && !CHANGE_VERB.test(t);
+}
+
 export const unique = <T,>(a: T[]) => a.filter((x, i) => a.indexOf(x) === i);
 
 export function tokensLabel(n: number): string {
