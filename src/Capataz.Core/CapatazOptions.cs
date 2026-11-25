@@ -29,6 +29,43 @@ public sealed class CapatazOptions
     public ClaudeWorkerOptions ClaudeWorker { get; set; } = new();
 
     public BudgetOptions Budget { get; set; } = new();
+
+    public DependencySyncOptions DependencySync { get; set; } = new();
+}
+
+/// <summary>
+/// Workers only edit files, so nobody would update a lockfile after a manifest change. After the worker's commit, for
+/// each changed manifest that has the rule's lockfile next to it, the backend runs the rule's command in that folder
+/// and commits the result before verification.
+/// </summary>
+public sealed class DependencySyncOptions
+{
+    public bool Enabled { get; set; } = true;
+
+    public int TimeoutSeconds { get; set; } = 300;
+
+    /// <summary>Null = <see cref="DefaultRules"/>. Configured rules replace the defaults (they are not appended).</summary>
+    public List<DependencySyncRule>? Rules { get; set; }
+
+    public static IReadOnlyList<DependencySyncRule> DefaultRules { get; } =
+    [
+        new() { Manifest = "package.json", Lockfile = "package-lock.json", Command = "npm install --package-lock-only --ignore-scripts --no-audit --no-fund" },
+        new() { Manifest = "package.json", Lockfile = "pnpm-lock.yaml", Command = "pnpm install --lockfile-only --ignore-scripts" },
+    ];
+
+    public IReadOnlyList<DependencySyncRule> EffectiveRules => Rules ?? DefaultRules;
+}
+
+public sealed class DependencySyncRule
+{
+    /// <summary>File name of the manifest (matched in any folder).</summary>
+    public string Manifest { get; set; } = "";
+
+    /// <summary>The rule applies only when this file exists next to the manifest.</summary>
+    public string Lockfile { get; set; } = "";
+
+    /// <summary>Shell command run in the manifest's folder.</summary>
+    public string Command { get; set; } = "";
 }
 
 public sealed class BudgetOptions

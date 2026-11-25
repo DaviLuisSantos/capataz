@@ -23,7 +23,8 @@ public sealed class TaskOrchestrator(
     Verifier verifier,
     DataPaths paths,
     TimeProvider time,
-    ILogger<TaskOrchestrator> logger)
+    ILogger<TaskOrchestrator> logger,
+    DependencySync? dependencySync = null)
 {
     public async Task RunAsync(string taskId, CancellationToken cancellationToken, CancellationToken shutdownToken)
     {
@@ -127,6 +128,19 @@ public sealed class TaskOrchestrator(
             return Failed($"Worker timed out after {state.TimeoutSeconds}s; process tree killed.");
 
         var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Title, state.Prompt), cancellationToken).ConfigureAwait(false);
+        if (commit is not null && dependencySync is not null)
+        {
+            // The worker cannot run the package manager; regenerate lockfiles for changed manifests before verifying.
+            var sync = await dependencySync.SyncAndCommitAsync(
+                worktreePath, commit, line => { PublishOutput(state, EventTypes.WorkerOutput, line); return ValueTask.CompletedTask; },
+                cancellationToken).ConfigureAwait(false);
+            foreach (var run in sync.Runs)
+            {
+                await AppendAsync(taskId, EventTypes.DependenciesSynced, new DependenciesSynced(
+                    run.Directory, run.Command, run.Succeeded, run.ExitCode, run.TimedOut, run.DurationMs, run.OutputTail)).ConfigureAwait(false);
+            }
+            commit = sync.Commit;
+        }
         if (result.StepLimitHit)
         {
             // Keep the partial work on the branch so a repair can continue from it.

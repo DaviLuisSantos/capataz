@@ -52,6 +52,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<WorkerRegistry>();
 
         services.AddSingleton<TaskQueue>();
+        services.AddSingleton(sp => new DependencySync(
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DependencySync, sp.GetRequiredService<WorktreeManager>()));
         services.AddSingleton<TaskOrchestrator>();
         services.AddSingleton<TaskService>();
         services.AddSingleton<CapatazInitializer>();
@@ -75,7 +77,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<DataPaths>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
             sp.GetRequiredService<TimeProvider>(),
-            sp.GetService<IBudgetGuard>()));
+            sp.GetService<IBudgetGuard>(),
+            sp.GetRequiredService<DependencySync>()));
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>();
         services.AddSingleton<JobScheduler>();
