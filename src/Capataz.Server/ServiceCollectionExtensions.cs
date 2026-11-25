@@ -133,7 +133,8 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<DataPaths>(),
                 sp.GetService<IBudgetGuard>(),
                 fallback,
-                sp.GetRequiredService<IJobEscalator>());
+                sp.GetRequiredService<IJobEscalator>(),
+                sp.GetService<IRouteSignals>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(

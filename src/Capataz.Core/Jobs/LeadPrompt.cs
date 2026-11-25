@@ -18,6 +18,8 @@ public static class LeadPrompt
         sb.AppendLine("- Each subtask needs a short unique id, a title, a self-contained description (the worker sees only its own subtask, the job prompt and the earlier conversation, when there is one), and an acceptance criterion.");
         sb.AppendLine("- The job may be followed by the earlier conversation it continues. Use it to resolve what the job refers to, cover every item the job asks for, and name in each description the items that subtask handles.");
         sb.AppendLine($"- Pick \"worker\" only from this list: {string.Join(", ", request.AllowedWorkers)}. The list is ordered from the cheapest to the most expensive worker; prefer the cheapest one that can do the subtask.");
+        if (!string.IsNullOrWhiteSpace(request.Signals))
+            sb.AppendLine(request.Signals.TrimEnd());
         sb.AppendLine("- Workers only edit files. They do not run tests, builds or any command that compiles or executes the project; verification happens afterwards.");
         if (!string.IsNullOrWhiteSpace(request.BuildCommand))
             sb.AppendLine($"- For context, the project is built with: {request.BuildCommand}");
