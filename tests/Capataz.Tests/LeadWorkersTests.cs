@@ -19,6 +19,16 @@ public sealed class LeadWorkersTests
         Assert.Contains("- codex: 79% used", prompt);
     }
 
+    [Fact]
+    public void Only_a_dsh_only_plan_asks_for_small_steps()
+    {
+        string Prompt(params string[] workers) => LeadPrompt.Build(new LeadRequest("r", "do it", workers, null, null));
+
+        Assert.Contains("SMALL steps", Prompt("dsh"));
+        Assert.DoesNotContain("SMALLEST number", Prompt("dsh"));
+        Assert.Contains("SMALLEST number", Prompt("dsh", "codex"));
+    }
+
     [Theory]
     [InlineData(true, "fake")]
     [InlineData(false, "fake,fake-noop")]

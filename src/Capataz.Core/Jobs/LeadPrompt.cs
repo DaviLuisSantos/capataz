@@ -10,7 +10,17 @@ public static class LeadPrompt
         sb.AppendLine("You are the technical lead of a small team of coding agents. Inspect the repository in the current directory (read-only) and break the job below into subtasks. Do not edit anything.");
         sb.AppendLine();
         sb.AppendLine("Rules:");
-        sb.AppendLine("- Use the SMALLEST number of subtasks that makes sense. If the job is small, return exactly ONE subtask.");
+        // A cheap worker delivers small, precise steps; larger ones are where it fails.
+        if (request.AllowedWorkers is [var only] && string.Equals(only, "dsh", StringComparison.OrdinalIgnoreCase))
+        {
+            sb.AppendLine("- The only worker is a SMALL, CHEAP model. Break the job into SMALL steps: each subtask creates or edits at most 5 files and does one precise thing. A large job should have many subtasks (8 or more is fine), chained with dependsOn when one builds on another.");
+            sb.AppendLine("- Each step must leave the project compiling once its dependencies are merged, with its own tests when it adds behaviour. Add new types and members before the code that uses them.");
+            sb.AppendLine("- In each description, spell out what to do so that no design decision is left to the worker: the files, the types and signatures, the behaviour, and an existing file to follow as an example.");
+        }
+        else
+        {
+            sb.AppendLine("- Use the SMALLEST number of subtasks that makes sense. If the job is small, return exactly ONE subtask.");
+        }
         sb.AppendLine("- Coupled changes are ONE subtask. A rename, a moved or renamed type, a changed signature used across files, or anything where a part of the edits does not compile without the rest: set \"atomic\": true and return exactly ONE subtask whose \"files\" lists every file involved. Otherwise set \"atomic\": false.");
         sb.AppendLine("- Each subtask is built on its own before integration. Set \"verifyAlone\": false only for a subtask that cannot compile until other subtasks are merged (it is then checked only at integration); otherwise true.");
         sb.AppendLine("- Subtasks that can run in parallel must NOT touch the same files. If two subtasks need the same file, make one depend on the other via dependsOn.");
