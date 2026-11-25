@@ -30,7 +30,10 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 | Setting | Default | Meaning |
 |---|---|---|
 | `Capataz:Port` | `5317` | Loopback port |
-| `Capataz:MaxConcurrency` | `2` | Tasks running at once (each Codex run uses ~1 GB of RAM) |
+| `Capataz:MaxConcurrency` | `4` | Tasks running at once; capped at startup by the free RAM when `AutoConcurrency` is on (a DSH worker uses ~1.3 GB, a Codex run ~1 GB) |
+| `Capataz:AutoConcurrency` | `true` | Limit `MaxConcurrency` to `(free RAM - ConcurrencyReserveMb) / ConcurrencyPerWorkerMb` (minimum 1) |
+| `Capataz:ConcurrencyReserveMb` | `2048` | RAM kept free for the system by the auto limit |
+| `Capataz:ConcurrencyPerWorkerMb` | `1536` | RAM assumed per concurrent worker by the auto limit |
 | `Capataz:DataDirectory` | `%LOCALAPPDATA%\Capataz` / `~/.local/share/capataz` | Database, logs, worktrees |
 | `Capataz:CodexExecutable` | `codex` | Resolved through `PATH`/`PATHEXT` (`codex.cmd` on Windows) |
 | `Capataz:EnableFakeWorker` | `false` | Registers the in-process `fake` worker |
@@ -170,9 +173,9 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Lead:Executable` | `claude` | The planner CLI (uses your Claude login, not an API key) |
 | `Capataz:Lead:Lean` | `true` | Adds `--safe-mode` (smaller context, cheaper); set `false` if your login fails in safe mode |
 | `Capataz:Lead:Model` | `sonnet` | Passed as `--model` on the first planning attempt |
-| `Capataz:Lead:Effort` | `medium` | Passed as `--effort` when set |
+| `Capataz:Lead:Effort` | `low` | Passed as `--effort` when set |
 | `Capataz:Lead:EscalationModel` | `opus` | Model used from the 2nd planning attempt on |
-| `Capataz:Lead:MaxTurns` | `30` | `--max-turns` (0 = no limit); hitting it is a clear error ("lead hit max turns") |
+| `Capataz:Lead:MaxTurns` | `15` | `--max-turns` (0 = no limit); hitting it is a clear error ("lead hit max turns") |
 | `Capataz:Lead:MaxBudgetUsd` | unset | `--max-budget-usd` when set |
 | `Capataz:Lead:Provider` | `claude` | `claude` or `codex` (the lead can be Codex CLI, read-only, strict output schema) |
 | `Capataz:Lead:Fallback` | `codex` | Lead used when the budget refuses the Claude call; unset = no fallback |

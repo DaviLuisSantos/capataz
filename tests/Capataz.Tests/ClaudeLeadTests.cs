@@ -76,8 +76,8 @@ public class ClaudeLeadTests
         Assert.Contains("--model", args);
         Assert.Contains("m-test", args);
         Assert.Equal(lean, args.Contains("--safe-mode"));
-        Assert.Contains("--effort medium", args);
-        Assert.Contains("--max-turns 30", args);
+        Assert.Contains("--effort low", args);
+        Assert.Contains("--max-turns 15", args);
         Assert.Contains("--exclude-dynamic-system-prompt-sections", args);
         Assert.DoesNotContain("--max-budget-usd", args);
 

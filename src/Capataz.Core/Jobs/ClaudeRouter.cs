@@ -267,6 +267,10 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         p.AppendLine("plan: true only for a broad change with independent parts that can be done separately. Never for a");
         p.AppendLine("question or a small or single change. When the request orders to carry out a list with several");
         p.AppendLine("independent items, including a list given earlier in the conversation, set plan=true.");
+        p.AppendLine("A single issue or request with ONE main change is small even when the text is long, has sections");
+        p.AppendLine("(Problem, Proposal, Done when) or sub-items or optional items of that same change: set plan=false.");
+        p.AppendLine("plan=true only when there are several independent parts worth separate work, such as several issues or a");
+        p.AppendLine("list of distinct changes.");
         p.AppendLine("reason: one short sentence, in the language of the request.");
         AppendSignals(p, request.Candidates, request.AutoWorkers, signals ?? RouteSignals.Empty, warnAtPercent);
 

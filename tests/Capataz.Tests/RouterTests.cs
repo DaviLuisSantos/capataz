@@ -339,6 +339,15 @@ public class RouterTests
     }
 
     [Fact]
+    public void Prompt_keeps_a_single_issue_with_one_main_change_out_of_a_plan()
+    {
+        var prompt = ClaudeRouter.BuildPrompt(Request("repo"));
+
+        Assert.Contains("A single issue or request with ONE main change is small even when the text is long", prompt);
+        Assert.Contains("set plan=false.", prompt);
+    }
+
+    [Fact]
     public void Prompt_asks_for_a_plan_when_a_list_of_independent_items_must_be_carried_out()
     {
         var prompt = ClaudeRouter.BuildPrompt(Request("repo"));
