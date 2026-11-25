@@ -170,3 +170,29 @@ mesmo assim o braço Capataz ficou abaixo do direto (2,25 × 3,53 de Claude). Se
 sempre com menos Claude que o direto e preferido pelo revisor às cegas nas três, ao custo de ~1,5 a 2,5× mais tempo.
 Limites: uma execução por braço; revisor do mesmo fornecedor de um dos autores; contratos de banco não rodados.
 Patches: `m5b-jr2-*.patch`.
+
+## Quarta rodada: Capataz mais rápido (`9966193`, 25/11/2026)
+
+Mudanças: concorrência padrão 4 limitada pela RAM livre (subiu com 4, 13 GB livres); lead com `effort low` e
+`MaxTurns 15`; decisor trata issue com uma mudança principal como `plan=false`; lead dsh-only devolve uma subtarefa só
+para job pequeno. Mesmas tarefas e bases; desta vez sem `skipPlan` no pedido (o decisor decide). Antes, A e B rodaram
+com `skipPlan:false` forçado pelo pedido.
+
+| | Antes | Agora | Qualidade (revisão às cegas, antes × agora) |
+|---|---|---|---|
+| A (#51) | 7m01s, US$ 0,475, plano + 3 subtarefas | **2m35s, US$ 0,021**, sem plano, 1 subtarefa | **pior:** agora só um teste redundante; não fez o que faltava (método por firmware no COBERTURA, log). Insuficiente. |
+| B (#53) | 5m00s, US$ 0,532 | **3m57s, US$ 0,039**, sem plano | **pior:** só docs e testes; não cobriu o REP por DI. Aceitável pela letra da issue. |
+| Grande (job-radar-au) | 14m21s, US$ 1,27 (lead 1,13), 16 subtarefas | **7m13s, US$ 0,84** (lead 0,76; plano 2m07s), 11 subtarefas | **quase igual:** cobre todos os itens; antes mais robusto e testado; agora mergeável com < 1 h de ajustes (`TryCreate`, menu que fecha, teste da lista de fontes). |
+
+Build estrito e todos os testes passaram nas três. Cota: 50% → 51% (A+B) → 53% (grande).
+
+Leitura:
+- **Concorrência 4 + lead `low`/15 turnos:** ganho real na tarefa grande (metade do tempo, -34% de custo) sem perda
+  relevante de qualidade.
+- **Pular o lead em tarefa pequena:** 2–3× mais rápido e ~20× mais barato, mas perdeu justamente o que o lead fazia:
+  explorar a base e achar o que ainda falta (as duas issues já estavam quase feitas na base). O DSH sozinho fez o mínimo.
+- O `num_turns` do lead foi 49 com `--max-turns 15` (passado à CLI): a contagem parece incluir subagentes do próprio
+  `claude`. Não investigado.
+
+Próximo passo sugerido: tarefa pequena **com** lead (agora barato, `effort low`) mas com a regra de uma subtarefa só;
+ou seja, voltar o decisor a planejar issues e manter o lead sem corrente. Patches: `m5b-*-r2.patch`, `m5b-jr3-capataz.patch`.

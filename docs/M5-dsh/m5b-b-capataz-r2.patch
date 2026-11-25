@@ -1,0 +1,164 @@
+diff --git a/docs/guia.md b/docs/guia.md
+index ef80891..6822ab8 100644
+--- a/docs/guia.md
++++ b/docs/guia.md
+@@ -821,7 +821,7 @@ Vários equipamentos, direto do `appsettings.json` (a chave vira o nome):
+   "ControlId": {
+     "Access": {
+       "portaria": { "BaseAddress": "http://192.168.0.129", "Password": "..." },
+-      "garagem":  { "BaseAddress": "http://192.168.0.131", "Timeout": "00:00:10" }
++      "garagem":  { "BaseAddress": "http://192.168.0.131", "Timeout": "00:00:10", "ConnectTimeout": "00:00:03" }
+     },
+     "Rep": {
+       "rh": { "BaseAddress": "https://192.168.0.130", "Mode": "Portaria671", "ServerCertificateSha256": "AB:CD:..." }
+@@ -849,7 +849,7 @@ public class Sincronizacao(IControlIdClientFactory equipamentos)
+ ```
+ 
+ - Cada equipamento tem um cliente único durante a vida da aplicação, então a sessão de login é reaproveitada. Não descarte os clientes: o container faz isso.
+-- O `HttpClient` vem do `IHttpClientFactory`. `AddControlIdAccess`/`AddControlIdRep` devolvem o `IHttpClientBuilder`, para encadear handlers (proxy, retry, logging).
++- O `HttpClient` vem do `IHttpClientFactory`. `AddControlIdAccess`/`AddControlIdRep` devolvem o `IHttpClientBuilder`, para encadear handlers (proxy, retry, logging). Nos equipamentos de acesso registrados assim, o `ConnectTimeout` das opções é aplicado ao handler primário criado pelo pacote.
+ - As opções de cada equipamento registrado são validadas na partida: configuração inválida (ex.: sem `BaseAddress`) faz o
+   host falhar ao subir, com `OptionsValidationException` citando o equipamento, em vez de falhar no primeiro uso.
+ - `AddControlIdAccessDevices`/`AddControlIdRepDevices` com uma seção vazia ou inexistente (o erro mais comum é o nome da
+diff --git a/src/ControlId.Net.DependencyInjection/ControlIdDeviceServiceCollectionExtensions.cs b/src/ControlId.Net.DependencyInjection/ControlIdDeviceServiceCollectionExtensions.cs
+index 71240fe..052efc2 100644
+--- a/src/ControlId.Net.DependencyInjection/ControlIdDeviceServiceCollectionExtensions.cs
++++ b/src/ControlId.Net.DependencyInjection/ControlIdDeviceServiceCollectionExtensions.cs
+@@ -51,8 +51,8 @@ public static class ControlIdDeviceServiceCollectionExtensions
+ 
+     /// <summary>
+     /// Registra um equipamento de acesso com nome a partir de uma seção de configuração
+-    /// (<c>BaseAddress</c>, <c>Login</c>, <c>Password</c>, <c>Timeout</c>, <c>AcceptAnyServerCertificate</c>, <c>ServerCertificateSha256</c>,
+-    /// <c>MaxConcurrentRequests</c>).
++    /// (<c>BaseAddress</c>, <c>Login</c>, <c>Password</c>, <c>Timeout</c>, <c>ConnectTimeout</c>, <c>AcceptAnyServerCertificate</c>,
++    /// <c>ServerCertificateSha256</c>, <c>MaxConcurrentRequests</c>).
+     /// </summary>
+     public static IHttpClientBuilder AddControlIdAccess(this IServiceCollection services, string name, IConfiguration configuration)
+     {
+diff --git a/src/ControlId.Net/Access/AccessClient.cs b/src/ControlId.Net/Access/AccessClient.cs
+index bed1d43..4ae0c20 100644
+--- a/src/ControlId.Net/Access/AccessClient.cs
++++ b/src/ControlId.Net/Access/AccessClient.cs
+@@ -43,7 +43,10 @@ public sealed partial class AccessClient : IAccessClient, IControlIdClientDiagno
+     private readonly object _missingConfigGate = new();
+     private long _missingConfigGeneration;
+ 
+-    /// <summary>Cria o cliente. Se <paramref name="httpClient"/> for informado (ex.: via IHttpClientFactory), ele não é descartado por este cliente.</summary>
++    /// <summary>
++    /// Cria o cliente. Se <paramref name="httpClient"/> for informado (ex.: via IHttpClientFactory), ele não é descartado por
++    /// este cliente e o prazo de conexão é o do handler dele: <see cref="ControlIdDeviceOptions.ConnectTimeout"/> não se aplica.
++    /// </summary>
+     public AccessClient(ControlIdDeviceOptions options, HttpClient? httpClient = null)
+         : this(options, null, httpClient)
+     {
+diff --git a/src/ControlId.Net/ControlIdDeviceOptions.cs b/src/ControlId.Net/ControlIdDeviceOptions.cs
+index 8982c52..1b70005 100644
+--- a/src/ControlId.Net/ControlIdDeviceOptions.cs
++++ b/src/ControlId.Net/ControlIdDeviceOptions.cs
+@@ -19,7 +19,10 @@ public sealed class ControlIdDeviceOptions
+     /// <summary>Senha da API. Padrão de fábrica: <c>admin</c>.</summary>
+     public string Password { get; set; } = "admin";
+ 
+-    /// <summary>Timeout de cada requisição. Padrão: 30 segundos.</summary>
++    /// <summary>
++    /// Prazo total de cada requisição, incluindo conectar, enviar e ler a resposta. Padrão: 30 segundos. É ele que vence
++    /// quando é menor que <see cref="ConnectTimeout"/>. Para limitar só o estabelecimento da conexão, use <see cref="ConnectTimeout"/>.
++    /// </summary>
+     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
+ 
+     /// <summary>
+@@ -33,8 +36,10 @@ public sealed class ControlIdDeviceOptions
+ 
+     /// <summary>
+     /// Prazo para estabelecer a conexão com o equipamento. Padrão: 5 segundos. Precisa ser positivo; quando passa de
+-    /// <see cref="Timeout"/>, vale o <see cref="Timeout"/>. <see cref="System.Threading.Timeout.InfiniteTimeSpan"/> desliga o prazo. Só tem efeito
+-    /// quando o cliente cria o próprio <see cref="System.Net.Http.HttpClient"/> e o runtime o permite (.NET 8 ou superior).
++    /// <see cref="Timeout"/>, vale o <see cref="Timeout"/>. <see cref="System.Threading.Timeout.InfiniteTimeSpan"/> desliga o prazo.
++    /// Só tem efeito quando o pacote cria o <see cref="System.Net.Http.HttpClient"/> (no construtor do cliente ou pelo pacote de
++    /// DI, em <c>AddControlIdAccess</c>/<c>AddControlIdAccessDevices</c>) e o runtime o permite (.NET 8 ou superior). Com um
++    /// <see cref="System.Net.Http.HttpClient"/> informado pelo chamador, o prazo de conexão é o do handler dele.
+     /// </summary>
+     public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(5);
+ 
+diff --git a/src/ControlId.Net/Rep/RepClient.cs b/src/ControlId.Net/Rep/RepClient.cs
+index 90f0e23..8573990 100644
+--- a/src/ControlId.Net/Rep/RepClient.cs
++++ b/src/ControlId.Net/Rep/RepClient.cs
+@@ -18,7 +18,10 @@ public sealed class RepClient : IRepClient, IControlIdClientDiagnostics
+     private const int MaxPageSize = 100;
+     private readonly ControlIdTransport _transport;
+ 
+-    /// <summary>Cria o cliente. Se <paramref name="httpClient"/> for informado, ele não é descartado por este cliente.</summary>
++    /// <summary>
++    /// Cria o cliente. Se <paramref name="httpClient"/> for informado, ele não é descartado por este cliente e o prazo de
++    /// conexão é o do handler dele: <see cref="ControlIdDeviceOptions.ConnectTimeout"/> não se aplica.
++    /// </summary>
+     public RepClient(ControlIdDeviceOptions options, RepMode mode = RepMode.Portaria671, HttpClient? httpClient = null)
+         : this(options, mode, null, httpClient)
+     {
+diff --git a/tests/ControlId.Net.Tests/DependencyInjectionTests.cs b/tests/ControlId.Net.Tests/DependencyInjectionTests.cs
+index d493c0b..cb4c1c9 100644
+--- a/tests/ControlId.Net.Tests/DependencyInjectionTests.cs
++++ b/tests/ControlId.Net.Tests/DependencyInjectionTests.cs
+@@ -120,6 +120,7 @@ public class DependencyInjectionTests
+             ["ControlId:Access:portaria:BaseAddress"] = "http://10.0.0.1",
+             ["ControlId:Access:garagem:BaseAddress"] = "http://10.0.0.2",
+             ["ControlId:Access:garagem:Login"] = "operador",
++            ["ControlId:Access:garagem:ConnectTimeout"] = "00:00:03",
+             ["ControlId:Rep:rh:BaseAddress"] = "https://10.0.0.3",
+             ["ControlId:Rep:rh:Mode"] = "Legacy",
+             ["ControlId:Rep:rh:Timeout"] = "00:00:05",
+@@ -149,6 +150,9 @@ public class DependencyInjectionTests
+             device.RequestsTo("login.fcgi").Select(r => r.Uri.Host));
+         Assert.Contains("operador", device.RequestsTo("login.fcgi").Single(r => r.Uri.Host == "10.0.0.2").Body);
+         Assert.Equal("?session=s", device.RequestsTo("get_afd.fcgi").Single().Uri.Query); // modo legado: sem mode=671
++        Assert.Equal(
++            TimeSpan.FromSeconds(3),
++            provider.GetRequiredService<IOptionsMonitor<ControlIdDeviceOptions>>().Get("garagem").ConnectTimeout);
+ 
+         // Sem registro padrão, IAccessClient/IRepClient não ficam injetáveis direto.
+         Assert.Null(provider.GetService<IAccessClient>());
+@@ -256,6 +260,7 @@ public class DependencyInjectionTests
+     [InlineData("ReadRetries", "9")]
+     [InlineData("ServerCertificateSha256", "ABC")]
+     [InlineData("Timeout", "00:00:00")]
++    [InlineData("ConnectTimeout", "00:00:00")]
+     public async Task Startup_validation_rejects_out_of_range_options_from_configuration(string field, string value)
+     {
+         var configuration = Config(new()
+@@ -333,6 +338,35 @@ public class DependencyInjectionTests
+         Assert.Throws<ObjectDisposedException>(() => factory.GetAccessClient());
+     }
+ 
++#if NET8_0_OR_GREATER
++    [Fact]
++    public void Access_connect_timeout_is_applied_to_the_package_handler()
++    {
++        var services = new ServiceCollection();
++        services.AddControlIdAccess(o =>
++        {
++            o.BaseAddress = new Uri("http://10.0.0.5");
++            o.ConnectTimeout = TimeSpan.FromSeconds(3);
++        });
++
++        using var provider = services.BuildServiceProvider();
++        using var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler("ControlId.Access:");
++
++        var sockets = Assert.IsType<SocketsHttpHandler>(Unwrap(handler));
++        // O prazo é aplicado na conexão própria, que falha como SocketException (e não como TaskCanceledException).
++        Assert.NotNull(sockets.ConnectCallback);
++    }
++
++    private static HttpMessageHandler Unwrap(HttpMessageHandler handler)
++    {
++        while (handler is DelegatingHandler delegating)
++        {
++            handler = delegating.InnerHandler!;
++        }
++
++        return handler;
++    }
++#endif
+ }
+ 
+ /// <summary>Lê a validação de certificado do handler primário, seja ele <see cref="HttpClientHandler"/> ou, no .NET 8+, <c>SocketsHttpHandler</c>.</summary>
