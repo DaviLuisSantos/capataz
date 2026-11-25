@@ -382,6 +382,12 @@ is never lifted by it. Warnings (`budget.warning`) are emitted once per kind and
 
 **Fix.** A subtask that finishes without changing a file now triggers repair with `no_changes` instead of `build_failed`.
 
+**Dependency install.** The verification worktree is a clean checkout without `node_modules`, so when the command
+uses Node (`npm`, `npx`, `pnpm`, `yarn`, `node`) and does not install by itself, the backend first runs `npm ci`,
+`pnpm install --frozen-lockfile` or `yarn install --frozen-lockfile`, dev dependencies included, in the root (or, without
+a root lockfile, in each subfolder that has one). Nothing to configure. If the install fails, verification fails and the
+tests do not run.
+
 **Lockfile sync** (`Capataz:DependencySync`). Workers only edit, so a worker that adds a dependency cannot update the
 lockfile. After a worker's (or repair's) commit, for each changed manifest that has the rule's lockfile next to it,
 the backend runs the rule's command in that folder, commits the result (`capataz: sync lockfiles`) and only then

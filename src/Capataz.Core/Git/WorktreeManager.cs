@@ -115,8 +115,7 @@ public sealed class WorktreeManager(GitClient git)
     /// <summary>Removes a worktree directory and its registration. Never touches the branch.</summary>
     public async Task RemoveWorktreeAsync(string repo, string path, CancellationToken ct = default)
     {
-        if (Directory.Exists(path))
-            await git.RunAsync(repo, ["worktree", "remove", "--force", path], ct).ConfigureAwait(false);
+        // Not `git worktree remove`: with installed dependencies it takes longer than git's timeout.
         if (Directory.Exists(path))
             await DeleteDirectoryAsync(path).ConfigureAwait(false);
         await git.RunAsync(repo, ["worktree", "prune"], ct).ConfigureAwait(false);
@@ -145,7 +144,9 @@ public sealed class WorktreeManager(GitClient git)
         {
             try
             {
-                foreach (var f in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+                // Links (npm workspaces, junctions) are not followed: their targets are not ours to change.
+                var all = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+                foreach (var f in Directory.EnumerateFiles(path, "*", all))
                     File.SetAttributes(f, FileAttributes.Normal);
                 Directory.Delete(path, recursive: true);
                 return;
