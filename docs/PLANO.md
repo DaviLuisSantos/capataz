@@ -171,11 +171,13 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 
 ### C. Interface
 
-- [ ] **Área de envio da Web UI sem campos de comando.** Detecção automática de build e teste pelo tipo de
-  projeto; job sem teste termina "concluído sem verificação". Prompt pronto em
-  `docs/prompts/web-ui-envio.md`. Desenho aprovado: `docs/ui-reference.html`.
-- [ ] **Opção de pedido sem plano na CLI.** Hoje só a API e a Web UI têm `skipPlan`.
-- [ ] Conferência visual da Web UI com capturas em `docs/ui/` (nenhuma foi feita por automação).
+- [x] **Área de envio da Web UI sem campos de comando.** ✅ 24/11. Detecção (.NET, Node, Python, Rust, Go) com
+  precedência `.capataz.json` → salvo → detectado; linha discreta editável; job sem teste termina
+  "concluído sem verificação" (`unverified`). Detalhes e capturas: `docs/M3-ui-acceptance.md`, `docs/ui/`.
+- [x] **Opção de pedido sem plano na CLI.** ✅ 24/11: `capataz run --skip-plan`.
+- [ ] Conferência visual da Web UI com capturas em `docs/ui/`. 🔄 24/11: Edge headless funciona
+  (`msedge --headless=new --screenshot`); feitas as duas capturas da área de envio. Faltam as telas que exigem
+  clique ou job real (detalhe do pedido, edição de comandos, "concluído sem verificação").
 
 ### D. Sem prova real
 

@@ -36,9 +36,7 @@ public sealed class JobService(
 
         if (string.IsNullOrWhiteSpace(request.Prompt))
             Error("prompt", "A prompt is required.");
-        // The spec asks for it; the final check of the whole job is for a later milestone.
-        if (string.IsNullOrWhiteSpace(request.TestCommand))
-            Error("testCommand", "A test command is required.");
+        // The test command is optional: without one the job skips the final verification and ends "completed, unverified".
 
         var skipPlan = request.SkipPlan ?? false;
         var allowed = new List<string>();
@@ -83,7 +81,7 @@ public sealed class JobService(
         var job = new JobCreated(
             repoRoot!,
             request.Prompt!,
-            request.TestCommand!.Trim(),
+            string.IsNullOrWhiteSpace(request.TestCommand) ? null : request.TestCommand.Trim(),
             string.IsNullOrWhiteSpace(request.BuildCommand) ? null : request.BuildCommand.Trim(),
             allowed,
             baseRef,

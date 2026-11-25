@@ -13,6 +13,7 @@ public sealed record JobSummary(
     bool IsTerminal,
     string? Reason = null,
     string? FailureKind = null,
-    bool SkipPlan = false);
+    bool SkipPlan = false,
+    bool Unverified = false);
 
 public sealed record HealthInfo(string Status, string Version, int Pid, long WorkingSetBytes);

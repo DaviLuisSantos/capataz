@@ -47,8 +47,7 @@ public static class ProjectEndpoints
         var errors = new Dictionary<string, string[]>();
         if (string.IsNullOrWhiteSpace(request?.Path))
             errors["path"] = ["A pasta é obrigatória."];
-        if (string.IsNullOrWhiteSpace(request?.TestCommand))
-            errors["testCommand"] = ["O comando de teste é obrigatório."];
+        // Both commands are optional: an empty test command means "this project has no tests" (jobs end unverified).
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
 

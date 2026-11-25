@@ -4,7 +4,18 @@ using Capataz.Core.Git;
 
 namespace Capataz.Core.Projects;
 
-public sealed record ProjectInfo(string Path, string Name, bool IsRepo, string? TestCommand, string? BuildCommand, bool Configured);
+/// <param name="Configured">True when a test command is known (the job will be verified).</param>
+/// <param name="CommandSource">Where the commands came from: "config" (.capataz.json), "saved", "detected" or "none".</param>
+public sealed record ProjectInfo(
+    string Path, string Name, bool IsRepo, string? TestCommand, string? BuildCommand, bool Configured, string CommandSource = "none");
+
+public static class CommandSources
+{
+    public const string Config = "config";
+    public const string Saved = "saved";
+    public const string Detected = "detected";
+    public const string None = "none";
+}
 
 public sealed record FolderMemory(string? Last, IReadOnlyList<string> Recent);
 
@@ -56,32 +67,43 @@ public sealed class ProjectStore(DataPaths paths, WorktreeManager worktrees)
         if (root is null)
             return new ProjectInfo(path, NameOf(path), false, null, null, false);
 
-        string? test = null, build = null;
-        var repoConfig = SafeLoadRepoConfig(root);
-        if (!string.IsNullOrWhiteSpace(repoConfig?.TestCommand))
-        {
-            test = repoConfig!.TestCommand;
-            build = repoConfig.BuildCommand;
-        }
-        else
-        {
-            await _gate.WaitAsync(ct).ConfigureAwait(false);
-            try
-            {
-                var state = await LoadAsync().ConfigureAwait(false);
-                if (state.Projects.TryGetValue(root, out var saved) && !string.IsNullOrWhiteSpace(saved.TestCommand))
-                {
-                    test = saved.TestCommand;
-                    build = saved.BuildCommand;
-                }
-            }
-            finally
-            {
-                _gate.Release();
-            }
-        }
+        var (test, build, source) = await ResolveCommandsAsync(root, ct).ConfigureAwait(false);
+        return new ProjectInfo(root, NameOf(root), true, test, build, !string.IsNullOrWhiteSpace(test), source);
+    }
 
-        return new ProjectInfo(root, NameOf(root), true, test, build, !string.IsNullOrWhiteSpace(test));
+    /// <summary>
+    /// Commands for a repository root: <c>.capataz.json</c> (when it has a test or build command), then what was saved
+    /// for the project, then <see cref="ProjectDetector"/>. A detection result is saved, so later visits reuse it.
+    /// </summary>
+    public async Task<(string? Test, string? Build, string Source)> ResolveCommandsAsync(string root, CancellationToken ct)
+    {
+        var repoConfig = SafeLoadRepoConfig(root);
+        if (!string.IsNullOrWhiteSpace(repoConfig?.TestCommand) || !string.IsNullOrWhiteSpace(repoConfig?.BuildCommand))
+            return (Clean(repoConfig!.TestCommand), Clean(repoConfig.BuildCommand), CommandSources.Config);
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var state = await LoadAsync().ConfigureAwait(false);
+            // A saved entry wins even when empty: the user may have said "this project has no tests".
+            if (state.Projects.TryGetValue(root, out var saved))
+                return (saved.TestCommand, saved.BuildCommand, CommandSources.Saved);
+
+            var detected = ProjectDetector.Detect(root);
+            if (detected is null || (detected.TestCommand is null && detected.BuildCommand is null))
+                return (null, null, CommandSources.None);
+
+            var projects = new Dictionary<string, SavedCommands>(state.Projects, StringComparer.OrdinalIgnoreCase)
+            {
+                [root] = new SavedCommands(detected.TestCommand, detected.BuildCommand),
+            };
+            await SaveAsync(state with { Projects = projects }).ConfigureAwait(false);
+            return (detected.TestCommand, detected.BuildCommand, CommandSources.Detected);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task SaveCommandsAsync(string repoRoot, string? testCommand, string? buildCommand)

@@ -213,16 +213,22 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
     }
 
     [Fact]
-    public async Task Saving_commands_rejects_a_non_repo_and_an_empty_test_command()
+    public async Task Saving_commands_rejects_a_non_repo_but_accepts_an_empty_test_command()
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var dir = new TempDir("capataz-plain");
 
         var notRepo = await _client.PutAsJsonAsync("/ui/project", new { path = dir.Path, testCommand = "x" });
-        var empty = await _client.PutAsJsonAsync("/ui/project", new { path = repo.Path, testCommand = "  " });
+        var empty = await _client.PutAsJsonAsync("/ui/project", new { path = repo.Path, testCommand = "  ", buildCommand = "make" });
 
         Assert.Equal(HttpStatusCode.BadRequest, notRepo.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+        // An empty test command means "this project has no tests": saved, and the job will end unverified.
+        Assert.Equal(HttpStatusCode.OK, empty.StatusCode);
+        var info = (await empty.Content.ReadFromJsonAsync<ProjectInfo>(CapatazJson.Options))!;
+        Assert.Null(info.TestCommand);
+        Assert.Equal("make", info.BuildCommand);
+        Assert.False(info.Configured);
+        Assert.Equal(CommandSources.Saved, info.CommandSource);
     }
 
     // ---- jobs ----

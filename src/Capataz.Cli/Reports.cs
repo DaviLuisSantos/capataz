@@ -15,6 +15,10 @@ public static class Reports
         return char.ToLowerInvariant(name[0]) + name[1..];
     }
 
+    /// <summary>Status name, with "completed (unverified)" for a job that finished without a test command.</summary>
+    public static string StatusLabel(JobState job) =>
+        job.Unverified ? "completed (unverified)" : StatusName(job.Status);
+
     public static string Clip(string text, int max)
     {
         var oneLine = text.ReplaceLineEndings(" ").Trim();
@@ -30,7 +34,7 @@ public static class Reports
         }
         w.WriteLine($"{"ID",-32} {"STATUS",-10} {"COST",9} {"TIME",8}  {"CREATED (UTC)",-16}  PROMPT");
         foreach (var j in jobs)
-            w.WriteLine($"{j.Id,-32} {StatusName(j.Status),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {OneLine(j.Prompt)}");
+            w.WriteLine($"{j.Id,-32} {(j.Unverified ? "unverified" : StatusName(j.Status)),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {OneLine(j.Prompt)}");
     }
 
     private static string OneLine(string text) =>
@@ -38,7 +42,9 @@ public static class Reports
 
     public static void WriteJobDetail(TextWriter w, JobState s)
     {
-        w.WriteLine($"Job {s.Id}: {StatusName(s.Status)}");
+        w.WriteLine($"Job {s.Id}: {StatusLabel(s)}");
+        if (s.Unverified)
+            w.WriteLine("  WARNING:   nothing was tested (no test command)");
         w.WriteLine($"  repo:      {s.RepoPath}");
         w.WriteLine($"  prompt:    {Clip(s.Prompt, 100)}");
         w.WriteLine($"  base:      {s.BaseRef} ({Short(s.BaseCommit)})");

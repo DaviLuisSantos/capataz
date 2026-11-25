@@ -35,6 +35,13 @@ public sealed record JobState
     public required string Prompt { get; init; }
     public string? TestCommand { get; init; }
     public string? BuildCommand { get; init; }
+
+    /// <summary>
+    /// "Completed without verification": the job finished but had no test command, so nothing was tested. Distinct
+    /// from an approved job; there is no automatic repair in this case.
+    /// </summary>
+    public bool Unverified => Status == JobStatus.Completed && string.IsNullOrWhiteSpace(TestCommand);
+
     public required IReadOnlyList<string> AllowedWorkers { get; init; }
     public required string BaseRef { get; init; }
     public required string BaseCommit { get; init; }

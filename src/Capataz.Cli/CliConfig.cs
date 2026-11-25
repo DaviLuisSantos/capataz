@@ -1,8 +1,12 @@
 using Capataz.Core.Config;
+using Capataz.Core.Projects;
 
 namespace Capataz.Cli;
 
-/// <summary>The effective settings of a <c>run</c>: command line first, then <c>.capataz.json</c>, then nothing.</summary>
+/// <summary>
+/// The effective settings of a <c>run</c>. Commands: command line first, then <c>.capataz.json</c>; when neither gives a
+/// test or build command, <see cref="ProjectDetector"/> on the working directory (<see cref="DetectedKind"/> is set).
+/// </summary>
 public sealed record RunSettings(
     string? TestCommand,
     string? BuildCommand,
@@ -11,18 +15,35 @@ public sealed record RunSettings(
     string? BaseRef,
     string? SingleWorker,
     bool IncludeUncommitted,
-    bool ForceClaude)
+    bool ForceClaude,
+    bool SkipPlan = false,
+    string? DetectedKind = null)
 {
-    public static RunSettings Resolve(CliArgs args, RepoConfig? repo) => new(
-        Pick(args.Get("test"), repo?.TestCommand),
-        Pick(args.Get("build"), repo?.BuildCommand),
-        CliArgs.SplitList(args.Get("workers")) is { } cli ? cli
-            : repo?.Workers is { Count: > 0 } fromRepo ? fromRepo : null,
-        args.Has("plan-only"),
-        Pick(args.Get("base"), null),
-        Pick(args.Get("worker"), null),
-        args.Has("include-uncommitted"),
-        args.Has("force-claude"));
+    public static RunSettings Resolve(CliArgs args, RepoConfig? repo, string? workingDirectory = null)
+    {
+        var test = Pick(args.Get("test"), repo?.TestCommand);
+        var build = Pick(args.Get("build"), repo?.BuildCommand);
+        string? kind = null;
+        if (test is null && build is null && workingDirectory is not null && ProjectDetector.Detect(workingDirectory) is { } detected)
+        {
+            test = detected.TestCommand;
+            build = detected.BuildCommand;
+            kind = detected.Kind;
+        }
+
+        return new RunSettings(
+            test,
+            build,
+            CliArgs.SplitList(args.Get("workers")) is { } cli ? cli
+                : repo?.Workers is { Count: > 0 } fromRepo ? fromRepo : null,
+            args.Has("plan-only"),
+            Pick(args.Get("base"), null),
+            Pick(args.Get("worker"), null),
+            args.Has("include-uncommitted"),
+            args.Has("force-claude"),
+            args.Has("skip-plan"),
+            kind);
+    }
 
     private static string? Pick(string? cli, string? repo) =>
         !string.IsNullOrWhiteSpace(cli) ? cli : !string.IsNullOrWhiteSpace(repo) ? repo : null;

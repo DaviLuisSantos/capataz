@@ -19,6 +19,7 @@ public sealed class CliArgs
     private static readonly Dictionary<string, string[]> Flags = new(StringComparer.Ordinal)
     {
         ["plan-only"] = ["run"],
+        ["skip-plan"] = ["run"],
         ["include-uncommitted"] = ["run"],
         ["force-claude"] = ["run"],
         ["help"] = ["*"],
@@ -153,10 +154,11 @@ public sealed class CliArgs
           doctor                     Check git, codex, dsh and claude
 
         Options for run:
-          --test <cmd>               Test command (default: .capataz.json testCommand)
-          --build <cmd>              Build command (default: .capataz.json buildCommand)
+          --test <cmd>               Test command (default: .capataz.json testCommand, else detected)
+          --build <cmd>              Build command (default: .capataz.json buildCommand, else detected)
           --workers a,b              Allowed workers (default: .capataz.json workers)
           --plan-only                Only plan; do not run subtasks
+          --skip-plan                No lead: one subtask with the whole request (first allowed worker)
           --base <ref>               Base ref (default: HEAD)
           --worker <name>            Skip the lead: run one task with this worker (needs --test)
           --include-uncommitted      Include uncommitted and untracked files (temporary commit)
