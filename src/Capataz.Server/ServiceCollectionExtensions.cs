@@ -79,11 +79,21 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<TaskOrchestrator>();
         services.AddSingleton<TaskService>();
         services.AddSingleton<CapatazInitializer>();
-        services.AddSingleton(sp => new TaskRunner(
-            sp.GetRequiredService<TaskQueue>(),
-            sp.GetRequiredService<TaskOrchestrator>(),
-            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.MaxConcurrency,
-            sp.GetRequiredService<ILogger<TaskRunner>>()));
+        services.AddSingleton(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            var available = ConcurrencyPlanner.AvailableMemoryBytes();
+            var concurrency = ConcurrencyPlanner.Decide(
+                o.MaxConcurrency, o.AutoConcurrency, available, o.ConcurrencyReserveMb, o.ConcurrencyPerWorkerMb);
+            sp.GetRequiredService<ILogger<TaskRunner>>().LogInformation(
+                "Concurrency: {Concurrency} (configured {Configured}, auto {Auto}, free RAM {FreeMb} MB)",
+                concurrency, o.MaxConcurrency, o.AutoConcurrency, available is null ? "unknown" : (available.Value / 1048576).ToString());
+            return new TaskRunner(
+                sp.GetRequiredService<TaskQueue>(),
+                sp.GetRequiredService<TaskOrchestrator>(),
+                concurrency,
+                sp.GetRequiredService<ILogger<TaskRunner>>());
+        });
 
         services.AddSingleton<ILead>(sp =>
         {

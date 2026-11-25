@@ -13,6 +13,7 @@ public static class LeadPrompt
         // A cheap worker delivers small, precise steps; larger ones are where it fails.
         if (request.AllowedWorkers is [var only] && string.Equals(only, "dsh", StringComparison.OrdinalIgnoreCase))
         {
+            sb.AppendLine("- If the job is small (one main change, in a few files), return exactly ONE subtask, even though the worker is cheap. Small chained steps are only for a large job.");
             sb.AppendLine("- The only worker is a SMALL, CHEAP model. Break the job into SMALL steps: each subtask creates or edits at most 5 files and does one precise thing. A large job should have many subtasks (8 or more is fine), chained with dependsOn when one builds on another.");
             sb.AppendLine("- Each step must leave the project compiling once its dependencies are merged, with its own tests when it adds behaviour. Add new types and members before the code that uses them.");
             sb.AppendLine("- In each description, spell out what to do so that no design decision is left to the worker: the files, the types and signatures, the behaviour, and an existing file to follow as an example.");

@@ -10,7 +10,16 @@ public sealed class CapatazOptions
     /// <summary>Overrides the data directory (default: %LOCALAPPDATA%\Capataz or ~/.local/share/capataz).</summary>
     public string? DataDirectory { get; set; }
 
-    public int MaxConcurrency { get; set; } = 2;
+    public int MaxConcurrency { get; set; } = 4;
+
+    /// <summary>Limits MaxConcurrency at startup to what the free RAM supports.</summary>
+    public bool AutoConcurrency { get; set; } = true;
+
+    /// <summary>RAM (MB) kept free for the system when AutoConcurrency is on.</summary>
+    public long ConcurrencyReserveMb { get; set; } = 2048;
+
+    /// <summary>RAM (MB) assumed per concurrent worker when AutoConcurrency is on.</summary>
+    public long ConcurrencyPerWorkerMb { get; set; } = 1536;
 
     /// <summary>Loopback port the server listens on.</summary>
     public int Port { get; set; } = 5317;
@@ -153,13 +162,13 @@ public sealed class LeadOptions
     public string Executable { get; set; } = "claude";
     public bool Lean { get; set; } = true;
     public string? Model { get; set; } = "sonnet";
-    public string? Effort { get; set; } = "medium";
+    public string? Effort { get; set; } = "low";
 
     /// <summary>Model used from the 2nd plan attempt onwards.</summary>
     public string? EscalationModel { get; set; } = "opus";
 
     /// <summary>0 = no limit.</summary>
-    public int MaxTurns { get; set; } = 30;
+    public int MaxTurns { get; set; } = 15;
 
     public decimal? MaxBudgetUsd { get; set; }
 

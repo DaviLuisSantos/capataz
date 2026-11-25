@@ -25,6 +25,7 @@ public sealed class LeadWorkersTests
         string Prompt(params string[] workers) => LeadPrompt.Build(new LeadRequest("r", "do it", workers, null, null));
 
         Assert.Contains("SMALL steps", Prompt("dsh"));
+        Assert.Contains("exactly ONE subtask", Prompt("dsh"));
         Assert.DoesNotContain("SMALLEST number", Prompt("dsh"));
         Assert.Contains("SMALLEST number", Prompt("dsh", "codex"));
     }
