@@ -24,7 +24,8 @@ public sealed class RepairEngine(
     DataPaths paths,
     IOptions<CapatazOptions> options,
     TimeProvider? clock = null,
-    IBudgetGuard? budget = null) : IRepairEngine
+    IBudgetGuard? budget = null,
+    DependencySync? dependencySync = null) : IRepairEngine
 {
     private const string NeedsHuman = "needs_human";
 
@@ -208,6 +209,14 @@ public sealed class RepairEngine(
                 var committed = await worktrees.CommitAllAsync(worktree, $"capataz: repair {request.Branch}", ct).ConfigureAwait(false);
                 if (committed is null)
                     return new AttemptResult(null, tokens, cost, [], work.StepLimitHit ? WorkerFailures.MaxSteps : "no changes");
+                if (dependencySync is not null)
+                {
+                    var sync = await dependencySync.SyncAndCommitAsync(worktree, committed, null, ct).ConfigureAwait(false);
+                    var failedSync = sync.Runs.FirstOrDefault(r => !r.Succeeded);
+                    if (failedSync is not null)
+                        log?.LogWarning("Lockfile sync `{Command}` in '{Dir}' failed (exit {Exit}).", failedSync.Command, failedSync.Directory, failedSync.ExitCode);
+                    committed = sync.Commit;
+                }
                 commit = committed.Commit;
             }
 

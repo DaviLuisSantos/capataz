@@ -18,6 +18,8 @@ public static class EventTypes
     public const string WorkerStarted = "worker.started";
     public const string WorkerFinished = "worker.finished";
     public const string ChangesCommitted = "changes.committed";
+    /// <summary>The backend regenerated a lockfile after the worker changed a manifest (one event per folder).</summary>
+    public const string DependenciesSynced = "dependencies.synced";
     public const string VerifyStarted = "verify.started";
     public const string VerifyFinished = "verify.finished";
     public const string TaskCompleted = "task.completed";
@@ -64,6 +66,15 @@ public sealed record WorkerFinished(
     bool StepLimitHit = false);
 
 public sealed record ChangesCommitted(string Commit, IReadOnlyList<string> Files);
+
+public sealed record DependenciesSynced(
+    string Directory,
+    string Command,
+    bool Succeeded,
+    int ExitCode,
+    bool TimedOut,
+    long DurationMs,
+    IReadOnlyList<string> OutputTail);
 
 public sealed record VerifyStarted(string Command, string Commit);
 

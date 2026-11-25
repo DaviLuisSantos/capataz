@@ -262,6 +262,15 @@ is never lifted by it. Warnings (`budget.warning`) are emitted once per kind and
 
 **Fix.** A subtask that finishes without changing a file now triggers repair with `no_changes` instead of `build_failed`.
 
+**Lockfile sync** (`Capataz:DependencySync`). Workers only edit, so a worker that adds a dependency cannot update the
+lockfile. After a worker's (or repair's) commit, for each changed manifest that has the rule's lockfile next to it,
+the backend runs the rule's command in that folder, commits the result (`capataz: sync lockfiles`) and only then
+verifies. Each run is a `dependencies.synced` event; a failed sync does not stop the task (verification fails with
+the real error and goes to repair). Defaults: `package.json` + `package-lock.json` →
+`npm install --package-lock-only --ignore-scripts --no-audit --no-fund`; `package.json` + `pnpm-lock.yaml` →
+`pnpm install --lockfile-only --ignore-scripts`. `Enabled` (true), `TimeoutSeconds` (300), `Rules` (list of
+`{ Manifest, Lockfile, Command }`; configured rules replace the defaults).
+
 **Acceptance (2026-11-24, [docs/M3-acceptance.md](docs/M3-acceptance.md)).** 241 tests pass (3 real-CLI tests
 skipped without `CAPATAZ_REAL=1`). Real happy path: `Completed` in 51 s for US$ 0.239, peak RAM of the process
 tree 710 MB. The budget guard is tested with fake workers only.

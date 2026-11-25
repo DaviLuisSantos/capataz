@@ -145,6 +145,32 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Repair_that_changes_a_manifest_gets_its_lockfile_synced_before_verification()
+    {
+        // The branch has a lockfile; the repair worker edits the manifest; only a synced lockfile passes verification.
+        var seed = Path.Combine(_data.Path, "seed-lock");
+        await _worktrees.CreateWorktreeOnBranchAsync(_repo.Path, seed, Branch);
+        await File.WriteAllTextAsync(Path.Combine(seed, "deps.lock"), "old\n");
+        await _worktrees.CommitAllAsync(seed, "lockfile");
+        await _worktrees.RemoveWorktreeAsync(_repo.Path, seed);
+
+        var verify = OperatingSystem.IsWindows() ? "findstr /c:FIXED deps.lock" : "grep -q FIXED deps.lock";
+        var engine = new RepairEngine(
+            new WorkerRegistry([new FakeWorker(new FakeWorkerOptions { Name = "fixer", FileName = "deps.txt", Content = "FIXED\n" })]),
+            new FakeWorker(Bad("claude")), _worktrees, new Verifier(_worktrees), _store, _paths, Options.Create(new CapatazOptions()),
+            dependencySync: new DependencySync(TestDependencySync.Options, _worktrees));
+        var request = new RepairRequest("job-deps", "s1", RepairKind.SubtaskBuild, _repo.Path, Branch, "Add the dependency", "fixer", verify,
+            [], ["npm ci: lockfile out of sync"], [], null);
+
+        var outcome = await engine.RepairAsync(request, null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(1, outcome.RungUsed);
+        Assert.Equal("FIXED", (await _repo.Git.RunCheckedAsync(_repo.Path, ["show", $"{Branch}:deps.lock"])).Trim());
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
     public async Task Fixed_only_on_rung_2()
     {
         var engine = Engine(Bad("weak"), Fixer("claude"));

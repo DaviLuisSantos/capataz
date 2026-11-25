@@ -68,7 +68,8 @@ public sealed class CoreHarness : IAsyncDisposable
         var registry = new WorkerRegistry(workerOptions.Select(o => (IWorker)new FakeWorker(o)));
         Queue = new TaskQueue();
         var orchestrator = new TaskOrchestrator(
-            Store, Hub, registry, Worktrees, new Verifier(Worktrees), Paths, time, NullLogger<TaskOrchestrator>.Instance);
+            Store, Hub, registry, Worktrees, new Verifier(Worktrees), Paths, time, NullLogger<TaskOrchestrator>.Instance,
+            new DependencySync(TestDependencySync.Options, Worktrees));
         Options = new CapatazOptions();
         Guard = new BudgetGuard(Store, Microsoft.Extensions.Options.Options.Create(Options), time);
         Tasks = new TaskService(Store, Queue, registry, Worktrees, Guard);
