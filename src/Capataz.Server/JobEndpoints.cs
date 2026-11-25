@@ -47,7 +47,7 @@ public static class JobEndpoints
             if (wanted is not null && NormalizePath(s.RepoPath) != wanted)
                 continue;
             list.Add(new JobSummary(s.Id, s.Status, s.RepoPath, s.Prompt, s.EstimatedCostUsd, s.DurationMs, s.CreatedAt, s.IsTerminal,
-                s.Reason, s.FailureKind, s.SkipPlan, s.Unverified));
+                s.Reason, s.FailureKind, s.SkipPlan, s.Unverified, s.EscalatedTo));
         }
         return Results.Ok(list.OrderByDescending(j => j.CreatedAt));
     }

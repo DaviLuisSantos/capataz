@@ -123,6 +123,8 @@ public sealed class CliRunner(
 
         var repo = RepoConfig.Load(WorkingDirectory); // InvalidDataException -> exit 2
         var settings = RunSettings.Resolve(args, repo, WorkingDirectory);
+        if (settings.SkipPlan && settings.ForcePlan)
+            return Usage("Use either --plan or --skip-plan, not both.");
         if (settings.SkipPlan && settings.PlanOnly)
             return Usage("--skip-plan runs without a plan and cannot be combined with --plan-only.");
         if (settings.SkipPlan && settings.SingleWorker is not null)
@@ -176,21 +178,26 @@ public sealed class CliRunner(
     {
         var request = new CreateJobRequest(
             WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, s.Workers, baseRef,
-            s.PlanOnly ? true : null, s.ForceClaude ? true : null, s.SkipPlan ? true : null);
+            s.PlanOnly ? true : null, s.ForceClaude ? true : null,
+            s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null);
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine($"Job {created.Id} created.");
+        return await FollowJobAsync(client, created.Id, ct).ConfigureAwait(false);
+    }
 
+    private async Task<int> FollowJobAsync(CapatazClient client, string jobId, CancellationToken ct)
+    {
         var finished = await FollowAsync(
-            client, $"jobs/{created.Id}/events",
-            async () => (await client.GetJobAsync(created.Id, ct).ConfigureAwait(false)).IsTerminal,
+            client, $"jobs/{jobId}/events",
+            async () => (await client.GetJobAsync(jobId, ct).ConfigureAwait(false)).IsTerminal,
             ct).ConfigureAwait(false);
         if (!finished)
         {
-            stderr.WriteLine($"Lost the event stream; check with 'capataz status {created.Id}'.");
+            stderr.WriteLine($"Lost the event stream; check with 'capataz status {jobId}'.");
             return 1;
         }
 
-        var final = await client.GetJobAsync(created.Id, ct).ConfigureAwait(false);
+        var final = await client.GetJobAsync(jobId, ct).ConfigureAwait(false);
         stdout.WriteLine();
         stdout.WriteLine($"Job {final.Id}: {Reports.StatusLabel(final)}");
         if (final.Unverified)
@@ -204,6 +211,12 @@ public sealed class CliRunner(
                 stdout.WriteLine($"    {l}");
         }
         Reports.WriteJobFooter(stdout, final);
+        if (final.EscalatedTo is { Length: > 0 } next)
+        {
+            stdout.WriteLine();
+            stdout.WriteLine($"Escalated to planned job {next}");
+            return await FollowJobAsync(client, next, ct).ConfigureAwait(false);
+        }
         return final.Status is JobStatus.Completed or JobStatus.Planned ? 0 : 1;
     }
 

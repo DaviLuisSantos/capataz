@@ -17,7 +17,8 @@ public sealed record RunSettings(
     bool IncludeUncommitted,
     bool ForceClaude,
     bool SkipPlan = false,
-    string? DetectedKind = null)
+    string? DetectedKind = null,
+    bool ForcePlan = false)
 {
     public static RunSettings Resolve(CliArgs args, RepoConfig? repo, string? workingDirectory = null)
     {
@@ -42,7 +43,8 @@ public sealed record RunSettings(
             args.Has("include-uncommitted"),
             args.Has("force-claude"),
             args.Has("skip-plan"),
-            kind);
+            kind,
+            args.Has("plan"));
     }
 
     private static string? Pick(string? cli, string? repo) =>

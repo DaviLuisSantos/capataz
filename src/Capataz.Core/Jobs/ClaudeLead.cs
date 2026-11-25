@@ -25,7 +25,12 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
             "--no-session-persistence",
         };
         if (options.Lean) args.Add("--safe-mode");
-        if (!string.IsNullOrWhiteSpace(options.Model)) { args.Add("--model"); args.Add(options.Model); }
+        args.Add("--exclude-dynamic-system-prompt-sections");
+        var model = !string.IsNullOrWhiteSpace(request.Model) ? request.Model : options.Model;
+        if (!string.IsNullOrWhiteSpace(model)) { args.Add("--model"); args.Add(model); }
+        if (!string.IsNullOrWhiteSpace(options.Effort)) { args.Add("--effort"); args.Add(options.Effort); }
+        if (options.MaxTurns > 0) { args.Add("--max-turns"); args.Add(options.MaxTurns.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+        if (options.MaxBudgetUsd is { } budget) { args.Add("--max-budget-usd"); args.Add(budget.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
 
         var spec = new ProcessSpec
         {
@@ -52,7 +57,7 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
         if (result.Cancelled) return Fail("Lead was cancelled.", ms);
         if (result.TimedOut) return Fail($"Lead timed out after {options.TimeoutSeconds}s.", ms);
 
-        return Parse(stdout.ToString(), result.ExitCode, stderr.ToString(), ms, options.Lean, options.Model);
+        return Parse(stdout.ToString(), result.ExitCode, stderr.ToString(), ms, options.Lean, model);
     }
 
     /// <summary>Parses the final JSON printed by `claude -p --output-format json`.</summary>
@@ -79,31 +84,19 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
 
             var isError = root.TryGetProperty("is_error", out var ie) && ie.ValueKind == JsonValueKind.True;
             var resultText = root.TryGetProperty("result", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
+            if (root.TryGetProperty("subtype", out var st) && st.ValueKind == JsonValueKind.String
+                && st.GetString() == "error_max_turns")
+                return new LeadResult(null, "Lead hit max turns before producing a plan.", usage);
             if (isError || exitCode != 0)
                 return new LeadResult(null, $"Lead failed (exit {exitCode}): {Clip(resultText ?? stderr)}", usage);
 
             if (root.TryGetProperty("structured_output", out var so) && so.ValueKind == JsonValueKind.Object)
-                return FromPlanJson(so.GetRawText(), usage);
+                return LeadPlanParser.FromJson(so.GetRawText(), usage);
 
             if (resultText is not null)
-                return FromPlanJson(StripFences(resultText), usage);
+                return LeadPlanParser.FromJson(LeadPlanParser.StripFences(resultText), usage);
 
             return new LeadResult(null, "Lead answer had neither structured_output nor result.", usage);
-        }
-    }
-
-    private static LeadResult FromPlanJson(string json, LeadUsage usage)
-    {
-        try
-        {
-            var plan = JsonSerializer.Deserialize<Plan>(json, CapatazJson.Options);
-            if (plan?.Subtasks is null)
-                return new LeadResult(null, "Lead plan has no 'subtasks' array.", usage);
-            return new LeadResult(plan, null, usage);
-        }
-        catch (JsonException e)
-        {
-            return new LeadResult(null, $"Lead plan could not be parsed: {e.Message}", usage);
         }
     }
 
@@ -128,7 +121,11 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
             if (r.TryGetProperty("duration_ms", out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetInt64(out var dm))
                 duration = dm;
         }
-        return new LeadUsage(tokens, cost, duration, model, lean);
+        int? turns = null;
+        if (root is { ValueKind: JsonValueKind.Object } rt
+            && rt.TryGetProperty("num_turns", out var nt) && nt.ValueKind == JsonValueKind.Number && nt.TryGetInt32(out var n))
+            turns = n;
+        return new LeadUsage(tokens, cost, duration, model, lean, turns, "claude");
     }
 
     private static long Long(JsonElement el, string name) =>
@@ -142,18 +139,6 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
         return line ?? text;
     }
 
-    internal static string StripFences(string text)
-    {
-        var t = text.Trim();
-        if (!t.StartsWith("```", StringComparison.Ordinal)) return t;
-        var nl = t.IndexOf('\n');
-        if (nl < 0) return t;
-        t = t[(nl + 1)..];
-        var end = t.LastIndexOf("```", StringComparison.Ordinal);
-        if (end >= 0) t = t[..end];
-        return t.Trim();
-    }
-
     private static string Clip(string? s)
     {
         s = (s ?? "").Trim();
@@ -161,5 +146,5 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
     }
 
     private LeadResult Fail(string error, long ms) =>
-        new(null, error, new LeadUsage(null, null, ms, options.Model, options.Lean));
+        new(null, error, new LeadUsage(null, null, ms, options.Model, options.Lean, null, "claude"));
 }

@@ -53,15 +53,8 @@ public class BudgetFlowTests
         return (jobId, job);
     }
 
-    private static JobRunner RunnerFor(CoreHarness h, FakeLead lead)
-    {
-        var options = Microsoft.Extensions.Options.Options.Create(h.Options);
-        return new JobRunner(
-            lead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
-            new JobIntegrator(h.Worktrees, h.Paths, h.Store),
-            new JobVerifier(new Verifier(h.Worktrees), h.Store, options, h.Paths),
-            h.Repair, h.Worktrees, h.Paths, h.Guard);
-    }
+    private static JobRunner RunnerFor(CoreHarness h, FakeLead lead, FakeLead? fallback = null) =>
+        h.CreateJobRunner(lead, fallback);
 
     private static async Task<JobState> FoldAsync(CoreHarness h, string jobId) =>
         JobProjection.Fold(await h.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow);
@@ -120,6 +113,29 @@ public class BudgetFlowTests
         Assert.Equal(JobStatus.Failed, state.Status);
         Assert.Equal("budget_exceeded", state.FailureKind);
         var blocked = (await h.JobStreamEventsAsync(jobId)).Single(e => e.Type == JobEventTypes.BudgetBlocked).GetPayload<BudgetBlocked>();
+        Assert.Equal(("claude_day", "refused"), (blocked.Kind, blocked.Action));
+    }
+
+    [Fact]
+    public async Task A_refused_claude_call_plans_with_the_reserve_lead_when_there_is_one()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await HarnessAsync(b => b.ClaudeCallsPerDay = 1);
+        await SeedClaudeCallAsync(h);
+        var (jobId, job) = await CreateJobAsync(h, repo, ["fake"]);
+        var lead = new FakeLead().Enqueue(new Plan([S("A", "fake")]));
+        var reserve = new FakeLead("codex").Enqueue(new Plan([S("A", "fake")]));
+
+        await RunnerFor(h, lead, reserve).RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.Equal(0, lead.Calls);
+        var request = Assert.Single(reserve.Requests);
+        Assert.Null(request.Model); // the reserve lead picks its own model
+        var state = await FoldAsync(h, jobId);
+        Assert.Equal(JobStatus.Completed, state.Status);
+        var events = await h.JobStreamEventsAsync(jobId);
+        Assert.Equal("codex", events.Single(e => e.Type == JobEventTypes.PlanRequested).GetPayload<PlanRequested>().Lead);
+        var blocked = events.Single(e => e.Type == JobEventTypes.BudgetBlocked).GetPayload<BudgetBlocked>();
         Assert.Equal(("claude_day", "refused"), (blocked.Kind, blocked.Action));
     }
 

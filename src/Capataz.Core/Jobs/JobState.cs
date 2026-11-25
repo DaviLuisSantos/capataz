@@ -48,6 +48,9 @@ public sealed record JobState
     public bool PlanOnly { get; init; }
     public bool ForceClaude { get; init; }
     public bool SkipPlan { get; init; }
+    public bool EscalateOnFailure { get; init; }
+    public string? EscalatedFrom { get; init; }
+    public string? EscalatedTo { get; init; }
     public Plan? Plan { get; init; }
     public IReadOnlyList<AddedDependency> AddedDependencies { get; init; } = [];
     public IReadOnlyList<LeadUsage> PlanAttempts { get; init; } = [];
@@ -106,6 +109,7 @@ public static class JobProjection
         var repairCost = 0m;
         var escalationCost = 0m;
         var repairTokens = ZeroTokens;
+        string? escalatedTo = null;
 
         foreach (var e in events.Skip(1))
         {
@@ -115,6 +119,12 @@ public static class JobProjection
                 if (rf.Rung >= 2) escalationCost += rf.CostUsd ?? 0m;
                 else repairCost += rf.CostUsd ?? 0m;
                 if (rf.Tokens is not null) repairTokens = repairTokens.Add(rf.Tokens);
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.JobEscalated)
+            {
+                escalatedTo = e.GetPayload<JobEscalated>().NewJobId;
                 continue;
             }
 
@@ -231,6 +241,9 @@ public static class JobProjection
             PlanOnly = created.PlanOnly,
             ForceClaude = created.ForceClaude,
             SkipPlan = created.SkipPlan,
+            EscalateOnFailure = created.EscalateOnFailure,
+            EscalatedFrom = created.EscalatedFrom,
+            EscalatedTo = escalatedTo,
             Plan = plan,
             AddedDependencies = added,
             PlanAttempts = attempts,

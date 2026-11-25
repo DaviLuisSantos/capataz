@@ -14,6 +14,7 @@ public static class JobEventTypes
     public const string JobCompleted = "job.completed";
     public const string JobFailed = "job.failed";
     public const string JobCancelled = "job.cancelled";
+    public const string JobEscalated = "job.escalated";
     public const string IntegrationStarted = "integration.started";
     public const string IntegrationMerged = "integration.merged";
     public const string IntegrationConflict = "integration.conflict";
@@ -39,11 +40,14 @@ public sealed record JobCreated(
     string BaseCommit,
     bool PlanOnly,
     bool ForceClaude = false,
-    bool SkipPlan = false);
+    bool SkipPlan = false,
+    bool EscalateOnFailure = false,
+    string? EscalatedFrom = null,
+    string? PriorFailure = null);
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError);
 
-public sealed record LeadUsage(TokenUsage? Tokens, decimal? CostUsd, long DurationMs, string? Model, bool Lean);
+public sealed record LeadUsage(TokenUsage? Tokens, decimal? CostUsd, long DurationMs, string? Model, bool Lean, int? Turns = null, string? Provider = null);
 
 public sealed record PlanCreated(
     int Attempt,
@@ -76,6 +80,8 @@ public sealed record JobFailed(
     IReadOnlyList<string>? LastTestOutput = null);
 
 public sealed record JobCancelled(string Reason, IReadOnlyList<string> CompletedSubtasks);
+
+public sealed record JobEscalated(string NewJobId, string Reason);
 
 public sealed record IntegrationStarted(string Branch, IReadOnlyList<string> Branches);
 
