@@ -7,6 +7,15 @@ namespace Capataz.Tests;
 public class JobListReportTests
 {
     [Fact]
+    public void JobList_MarksAPartialDelivery()
+    {
+        var job = new JobSummary("a", JobStatus.Completed, "/r", "p", 0m, 0, DateTimeOffset.UtcNow, true, Partial: "the rest");
+        var w = new StringWriter();
+        Reports.WriteJobList(w, [job]);
+        Assert.Contains(" partial ", w.ToString());
+    }
+
+    [Fact]
     public void JobList_KeepsFullPromptAndAlignsColumns()
     {
         var p1 = string.Concat(Enumerable.Repeat("add a very long feature description ", 6)).Trim();

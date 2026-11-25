@@ -210,6 +210,9 @@ public sealed class CliRunner(
         if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
             return 2;
 
+        if (await client.TryRemoteBehindAsync(WorkingDirectory, ct).ConfigureAwait(false) is { } behind)
+            stderr.WriteLine($"Warning: {Reports.BehindMessage(behind)}.");
+
         return settings.SingleWorker is not null
             ? await RunSingleTaskAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false)
             : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, ct).ConfigureAwait(false);
@@ -246,6 +249,8 @@ public sealed class CliRunner(
             stderr.WriteLine("Warning: completed WITHOUT verification: there was no test command, so nothing was tested.");
         if (final.Warning is not null)
             stderr.WriteLine($"Warning: {final.Warning}");
+        foreach (var warning in Reports.DeliveryWarnings(final))
+            stderr.WriteLine($"Warning: {warning}");
         if (final.Reason is not null)
             stdout.WriteLine($"  reason: {final.Reason}{(final.FailureKind is not null ? $" [{final.FailureKind}]" : "")}");
         if (final.Status == JobStatus.Failed && final.LastTestOutput.Count > 0)

@@ -69,6 +69,39 @@ public sealed class TempGitRepo : IDisposable
     public void Dispose() => _dir.Dispose();
 }
 
+/// <summary>A repository whose main branch tracks a local bare repository holding one commit more than it.</summary>
+public sealed class BehindRepo : IDisposable
+{
+    private readonly TempDir _dir = new("capataz-remote");
+
+    public TempGitRepo Local { get; private set; } = null!;
+
+    /// <summary>The commit on origin/main that the checkout lacks.</summary>
+    public string RemoteCommit { get; private set; } = "";
+
+    public static async Task<BehindRepo> CreateAsync()
+    {
+        var repo = new BehindRepo { Local = await TempGitRepo.CreateAsync() };
+        var git = repo.Local.Git;
+        var path = repo.Local.Path;
+        var bare = System.IO.Path.Combine(repo._dir.Path, "origin.git");
+        await git.RunCheckedAsync(repo._dir.Path, ["init", "-q", "--bare", "-b", "main", bare]);
+        await git.RunCheckedAsync(path, ["remote", "add", "origin", bare]);
+        await git.RunCheckedAsync(path,
+            ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "remote only"]);
+        repo.RemoteCommit = (await git.RunCheckedAsync(path, ["rev-parse", "HEAD"])).Trim();
+        await git.RunCheckedAsync(path, ["push", "-q", "-u", "origin", "main"]);
+        await git.RunCheckedAsync(path, ["reset", "-q", "--hard", "HEAD~1"]);
+        return repo;
+    }
+
+    public void Dispose()
+    {
+        Local.Dispose();
+        _dir.Dispose();
+    }
+}
+
 /// <summary>
 /// Worker whose behaviour depends on how many times it was called: it writes the file returned by
 /// <see cref="FileForCall"/> for the n-th call (1-based), or nothing when that is null. Costs 0.05 USD per call.

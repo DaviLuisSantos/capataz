@@ -1,3 +1,4 @@
+using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 
 namespace Capataz.Core.Api;
@@ -21,7 +22,10 @@ public sealed record JobSummary(
     bool Question = false,
     string? Warning = null,
     RouteDecision? Decision = null,
-    bool NoChanges = false);
+    bool NoChanges = false,
+    string? Partial = null,
+    bool ContextCut = false,
+    RemoteBehind? Behind = null);
 
 public sealed record MergeResponse(string Status, string? Branch, string? Commit, string? Message);
 

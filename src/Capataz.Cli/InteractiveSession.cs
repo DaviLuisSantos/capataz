@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using Capataz.Core.Api;
+using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 
 namespace Capataz.Cli;
@@ -339,6 +340,8 @@ public sealed class InteractiveSession(
 
         if (!continuing)
             await WarnUncommittedAsync().ConfigureAwait(false);
+        if (await client.TryRemoteBehindAsync(settings.RepoPath, CancellationToken.None).ConfigureAwait(false) is { } behind)
+            stderr.WriteLine($"Aviso: {BehindText(behind)}.");
 
         var request = continuing
             // The server inherits repo, commands and workers from the job it continues.
@@ -374,6 +377,12 @@ public sealed class InteractiveSession(
                 _lastInterruptAt = DateTime.MinValue;
             }
         }
+    }
+
+    private static string BehindText(RemoteBehind behind)
+    {
+        var commit = behind.RemoteCommit.Length > 10 ? behind.RemoteCommit[..10] : behind.RemoteCommit;
+        return $"o checkout esta atras de {behind.Upstream} (commit remoto {commit}): os workers nao veem os commits mais novos; considere 'git pull'";
     }
 
     private async Task WarnUncommittedAsync()
@@ -429,6 +438,12 @@ public sealed class InteractiveSession(
             stderr.WriteLine("Aviso: concluido SEM verificacao: nao havia comando de teste, entao nada foi testado.");
         if (final.Warning is not null)
             stderr.WriteLine($"Aviso: {final.Warning}");
+        if (final.Partial is { } left)
+            stderr.WriteLine($"Aviso: entregue PARCIALMENTE, falta: {left}");
+        if (final.ContextCut)
+            stderr.WriteLine("Aviso: a conversa anterior era longa demais e foi cortada: os workers viram so a parte mais recente.");
+        if (final.Behind is { } behind)
+            stderr.WriteLine($"Aviso: {BehindText(behind)}.");
         if (final.Reason is not null)
             stdout.WriteLine($"  motivo: {final.Reason}{(final.FailureKind is not null ? $" [{final.FailureKind}]" : "")}");
         if (final.Status == JobStatus.Failed && final.LastTestOutput.Count > 0)

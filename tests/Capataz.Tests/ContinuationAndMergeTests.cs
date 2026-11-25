@@ -3,8 +3,11 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Api;
+using Capataz.Core.Events;
 using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
 using Capataz.Tests.Support;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Capataz.Tests;
 
@@ -85,14 +88,17 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         Assert.Equal(JobStatus.Completed, job.Status);
         Assert.Equal("Now add the second file", job.Prompt);
 
-        var description = Assert.Single(job.Plan!.Subtasks).Description;
-        Assert.StartsWith("Now add the second file", description);
-        Assert.Contains("This continues an earlier request that is already applied on this base: Add the first file", description);
+        Assert.Equal("Now add the second file", Assert.Single(job.Plan!.Subtasks).Description);
+        var prompt = (await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(job.Id))
+            .Single(e => e.Type == EventTypes.TaskCreated).GetPayload<TaskCreated>().Prompt;
+        Assert.Contains("already applied on this base)\nAdd the first file", prompt);
+        Assert.Contains("Wrote a.txt.", prompt);
 
         // The new job only adds what it did itself; the first job's file is already part of its base.
         var diff = await _client.GetJobDiffAsync(job.Id);
         Assert.Contains("b.txt", diff);
-        Assert.DoesNotContain("a.txt", diff);
+        // The fake worker writes its prompt, which quotes the earlier answer, so only the changed files are checked.
+        Assert.DoesNotContain("diff --git a/a.txt", diff);
     }
 
     [Fact]

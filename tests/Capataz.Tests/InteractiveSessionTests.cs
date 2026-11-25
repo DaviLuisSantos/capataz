@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Capataz.Cli;
 using Capataz.Core.Api;
+using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Tests.Support;
 
@@ -233,6 +234,40 @@ public class InteractiveSessionTests : IAsyncLifetime
         await runner.RunAsync(["chat"], CancellationToken.None);
 
         Assert.Contains("Aviso: step limit reached: partial work delivered", stderr.ToString());
+    }
+
+    [Fact]
+    public async Task Partial_cut_conversation_and_remote_behind_are_reported_in_the_outcome()
+    {
+        var (runner, server, stdout, stderr) = Setup("first\n/sair\n");
+        server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", JobStatus.Completed) with
+            {
+                Partial = "items 2 and 3", ContextCut = true, Behind = new RemoteBehind("origin/main", "0123456789abcdef"),
+            });
+
+        await runner.RunAsync(["chat"], CancellationToken.None);
+
+        Assert.Contains("Job job-1: completed (unverified, partial)", stdout.ToString());
+        var text = stderr.ToString();
+        Assert.Contains("entregue PARCIALMENTE, falta: items 2 and 3", text);
+        Assert.Contains("foi cortada", text);
+        Assert.Contains("atras de origin/main (commit remoto 0123456789)", text);
+    }
+
+    [Fact]
+    public async Task Every_request_checks_the_remote_before_creating_the_job()
+    {
+        var (runner, server, _, stderr) = Setup("first\nsecond\n/sair\n");
+        server.Routes["GET ui/remote"] = _ => FakeCapatazHandler.Json(
+            new { behind = new RemoteBehind("origin/main", "0123456789abcdef") });
+
+        await runner.RunAsync(["chat"], CancellationToken.None);
+
+        var calls = server.Requests.Select(r => $"{r.Method.Method} {r.Path}")
+            .Where(c => c is "GET ui/remote" or "POST jobs").ToArray();
+        Assert.Equal(new[] { "GET ui/remote", "POST jobs", "GET ui/remote", "POST jobs" }, calls);
+        Assert.Contains("atras de origin/main", stderr.ToString());
     }
 
     private static JobState AnsweredQuestion(string id, string answer) =>

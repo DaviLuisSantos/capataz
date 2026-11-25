@@ -15,7 +15,8 @@ public static class LeadPrompt
         sb.AppendLine("- Each subtask is built on its own before integration. Set \"verifyAlone\": false only for a subtask that cannot compile until other subtasks are merged (it is then checked only at integration); otherwise true.");
         sb.AppendLine("- Subtasks that can run in parallel must NOT touch the same files. If two subtasks need the same file, make one depend on the other via dependsOn.");
         sb.AppendLine("- \"files\" must list every file the subtask creates or edits (paths relative to the repository root, using forward slashes).");
-        sb.AppendLine("- Each subtask needs a short unique id, a title, a self-contained description (the worker sees only its own subtask and the job prompt), and an acceptance criterion.");
+        sb.AppendLine("- Each subtask needs a short unique id, a title, a self-contained description (the worker sees only its own subtask, the job prompt and the earlier conversation, when there is one), and an acceptance criterion.");
+        sb.AppendLine("- The job may be followed by the earlier conversation it continues. Use it to resolve what the job refers to, cover every item the job asks for, and name in each description the items that subtask handles.");
         sb.AppendLine($"- Pick \"worker\" only from this list: {string.Join(", ", request.AllowedWorkers)}. The list is ordered from the cheapest to the most expensive worker; prefer the cheapest one that can do the subtask.");
         sb.AppendLine("- Workers only edit files. They do not run tests, builds or any command that compiles or executes the project; verification happens afterwards.");
         if (!string.IsNullOrWhiteSpace(request.BuildCommand))

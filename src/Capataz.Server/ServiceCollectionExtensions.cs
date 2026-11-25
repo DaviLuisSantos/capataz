@@ -52,6 +52,7 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IWorkerHistory>()));
         services.AddSingleton(new GitClient());
         services.AddSingleton<WorktreeManager>();
+        services.AddSingleton(sp => new RemoteChecker(sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ProjectStore>();
         services.AddSingleton(FolderPickers.Create());
         // The tail must be able to hold what the repair prompts and job.verify.finished report.

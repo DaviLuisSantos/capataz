@@ -9,12 +9,13 @@ public static class SubtaskPrompt
     public static string Build(SubtaskRunRequest request)
     {
         if (request.Question)
-            return BuildQuestion(request.JobPrompt, request.RepoMap);
+            return BuildQuestion(request.JobPrompt, request.RepoMap, request.Context);
 
         var s = request.Subtask;
         var sb = new StringBuilder();
         sb.AppendLine("You are implementing one subtask of a larger job. Other subtasks are handled separately; do only this one.");
         sb.AppendLine();
+        AppendConversation(sb, request.Context);
         sb.AppendLine("## Overall job (context only)");
         sb.AppendLine(request.JobPrompt.Trim());
         sb.AppendLine();
@@ -31,15 +32,33 @@ public static class SubtaskPrompt
         sb.AppendLine("## Acceptance criteria");
         sb.AppendLine(s.Acceptance.Trim());
         sb.AppendLine();
+        sb.AppendLine(WorkerStatus.Instruction);
         sb.Append(WorkerPrompts.EditOnly);
         return sb.ToString();
     }
 
-    private static string BuildQuestion(string question, string? repoMap)
+    /// <summary>The section that hands the earlier jobs of the thread to a worker or to the lead.</summary>
+    internal static string ConversationBlock(string context) =>
+        "## Earlier conversation\n"
+        + "Earlier requests of this thread and the final messages given to them, oldest first. Use it to resolve what the "
+        + "current request refers to, for example every item of a list it asks to carry out. What the request does not "
+        + "refer to is background only.\n\n"
+        + context.Trim();
+
+    private static void AppendConversation(StringBuilder sb, string? context)
+    {
+        if (string.IsNullOrWhiteSpace(context))
+            return;
+        sb.AppendLine(ConversationBlock(context));
+        sb.AppendLine();
+    }
+
+    private static string BuildQuestion(string question, string? repoMap, string? context)
     {
         var sb = new StringBuilder();
         sb.AppendLine("Answer the question below about the code in this repository.");
         sb.AppendLine();
+        AppendConversation(sb, context);
         sb.AppendLine("## Question");
         sb.AppendLine(question.Trim());
         sb.AppendLine();
@@ -59,6 +78,7 @@ public static class SubtaskPrompt
             sb.AppendLine(repoMap);
             sb.AppendLine();
         }
+        sb.AppendLine(WorkerStatus.Instruction);
         sb.Append(WorkerPrompts.ReadOnly);
         return sb.ToString();
     }

@@ -141,7 +141,7 @@ public class NoChangesTests
 
         var prompt = (await h.SubtaskEventsAsync(jobId, "main"))
             .Single(e => e.Type == EventTypes.TaskCreated).GetPayload<TaskCreated>().Prompt;
-        Assert.Contains("This continues an earlier question: Rename the thing", prompt);
+        Assert.Contains("### Earlier request (no file was changed)\nRename the thing", prompt);
         Assert.Contains("Nothing to do.", prompt);
         Assert.DoesNotContain("already applied on this base", prompt);
     }

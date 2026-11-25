@@ -156,16 +156,18 @@ public sealed class TaskOrchestrator(
             }
             commit = sync.Commit;
         }
+        var report = WorkerStatus.Parse(result.FinalMessage);
         if (commit is null)
         {
             if (result.StepLimitHit)
-                return StepLimitFailure(result.FinalMessage);
+                return StepLimitFailure(report.Message);
             if (result.ExitCode != 0)
                 return Failed($"Worker exited with code {result.ExitCode} without changing any file.");
             // An answer without changes is a legitimate result (nothing needed to change); silence is not.
-            return string.IsNullOrWhiteSpace(result.FinalMessage)
+            return string.IsNullOrWhiteSpace(report.Message)
                 ? Failed("Worker finished without changing any file.")
-                : new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, WorkerFailures.NoChangesWarning, NoChanges: true));
+                : new Terminal(EventTypes.TaskCompleted,
+                    new TaskCompleted(true, false, WorkerFailures.NoChangesWarning, NoChanges: true, Partial: report.Partial));
         }
         await AppendAsync(taskId, EventTypes.ChangesCommitted, new ChangesCommitted(commit.Commit, commit.Files)).ConfigureAwait(false);
 
@@ -174,13 +176,14 @@ public sealed class TaskOrchestrator(
 
         // No command: nothing to verify; the task is approved without verification.
         if (string.IsNullOrWhiteSpace(state.TestCommand))
-            return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, warning));
+            return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, Partial: report.Partial));
 
         var passed = await VerifyAsync(state, state.TestCommand, commit.Commit, timeout, cancellationToken).ConfigureAwait(false);
         // A rejected partial work stays on the branch, so a repair can continue from it.
         if (!passed && result.StepLimitHit)
-            return StepLimitFailure(result.FinalMessage);
-        return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(passed, true, warning));
+            return StepLimitFailure(report.Message);
+        return new Terminal(EventTypes.TaskCompleted,
+            new TaskCompleted(passed, true, warning, Partial: passed ? report.Partial : null));
     }
 
     /// <summary>
@@ -211,15 +214,16 @@ public sealed class TaskOrchestrator(
         // The final message is the model's unfinished text here, not a failure reason.
         if (result.StepLimitHit)
             return StepLimitFailure(null);
-        var answered = !string.IsNullOrWhiteSpace(result.FinalMessage);
+        var report = WorkerStatus.Parse(result.FinalMessage);
+        var answered = !string.IsNullOrWhiteSpace(report.Message);
         if (result.ExitCode != 0)
         {
             return Failed(answered
-                ? $"Worker exited with code {result.ExitCode}: {result.FinalMessage}"
+                ? $"Worker exited with code {result.ExitCode}: {report.Message}"
                 : $"Worker exited with code {result.ExitCode} without an answer.");
         }
         return answered
-            ? new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false))
+            ? new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, Partial: report.Partial))
             : Failed("Worker finished without an answer.");
     }
 
@@ -270,13 +274,23 @@ public sealed class TaskOrchestrator(
         hub.Publish(StreamEvent.Transient(state.Id, EventTypes.WorkerActivity, time.GetUtcNow(),
             JsonSerializer.SerializeToElement(activity, JsonSerializerOptions.Web), state.JobId, state.SubtaskId));
 
+    /// <summary>The message goes on git's command line, which Windows limits; a longer body is cut.</summary>
+    private const int CommitBodyMaxChars = 4000;
+
     /// <summary>The subject is the task's title (a subtask's title) when it has one, else the prompt's first line.</summary>
     internal static string CommitMessage(string taskId, string? title, string prompt)
     {
         var subject = (string.IsNullOrWhiteSpace(title) ? prompt : title).Split('\n', 2)[0].Trim();
         if (subject.Length > 60)
             subject = subject[..60] + "…";
-        return $"capataz: {subject}\n\nTask {taskId}\n\n{prompt.Trim()}\n";
+        var body = prompt.Trim();
+        if (body.Length > CommitBodyMaxChars)
+        {
+            // Never between the two halves of a surrogate pair.
+            var length = char.IsHighSurrogate(body[CommitBodyMaxChars - 1]) ? CommitBodyMaxChars - 1 : CommitBodyMaxChars;
+            body = body[..length] + "…";
+        }
+        return $"capataz: {subject}\n\nTask {taskId}\n\n{body}\n";
     }
 }
 

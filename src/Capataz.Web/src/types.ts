@@ -19,6 +19,12 @@ export interface RouteDecision {
   source: 'haiku' | 'rules';
 }
 
+/** The checkout is behind its upstream branch. */
+export interface RemoteBehind {
+  upstream: string;
+  remoteCommit: string;
+}
+
 export interface JobSummary {
   id: string;
   status: JobStatus;
@@ -39,6 +45,12 @@ export interface JobSummary {
   warning?: string | null;
   decision?: RouteDecision | null;
   noChanges?: boolean;
+  /** What the workers said is left to do; absent when all of it was done. */
+  partial?: string | null;
+  /** The earlier conversation did not fit and was cut. */
+  contextCut?: boolean;
+  /** The checkout was behind its upstream when the job was created. */
+  behind?: RemoteBehind | null;
 }
 
 export interface TokenUsage {
@@ -59,6 +71,7 @@ export interface SubtaskState {
   reason?: string | null;
   files: string[];
   warning?: string | null;
+  partial?: string | null;
 }
 
 export interface PlanSubtask {

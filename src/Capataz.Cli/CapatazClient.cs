@@ -5,6 +5,7 @@ using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Api;
 using Capataz.Core.Budget;
+using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Stats;
 
@@ -24,6 +25,8 @@ public sealed class CapatazClient : IDisposable
 {
     public const string DefaultUrl = "http://127.0.0.1:5317";
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>The server gives the remote 5 s; the warning is not worth waiting much longer than that.</summary>
+    private static readonly TimeSpan RemoteTimeout = TimeSpan.FromSeconds(8);
 
     private readonly HttpClient _http;
 
@@ -63,6 +66,29 @@ public sealed class CapatazClient : IDisposable
             return null;
         }
     }
+
+    /// <summary>
+    /// GET /ui/remote: the upstream the checkout at <paramref name="path"/> is behind. Null when it is not behind and
+    /// also when the check fails for any reason: it is only a warning and never gets in the way of a request.
+    /// </summary>
+    public async Task<RemoteBehind?> TryRemoteBehindAsync(string path, CancellationToken ct)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(RemoteTimeout);
+            var url = $"ui/remote?path={Uri.EscapeDataString(path)}";
+            var response = await SendAsync<RemoteResponse>(HttpMethod.Get, url, null, cts.Token).ConfigureAwait(false);
+            return response.Behind is { Upstream: not null, RemoteCommit: not null } behind ? behind : null;
+        }
+        catch (Exception ex) when (ex is ApiException or HttpRequestException or OperationCanceledException or JsonException or IOException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
+    private sealed record RemoteResponse(RemoteBehind? Behind);
 
     public Task<JobState> CreateJobAsync(CreateJobRequest request, CancellationToken ct) =>
         SendAsync<JobState>(HttpMethod.Post, "jobs", request, ct);

@@ -3,7 +3,7 @@ using Capataz.Core.Events;
 namespace Capataz.Core.Jobs;
 
 public sealed record RouteRequest(string Prompt, string RepoPath, IReadOnlyList<string> Candidates, bool ForceClaude, string? PreviousPrompt = null,
-    bool AutoWorkers = true);
+    bool AutoWorkers = true, string? Conversation = null);
 
 /// <summary>Highest usage of a worker's subscription limits.</summary>
 public sealed record QuotaSignal(string Worker, double UsedPercent, string Window, DateTimeOffset? ResetsAt);

@@ -20,6 +20,7 @@ public sealed record SubtaskRunRequest(
     bool Question = false,
     string? RepoMap = null,
     string? Model = null,
-    string? Effort = null);
+    string? Effort = null,
+    string? Context = null);
 
 public sealed record SubtaskOutcome(string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false);

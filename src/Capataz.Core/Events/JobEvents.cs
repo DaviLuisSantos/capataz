@@ -1,3 +1,4 @@
+using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Workers;
 
@@ -47,7 +48,9 @@ public sealed record JobCreated(
     string? PriorFailure = null,
     string? ContinuesFrom = null,
     bool Question = false,
-    RouteDecision? Decision = null);
+    RouteDecision? Decision = null,
+    bool ContextCut = false,
+    RemoteBehind? Behind = null);
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError);
 

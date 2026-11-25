@@ -1,6 +1,7 @@
 using System.Globalization;
 using Capataz.Core.Api;
 using Capataz.Core.Budget;
+using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Stats;
 
@@ -15,9 +16,33 @@ public static class Reports
         return char.ToLowerInvariant(name[0]) + name[1..];
     }
 
-    /// <summary>Status name, with "completed (unverified)" for a job that finished without a test command.</summary>
-    public static string StatusLabel(JobState job) =>
-        job.Unverified ? "completed (unverified)" : StatusName(job.Status);
+    /// <summary>
+    /// Status name, with "completed (unverified)" for a job that finished without a test command and
+    /// "completed (partial)" for one whose worker left something undone.
+    /// </summary>
+    public static string StatusLabel(JobState job) => (job.Unverified, job.Partial is not null) switch
+    {
+        (true, true) => "completed (unverified, partial)",
+        (true, false) => "completed (unverified)",
+        (false, true) => "completed (partial)",
+        _ => StatusName(job.Status),
+    };
+
+    public const string ContextCutMessage =
+        "the earlier conversation was too long and was cut: the workers saw only its most recent part";
+
+    public static string PartialMessage(string left) => $"delivered PARTIALLY, still to do: {left}";
+
+    public static string BehindMessage(RemoteBehind behind) =>
+        $"the checkout is behind {behind.Upstream} (remote commit {Short(behind.RemoteCommit)}): the workers do not see the newer commits; consider 'git pull'";
+
+    /// <summary>The job's delivery warnings: partial delivery, cut conversation and checkout behind its remote.</summary>
+    public static IEnumerable<string> DeliveryWarnings(JobState job)
+    {
+        if (job.Partial is { } left) yield return PartialMessage(left);
+        if (job.ContextCut) yield return ContextCutMessage;
+        if (job.Behind is { } behind) yield return BehindMessage(behind);
+    }
 
     /// <summary>The router's decision in one line (shared by <c>run</c>, <c>chat</c> and <c>status</c>).</summary>
     public static string DecisionLine(bool question, string worker, string? model, string? effort, bool plan, string source)
@@ -41,7 +66,7 @@ public static class Reports
         }
         w.WriteLine($"{"ID",-32} {"STATUS",-10} {"COST",9} {"TIME",8}  {"CREATED (UTC)",-16}  PROMPT");
         foreach (var j in jobs)
-            w.WriteLine($"{j.Id,-32} {(j.Unverified ? "unverified" : StatusName(j.Status)),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {(j.Warning is { } warning ? $"[warning: {warning}] " : "")}{OneLine(j.Prompt)}");
+            w.WriteLine($"{j.Id,-32} {(j.Partial is not null ? "partial" : j.Unverified ? "unverified" : StatusName(j.Status)),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {(j.Warning is { } warning ? $"[warning: {warning}] " : "")}{OneLine(j.Prompt)}");
     }
 
     private static string OneLine(string text) =>
@@ -54,6 +79,8 @@ public static class Reports
             w.WriteLine("  WARNING:   nothing was tested (no test command)");
         if (s.Warning is not null)
             w.WriteLine($"  WARNING:   {s.Warning}");
+        foreach (var warning in DeliveryWarnings(s))
+            w.WriteLine($"  WARNING:   {warning}");
         w.WriteLine($"  repo:      {s.RepoPath}");
         w.WriteLine($"  prompt:    {Clip(s.Prompt, 100)}");
         w.WriteLine($"  base:      {s.BaseRef} ({Short(s.BaseCommit)})");

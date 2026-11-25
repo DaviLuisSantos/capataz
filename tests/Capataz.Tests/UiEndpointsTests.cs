@@ -231,6 +231,33 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
         Assert.Equal(CommandSources.Saved, info.CommandSource);
     }
 
+    // ---- remote ----
+
+    [Fact]
+    public async Task Remote_reports_the_upstream_commit_the_checkout_lacks()
+    {
+        using var repo = await BehindRepo.CreateAsync();
+
+        var json = await _client.GetFromJsonAsync<JsonElement>($"/ui/remote?path={Uri.EscapeDataString(repo.Local.Path)}", CapatazJson.Options);
+
+        var behind = json.GetProperty("behind");
+        Assert.Equal("origin/main", behind.GetProperty("upstream").GetString());
+        Assert.Equal(repo.RemoteCommit, behind.GetProperty("remoteCommit").GetString());
+    }
+
+    [Fact]
+    public async Task Remote_answers_an_explicit_null_without_a_warning_and_requires_a_path()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+
+        var response = await _client.GetAsync($"/ui/remote?path={Uri.EscapeDataString(repo.Path)}");
+        var missing = await _client.GetAsync("/ui/remote");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(JsonValueKind.Null, (await JsonAsync(response)).GetProperty("behind").ValueKind);
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+    }
+
     // ---- jobs ----
 
     [Fact]

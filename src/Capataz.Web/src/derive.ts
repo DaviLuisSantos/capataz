@@ -45,7 +45,7 @@ export const summaryOf = (j: JobState): JobSummary => ({
   durationMs: j.durationMs, createdAt: j.createdAt, isTerminal: j.isTerminal, reason: j.reason, failureKind: j.failureKind,
   skipPlan: j.skipPlan, unverified: j.unverified, escalatedTo: j.escalatedTo, continuesFrom: j.continuesFrom,
   integrationBranch: j.integrationBranch, question: j.question, warning: j.warning,
-  decision: j.decision, noChanges: j.noChanges,
+  decision: j.decision, noChanges: j.noChanges, partial: j.partial, contextCut: j.contextCut, behind: j.behind,
 });
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {
@@ -63,6 +63,7 @@ export interface StatusInfo {
 export function statusOf(j: JobSummary, replanned = false): StatusInfo {
   switch (j.status) {
     case 'completed':
+      if (j.partial) return { text: 'entregue parcialmente', tone: 'warn' };
       if (stepLimited(j.warning)) return { text: 'entregue com aviso', tone: 'warn' };
       if (j.question || j.noChanges) return { text: 'respondido', tone: 'ok' };
       return j.unverified ? { text: 'sem verificação', tone: 'warn' } : { text: 'aprovado', tone: 'ok' };
