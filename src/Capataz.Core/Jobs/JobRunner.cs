@@ -1,3 +1,4 @@
+using System.Text;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
@@ -26,7 +27,8 @@ public sealed class JobRunner(
     DataPaths paths,
     IBudgetGuard? budget = null,
     ILead? fallbackLead = null,
-    IJobEscalator? escalator = null)
+    IJobEscalator? escalator = null,
+    IRouteSignals? signals = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -112,6 +114,9 @@ public sealed class JobRunner(
 
         var leadPrompt = WithConversation(job.Prompt, context);
         var repoMap = await RepoMapAsync(job, ct).ConfigureAwait(false);
+        var (workers, workerSignals) = await LeadWorkersAsync(job, ct).ConfigureAwait(false);
+        // The lead explores the commit the job starts from, which may differ from what the repository has checked out.
+        await using var checkout = await LeadCheckoutAsync(jobId, job, ct).ConfigureAwait(false);
 
         for (var attempt = 1; attempt <= MaxPlanAttempts; attempt++)
         {
@@ -147,7 +152,8 @@ public sealed class JobRunner(
             {
                 result = await active.PlanAsync(
                     new LeadRequest(
-                        job.RepoPath, leadPrompt, job.AllowedWorkers, job.BuildCommand, previousError, model, repoMap, job.PriorFailure),
+                        checkout.Directory, leadPrompt, workers, job.BuildCommand, previousError, model, repoMap, job.PriorFailure,
+                        workerSignals),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -166,7 +172,7 @@ public sealed class JobRunner(
                 continue;
             }
 
-            var validation = PlanValidator.Validate(result.Plan, job.AllowedWorkers);
+            var validation = PlanValidator.Validate(result.Plan, workers);
             if (validation.IsValid && validation.Plan is { } valid)
             {
                 await AppendAsync(jobId, JobEventTypes.PlanCreated,
@@ -189,6 +195,80 @@ public sealed class JobRunner(
         return leadOptions.RepoMap
             ? await RepoMap.BuildAsync(_git, job.RepoPath, job.BaseCommit, leadOptions.RepoMapMaxChars, ct).ConfigureAwait(false)
             : null;
+    }
+
+    /// <summary>
+    /// The workers offered to the lead, with their quota and history. When Capataz chose them (the request named none), a
+    /// worker close to its quota is left out unless none would remain, and the routed one is listed first.
+    /// </summary>
+    private async Task<(IReadOnlyList<string> Workers, string? Signals)> LeadWorkersAsync(JobCreated job, CancellationToken ct)
+    {
+        var current = RouteSignals.Empty;
+        try
+        {
+            if (signals is not null)
+                current = await signals.GetAsync(job.RepoPath, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not read the worker signals of {Repo}", job.RepoPath);
+        }
+
+        var router = options.Value.Router;
+        var auto = job.Decision?.AutoWorkers == true;
+        IReadOnlyList<string> workers = job.AllowedWorkers;
+        if (auto)
+        {
+            var within = workers.Where(w => !current.Quotas.Any(q =>
+                string.Equals(q.Worker, w, StringComparison.OrdinalIgnoreCase) && q.UsedPercent >= router.WarnAtPercent)).ToList();
+            if (within.Count > 0)
+                workers = within;
+            workers = [.. workers.OrderBy(w => string.Equals(w, job.Decision!.Worker, StringComparison.OrdinalIgnoreCase) ? 0 : 1)];
+        }
+
+        var text = new StringBuilder();
+        ClaudeRouter.AppendSignals(text, workers, auto, current, router.WarnAtPercent);
+        return (workers, text.Length == 0 ? null : text.ToString().Trim());
+    }
+
+    /// <summary>A throwaway checkout of the base commit for the lead; the repository itself when it cannot be made.</summary>
+    private async Task<LeadCheckout> LeadCheckoutAsync(string jobId, JobCreated job, CancellationToken ct)
+    {
+        var path = Path.Combine(paths.WorktreesDirectory, $"lead-{jobId[^Math.Min(8, jobId.Length)..]}");
+        try
+        {
+            if (Directory.Exists(path))
+                await worktrees.RemoveWorktreeAsync(job.RepoPath, path, CancellationToken.None).ConfigureAwait(false);
+            await worktrees.CreateDetachedWorktreeAsync(job.RepoPath, path, job.BaseCommit, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Job {JobId}: the lead reads the repository as checked out", jobId);
+            return new LeadCheckout(job.RepoPath, null);
+        }
+
+        return new LeadCheckout(path, async () =>
+        {
+            try
+            {
+                await worktrees.RemoveWorktreeAsync(job.RepoPath, path, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not remove the lead worktree {Path}", path);
+            }
+        });
+    }
+
+    private sealed class LeadCheckout(string path, Func<Task>? remove) : IAsyncDisposable
+    {
+        public string Directory => path;
+
+        public async ValueTask DisposeAsync()
+        {
+            if (remove is not null)
+                await remove().ConfigureAwait(false);
+        }
     }
 
     private static JobCreated WithIssues(JobCreated job) =>

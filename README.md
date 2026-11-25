@@ -513,6 +513,12 @@ them with `gh issue view` (up to 10, 20 s each) when the job is created and hand
 the workers, because not every worker has a shell or network access. An issue that cannot be read is reported in that
 text and does not stop the job. Follow-ups that refer to issues without numbers rely on the conversation context.
 
+## What the lead receives
+
+The lead explores a throwaway checkout of the job's base commit, and receives the quota and history of the workers it
+may use. When Capataz chose the workers (the request named none), a worker at or above `Router:WarnAtPercent` is left
+out of the plan unless no other remains, and the routed worker is listed first.
+
 ## Layout
 
 - `src/Capataz.Core` — domain: events and fold, workers (`IWorker`: `dsh`, `codex`, `claude`, fake), router, lead,

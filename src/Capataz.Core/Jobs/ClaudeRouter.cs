@@ -268,7 +268,7 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         p.AppendLine("question or a small or single change. When the request orders to carry out a list with several");
         p.AppendLine("independent items, including a list given earlier in the conversation, set plan=true.");
         p.AppendLine("reason: one short sentence, in the language of the request.");
-        AppendSignals(p, request, signals ?? RouteSignals.Empty, warnAtPercent);
+        AppendSignals(p, request.Candidates, request.AutoWorkers, signals ?? RouteSignals.Empty, warnAtPercent);
 
         if (!string.IsNullOrWhiteSpace(request.PreviousPrompt))
         {
@@ -297,9 +297,11 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         return p.ToString();
     }
 
-    private static void AppendSignals(StringBuilder p, RouteRequest request, RouteSignals signals, double warnAtPercent)
+    /// <summary>Quota and history of the given workers as prompt text, also used for the lead. Nothing without signals.</summary>
+    internal static void AppendSignals(
+        StringBuilder p, IReadOnlyList<string> candidates, bool autoWorkers, RouteSignals signals, double warnAtPercent)
     {
-        bool Candidate(string worker) => request.Candidates.Any(c => Is(c, worker));
+        bool Candidate(string worker) => candidates.Any(c => Is(c, worker));
         var quotas = signals.Quotas.Where(q => Candidate(q.Worker)).ToList();
         var history = signals.History.Where(h => Candidate(h.Worker)).ToList();
 
@@ -314,7 +316,7 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
                     : "";
                 p.AppendLine(string.Create(CultureInfo.InvariantCulture,
                     $"- {q.Worker}: {q.UsedPercent:0.#}% used (window: {q.Window}{reset})"));
-                if (request.AutoWorkers && q.UsedPercent >= warnAtPercent)
+                if (autoWorkers && q.UsedPercent >= warnAtPercent)
                     p.AppendLine($"  {q.Worker} is close to its limit: prefer another worker.");
             }
         }
