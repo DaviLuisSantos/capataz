@@ -63,7 +63,11 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.MaxConcurrency,
             sp.GetRequiredService<ILogger<TaskRunner>>()));
 
-        services.AddSingleton<ILead>(sp => new ClaudeLead(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Lead));
+        services.AddSingleton<ILead>(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            return CreateLead(o, o.Lead.Provider) ?? CreateLead(o, "claude")!;
+        });
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
         // The escalation worker is deliberately not an IWorker: it must never reach the WorkerRegistry (the lead cannot pick it).
         services.AddSingleton(sp => new ClaudeWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.ClaudeWorker));
@@ -82,7 +86,33 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>();
         services.AddSingleton<JobScheduler>();
-        services.AddSingleton<JobRunner>();
+        // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.
+        services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));
+        services.AddSingleton<IJobEscalator, JobEscalator>();
+        services.AddSingleton(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            var lead = sp.GetRequiredService<ILead>();
+            // The fallback must be the other provider: a Claude lead falls back to Codex and the reverse.
+            var fallback = o.Lead.Fallback is { } name && !string.IsNullOrWhiteSpace(name)
+                && !string.Equals(name.Trim(), lead.Name, StringComparison.OrdinalIgnoreCase)
+                    ? CreateLead(o, name.Trim())
+                    : null;
+            return new JobRunner(
+                lead,
+                sp.GetRequiredService<JobScheduler>(),
+                sp.GetRequiredService<IEventStore>(),
+                sp.GetRequiredService<IOptions<CapatazOptions>>(),
+                sp.GetRequiredService<ILogger<JobRunner>>(),
+                sp.GetRequiredService<JobIntegrator>(),
+                sp.GetRequiredService<JobVerifier>(),
+                sp.GetRequiredService<IRepairEngine>(),
+                sp.GetRequiredService<WorktreeManager>(),
+                sp.GetRequiredService<DataPaths>(),
+                sp.GetService<IBudgetGuard>(),
+                fallback,
+                sp.GetRequiredService<IJobEscalator>());
+        });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<JobService>();
 
@@ -93,6 +123,19 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<JobRunnerHostedService>();
         return services;
     }
+
+    /// <summary>The lead for a provider name ("claude" or "codex"); null for an unknown name.</summary>
+    private static ILead? CreateLead(CapatazOptions o, string? provider) => provider?.Trim().ToLowerInvariant() switch
+    {
+        "claude" => new ClaudeLead(o.Lead),
+        "codex" => new CodexLead(new CodexLeadOptions
+        {
+            Executable = o.CodexExecutable,
+            Model = o.Lead.CodexModel,
+            TimeoutSeconds = o.Lead.TimeoutSeconds,
+        }),
+        _ => null,
+    };
 }
 
 internal sealed class InitializerHostedService(CapatazInitializer initializer) : IHostedService

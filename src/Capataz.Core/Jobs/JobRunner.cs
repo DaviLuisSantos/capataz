@@ -22,12 +22,19 @@ public sealed class JobRunner(
     IRepairEngine repairEngine,
     WorktreeManager worktrees,
     DataPaths paths,
-    IBudgetGuard? budget = null)
+    IBudgetGuard? budget = null,
+    ILead? fallbackLead = null,
+    IJobEscalator? escalator = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
     public const string CancelledReason = "cancelled";
     public const string NeedsHuman = "needs_human";
+
+    private const string CodexLeadName = "codex";
+    private const int EscalationOutputLines = 30;
+
+    private readonly GitClient _git = new();
 
     /// <param name="ct">Cancelled by a user cancel or by the shutdown.</param>
     /// <param name="shutdown">Tells a shutdown apart from a user cancel.</param>
@@ -55,6 +62,8 @@ public sealed class JobRunner(
             else
             {
                 var reason = $"{result.FailureReason ?? "job failed"}; completed: [{string.Join(", ", result.Completed)}]";
+                if (result.FailureKind != JobScheduler.BudgetExceeded)
+                    await EscalateAsync(jobId, job, reason, []).ConfigureAwait(false);
                 await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed, result.FailureKind)).ConfigureAwait(false);
             }
         }
@@ -79,31 +88,51 @@ public sealed class JobRunner(
             return plan;
         }
 
-        var lean = options.Value.Lead.Lean;
+        var leadOptions = options.Value.Lead;
+        var lean = leadOptions.Lean;
         var attempts = new List<LeadUsage>();
         string? previousError = null;
 
+        string? repoMap = null;
+        if (leadOptions.RepoMap)
+            repoMap = await RepoMap.BuildAsync(_git, job.RepoPath, job.BaseCommit, leadOptions.RepoMapMaxChars, ct).ConfigureAwait(false);
+
         for (var attempt = 1; attempt <= MaxPlanAttempts; attempt++)
         {
-            if (budget is not null)
+            var active = lead;
+            var useFallback = false;
+            // Only a call to Claude is gated by the budget.
+            if (budget is not null && !IsCodex(lead))
             {
                 var decision = await budget.CheckClaudeCallAsync(jobId, job.ForceClaude, ct).ConfigureAwait(false);
                 if (decision.Action == BudgetAction.Refuse)
                 {
-                    var why = decision.Reason ?? JobScheduler.BudgetExceeded;
-                    await AppendAsync(jobId, JobEventTypes.JobFailed,
-                        new JobFailed($"plan not requested: {why}", [], JobScheduler.BudgetExceeded)).ConfigureAwait(false);
-                    return null;
+                    if (fallbackLead is null)
+                    {
+                        var why = decision.Reason ?? JobScheduler.BudgetExceeded;
+                        await AppendAsync(jobId, JobEventTypes.JobFailed,
+                            new JobFailed($"plan not requested: {why}", [], JobScheduler.BudgetExceeded)).ConfigureAwait(false);
+                        return null;
+                    }
+                    active = fallbackLead;
+                    useFallback = true;
                 }
             }
 
-            await AppendAsync(jobId, JobEventTypes.PlanRequested, new PlanRequested(attempt, lead.Name, lean, previousError)).ConfigureAwait(false);
+            // The fallback lead picks its own model; Codex never gets a Claude model name.
+            string? model = useFallback || IsCodex(active)
+                ? null
+                : attempt == 1 ? leadOptions.Model : leadOptions.EscalationModel ?? leadOptions.Model;
+
+            await AppendAsync(jobId, JobEventTypes.PlanRequested, new PlanRequested(attempt, active.Name, lean, previousError)).ConfigureAwait(false);
 
             LeadResult result;
             try
             {
-                result = await lead.PlanAsync(
-                    new LeadRequest(job.RepoPath, job.Prompt, job.AllowedWorkers, job.BuildCommand, previousError), ct).ConfigureAwait(false);
+                result = await active.PlanAsync(
+                    new LeadRequest(
+                        job.RepoPath, job.Prompt, job.AllowedWorkers, job.BuildCommand, previousError, model, repoMap, job.PriorFailure),
+                    ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -180,7 +209,7 @@ public sealed class JobRunner(
             var repair = await repairEngine.RepairAsync(request, logger, ct).ConfigureAwait(false);
             if (!repair.Succeeded || repair.Commit is null)
             {
-                await FailNeedsHumanAsync(jobId, result.Completed, $"merge of {conflictBranch} conflicted and could not be repaired", repair.LastOutput).ConfigureAwait(false);
+                await FailNeedsHumanAsync(jobId, job, result.Completed, $"merge of {conflictBranch} conflicted and could not be repaired", repair.LastOutput).ConfigureAwait(false);
                 return;
             }
 
@@ -215,7 +244,7 @@ public sealed class JobRunner(
                 var repair = await repairEngine.RepairAsync(request, logger, ct).ConfigureAwait(false);
                 if (!repair.Succeeded || repair.Commit is null)
                 {
-                    await FailNeedsHumanAsync(jobId, result.Completed, "integration tests failed and could not be repaired",
+                    await FailNeedsHumanAsync(jobId, job, result.Completed, "integration tests failed and could not be repaired",
                         repair.LastOutput.Count > 0 ? repair.LastOutput : verification.OutputTail).ConfigureAwait(false);
                     return;
                 }
@@ -230,7 +259,7 @@ public sealed class JobRunner(
                 }
                 if (!verification.Passed)
                 {
-                    await FailNeedsHumanAsync(jobId, result.Completed, "integration tests still fail after the repair", verification.OutputTail).ConfigureAwait(false);
+                    await FailNeedsHumanAsync(jobId, job, result.Completed, "integration tests still fail after the repair", verification.OutputTail).ConfigureAwait(false);
                     return;
                 }
             }
@@ -248,10 +277,36 @@ public sealed class JobRunner(
             throw new InvalidOperationException($"The repair commit {commit} is not the tip of {branch}.");
     }
 
-    private Task FailNeedsHumanAsync(string jobId, IReadOnlyList<string> completed, string detail, IReadOnlyList<string> lastOutput)
+    private async Task FailNeedsHumanAsync(
+        string jobId, JobCreated job, IReadOnlyList<string> completed, string detail, IReadOnlyList<string> lastOutput)
     {
         logger.LogWarning("Job {JobId} needs a human: {Detail}", jobId, detail);
-        return AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(NeedsHuman, completed, NeedsHuman, lastOutput));
+        await EscalateAsync(jobId, job, detail, lastOutput).ConfigureAwait(false);
+        await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(NeedsHuman, completed, NeedsHuman, lastOutput)).ConfigureAwait(false);
+    }
+
+    private static bool IsCodex(ILead l) => string.Equals(l.Name, CodexLeadName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A job that skipped the plan and failed gets one planned retry as a new job. The job.escalated event is written
+    /// before the terminal job.failed, so whoever reads the finished job already sees where it went.
+    /// </summary>
+    private async Task EscalateAsync(string jobId, JobCreated job, string reason, IReadOnlyList<string> lastOutput)
+    {
+        if (escalator is null || !job.SkipPlan || !job.EscalateOnFailure || !options.Value.Lead.EscalateSkipPlanFailures)
+            return;
+
+        try
+        {
+            var newJobId = await escalator.EscalateAsync(
+                jobId, job, reason, [.. lastOutput.TakeLast(EscalationOutputLines)], CancellationToken.None).ConfigureAwait(false);
+            if (newJobId is not null)
+                await AppendAsync(jobId, JobEventTypes.JobEscalated, new JobEscalated(newJobId, reason)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Job {JobId} could not be escalated", jobId);
+        }
     }
 
     private sealed record ContinueResult(string Commit, string? ConflictBranch, IReadOnlyList<string> ConflictFiles);

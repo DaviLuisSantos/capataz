@@ -1,0 +1,28 @@
+using Capataz.Core.Events;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>
+/// Retries a failed no-plan job as a new job that goes through the lead. The new job never escalates again, and it
+/// carries the failure reason and the tail of the output so the lead can plan around what went wrong.
+/// </summary>
+/// <remarks>The service is lazy because the job runner (which calls this) is part of the service's own dependency chain.</remarks>
+public sealed class JobEscalator(Lazy<JobService> service) : IJobEscalator
+{
+    private const int MaxOutputLines = 30;
+
+    public async Task<string?> EscalateAsync(
+        string jobId, JobCreated job, string reason, IReadOnlyList<string> lastOutput, CancellationToken ct)
+    {
+        var failure = string.Join('\n', new[] { reason }.Concat(lastOutput.TakeLast(MaxOutputLines)));
+        var next = job with
+        {
+            SkipPlan = false,
+            EscalateOnFailure = false,
+            EscalatedFrom = jobId,
+            PriorFailure = failure,
+        };
+        var created = await service.Value.CreateFromAsync(next, ct).ConfigureAwait(false);
+        return created.Id;
+    }
+}

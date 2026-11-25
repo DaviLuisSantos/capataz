@@ -82,8 +82,27 @@ internal static class UsageCollector
         return records;
     }
 
-    private static UsageRecord Lead(LeadUsage u, DateTimeOffset at) =>
-        new(UsageRole.Lead, LeadName, false, u.Tokens?.InputTokens ?? 0, u.Tokens?.OutputTokens ?? 0, u.CostUsd ?? 0m, u.DurationMs, at, true);
+    public const string CodexLeadName = "codex-lead";
+
+    public static bool IsCodexLead(LeadUsage u) =>
+        string.Equals(u.Provider, "codex", StringComparison.OrdinalIgnoreCase);
+
+    public static IEnumerable<LeadUsage> LeadAttempts(IEnumerable<TaskEvent> events)
+    {
+        foreach (var e in events)
+        {
+            if (e.Type == JobEventTypes.PlanCreated)
+                foreach (var u in e.GetPayload<PlanCreated>().Attempts) yield return u;
+            else if (e.Type == JobEventTypes.PlanRejected)
+                foreach (var u in e.GetPayload<PlanRejected>().Attempts) yield return u;
+        }
+    }
+
+    private static UsageRecord Lead(LeadUsage u, DateTimeOffset at)
+    {
+        var codex = IsCodexLead(u);
+        return new(UsageRole.Lead, codex ? CodexLeadName : LeadName, false, u.Tokens?.InputTokens ?? 0, u.Tokens?.OutputTokens ?? 0, u.CostUsd ?? 0m, u.DurationMs, at, !codex);
+    }
 
     private static UsageRecord Make(UsageRole role, string worker, TokenUsage? tokens, decimal? cost, long durationMs, DateTimeOffset at, bool claudeCall, BudgetOptions budget) =>
         new(role, worker, IsMoneyWorker(budget, worker), tokens?.InputTokens ?? 0, tokens?.OutputTokens ?? 0, cost ?? 0m, durationMs, at, claudeCall);
@@ -160,7 +179,26 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
                 Sum(usage.Where(u => u.Role == UsageRole.Worker)),
                 Sum(usage.Where(u => u.Role == UsageRole.Escalation))),
             byWorker,
-            byDay);
+            byDay,
+            BuildLeadStats(events));
+    }
+
+    private static LeadStats? BuildLeadStats(IEnumerable<TaskEvent> events)
+    {
+        int plans = 0, turns = 0, codex = 0;
+        long cacheRead = 0, cacheWrite = 0;
+        var byModel = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var u in UsageCollector.LeadAttempts(events))
+        {
+            plans++;
+            turns += u.Turns ?? 0;
+            cacheRead += u.Tokens?.CachedInputTokens ?? 0;
+            cacheWrite += u.Tokens?.CacheWriteInputTokens ?? 0;
+            if (UsageCollector.IsCodexLead(u)) { codex++; continue; }
+            var model = string.IsNullOrWhiteSpace(u.Model) ? "unknown" : u.Model;
+            byModel[model] = byModel.GetValueOrDefault(model) + 1;
+        }
+        return plans == 0 ? null : new LeadStats(plans, turns, cacheRead, cacheWrite, byModel, codex);
     }
 
     private static string DateKey(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd");

@@ -189,6 +189,10 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 ### E. Depois do MVP
 
 - [ ] **Lead selecionável e mais barato.** O plano é mais de 95% do custo de um job.
+  Feito: lead Sonnet com esforço medium e `--max-turns` (Opus só nas tentativas seguintes); mapa do repo no prompt;
+  lead Codex (`Lead:Provider`) e reserva quando o orçamento recusa o Claude (`Lead:Fallback`); classificador que
+  pula o plano em pedidos pequenos e escalonamento para job planejado quando o job sem plano falha; `--plan`/`--skip-plan`;
+  linha do lead em `capataz stats`. Falta medir: A/B Sonnet × Opus nas tarefas T2–T4 do M4 e a % de cota por job.
 - [ ] Workers Copilot CLI e Antigravity CLI.
 - [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo).
 - [ ] Fila persistente (tarefas na fila se perdem num restart).

@@ -3,6 +3,7 @@ using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workers;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
@@ -25,7 +26,8 @@ public sealed class JobService(
     IEventStore store,
     WorktreeManager worktrees,
     WorkerRegistry workers,
-    JobRunnerHost host)
+    JobRunnerHost host,
+    IOptions<CapatazOptions>? options = null)
 {
     public static readonly IReadOnlyList<string> DefaultAllowedWorkers = ["dsh", "codex"];
 
@@ -38,7 +40,15 @@ public sealed class JobService(
             Error("prompt", "A prompt is required.");
         // The test command is optional: without one the job skips the final verification and ends "completed, unverified".
 
-        var skipPlan = request.SkipPlan ?? false;
+        // Without an explicit choice, the classifier skips planning for small single-action requests (and then also
+        // retries them through the lead if they fail). A plan-only job exists to produce a plan, so it is never skipped.
+        var autoSkipped = request.SkipPlan is null
+            && !(request.PlanOnly ?? false)
+            && (options?.Value.Lead.AutoSkipPlan ?? false)
+            && !string.IsNullOrWhiteSpace(request.Prompt)
+            && PlanHeuristic.ShouldSkipPlan(request.Prompt, out _);
+        var skipPlan = request.SkipPlan ?? autoSkipped;
+        var escalateOnFailure = request.EscalateOnFailure ?? autoSkipped;
         var allowed = new List<string>();
         IReadOnlyList<string> candidates = request.AllowedWorkers is { Count: > 0 } requested
             ? requested
@@ -77,7 +87,6 @@ public sealed class JobService(
         if (errors.Count > 0)
             throw new JobValidationException(errors);
 
-        var jobId = Guid.CreateVersion7().ToString("N");
         var job = new JobCreated(
             repoRoot!,
             request.Prompt!,
@@ -88,7 +97,15 @@ public sealed class JobService(
             baseCommit!,
             request.PlanOnly ?? false,
             request.ForceClaude ?? false,
-            skipPlan);
+            skipPlan,
+            escalateOnFailure);
+        return await CreateFromAsync(job, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Writes job.created for an already validated job and starts it (the repository is not checked again).</summary>
+    public async Task<JobState> CreateFromAsync(JobCreated job, CancellationToken ct = default)
+    {
+        var jobId = Guid.CreateVersion7().ToString("N");
         var created = await store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null), ct).ConfigureAwait(false);
         host.Start(jobId, job);
         return JobProjection.Fold([created], DateTimeOffset.UtcNow);

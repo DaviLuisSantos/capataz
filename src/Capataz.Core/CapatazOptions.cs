@@ -122,7 +122,31 @@ public sealed class LeadOptions
 {
     public string Executable { get; set; } = "claude";
     public bool Lean { get; set; } = true;
-    public string? Model { get; set; }
+    public string? Model { get; set; } = "sonnet";
+    public string? Effort { get; set; } = "medium";
+
+    /// <summary>Model used from the 2nd plan attempt onwards.</summary>
+    public string? EscalationModel { get; set; } = "opus";
+
+    /// <summary>0 = no limit.</summary>
+    public int MaxTurns { get; set; } = 30;
+
+    public decimal? MaxBudgetUsd { get; set; }
+
+    /// <summary>"claude" or "codex".</summary>
+    public string Provider { get; set; } = "claude";
+
+    /// <summary>Lead used when the budget refuses the Claude call; null = no fallback.</summary>
+    public string? Fallback { get; set; } = "codex";
+
+    public string? CodexModel { get; set; }
+    public bool RepoMap { get; set; } = true;
+    public int RepoMapMaxChars { get; set; } = 12000;
+
+    /// <summary>A classifier decides whether to skip planning when the request does not say.</summary>
+    public bool AutoSkipPlan { get; set; } = true;
+
+    public bool EscalateSkipPlanFailures { get; set; } = true;
     public int TimeoutSeconds { get; set; } = 300;
 }
 

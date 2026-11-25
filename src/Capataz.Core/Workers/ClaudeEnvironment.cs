@@ -15,7 +15,7 @@ public static class ClaudeEnvironment
     /// <summary>Variables removed from the child: <c>ANTHROPIC_API_KEY</c>, <c>CLAUDECODE</c> and every <c>CLAUDE_CODE_*</c> except the OAuth token.</summary>
     public static IReadOnlyList<string> Stripped(IDictionary? environment = null)
     {
-        var names = new List<string> { "ANTHROPIC_API_KEY", "CLAUDECODE" };
+        var names = new List<string> { "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "CLAUDECODE" };
         foreach (DictionaryEntry e in environment ?? Environment.GetEnvironmentVariables())
         {
             var name = (string)e.Key;

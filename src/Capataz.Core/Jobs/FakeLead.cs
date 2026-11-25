@@ -6,13 +6,13 @@ namespace Capataz.Core.Jobs;
 /// <summary>
 /// A scripted lead for tests and local experiments: answers come from a queue of plans or errors, one per call.
 /// </summary>
-public sealed class FakeLead : ILead
+public sealed class FakeLead(string name = "fake-lead") : ILead
 {
     private readonly Lock _gate = new();
     private readonly Queue<LeadResult> _responses = new();
     private readonly List<LeadRequest> _requests = [];
 
-    public string Name => "fake-lead";
+    public string Name => name;
 
     /// <summary>Simulated planning time; honours cancellation.</summary>
     public TimeSpan Delay { get; set; } = TimeSpan.Zero;
@@ -61,5 +61,5 @@ public sealed class FakeLead : ILead
                 : new LeadResult(null, "FakeLead has no queued response.", Usage());
     }
 
-    private static LeadUsage Usage() => new(new TokenUsage(100, 0, 0, 20, 0), 0.01m, 5, "fake-lead", false);
+    private LeadUsage Usage() => new(new TokenUsage(100, 0, 0, 20, 0), 0.01m, 5, name, false);
 }

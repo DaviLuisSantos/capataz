@@ -15,7 +15,10 @@ public sealed record LeadRequest(
     string Prompt,
     IReadOnlyList<string> AllowedWorkers,
     string? BuildCommand,
-    string? PreviousError);
+    string? PreviousError,
+    string? Model = null,
+    string? RepoMap = null,
+    string? PriorFailure = null);
 
 /// <summary>A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why.</summary>
 public sealed record LeadResult(Plan? Plan, string? Error, LeadUsage Usage);

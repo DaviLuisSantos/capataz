@@ -12,7 +12,10 @@ public static class PlanSchema
     /// <summary>Schema whose <c>worker</c> is an enum of the allowed workers (cheapest first).</summary>
     public static string For(IReadOnlyCollection<string> allowedWorkers) => Build(allowedWorkers);
 
-    private static string Build(IReadOnlyCollection<string>? workers)
+    /// <summary>Like <see cref="For"/>, but every property is required (OpenAI strict schemas demand it).</summary>
+    public static string ForStrict(IReadOnlyCollection<string> allowedWorkers) => Build(allowedWorkers, strict: true);
+
+    private static string Build(IReadOnlyCollection<string>? workers, bool strict = false)
     {
         static JsonObject Str() => new() { ["type"] = "string" };
         static JsonObject StrList() => new() { ["type"] = "array", ["items"] = Str() };
@@ -48,7 +51,7 @@ public static class PlanSchema
                 ["atomic"] = new JsonObject { ["type"] = "boolean" },
                 ["subtasks"] = new JsonObject { ["type"] = "array", ["minItems"] = 1, ["items"] = subtask },
             },
-            ["required"] = new JsonArray("atomic", "subtasks"),
+            ["required"] = strict ? new JsonArray("summary", "atomic", "subtasks") : new JsonArray("atomic", "subtasks"),
             ["additionalProperties"] = false,
         };
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = false });

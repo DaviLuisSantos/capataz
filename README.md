@@ -155,8 +155,29 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Dsh:Price:PeakMultiplier` | `2` | Applied inside `PeakWindowsUtc` (`["01:00-04:00","06:00-10:00"]`) on `PeakDays` (Mon-Fri), UTC |
 | `Capataz:Lead:Executable` | `claude` | The planner CLI (uses your Claude login, not an API key) |
 | `Capataz:Lead:Lean` | `true` | Adds `--safe-mode` (smaller context, cheaper); set `false` if your login fails in safe mode |
-| `Capataz:Lead:Model` | unset | Passed as `--model` when set |
+| `Capataz:Lead:Model` | `sonnet` | Passed as `--model` on the first planning attempt |
+| `Capataz:Lead:Effort` | `medium` | Passed as `--effort` when set |
+| `Capataz:Lead:EscalationModel` | `opus` | Model used from the 2nd planning attempt on |
+| `Capataz:Lead:MaxTurns` | `30` | `--max-turns` (0 = no limit); hitting it is a clear error ("lead hit max turns") |
+| `Capataz:Lead:MaxBudgetUsd` | unset | `--max-budget-usd` when set |
+| `Capataz:Lead:Provider` | `claude` | `claude` or `codex` (the lead can be Codex CLI, read-only, strict output schema) |
+| `Capataz:Lead:Fallback` | `codex` | Lead used when the budget refuses the Claude call; unset = no fallback |
+| `Capataz:Lead:CodexModel` | unset | Passed as `-m` to the Codex lead |
+| `Capataz:Lead:RepoMap` | `true` | Sends a map of the repository files (at the base commit) in the lead prompt, so it explores less |
+| `Capataz:Lead:RepoMapMaxChars` | `12000` | Size limit of the map (cut with `... (+N files)`) |
+| `Capataz:Lead:AutoSkipPlan` | `true` | A classifier decides whether to skip the plan when the request does not say |
+| `Capataz:Lead:EscalateSkipPlanFailures` | `true` | A failed job without plan (with `escalateOnFailure`) is rerun as a planned job |
 | `Capataz:Lead:TimeoutSeconds` | `300` | Time limit of one planning call |
+
+**Cheaper lead.** Planning is most of a job's cost, so the lead defaults to Sonnet with medium effort, and Opus is
+used only for retries. With `Provider = claude`, `Fallback = codex` keeps jobs planning when the Claude budget refuses
+the call (`plan.requested` records which lead ran). The classifier (`AutoSkipPlan`) skips the plan for short,
+single-action requests (up to 300 characters, no list markers, no broad-change words such as rename, refactor,
+migrate, "whole project", "and then", at most 2 files cited). A job skipped this way (or sent with
+`skipPlan: true` and `escalateOnFailure: true`) that fails is escalated: Capataz creates a new planned job linked to it
+(`escalatedTo` / `escalatedFrom`), passing the failure reason and the last output lines to the lead.
+`capataz stats` prints a lead line: plans (Codex plans counted apart and not as Claude calls), average turns, cache
+read/write tokens and plans by model.
 
 **Limitations.** A job that is running when the server stops is marked `failed` (`interrupted`); there is no
 resume. Parallel subtasks must not touch the same files; the validator serializes them when the lead declares it,
@@ -252,6 +273,9 @@ New routes: `GET /health`, `GET /jobs?limit=`, `GET /stats?from=&to=`, `GET /bud
 **Jobs without a plan.** `POST /jobs` accepts `"skipPlan": true`: the lead (Claude) is not called and its budget is
 not used; the job gets one subtask (`main`) that carries the whole prompt, run by the first of `allowedWorkers`
 (`dsh` when empty). `testCommand` is still required, and repair, integration and verification run as usual.
+Omit `skipPlan` to let the classifier decide; `escalateOnFailure` (default on for an automatic skip) reruns a failed
+unplanned job with a plan. CLI: `--plan` forces the lead, `--skip-plan` skips it (and escalates on failure); they
+cannot be combined. The CLI follows the planned job when the first one escalates ("Escalated to planned job <id>").
 
 Optional `<DataDirectory>/config.json` has the same shape as `appsettings.json`.
 

@@ -11,6 +11,14 @@ public sealed record DayStats(string Date, Totals Totals, int Jobs);
 
 public sealed record RoleStats(Totals Lead, Totals Workers, Totals Escalation);
 
+public sealed record LeadStats(
+    int Plans,
+    int Turns,
+    long CacheReadTokens,
+    long CacheWriteTokens,
+    IReadOnlyDictionary<string, int> PlansByModel,
+    int CodexPlans);
+
 public sealed record StatsReport(
     DateTimeOffset From,
     DateTimeOffset To,
@@ -20,7 +28,8 @@ public sealed record StatsReport(
     Totals Total,
     RoleStats ByRole,
     IReadOnlyList<WorkerStats> ByWorker,
-    IReadOnlyList<DayStats> ByDay);
+    IReadOnlyList<DayStats> ByDay,
+    LeadStats? Lead = null);
 
 public interface IStatsService
 {

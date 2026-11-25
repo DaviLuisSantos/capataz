@@ -20,6 +20,7 @@ public sealed class CliArgs
     {
         ["plan-only"] = ["run"],
         ["skip-plan"] = ["run"],
+        ["plan"] = ["run"],
         ["include-uncommitted"] = ["run"],
         ["force-claude"] = ["run"],
         ["help"] = ["*"],
@@ -158,7 +159,8 @@ public sealed class CliArgs
           --build <cmd>              Build command (default: .capataz.json buildCommand, else detected)
           --workers a,b              Allowed workers (default: .capataz.json workers)
           --plan-only                Only plan; do not run subtasks
-          --skip-plan                No lead: one subtask with the whole request (first allowed worker)
+          --skip-plan                No lead: one subtask with the whole request (first allowed worker); escalates to a plan on failure
+          --plan                     Force the lead to plan (default: a classifier decides)
           --base <ref>               Base ref (default: HEAD)
           --worker <name>            Skip the lead: run one task with this worker (needs --test)
           --include-uncommitted      Include uncommitted and untracked files (temporary commit)

@@ -22,8 +22,20 @@ public static class LeadPrompt
             sb.AppendLine($"- For context, the project is built with: {request.BuildCommand}");
         sb.AppendLine("- Answer only with the JSON object that matches the required schema.");
         sb.AppendLine();
+        if (!string.IsNullOrWhiteSpace(request.RepoMap))
+        {
+            sb.AppendLine("Repository map (files at the base commit) — use it instead of exploring; open only files you need:");
+            sb.AppendLine(request.RepoMap);
+            sb.AppendLine();
+        }
         sb.AppendLine("Job:");
         sb.AppendLine(request.Prompt);
+        if (!string.IsNullOrWhiteSpace(request.PriorFailure))
+        {
+            sb.AppendLine();
+            sb.AppendLine("A direct attempt without a plan already failed:");
+            sb.AppendLine(request.PriorFailure);
+        }
         if (!string.IsNullOrWhiteSpace(request.PreviousError))
         {
             sb.AppendLine();

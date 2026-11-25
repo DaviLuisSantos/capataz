@@ -116,20 +116,23 @@ public sealed class JobRunnerTests : IAsyncLifetime
 
     private async Task<(string JobId, List<TaskEvent> Events)> RunJobAsync(
         string[] subtasks, Dictionary<string, (string File, string Content)> files, string? testCommand,
-        CancellationToken ct = default)
+        CancellationToken ct = default, FakeLead? leadOverride = null, Func<JobCreated, JobCreated>? configureJob = null,
+        CapatazOptions? capatazOptions = null, IJobEscalator? escalator = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var job = new JobCreated(_repo.Path, "Build the thing", testCommand, null, ["fake"], "HEAD", _repo.InitialCommit, false);
+        if (configureJob is not null)
+            job = configureJob(job);
         await _store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null));
 
-        var lead = new FakeLead().Enqueue(new Plan([.. subtasks.Select(S)]));
-        var options = Options.Create(new CapatazOptions());
+        var lead = leadOverride ?? new FakeLead().Enqueue(new Plan([.. subtasks.Select(S)]));
+        var options = Options.Create(capatazOptions ?? new CapatazOptions());
         var scheduler = new JobScheduler(new FileWritingSubtaskRunner(this, files), _store, _repair);
         var runner = new JobRunner(
             lead, scheduler, _store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(_wt, _paths, _store),
             new JobVerifier(new Verifier(_wt), _store, options, _paths),
-            _repair, _wt, _paths);
+            _repair, _wt, _paths, escalator: escalator);
 
         await runner.RunAsync(jobId, job, ct, CancellationToken.None).WaitAsync(TestTimeout);
         return (jobId, [.. (await _store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)]);
@@ -276,6 +279,113 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Equal("needs_human", failed.FailureKind);
         Assert.NotNull(failed.LastTestOutput);
         Assert.Equal(2, events.Count(e => e.Type == JobEventTypes.JobVerifyFinished));
+    }
+
+    private sealed class RecordingEscalator(string? newJobId = "next-job") : IJobEscalator
+    {
+        public List<(string JobId, JobCreated Job, string Reason, IReadOnlyList<string> Output)> Calls { get; } = [];
+
+        public Task<string?> EscalateAsync(string jobId, JobCreated job, string reason, IReadOnlyList<string> lastOutput, CancellationToken ct)
+        {
+            lock (Calls)
+                Calls.Add((jobId, job, reason, lastOutput));
+            return Task.FromResult(newJobId);
+        }
+    }
+
+    private static JobCreated AsSkipPlan(JobCreated job, bool escalateOnFailure) =>
+        job with { SkipPlan = true, EscalateOnFailure = escalateOnFailure };
+
+    [Fact]
+    public async Task The_first_plan_uses_the_lead_model_and_the_retry_the_escalation_model()
+    {
+        var lead = new FakeLead().EnqueueError("not json").Enqueue(new Plan([S("A")]));
+
+        var (_, events) = await RunJobAsync(
+            [], Files(("A", "a.txt", "a\n")), null, leadOverride: lead,
+            configureJob: j => j with { PriorFailure = "the earlier run failed" });
+
+        Assert.Equal(2, lead.Calls);
+        var requests = lead.Requests;
+        Assert.Equal("sonnet", requests[0].Model);
+        Assert.Equal("opus", requests[1].Model);
+        Assert.Equal("not json", requests[1].PreviousError);
+        Assert.All(requests, r => Assert.Equal("the earlier run failed", r.PriorFailure));
+        Assert.Contains("README.md", requests[0].RepoMap);
+        Assert.Equal(JobEventTypes.JobCompleted, events[^1].Type);
+    }
+
+    [Fact]
+    public async Task The_retry_keeps_the_lead_model_without_an_escalation_model_and_the_map_can_be_turned_off()
+    {
+        var lead = new FakeLead().EnqueueError("not json").Enqueue(new Plan([S("A")]));
+        var capataz = new CapatazOptions { Lead = new LeadOptions { Model = "haiku", EscalationModel = null, RepoMap = false } };
+
+        await RunJobAsync([], Files(("A", "a.txt", "a\n")), null, leadOverride: lead, capatazOptions: capataz);
+
+        var requests = lead.Requests;
+        Assert.Equal(["haiku", "haiku"], requests.Select(r => r.Model));
+        Assert.All(requests, r => Assert.Null(r.RepoMap));
+        Assert.All(requests, r => Assert.Null(r.PriorFailure));
+    }
+
+    [Fact]
+    public async Task A_no_plan_job_that_needs_a_human_is_escalated_before_job_failed()
+    {
+        _repair.Handler = (_, _) => Task.FromResult(ScriptedRepairEngine.Failed("boom", "still broken"));
+        var escalator = new RecordingEscalator();
+
+        var (jobId, events) = await RunJobAsync(
+            [], Files(("main", "a.txt", "a\n")), string.Format(FileExists, "never.txt"),
+            leadOverride: new FakeLead(), configureJob: j => AsSkipPlan(j, true), escalator: escalator);
+
+        var call = Assert.Single(escalator.Calls);
+        Assert.Equal(jobId, call.JobId);
+        Assert.True(call.Job.SkipPlan);
+        Assert.Contains("integration tests failed", call.Reason);
+        Assert.Equal(["boom", "still broken"], call.Output);
+
+        var types = events.Select(e => e.Type).ToList();
+        Assert.True(types.IndexOf(JobEventTypes.JobEscalated) is > 0 && types.IndexOf(JobEventTypes.JobEscalated) < types.IndexOf(JobEventTypes.JobFailed));
+        Assert.Equal(JobEventTypes.JobFailed, types[^1]);
+        Assert.Equal("next-job", Payload<JobEscalated>(events, JobEventTypes.JobEscalated).NewJobId);
+        Assert.Equal("needs_human", Payload<JobFailed>(events, JobEventTypes.JobFailed).FailureKind);
+    }
+
+    [Theory]
+    [InlineData(true, false, true)] // the job did not ask for escalation
+    [InlineData(true, true, false)] // escalation is turned off in the options
+    [InlineData(false, true, true)] // a planned job is never escalated
+    public async Task Jobs_that_do_not_qualify_are_not_escalated(bool skipPlan, bool escalateOnFailure, bool enabled)
+    {
+        _repair.Handler = (_, _) => Task.FromResult(ScriptedRepairEngine.Failed("boom"));
+        var escalator = new RecordingEscalator();
+        var capataz = new CapatazOptions { Lead = new LeadOptions { EscalateSkipPlanFailures = enabled } };
+
+        var (_, events) = await RunJobAsync(
+            [], Files(("main", "a.txt", "a\n")), string.Format(FileExists, "never.txt"),
+            leadOverride: new FakeLead().Enqueue(new Plan([S("main")])),
+            configureJob: j => j with { SkipPlan = skipPlan, EscalateOnFailure = escalateOnFailure },
+            capatazOptions: capataz, escalator: escalator);
+
+        Assert.Empty(escalator.Calls);
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.JobEscalated);
+        Assert.Equal(JobEventTypes.JobFailed, events[^1].Type);
+    }
+
+    [Fact]
+    public async Task A_failed_escalation_does_not_stop_job_failed_from_being_written()
+    {
+        _repair.Handler = (_, _) => Task.FromResult(ScriptedRepairEngine.Failed("boom"));
+        var escalator = new RecordingEscalator(newJobId: null);
+
+        var (_, events) = await RunJobAsync(
+            [], Files(("main", "a.txt", "a\n")), string.Format(FileExists, "never.txt"),
+            leadOverride: new FakeLead(), configureJob: j => AsSkipPlan(j, true), escalator: escalator);
+
+        Assert.Single(escalator.Calls);
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.JobEscalated);
+        Assert.Equal(JobEventTypes.JobFailed, events[^1].Type);
     }
 
     [Fact]

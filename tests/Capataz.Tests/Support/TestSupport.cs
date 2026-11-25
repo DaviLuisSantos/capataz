@@ -149,6 +149,10 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
     {
         builder.UseSetting("Capataz:DataDirectory", DataDirectory);
         builder.UseSetting("Capataz:MaxConcurrency", "2");
+        // Tests that plan with the fake lead must not be turned into no-plan jobs by the classifier (SkipPlanTests turns it
+        // on where it needs it), and a budget refusal must never reach the real Codex as a reserve lead.
+        builder.UseSetting("Capataz:Lead:AutoSkipPlan", "false");
+        builder.UseSetting("Capataz:Lead:Fallback", "");
         builder.ConfigureServices(services =>
         {
             services.Configure<CapatazOptions>(o => ConfigureBudget?.Invoke(o.Budget));

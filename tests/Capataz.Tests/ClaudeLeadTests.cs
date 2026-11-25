@@ -76,6 +76,10 @@ public class ClaudeLeadTests
         Assert.Contains("--model", args);
         Assert.Contains("m-test", args);
         Assert.Equal(lean, args.Contains("--safe-mode"));
+        Assert.Contains("--effort medium", args);
+        Assert.Contains("--max-turns 30", args);
+        Assert.Contains("--exclude-dynamic-system-prompt-sections", args);
+        Assert.DoesNotContain("--max-budget-usd", args);
 
         var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
         Assert.Contains("Add a Slug.Truncate method", stdin);
@@ -83,6 +87,61 @@ public class ClaudeLeadTests
         var env = File.ReadAllText(Path.Combine(dir.Path, "env.txt"));
         Assert.DoesNotContain("ANTHROPIC_API_KEY", env);
         Assert.DoesNotContain("CLAUDE_CODE_CAPATAZ_TEST", env);
+    }
+
+    [Fact]
+    public async Task Request_model_overrides_options_model()
+    {
+        using var dir = new TempDir("capataz-lead");
+        var exe = await WriteFake(dir, Envelope("\"structured_output\":" + PlanJson));
+        var lead = new ClaudeLead(new LeadOptions { Executable = exe, Model = "sonnet", MaxTurns = 0, Effort = null, TimeoutSeconds = 30 });
+        var result = await lead.PlanAsync(Request(dir.Path) with { Model = "opus" }, CancellationToken.None);
+
+        Assert.Null(result.Error);
+        var args = File.ReadAllText(Path.Combine(dir.Path, "args.txt"));
+        Assert.Contains("--model opus", args);
+        Assert.DoesNotContain("--max-turns", args);
+        Assert.DoesNotContain("--effort", args);
+    }
+
+    [Fact]
+    public void Parses_num_turns_and_provider()
+    {
+        var r = ClaudeLead.Parse(Envelope("\"num_turns\":7,\"structured_output\":" + PlanJson), 0, "", 10, false);
+        Assert.Null(r.Error);
+        Assert.Equal(7, r.Usage.Turns);
+        Assert.Equal("claude", r.Usage.Provider);
+    }
+
+    [Fact]
+    public void Max_turns_subtype_is_a_clear_error()
+    {
+        var r = ClaudeLead.Parse(Envelope("\"subtype\":\"error_max_turns\",\"num_turns\":30"), 0, "", 10, false);
+        Assert.Null(r.Plan);
+        Assert.Contains("max turns", r.Error);
+        Assert.Equal(30, r.Usage.Turns);
+    }
+
+    [Fact]
+    public void Prompt_includes_repo_map_and_prior_failure()
+    {
+        var req = Request("r") with { RepoMap = "src/A.cs\nsrc/B.cs", PriorFailure = "build broke" };
+        var p = LeadPrompt.Build(req);
+        Assert.Contains("Repository map (files at the base commit)", p);
+        Assert.Contains("src/B.cs", p);
+        Assert.Contains("A direct attempt without a plan already failed", p);
+        Assert.Contains("build broke", p);
+        Assert.DoesNotContain("Repository map", LeadPrompt.Build(Request("r")));
+    }
+
+    [Fact]
+    public void Claude_environment_strips_proxy_and_model_vars()
+    {
+        var env = new System.Collections.Hashtable
+        {
+            ["ANTHROPIC_AUTH_TOKEN"] = "a", ["ANTHROPIC_BASE_URL"] = "u", ["ANTHROPIC_MODEL"] = "m", ["PATH"] = "p",
+        };
+        Assert.Equal(["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL"], ClaudeEnvironment.PresentInEnvironment(env).Order());
     }
 
     [Fact]

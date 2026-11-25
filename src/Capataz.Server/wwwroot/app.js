@@ -313,6 +313,7 @@
     S.sending = true; renderSend(); showError('');
     var p = S.project;
     var body = { repoPath: p.path, prompt: text, skipPlan: !$('plano').checked };
+    if (body.skipPlan) body.escalateOnFailure = true;
     if (p.testCommand) body.testCommand = p.testCommand;
     if (p.buildCommand) body.buildCommand = p.buildCommand;
     json('/jobs', post(body)).then(function (s) {
@@ -360,6 +361,9 @@
         class: 'job-item' + (sel ? ' sel' : ''), href: '#/job/' + enc(j.id), 'aria-current': sel ? 'true' : null
       }, [
         el('div', { class: 'job-item-top' }, [el('span', { class: st.cls, text: st.text }), el('span', { text: meta.join(' · ') })]),
+        j.escalatedTo ? el('div', { class: 'job-item-text c-info', role: 'link', text: 'replanejado → abrir pedido', onclick: function (ev) {
+          ev.preventDefault(); ev.stopPropagation(); location.hash = '#/job/' + enc(j.escalatedTo);
+        } }) : null,
         el('div', { class: 'job-item-text', text: j.prompt })
       ]));
     });
@@ -500,6 +504,10 @@
     else { txt = 'rodando · ' + d; cls = 'c-run'; }
     st.className = 'job-state ' + cls;
     st.textContent = txt;
+    if (j.escalatedTo) {
+      st.appendChild(document.createTextNode(' · '));
+      st.appendChild(el('a', { href: '#/job/' + enc(j.escalatedTo), text: 'replanejado → abrir pedido' }));
+    }
     $('job-title').textContent = j.prompt;
 
     var act = $('job-actions');
@@ -749,6 +757,7 @@
         : 'Cancelado';
       var kids2 = [el('div', { class: 'fail-title', text: title })];
       if (j.reason) kids2.push(el('div', { class: 'fail-reason', text: j.reason }));
+      if (j.escalatedTo) kids2.push(el('a', { class: 'fail-reason', href: '#/job/' + enc(j.escalatedTo), text: 'replanejado → abrir pedido' }));
       var out = j.lastTestOutput || [];
       var pre = null;
       if (out.length) {

@@ -112,12 +112,29 @@ public sealed class CoreHarness : IAsyncDisposable
     }
 
     /// <summary>Writes the job's first event, which establishes the job stream and its scope.</summary>
-    public async Task<(string JobId, JobCreated Job)> CreateJobAsync(TempGitRepo repo, string? buildCommand = null, string prompt = "Build the thing")
+    public async Task<(string JobId, JobCreated Job)> CreateJobAsync(
+        TempGitRepo repo, string? buildCommand = null, string prompt = "Build the thing", Func<JobCreated, JobCreated>? configure = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var job = new JobCreated(repo.Path, prompt, null, buildCommand, ["fake"], "HEAD", repo.InitialCommit, false);
+        if (configure is not null)
+            job = configure(job);
         await Store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null));
         return (jobId, job);
+    }
+
+    /// <summary>
+    /// A job runner on the harness's store, scheduler, repair engine and budget guard (it reads <see cref="Options"/>);
+    /// the reserve lead and the escalator are optional.
+    /// </summary>
+    public JobRunner CreateJobRunner(ILead lead, ILead? fallbackLead = null, IJobEscalator? escalator = null)
+    {
+        var options = Microsoft.Extensions.Options.Options.Create(Options);
+        return new JobRunner(
+            lead, Scheduler, Store, options, NullLogger<JobRunner>.Instance,
+            new JobIntegrator(Worktrees, Paths, Store),
+            new JobVerifier(new Verifier(Worktrees), Store, options, Paths),
+            Repair, Worktrees, Paths, Guard, fallbackLead, escalator);
     }
 
     /// <summary>Events of the subtask's task stream (task.created onwards), in global order.</summary>

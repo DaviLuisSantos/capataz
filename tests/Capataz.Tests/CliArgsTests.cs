@@ -100,4 +100,27 @@ public class CliArgsTests
     [InlineData(" , ")]
     public void Empty_lists_are_null(string? raw) =>
         Assert.Null(CliArgs.SplitList(raw));
+
+    [Fact]
+    public void Plan_flag_is_accepted_for_run_and_off_by_default()
+    {
+        var a = CliArgs.Parse(["run", "x", "--plan"]);
+        Assert.Null(a.Error);
+        Assert.True(a.Has("plan"));
+        Assert.False(CliArgs.Parse(["run", "x"]).Has("plan"));
+        Assert.NotNull(CliArgs.Parse(["list", "--plan"]).Error);
+    }
+
+    [Fact]
+    public void Run_settings_default_to_automatic_plan_and_separate_plan_from_skip_plan()
+    {
+        var none = RunSettings.Resolve(CliArgs.Parse(["run", "x"]), null);
+        Assert.False(none.SkipPlan);
+        Assert.False(none.ForcePlan);
+        var plan = RunSettings.Resolve(CliArgs.Parse(["run", "x", "--plan"]), null);
+        Assert.True(plan.ForcePlan);
+        Assert.False(plan.SkipPlan);
+        var both = RunSettings.Resolve(CliArgs.Parse(["run", "x", "--plan", "--skip-plan"]), null);
+        Assert.True(both.ForcePlan && both.SkipPlan);
+    }
 }

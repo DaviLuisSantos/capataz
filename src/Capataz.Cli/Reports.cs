@@ -87,6 +87,12 @@ public static class Reports
         w.WriteLine($"  lead:       {TotalsLine(r.ByRole.Lead)}");
         w.WriteLine($"  workers:    {TotalsLine(r.ByRole.Workers)}");
         w.WriteLine($"  escalation: {TotalsLine(r.ByRole.Escalation)}");
+        if (r.Lead is { } l)
+        {
+            var avg = l.Plans == 0 ? 0 : (double)l.Turns / l.Plans;
+            var models = string.Join(", ", l.PlansByModel.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => $"{p.Key} {p.Value}"));
+            w.WriteLine($"  lead: {l.Plans} plans (codex {l.CodexPlans}), avg {avg.ToString("0.#", CultureInfo.InvariantCulture)} turns, cache read {l.CacheReadTokens}, write {l.CacheWriteTokens}; by model: {(models.Length == 0 ? "none" : models)}");
+        }
         if (r.ByWorker.Count > 0)
         {
             w.WriteLine("  by worker:");

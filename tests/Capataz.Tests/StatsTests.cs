@@ -149,6 +149,34 @@ public class StatsTests
     }
 
     [Fact]
+    public async Task Codex_lead_plan_is_not_a_claude_call_and_lead_stats_aggregate()
+    {
+        using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));
+        var d = UsageEnv.Utc(2026, 3, 9, 10);
+        await env.PlanCreatedAsync("j1", d,
+            new LeadUsage(new TokenUsage(100, 40, 10, 50, 0), 0.10m, 1000, "sonnet", true, 5, "claude"),
+            new LeadUsage(new TokenUsage(100, 60, 20, 50, 0), 0.20m, 1000, "opus", true, 7));
+        await env.PlanCreatedAsync("j2", d,
+            new LeadUsage(new TokenUsage(30, 0, 0, 10, 0), 0m, 500, "gpt-5", false, null, "codex"));
+
+        var stats = new StatsService(env.Store, Options.Create(new CapatazOptions()));
+        var r = await stats.GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
+
+        Assert.Equal(2, r.ByWorker.Single(w => w.Worker == "lead").Totals.Calls);
+        Assert.Equal(1, r.ByWorker.Single(w => w.Worker == "codex-lead").Totals.Calls);
+
+        var lead = Assert.IsType<LeadStats>(r.Lead);
+        Assert.Equal(3, lead.Plans);
+        Assert.Equal(12, lead.Turns);
+        Assert.Equal(100, lead.CacheReadTokens);
+        Assert.Equal(30, lead.CacheWriteTokens);
+        Assert.Equal(1, lead.CodexPlans);
+        Assert.Equal(1, lead.PlansByModel["sonnet"]);
+        Assert.Equal(1, lead.PlansByModel["opus"]);
+        Assert.False(lead.PlansByModel.ContainsKey("gpt-5"));
+    }
+
+    [Fact]
     public async Task Empty_range_yields_zeroes()
     {
         using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));
