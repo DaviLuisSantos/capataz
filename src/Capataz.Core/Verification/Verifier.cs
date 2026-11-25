@@ -11,10 +11,16 @@ public sealed record VerificationResult(
     TimeSpan Duration,
     IReadOnlyList<string> OutputTail);
 
-/// <summary>Runs the test command in a fresh, clean worktree checked out at the task commit.</summary>
+/// <summary>
+/// Runs the test command in a fresh, clean worktree checked out at the task commit, after installing the dependencies
+/// it needs (<see cref="DependencyInstall"/>).
+/// </summary>
 public sealed class Verifier(WorktreeManager worktrees)
 {
     public int TailLines { get; init; } = 40;
+
+    /// <summary>Null = <see cref="DependencyInstall.DefaultRules"/>.</summary>
+    public IReadOnlyList<(string Lockfile, string Command)>? InstallRules { get; init; }
 
     private static readonly Dictionary<string, string?> Environment = new()
     {
@@ -38,20 +44,42 @@ public sealed class Verifier(WorktreeManager worktrees)
         try
         {
             var tail = new Queue<string>();
-            var result = await ProcessRunner.RunAsync(
-                Shell.Command(command, verifyPath, Environment),
+
+            void Keep(string text)
+            {
+                tail.Enqueue(text);
+                while (tail.Count > TailLines)
+                    tail.Dequeue();
+            }
+
+            Task<ProcessResult> RunAsync(string shellCommand, string directory) => ProcessRunner.RunAsync(
+                Shell.Command(shellCommand, directory, Environment),
                 line =>
                 {
-                    tail.Enqueue(line.Text);
-                    while (tail.Count > TailLines)
-                        tail.Dequeue();
+                    Keep(line.Text);
                     return onOutput(line);
                 },
                 timeout,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken);
+
+            var installTime = TimeSpan.Zero;
+            foreach (var (directory, install) in DependencyInstall.Plan(verifyPath, command, InstallRules))
+            {
+                var installed = await RunAsync(install, Path.Combine(verifyPath, directory)).ConfigureAwait(false);
+                installTime += installed.Duration;
+                if (installed.TimedOut || installed.Cancelled || installed.ExitCode != 0)
+                {
+                    Keep($"Dependency install failed: `{install}` in '{(directory.Length == 0 ? "." : directory)}'; the tests did not run.");
+                    return new VerificationResult(false, installed.ExitCode, installed.TimedOut, installed.Cancelled, installTime, tail.ToArray());
+                }
+                // The tail reports the test command only.
+                tail.Clear();
+            }
+
+            var result = await RunAsync(command, verifyPath).ConfigureAwait(false);
 
             var passed = !result.TimedOut && !result.Cancelled && result.ExitCode == 0;
-            return new VerificationResult(passed, result.ExitCode, result.TimedOut, result.Cancelled, result.Duration, tail.ToArray());
+            return new VerificationResult(passed, result.ExitCode, result.TimedOut, result.Cancelled, installTime + result.Duration, tail.ToArray());
         }
         finally
         {
