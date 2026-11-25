@@ -103,8 +103,10 @@ export interface BudgetStatus {
   claudeBlocked: boolean;
 }
 
+/** A subscription limit window; `/claude/usage` and `/codex/usage` share this shape. */
 export interface ClaudeUsageWindow {
-  kind: 'session' | 'week';
+  /** Claude: session or week. Codex: primary or secondary, with the window length in `resetsText`. */
+  kind: 'session' | 'week' | 'primary' | 'secondary';
   scope?: string | null;
   usedPercent: number;
   resetsAt?: string | null;

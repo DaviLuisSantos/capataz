@@ -4,10 +4,10 @@ import { ApiError } from './api';
 import { statusOf } from './derive';
 import { clip, dec2, usd2, whenAhead, whenLong, whenShort } from './fmt';
 import {
-  activeProject, addFolder, budget, claudeUsage, escalatedFrom, focused, health, liveSummary, newSession, openSession, panes, pickFolder,
+  activeProject, addFolder, budget, claudeUsage, codexUsage, escalatedFrom, focused, health, liveSummary, newSession, openSession, panes, pickFolder,
   projectInfo, projectList, saveCommands, ensureProject,
 } from './store';
-import type { Thread } from './types';
+import type { ClaudeUsageStatus, ClaudeUsageWindow, Thread } from './types';
 import { Dot, Icon } from './ui';
 
 const collapsed = signal<Record<string, boolean>>(JSON.parse(localStorage.getItem('capataz.collapsed') || '{}'));
@@ -108,22 +108,31 @@ function AddProject() {
   );
 }
 
-function ClaudeUsage() {
-  const u = claudeUsage.value;
+const USAGE_WARN_PERCENT = 75;
+
+function windowName(w: ClaudeUsageWindow): string {
+  if (w.kind === 'session') return '5 h';
+  if (w.kind === 'week') return `semana${w.scope ? ` (${w.scope})` : ''}`;
+  return w.resetsText || (w.kind === 'primary' ? 'principal' : 'secundária');
+}
+
+function Usage({ name, u }: { name: string; u: ClaudeUsageStatus | null }) {
   if (!u || u.windows.length === 0) {
-    return <div class="foot-line" title={u?.error ?? undefined}><span>Uso do Claude</span><span>{u ? 'indisponível' : 'verificando'}</span></div>;
+    return <div class="foot-line" title={u?.error ?? undefined}><span>Uso do {name}</span><span>{u ? 'indisponível' : 'verificando'}</span></div>;
   }
   return (
     <>
       {u.windows.map((w) => {
-        const label = w.kind === 'session' ? 'Claude · 5 h' : `Claude · semana${w.scope ? ` (${w.scope})` : ''}`;
-        const resets = w.resetsAt ? whenAhead(w.resetsAt) : w.resetsText;
+        const label = `${name} · ${windowName(w)}`;
+        // For Codex `resetsText` is the window length, not a reset moment.
+        const codex = w.kind === 'primary' || w.kind === 'secondary';
+        const resets = w.resetsAt ? whenAhead(w.resetsAt) : codex ? null : w.resetsText;
         const pct = Math.min(100, Math.max(0, w.usedPercent));
         return (
-          <div class="usage" key={label} title={u.error ? `Última leitura ${whenLong(u.fetchedAt)}. ${u.error}` : undefined}>
+          <div class="usage" key={`${w.kind}:${w.scope ?? ''}`} title={u.error ? `Última leitura ${whenLong(u.fetchedAt)}. ${u.error}` : undefined}>
             <div class="foot-line"><span>{label}</span><span class="mono">{Math.round(w.usedPercent)}%{u.error ? ' (antigo)' : ''}</span></div>
             <div class="bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-              <div class={`bar-fill${pct >= 100 ? ' full' : pct >= 80 ? ' warn' : ''}`} style={{ width: `${pct}%` }} />
+              <div class={`bar-fill${pct >= 100 ? ' full' : pct >= USAGE_WARN_PERCENT ? ' warn' : ''}`} style={{ width: `${pct}%` }} />
             </div>
             {resets && <small>zera {resets}</small>}
           </div>
@@ -187,7 +196,8 @@ export function Sidebar() {
       </nav>
 
       <div class="side-foot">
-        <ClaudeUsage />
+        <Usage name="Claude" u={claudeUsage.value} />
+        <Usage name="Codex" u={codexUsage.value} />
         <div class="foot-line">
           <span>Orçamento do mês</span>
           <span class="mono">{limit > 0 ? `${usd2(spent)} / ${dec2(limit)}` : `${usd2(spent)} · sem limite`}</span>

@@ -15,18 +15,27 @@ public sealed record ClaudeUsageWindow(string Kind, string? Scope, double UsedPe
 
 public sealed record ClaudeUsageStatus(IReadOnlyList<ClaudeUsageWindow> Windows, DateTimeOffset FetchedAt, string? Error = null);
 
-/// <summary>
-/// Reads the subscription limits with `claude -p "/usage"`, a local command that makes no model call. The answer is
-/// cached; a failure keeps the last windows read (<see cref="ClaudeUsageStatus.FetchedAt"/> tells their age).
-/// </summary>
-public sealed partial class ClaudeUsageReader(Func<CancellationToken, Task<string>> fetch, TimeProvider time)
+/// <summary>A cached reading of subscription limits.</summary>
+public interface IUsageSource
 {
-    public static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(1);
+    /// <summary>The last value read (or null), without waiting; an expired one is refreshed in the background.</summary>
+    ClaudeUsageStatus? Peek();
+}
+
+/// <summary>
+/// The cache of the usage readers: one read at a time, kept for <c>cacheFor</c>; a failure keeps the last windows read.
+/// A reading marked <c>Final</c> is never refreshed.
+/// </summary>
+internal sealed class UsageCache(
+    TimeProvider time,
+    TimeSpan cacheFor,
+    Func<DateTimeOffset, Task<(IReadOnlyList<ClaudeUsageWindow> Windows, string? Error, bool Final)>> read)
+{
+    private sealed record Entry(ClaudeUsageStatus Status, DateTimeOffset CheckedAt, bool Final);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private ClaudeUsageStatus? _status;
-    private DateTimeOffset _checkedAt;
-    private bool _disabled;
+    private volatile Entry? _entry;
+    private int _refreshing;
 
     public async Task<ClaudeUsageStatus> GetAsync(CancellationToken ct)
     {
@@ -34,34 +43,74 @@ public sealed partial class ClaudeUsageReader(Func<CancellationToken, Task<strin
         try
         {
             var now = time.GetUtcNow();
-            if (_status is not null && (_disabled || now - _checkedAt < CacheFor))
-                return _status;
+            var last = _entry;
+            if (last is not null && IsFresh(last, now))
+                return last.Status;
 
             IReadOnlyList<ClaudeUsageWindow> windows = [];
             string? error;
+            var final = false;
             try
             {
-                // Not the request's token: a closed tab must not turn into a cached failure.
-                (windows, error, var billed) = Parse(await fetch(CancellationToken.None).ConfigureAwait(false), now);
-                // A `claude` that treats /usage as a prompt would spend quota on every poll: stop asking.
-                _disabled = billed;
+                (windows, error, final) = await read(now).ConfigureAwait(false);
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e)
             {
                 error = e.Message;
             }
 
-            _checkedAt = now;
-            _status = error is not null && _status is { Windows.Count: > 0 }
-                ? _status with { Error = error }
+            var status = error is not null && last is { Status.Windows.Count: > 0 }
+                ? last.Status with { Error = error }
                 : new ClaudeUsageStatus(windows, now, error);
-            return _status;
+            _entry = new Entry(status, now, final);
+            return status;
         }
         finally
         {
             _gate.Release();
         }
     }
+
+    public ClaudeUsageStatus? Peek()
+    {
+        var entry = _entry;
+        if ((entry is null || !IsFresh(entry, time.GetUtcNow())) && Interlocked.CompareExchange(ref _refreshing, 1, 0) == 0)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await GetAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                finally
+                {
+                    Volatile.Write(ref _refreshing, 0);
+                }
+            });
+        }
+
+        return entry?.Status;
+    }
+
+    private bool IsFresh(Entry entry, DateTimeOffset now) => entry.Final || now - entry.CheckedAt < cacheFor;
+}
+
+/// <summary>
+/// Reads the subscription limits with `claude -p "/usage"`, a local command that makes no model call. The answer is
+/// cached; a failure keeps the last windows read (<see cref="ClaudeUsageStatus.FetchedAt"/> tells their age).
+/// </summary>
+public sealed partial class ClaudeUsageReader(Func<CancellationToken, Task<string>> fetch, TimeProvider time) : IUsageSource
+{
+    public static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(1);
+
+    // A `claude` that treats /usage as a prompt would spend quota on every poll: a billed answer is final.
+    // The fetch does not take the request's token: a closed tab must not turn into a cached failure.
+    private readonly UsageCache _cache = new(
+        time, CacheFor, async now => Parse(await fetch(CancellationToken.None).ConfigureAwait(false), now));
+
+    public Task<ClaudeUsageStatus> GetAsync(CancellationToken ct) => _cache.GetAsync(ct);
+
+    public ClaudeUsageStatus? Peek() => _cache.Peek();
 
     /// <summary>Runs the real command and returns its JSON output.</summary>
     public static async Task<string> RunClaudeAsync(string executable, string workingDirectory, CancellationToken ct)

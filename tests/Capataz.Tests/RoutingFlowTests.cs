@@ -91,6 +91,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
 
         Assert.True(job.Status == JobStatus.Completed, job.Reason);
         Assert.Equal(["dsh", "codex", "claude"], Assert.Single(_router.Requests).Candidates);
+        Assert.True(_router.Requests[0].AutoWorkers);
         Assert.Equal(["codex"], job.AllowedWorkers);
         Assert.True(job.SkipPlan);
         Assert.True(job.EscalateOnFailure);
@@ -165,6 +166,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         });
 
         Assert.Equal(["fake-a", "codex"], Assert.Single(_router.Requests).Candidates);
+        Assert.False(_router.Requests[0].AutoWorkers);
         Assert.False(job.Question);
         Assert.Equal(["fake-a", "codex"], job.AllowedWorkers);
         // A direct job runs on the first explicit worker, and the decision says so.
@@ -248,6 +250,19 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         Assert.Equal(["codex"], next.AllowedWorkers);
         Assert.Equal("Rename the thing", _router.Requests[1].PreviousPrompt);
         Assert.Null(next.Decision!.Usage);
+    }
+
+    [Fact]
+    public async Task Continuation_of_explicit_workers_keeps_them_fixed()
+    {
+        var client = Start();
+        var first = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Add the thing", allowedWorkers = new[] { "codex" } });
+
+        var next = await RunAsync(client, new { prompt = "Add more", continuesFrom = first.Id });
+
+        Assert.Equal(["codex"], _router.Requests[1].Candidates);
+        Assert.False(_router.Requests[1].AutoWorkers);
+        Assert.Equal(["codex"], next.AllowedWorkers);
     }
 
     [Fact]

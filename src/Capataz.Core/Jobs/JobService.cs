@@ -132,7 +132,8 @@ public sealed class JobService(
             IReadOnlyList<string> candidates = given is not null ? allowed
                 : [.. RoutingCandidates.Where(n => workers.Find(n) is not null && (request.SkipPlan != false || !IsClaude(n)))];
             route = await router.DecideAsync(new RouteRequest(
-                request.Prompt!, repoRoot!, candidates, request.ForceClaude ?? false, previous?.Prompt), ct).ConfigureAwait(false);
+                request.Prompt!, repoRoot!, candidates, request.ForceClaude ?? false, previous?.Prompt,
+                AutoWorkers: given is null), ct).ConfigureAwait(false);
         }
 
         // A question only reads the repository: it never plans, verifies or escalates. Asking for a plan means a change.

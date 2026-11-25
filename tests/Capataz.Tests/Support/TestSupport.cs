@@ -158,6 +158,9 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
             // The router would call the real Claude CLI; RoutingFlowTests turns it on with a fake.
             services.Configure<CapatazOptions>(o => o.Router.Enabled = false);
             services.Configure<CapatazOptions>(o => ConfigureBudget?.Invoke(o.Budget));
+            // The usage readers would run the real CLIs, also at startup: these answer nothing readable.
+            services.AddSingleton(new ClaudeUsageReader(_ => Task.FromResult(""), TimeProvider.System));
+            services.AddSingleton(new CodexUsageReader(_ => Task.FromResult(""), TimeProvider.System));
             services.AddSingleton<ILead>(Lead);
             services.AddSingleton<IWorker>(FixWorker);
             services.AddSingleton<IWorker>(StubbornWorker);

@@ -21,6 +21,7 @@ export function announce(text: string) {
 export const health = signal<HealthInfo | 'down' | null>(null);
 export const budget = signal<BudgetStatus | null>(null);
 export const claudeUsage = signal<ClaudeUsageStatus | null>(null);
+export const codexUsage = signal<ClaudeUsageStatus | null>(null);
 export const jobs = signal<JobSummary[]>([]);
 export const jobsLoaded = signal(false);
 export const extra = signal<Record<string, JobSummary>>({});
@@ -67,12 +68,14 @@ export const canContinue = (s: JobSummary | null | undefined) =>
   !!s && s.status === 'completed' && (!!s.integrationBranch || !!s.question || !!s.noChanges) && !isDiscarded(s.id);
 
 // ---------------------------------------------------------------- header data
-async function refreshClaudeUsage() {
-  try { claudeUsage.value = await getJson<ClaudeUsageStatus>('/claude/usage'); } catch { /* keep the last value */ }
+async function refreshUsage(target: typeof claudeUsage, url: string) {
+  try { target.value = await getJson<ClaudeUsageStatus>(url); } catch { /* keep the last value */ }
 }
 
 export async function refreshHeader() {
-  refreshClaudeUsage(); // not awaited: the first read starts `claude` and takes some seconds
+  // Not awaited: the first read starts `claude` or `codex` and takes some seconds.
+  refreshUsage(claudeUsage, '/claude/usage');
+  refreshUsage(codexUsage, '/codex/usage');
   try { health.value = await getJson<HealthInfo>('/health'); } catch { health.value = 'down'; }
   try { budget.value = await getJson<BudgetStatus>('/budget'); } catch { /* keep the last value */ }
 }
