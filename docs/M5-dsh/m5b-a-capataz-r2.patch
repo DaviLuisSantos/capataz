@@ -1,0 +1,50 @@
+diff --git a/tests/ControlId.Net.Tests/OnlineAliveMethodsTests.cs b/tests/ControlId.Net.Tests/OnlineAliveMethodsTests.cs
+index 0675b9d..e01778f 100644
+--- a/tests/ControlId.Net.Tests/OnlineAliveMethodsTests.cs
++++ b/tests/ControlId.Net.Tests/OnlineAliveMethodsTests.cs
+@@ -12,18 +12,20 @@ using Microsoft.Extensions.DependencyInjection;
+ 
+ namespace ControlId.Tests;
+ 
+-/// <summary><c>device_is_alive.fcgi</c> e <c>session_is_valid.fcgi</c> respondem em GET e em POST, com a mesma regra de token (issue #51).</summary>
++/// <summary><c>device_is_alive.fcgi</c> e <c>session_is_valid.fcgi</c> respondem em GET e em POST, com a mesma regra de token e de equipamento conhecido (issue #51).</summary>
+ public sealed class OnlineAliveMethodsTests : IAsyncDisposable
+ {
+     private const string Token = "s3cret";
+ 
+     private WebApplication? _app;
+ 
+-    private async Task<HttpClient> StartAsync(Action<RouteGroupBuilder> configureGroup)
++    private async Task<HttpClient> StartAsync(
++        Action<RouteGroupBuilder> configureGroup, Action<IServiceCollection>? configureServices = null)
+     {
+         var builder = WebApplication.CreateBuilder();
+         builder.WebHost.UseTestServer();
+         builder.Services.AddControlIdOnline((_, _) => Task.FromResult(OnlineAuthorization.Deny()));
++        configureServices?.Invoke(builder.Services);
+ 
+         _app = builder.Build();
+         configureGroup(_app.MapControlIdOnline("/api"));
+@@ -80,6 +82,22 @@ public sealed class OnlineAliveMethodsTests : IAsyncDisposable
+         Assert.Equal(HttpStatusCode.OK, right.StatusCode);
+     }
+ 
++    [Theory]
++    [InlineData("GET")]
++    [InlineData("POST")]
++    public async Task Alive_routes_apply_the_same_known_device_rule_in_get_and_post(string method)
++    {
++        var http = await StartAsync(
++            group => group.AllowAnonymousControlIdCallbacks(),
++            services => services.Configure<ControlIdCallbackOptions>(options => options.IsKnownDevice = id => id != 99));
++
++        var known = await http.SendAsync(Request(new HttpMethod(method), "/api/device_is_alive.fcgi?device_id=7"));
++        var unknown = await http.SendAsync(Request(new HttpMethod(method), "/api/device_is_alive.fcgi?device_id=99"));
++
++        Assert.Equal(HttpStatusCode.OK, known.StatusCode);
++        Assert.Equal(HttpStatusCode.Forbidden, unknown.StatusCode);
++    }
++
+     [Theory]
+     [InlineData("GET")]
+     [InlineData("POST")]
