@@ -37,4 +37,5 @@ public sealed record CreateJobRequest(
     bool? PlanOnly,
     bool? ForceClaude = null,
     bool? SkipPlan = null,
-    bool? EscalateOnFailure = null);
+    bool? EscalateOnFailure = null,
+    string? ContinuesFrom = null);

@@ -25,6 +25,7 @@ public static class JobEndpoints
         jobs.MapPost("/{id}/cancel", CancelAsync);
         jobs.MapGet("/{id}/diff", DiffAsync);
         jobs.MapPost("/{id}/discard", DiscardAsync);
+        jobs.MapPost("/{id}/merge", MergeAsync);
         return app;
     }
 
@@ -47,7 +48,8 @@ public static class JobEndpoints
             if (wanted is not null && NormalizePath(s.RepoPath) != wanted)
                 continue;
             list.Add(new JobSummary(s.Id, s.Status, s.RepoPath, s.Prompt, s.EstimatedCostUsd, s.DurationMs, s.CreatedAt, s.IsTerminal,
-                s.Reason, s.FailureKind, s.SkipPlan, s.Unverified, s.EscalatedTo));
+                s.Reason, s.FailureKind, s.SkipPlan, s.Unverified, s.EscalatedTo,
+                s.ContinuesFrom, s.IntegrationBranch));
         }
         return Results.Ok(list.OrderByDescending(j => j.CreatedAt));
     }
@@ -64,6 +66,17 @@ public static class JobEndpoints
             JobDiscardStatus.NotFound => JobNotFound(id),
             JobDiscardStatus.NotFinished => Results.Problem(statusCode: 409, title: "Job not finished.", detail: $"Job '{id}' is still running."),
             _ => Results.Ok(new { deleted = result.Deleted }),
+        };
+    }
+
+    private static async Task<IResult> MergeAsync(string id, JobMerger merger, CancellationToken ct)
+    {
+        var result = await merger.MergeAsync(id, ct);
+        return result.Status switch
+        {
+            MergeStatuses.Merged => Results.Ok(result),
+            MergeStatuses.NotFound => Results.Json(result, statusCode: 404),
+            _ => Results.Json(result, statusCode: 409),
         };
     }
 

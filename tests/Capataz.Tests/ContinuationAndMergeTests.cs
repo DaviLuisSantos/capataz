@@ -1,0 +1,213 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Capataz.Core;
+using Capataz.Core.Api;
+using Capataz.Core.Jobs;
+using Capataz.Tests.Support;
+
+namespace Capataz.Tests;
+
+/// <summary>Continuing a finished job from its integration branch, and merging that branch into the user's branch on request.</summary>
+public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests.Host>
+{
+    public sealed class Host : IDisposable
+    {
+        public CapatazFactory Factory { get; } = new();
+        public HttpClient Client { get; }
+        public Host() => Client = Factory.CreateClient();
+        public void Dispose() => Factory.Dispose();
+    }
+
+    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+
+    private readonly CapatazFactory _factory;
+    private readonly HttpClient _client;
+
+    public ContinuationAndMergeTests(Host host)
+    {
+        _factory = host.Factory;
+        _client = host.Client;
+        _factory.Lead.Reset();
+        _factory.ResetWorkers();
+    }
+
+    private async Task<JobState> RunJobAsync(string repo, string worker, string prompt = "Build the thing")
+    {
+        var created = await _client.CreateJobAsync(new
+        {
+            repoPath = repo,
+            prompt,
+            testCommand = PassingBuild,
+            buildCommand = PassingBuild,
+            allowedWorkers = new[] { worker },
+            skipPlan = true,
+        });
+        await _client.ReadJobEventsAsync(created.Id);
+        return await _client.GetJobAsync(created.Id);
+    }
+
+    private static async Task<string> GitAsync(TempGitRepo repo, params string[] args) =>
+        await repo.Git.RunCheckedAsync(repo.Path,
+            ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", .. args]);
+
+    private async Task<(HttpStatusCode Status, MergeResponse Body)> MergeAsync(string jobId)
+    {
+        var response = await _client.PostAsync($"/jobs/{jobId}/merge", null);
+        return (response.StatusCode, (await response.Content.ReadFromJsonAsync<MergeResponse>(CapatazJson.Options))!);
+    }
+
+    [Fact]
+    public async Task A_continuation_starts_from_the_integration_commit_and_inherits_the_commands()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var first = await RunJobAsync(repo.Path, "fake-a", "Add the first file");
+        Assert.Equal(JobStatus.Completed, first.Status);
+        Assert.NotNull(first.IntegrationCommit);
+
+        var created = await _client.CreateJobAsync(new
+        {
+            prompt = "Now add the second file",
+            continuesFrom = first.Id,
+            allowedWorkers = new[] { "fake-b" },
+            skipPlan = true,
+        });
+        Assert.Equal(first.Id, created.ContinuesFrom);
+        Assert.Equal(first.RepoPath, created.RepoPath);
+        Assert.Equal(first.IntegrationBranch, created.BaseRef);
+        Assert.Equal(first.IntegrationCommit, created.BaseCommit);
+        Assert.Equal(PassingBuild, created.TestCommand);
+        Assert.Equal(PassingBuild, created.BuildCommand);
+        Assert.Equal("Now add the second file", created.Prompt);
+
+        await _client.ReadJobEventsAsync(created.Id);
+        var job = await _client.GetJobAsync(created.Id);
+        Assert.Equal(JobStatus.Completed, job.Status);
+        Assert.Equal("Now add the second file", job.Prompt);
+
+        var description = Assert.Single(job.Plan!.Subtasks).Description;
+        Assert.StartsWith("Now add the second file", description);
+        Assert.Contains("This continues an earlier request that is already applied on this base: Add the first file", description);
+
+        // The new job only adds what it did itself; the first job's file is already part of its base.
+        var diff = await _client.GetJobDiffAsync(job.Id);
+        Assert.Contains("b.txt", diff);
+        Assert.DoesNotContain("a.txt", diff);
+    }
+
+    [Fact]
+    public async Task A_continuation_without_workers_inherits_the_workers_of_the_earlier_job()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var first = await RunJobAsync(repo.Path, "fake-a");
+
+        var created = await _client.CreateJobAsync(new { prompt = "Again", continuesFrom = first.Id, skipPlan = true });
+        await _client.ReadJobEventsAsync(created.Id);
+
+        Assert.Equal(new[] { "fake-a" }, created.AllowedWorkers);
+    }
+
+    [Fact]
+    public async Task Continuing_a_job_that_did_not_complete_is_a_400_on_continuesFrom()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var failed = await RunJobAsync(repo.Path, "fake-noop");
+        Assert.Equal(JobStatus.Failed, failed.Status);
+
+        foreach (var id in new[] { failed.Id, "no-such-job" })
+        {
+            var response = await _client.PostAsJsonAsync("/jobs", new { prompt = "Go on", continuesFrom = id });
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.True(body.GetProperty("errors").TryGetProperty("continuesFrom", out _));
+            Assert.False(body.GetProperty("errors").TryGetProperty("repoPath", out _));
+        }
+    }
+
+    [Fact]
+    public async Task Merge_into_a_clean_repo_creates_a_merge_commit_on_the_current_branch()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var job = await RunJobAsync(repo.Path, "fake-a");
+
+        var (status, body) = await MergeAsync(job.Id);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(MergeStatuses.Merged, body.Status);
+        Assert.Equal(job.IntegrationBranch, body.Branch);
+        var head = (await GitAsync(repo, "rev-parse", "HEAD")).Trim();
+        Assert.Equal(head, body.Commit);
+        // --no-ff: a merge commit has two parents, and the user's branch has the file.
+        Assert.Equal(3, (await GitAsync(repo, "rev-list", "--parents", "-n", "1", "HEAD")).Trim().Split(' ').Length);
+        Assert.True(File.Exists(Path.Combine(repo.Path, "a.txt")));
+        Assert.Equal("main", (await GitAsync(repo, "branch", "--show-current")).Trim());
+    }
+
+    [Fact]
+    public async Task Merge_with_uncommitted_changes_reports_dirty_and_touches_nothing()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var job = await RunJobAsync(repo.Path, "fake-a");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "README.md"), "# edited\n");
+        var headBefore = (await GitAsync(repo, "rev-parse", "HEAD")).Trim();
+
+        var (status, body) = await MergeAsync(job.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal(MergeStatuses.Dirty, body.Status);
+        Assert.Equal(headBefore, (await GitAsync(repo, "rev-parse", "HEAD")).Trim());
+        Assert.False(File.Exists(Path.Combine(repo.Path, "a.txt")));
+        Assert.Equal("# edited\n", await File.ReadAllTextAsync(Path.Combine(repo.Path, "README.md")));
+    }
+
+    [Fact]
+    public async Task Merge_with_a_conflict_aborts_and_leaves_the_repo_clean()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var job = await RunJobAsync(repo.Path, "fake-a");
+        // The user adds their own a.txt on main in the meantime: both sides add the file with different content.
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "a.txt"), "mine\n");
+        await GitAsync(repo, "add", "-A");
+        await GitAsync(repo, "commit", "-q", "-m", "user a.txt");
+        var headBefore = (await GitAsync(repo, "rev-parse", "HEAD")).Trim();
+
+        var (status, body) = await MergeAsync(job.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal(MergeStatuses.Conflict, body.Status);
+        Assert.Contains("a.txt", body.Message);
+        Assert.Equal(headBefore, (await GitAsync(repo, "rev-parse", "HEAD")).Trim());
+        Assert.Equal("", (await GitAsync(repo, "status", "--porcelain")).Trim());
+        Assert.False((await repo.Git.RunAsync(repo.Path, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).Success);
+        // git may restore the file with CRLF on Windows (core.autocrlf); only the content matters.
+        Assert.Equal("mine", (await File.ReadAllTextAsync(Path.Combine(repo.Path, "a.txt"))).TrimEnd('\r', '\n'));
+    }
+
+    [Fact]
+    public async Task Merge_on_a_detached_head_is_refused()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var job = await RunJobAsync(repo.Path, "fake-a");
+        await GitAsync(repo, "checkout", "-q", "--detach");
+
+        var (status, body) = await MergeAsync(job.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal(MergeStatuses.Detached, body.Status);
+        Assert.False(File.Exists(Path.Combine(repo.Path, "a.txt")));
+    }
+
+    [Fact]
+    public async Task Merge_of_an_unknown_job_is_a_404_and_of_a_job_without_integration_a_409()
+    {
+        var (status, body) = await MergeAsync("no-such-job");
+        Assert.Equal(HttpStatusCode.NotFound, status);
+        Assert.Equal(MergeStatuses.NotFound, body.Status);
+
+        using var repo = await TempGitRepo.CreateAsync();
+        var failed = await RunJobAsync(repo.Path, "fake-noop");
+        (status, body) = await MergeAsync(failed.Id);
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal(MergeStatuses.NoIntegration, body.Status);
+    }
+}

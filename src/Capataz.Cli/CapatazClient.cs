@@ -79,6 +79,46 @@ public sealed class CapatazClient : IDisposable
     public Task<string> GetJobDiffAsync(string id, CancellationToken ct) =>
         SendTextAsync(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(id)}/diff", null, ct);
 
+    /// <summary>
+    /// POST /jobs/{id}/merge. The server answers a <see cref="MergeResponse"/> for 200 (merged), 404 and 409 (every other
+    /// status); anything else is an <see cref="ApiException"/>.
+    /// </summary>
+    public async Task<MergeResponse> MergeAsync(string id, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(CallTimeout);
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/merge");
+        using var response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
+        var text = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+        if (response.IsSuccessStatusCode || response.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.NotFound)
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<MergeResponse>(text, CapatazJson.Options);
+                if (parsed is not null && !string.IsNullOrEmpty(parsed.Status))
+                    return parsed;
+            }
+            catch (JsonException)
+            {
+            }
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return new MergeResponse(MergeStatuses.NotFound, null, null, DescribeProblem(response.StatusCode, text));
+        }
+        throw new ApiException(response.StatusCode, DescribeProblem(response.StatusCode, text));
+    }
+
+    /// <summary>POST /jobs/{id}/discard: deletes the job's branches; returns the names that were deleted.</summary>
+    public async Task<IReadOnlyList<string>> DiscardAsync(string id, CancellationToken ct)
+    {
+        var result = await SendAsync<JsonElement>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/discard", null, ct).ConfigureAwait(false);
+        var deleted = new List<string>();
+        if (result.ValueKind == JsonValueKind.Object && result.TryGetProperty("deleted", out var list) && list.ValueKind == JsonValueKind.Array)
+            foreach (var item in list.EnumerateArray())
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { } name)
+                    deleted.Add(name);
+        return deleted;
+    }
+
     public Task<JsonElement> CreateTaskAsync(object request, CancellationToken ct) =>
         SendAsync<JsonElement>(HttpMethod.Post, "tasks", request, ct);
 

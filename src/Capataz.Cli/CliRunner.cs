@@ -30,8 +30,16 @@ public sealed class CliRunner(
     /// <summary>How long to wait for a freshly started server to answer /health.</summary>
     public TimeSpan ServerStartTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>Where the interactive session reads its lines (default: the console). Set by tests.</summary>
+    public TextReader? Input { get; init; }
+
     public async Task<int> RunAsync(string[] args, CancellationToken ct)
     {
+        // No arguments: the interactive session, but only with a real terminal (or an explicit Input);
+        // piped without a command it stays a usage error.
+        if (args.Length == 0 && (Input is not null || (!Console.IsInputRedirected && !Console.IsOutputRedirected)))
+            args = ["chat"];
+
         var parsed = CliArgs.Parse(args);
         if (parsed.Error is not null)
         {
@@ -59,6 +67,7 @@ public sealed class CliRunner(
             return parsed.Command switch
             {
                 "run" => await RunJobAsync(parsed, client, ct).ConfigureAwait(false),
+                "chat" => await ChatAsync(parsed, client, ct).ConfigureAwait(false),
                 "stop" => await StopAsync(client, ct).ConfigureAwait(false),
                 "list" => await ListAsync(client, ct).ConfigureAwait(false),
                 "status" => await StatusAsync(parsed, client, ct).ConfigureAwait(false),
@@ -111,6 +120,29 @@ public sealed class CliRunner(
     {
         stderr.WriteLine(message);
         return 2;
+    }
+
+    // ---------------------------------------------------------------- chat
+
+    private async Task<int> ChatAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count > 0)
+            return Usage("chat takes no arguments; type the request at the prompt (or use 'capataz run \"<request>\"').");
+        if (args.Get("workers") is { } rawWorkers && CliArgs.SplitList(rawWorkers) is null)
+            return Usage("--workers needs at least one worker name.");
+
+        var repo = RepoConfig.Load(WorkingDirectory); // InvalidDataException -> exit 2
+        var settings = RunSettings.Resolve(args, repo, WorkingDirectory);
+        if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
+            return 2;
+
+        var live = Input is null && !Console.IsInputRedirected && !Console.IsOutputRedirected;
+        var session = new InteractiveSession(
+            client, Input ?? Console.In, stdout, stderr,
+            new SessionSettings(
+                WorkingDirectory, settings.TestCommand, settings.BuildCommand, settings.Workers,
+                settings.ForceClaude, settings.DetectedKind, live, ReconnectDelay));
+        return await session.RunAsync().ConfigureAwait(false);
     }
 
     // ---------------------------------------------------------------- run

@@ -1,0 +1,179 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Capataz.Core.Events;
+
+namespace Capataz.Cli;
+
+/// <summary>
+/// Renders a followed job: permanent lines for the milestones (plan ready, subtask ok/failed, integration, tests,
+/// delivered/failed/escalated, via <see cref="EventRenderer"/>) and, on a live console, one status line with a spinner,
+/// the elapsed time and the cost so far that is rewritten in place. Without a console only the permanent lines appear.
+/// </summary>
+public sealed class LiveRenderer(TextWriter output, bool live)
+{
+    private static readonly string[] Spinner = ["|", "/", "-", "\\"];
+
+    private readonly object _gate = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private string _status = "aguardando";
+    private decimal _cost;
+    private decimal _leadCost;
+    private int _frame;
+    private int _shown;
+
+    /// <summary>True when a status line is being rewritten (a real console).</summary>
+    public bool Live => live;
+
+    /// <summary>Cost accumulated from the events seen so far (lead attempts, workers, repairs).</summary>
+    public decimal CostUsd
+    {
+        get
+        {
+            lock (_gate) return _cost;
+        }
+    }
+
+    public void Render(SseFrame frame)
+    {
+        lock (_gate)
+        {
+            if (!frame.Data.TryGetProperty("payload", out var p))
+                return; // live worker output: too noisy
+
+            Track(frame, p);
+            var line = Milestone(frame, p);
+            if (line is not null)
+            {
+                Erase();
+                foreach (var l in line.Split('\n'))
+                    output.WriteLine(l);
+            }
+            Draw();
+        }
+    }
+
+    /// <summary>Advances the spinner and redraws the status line (no-op without a console).</summary>
+    public void Tick()
+    {
+        lock (_gate)
+        {
+            _frame++;
+            Draw();
+        }
+    }
+
+    /// <summary>Removes the status line so the next output starts on a clean line.</summary>
+    public void Finish()
+    {
+        lock (_gate) Erase();
+    }
+
+    private string? Milestone(SseFrame frame, JsonElement p)
+    {
+        switch (frame.Event)
+        {
+            case JobEventTypes.JobEscalated:
+                return $"replanejado: segue o job {Str(p, "newJobId")} ({Str(p, "reason")})";
+            case JobEventTypes.PlanCreated:
+            case JobEventTypes.PlanRejected:
+            case EventTypes.TaskCompleted:
+            case EventTypes.TaskFailed:
+            case EventTypes.TaskCancelled:
+            case JobEventTypes.IntegrationMerged:
+            case JobEventTypes.IntegrationConflict:
+            case JobEventTypes.JobVerifyFinished:
+            case JobEventTypes.JobCompleted:
+            case JobEventTypes.JobFailed:
+            case JobEventTypes.JobCancelled:
+            case JobEventTypes.BudgetBlocked:
+                var buffer = new StringWriter();
+                new EventRenderer(buffer).Render(frame);
+                var text = buffer.ToString().TrimEnd('\r', '\n');
+                return text.Length == 0 ? null : text.ReplaceLineEndings("\n");
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>Updates the status text and the running cost from one frame.</summary>
+    private void Track(SseFrame frame, JsonElement p)
+    {
+        var sub = frame.Data.TryGetProperty("subtaskId", out var sid) && sid.ValueKind == JsonValueKind.String
+            ? sid.GetString() + " " : "";
+        switch (frame.Event)
+        {
+            case JobEventTypes.PlanRequested:
+                _status = "lead planejando";
+                break;
+            case JobEventTypes.PlanCreated:
+                _status = "plano pronto";
+                AddAttemptsCost(p);
+                break;
+            case JobEventTypes.PlanRejected:
+                _status = "plano rejeitado, replanejando";
+                AddAttemptsCost(p);
+                break;
+            case JobEventTypes.SubtaskScheduled:
+                _status = $"{Str(p, "subtaskId")} na fila ({Str(p, "worker")})";
+                break;
+            case EventTypes.WorkerStarted:
+                _status = $"{sub}{Str(p, "worker")} trabalhando";
+                break;
+            case EventTypes.WorkerFinished:
+                _cost += Dec(p, "estimatedCostUsd");
+                break;
+            case EventTypes.VerifyStarted:
+                _status = $"{sub}verificando";
+                break;
+            case JobEventTypes.IntegrationStarted:
+                _status = "integrando";
+                break;
+            case JobEventTypes.JobVerifyStarted:
+                _status = "testando a integracao";
+                break;
+            case JobEventTypes.RepairStarted:
+                _status = $"reparando {Str(p, "target")}";
+                break;
+            case JobEventTypes.RepairFinished:
+                _cost += Dec(p, "costUsd");
+                break;
+        }
+    }
+
+    private void AddAttemptsCost(JsonElement p)
+    {
+        // plan.created / plan.rejected carry every lead attempt so far: replace, do not add up.
+        if (!p.TryGetProperty("attempts", out var attempts) || attempts.ValueKind != JsonValueKind.Array)
+            return;
+        var lead = 0m;
+        foreach (var a in attempts.EnumerateArray())
+            lead += Dec(a, "costUsd");
+        _cost += lead - _leadCost;
+        _leadCost = lead;
+    }
+
+    private void Draw()
+    {
+        if (!live) return;
+        var text = $"{Spinner[_frame % Spinner.Length]} {_status} | {EventRenderer.Duration(_clock.ElapsedMilliseconds)} | {EventRenderer.Usd(_cost)}";
+        var pad = Math.Max(0, _shown - text.Length);
+        output.Write("\r" + text + new string(' ', pad));
+        output.Flush();
+        _shown = text.Length;
+    }
+
+    private void Erase()
+    {
+        if (!live || _shown == 0) return;
+        output.Write("\r" + new string(' ', _shown) + "\r");
+        _shown = 0;
+    }
+
+    private static string Str(JsonElement p, string name) =>
+        p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? "" : "";
+
+    private static decimal Dec(JsonElement p, string name) =>
+        p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDecimal(out var d)
+            ? d : 0m;
+}
