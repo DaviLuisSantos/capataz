@@ -253,13 +253,15 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         {
             var cost = candidate.ToLowerInvariant() switch
             {
-                "dsh" => "cheap (pay per use). Default for questions and ordinary changes.",
-                "codex" => "flat subscription. For harder changes.",
-                "claude" => "expensive. Only for difficult or risky work.",
+                "dsh" => "cheap (pay per use). Default for questions and ordinary changes. Has a shell.",
+                "codex" => "flat subscription. For harder changes. Has no network access.",
+                "claude" => "expensive. Only for difficult or risky work. Has no shell and no network access.",
                 _ => "another worker.",
             };
             p.AppendLine($"- {candidate}: {cost}");
         }
+        p.AppendLine("GitHub issues cited by number are read beforehand and handed to the worker. A request that needs any");
+        p.AppendLine("other online data or the output of a command needs a worker with a shell.");
         p.AppendLine("model: only for claude; sonnet, or opus for the hardest work.");
         p.AppendLine("effort: only for claude and codex; low, medium or high.");
         p.AppendLine("plan: true only for a broad change with independent parts that can be done separately. Never for a");

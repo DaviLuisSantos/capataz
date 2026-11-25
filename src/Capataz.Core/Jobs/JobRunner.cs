@@ -49,7 +49,9 @@ public sealed class JobRunner(
             // The earlier jobs of the thread: every worker of this job gets them.
             var context = (await ConversationBuilder
                 .BuildAsync(store, job.ContinuesFrom, options.Value.ContextMaxChars, ct).ConfigureAwait(false))?.Text;
-            var plan = resume?.Plan ?? await PlanAsync(jobId, job, context, ct).ConfigureAwait(false);
+            // What the lead and the workers read also carries the cited issues; escalation keeps the original request.
+            var work = WithIssues(job);
+            var plan = resume?.Plan ?? await PlanAsync(jobId, work, context, ct).ConfigureAwait(false);
             if (plan is null)
                 return; // plan.rejected and job.failed are already written
 
@@ -61,7 +63,7 @@ public sealed class JobRunner(
 
             var repoMap = job.Question ? await RepoMapAsync(job, ct).ConfigureAwait(false) : null;
             var result = await scheduler.RunAsync(
-                jobId, plan, job, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context).ConfigureAwait(false);
+                jobId, plan, work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context).ConfigureAwait(false);
             completed = result.Completed;
             if (job.Question)
                 await DeleteSubtaskBranchesAsync(jobId, job.RepoPath, plan).ConfigureAwait(false);
@@ -189,6 +191,9 @@ public sealed class JobRunner(
             : null;
     }
 
+    private static JobCreated WithIssues(JobCreated job) =>
+        job.Issues is null ? job : job with { Prompt = $"{job.Prompt}\n\n{job.Issues}" };
+
     /// <summary>The job's prompt followed by the earlier conversation, for the lead and the integration repair.</summary>
     private static string WithConversation(string prompt, string? context) =>
         string.IsNullOrWhiteSpace(context) ? prompt : $"{prompt}\n\n{SubtaskPrompt.ConversationBlock(context)}";
@@ -239,7 +244,7 @@ public sealed class JobRunner(
     private async Task IntegrateAndFinishAsync(
         string jobId, JobCreated job, Plan plan, ScheduleResult result, string? context, CancellationToken ct, CancellationToken shutdown)
     {
-        var originalPrompt = WithConversation(job.Prompt, context);
+        var originalPrompt = WithConversation(WithIssues(job).Prompt, context);
         var ordered = TopologicalBranches(jobId, plan, result.Completed);
         var workerOf = plan.Subtasks.ToDictionary(s => JobScheduler.BranchName(jobId, s.Id), s => s.Worker);
         var defaultWorker = plan.Subtasks.FirstOrDefault(s => result.Completed.Contains(s.Id))?.Worker ?? job.AllowedWorkers.FirstOrDefault() ?? "";

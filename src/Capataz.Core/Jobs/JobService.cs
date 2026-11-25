@@ -35,7 +35,8 @@ public sealed class JobService(
     JobRunnerHost host,
     IOptions<CapatazOptions>? options = null,
     IRouter? router = null,
-    RemoteChecker? remote = null)
+    RemoteChecker? remote = null,
+    IssueReader? issueReader = null)
 {
     public static readonly IReadOnlyList<string> DefaultAllowedWorkers = ["dsh", "codex"];
 
@@ -130,6 +131,13 @@ public sealed class JobService(
         // Only a warning recorded on the job: it never stops it.
         var behind = remote is null ? null : await remote.CheckAsync(repoRoot!, ct).ConfigureAwait(false);
 
+        // The issues the request cites (or, for a follow-up that cites none, the previous request): not every worker can
+        // reach GitHub.
+        var cited = IssueReader.References(request.Prompt);
+        if (cited.Count == 0)
+            cited = IssueReader.References(previous?.Prompt);
+        var issues = issueReader is null ? null : await issueReader.ReadAsync(repoRoot!, cited, ct).ConfigureAwait(false);
+
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
         RouteDecision? route = null;
         if (router is not null && (options?.Value.Router.Enabled ?? true) && !planOnly
@@ -210,7 +218,8 @@ public sealed class JobService(
             Question: question,
             Decision: decision,
             ContextCut: conversation?.Cut ?? false,
-            Behind: behind);
+            Behind: behind,
+            Issues: issues);
         return await CreateFromAsync(job, ct).ConfigureAwait(false);
     }
 

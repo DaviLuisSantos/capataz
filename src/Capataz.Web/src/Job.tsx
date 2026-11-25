@@ -260,8 +260,8 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
   if (j.status === 'completed' && (j.question || j.noChanges)) {
     return (
       <div class={`card final ${limited || j.partial ? 'b-warn' : 'b-ok'}`} role="group"
-        aria-label={j.partial ? 'Entregue parcialmente' : j.question ? 'Pergunta respondida' : 'Respondido sem alterar arquivos'}>
-        <div class={`final-title ${limited || j.partial ? 't-warn' : 't-ok'}`}>{j.partial ? 'Entregue parcialmente' : limited ? 'Entregue com aviso' : 'Respondido'}</div>
+        aria-label={j.partial ? (j.noChanges ? 'Nada foi implementado' : 'Entregue parcialmente') : j.question ? 'Pergunta respondida' : 'Respondido sem alterar arquivos'}>
+        <div class={`final-title ${limited || j.partial ? 't-warn' : 't-ok'}`}>{j.partial ? (j.noChanges ? 'Nada foi implementado' : 'Entregue parcialmente') : limited ? 'Entregue com aviso' : 'Respondido'}</div>
         <div class="card-meta mono">{time} · {cost}</div>
         {j.noChanges && <div class="card-meta">Nenhum arquivo foi alterado.</div>}
         {partialNote}

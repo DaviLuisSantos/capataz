@@ -50,7 +50,8 @@ public sealed record JobCreated(
     bool Question = false,
     RouteDecision? Decision = null,
     bool ContextCut = false,
-    RemoteBehind? Behind = null);
+    RemoteBehind? Behind = null,
+    string? Issues = null);
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError);
 
