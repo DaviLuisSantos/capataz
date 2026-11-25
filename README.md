@@ -506,6 +506,13 @@ the real error and goes to repair). Defaults: `package.json` + `package-lock.jso
 skipped without `CAPATAZ_REAL=1`). Real happy path: `Completed` in 51 s for US$ 0.239, peak RAM of the process
 tree 710 MB. The budget guard is tested with fake workers only.
 
+## Cited issues
+
+When a request cites GitHub issues (`#64`), or a follow-up cites none and the previous request did, Capataz reads
+them with `gh issue view` (up to 10, 20 s each) when the job is created and hands the text to the router, the lead and
+the workers, because not every worker has a shell or network access. An issue that cannot be read is reported in that
+text and does not stop the job. Follow-ups that refer to issues without numbers rely on the conversation context.
+
 ## Layout
 
 - `src/Capataz.Core` — domain: events and fold, workers (`IWorker`: `dsh`, `codex`, `claude`, fake), router, lead,
