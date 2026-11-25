@@ -17,6 +17,12 @@ public enum JobDiffStatus { Ok, NotFound, NotFinished, NoIntegration }
 
 public sealed record JobDiff(JobDiffStatus Status, string? Diff);
 
+public enum JobResumeStatus { Resumed, NotFound, NotResumable, AlreadyRunning }
+
+/// <param name="Reused">Subtasks kept from before the interruption.</param>
+/// <param name="Detail">Why the job cannot be resumed.</param>
+public sealed record JobResumeResult(JobResumeStatus Status, IReadOnlyList<string> Reused, string? Detail = null);
+
 public enum JobDiscardStatus { Ok, NotFound, NotFinished }
 
 public sealed record JobDiscardResult(JobDiscardStatus Status, IReadOnlyList<string> Deleted);
@@ -194,6 +200,53 @@ public sealed class JobService(
             deleted.Add(branch);
         }
         return new JobDiscardResult(JobDiscardStatus.Ok, deleted);
+    }
+
+    /// <summary>
+    /// Runs again a job that the server stopped ("interrupted"), in the same job: the saved plan is reused and subtasks
+    /// whose branch still holds their commit are kept. Anything else starts over; its leftover branches are deleted first.
+    /// </summary>
+    public async Task<JobResumeResult> ResumeAsync(string jobId, CancellationToken ct = default)
+    {
+        var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+        if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
+            return new JobResumeResult(JobResumeStatus.NotFound, []);
+        if (host.IsRunning(jobId))
+            return new JobResumeResult(JobResumeStatus.AlreadyRunning, []);
+
+        var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
+        if (state.Status != JobStatus.Failed
+            || state.Reason?.StartsWith("interrupted", StringComparison.Ordinal) != true)
+            return new JobResumeResult(JobResumeStatus.NotResumable, [],
+                "Only a job that the server interrupted can be resumed.");
+        if (!Directory.Exists(state.RepoPath)
+            || await worktrees.GetRepositoryRootAsync(state.RepoPath, ct).ConfigureAwait(false) is null)
+            return new JobResumeResult(JobResumeStatus.NotResumable, [], $"'{state.RepoPath}' is no longer a git repository.");
+
+        var kept = new List<string>();
+        foreach (var s in state.Subtasks.Where(s => s.Status == SubtaskStatus.Succeeded))
+        {
+            var tip = await worktrees.ResolveCommitAsync(state.RepoPath, $"refs/heads/{JobScheduler.BranchName(jobId, s.Id)}", ct)
+                .ConfigureAwait(false);
+            if (tip is not null && (s.Commit is null || string.Equals(tip, s.Commit, StringComparison.OrdinalIgnoreCase)))
+                kept.Add(s.Id);
+        }
+
+        // Leftovers of what did not finish: a partial subtask branch or a half-built integration branch.
+        var leftovers = (state.Plan?.Subtasks ?? []).Where(s => !kept.Contains(s.Id))
+            .Select(s => JobScheduler.BranchName(jobId, s.Id))
+            .Append(JobIntegrator.BranchName(jobId));
+        foreach (var branch in leftovers)
+        {
+            if (await worktrees.BranchExistsAsync(state.RepoPath, branch, ct).ConfigureAwait(false))
+                await worktrees.DeleteBranchAsync(state.RepoPath, branch, ct).ConfigureAwait(false);
+        }
+
+        var created = events[0].GetPayload<JobCreated>();
+        await store.AppendAsync(jobId, JobEventTypes.JobResumed, new JobResumed(kept),
+            new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+        host.Start(jobId, created, new JobResume(state.Plan, kept));
+        return new JobResumeResult(JobResumeStatus.Resumed, kept);
     }
 
     public async Task<CancelOutcome> CancelAsync(string jobId, CancellationToken ct = default)

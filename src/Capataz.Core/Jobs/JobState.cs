@@ -129,6 +129,23 @@ public static class JobProjection
                 continue;
             }
 
+            if (e.Type == JobEventTypes.JobResumed)
+            {
+                // Back to running: only what already succeeded stays; the rest starts over.
+                terminal = false;
+                terminalAt = null;
+                terminalCompleted = null;
+                reason = null;
+                failureKind = null;
+                integrationBranch = null;
+                integrationCommit = null;
+                status = plan is null ? JobStatus.Planning : JobStatus.Running;
+                subtasks = subtasks.Select(s => s.Status == SubtaskStatus.Succeeded
+                    ? s
+                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null }).ToList();
+                continue;
+            }
+
             if (e.Type == JobEventTypes.JobVerifyFinished)
             {
                 lastTestOutput = e.GetPayload<JobVerifyFinished>().OutputTail ?? [];

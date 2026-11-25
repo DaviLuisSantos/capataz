@@ -73,6 +73,9 @@ public sealed class CapatazClient : IDisposable
     public Task<IReadOnlyList<JobSummary>> ListJobsAsync(int limit, CancellationToken ct) =>
         SendAsync<IReadOnlyList<JobSummary>>(HttpMethod.Get, $"jobs?limit={limit}", null, ct);
 
+    public Task<JobState> ResumeJobAsync(string id, CancellationToken ct) =>
+        SendAsync<JobState>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/resume", null, ct);
+
     public Task<JsonElement> CancelJobAsync(string id, CancellationToken ct) =>
         SendAsync<JsonElement>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/cancel", null, ct);
 

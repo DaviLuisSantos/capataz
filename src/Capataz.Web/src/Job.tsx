@@ -1,0 +1,318 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { integrationInfo, mergeText, pipeline, testInfo } from './derive';
+import { clip, dur, plural, secs, tokensLabel, unique, usd4, whenLong, workerFull, workerShort } from './fmt';
+import {
+  announce, cancelJob, dialog, discardJob, escalatedFrom, isDiscarded, isMerged, jobData, mergeJob, resumeJob,
+} from './store';
+import type { JobState, JobSummary, MergeResponse, SubtaskState, Tone } from './types';
+import { Dot, Elapsed } from './ui';
+import { hms } from './derive';
+
+const SUB_STATE: Record<string, [string, Tone]> = {
+  succeeded: ['aprovada', 'ok'], running: ['rodando', 'run'], verifying: ['verificando', 'run'], failed: ['falhou', 'bad'],
+  skipped: ['ignorada', 'muted'], cancelled: ['cancelada', 'muted'], pending: ['aguardando', 'muted'], queued: ['na fila', 'muted'],
+};
+
+function subtaskMeta(s: SubtaskState): string {
+  const parts = [workerFull(s.worker)];
+  if (s.durationMs != null) parts.push(secs(s.durationMs));
+  const tk = s.tokens ? s.tokens.totalTokens || s.tokens.inputTokens + s.tokens.outputTokens : 0;
+  if (tk > 0) parts.push(tokensLabel(tk));
+  if (s.files.length) parts.push(plural(s.files.length, 'arquivo', 'arquivos'));
+  if (s.reason && s.status !== 'succeeded') parts.push(s.reason);
+  return parts.join(' · ');
+}
+
+function SubtaskCard({ s, note }: { s: SubtaskState; note: string }) {
+  const [label, tone] = SUB_STATE[s.status] ?? [s.status, 'muted' as Tone];
+  return (
+    <div class={`card b-${tone}`} role="group" aria-label={`Subtarefa ${s.id}: ${label}`}>
+      <div class="card-top"><span class="mono accent">{s.id} · {workerShort(s.worker)}</span><span class={`state t-${tone}`}><Dot tone={tone} /> {label}</span></div>
+      <div class="card-title">{s.title}</div>
+      <div class="card-meta mono">{subtaskMeta(s)}</div>
+      {note && <div class="card-meta t-info">{note}</div>}
+    </div>
+  );
+}
+
+function SimpleCard({ title, text, line, tone, mono }: { title: string; text: string; line?: string | null; tone: Tone; mono?: boolean }) {
+  return (
+    <div class={`card slim b-${tone}`} role="group" aria-label={`${title}: ${text}`}>
+      <div class="card-top"><span class="card-title">{title}</span><span class={`state t-${tone}`}><Dot tone={tone} /> {text}</span></div>
+      {line && <div class={`card-meta${mono ? ' mono' : ''}`}>{line}</div>}
+    </div>
+  );
+}
+
+function LiveLog({ id, running }: { id: string; running: boolean }) {
+  const log = jobData.value[id]?.log ?? [];
+  const [open, setOpen] = useState(running);
+  const box = useRef<HTMLDivElement>(null);
+  const near = useRef(true);
+  useEffect(() => { if (running) setOpen(true); }, [running]);
+  useEffect(() => {
+    const n = box.current;
+    if (n && near.current) n.scrollTop = n.scrollHeight;
+  }, [log.length, open]);
+  if (!log.length) return null;
+  return (
+    <div class="logwrap">
+      <button type="button" class="link-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? 'Esconder o log' : `Ver o log (${log.length})`}
+      </button>
+      {open && (
+        <div class="log" ref={box} tabIndex={0} aria-label="Log do pedido"
+          onScroll={(e) => { const n = e.currentTarget; near.current = n.scrollHeight - n.scrollTop - n.clientHeight < 40; }}>
+          {log.map((l) => (
+            <div class="log-line" key={l.key}>
+              <b>{hms(l.at)}</b>
+              <span><span class={`log-tag t-${l.tone}`}>{l.tag}</span> {l.subtaskId && l.tag === 'saída' ? <span class="log-sub">{l.subtaskId} </span> : null}{l.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Pipeline({ j }: { j: JobState }) {
+  const steps = pipeline(j, jobData.value[j.id]?.events ?? []);
+  return (
+    <ol class="pipeline" aria-label="Etapas do pedido">
+      {steps.map((s, i) => (
+        <li key={s.label} class={`step s-${s.state}`}>
+          <span>{s.state === 'done' ? `${s.label} ✓` : s.label}</span>
+          {i < steps.length - 1 && <i aria-hidden="true" />}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function repairNote(j: JobState, id: string): string {
+  const evs = jobData.value[j.id]?.events ?? [];
+  let n = 0, last: any = null, esc: any = null;
+  const tgt = (p: any) => String(p?.target || '').replace('subtask:', '');
+  evs.forEach((e) => {
+    if (e.type === 'repair.started' && tgt(e.payload) === id) { n++; last = e.payload; }
+    if (e.type === 'escalation.started' && tgt(e.payload) === id) esc = e.payload;
+  });
+  const parts: string[] = [];
+  if (n) parts.push(plural(n, 'reparo', 'reparos') + (last?.worker ? ` · último com ${workerShort(last.worker)}` : ''));
+  if (esc) parts.push(`escalonado para ${workerShort(esc.worker)}`);
+  return parts.join(' · ');
+}
+
+interface JobBlockProps {
+  sum: JobSummary;
+  onDiff: (id: string) => void;
+  onError: (msg: string) => void;
+}
+
+export function JobBlock({ sum, onDiff, onError }: JobBlockProps) {
+  const d = jobData.value[sum.id];
+  const j = d?.j ?? null;
+  const [planOpen, setPlanOpen] = useState(false);
+  const [merge, setMerge] = useState<{ busy?: boolean; res?: MergeResponse } | null>(null);
+  const [discardErr, setDiscardErr] = useState('');
+  const replanned = !!escalatedFrom.value[sum.id];
+
+  const fail = (e: unknown) => onError((e as Error).message);
+
+  const doMerge = async () => {
+    setMerge({ busy: true });
+    try {
+      const res = await mergeJob(sum.id);
+      setMerge({ res });
+      announce(mergeText(res).text);
+    } catch (e) { setMerge({ res: { status: 'error', message: (e as Error).message } }); }
+  };
+
+  return (
+    <section class="msg" id={`job-${sum.id}`} aria-label={`Pedido: ${clip(sum.prompt, 60)}`}>
+      {replanned ? (
+        <div class="sys-note">Replanejado com o lead depois da falha</div>
+      ) : (
+        <div class="bubble-row">
+          <div class="bubble">{sum.prompt}</div>
+          <div class="bubble-meta">{whenLong(sum.createdAt)}{sum.continuesFrom ? ' · continuação' : ''}</div>
+        </div>
+      )}
+      {!j ? <div class="sys-note">carregando…</div> : (
+        <>
+          <Pipeline j={j} />
+          <PlanCard j={j} open={planOpen} onToggle={() => setPlanOpen(!planOpen)} />
+          {j.subtasks.length > 0 && (
+            <div class="grid-cards">{j.subtasks.map((s) => <SubtaskCard key={s.id} s={s} note={repairNote(j, s.id)} />)}</div>
+          )}
+          <LiveLog id={j.id} running={!j.isTerminal} />
+          {(() => { const ig = integrationInfo(j, d?.events ?? []); return ig && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />; })()}
+          {(() => { const ts = testInfo(j, d?.events ?? []); return ts && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />; })()}
+          <FinalCard j={j} merge={merge} discardErr={discardErr}
+            onDiff={() => onDiff(j.id)}
+            onMerge={() => dialog.value = {
+              text: `Juntar ${j.integrationBranch ?? 'a branch de integração'} na branch atual do seu repositório com git merge --no-ff? É a única ação do Capataz que altera a sua branch.`,
+              okLabel: 'Fazer merge', onOk: doMerge,
+            }}
+            onDiscard={() => dialog.value = {
+              text: 'Apagar as branches deste pedido? Isso não mexe na sua branch.', okLabel: 'Apagar', danger: true,
+              onOk: async () => { setDiscardErr(''); try { await discardJob(j.id); } catch (e) { setDiscardErr((e as Error).message); } },
+            }}
+            onCancel={() => cancelJob(j.id).catch(fail)}
+            onResume={() => resumeJob(j.id).catch(fail)}
+          />
+        </>
+      )}
+    </section>
+  );
+}
+
+function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; onToggle: () => void }) {
+  if (j.skipPlan) return <SimpleCard title="Plano" text="sem plano" line="execução direta pelo worker" tone="muted" />;
+  if (!j.plan) {
+    if (j.status === 'failed') return <SimpleCard title="Plano" text="falhou" line={j.reason} tone="bad" />;
+    if (j.status === 'cancelled') return <SimpleCard title="Plano" text="cancelado" tone="muted" />;
+    const rejected = (jobData.value[j.id]?.events ?? []).some((e) => e.type === 'plan.rejected');
+    return <SimpleCard title="Plano" text="planejando" tone="run"
+      line={rejected ? 'plano rejeitado, tentando de novo' : 'o lead está lendo o repositório e montando as subtarefas'} />;
+  }
+  const subs = j.plan.subtasks || [];
+  const n = subs.length || j.subtasks.length;
+  const att = j.planAttempts.slice(-1)[0];
+  const meta = [plural(n, 'subtarefa', 'subtarefas')];
+  if (j.plan.atomic) meta.push('atômico');
+  if (att?.model) meta.push(`lead ${att.model}`);
+  if (j.costByRole.lead > 0) meta.push(usd4(j.costByRole.lead));
+  return (
+    <div class="card slim b-ok" role="group" aria-label={`Plano: ${plural(n, 'subtarefa', 'subtarefas')}`}>
+      <div class="card-top"><span class="card-title">Plano</span><span class="state t-ok"><Dot tone="ok" /> pronto</span></div>
+      <div class="card-meta">{meta.join(' · ')}</div>
+      {subs.length > 0 && <button type="button" class="link-btn" aria-expanded={open} onClick={onToggle}>{open ? 'Esconder subtarefas' : 'Ver subtarefas'}</button>}
+      {open && (
+        <>
+          {j.plan.summary && <div class="card-sum">{j.plan.summary}</div>}
+          <ul class="plan-list">{subs.map((s) => <li key={s.id}><span class="mono accent">{s.id}</span> {s.title} · {workerShort(s.worker)}</li>)}</ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+interface FinalProps {
+  j: JobState;
+  merge: { busy?: boolean; res?: MergeResponse } | null;
+  discardErr: string;
+  onDiff: () => void;
+  onMerge: () => void;
+  onDiscard: () => void;
+  onCancel: () => void;
+  onResume: () => void;
+}
+
+function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel, onResume }: FinalProps) {
+  const cost = usd4(j.estimatedCostUsd);
+  const time = dur(j.durationMs);
+
+  if (!j.isTerminal) {
+    return (
+      <div class="card b-run run-bar" role="group" aria-label="Pedido em andamento">
+        <span class="pulse" aria-hidden="true" />
+        <span class="t-run">{j.status === 'planning' ? 'planejando' : 'rodando'}</span>
+        <span class="mono muted"><Elapsed since={j.createdAt} /></span>
+        <span class="mono muted">{cost}</span>
+        <span class="grow" />
+        <button type="button" class="btn btn-danger" onClick={onCancel}>Cancelar</button>
+      </div>
+    );
+  }
+
+  if (j.status === 'completed' && j.integrationBranch) {
+    if (isDiscarded(j.id)) {
+      return (
+        <div class="card b-info final" role="group" aria-label="Branches descartadas">
+          <div class="final-title t-info">Branches descartadas</div>
+          <div class="card-meta">As alterações deste pedido foram apagadas; sua branch não foi tocada.</div>
+        </div>
+      );
+    }
+    const files = unique(j.subtasks.flatMap((s) => s.files));
+    const merged = isMerged(j.id) || merge?.res?.status === 'merged';
+    const warn = j.unverified;
+    const mt = merge?.res ? mergeText(merge.res) : null;
+    return (
+      <div class={`card final ${warn ? 'b-warn' : 'b-ok'}`} role="group" aria-label={warn ? 'Concluído sem verificação' : 'Pedido entregue'}>
+        <div class={`final-title ${warn ? 't-warn' : 't-ok'}`}>{warn ? 'Concluído sem verificação' : 'Entregue'}</div>
+        <div class="card-meta mono">{[files.length ? plural(files.length, 'arquivo', 'arquivos') : null, time, cost].filter(Boolean).join(' · ')}</div>
+        {warn && <div class="card-meta t-warn">Nada foi testado: este projeto não tem comando de teste. Confira o diff antes de juntar.</div>}
+        <code class="branch">{j.integrationBranch}</code>
+        <div class="card-meta">{merged ? 'Sua branch recebeu este pedido.' : 'Sua branch não foi tocada. O merge junta com git merge --no-ff.'}</div>
+        <div class="row-btns">
+          <button type="button" class="btn" onClick={onDiff}>Ver diff</button>
+          {!merged && <button type="button" class="btn btn-green" disabled={!!merge?.busy} onClick={onMerge}>{merge?.busy ? 'Juntando…' : 'Merge'}</button>}
+          <button type="button" class="btn" onClick={onDiscard}>Descartar</button>
+        </div>
+        {mt && <p class={`msg-res ${mt.ok ? 't-ok' : 't-bad'}`} role="status">{mt.text}</p>}
+        {!mt && merged && <p class="msg-res t-ok">Merge feito.</p>}
+        {discardErr && <p class="msg-res t-bad" role="alert">{discardErr}</p>}
+      </div>
+    );
+  }
+
+  if (j.status === 'completed') {
+    return (
+      <div class="card b-info final" role="group" aria-label="Concluído sem alterações">
+        <div class="final-title t-info">{j.unverified ? 'Concluído sem verificação' : 'Concluído'}</div>
+        <div class="card-meta">Este pedido não deixou alterações para juntar. {time} · {cost}</div>
+      </div>
+    );
+  }
+  if (j.status === 'planned') {
+    return (
+      <div class="card b-info final" role="group" aria-label="Plano pronto">
+        <div class="final-title t-info">Plano pronto</div>
+        <div class="card-meta">Só o plano foi pedido; nada foi executado. {cost}</div>
+      </div>
+    );
+  }
+  if (j.status === 'failed' && j.escalatedTo) {
+    return (
+      <div class="card b-info final" role="group" aria-label="Pedido replanejado">
+        <div class="final-title t-info">Replanejado</div>
+        <div class="card-meta">{j.reason ? j.reason + '. ' : ''}O Capataz abriu um pedido novo com o lead para refazer o trabalho; ele aparece logo abaixo.</div>
+      </div>
+    );
+  }
+  if (j.status === 'failed') {
+    const interrupted = /^interrupted/.test(j.reason || '');
+    const kept = j.completedSubtasks.length;
+    const total = j.subtasks.length;
+    const title = interrupted ? 'Interrompido'
+      : 'Falhou' + (j.failureKind === 'needs_human' ? ' · precisa de você' : j.failureKind === 'budget_exceeded' ? ' · orçamento' : '');
+    const out = (j.lastTestOutput || []).slice(-12);
+    return (
+      <div class={`card final ${interrupted ? 'b-warn' : 'b-bad'}`} role="group" aria-label="Motivo da falha">
+        <div class={`final-title ${interrupted ? 't-warn' : 't-bad'}`}>{title}</div>
+        {j.reason && <div class="card-meta">{j.reason}</div>}
+        <div class="card-meta mono">{time} · {cost}</div>
+        {out.length > 0 && <pre class="fail-out" tabIndex={0} aria-label="Final da saída dos testes">{out.join('\n')}</pre>}
+        {interrupted && (
+          <>
+            <div class="card-meta">
+              {total
+                ? `O servidor parou no meio. ${kept} de ${total} ${total === 1 ? 'subtarefa' : 'subtarefas'} já estava pronta e será mantida.`
+                : 'O servidor parou antes do plano ficar pronto.'}
+            </div>
+            <div class="row-btns"><button type="button" class="btn btn-green" onClick={onResume}>Retomar</button></div>
+          </>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div class="card b-muted final" role="group" aria-label="Cancelado">
+      <div class="final-title t-muted">Cancelado</div>
+      {j.reason && <div class="card-meta">{j.reason}</div>}
+    </div>
+  );
+}
+

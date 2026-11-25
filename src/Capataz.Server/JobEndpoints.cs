@@ -23,6 +23,7 @@ public static class JobEndpoints
         jobs.MapGet("/{id}", GetAsync);
         jobs.MapGet("/{id}/events", StreamEventsAsync);
         jobs.MapPost("/{id}/cancel", CancelAsync);
+        jobs.MapPost("/{id}/resume", ResumeAsync);
         jobs.MapGet("/{id}/diff", DiffAsync);
         jobs.MapPost("/{id}/discard", DiscardAsync);
         jobs.MapPost("/{id}/merge", MergeAsync);
@@ -110,6 +111,18 @@ public static class JobEndpoints
     private static async Task<IResult> GetAsync(string id, JobService service, CancellationToken ct) =>
         await service.GetAsync(id, ct) is { } state ? Results.Ok(state) : JobNotFound(id);
 
+    private static async Task<IResult> ResumeAsync(string id, JobService service, CancellationToken ct)
+    {
+        var result = await service.ResumeAsync(id, ct);
+        return result.Status switch
+        {
+            JobResumeStatus.NotFound => JobNotFound(id),
+            JobResumeStatus.AlreadyRunning => Results.Problem(statusCode: 409, title: "Job already running.", detail: $"Job '{id}' is running."),
+            JobResumeStatus.NotResumable => Results.Problem(statusCode: 409, title: "Job cannot be resumed.", detail: result.Detail),
+            _ => Results.Accepted($"/jobs/{id}", await service.GetAsync(id, ct)),
+        };
+    }
+
     private static async Task<IResult> CancelAsync(string id, JobService service, CancellationToken ct) =>
         await service.CancelAsync(id, ct) switch
         {
@@ -145,7 +158,9 @@ public static class JobEndpoints
         await response.Body.FlushAsync(ct);
 
         var sentId = lastEventId;
-        var finished = history.Any(IsJobTerminal);
+        // A resumed job has a terminal event in its past: only the last of terminal/resumed says whether it is over.
+        var finished = history.LastOrDefault(e => e.TaskId == e.JobId && (JobEventTypes.IsTerminal(e.Type) || e.Type == JobEventTypes.JobResumed)) is { } lastEnd
+            && IsJobTerminal(lastEnd);
         foreach (var e in history.Where(e => e.Id > lastEventId))
         {
             await WriteAsync(response, StreamEvent.FromDurable(e), id, ct);

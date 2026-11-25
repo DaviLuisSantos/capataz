@@ -182,8 +182,13 @@ migrate, "whole project", "and then", at most 2 files cited). A job skipped this
 `capataz stats` prints a lead line: plans (Codex plans counted apart and not as Claude calls), average turns, cache
 read/write tokens and plans by model.
 
-**Limitations.** A job that is running when the server stops is marked `failed` (`interrupted`); there is no
-resume. Parallel subtasks must not touch the same files; the validator serializes them when the lead declares it,
+**Resume.** A job that is running when the server stops is marked `failed` (`interrupted`). `POST /jobs/{id}/resume`
+(`capataz resume <id>`, or the **Retomar** button in the Web UI) runs it again in the same job: it writes `job.resumed`,
+reuses the saved plan (no new lead call) and keeps every subtask whose branch still points at its commit; the rest
+start over, after their leftover branches (and a half-built integration branch) are deleted. A job interrupted before
+its plan was ready is planned again. Only jobs interrupted by the server can be resumed (`409` otherwise).
+
+**Limitations.** Parallel subtasks must not touch the same files; the validator serializes them when the lead declares it,
 but an undeclared overlap fails the dependent subtask with a merge conflict. Costs are estimates: the lead's
 cost is what the CLI reports, a DSH cost comes from the configured price table.
 
@@ -254,11 +259,19 @@ real DSH subtask left no live child process and no worktree. Peak RAM was not me
 `--include-uncommitted` snapshots tracked and untracked (not ignored) files into a temporary commit built with a
 temporary index, without touching your worktree, index or branches.
 
-The Web UI is served at `/` from files embedded in the exe (no build step): budget bar, job list, new-job form,
-job detail with live events, diff and the merge command. The server answers only to the hosts `127.0.0.1`,
-`localhost` and `[::1]` (421 otherwise).
+The Web UI is served at `/` from files embedded in the exe: projects and their sessions in the sidebar, open
+sessions as tabs, up to three sessions side by side (Shift-click a session, or the split button on a tab), each with
+its plan, subtasks, live log, diff, merge/discard and resume. It is written in Preact + TypeScript in
+`src/Capataz.Web` and **the built files are committed** in `src/Capataz.Server/wwwroot` (fixed names `app.js`,
+`app.css`), so building the exe needs no Node. To change the UI: `cd src/Capataz.Web && npm install --include=dev`,
+`npm run dev` (Vite on :5173, proxying the API to a server on :5317) and `npm run build` to refresh `wwwroot`.
+The server answers only to the hosts `127.0.0.1`, `localhost` and `[::1]` (421 otherwise).
 
 New routes: `GET /health`, `GET /jobs?limit=`, `GET /stats?from=&to=`, `GET /budget`, `POST /admin/stop`.
+
+**Claude usage.** The sidebar shows the 5-hour and weekly limits of the Claude subscription, served by
+`GET /claude/usage`. The server reads them with `claude -p "/usage"` (no model call), caches the answer for a minute
+and, if the call ever reaches a model, stops asking until the next restart.
 
 **Web UI endpoints.** The screen remembers folders and per-project commands in `<DataDirectory>/ui-state.json`
 (never in your repository).

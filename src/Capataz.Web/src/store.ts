@@ -1,0 +1,487 @@
+import { computed, effect, signal } from '@preact/signals';
+import { api, getJson, postJson, sendJson } from './api';
+import { buildThreads, describeEvent, summaryOf } from './derive';
+import { baseName, norm, unique } from './fmt';
+import type {
+  BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LogLine, MergeResponse, ProjectInfo, Thread,
+} from './types';
+
+// ---------------------------------------------------------------- small persistence helpers
+const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
+
+export function announce(text: string) {
+  const n = document.getElementById('announce');
+  if (!n) return;
+  n.textContent = '';
+  setTimeout(() => (n.textContent = text), 30);
+}
+
+// ---------------------------------------------------------------- server state
+export const health = signal<HealthInfo | 'down' | null>(null);
+export const budget = signal<BudgetStatus | null>(null);
+export const claudeUsage = signal<ClaudeUsageStatus | null>(null);
+export const jobs = signal<JobSummary[]>([]);
+export const jobsLoaded = signal(false);
+export const extra = signal<Record<string, JobSummary>>({});
+export const folders = signal<FolderMemory>({ last: null, recent: [] });
+export const projectInfos = signal<Record<string, ProjectInfo>>({});
+
+export interface JobData {
+  j: JobState | null;
+  events: JobEvent[];
+  log: LogLine[];
+}
+export const jobData = signal<Record<string, JobData>>({});
+
+const allSummaries = computed(() => {
+  const map = new Map<string, JobSummary>();
+  jobs.value.forEach((j) => map.set(j.id, j));
+  Object.values(extra.value).forEach((j) => { if (!map.has(j.id)) map.set(j.id, j); });
+  return [...map.values()];
+});
+
+const built = computed(() => buildThreads(allSummaries.value));
+export const threads = computed(() => built.value.threads);
+export const escalatedFrom = computed(() => built.value.escalatedFrom);
+export const threadOfJob = computed(() => {
+  const m = new Map<string, Thread>();
+  threads.value.forEach((t) => t.jobs.forEach((j) => m.set(j.id, t)));
+  return m;
+});
+
+/** The freshest state we have of a job: the detailed one when loaded, else the list summary. */
+export function liveSummary(s: JobSummary): JobSummary {
+  return jobData.value[s.id]?.j ?? s;
+}
+
+// ---------------------------------------------------------------- merge / discard marks (kept per browser)
+const marks = signal(0);
+export const isDiscarded = (id: string) => (marks.value, lsGet('capataz.discarded.' + id) === '1');
+export const isMerged = (id: string) => (marks.value, lsGet('capataz.merged.' + id) === '1');
+const mark = (kind: 'discarded' | 'merged', id: string) => { lsSet(`capataz.${kind}.${id}`, '1'); marks.value++; };
+
+export const canContinue = (s: JobSummary | null | undefined) =>
+  !!s && s.status === 'completed' && !!s.integrationBranch && !isDiscarded(s.id);
+
+// ---------------------------------------------------------------- header data
+async function refreshClaudeUsage() {
+  try { claudeUsage.value = await getJson<ClaudeUsageStatus>('/claude/usage'); } catch { /* keep the last value */ }
+}
+
+export async function refreshHeader() {
+  refreshClaudeUsage(); // not awaited: the first read starts `claude` and takes some seconds
+  try { health.value = await getJson<HealthInfo>('/health'); } catch { health.value = 'down'; }
+  try { budget.value = await getJson<BudgetStatus>('/budget'); } catch { /* keep the last value */ }
+}
+
+let jobsReq = 0;
+export async function refreshJobs() {
+  const req = ++jobsReq;
+  try {
+    const list = await getJson<JobSummary[]>('/jobs?limit=100');
+    if (req !== jobsReq) return;
+    jobs.value = list || [];
+    jobsLoaded.value = true;
+  } catch { /* offline: keep what we have */ }
+}
+
+export async function loadExtra(id: string): Promise<void> {
+  try {
+    const j = await getJson<JobState>('/jobs/' + encodeURIComponent(id));
+    extra.value = { ...extra.value, [id]: summaryOf(j) };
+    patchJob(id, (d) => ({ ...d, j }));
+    if (j.continuesFrom && !threadOfJob.value.has(j.continuesFrom)) await loadExtra(j.continuesFrom);
+  } catch { /* not found */ }
+}
+
+// ---------------------------------------------------------------- per-job live data (state + SSE)
+const TYPES = [
+  'job.created', 'job.resumed', 'plan.requested', 'plan.created', 'plan.rejected', 'subtask.scheduled', 'subtask.skipped',
+  'integration.started', 'integration.merged', 'integration.conflict', 'job.verify.started', 'job.verify.finished',
+  'repair.started', 'repair.finished', 'escalation.started', 'budget.warning', 'budget.blocked',
+  'job.completed', 'job.failed', 'job.cancelled',
+  'worker.started', 'worker.finished', 'changes.committed', 'verify.started', 'verify.finished',
+  'task.completed', 'task.failed', 'task.cancelled',
+  'worker.output', 'verify.output',
+];
+const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
+const MAX_LOG = 400;
+
+interface Stream { es: EventSource; seen: Set<number>; timer: number | null; ended: boolean }
+const streams = new Map<string, Stream>();
+
+function patchJob(id: string, f: (d: JobData) => JobData) {
+  const cur = jobData.value[id] ?? { j: null, events: [], log: [] };
+  jobData.value = { ...jobData.value, [id]: f(cur) };
+}
+
+export async function refreshJob(id: string) {
+  try {
+    const j = await getJson<JobState>('/jobs/' + encodeURIComponent(id));
+    const was = jobData.value[id]?.j;
+    patchJob(id, (d) => ({ ...d, j }));
+    if (was && !was.isTerminal && j.isTerminal) { refreshJobs(); refreshHeader(); }
+    if (j.status === 'completed' && was && was.status !== 'completed') announce(j.unverified ? 'Pedido concluído sem verificação' : 'Pedido entregue');
+  } catch { /* ignore */ }
+}
+
+function outputText(data: unknown): string {
+  if (typeof data === 'string') return data;
+  if (data && typeof data === 'object') {
+    const o = data as Record<string, unknown>;
+    for (const k of ['line', 'text', 'data', 'message']) if (typeof o[k] === 'string') return o[k] as string;
+  }
+  return JSON.stringify(data);
+}
+
+function onFrame(id: string, type: string, e: MessageEvent) {
+  const st = streams.get(id);
+  if (!st) return;
+  let f: any;
+  try { f = JSON.parse(e.data); } catch { return; }
+  if (!f) return;
+
+  if (f.id === undefined || f.id === null) {
+    // Live worker output has no id (it is not stored): show it in the log only.
+    if (type !== 'worker.output' && type !== 'verify.output') return;
+    const text = outputText(f.data).replace(/\s+$/, '');
+    if (!text) return;
+    const line: LogLine = {
+      key: 'o' + Math.random().toString(36).slice(2), at: f.occurredAt || new Date().toISOString(), subtaskId: f.subtaskId || null,
+      tag: type === 'verify.output' ? 'teste' : 'saída', tone: 'muted', text: text.length > 400 ? text.slice(0, 399) + '…' : text,
+    };
+    patchJob(id, (d) => ({ ...d, log: [...d.log, line].slice(-MAX_LOG) }));
+    return;
+  }
+
+  if (st.seen.has(f.id)) return;
+  st.seen.add(f.id);
+  const ev: JobEvent = { id: f.id, type, at: f.occurredAt, subtaskId: f.subtaskId || null, payload: f.payload || {} };
+  const line = describeEvent(ev);
+  patchJob(id, (d) => ({ ...d, events: [...d.events, ev], log: line ? [...d.log, line].slice(-MAX_LOG) : d.log }));
+  if (st.timer) clearTimeout(st.timer);
+  st.timer = window.setTimeout(() => { st.timer = null; refreshJob(id); }, 300);
+  if (TERMINAL.includes(type)) { st.ended = true; st.es.close(); }
+}
+
+function openStream(id: string) {
+  if (typeof EventSource === 'undefined' || streams.has(id)) return;
+  const es = new EventSource('/jobs/' + encodeURIComponent(id) + '/events');
+  // Events already shown are not added again when the stream replays the job's history.
+  const st: Stream = { es, seen: new Set((jobData.value[id]?.events ?? []).map((e) => e.id)), timer: null, ended: false };
+  streams.set(id, st);
+  TYPES.forEach((t) => es.addEventListener(t, (e) => onFrame(id, t, e as MessageEvent)));
+  es.onerror = () => {
+    // The server closes the stream after the job's terminal event; the browser would reconnect forever.
+    if (jobData.value[id]?.j?.isTerminal || st.ended) closeStream(id);
+  };
+}
+
+function closeStream(id: string) {
+  const st = streams.get(id);
+  if (!st) return;
+  st.es.close();
+  if (st.timer) clearTimeout(st.timer);
+  streams.delete(id);
+}
+
+export function ensureJob(id: string) {
+  if (!jobData.value[id]?.j) refreshJob(id);
+  openStream(id);
+}
+
+/** Keeps streams open only for the jobs the visible panes show. */
+export function syncStreams(wanted: string[]) {
+  const keep = new Set(wanted);
+  [...streams.keys()].forEach((id) => { if (!keep.has(id)) closeStream(id); });
+  wanted.forEach(ensureJob);
+}
+
+// ---------------------------------------------------------------- projects (folders)
+export const activeProject = signal<string | null>(lsGet('capataz.active'));
+effect(() => { if (activeProject.value) lsSet('capataz.active', activeProject.value); });
+
+export async function loadFolders() {
+  try { folders.value = await getJson<FolderMemory>('/ui/folders'); } catch { /* keep */ }
+}
+
+export async function ensureProject(path: string): Promise<ProjectInfo | null> {
+  const key = norm(path);
+  const cached = projectInfos.value[key];
+  if (cached) return cached;
+  try {
+    const info = await getJson<ProjectInfo>('/ui/project?path=' + encodeURIComponent(path));
+    projectInfos.value = { ...projectInfos.value, [key]: info };
+    return info;
+  } catch { return null; }
+}
+
+export const projectInfo = (path: string | null | undefined) => (path ? projectInfos.value[norm(path)] ?? null : null);
+
+export async function addFolder(path: string): Promise<ProjectInfo> {
+  const info = await postJson<ProjectInfo>('/ui/folders', { path });
+  projectInfos.value = { ...projectInfos.value, [norm(info.path)]: info };
+  activeProject.value = info.path;
+  await loadFolders();
+  return info;
+}
+
+/** Opens the server's folder dialog. Returns null when cancelled; throws ApiError 501/403 when there is no dialog. */
+export async function pickFolder(): Promise<ProjectInfo | null> {
+  const r = await api('/ui/pick-folder', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(activeProject.value ? { initialPath: activeProject.value } : {}),
+  });
+  if (r.status === 204) return null;
+  const { path } = (await r.json()) as { path: string };
+  return addFolder(path);
+}
+
+export async function saveCommands(path: string, testCommand: string, buildCommand: string): Promise<void> {
+  const info = (await (await sendJson('PUT', '/ui/project', {
+    path, testCommand: testCommand.trim() || null, buildCommand: buildCommand.trim() || null,
+  })).json()) as ProjectInfo;
+  projectInfos.value = { ...projectInfos.value, [norm(info.path)]: info };
+}
+
+export interface ProjectEntry {
+  path: string;
+  name: string;
+  threads: Thread[];
+  lastActivity: number;
+}
+
+/** Every project we know: folders picked before plus the repositories of existing jobs. */
+export const projectList = computed<ProjectEntry[]>(() => {
+  const order: string[] = [];
+  const names = new Map<string, string>();
+  const add = (p: string | null | undefined) => {
+    if (!p) return;
+    const k = norm(p);
+    if (!names.has(k)) { names.set(k, p); order.push(k); }
+  };
+  threads.value.forEach((t) => add(t.last.repoPath));
+  add(folders.value.last);
+  folders.value.recent.forEach(add);
+  add(activeProject.value);
+  const entries = order.map((k) => {
+    const ts = threads.value.filter((t) => norm(t.last.repoPath) === k);
+    return {
+      path: names.get(k)!, name: baseName(names.get(k)!), threads: ts,
+      lastActivity: ts.length ? Date.parse(ts[0].last.createdAt) : 0,
+    };
+  });
+  return entries.sort((a, b) => b.lastActivity - a.lastActivity);
+});
+
+// ---------------------------------------------------------------- layout: tabs, panes, focus
+export interface Draft { projectPath: string | null }
+export const drafts = signal<Record<string, Draft>>({});
+export const tabs = signal<string[]>([]);
+export const panes = signal<string[]>([]);
+export const focused = signal<string>('');
+export const MAX_PANES = 3;
+let draftCounter = 0;
+
+export const isDraft = (k: string) => k.startsWith('draft:');
+
+function saveLayout() {
+  const real = (a: string[]) => a.filter((k) => !isDraft(k));
+  lsSet('capataz.layout', JSON.stringify({ tabs: real(tabs.value), panes: real(panes.value), focused: isDraft(focused.value) ? '' : focused.value }));
+}
+effect(() => { tabs.value; panes.value; focused.value; saveLayout(); });
+
+export function newSession(projectPath?: string | null) {
+  const key = `draft:${++draftCounter}`;
+  const path = projectPath ?? activeProject.value ?? projectList.value[0]?.path ?? null;
+  drafts.value = { ...drafts.value, [key]: { projectPath: path } };
+  openSession(key);
+  if (path) ensureProject(path);
+}
+
+/** Shows a session: focuses it when visible, otherwise puts it in the focused pane (or beside it with `side`). */
+export function openSession(key: string, side = false) {
+  if (!tabs.value.includes(key)) tabs.value = [...tabs.value, key];
+  const repo = threadOfKey(key)?.last.repoPath ?? drafts.value[key]?.projectPath;
+  if (repo) activeProject.value = repo;
+  if (panes.value.includes(key)) { focused.value = key; return; }
+  if (!panes.value.length) panes.value = [key];
+  else if (side && panes.value.length < MAX_PANES) panes.value = [...panes.value, key];
+  else {
+    const i = Math.max(0, panes.value.indexOf(focused.value));
+    const old = panes.value[i];
+    panes.value = panes.value.map((k, n) => (n === i ? key : k));
+    // A draft that gets replaced has nothing to keep: drop its tab too.
+    if (old && isDraft(old) && old !== key) {
+      tabs.value = tabs.value.filter((k) => k !== old);
+      const { [old]: _, ...rest } = drafts.value;
+      drafts.value = rest;
+    }
+  }
+  focused.value = key;
+}
+
+export function closePane(key: string) {
+  if (panes.value.length < 2) return;
+  const i = panes.value.indexOf(key);
+  panes.value = panes.value.filter((k) => k !== key);
+  if (focused.value === key) focused.value = panes.value[Math.min(i, panes.value.length - 1)];
+}
+
+export function closeTab(key: string) {
+  const i = tabs.value.indexOf(key);
+  tabs.value = tabs.value.filter((k) => k !== key);
+  if (isDraft(key)) { const { [key]: _, ...rest } = drafts.value; drafts.value = rest; }
+  if (panes.value.includes(key)) {
+    const at = panes.value.indexOf(key);
+    const rest = panes.value.filter((k) => k !== key);
+    if (rest.length) {
+      panes.value = rest;
+      if (focused.value === key) focused.value = rest[Math.min(at, rest.length - 1)];
+    } else {
+      const next = tabs.value[Math.min(i, tabs.value.length - 1)];
+      if (next) { panes.value = [next]; focused.value = next; } else newSession();
+    }
+  }
+}
+
+function replaceKey(from: string, to: string) {
+  if (from === to) return;
+  const swap = (a: string[]) => unique(a.map((k) => (k === from ? to : k)));
+  tabs.value = swap(tabs.value);
+  panes.value = swap(panes.value);
+  if (focused.value === from) focused.value = to;
+  if (isDraft(from)) { const { [from]: _, ...rest } = drafts.value; drafts.value = rest; }
+}
+
+/** The thread a session shows (null for a draft or while it is still loading). */
+export function threadOfKey(key: string): Thread | null {
+  return threadOfJob.value.get(key) ?? null;
+}
+
+export async function restoreLayout() {
+  let saved: { tabs?: string[]; panes?: string[]; focused?: string } = {};
+  try { saved = JSON.parse(lsGet('capataz.layout') || '{}'); } catch { /* corrupt */ }
+  const hash = /^#\/(?:fio|job)\/(.+)$/.exec(location.hash);
+  const wanted = unique([...(saved.tabs ?? []), ...(hash ? [decodeURIComponent(hash[1])] : [])]);
+  const valid: string[] = [];
+  for (const id of wanted) {
+    if (!threadOfJob.value.has(id)) await loadExtra(id);
+    const t = threadOfJob.value.get(id);
+    if (t && !valid.includes(t.rootId)) valid.push(t.rootId);
+  }
+  tabs.value = valid;
+  const visible = (saved.panes ?? []).map((k) => threadOfJob.value.get(k)?.rootId).filter((k): k is string => !!k && valid.includes(k));
+  let pane = unique(visible).slice(0, MAX_PANES);
+  const target = hash ? threadOfJob.value.get(decodeURIComponent(hash[1]))?.rootId : null;
+  if (target) pane = unique([target, ...pane]).slice(0, MAX_PANES);
+  if (!pane.length && valid.length) pane = [valid[0]];
+  if (pane.length) {
+    panes.value = pane;
+    focused.value = target ?? (saved.focused && pane.includes(saved.focused) ? saved.focused : pane[0]);
+  } else newSession();
+}
+
+// ---------------------------------------------------------------- composer preferences
+export const planOn = signal(lsGet('capataz.plan') === '1');
+export function setPlan(on: boolean) { planOn.value = on; lsSet('capataz.plan', on ? '1' : '0'); }
+
+export const CMDS = [
+  { name: 'planejar', desc: 'Ligar o plano com o Claude (ou /planejar texto: envia já com plano)', arg: true },
+  { name: 'sem-plano', desc: 'Execução direta, sem plano (ou /sem-plano texto)', arg: true },
+  { name: 'diff', desc: 'Ver as alterações do último pedido' },
+  { name: 'merge', desc: 'Juntar o último pedido na sua branch' },
+  { name: 'descartar', desc: 'Apagar as branches do último pedido' },
+  { name: 'retomar', desc: 'Retomar o pedido que o servidor interrompeu' },
+  { name: 'cancelar', desc: 'Cancelar o pedido em andamento' },
+  { name: 'novo', desc: 'Nova sessão (Ctrl+K)' },
+] as const;
+
+// ---------------------------------------------------------------- actions on jobs
+export interface Dialog { text: string; okLabel: string; danger?: boolean; onOk: () => void }
+export const dialog = signal<Dialog | null>(null);
+
+export async function sendPrompt(key: string, text: string, planOverride?: boolean): Promise<void> {
+  const thread = threadOfKey(key);
+  const last = thread ? liveSummary(thread.last) : null;
+  if (last && !last.isTerminal) throw new Error('Há um pedido rodando nesta sessão. Use /cancelar para interromper.');
+
+  const plan = planOverride ?? planOn.value;
+  const body: Record<string, unknown> = { prompt: text, skipPlan: !plan };
+  if (!plan) body.escalateOnFailure = true;
+  if (last && canContinue(last)) {
+    body.continuesFrom = last.id;
+  } else {
+    const path = thread ? thread.last.repoPath : drafts.value[key]?.projectPath;
+    if (!path) throw new Error('Escolha o projeto desta sessão.');
+    const info = (await ensureProject(path)) ?? null;
+    if (!info) throw new Error('Não consegui ler o projeto.');
+    if (!info.isRepo) throw new Error('Esta pasta não é um repositório git.');
+    body.repoPath = info.path;
+    if (info.testCommand) body.testCommand = info.testCommand;
+    if (info.buildCommand) body.buildCommand = info.buildCommand;
+  }
+  const s = await postJson<JobState>('/jobs', body);
+  extra.value = { ...extra.value, [s.id]: summaryOf(s) };
+  patchJob(s.id, (d) => ({ ...d, j: s }));
+  await refreshJobs();
+  const root = threadOfJob.value.get(s.id)?.rootId ?? s.id;
+  replaceKey(key, root);
+  refreshHeader();
+}
+
+export async function cancelJob(id: string) {
+  await api('/jobs/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
+  await refreshJob(id);
+  refreshJobs();
+}
+
+export async function resumeJob(id: string) {
+  await api('/jobs/' + encodeURIComponent(id) + '/resume', { method: 'POST' });
+  closeStream(id);
+  await refreshJob(id);
+  openStream(id);
+  refreshJobs();
+}
+
+export async function discardJob(id: string) {
+  await api('/jobs/' + encodeURIComponent(id) + '/discard', { method: 'POST' });
+  mark('discarded', id);
+  await refreshJob(id);
+}
+
+export async function mergeJob(id: string): Promise<MergeResponse> {
+  const r = await fetch('/jobs/' + encodeURIComponent(id) + '/merge', { method: 'POST' });
+  const text = await r.text();
+  let body: any = null;
+  try { body = JSON.parse(text); } catch { /* plain text */ }
+  const res: MergeResponse = body?.status
+    ? body
+    : { status: r.status === 404 ? 'not_found' : 'error', message: body?.detail || body?.title || text || `HTTP ${r.status}` };
+  if (res.status === 'merged') mark('merged', id);
+  return res;
+}
+
+export async function fetchDiff(id: string): Promise<string> {
+  return (await api('/jobs/' + encodeURIComponent(id) + '/diff')).text();
+}
+
+// ---------------------------------------------------------------- startup and polling
+export async function start() {
+  refreshHeader();
+  await loadFolders();
+  await refreshJobs();
+  if (!activeProject.value && folders.value.last) activeProject.value = folders.value.last;
+  await restoreLayout();
+  setInterval(refreshHeader, 15000);
+  setInterval(() => {
+    if (jobs.value.some((j) => !j.isTerminal)) refreshJobs();
+    panes.value.forEach((k) => threadOfKey(k)?.jobs.forEach((s) => {
+      const d = jobData.value[s.id]?.j;
+      if (d && !d.isTerminal) refreshJob(s.id);
+    }));
+  }, 5000);
+  window.addEventListener('focus', () => { refreshJobs(); refreshHeader(); });
+}
+

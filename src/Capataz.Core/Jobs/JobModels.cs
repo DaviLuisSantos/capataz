@@ -27,6 +27,9 @@ public sealed record PlanValidationResult(
     IReadOnlyList<string> Errors,
     IReadOnlyList<AddedDependency> AddedDependencies);
 
+/// <summary>What a resumed job keeps: its saved plan and the subtasks whose branches are still good.</summary>
+public sealed record JobResume(Plan? Plan, IReadOnlyList<string> Succeeded);
+
 public sealed record CreateJobRequest(
     string? RepoPath,
     string? Prompt,
