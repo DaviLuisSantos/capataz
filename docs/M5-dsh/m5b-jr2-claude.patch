@@ -1,0 +1,756 @@
+diff --git a/src/JobRadar.Application/Abstractions/IListingDescriptionRepository.cs b/src/JobRadar.Application/Abstractions/IListingDescriptionRepository.cs
+index 6648ab3..c1d5b52 100644
+--- a/src/JobRadar.Application/Abstractions/IListingDescriptionRepository.cs
++++ b/src/JobRadar.Application/Abstractions/IListingDescriptionRepository.cs
+@@ -29,4 +29,10 @@ public interface IListingDescriptionRepository
+     /// </summary>
+     Task<IReadOnlyList<ListingId>> ListToFetchAsync(
+         string source, int minScore, DateTimeOffset postedSince, int limit, CancellationToken ct = default);
++
++    /// <summary>
++    /// How many listings of each source <see cref="ListToFetchAsync"/> would answer, with no limit: the queue of
++    /// the description stage, for the status page. Sources with nothing to fetch are left out.
++    /// </summary>
++    Task<IReadOnlyDictionary<string, int>> CountToFetchAsync(int minScore, DateTimeOffset postedSince, CancellationToken ct = default);
+ }
+diff --git a/src/JobRadar.Application/Matching/MatchingOptions.cs b/src/JobRadar.Application/Matching/MatchingOptions.cs
+index 9b6223a..9d73e8a 100644
+--- a/src/JobRadar.Application/Matching/MatchingOptions.cs
++++ b/src/JobRadar.Application/Matching/MatchingOptions.cs
+@@ -96,6 +96,12 @@ public sealed class ProfileOptions
+     /// <summary>Before markets (2026-10-29 to 10-30): AU or BR, read as the market when <see cref="Market"/> is empty.</summary>
+     public string? Country { get; set; }
+ 
++    /// <summary>
++    /// The name the site shows ("Tecnologia" for "dotnet-br"); empty: the profile's key. Only for display: the key
++    /// stays in the database, the links and the rules hash.
++    /// </summary>
++    public string? DisplayName { get; set; }
++
+     /// <summary>Every keyword is searched in every location.</summary>
+     public List<string> Keywords { get; set; } = [];
+ 
+diff --git a/src/JobRadar.Application/Matching/ProfileCatalog.cs b/src/JobRadar.Application/Matching/ProfileCatalog.cs
+index e6014ba..46d7f5a 100644
+--- a/src/JobRadar.Application/Matching/ProfileCatalog.cs
++++ b/src/JobRadar.Application/Matching/ProfileCatalog.cs
+@@ -15,6 +15,9 @@ public sealed record ProfileDefinition(MatchingProfile Profile, MarketRules Rule
+     /// <summary>The market the profile searches and scores.</summary>
+     public JobMarket Market => Profile.Market;
+ 
++    /// <summary>The name the site shows (<see cref="ProfileOptions.DisplayName"/>); not part of the rules.</summary>
++    public string DisplayName { get; init; } = Profile.Name;
++
+     /// <summary>
+     /// Keys whose listings this profile scores: its searches, plus <see cref="ProfileCatalog.DirectKey"/> for
+     /// listings attached to the profile without a search (imported from the prototype).
+@@ -83,6 +86,10 @@ public sealed class ProfileCatalog
+ 
+     public IReadOnlyList<ProfileDefinition> Profiles { get; }
+ 
++    /// <summary>The name the site shows for a profile key: its display name, or the key itself when it has none or is not configured.</summary>
++    public string DisplayName(string profile) =>
++        Profiles.FirstOrDefault(p => string.Equals(p.Name, profile, StringComparison.OrdinalIgnoreCase))?.DisplayName ?? profile;
++
+     /// <summary>
+     /// Every search of every profile, once: a search shared by two profiles runs once, on the extra sources of both.
+     /// </summary>
+@@ -131,7 +138,10 @@ public sealed class ProfileCatalog
+             .SelectMany(k => o.Locations.Select(l => new ListingSearch(k, l, Market: market, ExtraSources: extra)))
+             .DistinctBy(s => s.Key)
+             .ToList();
+-        return new ProfileDefinition(profile, rules, searches, RulesHash(profile, policy, rules.Eligibility));
++        return new ProfileDefinition(profile, rules, searches, RulesHash(profile, policy, rules.Eligibility))
++        {
++            DisplayName = string.IsNullOrWhiteSpace(o.DisplayName) ? name : o.DisplayName.Trim(),
++        };
+     }
+ 
+     private static Compensation? Compensation(ProfileCompensationOptions? o, CompensationOptions numbers)
+diff --git a/src/JobRadar.Application/Operations/StatusService.cs b/src/JobRadar.Application/Operations/StatusService.cs
+index c37823b..c0f8f99 100644
+--- a/src/JobRadar.Application/Operations/StatusService.cs
++++ b/src/JobRadar.Application/Operations/StatusService.cs
+@@ -16,12 +16,21 @@ public sealed record PipelineStatus(
+     bool LastRunMissed,
+     CollectionPass? LastPass,
+     IReadOnlyList<DailyRunSummary> Days,
+-    IReadOnlyList<MarketSnapshot> Snapshots);
++    IReadOnlyList<MarketSnapshot> Snapshots)
++{
++    /// <summary>
++    /// Listings each source still has to have their full text fetched (the description stage's queue, without its
++    /// per-pass limit), largest first. A queue that grows pass after pass means the stage is not keeping up.
++    /// </summary>
++    public IReadOnlyList<(string Source, int Count)> DescriptionQueue { get; init; } = [];
++}
+ 
+ public sealed class StatusService(
+     ICollectionRunRepository runs,
+     IMarketRepository market,
++    IListingDescriptionRepository descriptions,
+     IOptions<CollectionOptions> options,
++    IOptions<DescriptionOptions> descriptionOptions,
+     TimeProvider time)
+ {
+     public const int Days = 10;
+@@ -43,6 +52,18 @@ public sealed class StatusService(
+             DailySchedule.Missed(last, now, o.DailyAt, zone),
+             last is { } l ? CollectionPass.Last(await runs.ListStartedSinceAsync(l - PassLookBack, ct)) : null,
+             await runs.SummariseRecentDaysAsync(Days, zone, ct),
+-            (await market.GetSnapshotsAsync("seek", today.AddDays(-Days), today, ct)).Reverse().ToList());
++            (await market.GetSnapshotsAsync("seek", today.AddDays(-Days), today, ct)).Reverse().ToList())
++        {
++            DescriptionQueue = await DescriptionQueueAsync(now, ct),
++        };
++    }
++
++    private async Task<IReadOnlyList<(string Source, int Count)>> DescriptionQueueAsync(DateTimeOffset now, CancellationToken ct)
++    {
++        var d = descriptionOptions.Value;
++        if (!d.Enabled)
++            return [];
++        var counts = await descriptions.CountToFetchAsync(d.MinScore, now.AddDays(-d.MaxAgeDays), ct);
++        return counts.OrderByDescending(c => c.Value).ThenBy(c => c.Key, StringComparer.Ordinal).Select(c => (c.Key, c.Value)).ToList();
+     }
+ }
+diff --git a/src/JobRadar.Application/Triage/TodayService.cs b/src/JobRadar.Application/Triage/TodayService.cs
+index 4c535d5..a42aa3b 100644
+--- a/src/JobRadar.Application/Triage/TodayService.cs
++++ b/src/JobRadar.Application/Triage/TodayService.cs
+@@ -33,9 +33,22 @@ public sealed class TodayService(IListingScoreRepository scores, ITrackingReposi
+         }
+ 
+         var changes = await tracking.ListStatusChangesAsync(profiles.ToList(), since, ct);
+-        return new MarketToday(market, since, last, perProfile, changes) { New = ids.Count, Fresh = fresh.Count };
++        return new MarketToday(market, since, last, MarkShared(perProfile), changes) { New = ids.Count, Fresh = fresh.Count };
+     }
+ 
++    /// <summary>Each card's rows that another card shows too, by any of their ids (a copy may lead in the other profile).</summary>
++    internal static List<ProfileToday> MarkShared(IReadOnlyList<ProfileToday> cards) =>
++        cards.Select(card => card with
++        {
++            AlsoIn = card.Best
++                .Select(row => (row.Id, Others: cards
++                    .Where(other => other.Profile != card.Profile && other.Best.Any(o => o.AllIds.Intersect(row.AllIds).Any()))
++                    .Select(other => other.Profile)
++                    .ToList()))
++                .Where(r => r.Others.Count > 0)
++                .ToDictionary(r => r.Id, r => (IReadOnlyList<string>)r.Others),
++        }).ToList();
++
+     /// <summary>Listings to triage per market, for the market selector: the same number its "Today" page shows.</summary>
+     public async Task<IReadOnlyDictionary<JobMarket, int>> NewCountsAsync(
+         IReadOnlyDictionary<JobMarket, IReadOnlyList<string>> profilesByMarket, DateTimeOffset now, CancellationToken ct = default)
+diff --git a/src/JobRadar.Domain/Triage/TodayModels.cs b/src/JobRadar.Domain/Triage/TodayModels.cs
+index 11dcd08..6ac7b36 100644
+--- a/src/JobRadar.Domain/Triage/TodayModels.cs
++++ b/src/JobRadar.Domain/Triage/TodayModels.cs
+@@ -11,6 +11,12 @@ public sealed record ProfileToday(string Profile, int New, IReadOnlyList<TriageR
+ {
+     /// <summary>How many of them arrived since the last visit to the market.</summary>
+     public int Fresh { get; init; }
++
++    /// <summary>
++    /// For a row of <see cref="Best"/> that another profile's card also shows (the same listing or one of its copies),
++    /// those other profiles, in page order. The market total counts such a listing once; the cards say so.
++    /// </summary>
++    public IReadOnlyDictionary<ListingId, IReadOnlyList<string>> AlsoIn { get; init; } = new Dictionary<ListingId, IReadOnlyList<string>>();
+ }
+ 
+ /// <summary>
+diff --git a/src/JobRadar.Domain/Triage/TriageModels.cs b/src/JobRadar.Domain/Triage/TriageModels.cs
+index 1be94f0..6305a95 100644
+--- a/src/JobRadar.Domain/Triage/TriageModels.cs
++++ b/src/JobRadar.Domain/Triage/TriageModels.cs
+@@ -71,6 +71,9 @@ public sealed record TriageRow(
+ 
+     /// <summary>How a remote job hires, read from its full ad; null outside the remote markets.</summary>
+     public Engagement? Engagement { get; init; }
++
++    /// <summary>The ad on its source's site; null when unknown.</summary>
++    public string? Url { get; init; }
+ }
+ 
+ /// <param name="Total">Rows after collapsing duplicates, across all pages.</param>
+diff --git a/src/JobRadar.Infrastructure/Persistence/Listings/EfListingDescriptionRepository.cs b/src/JobRadar.Infrastructure/Persistence/Listings/EfListingDescriptionRepository.cs
+index 02d1a1e..2a1a01e 100644
+--- a/src/JobRadar.Infrastructure/Persistence/Listings/EfListingDescriptionRepository.cs
++++ b/src/JobRadar.Infrastructure/Persistence/Listings/EfListingDescriptionRepository.cs
+@@ -77,22 +77,45 @@ internal sealed class EfListingDescriptionRepository(JobRadarDbContext db) : ILi
+     public async Task<IReadOnlyList<ListingId>> ListToFetchAsync(
+         string source, int minScore, DateTimeOffset postedSince, int limit, CancellationToken ct = default)
+     {
+-        var since = postedSince.ToUniversalTime();
+         var rows = await (
+-                from l in db.Listings
+-                where l.Source == source
+-                where !db.ListingDescriptions.Any(d => d.Source == l.Source && d.SourceId == l.SourceId)
+-                let handled = db.ListingLabels.Any(x => x.Source == l.Source && x.SourceId == l.SourceId)
+-                              || db.Applications.Any(x => x.Source == l.Source && x.SourceId == l.SourceId)
+-                let best = db.ListingScores.Where(s => s.Source == l.Source && s.SourceId == l.SourceId).Max(s => (int?)s.Score)
+-                where handled || ((l.PostedAt ?? l.FirstSeenAt) >= since && best >= minScore)
+-                orderby handled descending, best descending, l.PostedAt descending, l.SourceId
+-                select l.SourceId)
++                from c in ToFetch(db.Listings.Where(l => l.Source == source), minScore, postedSince)
++                orderby c.Handled descending, c.Best descending, c.PostedAt descending, c.SourceId
++                select c.SourceId)
+             .Take(limit)
+             .ToListAsync(ct);
+         return rows.Select(id => new ListingId(source, id)).ToList();
+     }
+ 
++    public async Task<IReadOnlyDictionary<string, int>> CountToFetchAsync(
++        int minScore, DateTimeOffset postedSince, CancellationToken ct = default) =>
++        await ToFetch(db.Listings, minScore, postedSince)
++            .GroupBy(c => c.Source)
++            .Select(g => new { Source = g.Key, Count = g.Count() })
++            .ToDictionaryAsync(g => g.Source, g => g.Count, ct);
++
++    // Properties set by name, not a constructor: EF composes ordering and grouping over a member-init projection.
++    private sealed class Candidate
++    {
++        public string Source { get; init; } = "";
++        public string SourceId { get; init; } = "";
++        public DateTimeOffset? PostedAt { get; init; }
++        public bool Handled { get; init; }
++        public int? Best { get; init; }
++    }
++
++    /// <summary>The selection rule of <see cref="ListToFetchAsync"/>, shared with its count.</summary>
++    private IQueryable<Candidate> ToFetch(IQueryable<ListingEntity> listings, int minScore, DateTimeOffset postedSince)
++    {
++        var since = postedSince.ToUniversalTime();
++        return from l in listings
++               where !db.ListingDescriptions.Any(d => d.Source == l.Source && d.SourceId == l.SourceId)
++               let handled = db.ListingLabels.Any(x => x.Source == l.Source && x.SourceId == l.SourceId)
++                             || db.Applications.Any(x => x.Source == l.Source && x.SourceId == l.SourceId)
++               let best = db.ListingScores.Where(s => s.Source == l.Source && s.SourceId == l.SourceId).Max(s => (int?)s.Score)
++               where handled || ((l.PostedAt ?? l.FirstSeenAt) >= since && best >= minScore)
++               select new Candidate { Source = l.Source, SourceId = l.SourceId, PostedAt = l.PostedAt, Handled = handled, Best = best };
++    }
++
+     internal static string ToColumn(DescriptionOrigin origin) => origin switch
+     {
+         DescriptionOrigin.Browser => "browser",
+diff --git a/src/JobRadar.Infrastructure/Persistence/Matching/EfListingScoreRepository.cs b/src/JobRadar.Infrastructure/Persistence/Matching/EfListingScoreRepository.cs
+index cab1320..ef10b4f 100644
+--- a/src/JobRadar.Infrastructure/Persistence/Matching/EfListingScoreRepository.cs
++++ b/src/JobRadar.Infrastructure/Persistence/Matching/EfListingScoreRepository.cs
+@@ -113,8 +113,9 @@ internal sealed class EfListingScoreRepository(JobRadarDbContext db) : IListingS
+             select new
+             {
+                 s.Score, s.Source, s.SourceId, l.Title, l.Company, l.Country, l.Suburb, l.Region, l.State, l.Postcode,
+-                l.WorkType, l.SalaryText, l.PostedAt, l.FirstSeenAt, l.Summary, l.Eligibility,
++                l.WorkType, l.SalaryText, l.PostedAt, l.FirstSeenAt, l.Summary, l.Eligibility, l.Url,
+                 Status = app.Status, Verdict = lab.Verdict,
++                HasDescription = db.ListingDescriptions.Any(d => d.Source == s.Source && d.SourceId == s.SourceId),
+             };
+ 
+         if (!filter.IncludeExcluded)
+@@ -136,8 +137,12 @@ internal sealed class EfListingScoreRepository(JobRadarDbContext db) : IListingS
+             query = query.Where(r => r.Title.ToLower().Contains(needle) || (r.Company ?? "").ToLower().Contains(needle));
+         }
+ 
++        // Within a score, the listings scored from the full ad first (the others only had the title to go on), then
++        // the most recent. Without a posting date, the first sighting stands in: the databases disagree on where
++        // a null sorts.
+         var rows = await query
+-            .OrderByDescending(r => r.Score).ThenByDescending(r => r.PostedAt).ThenBy(r => r.SourceId)
++            .OrderByDescending(r => r.Score).ThenByDescending(r => r.HasDescription)
++            .ThenByDescending(r => r.PostedAt ?? r.FirstSeenAt).ThenBy(r => r.Source).ThenBy(r => r.SourceId)
+             .ToListAsync(ct);
+ 
+         // Why an excluded listing is out, apart: a few hundred rows, read through the (profile, score) index.
+@@ -159,6 +164,7 @@ internal sealed class EfListingScoreRepository(JobRadarDbContext db) : IListingS
+         {
+             Conditions = ListingConditions.Read(r.Summary),
+             Eligibility = r.Eligibility,
++            Url = string.IsNullOrWhiteSpace(r.Url) ? null : r.Url,
+             // The exclusion is the scorer's last item: it stops at the first rule that excludes.
+             ExcludedBy = r.Score == 0 && reasons.TryGetValue((r.Source, r.SourceId), out var reason)
+                 ? JsonSerializer.Deserialize<List<ScoreItem>>(reason, Json)?.LastOrDefault()
+diff --git a/src/JobRadar.Web/Components/Layout/MainLayout.razor b/src/JobRadar.Web/Components/Layout/MainLayout.razor
+index 1946988..672e291 100644
+--- a/src/JobRadar.Web/Components/Layout/MainLayout.razor
++++ b/src/JobRadar.Web/Components/Layout/MainLayout.razor
+@@ -70,7 +70,7 @@
+                 <NavLink href="@ProfileMenu.TodayHref(current.Market)" Match="NavLinkMatch.All">@Wording.Today</NavLink>
+                 @foreach (var profile in current.Profiles)
+                 {
+-                    <NavLink href="@TriageHref(profile)" Match="NavLinkMatch.All">@profile</NavLink>
++                    <NavLink href="@TriageHref(profile)" Match="NavLinkMatch.All">@Catalog.DisplayName(profile)</NavLink>
+                 }
+             </nav>
+         }
+@@ -96,7 +96,7 @@
+                 @foreach (var profile in group.Profiles)
+                 {
+                     <NavLink href="@TriageHref(profile)" Match="NavLinkMatch.All" @onclick="() => _drawer = false">
+-                        <Icon Path="@Icons.Material.Outlined.FilterList" /> @profile
++                        <Icon Path="@Icons.Material.Outlined.FilterList" /> @Catalog.DisplayName(profile)
+                     </NavLink>
+                 }
+             }
+diff --git a/src/JobRadar.Web/Components/Pages/StatusPage.razor b/src/JobRadar.Web/Components/Pages/StatusPage.razor
+index 23f9cdb..48e434b 100644
+--- a/src/JobRadar.Web/Components/Pages/StatusPage.razor
++++ b/src/JobRadar.Web/Components/Pages/StatusPage.razor
+@@ -64,6 +64,34 @@
+         }
+     }
+ 
++    <h2>Fila de descrições</h2>
++    <p class="muted">Vagas que ainda esperam o texto completo, por fonte: as avaliadas ou acompanhadas e as recentes com nota boa.
++        Sem o texto, a nota sai só do título. Se o número cresce de uma passada para outra, a etapa não está dando conta.</p>
++    @if (s.DescriptionQueue.Count == 0)
++    {
++        <p class="muted">Nenhuma vaga na fila.</p>
++    }
++    else
++    {
++        <table class="grid description-queue">
++            <thead>
++                <tr>
++                    <th>Fonte</th>
++                    <th class="num">Na fila</th>
++                </tr>
++            </thead>
++            <tbody>
++                @foreach (var (source, count) in s.DescriptionQueue)
++                {
++                    <tr>
++                        <td>@Wording.SourceName(source)</td>
++                        <td class="num">@Wording.Number(count)</td>
++                    </tr>
++                }
++            </tbody>
++        </table>
++    }
++
+     <h2>Coleta, por dia</h2>
+     @if (s.Days.Count == 0)
+     {
+diff --git a/src/JobRadar.Web/Components/Pages/TodayPage.razor b/src/JobRadar.Web/Components/Pages/TodayPage.razor
+index 9b8dc7e..0c98f8e 100644
+--- a/src/JobRadar.Web/Components/Pages/TodayPage.razor
++++ b/src/JobRadar.Web/Components/Pages/TodayPage.razor
+@@ -34,7 +34,7 @@ else if (_today is { } t)
+         {
+             <section class="card today-profile @(p.New == 0 ? "quiet" : "")">
+                 <div class="card-head">
+-                    <h2><a href="@TriageHref(p.Profile)">@p.Profile</a></h2>
++                    <h2><a href="@TriageHref(p.Profile)">@Catalog.DisplayName(p.Profile)</a></h2>
+                     <span class="new @(p.New > 0 ? "some" : "")">
+                         @Wording.NewListings(p.New)
+                         @if (p.Fresh > 0)
+@@ -66,6 +66,10 @@ else if (_today is { } t)
+                                         <span class="meta">
+                                             <span>@(row.Company ?? "Empresa não informada")</span>
+                                             <span>@Wording.Location(row.Location)</span>
++                                            @if (p.AlsoIn.TryGetValue(row.Id, out var others))
++                                            {
++                                                <span class="also-in">também em @string.Join(", ", others.Select(Catalog.DisplayName))</span>
++                                            }
+                                         </span>
+                                         <span class="tags"><ListingTags Conditions="row.Conditions" Eligibility="@row.Eligibility" /></span>
+                                     </span>
+@@ -74,7 +78,7 @@ else if (_today is { } t)
+                         }
+                     </ol>
+                 }
+-                <a class="card-foot" href="@TriageHref(p.Profile)">Triar @p.Profile <Icon Path="@Icons.Material.Rounded.ArrowForward" /></a>
++                <a class="card-foot" href="@TriageHref(p.Profile)">Triar @Catalog.DisplayName(p.Profile) <Icon Path="@Icons.Material.Rounded.ArrowForward" /></a>
+             </section>
+         }
+     </div>
+diff --git a/src/JobRadar.Web/Components/Pages/Triage.razor b/src/JobRadar.Web/Components/Pages/Triage.razor
+index 61360e3..950d8c9 100644
+--- a/src/JobRadar.Web/Components/Pages/Triage.razor
++++ b/src/JobRadar.Web/Components/Pages/Triage.razor
+@@ -5,12 +5,12 @@
+ @inject IJSRuntime JS
+ @inject ProfileCatalog Catalog
+ 
+-<PageTitle>@Profile · Triagem · JobRadar</PageTitle>
++<PageTitle>@Catalog.DisplayName(Profile) · Triagem · JobRadar</PageTitle>
+ 
+ <header class="page-head">
+     <div class="page-title">
+         <p class="eyebrow">Triagem · @MarketLabel</p>
+-        <h1>@Profile</h1>
++        <h1>@Catalog.DisplayName(Profile)</h1>
+     </div>
+     <div class="head-stats">
+         <span>@HeadCount</span>
+@@ -122,7 +122,8 @@ else
+     }
+ 
+     <p class="keys">
+-        Teclado, com uma linha selecionada: <kbd>j</kbd> <kbd>k</kbd> movem · <kbd>g</kbd> boa · <kbd>b</kbd> ruim · <kbd>u</kbd> desfaz · <kbd>o</kbd> abre
++        Teclado, com uma linha selecionada: <kbd>j</kbd> <kbd>k</kbd> movem · <kbd>g</kbd> boa · <kbd>b</kbd> ruim · <kbd>a</kbd> candidatei · <kbd>d</kbd> descartar ·
++        <kbd>u</kbd> desfaz · <kbd>o</kbd> abre · <kbd>s</kbd> abre na fonte
+     </p>
+ }
+ 
+@@ -287,9 +288,18 @@ else
+             case "u":
+                 await UndoAsync();
+                 break;
++            case "a":
++                await StatusAsync(row, ApplicationStatus.Applied);
++                break;
++            case "d":
++                await StatusAsync(row, ApplicationStatus.Dismissed);
++                break;
+             case "o":
+                 Nav.NavigateTo(ListingLink(row.Id));
+                 break;
++            case "s" when row.Url is { } url:
++                await JS.InvokeVoidAsync("jobRadar.openSource", url);
++                break;
+         }
+     }
+ 
+diff --git a/src/JobRadar.Web/Components/Shared/TriageRowView.razor b/src/JobRadar.Web/Components/Shared/TriageRowView.razor
+index 81e85b9..a561de8 100644
+--- a/src/JobRadar.Web/Components/Shared/TriageRowView.razor
++++ b/src/JobRadar.Web/Components/Shared/TriageRowView.razor
+@@ -26,6 +26,7 @@
+         </div>
+     </div>
+     <div class="state">
++        <span class="chip source" title="Fonte da vaga">@Wording.SourceName(Row.Id.Source)</span>
+         <span class="age" title="@(Row.PostedAt is { } posted ? Wording.Date(posted) : null)">@Wording.Age(Row.PostedAt, Now)</span>
+         @if (Row.Copies.Count > 0)
+         {
+@@ -49,14 +50,24 @@
+                 aria-pressed="@(Row.Verdict == Verdict.Bad ? "true" : "false")" @onclick="() => OnLabel.InvokeAsync(Verdict.Bad)">
+             <Icon Path="@Icons.Material.Outlined.ThumbDown" /><span>Ruim</span>
+         </button>
+-        <button type="button" class="act applied" title="Marcar como Candidatei (conta como boa)"
+-                @onclick="() => OnStatus.InvokeAsync(ApplicationStatus.Applied)">
+-            <Icon Path="@Icons.Material.Outlined.Send" /><span>Candidatei</span>
+-        </button>
+-        <button type="button" class="act dismiss" title="Descartar: não é para mim (conta como ruim)"
+-                @onclick="() => OnStatus.InvokeAsync(ApplicationStatus.Dismissed)">
+-            <Icon Path="@Icons.Material.Outlined.DoNotDisturbOn" /><span>Descartar</span>
+-        </button>
++        @* The two that also move the application stay a click away, always with their text. *@
++        <details class="more" @onclick:stopPropagation="true">
++            <summary class="act" title="Mais ações" aria-label="Mais ações para @Row.Title"><Icon Path="@Icons.Material.Outlined.MoreHoriz" /></summary>
++            <div class="more-menu" role="menu">
++                <button type="button" role="menuitem" class="applied" @onclick="() => OnStatus.InvokeAsync(ApplicationStatus.Applied)">
++                    <Icon Path="@Icons.Material.Outlined.Send" /><span>Candidatei <small>conta como boa</small></span><kbd>a</kbd>
++                </button>
++                <button type="button" role="menuitem" class="dismiss" @onclick="() => OnStatus.InvokeAsync(ApplicationStatus.Dismissed)">
++                    <Icon Path="@Icons.Material.Outlined.DoNotDisturbOn" /><span>Descartar <small>conta como ruim</small></span><kbd>d</kbd>
++                </button>
++                @if (Row.Url is { } url)
++                {
++                    <a role="menuitem" class="source" href="@url" target="_blank" rel="noopener noreferrer">
++                        <Icon Path="@Icons.Material.Outlined.OpenInNew" /><span>Abrir no @Wording.SourceName(Row.Id.Source)</span><kbd>s</kbd>
++                    </a>
++                }
++            </div>
++        </details>
+     </div>
+ </li>
+ 
+diff --git a/src/JobRadar.Web/Text/Wording.cs b/src/JobRadar.Web/Text/Wording.cs
+index 8815a71..af45b76 100644
+--- a/src/JobRadar.Web/Text/Wording.cs
++++ b/src/JobRadar.Web/Text/Wording.cs
+@@ -235,6 +235,14 @@ public static class Wording
+     /// <summary>A count for display: "1.234".</summary>
+     public static string Number(int count) => count.ToString("N0", Culture);
+ 
++    /// <summary>A source's name as the site shows it ("linkedin" is "LinkedIn"); an unknown one, capitalised.</summary>
++    public static string SourceName(string source) => source switch
++    {
++        "linkedin" => "LinkedIn",
++        "" => "",
++        _ => char.ToUpperInvariant(source[0]) + source[1..],
++    };
++
+     public static string Kind(RequirementKind kind) => kind switch
+     {
+         RequirementKind.Experience => "Experiência",
+diff --git a/src/JobRadar.Web/wwwroot/app.css b/src/JobRadar.Web/wwwroot/app.css
+index 3abd83b..2c9e487 100644
+--- a/src/JobRadar.Web/wwwroot/app.css
++++ b/src/JobRadar.Web/wwwroot/app.css
+@@ -311,10 +311,26 @@ kbd {
+ .act.good:hover, .act.good.on { background: var(--good-soft); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
+ .act.bad { color: var(--bad); }
+ .act.bad:hover, .act.bad.on { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
+-.act.applied, .act.dismiss { width: 34px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
+-.act.applied:hover { background: var(--accent-soft); color: var(--accent); }
+-.act.dismiss:hover { background: var(--hover); color: var(--text); }
+-.act.applied span, .act.dismiss span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
++/* "Mais": Candidatei, Descartar and the source, always with their text. */
++.more { position: relative; }
++.more > summary { list-style: none; width: 34px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
++.more > summary::-webkit-details-marker { display: none; }
++.more > summary:hover, .more[open] > summary { background: var(--hover); color: var(--text); }
++.more-menu {
++    position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; display: flex; flex-direction: column; min-width: 220px; padding: 4px;
++    border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 6px 20px color-mix(in srgb, var(--text) 14%, transparent);
++}
++.more-menu > button, .more-menu > a {
++    display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent;
++    color: var(--text); font: inherit; font-size: .88rem; text-align: left; text-decoration: none; cursor: pointer;
++}
++.more-menu > :hover { background: var(--hover); }
++.more-menu .icon { width: 18px; height: 18px; color: var(--muted); }
++.more-menu > span, .more-menu span { flex: 1; }
++.more-menu small { display: block; color: var(--muted); font-size: .75rem; }
++.more-menu .applied:hover .icon { color: var(--accent); }
++.chip.source { color: var(--muted); }
++.also-in { color: var(--muted); font-style: italic; }
+ 
+ .skeleton .row { animation: none; }
+ .skeleton .score, .skeleton .line {
+@@ -557,12 +573,11 @@ pre.ad { white-space: pre-wrap; font: inherit; font-size: .95rem; line-height: 1
+     .rows { border-radius: var(--radius); }
+     .row { grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; padding: 14px 12px 12px; }
+     .state { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: center; }
+-    .actions { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 4px; opacity: 1; }
+-    .act, .act.applied, .act.dismiss {
+-        width: auto; height: 50px; flex-direction: column; gap: 2px; padding: 0 4px; font-size: .72rem;
++    .actions { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; margin-top: 4px; opacity: 1; }
++    .act, .more > summary {
++        width: auto; height: 50px; flex-direction: column; gap: 2px; padding: 0 12px; font-size: .72rem;
+         border: 1px solid var(--border); background: var(--surface);
+     }
+-    .act.applied span, .act.dismiss span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+ 
+     .columns { grid-template-columns: 1fr; }
+     .listing-head { grid-template-columns: 1fr; gap: 12px; }
+diff --git a/src/JobRadar.Web/wwwroot/triage.js b/src/JobRadar.Web/wwwroot/triage.js
+index aae31f2..df7279c 100644
+--- a/src/JobRadar.Web/wwwroot/triage.js
++++ b/src/JobRadar.Web/wwwroot/triage.js
+@@ -2,4 +2,6 @@
+ // By position, not by element reference: a row that comes back after an undo is a new element.
+ window.jobRadar = {
+     focusRow: index => document.querySelectorAll(".rows > .row")[index]?.focus(),
++    // The ad on its source's site, in a new tab ("s"), still within the key press's user activation.
++    openSource: url => window.open(url, "_blank", "noopener,noreferrer"),
+ };
+diff --git a/src/JobRadar.Worker/appsettings.Local.example.json b/src/JobRadar.Worker/appsettings.Local.example.json
+index 724690b..931e24d 100644
+--- a/src/JobRadar.Worker/appsettings.Local.example.json
++++ b/src/JobRadar.Worker/appsettings.Local.example.json
+@@ -29,6 +29,7 @@
+     },
+     "Profiles": {
+       "dotnet": {
++        "DisplayName": "Desenvolvimento .NET",
+         "Keywords": [ ".NET Developer", "C# Developer" ],
+         "Locations": [ "Perth WA" ],
+         "ExtraSources": [ "linkedin" ],
+diff --git a/tests/JobRadar.Application.Tests/Collection/Fakes.cs b/tests/JobRadar.Application.Tests/Collection/Fakes.cs
+index ccc2632..907aa57 100644
+--- a/tests/JobRadar.Application.Tests/Collection/Fakes.cs
++++ b/tests/JobRadar.Application.Tests/Collection/Fakes.cs
+@@ -124,6 +124,10 @@ internal sealed class InMemoryDescriptions : IListingDescriptionRepository
+         Asked = (source, minScore, postedSince, limit);
+         return Task.FromResult<IReadOnlyList<ListingId>>(ToFetch.Where(i => i.Source == source && !Saved.ContainsKey(i)).Take(limit).ToList());
+     }
++
++    public Task<IReadOnlyDictionary<string, int>> CountToFetchAsync(int minScore, DateTimeOffset postedSince, CancellationToken ct = default) =>
++        Task.FromResult<IReadOnlyDictionary<string, int>>(
++            ToFetch.Where(i => !Saved.ContainsKey(i)).GroupBy(i => i.Source).ToDictionary(g => g.Key, g => g.Count()));
+ }
+ 
+ internal sealed class InMemoryRuns : ICollectionRunRepository
+diff --git a/tests/JobRadar.Application.Tests/Matching/ProfileCatalogTests.cs b/tests/JobRadar.Application.Tests/Matching/ProfileCatalogTests.cs
+index 6fd4671..75a8420 100644
+--- a/tests/JobRadar.Application.Tests/Matching/ProfileCatalogTests.cs
++++ b/tests/JobRadar.Application.Tests/Matching/ProfileCatalogTests.cs
+@@ -288,4 +288,17 @@ public class ProfileCatalogTests
+         Assert.Equal(hash, Assert.Single(WithMarkets(Au(Fictional()), ("tech", Dotnet())).Profiles).RulesHash);
+         Assert.NotEqual(hash, Assert.Single(WithMarkets(Au(other), ("tech", Dotnet())).Profiles).RulesHash);
+     }
++
++    [Fact]
++    public void The_display_name_is_the_configured_one_or_the_key_and_leaves_the_rules_alone()
++    {
++        var named = Dotnet();
++        named.DisplayName = "  Tecnologia ";
++        var catalog = Catalog(("tech", named), ("other", Dotnet()));
++
++        Assert.Equal("Tecnologia", catalog.DisplayName("TECH"));
++        Assert.Equal("other", catalog.DisplayName("other"));
++        Assert.Equal("gone", catalog.DisplayName("gone"));   // scored, no longer configured
++        Assert.Equal(Catalog(("tech", Dotnet())).Profiles[0].RulesHash, catalog.Profiles.Single(p => p.Name == "tech").RulesHash);
++    }
+ }
+diff --git a/tests/JobRadar.Application.Tests/Triage/TodayServiceTests.cs b/tests/JobRadar.Application.Tests/Triage/TodayServiceTests.cs
+index a484f1d..d094990 100644
+--- a/tests/JobRadar.Application.Tests/Triage/TodayServiceTests.cs
++++ b/tests/JobRadar.Application.Tests/Triage/TodayServiceTests.cs
+@@ -109,4 +109,23 @@ public class TodayServiceTests
+         Assert.Equal((4, 0), (again.New, again.Fresh));   // still there; nothing arrived since
+         Assert.Equal(again.New, (await service.NewCountsAsync(Br, Now, Ct))[JobMarket.BR]);
+     }
++
++    [Fact]
++    public void A_card_row_another_card_also_shows_says_which_even_through_a_copy()
++    {
++        static TriageRow R(string id, params string[] copies) =>
++            new(new ListingId("seek", id), "Dev", "Acme", new ListingLocation(Country.AU, null, null, "WA", null),
++                WorkType.FullTime, null, null, Now, 80, null, null) { Copies = copies.Select(c => new ListingId("seek", c)).ToList() };
++
++        var cards = TodayService.MarkShared(
++        [
++            new ProfileToday("a", 2, [R("1"), R("2")]),
++            new ProfileToday("b", 1, [R("9", "1")]),   // 1 leads here as a copy of 9
++            new ProfileToday("c", 1, [R("1")]),
++        ]);
++
++        Assert.Equal(["b", "c"], cards[0].AlsoIn[new ListingId("seek", "1")]);
++        Assert.False(cards[0].AlsoIn.ContainsKey(new ListingId("seek", "2")));
++        Assert.Equal(["a", "c"], cards[1].AlsoIn[new ListingId("seek", "9")]);
++    }
+ }
+diff --git a/tests/JobRadar.Infrastructure.Tests/Contracts/ListingDescriptionRepositoryContractTests.cs b/tests/JobRadar.Infrastructure.Tests/Contracts/ListingDescriptionRepositoryContractTests.cs
+index 33fbda4..4bb1b78 100644
+--- a/tests/JobRadar.Infrastructure.Tests/Contracts/ListingDescriptionRepositoryContractTests.cs
++++ b/tests/JobRadar.Infrastructure.Tests/Contracts/ListingDescriptionRepositoryContractTests.cs
+@@ -119,6 +119,8 @@ public abstract class ListingDescriptionRepositoryContractTests(DatabaseFixture
+ 
+         Assert.Equal(["1", "2"], ids.Select(i => i.SourceId));
+         Assert.Equal(["1"], limited.Select(i => i.SourceId));
++        // The queue the status page shows counts the same selection, with no limit.
++        Assert.Equal(new Dictionary<string, int> { ["seek"] = 2 }, await Repo(read).CountToFetchAsync(40, posted.AddDays(-31), Ct));
+     }
+ 
+     [DatabaseFact]
+diff --git a/tests/JobRadar.Infrastructure.Tests/Contracts/TriageQueriesContractTests.cs b/tests/JobRadar.Infrastructure.Tests/Contracts/TriageQueriesContractTests.cs
+index 4a76dc8..d10172e 100644
+--- a/tests/JobRadar.Infrastructure.Tests/Contracts/TriageQueriesContractTests.cs
++++ b/tests/JobRadar.Infrastructure.Tests/Contracts/TriageQueriesContractTests.cs
+@@ -50,6 +50,19 @@ public abstract class TriageQueriesContractTests(DatabaseFixture db)
+         Assert.Equal(["2", "1", "3"], Ids(await ListAsync(new TriageFilter("tech", IncludeExcluded: true))));
+     }
+ 
++    [DatabaseFact]
++    public async Task Within_a_score_listings_with_the_full_ad_come_first_then_the_most_recent()
++    {
++        await db.ResetAsync();
++        // Posted one hour apart by id: 3 is the newest. Only 1 has its full ad.
++        await SeedAsync(("1", "Dev", "A", "tech", 81), ("2", "Dev 2", "B", "tech", 81), ("3", "Dev 3", "C", "tech", 81), ("4", "Dev 4", "D", "tech", 90));
++        await using (var ctx = db.NewContext())
++            await new EfListingDescriptionRepository(ctx).SaveAsync(
++                new ListingDescription(new ListingId("seek", "1"), "the ad", DescriptionOrigin.Source, Monday), Ct);
++
++        Assert.Equal(["4", "1", "3", "2"], Ids(await ListAsync(new TriageFilter("tech"))));
++    }
++
+     [DatabaseFact]
+     public async Task Excluded_rows_say_why_and_every_row_carries_its_conditions()
+     {
+@@ -71,6 +84,7 @@ public abstract class TriageQueriesContractTests(DatabaseFixture db)
+         Assert.Null(rows["1"].ExcludedBy);   // only an excluded row brings its explanation
+         Assert.Equal(new ScoreItem(ScoreRule.LeadershipTitle, "lead", ScoreWhere.Title, -50), rows["2"].ExcludedBy);
+         Assert.Equal(WorkArrangement.Hybrid, rows["1"].Conditions.Arrangement);   // from the sample's summary
++        Assert.Equal(ListingMapperTests.Sample("1").Url.ToString(), rows["1"].Url);           // for "abrir na fonte"
+     }
+ 
+     [DatabaseFact]
+diff --git a/tests/JobRadar.Web.Tests/ComponentTests.cs b/tests/JobRadar.Web.Tests/ComponentTests.cs
+index 4e4985d..af650ba 100644
+--- a/tests/JobRadar.Web.Tests/ComponentTests.cs
++++ b/tests/JobRadar.Web.Tests/ComponentTests.cs
+@@ -150,11 +150,25 @@ public class ComponentTests : BunitContext
+             .Add(x => x.OnLabel, v => label = v).Add(x => x.OnStatus, s => status = s));
+ 
+         cut.FindAll(".actions button").Single(b => b.TextContent.Trim() == "Ruim").Click();
+-        cut.FindAll(".actions button").Single(b => b.TextContent.Trim() == "Candidatei").Click();
++        cut.Find(".more-menu button.applied").Click();
+ 
+         Assert.Equal((Verdict.Bad, ApplicationStatus.Applied), (label, status));
+     }
+ 
++    [Fact]
++    public void A_row_shows_two_actions_up_front_the_rest_with_text_under_more_and_its_source()
++    {
++        var cut = Render<TriageRowView>(p => p.Add(x => x.Row, Row(72) with { Url = "https://portal.gupy.io/job/7" }).Add(x => x.Href, "x"));
++
++        Assert.Equal(["Boa", "Ruim"], cut.FindAll(".actions > button").Select(b => b.TextContent.Trim()));
++        Assert.Contains("Candidatei", cut.Find(".more-menu .applied").TextContent, StringComparison.Ordinal);
++        Assert.Contains("Descartar", cut.Find(".more-menu .dismiss").TextContent, StringComparison.Ordinal);
++        Assert.Equal("Gupy", cut.Find(".chip.source").TextContent);
++        var source = cut.Find(".more-menu a.source");
++        Assert.Equal("https://portal.gupy.io/job/7", source.GetAttribute("href"));
++        Assert.Equal("_blank", source.GetAttribute("target"));
++    }
++
+     [Theory]
+     [InlineData(0, "score-excluded", "×")]
+     [InlineData(42, "score-low", "42")]
+diff --git a/tests/JobRadar.Web.Tests/StatusPageTests.cs b/tests/JobRadar.Web.Tests/StatusPageTests.cs
+index dfcaa1e..f96294f 100644
+--- a/tests/JobRadar.Web.Tests/StatusPageTests.cs
++++ b/tests/JobRadar.Web.Tests/StatusPageTests.cs
+@@ -19,11 +19,15 @@ public class StatusPageTests : BunitContext
+     private static CollectionRun Run(DateTimeOffset at, string key, bool complete = true, string? error = null) =>
+         new("seek", key, PostedWithinDays: 3, at, at.AddSeconds(30), Found: 12, New: 1, complete, error);
+ 
+-    private IRenderedComponent<StatusPage> RenderWith(params CollectionRun[] runs)
++    private IRenderedComponent<StatusPage> RenderWith(params CollectionRun[] runs) => RenderWith(new Dictionary<string, int>(), runs);
++
++    private IRenderedComponent<StatusPage> RenderWith(IReadOnlyDictionary<string, int> queue, params CollectionRun[] runs)
+     {
+         Services.AddSingleton<ICollectionRunRepository>(new Runs(runs));
+         Services.AddSingleton<IMarketRepository>(new NoSnapshots());
++        Services.AddSingleton<IListingDescriptionRepository>(new Queue(queue));
+         Services.AddSingleton(Options.Create(new CollectionOptions()));
++        Services.AddSingleton(Options.Create(new DescriptionOptions()));
+         Services.AddSingleton(TimeProvider.System);
+         Services.AddScoped<StatusService>();
+         Services.AddSingleton<Backend>();
+@@ -58,6 +62,41 @@ public class StatusPageTests : BunitContext
+ 
+         cut.WaitForAssertion(() => Assert.Contains("todas deram certo", cut.Markup, StringComparison.Ordinal));
+         Assert.Contains("este build", cut.Markup, StringComparison.Ordinal);
++        Assert.Contains("Nenhuma vaga na fila", cut.Markup, StringComparison.Ordinal);
++    }
++
++    [Fact]
++    public void Shows_the_description_queue_of_each_source_largest_first()
++    {
++        var cut = RenderWith(new Dictionary<string, int> { ["seek"] = 3, ["linkedin"] = 181 }, Run(Pass, "fifo @ perth"));
++
++        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("table.description-queue tbody tr").Count));
++        var rows = cut.FindAll("table.description-queue tbody tr");
++        Assert.Contains("LinkedIn", rows[0].TextContent, StringComparison.Ordinal);
++        Assert.Contains("181", rows[0].TextContent, StringComparison.Ordinal);
++        Assert.Contains("Seek", rows[1].TextContent, StringComparison.Ordinal);
++    }
++
++    private sealed class Queue(IReadOnlyDictionary<string, int> counts) : IListingDescriptionRepository
++    {
++        public Task<IReadOnlyDictionary<string, int>> CountToFetchAsync(int minScore, DateTimeOffset postedSince, CancellationToken ct = default) =>
++            Task.FromResult(counts);
++
++        public Task SaveAsync(Domain.Listings.ListingDescription description, CancellationToken ct = default) => throw new NotSupportedException();
++
++        public Task<Domain.Listings.ListingDescription?> FindAsync(Domain.Listings.ListingId id, CancellationToken ct = default) =>
++            throw new NotSupportedException();
++
++        public Task<IReadOnlyDictionary<Domain.Listings.ListingId, string>> GetTextsAsync(
++            IReadOnlyCollection<Domain.Listings.ListingId> ids, CancellationToken ct = default) => throw new NotSupportedException();
++
++        public Task<IReadOnlyList<(string Title, string? Description)>> ListAdsFirstSeenAsync(
++            Domain.Listings.Country country, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default) =>
++            throw new NotSupportedException();
++
++        public Task<IReadOnlyList<Domain.Listings.ListingId>> ListToFetchAsync(
++            string source, int minScore, DateTimeOffset postedSince, int limit, CancellationToken ct = default) =>
++            throw new NotSupportedException();
+     }
+ 
+     private sealed class Runs(IReadOnlyList<CollectionRun> runs) : ICollectionRunRepository

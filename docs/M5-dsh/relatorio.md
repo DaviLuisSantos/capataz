@@ -128,3 +128,45 @@ Claude Code (A+B) 30% / 26%. As leituras incluem a conversa de controle.
 juiz. Tempo 2 a 2,5 vezes maior. Limites: uma execução por braço; tarefas que a base quase já resolvia; o revisor é do
 mesmo fornecedor de um dos autores; a hipótese "revisão final pelo Claude sobre o diff" não foi necessária aqui.
 Patches: `m5b-*.patch`.
+
+## Terceira rodada: tarefa grande em outro projeto + hipótese da revisão final (25/11/2026)
+
+job-radar-au, base `bd6bbf3` (pai do commit `57f50ee`, que implementou à mão boa parte do pedido e serve de
+referência). Pedido: #41 sem "Agregadores", #39 parte 1, #33 item 3 (`prompts/jr.txt` do teste). Juiz:
+`dotnet build -c Release` (o projeto já tem `TreatWarningsAsErrors`) e `dotnet test -c Release`. Linha de base:
+0 avisos, 770 passam, 166 pulados (contratos de banco, exigem Docker). Clones sem remoto.
+
+Tentativa descartada: a primeira rodada partiu de `57f50ee`, onde as issues já estavam quase feitas. O lead percebeu
+("quase todo o escopo já está no commit base") e só fez 4 subtarefas com as lacunas (US$ 1,05, 5m41s). Bom sinal do
+lead, mas não mede tarefa grande; por isso a base foi trocada para `bd6bbf3`.
+
+| | Capataz (DSH) | + revisão final do Claude | Claude Code direto |
+|---|---|---|---|
+| Estado | ✅ completed, 16 subtarefas no DSH, sem reparo | revisou tudo, **nada a corrigir** | ✅ sucesso (100 turnos, 5 negações) |
+| Build + testes (conferido) | ✅ 0 avisos; 799 passam | igual | ✅ 0 avisos; 774 passam |
+| Tempo | 14m21s | +2m29s | 9m40s |
+| Custo (US$) | 1,27 (lead 1,13; DSH 0,14) | +1,12 → **2,39** | **3,53** |
+| Claude usado | 1,13 | 2,25 | 3,53 |
+| Diff | 38 arq., +828 −73 (29 testes novos) | igual | 25 arq., +319 −41 |
+| Cota (sessão 5 h) | 38% → 41% | 41% → 42% | 42% → 46% |
+
+Revisão às cegas (diffs como X/Y): **Capataz melhor e mergeável praticamente como está**; Claude Code não mergeável:
+nome de exibição só em 3 de 10 lugares (7 telas com o nome técnico, contra "em toda a interface"). Vantagens reais do
+Claude Code: fila da `/status` dinâmica por fonte e respeitando `Enabled` (no Capataz a lista é fixa, com teste que
+avisa) e "também em" nos dois sentidos. Testes de contrato de banco não rodaram em nenhum braço (Docker parado).
+
+Hipótese da #14 (revisão final pelo Claude sobre o diff): **aqui não agregou**. Achou o diff certo, custou US$ 1,12 e
+mesmo assim o braço Capataz ficou abaixo do direto (2,25 × 3,53 de Claude). Sem a revisão, 1,13 × 3,53.
+
+### Veredito
+| Critério | Resultado |
+|---|---|
+| 1. Build e testes | ✅ |
+| 2. Sem intervenção | ✅ |
+| 3. Cobre o pedido | ✅ (revisor: mais completo que o direto) |
+| 4. Menos Claude que o direto | ✅ 1,13 (2,25 com revisão) × 3,53 |
+
+**Aprovado.** Junto com a segunda rodada: o Capataz com DSH passou em 3 de 3 tarefas novas (duas pequenas, uma grande),
+sempre com menos Claude que o direto e preferido pelo revisor às cegas nas três, ao custo de ~1,5 a 2,5× mais tempo.
+Limites: uma execução por braço; revisor do mesmo fornecedor de um dos autores; contratos de banco não rodados.
+Patches: `m5b-jr2-*.patch`.
