@@ -88,6 +88,7 @@
     project: null,          // ProjectInfo
     folders: { last: null, recent: [] },
     textMode: false,        // seletor de pasta indisponível: campo de texto
+    cmdEdit: false,         // editando os comandos de build/teste do projeto
     jobs: [],
     jobId: null,
     job: null,              // JobState
@@ -243,50 +244,61 @@
     });
   }
 
+  // Commands are detected by the server; here they are only a discreet line that opens an editor when clicked.
   function renderCmd() {
     var slot = $('cmd-slot'); clear(slot);
     slot.className = 'cmd-slot';
     var p = S.project;
-    if (!p || !p.isRepo) return;
-    if (p.configured) {
+    if (!p || !p.isRepo) { S.cmdEdit = false; return; }
+    if (!S.cmdEdit) {
       var parts = [];
       if (p.buildCommand) parts.push(p.buildCommand);
       if (p.testCommand) parts.push(p.testCommand);
-      slot.textContent = parts.join(' · ');
+      var label = p.testCommand ? parts.join(' · ')
+        : (parts.length ? parts.join(' · ') + ' · ' : '') + 'sem testes detectados';
+      slot.appendChild(el('button', {
+        type: 'button', id: 'cmd-line', class: 'cmd-line' + (p.testCommand ? '' : ' c-warn'),
+        title: 'Editar os comandos deste projeto', 'aria-label': 'Comandos: ' + label + '. Clique para editar.',
+        text: label, onclick: function () { S.cmdEdit = true; renderCmd(); var t = $('cfg-build'); if (t) t.focus(); }
+      }));
       return;
     }
     slot.className = 'cmd-slot cfg';
-    var test = el('input', {
-      id: 'cfg-test', class: 'field mono', type: 'text', placeholder: 'Comando de testes (obrigatório)',
-      'aria-label': 'Comando de testes', spellcheck: 'false'
-    });
     var build = el('input', {
       id: 'cfg-build', class: 'field mono', type: 'text', placeholder: 'Comando de build (opcional)',
       'aria-label': 'Comando de build', spellcheck: 'false'
     });
+    var test = el('input', {
+      id: 'cfg-test', class: 'field mono', type: 'text', placeholder: 'Comando de testes (vazio = sem testes)',
+      'aria-label': 'Comando de testes', spellcheck: 'false'
+    });
     if (p.testCommand) test.value = p.testCommand;
     if (p.buildCommand) build.value = p.buildCommand;
     function save() {
-      var t = test.value.trim();
-      if (!t) { showError('Informe o comando de testes.'); test.focus(); return; }
       showError('');
       json('/ui/project', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: p.path, testCommand: t, buildCommand: build.value.trim() || null }) })
-        .then(setProject).catch(function (e) { showError(e.message); });
+        body: JSON.stringify({ path: p.path, testCommand: test.value.trim() || null, buildCommand: build.value.trim() || null }) })
+        .then(function (info) { S.cmdEdit = false; setProject(info); })
+        .catch(function (e) { showError(e.message); });
     }
+    function cancel() { S.cmdEdit = false; renderCmd(); }
     [test, build].forEach(function (i) {
-      i.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+      i.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); save(); }
+        else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+      });
     });
-    slot.appendChild(test); slot.appendChild(build);
+    slot.appendChild(build); slot.appendChild(test);
     slot.appendChild(el('button', { type: 'button', class: 'small-btn primary', text: 'Salvar', onclick: save }));
+    slot.appendChild(el('button', { type: 'button', class: 'small-btn', text: 'Cancelar', onclick: cancel }));
   }
 
   // ---------- envio ----------
+  // Commands never block sending: without a test command the job ends "concluído sem verificação".
   function blockReason() {
     var p = S.project;
     if (!p) return 'Escolha a pasta do projeto.';
     if (!p.isRepo) return 'Esta pasta não é um repositório git.';
-    if (!p.configured) return 'Informe o comando de testes e clique em Salvar.';
     return '';
   }
   function renderSend() {
@@ -300,7 +312,8 @@
     if (why) { showError(why); return; }
     S.sending = true; renderSend(); showError('');
     var p = S.project;
-    var body = { repoPath: p.path, prompt: text, testCommand: p.testCommand, skipPlan: !$('plano').checked };
+    var body = { repoPath: p.path, prompt: text, skipPlan: !$('plano').checked };
+    if (p.testCommand) body.testCommand = p.testCommand;
     if (p.buildCommand) body.buildCommand = p.buildCommand;
     json('/jobs', post(body)).then(function (s) {
       ta.value = ''; S.sending = false; renderSend();
@@ -316,7 +329,8 @@
   // ---------- lista lateral ----------
   function statusInfo(j) {
     switch (j.status) {
-      case 'completed': return { text: 'aprovado', cls: 'c-ok' };
+      case 'completed':
+        return j.unverified ? { text: 'concluído sem verificação', cls: 'c-warn' } : { text: 'aprovado', cls: 'c-ok' };
       case 'failed': {
         var r = reasonShort(j.failureKind, j.reason);
         return { text: 'falhou' + (r ? ' · ' + r : ''), cls: 'c-bad' };
@@ -473,7 +487,9 @@
     var st = $('job-state'); clear(st);
     var d = dur(liveMs(j));
     var txt, cls;
-    if (j.status === 'completed') {
+    if (j.status === 'completed' && j.unverified) {
+      txt = 'concluído sem verificação · nada foi testado · ' + d; cls = 'c-warn';
+    } else if (j.status === 'completed') {
       var v = lastVerify(evs);
       txt = 'aprovado · ' + (v && !v.payload.passed ? 'testes falharam' : 'testes passaram') + ' · ' + d; cls = 'c-ok';
     } else if (j.status === 'failed') {
@@ -584,13 +600,15 @@
     out.push(ig);
 
     // 4 · Testes
-    var ts = { name: '4 · Testes', line: j.testCommand || 'testes', mono: true, st: term ? 'não executado' : 'aguardando', cls: term ? 'c-muted' : 'c-wait' };
+    var ts = { name: '4 · Testes', line: j.testCommand || 'sem comando de teste', mono: !!j.testCommand,
+      st: !j.testCommand ? 'não verificado' : term ? 'não executado' : 'aguardando',
+      cls: !j.testCommand ? 'c-warn' : term ? 'c-muted' : 'c-wait' };
     var lv = lastOf(evs, ['job.verify.started', 'job.verify.finished']);
     if (lv && lv.type === 'job.verify.finished') {
       ts.st = lv.payload.passed ? 'passaram' : 'falharam'; ts.cls = lv.payload.passed ? 'c-ok' : 'c-bad';
     } else if (lv) {
       ts.st = term ? 'interrompido' : 'rodando'; ts.cls = term ? 'c-muted' : 'c-run';
-    } else if (j.status === 'completed') { ts.st = 'passaram'; ts.cls = 'c-ok'; }
+    } else if (j.status === 'completed' && j.testCommand) { ts.st = 'passaram'; ts.cls = 'c-ok'; }
     out.push(ts);
     return out;
   }
@@ -870,7 +888,9 @@
       case 'escalation.started': return 'escalonado para ' + p.worker + ' (degrau ' + p.toRung + ')';
       case 'budget.warning': return 'aviso de orçamento · ' + p.kind + ' em ' + Math.round((p.fraction || 0) * 100) + '%';
       case 'budget.blocked': return 'orçamento · ' + (p.action === 'swapped' ? 'worker trocado' : 'recusado') + ' · ' + p.kind;
-      case 'job.completed': return p.planOnly ? 'plano pronto' : 'aprovado em ' + evDur(ctx.start ? Date.parse(e.at) - ctx.start : 0);
+      case 'job.completed':
+        if (p.planOnly) return 'plano pronto';
+        return (ctx.unverified ? 'concluído sem verificação em ' : 'aprovado em ') + evDur(ctx.start ? Date.parse(e.at) - ctx.start : 0);
       case 'job.failed': return 'falhou' + (p.reason ? ' · ' + p.reason : '');
       case 'job.cancelled': return 'cancelado' + (p.reason ? ' · ' + p.reason : '');
       default: return e.type;
@@ -879,7 +899,7 @@
 
   function renderLog(panel) {
     var evs = sortedEvents();
-    var ctx = { start: evs.length ? Date.parse(evs[0].at) : 0, cmd: null };
+    var ctx = { start: evs.length ? Date.parse(evs[0].at) : 0, cmd: null, unverified: !!(S.job && S.job.unverified) };
     var lines = evs.map(function (e) { return hhmmss(e.at) + '  ' + describe(e, ctx); });
     var pre = el('pre', { class: 'log', tabindex: '0', 'aria-label': 'Linha do tempo do pedido' });
     pre.textContent = lines.length ? lines.join('\n') : 'Sem eventos ainda.';

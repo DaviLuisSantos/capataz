@@ -116,8 +116,9 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its
    direct and transitive dependencies are merged into its worktree (a conflict fails the subtask).
 4. `buildCommand` (optional) is the verification of each subtask; without it a subtask is approved without
-   verification (`task.completed` has `verified: false`). `testCommand` is required and, since M2b, is run
-   against the integrated result (see below).
+   verification (`task.completed` has `verified: false`). `testCommand` is optional; when given it is run
+   against the integrated result (see below). Without it the job skips the final verification and repair and
+   ends `completed` with `unverified: true` ("concluído sem verificação" in the Web UI).
 5. A failed subtask marks its transitive dependents `subtask.skipped` ("dependency X failed"), lets the
    running ones finish and ends the job with `job.failed` ("subtask X failed: ...; completed: [...]").
    Nothing is merged into your branch: results stay in the `capataz/job-*` branches.
@@ -220,7 +221,7 @@ real DSH subtask left no live child process and no worktree. Peak RAM was not me
 
 | Command | What it does |
 |---|---|
-| `capataz run "<request>"` | Job in the current repo. Options: `--test`, `--build`, `--workers a,b`, `--plan-only`, `--base`, `--worker <name>` (single task, M1 flow), `--include-uncommitted`, `--force-claude`. Command line beats `.capataz.json` (`testCommand`, `buildCommand`, `workers`). Exit 0 only if the job completed (plan-only: planned), 1 on failure or cancel, 2 on usage error |
+| `capataz run "<request>"` | Job in the current repo. Options: `--test`, `--build`, `--workers a,b`, `--plan-only`, `--skip-plan` (no lead, one subtask), `--base`, `--worker <name>` (single task, M1 flow), `--include-uncommitted`, `--force-claude`. Command line beats `.capataz.json` (`testCommand`, `buildCommand`, `workers`); with neither giving a command, the project's commands are detected. Without a test command the job ends `completed (unverified)` with a warning. Exit 0 only if the job completed (plan-only: planned), 1 on failure or cancel, 2 on usage error |
 | `list`, `status [id]`, `diff <id>`, `cancel <id>` | Inspect and control jobs |
 | `stats [--from --to]`, `budget` | Cost by role and worker, approval rate; this month's budget |
 | `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists) |
@@ -243,9 +244,9 @@ New routes: `GET /health`, `GET /jobs?limit=`, `GET /stats?from=&to=`, `GET /bud
 | `GET` | `/jobs?repo=<path>&limit=` | `repo` filters by repository (case-insensitive, `\` and `/` equal, trailing slash ignored); each item also has `reason`, `failureKind` and `skipPlan` |
 | `POST` | `/jobs/{id}/discard` | Deletes the integration and subtask branches of a finished job: `200 { "deleted": [...] }`, `404` unknown, `409` still running. Never touches your branch |
 | `GET` | `/ui/folders` | `{ "last", "recent" }` (up to 10, most recent first) |
-| `POST` | `/ui/folders` | Body `{ "path" }`; returns the project info (`path`, `name`, `isRepo`, `testCommand`, `buildCommand`, `configured`). Only a git repository is remembered; anything else answers `200` with `isRepo:false` |
-| `GET` | `/ui/project?path=` | Project info without remembering the folder. Commands come from `.capataz.json` if it has `testCommand`, else from `ui-state.json` |
-| `PUT` | `/ui/project` | Body `{ "path", "testCommand", "buildCommand" }`; saves to `ui-state.json`. `400` if the path is not a repository or `testCommand` is empty |
+| `POST` | `/ui/folders` | Body `{ "path" }`; returns the project info (`path`, `name`, `isRepo`, `testCommand`, `buildCommand`, `configured`, `commandSource`: `config`, `saved`, `detected` or `none`). Only a git repository is remembered; anything else answers `200` with `isRepo:false` |
+| `GET` | `/ui/project?path=` | Project info without remembering the folder. Commands come from `.capataz.json`, else from `ui-state.json`, else from detection (.NET, Node, Python, Rust, Go), which is then saved |
+| `PUT` | `/ui/project` | Body `{ "path", "testCommand", "buildCommand" }`; saves to `ui-state.json`; both commands are optional (empty test = no tests). `400` if the path is not a repository |
 | `POST` | `/ui/pick-folder` | Opens a folder dialog on the server machine (Windows only): `200 { "path" }`, `204` cancelled, `501` no dialog available (type the path), `403` if the request is not from loopback |
 
 **Jobs without a plan.** `POST /jobs` accepts `"skipPlan": true`: the lead (Claude) is not called and its budget is

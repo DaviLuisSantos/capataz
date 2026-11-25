@@ -260,7 +260,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
         var errors = (await empty.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errors");
         Assert.True(errors.TryGetProperty("prompt", out _));
-        Assert.True(errors.TryGetProperty("testCommand", out _));
+        Assert.False(errors.TryGetProperty("testCommand", out _)); // optional: without it the job ends unverified
         Assert.True(errors.TryGetProperty("repoPath", out _));
 
         var bad = await _client.PostAsJsonAsync("/jobs", new

@@ -122,7 +122,15 @@ public sealed class CliRunner(
             return Usage("run needs a request, e.g. capataz run \"add a --version flag\".");
 
         var repo = RepoConfig.Load(WorkingDirectory); // InvalidDataException -> exit 2
-        var settings = RunSettings.Resolve(args, repo);
+        var settings = RunSettings.Resolve(args, repo, WorkingDirectory);
+        if (settings.SkipPlan && settings.PlanOnly)
+            return Usage("--skip-plan runs without a plan and cannot be combined with --plan-only.");
+        if (settings.SkipPlan && settings.SingleWorker is not null)
+            return Usage("Use either --skip-plan or --worker, not both.");
+        if (settings.DetectedKind is not null)
+            stdout.WriteLine($"Detected {settings.DetectedKind} project: build `{settings.BuildCommand ?? "-"}`, test `{settings.TestCommand ?? "-"}`.");
+        if (settings.TestCommand is null && settings.SingleWorker is null && !settings.PlanOnly)
+            stderr.WriteLine("Warning: no test command (pass --test or set testCommand in .capataz.json); the job will end without verification.");
 
         if (args.Get("workers") is { } rawWorkers && CliArgs.SplitList(rawWorkers) is null)
             return Usage("--workers needs at least one worker name.");
@@ -168,7 +176,7 @@ public sealed class CliRunner(
     {
         var request = new CreateJobRequest(
             WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, s.Workers, baseRef,
-            s.PlanOnly ? true : null, s.ForceClaude ? true : null);
+            s.PlanOnly ? true : null, s.ForceClaude ? true : null, s.SkipPlan ? true : null);
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine($"Job {created.Id} created.");
 
@@ -184,7 +192,9 @@ public sealed class CliRunner(
 
         var final = await client.GetJobAsync(created.Id, ct).ConfigureAwait(false);
         stdout.WriteLine();
-        stdout.WriteLine($"Job {final.Id}: {Reports.StatusName(final.Status)}");
+        stdout.WriteLine($"Job {final.Id}: {Reports.StatusLabel(final)}");
+        if (final.Unverified)
+            stderr.WriteLine("Warning: completed WITHOUT verification: there was no test command, so nothing was tested.");
         if (final.Reason is not null)
             stdout.WriteLine($"  reason: {final.Reason}{(final.FailureKind is not null ? $" [{final.FailureKind}]" : "")}");
         if (final.Status == JobStatus.Failed && final.LastTestOutput.Count > 0)

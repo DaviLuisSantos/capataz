@@ -80,12 +80,19 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
     }
 
     [Fact]
-    public async Task Skip_plan_job_still_requires_a_test_command()
+    public async Task Job_without_a_test_command_completes_unverified_without_verification_or_repair()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        var ex = await Assert.ThrowsAsync<JobValidationException>(() =>
-            Service.CreateAsync(new CreateJobRequest(repo.Path, "Do it", null, null, ["fake-a"], null, null, null, true)));
-        Assert.Contains("testCommand", ex.Errors.Keys);
+        var created = await Service.CreateAsync(new CreateJobRequest(repo.Path, "Do it", null, null, ["fake-a"], null, null, null, true));
+        Assert.Null(created.TestCommand);
+
+        var events = await _client.ReadJobEventsAsync(created.Id);
+        var job = await _client.GetJobAsync(created.Id);
+
+        Assert.Equal(JobStatus.Completed, job.Status);
+        Assert.True(job.Unverified);
+        Assert.NotNull(job.IntegrationBranch);
+        Assert.DoesNotContain(events, e => e.Event is JobEventTypes.JobVerifyStarted or JobEventTypes.RepairStarted);
     }
 
     [Fact]
