@@ -1,0 +1,436 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b1c07ff..85ce661 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -14,6 +14,7 @@ Resolve as issues abertas do repositório. Tem duas mudanças de comportamento:
+ - **`ConnectTimeout`** (#53): prazo de conexão separado do `Timeout` (padrão 5 s), no `AccessClient` e no `RepClient` criados direto, no `net8.0` ou superior.
+ - **Hora local dos eventos** (#50, [ADR 0028](docs/adr/0028-hora-local-dos-eventos.md)): `AccessLog.LocalTime`, `AccessDeviceEvent.LocalTimestamp`, `AlarmLog.LocalTime`, `ChangeLog.LocalTimestamp`, `ExitButtonLog.LocalTime` e `OnlineIdentificationEvent.LocalTime`, com `Kind` `Unspecified`.
+ - **Modo online** (#51, #52): `device_is_alive.fcgi` e `session_is_valid.fcgi` em GET e POST; `ControlIdOnlineOptions` (`FallbackAuthorization`, `DecisionTimeout`), log 2014 e contador `controlid.server.online.fallbacks`.
++- **Aviso de alive recusado** (#51): três recusas seguidas do `device_is_alive` do mesmo equipamento geram o log 2015.
+ - **`CardNumber`** (#57): converte entre `facility,número` e o inteiro do equipamento (`FromFacility`, `ToFacility`, `Parse`, `TryParse`, `Format`).
+ - **`EnrollAndWaitAsync`** (#36): cadastro remoto que acompanha o `enroller_state` até o fim, com prazo e cancelamento.
+ - **Sincronização de pessoas** (#54): `SyncUserAsync` e `SyncUsersAsync` aplicam só a diferença para o estado desejado (`DesiredUser`), com um resultado por pessoa.
+diff --git a/docs/COBERTURA.md b/docs/COBERTURA.md
+index b0848fc..73a10d2 100644
+--- a/docs/COBERTURA.md
++++ b/docs/COBERTURA.md
+@@ -365,7 +365,7 @@ em exemplos, sem descrição, ficam como `string`.
+ 
+ ## Alive, limites de foto e degradações automáticas
+ 
+-Tudo aqui é comportamento do pacote; o que foi observado em equipamento fica nas seções "Observado num iDFace real".
++Tudo aqui é comportamento do pacote; o que foi observado em equipamento fica nas seções "Observado num iDFace real", exceto o método do alive, resumido na tabela abaixo.
+ 
+ - **`device_is_alive.fcgi` e `session_is_valid.fcgi` no modo online:** o equipamento chama os dois em **POST** (firmware observado) e a documentação mostra **GET**. As rotas aceitam os dois métodos e aplicam a mesma regra de token (#51).
+ - **Limites de foto:** não há tabela por modelo; os valores são opções de `ControlIdDeviceOptions` e valem para qualquer modelo: lado maior 1920 px (`MaxImageLongSide`), lado menor 1080 px (`MaxImageShortSide`), 2 MiB por foto (`MaxImageBytes`), 1 MiB de base64 e 100 fotos por lote de `user_set_image_list` (`MaxImageBatchBytes`, `MaxImagesPerBatch`). A foto fora do limite falha com `ControlIdImageRejectedException` antes da requisição; `ValidateImages = false` desliga a checagem para quem sabe que o modelo aceita mais (#56, #35).
+@@ -374,6 +374,14 @@ Tudo aqui é comportamento do pacote; o que foi observado em equipamento fica na
+ - **Matriz em código:** a matriz de comandos não suportados por firmware (`GetCapabilitiesAsync`, `DeviceCapabilities`) espelha as listas das seções "Observado num iDFace real"; o teste `CapabilityMatrixDocsTests` falha se o código e este documento divergirem. Ao observar um comando novo, atualize as duas pontas (#34).
+ - **Hora dos eventos:** `time` dos logs e eventos é a hora local do relógio do equipamento, não UTC; use as propriedades `Local*` (#50).
+ 
++### Método do alive por firmware
++
++| Origem | Firmware | Método observado |
++| --- | --- | --- |
++| iDFace real | 6.9.12 | POST |
++| integração em produção (relato da issue #51) | não informado | GET |
++| documentação da Control iD | — | GET |
++
+ ## Observado num iDFace real (firmware 6.9.12)
+ 
+ Testado em 2026-10-13 com o pacote chamando o equipamento e com o `ControlId.Net.AspNetCore` recebendo Monitor, Push e
+diff --git a/docs/guia.md b/docs/guia.md
+index ef80891..65fce7a 100644
+--- a/docs/guia.md
++++ b/docs/guia.md
+@@ -541,7 +541,7 @@ builder.Services.Configure<ControlIdOnlineOptions>(o =>
+ 
+ Cada fallback gera o log 2014 e soma em `controlid.server.online.fallbacks`, com a tag `controlid.online.fallback.reason`
+ (`exception`, `null` ou `timeout`). Mantenha o `DecisionTimeout` abaixo do `RequestTimeout` do equipamento (máx. 5 s).
+-`device_is_alive.fcgi` e `session_is_valid.fcgi` respondem a **GET e POST**, com a mesma regra de token das demais rotas.
++`device_is_alive.fcgi` e `session_is_valid.fcgi` respondem a **GET e POST**, com a mesma regra de token das demais rotas. Três recusas seguidas (401 ou 403) do `device_is_alive` do mesmo equipamento geram o log 2015, uma vez até o próximo sucesso, porque a contingência do equipamento não mostra erro.
+ - Sem ASP.NET Core: `OnlineEvents.Parse(rota, campos, corpo)` interpreta a requisição, `authorization.ToResponseJson()` gera a resposta e `OnlineEvents.ParseEnroll(rota, json)` lê os resultados de cadastro remoto.
+ 
+ ### Hora local dos eventos (#50)
+@@ -1087,6 +1087,7 @@ O pacote `ControlId.Net.AspNetCore` registra os eventos das rotas:
+ | 2012 | Error | A varredura do Push falhou; nova tentativa no próximo intervalo |
+ | 2013 | Information | Varredura automática do Push desligada (`PurgeInterval = null`) |
+ | 2014 | Warning | Modo online respondeu com o fallback (exceção, `null` ou `DecisionTimeout`) |
++| 2015 | Warning | `device_is_alive` recusado 3 vezes seguidas para o mesmo equipamento (possível contingência) |
+ 
+ O guardião de configuração (pacote `ControlId.Net.DependencyInjection`) registra:
+ 
+diff --git a/src/ControlId.Net.AspNetCore/ControlIdOnlineEndpoints.cs b/src/ControlId.Net.AspNetCore/ControlIdOnlineEndpoints.cs
+index 66f6778..a6ae201 100644
+--- a/src/ControlId.Net.AspNetCore/ControlIdOnlineEndpoints.cs
++++ b/src/ControlId.Net.AspNetCore/ControlIdOnlineEndpoints.cs
+@@ -38,7 +38,8 @@ public static class ControlIdOnlineEndpointRouteBuilderExtensions
+     /// <see cref="IOnlineAccessHandler.OnRemoteEnrollAsync"/>;</item>
+     /// <item><c>new_user_enrolled</c> (autocadastro facial no equipamento) → <see cref="IOnlineAccessHandler.OnKioskEnrollmentAsync"/>;</item>
+     /// <item><c>GET user_get_image</c> → <see cref="IOnlineAccessHandler.GetUserImageAsync"/>;</item>
+-    /// <item><c>device_is_alive</c> e <c>session_is_valid</c> (GET ou POST) → 200, para o equipamento sair da contingência.</item>
++    /// <item><c>device_is_alive</c> e <c>session_is_valid</c> (GET ou POST) → 200, para o equipamento sair da contingência.
++    /// Três recusas seguidas do mesmo equipamento em <c>device_is_alive</c> geram o log 2015 (uma vez até o próximo sucesso).</item>
+     /// </list>
+     /// Na identificação, exceção do handler, retorno <see langword="null"/>, prazo vencido
+     /// (<see cref="ControlIdOnlineOptions.DecisionTimeout"/>) ou requisição que não pode ser interpretada nunca resultam em 500:
+@@ -74,7 +75,8 @@ public static class ControlIdOnlineEndpointRouteBuilderExtensions
+         group.MapPost("new_rex_log.fcgi", Measure(HandleExitButtonAsync));
+         group.MapPost("new_user_enrolled.fcgi", Measure(HandleKioskEnrollmentAsync));
+         group.MapGet("user_get_image.fcgi", Measure(HandleUserImageAsync));
+-        group.MapMethods("device_is_alive.fcgi", AliveMethods, Measure(HandleAliveAsync));
++        var aliveFailures = new AliveFailureTracker();
++        group.MapMethods("device_is_alive.fcgi", AliveMethods, Measure(context => HandleAliveAsync(context, aliveFailures)));
+         group.MapMethods("session_is_valid.fcgi", AliveMethods, Measure(HandleSessionValidAsync));
+         CallbackGuard.AddRouteState(group);
+         return group;
+@@ -85,13 +87,20 @@ public static class ControlIdOnlineEndpointRouteBuilderExtensions
+ 
+     private static RequestDelegate Measure(RequestDelegate handler) => CallbackTelemetry.Measure(CallbackTelemetry.Online, handler);
+ 
+-    private static Task HandleAliveAsync(HttpContext context)
++    private static Task HandleAliveAsync(HttpContext context, AliveFailureTracker failures)
+     {
+         var deviceId = QueryDeviceId(context);
+         if (CallbackGuard.Authorize(context, deviceId, LoggerCategory) && CallbackGuard.IsKnownDevice(context, deviceId, LoggerCategory))
+         {
+             Touch(context, deviceId);
+             context.Response.StatusCode = StatusCodes.Status200OK;
++            failures.RecordSuccess(deviceId);
++            return Task.CompletedTask;
++        }
++
++        if (failures.RecordFailure(deviceId))
++        {
++            Log.OnlineAliveFailing(GetLogger(context), deviceId, AliveFailureTracker.Threshold, context.Response.StatusCode);
+         }
+ 
+         return Task.CompletedTask;
+diff --git a/src/ControlId.Net.AspNetCore/Internal/AliveFailureTracker.cs b/src/ControlId.Net.AspNetCore/Internal/AliveFailureTracker.cs
+new file mode 100644
+index 0000000..73265d9
+--- /dev/null
++++ b/src/ControlId.Net.AspNetCore/Internal/AliveFailureTracker.cs
+@@ -0,0 +1,79 @@
++using System.Collections.Generic;
++
++namespace ControlId.AspNetCore.Internal;
++
++/// <summary>
++/// Conta as falhas seguidas de <c>device_is_alive.fcgi</c> por equipamento. O equipamento entra em contingência depois de
++/// <see cref="Threshold"/> falhas seguidas, então o contador existe para que a rota possa avisar em vez de deixar a
++/// contingência silenciosa.
++/// </summary>
++internal sealed class AliveFailureTracker
++{
++    /// <summary>Falhas seguidas a partir das quais o equipamento pode entrar em contingência.</summary>
++    public const int Threshold = 3;
++
++    /// <summary>Limite de equipamentos rastreados ao mesmo tempo (o <c>device_id</c> vem da query e pode ser forjado).</summary>
++    public const int MaxTrackedDevices = 1024;
++
++    private readonly object _gate = new();
++    private readonly Dictionary<long, int> _byDevice = new();
++    private int _withoutDevice;
++
++    /// <summary>
++    /// Soma uma falha à sequência do equipamento e devolve <see langword="true"/> somente na chamada em que a sequência chega a
++    /// <see cref="Threshold"/>. Depois disso a contagem para em <see cref="Threshold"/> e devolve <see langword="false"/> até um
++    /// sucesso zerar a sequência. Um equipamento novo não é rastreado, e a falha não é contada, quando o dicionário já tem
++    /// <see cref="MaxTrackedDevices"/> equipamentos.
++    /// </summary>
++    public bool RecordFailure(long? deviceId)
++    {
++        lock (_gate)
++        {
++            if (deviceId is not { } id)
++            {
++                if (_withoutDevice >= Threshold)
++                {
++                    return false;
++                }
++
++                _withoutDevice++;
++                return _withoutDevice == Threshold;
++            }
++
++            if (!_byDevice.TryGetValue(id, out var count))
++            {
++                if (_byDevice.Count >= MaxTrackedDevices)
++                {
++                    return false;
++                }
++
++                count = 0;
++            }
++
++            if (count >= Threshold)
++            {
++                return false;
++            }
++
++            count++;
++            _byDevice[id] = count;
++            return count == Threshold;
++        }
++    }
++
++    /// <summary>Zera a sequência do equipamento (remove o registro do dicionário).</summary>
++    public void RecordSuccess(long? deviceId)
++    {
++        lock (_gate)
++        {
++            if (deviceId is { } id)
++            {
++                _byDevice.Remove(id);
++            }
++            else
++            {
++                _withoutDevice = 0;
++            }
++        }
++    }
++}
+diff --git a/src/ControlId.Net.AspNetCore/Log.cs b/src/ControlId.Net.AspNetCore/Log.cs
+index 4906b5f..317450e 100644
+--- a/src/ControlId.Net.AspNetCore/Log.cs
++++ b/src/ControlId.Net.AspNetCore/Log.cs
+@@ -67,4 +67,11 @@ internal static partial class Log
+         Level = LogLevel.Warning,
+         Message = "Modo online: o equipamento {DeviceId} recebeu a resposta de contingência (ControlIdOnlineOptions.FallbackAuthorization) pelo motivo '{Reason}'.")]
+     public static partial void OnlineFallback(ILogger logger, Exception? exception, long? deviceId, string reason);
++
++    [LoggerMessage(
++        EventId = 2015,
++        Level = LogLevel.Warning,
++        Message = "Modo online: device_is_alive do equipamento {DeviceId} recusado {Failures} vezes seguidas (último status {StatusCode}); "
++            + "o equipamento pode ter entrado em contingência e estar decidindo sozinho.")]
++    public static partial void OnlineAliveFailing(ILogger logger, long? deviceId, int failures, int statusCode);
+ }
+diff --git a/tests/ControlId.Net.Tests/AliveFailureTrackerTests.cs b/tests/ControlId.Net.Tests/AliveFailureTrackerTests.cs
+new file mode 100644
+index 0000000..85f3fb9
+--- /dev/null
++++ b/tests/ControlId.Net.Tests/AliveFailureTrackerTests.cs
+@@ -0,0 +1,72 @@
++#if NET8_0_OR_GREATER
++using ControlId.AspNetCore.Internal;
++
++namespace ControlId.Tests;
++
++/// <summary>Contador de falhas seguidas de <c>device_is_alive.fcgi</c> (issue #51).</summary>
++public sealed class AliveFailureTrackerTests
++{
++    [Fact]
++    public void The_third_consecutive_failure_is_the_only_one_reported()
++    {
++        var tracker = new AliveFailureTracker();
++
++        Assert.False(tracker.RecordFailure(7));
++        Assert.False(tracker.RecordFailure(7));
++        Assert.True(tracker.RecordFailure(7));
++        Assert.False(tracker.RecordFailure(7));
++    }
++
++    [Fact]
++    public void Success_resets_the_sequence_and_three_new_failures_are_reported_again()
++    {
++        var tracker = new AliveFailureTracker();
++
++        Assert.False(tracker.RecordFailure(7));
++        Assert.False(tracker.RecordFailure(7));
++        Assert.True(tracker.RecordFailure(7));
++
++        tracker.RecordSuccess(7);
++
++        Assert.False(tracker.RecordFailure(7));
++        Assert.False(tracker.RecordFailure(7));
++        Assert.True(tracker.RecordFailure(7));
++    }
++
++    [Fact]
++    public void Devices_and_requests_without_device_count_separately()
++    {
++        var tracker = new AliveFailureTracker();
++
++        Assert.False(tracker.RecordFailure(1));
++        Assert.False(tracker.RecordFailure(2));
++        Assert.False(tracker.RecordFailure(null));
++        Assert.False(tracker.RecordFailure(null));
++
++        Assert.False(tracker.RecordFailure(1));
++        Assert.False(tracker.RecordFailure(2));
++        Assert.True(tracker.RecordFailure(null));
++
++        Assert.True(tracker.RecordFailure(1));
++        Assert.True(tracker.RecordFailure(2));
++    }
++
++    [Fact]
++    public void New_devices_are_not_tracked_after_the_limit_but_tracked_ones_keep_counting()
++    {
++        var tracker = new AliveFailureTracker();
++        for (var id = 0; id < AliveFailureTracker.MaxTrackedDevices; id++)
++        {
++            Assert.False(tracker.RecordFailure(id));
++        }
++
++        var newDevice = AliveFailureTracker.MaxTrackedDevices;
++        Assert.False(tracker.RecordFailure(newDevice));
++        Assert.False(tracker.RecordFailure(newDevice));
++        Assert.False(tracker.RecordFailure(newDevice));
++
++        Assert.False(tracker.RecordFailure(0));
++        Assert.True(tracker.RecordFailure(0));
++    }
++}
++#endif
+diff --git a/tests/ControlId.Net.Tests/OnlineAliveFailureLogTests.cs b/tests/ControlId.Net.Tests/OnlineAliveFailureLogTests.cs
+new file mode 100644
+index 0000000..073cda5
+--- /dev/null
++++ b/tests/ControlId.Net.Tests/OnlineAliveFailureLogTests.cs
+@@ -0,0 +1,144 @@
++#if NET8_0_OR_GREATER
++using System.Net;
++using System.Net.Http.Headers;
++using System.Text;
++using ControlId.Access.Online;
++using ControlId.AspNetCore;
++using Microsoft.AspNetCore.Builder;
++using Microsoft.AspNetCore.Hosting;
++using Microsoft.AspNetCore.Routing;
++using Microsoft.AspNetCore.TestHost;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Logging;
++
++namespace ControlId.Tests;
++
++/// <summary>
++/// O log 2015 avisa quando o mesmo equipamento falha o <c>device_is_alive.fcgi</c> três vezes seguidas (issue #51): o
++/// equipamento entra em contingência em silêncio depois disso.
++/// </summary>
++public sealed class OnlineAliveFailureLogTests : IAsyncDisposable
++{
++    private const string Token = "s3cret";
++
++    private readonly PushLogCapture _logs = new();
++
++    private WebApplication? _app;
++
++    private async Task<HttpClient> StartAsync(
++        Action<RouteGroupBuilder> configureGroup, Action<IServiceCollection>? configureServices = null)
++    {
++        var builder = WebApplication.CreateBuilder();
++        builder.WebHost.UseTestServer();
++        builder.Services.AddControlIdOnline((_, _) => Task.FromResult(OnlineAuthorization.Deny()));
++        builder.Services.AddSingleton<ILoggerFactory>(_logs);
++        configureServices?.Invoke(builder.Services);
++
++        _app = builder.Build();
++        configureGroup(_app.MapControlIdOnline("/api"));
++        await _app.StartAsync();
++        return _app.GetTestClient();
++    }
++
++    private static HttpRequestMessage Request(HttpMethod method, string url, string? bearer = null)
++    {
++        var request = new HttpRequestMessage(method, url);
++        if (method == HttpMethod.Post)
++        {
++            request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
++        }
++
++        if (bearer is not null)
++        {
++            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
++        }
++
++        return request;
++    }
++
++    [Theory]
++    [InlineData("GET")]
++    [InlineData("POST")]
++    public async Task Third_consecutive_failure_logs_once_and_the_fourth_does_not(string method)
++    {
++        var http = await StartAsync(group => group.RequireControlIdToken(Token));
++        var httpMethod = new HttpMethod(method);
++        var url = "/api/device_is_alive.fcgi?device_id=7";
++
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(httpMethod, url, "errado"))).StatusCode);
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(httpMethod, url, "errado"))).StatusCode);
++        Assert.Empty(_logs.WithId(2015));
++
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(httpMethod, url, "errado"))).StatusCode);
++        var entry = Assert.Single(_logs.WithId(2015));
++        Assert.Equal(LogLevel.Warning, entry.Level);
++        Assert.Contains("7", entry.Message, StringComparison.Ordinal);
++        Assert.DoesNotContain("errado", entry.Message, StringComparison.Ordinal);
++
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(httpMethod, url, "errado"))).StatusCode);
++        Assert.Single(_logs.WithId(2015));
++    }
++
++    [Theory]
++    [InlineData("GET")]
++    [InlineData("POST")]
++    public async Task Success_resets_the_sequence(string method)
++    {
++        var http = await StartAsync(group => group.RequireControlIdToken(Token));
++        var httpMethod = new HttpMethod(method);
++        var url = "/api/device_is_alive.fcgi?device_id=7";
++
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(httpMethod, url, "errado"))).StatusCode);
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(httpMethod, url, "errado"))).StatusCode);
++        Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Request(httpMethod, url, Token))).StatusCode);
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(httpMethod, url, "errado"))).StatusCode);
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(httpMethod, url, "errado"))).StatusCode);
++
++        Assert.Empty(_logs.WithId(2015));
++    }
++
++    [Fact]
++    public async Task Failures_of_different_devices_do_not_add_up()
++    {
++        var http = await StartAsync(group => group.RequireControlIdToken(Token));
++
++        for (var i = 0; i < 2; i++)
++        {
++            Assert.Equal(
++                HttpStatusCode.Unauthorized,
++                (await http.SendAsync(Request(HttpMethod.Get, "/api/device_is_alive.fcgi?device_id=1", "errado"))).StatusCode);
++            Assert.Equal(
++                HttpStatusCode.Unauthorized,
++                (await http.SendAsync(Request(HttpMethod.Get, "/api/device_is_alive.fcgi?device_id=2", "errado"))).StatusCode);
++        }
++
++        Assert.Empty(_logs.WithId(2015));
++    }
++
++    [Fact]
++    public async Task Unknown_device_failures_also_log_after_three()
++    {
++        var http = await StartAsync(
++            group => group.AllowAnonymousControlIdCallbacks(),
++            services => services.Configure<ControlIdCallbackOptions>(o => o.IsKnownDevice = _ => false));
++        var url = "/api/device_is_alive.fcgi?device_id=7";
++
++        for (var i = 0; i < 3; i++)
++        {
++            Assert.Equal(HttpStatusCode.Forbidden, (await http.SendAsync(Request(HttpMethod.Get, url))).StatusCode);
++        }
++
++        var entry = Assert.Single(_logs.WithId(2015));
++        Assert.Contains("7", entry.Message, StringComparison.Ordinal);
++        Assert.Contains("403", entry.Message, StringComparison.Ordinal);
++    }
++
++    public async ValueTask DisposeAsync()
++    {
++        if (_app is not null)
++        {
++            await _app.DisposeAsync();
++        }
++    }
++}
++#endif
