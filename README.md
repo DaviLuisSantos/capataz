@@ -16,8 +16,11 @@ Requirements: .NET 10 SDK, git, and the `codex` CLI on `PATH` (logged in).
 
 ```powershell
 dotnet test
-dotnet run --project src/Capataz.Server -c Release
+dotnet run --project src/Capataz.Server -c Release -- serve
 ```
+
+The server project is the same binary as the CLI, so running it from source needs the `serve` argument: without
+arguments in a terminal it opens the interactive CLI session instead (see "Conversation UI" below).
 
 The server listens on `http://127.0.0.1:5317` only (loopback, whatever `--urls` says).
 Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
@@ -278,6 +281,35 @@ unplanned job with a plan. CLI: `--plan` forces the lead, `--skip-plan` skips it
 cannot be combined. The CLI follows the planned job when the first one escalates ("Escalated to planned job <id>").
 
 Optional `<DataDirectory>/config.json` has the same shape as `appsettings.json`.
+
+### Conversation UI, continuation and merge
+
+**Web UI as a conversation.** Each request is a thread: your message, then live cards (plan, subtasks, integration,
+tests, delivery). The composer at the bottom takes the next message; a message written in a thread whose last job
+was delivered is a **continuation**: `POST /jobs` with `continuesFrom: "<job id>"`. `repoPath` is then optional
+(taken from that job) and the new job starts from the previous job's integration branch instead of `HEAD`.
+The composer opens a command list with `/`: `/planejar`, `/sem-plano`, `/diff`, `/merge`, `/descartar`,
+`/cancelar`, `/novo` (starts a new thread). A thread is the root job plus its continuations and replanned
+(escalated) jobs; `JobSummary` carries `continuesFrom`, `escalatedTo` and `integrationBranch`. Open a thread
+directly with `#/job/<id>`.
+
+**Merge from the UI.** `POST /jobs/{id}/merge` runs `git merge --no-ff` of the job's integration branch into the
+branch checked out in your repository. It is the only action that changes your branch and only runs when you ask
+(button "Merge" after a confirmation, or `/merge`). Answer `{ status, branch, commit, message }`: `200` when
+`merged`; `404` `not_found`; `409` for `not_finished` (job still running), `no_integration` (no integration
+branch), `dirty` (tracked files with uncommitted changes; untracked files are ignored), `detached` (detached HEAD)
+and `conflict` (the merge is aborted and the repository is left as it was, the message lists the files). One merge
+runs at a time. If your git identity is not configured, a fallback identity is used for the merge commit.
+
+**Interactive CLI.** `capataz` with no arguments in a terminal opens a session (it starts the server in the
+background if needed and uses the folder's `.capataz.json` or detected commands). Text without `/` creates a job;
+if the previous job was delivered, it continues it. Job events stream live; Ctrl+C stops following (the job keeps
+running), twice at the prompt exits. Commands: `/status [id]`, `/diff [id]`, `/merge [id]`, `/descartar [id]`,
+`/cancelar [id]`, `/planejar [text]` (next request goes through the lead), `/novo` (next request does not continue
+the previous one), `/jobs`, `/stats`, `/budget`, `/ajuda`, `/sair`. Without an id, commands act on the last job.
+Piped input or redirected output does not open the session (the usual usage error appears).
+
+Screenshots: [`docs/ui/conversa-vazia.png`](docs/ui/conversa-vazia.png), [`docs/ui/conversa-fio.png`](docs/ui/conversa-fio.png).
 
 **Budget** (`Capataz:Budget`, no limit by default): `MonthlyMoneyUsd` (workers in `MoneyWorkers`, default `dsh`),
 `ClaudeCallsPerDay`, `ClaudeCallsPerWeek`, `WarnFraction` (0.8). At the money limit a paid worker is swapped for

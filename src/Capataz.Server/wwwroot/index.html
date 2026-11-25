@@ -11,6 +11,9 @@
 
 <header class="top">
   <div class="brand">
+    <button type="button" id="menu-btn" class="menu-btn" aria-label="Abrir a lista de pedidos" aria-controls="side" aria-expanded="false">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
     <span class="brand-name">Capataz</span>
     <span class="health"><span class="dot" id="health-dot" aria-hidden="true"></span><span id="health-text" role="status">verificando o servidor</span></span>
   </div>
@@ -25,59 +28,66 @@
 
 <div class="layout">
 
-  <nav class="side" aria-label="Pedidos recentes">
-    <div class="side-title" id="side-title">Pedidos</div>
-    <div class="jobs" id="jobs"></div>
-  </nav>
+  <nav class="side" id="side" aria-label="Pedidos e projeto">
+    <button type="button" id="new-thread" class="new-btn">
+      <span class="new-plus" aria-hidden="true">+</span>
+      <span>Novo pedido</span>
+      <kbd aria-hidden="true">Ctrl+K</kbd>
+    </button>
 
-  <main class="main">
-
-    <section class="composer" aria-label="Novo pedido">
-      <div class="composer-row">
-        <label for="pedido" class="sr-only">Pedido</label>
-        <textarea id="pedido" rows="2" placeholder="Diga o que você quer que seja feito e aperte Enter" autofocus></textarea>
-        <button type="button" id="send" class="send" aria-label="Enviar" disabled>
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-        </button>
-      </div>
-      <div class="composer-opts">
-        <label for="plano" class="plan-opt"><input id="plano" type="checkbox"> Planejar antes <span class="muted">(usa o Claude)</span></label>
-        <div class="folder-slot" id="folder-slot"></div>
-        <div class="cmd-slot" id="cmd-slot"></div>
-      </div>
+    <section class="proj" aria-label="Projeto atual">
+      <div class="side-title">Projeto atual</div>
+      <div class="folder-slot" id="folder-slot"></div>
+      <div class="cmd-slot" id="cmd-slot"></div>
       <div class="recent" id="recent" hidden></div>
       <p class="folder-msg" id="folder-msg" role="status" hidden></p>
-      <p class="form-error" id="form-error" role="alert" hidden></p>
     </section>
 
-    <p class="hint" id="hint">Escreva o pedido e aperte Enter.</p>
+    <div class="side-title" id="side-title">Pedidos</div>
+    <div class="threads" id="threads"></div>
+  </nav>
+  <div class="scrim" id="scrim" hidden></div>
 
-    <section id="job" class="job" aria-label="Pedido selecionado" hidden>
-      <div class="job-top">
-        <div class="job-title-wrap">
-          <div class="job-state" id="job-state"></div>
-          <h1 id="job-title"></h1>
-          <div class="job-actions" id="job-actions"></div>
+  <main class="center" id="center">
+    <div class="scroller" id="scroller">
+      <div class="thread" id="thread"></div>
+    </div>
+
+    <section class="composer-wrap" aria-label="Escrever pedido">
+      <div class="composer-inner">
+        <div class="slash" id="slash" role="listbox" aria-label="Comandos" hidden></div>
+        <div class="composer">
+          <label for="pedido" class="sr-only">Pedido</label>
+          <div class="composer-row">
+            <textarea id="pedido" rows="1" placeholder="Diga o que você quer que seja feito. Enter envia, / mostra os comandos"
+              autofocus aria-autocomplete="list" aria-controls="slash" aria-expanded="false"></textarea>
+            <button type="button" id="send" class="send" aria-label="Enviar" disabled>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            </button>
+          </div>
+          <div class="composer-opts">
+            <button type="button" id="chip-folder" class="chip" aria-label="Pasta do projeto"></button>
+            <button type="button" id="plan-toggle" class="chip toggle" role="switch" aria-checked="false">
+              <span class="knob" aria-hidden="true"></span><span>Planejar</span><span class="muted">(usa o Claude)</span>
+            </button>
+            <span class="composer-note" id="form-note" role="status" hidden></span>
+          </div>
         </div>
-        <div class="cost" id="job-cost"></div>
-      </div>
-
-      <ol class="steps" id="job-steps" aria-label="Etapas"></ol>
-      <div class="cards" id="job-cards"></div>
-      <div id="job-box"></div>
-
-      <div class="tabs-wrap">
-        <div role="tablist" class="tablist" aria-label="Detalhes do pedido">
-          <button type="button" role="tab" id="t-diff" class="tab" aria-selected="true" aria-controls="panel">Alterações</button>
-          <button type="button" role="tab" id="t-log" class="tab" aria-selected="false" aria-controls="panel" tabindex="-1">Atividade</button>
-        </div>
-        <div id="panel" role="tabpanel" aria-labelledby="t-diff"></div>
+        <p class="form-error" id="form-error" role="alert" hidden></p>
       </div>
     </section>
-
   </main>
+
+  <aside class="diffpanel" id="diffpanel" aria-label="Alterações do pedido" hidden>
+    <div class="dp-head">
+      <div class="dp-title" id="dp-title">Alterações</div>
+      <button type="button" id="dp-close" class="btn-ghost small" aria-label="Fechar as alterações">Fechar</button>
+    </div>
+    <div class="dp-body" id="dp-body"></div>
+  </aside>
 </div>
 </div>
+<div class="sr-only" id="announce" role="status" aria-live="polite"></div>
 <script src="/app.js"></script>
 </body>
 </html>

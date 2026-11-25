@@ -51,6 +51,7 @@ public sealed record JobState
     public bool EscalateOnFailure { get; init; }
     public string? EscalatedFrom { get; init; }
     public string? EscalatedTo { get; init; }
+    public string? ContinuesFrom { get; init; }
     public Plan? Plan { get; init; }
     public IReadOnlyList<AddedDependency> AddedDependencies { get; init; } = [];
     public IReadOnlyList<LeadUsage> PlanAttempts { get; init; } = [];
@@ -244,6 +245,7 @@ public static class JobProjection
             EscalateOnFailure = created.EscalateOnFailure,
             EscalatedFrom = created.EscalatedFrom,
             EscalatedTo = escalatedTo,
+            ContinuesFrom = created.ContinuesFrom,
             Plan = plan,
             AddedDependencies = added,
             PlanAttempts = attempts,

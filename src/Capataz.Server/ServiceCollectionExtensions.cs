@@ -115,6 +115,7 @@ public static class ServiceCollectionExtensions
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<JobService>();
+        services.AddSingleton<JobMerger>();
 
         // Hosted services start in order, and before the server accepts requests; they stop in reverse order,
         // so running jobs are interrupted (and their tasks cancelled) while the task runner is still alive.

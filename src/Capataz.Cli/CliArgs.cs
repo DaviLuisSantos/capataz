@@ -6,9 +6,9 @@ public sealed class CliArgs
     /// <summary>Options that take a value, with the commands that accept them.</summary>
     private static readonly Dictionary<string, string[]> ValueOptions = new(StringComparer.Ordinal)
     {
-        ["test"] = ["run"],
-        ["build"] = ["run"],
-        ["workers"] = ["run"],
+        ["test"] = ["run", "chat"],
+        ["build"] = ["run", "chat"],
+        ["workers"] = ["run", "chat"],
         ["base"] = ["run"],
         ["worker"] = ["run"],
         ["from"] = ["stats"],
@@ -22,12 +22,12 @@ public sealed class CliArgs
         ["skip-plan"] = ["run"],
         ["plan"] = ["run"],
         ["include-uncommitted"] = ["run"],
-        ["force-claude"] = ["run"],
+        ["force-claude"] = ["run", "chat"],
         ["help"] = ["*"],
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "list", "status", "diff", "cancel", "stats", "budget", "doctor", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "stats", "budget", "doctor", "help"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -146,6 +146,9 @@ public sealed class CliArgs
           serve                      Run the server in the foreground
           stop                       Stop the running server
           run "<request>"            Plan and run a job in the current repository
+          chat                       Interactive session in the current repository (also: capataz with no arguments
+                                     in a terminal): each request is a job, the next one continues from it;
+                                     /ajuda lists the slash commands (/status /diff /merge /descartar /novo ... /sair)
           list                       List recent jobs
           status [id]                Show a job (or the server health when no id)
           diff <id>                  Print the integration diff of a job
@@ -154,7 +157,7 @@ public sealed class CliArgs
           budget                     Show the monthly budget and Claude call limits
           doctor                     Check git, codex, dsh and claude
 
-        Options for run:
+        Options for run (--test, --build, --workers and --force-claude also apply to chat):
           --test <cmd>               Test command (default: .capataz.json testCommand, else detected)
           --build <cmd>              Build command (default: .capataz.json buildCommand, else detected)
           --workers a,b              Allowed workers (default: .capataz.json workers)

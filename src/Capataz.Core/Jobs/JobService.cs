@@ -49,9 +49,30 @@ public sealed class JobService(
             && PlanHeuristic.ShouldSkipPlan(request.Prompt, out _);
         var skipPlan = request.SkipPlan ?? autoSkipped;
         var escalateOnFailure = request.EscalateOnFailure ?? autoSkipped;
+
+        // A continuation starts from the integration branch of a finished job and inherits its repo, commands and workers.
+        JobState? previous = null;
+        if (!string.IsNullOrWhiteSpace(request.ContinuesFrom))
+        {
+            var id = request.ContinuesFrom.Trim();
+            previous = await GetAsync(id, ct).ConfigureAwait(false);
+            if (previous is null)
+                Error("continuesFrom", $"No job with id '{id}'.");
+            else if (previous.Status != JobStatus.Completed || previous.PlanOnly)
+                Error("continuesFrom", $"Job '{id}' did not complete, so it cannot be continued.");
+            else if (previous.IntegrationBranch is null || previous.IntegrationCommit is null)
+                Error("continuesFrom", $"Job '{id}' has no integration branch to continue from.");
+            else if (!await worktrees.BranchExistsAsync(previous.RepoPath, previous.IntegrationBranch, ct).ConfigureAwait(false))
+                Error("continuesFrom", $"The integration branch of job '{id}' no longer exists.");
+            if (errors.ContainsKey("continuesFrom"))
+                previous = null;
+        }
+        var continuing = previous is not null;
+
         var allowed = new List<string>();
         IReadOnlyList<string> candidates = request.AllowedWorkers is { Count: > 0 } requested
             ? requested
+            : continuing ? previous!.AllowedWorkers
             : skipPlan ? ["dsh"] : DefaultAllowedWorkers;
         foreach (var name in candidates)
         {
@@ -67,7 +88,17 @@ public sealed class JobService(
         string? repoRoot = null;
         string? baseCommit = null;
         var baseRef = string.IsNullOrWhiteSpace(request.BaseRef) ? "HEAD" : request.BaseRef.Trim();
-        if (string.IsNullOrWhiteSpace(request.RepoPath))
+        if (continuing)
+        {
+            repoRoot = previous!.RepoPath;
+            baseRef = previous.IntegrationBranch!;
+            baseCommit = previous.IntegrationCommit!;
+        }
+        else if (!string.IsNullOrWhiteSpace(request.ContinuesFrom))
+        {
+            // The continuation was rejected above; there is nothing more to validate.
+        }
+        else if (string.IsNullOrWhiteSpace(request.RepoPath))
             Error("repoPath", "repoPath is required.");
         else if (!Path.IsPathFullyQualified(request.RepoPath))
             Error("repoPath", "repoPath must be an absolute path.");
@@ -90,15 +121,16 @@ public sealed class JobService(
         var job = new JobCreated(
             repoRoot!,
             request.Prompt!,
-            string.IsNullOrWhiteSpace(request.TestCommand) ? null : request.TestCommand.Trim(),
-            string.IsNullOrWhiteSpace(request.BuildCommand) ? null : request.BuildCommand.Trim(),
+            string.IsNullOrWhiteSpace(request.TestCommand) ? previous?.TestCommand : request.TestCommand.Trim(),
+            string.IsNullOrWhiteSpace(request.BuildCommand) ? previous?.BuildCommand : request.BuildCommand.Trim(),
             allowed,
             baseRef,
             baseCommit!,
             request.PlanOnly ?? false,
             request.ForceClaude ?? false,
             skipPlan,
-            escalateOnFailure);
+            escalateOnFailure,
+            ContinuesFrom: previous?.Id);
         return await CreateFromAsync(job, ct).ConfigureAwait(false);
     }
 

@@ -48,3 +48,29 @@ Conferência visual (Edge headless, servidor real, sem chamadas pagas):
 - `docs/ui/envio-comandos-detectados.png`: Capataz, detectado `dotnet build · dotnet test`.
 - `docs/ui/envio-sem-testes.png`: repositório sem nada reconhecível, "sem testes detectados".
 Não capturados (exigem clique ou um job real): a edição dos comandos e um job "concluído sem verificação".
+
+## Web UI em conversa, continuação, merge e CLI interativa (25/11)
+
+- **Fio:** cada pedido é um fio (raiz, continuações por `continuesFrom` e jobs replanejados por `escalatedTo`) com
+  cartões ao vivo: plano, subtarefas, integração, testes e entrega. `#/job/<id>` abre um fio.
+- **Continuação:** mensagem nova num fio entregue envia `POST /jobs` com `continuesFrom`; `repoPath` é opcional e o
+  job parte da branch de integração do anterior. `/novo` começa outro fio.
+- **Merge:** botão "Merge" (com confirmação) ou `/merge` chamam `POST /jobs/{id}/merge`: `git merge --no-ff` na
+  branch atual, só a pedido. Respostas: `200 merged`; `404 not_found`; `409` com `not_finished`, `no_integration`,
+  `dirty`, `detached` ou `conflict` (merge abortado, repositório intacto).
+- **Comandos `/` da Web UI:** `/planejar`, `/sem-plano`, `/diff`, `/merge`, `/descartar`, `/cancelar`, `/novo`.
+- **CLI interativa:** `capataz` sem argumentos num terminal abre a sessão; comandos `/status`, `/diff`, `/merge`,
+  `/descartar`, `/cancelar`, `/planejar`, `/novo`, `/jobs`, `/stats`, `/budget`, `/ajuda`, `/sair`.
+
+Conferência visual (Edge headless contra o servidor publicado em 127.0.0.1:5317, sem criar jobs):
+- `docs/ui/conversa-vazia.png`: tela inicial. Vista: barra lateral com projeto `capataz`, comandos
+  `dotnet build · dotnet test`, "Nenhum pedido nesta pasta ainda", título "O que você quer que seja feito?", dica
+  com os comandos `/` e o composer embaixo com o seletor da pasta e a chave "Planejar (usa o Claude)".
+- `docs/ui/conversa-fio.png`: fio do job `01a21074...` (teste M4, job concluído). Vista: balão com o pedido, cartões
+  Plano (1 subtarefa), subtarefa `web-unit-tests` aprovada, Integração "sem conflito", Testes "passaram" e Entregue
+  em verde com a branch `capataz/job-d71f6353/integration` e os botões Ver diff, Merge e Descartar; composer com
+  "Continue este fio". Observação: o job é de outra pasta que a do projeto atual, por isso a lista lateral mostra
+  só esse fio selecionado via URL e o seletor continua em `capataz`.
+Não capturados (exigem clique ou ação real): a lista de comandos `/` aberta, o diálogo de merge e o resultado do
+merge (não foi feito merge em nenhum job existente para não alterar repositórios), e a sessão interativa da CLI
+(terminal, coberta por `InteractiveSessionTests`).

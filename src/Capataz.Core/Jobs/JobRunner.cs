@@ -83,7 +83,7 @@ public sealed class JobRunner(
     {
         if (job.SkipPlan)
         {
-            var plan = SyntheticPlan(job);
+            var plan = SyntheticPlan(job, await PromptForWorkersAsync(job, ct).ConfigureAwait(false));
             await AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, plan, [], [])).ConfigureAwait(false);
             return plan;
         }
@@ -93,6 +93,7 @@ public sealed class JobRunner(
         var attempts = new List<LeadUsage>();
         string? previousError = null;
 
+        var leadPrompt = await PromptForWorkersAsync(job, ct).ConfigureAwait(false);
         string? repoMap = null;
         if (leadOptions.RepoMap)
             repoMap = await RepoMap.BuildAsync(_git, job.RepoPath, job.BaseCommit, leadOptions.RepoMapMaxChars, ct).ConfigureAwait(false);
@@ -131,7 +132,7 @@ public sealed class JobRunner(
             {
                 result = await active.PlanAsync(
                     new LeadRequest(
-                        job.RepoPath, job.Prompt, job.AllowedWorkers, job.BuildCommand, previousError, model, repoMap, job.PriorFailure),
+                        job.RepoPath, leadPrompt, job.AllowedWorkers, job.BuildCommand, previousError, model, repoMap, job.PriorFailure),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -166,13 +167,28 @@ public sealed class JobRunner(
         return null;
     }
 
+    /// <summary>
+    /// The text handed to the lead and to the synthetic subtask: the user's prompt, plus the earlier request when this job
+    /// continues one (that request is already applied on the base this job starts from).
+    /// </summary>
+    private async Task<string> PromptForWorkersAsync(JobCreated job, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(job.ContinuesFrom))
+            return job.Prompt;
+        var events = await store.ReadJobAsync(job.ContinuesFrom, 0, ct).ConfigureAwait(false);
+        if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
+            return job.Prompt;
+        var earlier = events[0].GetPayload<JobCreated>().Prompt;
+        return $"{job.Prompt}\n\nThis continues an earlier request that is already applied on this base: {earlier}";
+    }
+
     /// <summary>The single-subtask plan used when the user skips the lead.</summary>
-    private static Plan SyntheticPlan(JobCreated job)
+    private static Plan SyntheticPlan(JobCreated job, string prompt)
     {
         var line = string.Join(' ', job.Prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         var title = line.Length <= 80 ? line : line[..77].TrimEnd() + "...";
         return new Plan([
-            new Subtask("main", title, job.Prompt, [], [],
+            new Subtask("main", title, prompt, [], [],
                 "The request is done and the build and tests pass.", job.AllowedWorkers[0]),
         ]);
     }

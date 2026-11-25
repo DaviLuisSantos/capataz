@@ -15,6 +15,21 @@ public sealed record JobSummary(
     string? FailureKind = null,
     bool SkipPlan = false,
     bool Unverified = false,
-    string? EscalatedTo = null);
+    string? EscalatedTo = null,
+    string? ContinuesFrom = null,
+    string? IntegrationBranch = null);
+
+public sealed record MergeResponse(string Status, string? Branch, string? Commit, string? Message);
+
+public static class MergeStatuses
+{
+    public const string Merged = "merged";
+    public const string NotFound = "not_found";
+    public const string NotFinished = "not_finished";
+    public const string NoIntegration = "no_integration";
+    public const string Dirty = "dirty";
+    public const string Detached = "detached";
+    public const string Conflict = "conflict";
+}
 
 public sealed record HealthInfo(string Status, string Version, int Pid, long WorkingSetBytes);

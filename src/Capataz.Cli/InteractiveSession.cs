@@ -1,0 +1,474 @@
+using System.Globalization;
+using System.Net;
+using Capataz.Core.Api;
+using Capataz.Core.Jobs;
+
+namespace Capataz.Cli;
+
+/// <summary>What a session needs to know about the repository it works in.</summary>
+public sealed record SessionSettings(
+    string RepoPath,
+    string? TestCommand,
+    string? BuildCommand,
+    IReadOnlyList<string>? Workers,
+    bool ForceClaude,
+    string? DetectedKind,
+    bool Live,
+    TimeSpan ReconnectDelay);
+
+/// <summary>
+/// The conversational CLI: every line is a job request (or a slash command). While the last job of the session is
+/// <c>completed</c> with an integration branch, the next request continues from it, until <c>/novo</c>.
+/// Ctrl+C while a job is followed stops following (the job keeps running); twice at the prompt leaves the session.
+/// </summary>
+/// <remarks>
+/// The session deliberately uses no cancellation token from the caller: the process-wide Ctrl+C handler cancels that
+/// token for good on the first press, but here Ctrl+C only means "stop following".
+/// </remarks>
+public sealed class InteractiveSession(
+    CapatazClient client,
+    TextReader input,
+    TextWriter stdout,
+    TextWriter stderr,
+    SessionSettings settings)
+{
+    private static readonly TimeSpan DoubleInterrupt = TimeSpan.FromSeconds(2);
+
+    private readonly object _gate = new();
+    private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private CancellationTokenSource? _follow;
+    private DateTime _lastInterruptAt = DateTime.MinValue;
+    private Task<string?>? _pendingRead;
+
+    private string? _lastJobId;
+    private string? _continuesFrom;
+    private bool _planNext;
+
+    /// <summary>Id of the job the next request would continue (null: the next one starts from the repository HEAD).</summary>
+    public string? ContinuesFrom => _continuesFrom;
+
+    public async Task<int> RunAsync()
+    {
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            e.Cancel = true;
+            Interrupt();
+        };
+        Console.CancelKeyPress += onCancel;
+        try
+        {
+            WriteHeader();
+            while (true)
+            {
+                stdout.Write("> ");
+                stdout.Flush();
+                var line = await ReadLineAsync().ConfigureAwait(false);
+                if (line is null)
+                {
+                    stdout.WriteLine();
+                    return 0;
+                }
+
+                line = line.Trim();
+                if (line.Length == 0)
+                    continue;
+
+                try
+                {
+                    if (!await HandleAsync(line).ConfigureAwait(false))
+                        return 0;
+                }
+                catch (ApiException ex)
+                {
+                    stderr.WriteLine($"Erro: {ex.Message}");
+                }
+                catch (HttpRequestException ex)
+                {
+                    stderr.WriteLine($"Nao foi possivel falar com o servidor em {client.BaseUri}: {ex.Message}");
+                }
+                catch (OperationCanceledException)
+                {
+                    stderr.WriteLine($"O servidor em {client.BaseUri} nao respondeu a tempo.");
+                }
+                catch (System.Text.Json.JsonException ex)
+                {
+                    stderr.WriteLine($"Resposta inesperada do servidor: {ex.Message}");
+                }
+            }
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
+        }
+    }
+
+    // ---------------------------------------------------------------- input
+
+    /// <summary>Reads a line without blocking the exit request (a second Ctrl+C at the prompt).</summary>
+    private async Task<string?> ReadLineAsync()
+    {
+        var read = _pendingRead ??= Task.Run(input.ReadLine);
+        var done = await Task.WhenAny(read, _exit.Task).ConfigureAwait(false);
+        if (done != read)
+            return null;
+        _pendingRead = null;
+        return await read.ConfigureAwait(false);
+    }
+
+    private void Interrupt()
+    {
+        lock (_gate)
+        {
+            if (_follow is { } follow)
+            {
+                try
+                {
+                    follow.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                return;
+            }
+
+            var now = DateTime.UtcNow;
+            if (now - _lastInterruptAt <= DoubleInterrupt)
+            {
+                _exit.TrySetResult();
+                return;
+            }
+            _lastInterruptAt = now;
+        }
+        stdout.WriteLine();
+        stdout.WriteLine("(Ctrl+C de novo para sair)");
+    }
+
+    // ---------------------------------------------------------------- dispatch
+
+    private void WriteHeader()
+    {
+        stdout.WriteLine("Capataz - sessao interativa");
+        stdout.WriteLine($"  repo:  {settings.RepoPath}");
+        var detected = settings.DetectedKind is { } kind ? $" (detectado: {kind})" : "";
+        stdout.WriteLine($"  build: {settings.BuildCommand ?? "-"}   test: {settings.TestCommand ?? "-"}{detected}");
+        if (settings.Workers is { Count: > 0 } workers)
+            stdout.WriteLine($"  workers: {string.Join(", ", workers)}");
+        if (settings.TestCommand is null)
+            stderr.WriteLine("Aviso: sem comando de teste; os jobs terminam sem verificacao (defina testCommand em .capataz.json).");
+        stdout.WriteLine("Escreva um pedido para criar um job; /ajuda lista os comandos; /sair encerra.");
+    }
+
+    /// <summary>Returns false when the session should end.</summary>
+    private async Task<bool> HandleAsync(string line)
+    {
+        if (!line.StartsWith('/'))
+        {
+            await RequestAsync(line).ConfigureAwait(false);
+            return true;
+        }
+
+        var parts = line[1..].Split([' ', '\t'], 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var name = parts.Length > 0 ? parts[0].ToLowerInvariant() : "";
+        var arg = parts.Length > 1 ? parts[1] : null;
+
+        switch (name)
+        {
+            case "ajuda" or "help" or "?":
+                WriteHelp();
+                break;
+            case "sair" or "exit" or "quit":
+                return false;
+            case "novo":
+                _continuesFrom = null;
+                _planNext = false;
+                stdout.WriteLine("Nova conversa: o proximo pedido parte do HEAD atual do repositorio.");
+                break;
+            case "planejar":
+                _planNext = true;
+                if (arg is null)
+                    stdout.WriteLine("O proximo pedido passa pelo lead (plano), sem atalho de tarefa unica.");
+                else
+                    await RequestAsync(arg).ConfigureAwait(false);
+                break;
+            case "status":
+                await StatusAsync(arg).ConfigureAwait(false);
+                break;
+            case "diff":
+                if (RequireJobId(arg, "diff") is { } diffId)
+                    stdout.Write(await client.GetJobDiffAsync(diffId, CancellationToken.None).ConfigureAwait(false));
+                break;
+            case "merge":
+                if (RequireJobId(arg, "merge") is { } mergeId)
+                    WriteMerge(await client.MergeAsync(mergeId, CancellationToken.None).ConfigureAwait(false));
+                break;
+            case "descartar":
+                if (RequireJobId(arg, "descartar") is { } discardId)
+                    await DiscardAsync(discardId).ConfigureAwait(false);
+                break;
+            case "cancelar":
+                if (RequireJobId(arg, "cancelar") is { } cancelId)
+                {
+                    await client.CancelJobAsync(cancelId, CancellationToken.None).ConfigureAwait(false);
+                    stdout.WriteLine($"Job {cancelId}: cancelamento pedido.");
+                }
+                break;
+            case "jobs":
+                Reports.WriteJobList(stdout, await client.ListJobsAsync(20, CancellationToken.None).ConfigureAwait(false));
+                break;
+            case "stats":
+                Reports.WriteStats(stdout, await client.GetStatsAsync(null, null, CancellationToken.None).ConfigureAwait(false));
+                break;
+            case "budget":
+                Reports.WriteBudget(stdout, await client.GetBudgetAsync(CancellationToken.None).ConfigureAwait(false));
+                break;
+            default:
+                stdout.WriteLine($"Comando desconhecido: /{name}");
+                WriteHelp();
+                break;
+        }
+        return true;
+    }
+
+    private void WriteHelp()
+    {
+        stdout.WriteLine("Comandos:");
+        stdout.WriteLine("  <texto>           cria um job com o pedido (continua o job anterior se ele foi entregue)");
+        stdout.WriteLine("  /status [id]      mostra um job (padrao: o ultimo) ou, sem job, a saude do servidor");
+        stdout.WriteLine("  /diff [id]        diff da branch de integracao");
+        stdout.WriteLine("  /merge [id]       faz o merge da integracao na branch atual do repositorio (so quando voce pede)");
+        stdout.WriteLine("  /descartar [id]   apaga as branches do job");
+        stdout.WriteLine("  /cancelar [id]    cancela um job em andamento");
+        stdout.WriteLine("  /planejar [texto] forca o lead a planejar o proximo pedido");
+        stdout.WriteLine("  /novo             recomeca: o proximo pedido nao continua o anterior");
+        stdout.WriteLine("  /jobs             lista os jobs recentes");
+        stdout.WriteLine("  /stats            uso e custo do mes");
+        stdout.WriteLine("  /budget           orcamento e limites de chamadas Claude");
+        stdout.WriteLine("  /ajuda            esta lista");
+        stdout.WriteLine("  /sair             encerra a sessao");
+        stdout.WriteLine("Ctrl+C durante um job para de acompanhar (o job segue); duas vezes no prompt sai.");
+    }
+
+    private string? RequireJobId(string? arg, string command)
+    {
+        var id = !string.IsNullOrWhiteSpace(arg) ? arg : _lastJobId;
+        if (id is null)
+            stderr.WriteLine($"/{command} precisa de um id de job (ainda nao ha um job nesta sessao).");
+        return id;
+    }
+
+    private async Task StatusAsync(string? arg)
+    {
+        var id = !string.IsNullOrWhiteSpace(arg) ? arg : _lastJobId;
+        if (id is not null)
+        {
+            Reports.WriteJobDetail(stdout, await client.GetJobAsync(id, CancellationToken.None).ConfigureAwait(false));
+            return;
+        }
+
+        if (await client.TryHealthAsync(CancellationToken.None).ConfigureAwait(false) is { } health)
+            Reports.WriteHealth(stdout, health);
+        else
+            stderr.WriteLine($"O servidor nao esta respondendo em {client.BaseUri}.");
+    }
+
+    private void WriteMerge(MergeResponse result)
+    {
+        if (result.Status == MergeStatuses.Merged)
+        {
+            var commit = result.Commit is { Length: > 10 } c ? c[..10] : result.Commit;
+            stdout.WriteLine($"Merge feito: {result.Branch} -> {commit}{(result.Message is { Length: > 0 } m ? $" ({m})" : "")}");
+            return;
+        }
+
+        var reason = result.Status switch
+        {
+            MergeStatuses.NotFound => "job nao encontrado",
+            MergeStatuses.NotFinished => "o job ainda esta em andamento",
+            MergeStatuses.NoIntegration => "o job nao tem branch de integracao",
+            MergeStatuses.Dirty => "a arvore de trabalho tem alteracoes nao commitadas",
+            MergeStatuses.Detached => "o repositorio esta em HEAD destacado (sem branch)",
+            MergeStatuses.Conflict => "conflito; o merge foi abortado e a branch ficou como estava",
+            _ => result.Status,
+        };
+        stderr.WriteLine($"Merge nao feito ({result.Status}): {reason}{(result.Message is { Length: > 0 } m2 ? $" - {m2}" : "")}");
+    }
+
+    private async Task DiscardAsync(string id)
+    {
+        var deleted = await client.DiscardAsync(id, CancellationToken.None).ConfigureAwait(false);
+        stdout.WriteLine(deleted.Count == 0
+            ? $"Job {id}: nada a apagar."
+            : $"Job {id}: branches apagadas: {string.Join(", ", deleted)}");
+        if (id == _continuesFrom)
+            _continuesFrom = null; // its integration branch is gone
+    }
+
+    // ---------------------------------------------------------------- requests
+
+    private async Task RequestAsync(string prompt)
+    {
+        var continuing = _continuesFrom is not null;
+        bool? skipPlan = _planNext ? false : null;
+        _planNext = false;
+
+        if (!continuing)
+            await WarnUncommittedAsync().ConfigureAwait(false);
+
+        var request = continuing
+            // The server inherits repo, commands and workers from the job it continues.
+            ? new CreateJobRequest(null, prompt, null, null, null, null, null,
+                settings.ForceClaude ? true : null, skipPlan, null, _continuesFrom)
+            : new CreateJobRequest(settings.RepoPath, prompt, settings.TestCommand, settings.BuildCommand, settings.Workers, null, null,
+                settings.ForceClaude ? true : null, skipPlan);
+
+        var created = await client.CreateJobAsync(request, CancellationToken.None).ConfigureAwait(false);
+        _lastJobId = created.Id;
+        stdout.WriteLine(continuing
+            ? $"Job {created.Id} criado (continua {_continuesFrom})."
+            : $"Job {created.Id} criado.");
+
+        using var follow = new CancellationTokenSource();
+        lock (_gate) _follow = follow;
+        try
+        {
+            await FollowToEndAsync(created.Id, follow.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (follow.IsCancellationRequested)
+        {
+            stdout.WriteLine();
+            stdout.WriteLine($"Parou de acompanhar; o job {_lastJobId} segue no servidor (/status, /cancelar).");
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _follow = null;
+                _lastInterruptAt = DateTime.MinValue;
+            }
+        }
+    }
+
+    private async Task WarnUncommittedAsync()
+    {
+        try
+        {
+            var pending = await UncommittedSnapshot.PendingAsync(settings.RepoPath, CancellationToken.None).ConfigureAwait(false);
+            if (pending.Count > 0)
+                stderr.WriteLine($"Aviso: {pending.Count} alteracao(oes) nao commitada(s) NAO ficam visiveis para os workers (commite antes, ou use 'capataz run --include-uncommitted').");
+        }
+        catch (InvalidOperationException)
+        {
+            // Not a git repository or git missing: the server reports that when the job is created.
+        }
+    }
+
+    /// <summary>Follows the job (and the planned job it escalates to) and prints the outcome of each.</summary>
+    private async Task FollowToEndAsync(string jobId, CancellationToken ct)
+    {
+        var current = jobId;
+        while (true)
+        {
+            var renderer = new LiveRenderer(stdout, settings.Live);
+            var finished = await FollowAsync(current, renderer, ct).ConfigureAwait(false);
+            if (!finished)
+            {
+                stderr.WriteLine($"Perdi o fluxo de eventos; veja com /status {current}.");
+                return;
+            }
+
+            var final = await client.GetJobAsync(current, ct).ConfigureAwait(false);
+            WriteOutcome(final, renderer.CostUsd);
+            _lastJobId = final.Id;
+            // Only a delivered job (completed with an integration branch) can be continued; anything else starts over.
+            _continuesFrom = final.Status == JobStatus.Completed && final.IntegrationBranch is not null ? final.Id : null;
+
+            if (final.EscalatedTo is not { Length: > 0 } next)
+                return;
+            stdout.WriteLine();
+            stdout.WriteLine($"Escalado para o job planejado {next}");
+            _lastJobId = next;
+            current = next;
+        }
+    }
+
+    private void WriteOutcome(JobState final, decimal liveCost)
+    {
+        stdout.WriteLine();
+        stdout.WriteLine($"Job {final.Id}: {Reports.StatusLabel(final)}");
+        if (final.Unverified)
+            stderr.WriteLine("Aviso: concluido SEM verificacao: nao havia comando de teste, entao nada foi testado.");
+        if (final.Reason is not null)
+            stdout.WriteLine($"  motivo: {final.Reason}{(final.FailureKind is not null ? $" [{final.FailureKind}]" : "")}");
+        if (final.Status == JobStatus.Failed && final.LastTestOutput.Count > 0)
+        {
+            stdout.WriteLine("  ultima saida dos testes:");
+            foreach (var l in final.LastTestOutput.TakeLast(15))
+                stdout.WriteLine($"    {l}");
+        }
+        Reports.WriteJobFooter(stdout, final);
+        if (final.Status == JobStatus.Completed && final.IntegrationBranch is not null)
+            stdout.WriteLine("  /diff para ver, /merge para trazer para a sua branch; o proximo pedido continua deste job (/novo recomeca).");
+    }
+
+    /// <summary>
+    /// Follows the SSE stream until the server closes it and the job is terminal, reconnecting from the last durable
+    /// event. Returns false if it gave up.
+    /// </summary>
+    private async Task<bool> FollowAsync(string jobId, LiveRenderer renderer, CancellationToken ct)
+    {
+        long last = 0;
+        var failures = 0;
+        using var ticker = settings.Live ? new CancellationTokenSource() : null;
+        var tick = ticker is null ? Task.CompletedTask : TickAsync(renderer, ticker.Token);
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    await client.StreamAsync($"jobs/{Uri.EscapeDataString(jobId)}/events", last, frame =>
+                    {
+                        if (long.TryParse(frame.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) && id > last)
+                            last = id;
+                        renderer.Render(frame);
+                        return Task.CompletedTask;
+                    }, ct).ConfigureAwait(false);
+                    failures = 0;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or IOException)
+                {
+                    failures++;
+                }
+                catch (ApiException ex) when (ex.Status != HttpStatusCode.NotFound)
+                {
+                    failures++;
+                }
+
+                if ((await client.GetJobAsync(jobId, ct).ConfigureAwait(false)).IsTerminal)
+                    return true;
+                if (failures >= 5)
+                    return false;
+                await Task.Delay(settings.ReconnectDelay, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            ticker?.Cancel();
+            await tick.ConfigureAwait(false);
+            renderer.Finish();
+        }
+    }
+
+    private static async Task TickAsync(LiveRenderer renderer, CancellationToken ct)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+                renderer.Tick();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+}
