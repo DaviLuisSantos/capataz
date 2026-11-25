@@ -98,12 +98,13 @@ Uma execução por braço e por tarefa: indício, não benchmark.
 | 1 | Feature no Ocelo: avisos por Telegram e e-mail | ✅ entregou, 627 testes, 4m36s, US$ 0,51 | ✅ entregou, 629 testes, 12m32s, US$ 5,26 |
 | 2 | Refactor no Ocelo: renomear para Ocelo | ❌ `needs_human`, US$ 0,62 → **repetida após B1–B4: ✅ entregou, 603 testes, 2m52s, US$ 0,50** | ✅ entregou, 603 testes, 2m56s, US$ 1,22 |
 | 3 | Bug no Capataz: testes que estouram timeout sob carga | ❌ sem entrega, US$ 0,03 → **repetida: ✅ entregou (reparo `max_steps`), 270 testes, 5m02s, US$ 0,05** | ✅ entregou, 270 testes, 5m33s, US$ 1,94 (mesma solução) |
-| 4 | Testes no Arco: unidade e componente no frontend | ❌ `needs_human`, 4m45s, US$ 0,36: lockfile não regenerado (B5) | ✅ entregou, 59 testes, 6m09s, US$ 2,27 |
+| 4 | Testes no Arco: unidade e componente no frontend | ❌ `needs_human`, US$ 0,36: lockfile (B5) → **repetida após B5: ✅ entregou, 16 testes, 8m58s, US$ 0,39** | ✅ entregou, 59 testes, 6m09s, US$ 2,27 |
 | 5 | Docs no Capataz: README | pulada: já estava atualizado | |
 
 Totais da 1ª rodada: Capataz 3 execuções, 1 entrega, US$ 1,16. Claude Code 3 execuções, 2 entregas, US$ 7,80.
-Com repetições, T3 e T4 (24/11): Capataz 6 execuções, 3 entregas, US$ 2,07; Claude Code 5 execuções, 4 entregas,
-US$ 12,02. Na melhor execução por tarefa, onde entrega, o Capataz custa entre 1/40 (T3) e 41% (T2) do Claude Code.
+Com repetições, T3 e T4 (24/11): Capataz 7 execuções, 4 entregas, US$ 2,46; Claude Code 5 execuções, 4 entregas,
+US$ 12,02. Depois de B1–B5 o Capataz entregou as 4 tarefas, custando entre 1/40 (T3) e 41% (T2) do Claude Code.
+Entrega menos (T4: 16 testes contra 59; T1: 9 arquivos contra 19), o que conta a favor quando o pedido é estrito.
 
 Leitura 💭: onde entrega, o Capataz custa um décimo e faz só o que foi pedido (9 arquivos contra 19).
 As duas falhas eram defeito do orquestrador (B1 e B2); corrigidos, T2 e T3 entregaram na repetição de 24/11
@@ -153,7 +154,9 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   mais `ANTHROPIC_API_KEY` como login. (O `ANTHROPIC_API_KEY` já era removido antes.)
   ❓ Conferir no Console da Anthropic se a T1 foi cobrada na chave.
 - [x] **B4. Mensagem de commit das subtarefas.** ✅ 24/11, com teste. O assunto é `capataz: <título da subtarefa>`.
-- [ ] **B5. Tarefa que adiciona dependência não tem quem instale.**
+- [x] **B5. Tarefa que adiciona dependência não tem quem instale.** ✅ 24/11, com testes e prova real (T4 repetida
+  entregou). `Capataz:DependencySync`: regras manifesto + lockfile → comando (padrão npm e pnpm), evento
+  `dependencies.synced`, vale para subtarefa e reparo. Descrição original:
   Na T4 o worker declarou pacotes no `package.json` mas não pôde rodar `npm install`; o lockfile ficou incompleto,
   o `npm ci` recusou e os dois degraus de reparo falharam (o Claude, só editando, não mudou nada).
   Pronto quando: depois do worker e antes da verificação, se um manifesto mudou (`package.json`, `*.csproj`,
