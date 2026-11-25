@@ -34,7 +34,8 @@ public sealed class JobService(
     WorkerRegistry workers,
     JobRunnerHost host,
     IOptions<CapatazOptions>? options = null,
-    IRouter? router = null)
+    IRouter? router = null,
+    RemoteChecker? remote = null)
 {
     public static readonly IReadOnlyList<string> DefaultAllowedWorkers = ["dsh", "codex"];
 
@@ -123,6 +124,12 @@ public sealed class JobService(
         if (errors.Count > 0)
             throw new JobValidationException(errors);
 
+        // What the earlier jobs of the thread said: the router reads it, and the job records whether it had to be cut.
+        var conversation = await ConversationBuilder.BuildAsync(
+            store, previous?.Id, (options?.Value ?? new CapatazOptions()).ContextMaxChars, ct).ConfigureAwait(false);
+        // Only a warning recorded on the job: it never stops it.
+        var behind = remote is null ? null : await remote.CheckAsync(repoRoot!, ct).ConfigureAwait(false);
+
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
         RouteDecision? route = null;
         if (router is not null && (options?.Value.Router.Enabled ?? true) && !planOnly
@@ -133,7 +140,7 @@ public sealed class JobService(
                 : [.. RoutingCandidates.Where(n => workers.Find(n) is not null && (request.SkipPlan != false || !IsClaude(n)))];
             route = await router.DecideAsync(new RouteRequest(
                 request.Prompt!, repoRoot!, candidates, request.ForceClaude ?? false, previous?.Prompt,
-                AutoWorkers: given is null), ct).ConfigureAwait(false);
+                AutoWorkers: given is null, Conversation: conversation?.Text), ct).ConfigureAwait(false);
         }
 
         // A question only reads the repository: it never plans, verifies or escalates. Asking for a plan means a change.
@@ -201,7 +208,9 @@ public sealed class JobService(
             escalateOnFailure,
             ContinuesFrom: previous?.Id,
             Question: question,
-            Decision: decision);
+            Decision: decision,
+            ContextCut: conversation?.Cut ?? false,
+            Behind: behind);
         return await CreateFromAsync(job, ct).ConfigureAwait(false);
     }
 

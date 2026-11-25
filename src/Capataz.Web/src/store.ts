@@ -4,6 +4,7 @@ import { buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, norm, unique, stepLimited } from './fmt';
 import type {
   BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LogLine, MergeResponse, ProjectInfo, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice,
+  RemoteBehind,
 } from './types';
 
 // ---------------------------------------------------------------- small persistence helpers
@@ -130,7 +131,8 @@ export async function refreshJob(id: string) {
     patchJob(id, (d) => ({ ...d, j }));
     if (was && !was.isTerminal && j.isTerminal) { refreshJobs(); refreshHeader(); }
     if (j.status === 'completed' && was && was.status !== 'completed') announce(
-      stepLimited(j.warning) ? 'Pedido entregue com aviso'
+      j.partial ? 'Pedido entregue parcialmente'
+        : stepLimited(j.warning) ? 'Pedido entregue com aviso'
         : j.question ? 'Pergunta respondida'
           : j.noChanges ? 'Pedido respondido sem alterar arquivos'
           : j.unverified ? 'Pedido concluído sem verificação' : 'Pedido entregue');
@@ -247,6 +249,13 @@ export async function ensureProject(path: string): Promise<ProjectInfo | null> {
 }
 
 export const projectInfo = (path: string | null | undefined) => (path ? projectInfos.value[norm(path)] ?? null : null);
+
+/** Whether the folder's branch is behind its upstream. Only a hint: any failure means no warning. */
+export async function checkRemote(path: string): Promise<RemoteBehind | null> {
+  try {
+    return (await getJson<{ behind?: RemoteBehind | null }>('/ui/remote?path=' + encodeURIComponent(path))).behind ?? null;
+  } catch { return null; }
+}
 
 export async function addFolder(path: string): Promise<ProjectInfo> {
   const info = await postJson<ProjectInfo>('/ui/folders', { path });

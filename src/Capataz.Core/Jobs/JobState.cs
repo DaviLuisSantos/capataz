@@ -1,4 +1,5 @@
 using Capataz.Core.Events;
+using Capataz.Core.Git;
 using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
@@ -24,6 +25,7 @@ public sealed record SubtaskState
     public IReadOnlyList<string> Files { get; init; } = [];
     public string? Warning { get; init; }
     public bool NoChanges { get; init; }
+    public string? Partial { get; init; }
 }
 
 /// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2).</summary>
@@ -90,6 +92,12 @@ public sealed record JobState
     public RouteDecision? Decision { get; init; }
     /// <summary>A completed change job whose subtasks all succeeded without changing any file: nothing was integrated.</summary>
     public bool NoChanges { get; init; }
+    /// <summary>What the workers of a completed job said is left to do; null when all of it was done.</summary>
+    public string? Partial { get; init; }
+    /// <summary>The earlier conversation of a continuation did not fit and was cut.</summary>
+    public bool ContextCut { get; init; }
+    /// <summary>The checkout was behind its upstream when the job was created.</summary>
+    public RemoteBehind? Behind { get; init; }
 }
 
 public static class JobProjection
@@ -160,13 +168,13 @@ public static class JobProjection
                 status = plan is null ? JobStatus.Planning : JobStatus.Running;
                 subtasks = subtasks.Select(s => s.Status == SubtaskStatus.Succeeded
                     ? s
-                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null, NoChanges = false }).ToList();
+                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null, NoChanges = false, Partial = null }).ToList();
                 continue;
             }
 
             // No continue: the subtask fold below also needs this event.
             if (e.Type == EventTypes.WorkerFinished)
-                answer = e.GetPayload<WorkerFinished>().FinalMessage ?? answer;
+                answer = WorkerStatus.Parse(e.GetPayload<WorkerFinished>().FinalMessage).Message ?? answer;
 
             if (e.Type == JobEventTypes.JobVerifyFinished)
             {
@@ -267,6 +275,10 @@ public static class JobProjection
         if (routing?.Tokens is not null) tokens = tokens.Add(routing.Tokens);
 
         var noChanges = !created.Question && status == JobStatus.Completed && subtasks.Count > 0 && subtasks.All(s => s.NoChanges);
+        // With several subtasks each reason names its own.
+        var partials = subtasks.Where(s => s.Partial is not null)
+            .Select(s => subtasks.Count > 1 ? $"{s.Id}: {s.Partial}" : s.Partial)
+            .ToList();
         var leadCost = attempts.Sum(a => a.CostUsd ?? 0m) + (routing?.CostUsd ?? 0m);
         var workerCost = subtasks.Sum(s => s.CostUsd ?? 0m);
         var last = events[^1];
@@ -294,6 +306,9 @@ public static class JobProjection
             Answer = created.Question || noChanges ? answer : null,
             Decision = created.Decision,
             NoChanges = noChanges,
+            Partial = status == JobStatus.Completed && partials.Count > 0 ? string.Join("; ", partials) : null,
+            ContextCut = created.ContextCut,
+            Behind = created.Behind,
             Plan = plan,
             AddedDependencies = added,
             PlanAttempts = attempts,
@@ -348,7 +363,7 @@ public static class JobProjection
             case EventTypes.TaskCompleted:
                 var tc = e.GetPayload<TaskCompleted>();
                 update(subtaskId, s => tc.Approved
-                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning, NoChanges = tc.NoChanges }
+                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning, NoChanges = tc.NoChanges, Partial = tc.Partial }
                     : s with { Status = SubtaskStatus.Failed, Reason = s.Reason ?? "rejected" });
                 break;
 

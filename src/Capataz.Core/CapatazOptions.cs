@@ -26,6 +26,9 @@ public sealed class CapatazOptions
     /// <summary>Question jobs reuse one worktree per repository.</summary>
     public bool ReuseQuestionWorktree { get; set; } = true;
 
+    /// <summary>Maximum size of the earlier conversation given to the workers of a continuation.</summary>
+    public int ContextMaxChars { get; set; } = 60000;
+
     public DshOptions Dsh { get; set; } = new();
 
     public LeadOptions Lead { get; set; } = new();

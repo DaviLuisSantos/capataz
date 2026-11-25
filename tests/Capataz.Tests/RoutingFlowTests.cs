@@ -2,12 +2,15 @@ using System.Net.Http.Json;
 using Capataz.Core;
 using Capataz.Core.Api;
 using Capataz.Core.Events;
+using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
 
@@ -56,6 +59,22 @@ public sealed class RoutingFlowTests : IAsyncLifetime
 
     private static IWorker Fake(string name, bool changes = true, string? message = null) =>
         new FakeWorker(new FakeWorkerOptions { Name = name, FileName = $"{name}.txt", MakeChanges = changes, FinalMessage = message });
+
+    /// <summary>A worker that changes nothing and answers the n-th call with the n-th message (then the last one).</summary>
+    private sealed class ScriptedAnswers(string name, params string[] messages) : IWorker
+    {
+        private int _calls;
+
+        public string Name => name;
+
+        public Task<WorkerResult> RunAsync(
+            string workingDirectory, string prompt, TimeSpan timeLimit, Func<OutputLine, ValueTask> onProgress,
+            CancellationToken cancellationToken, WorkerSettings? settings = null)
+        {
+            var message = messages[Math.Min(Interlocked.Increment(ref _calls), messages.Length) - 1];
+            return Task.FromResult(new WorkerResult(0, new TokenUsage(10, 0, 0, 5, 0), message, false, false, TimeSpan.Zero, 0m));
+        }
+    }
 
     /// <summary>The server with the router on and fake "dsh" and "codex" workers.</summary>
     private HttpClient Start(bool fakeRouter = true, params IWorker[] extraWorkers)
@@ -250,6 +269,62 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         Assert.Equal(["codex"], next.AllowedWorkers);
         Assert.Equal("Rename the thing", _router.Requests[1].PreviousPrompt);
         Assert.Null(next.Decision!.Usage);
+    }
+
+    [Fact]
+    public async Task Continuation_gives_the_router_the_conversation_of_the_thread()
+    {
+        var client = Start(extraWorkers: Fake("dsh", changes: false, message: "Pending: item 64 and item 65."));
+        var first = await RunAsync(client, new { repoPath = _repo.Path, prompt = "What is pending?" });
+
+        var next = await RunAsync(client, new { prompt = "Do it", continuesFrom = first.Id });
+
+        Assert.Null(_router.Requests[0].Conversation);
+        Assert.Contains("What is pending?", _router.Requests[1].Conversation);
+        Assert.Contains("Pending: item 64 and item 65.", _router.Requests[1].Conversation);
+        Assert.False(next.ContextCut);
+        Assert.Null(next.Behind);
+    }
+
+    [Fact]
+    public async Task Cut_conversation_and_remote_ahead_are_recorded_on_the_job_and_kept_when_it_escalates()
+    {
+        using var behind = await BehindRepo.CreateAsync();
+        // The first call answers; the later ones change nothing and give no answer, so they fail.
+        var client = Start(extraWorkers: new ScriptedAnswers("claude", new string('x', 500), ""));
+        _host!.Services.GetRequiredService<IOptions<CapatazOptions>>().Value.ContextMaxChars = 100;
+        _router.Handler = _ => Route("claude", question: true);
+        var first = await RunAsync(client, new { repoPath = behind.Local.Path, prompt = "What is pending?" });
+        Assert.False(first.ContextCut);
+
+        _router.Handler = _ => Route("claude");
+        _factory.Lead.Enqueue(new Plan([new Subtask("A", "A", "Do A", ["dsh.txt"], [], "done", "dsh")], "plan"));
+        var failed = await RunAsync(client, new { prompt = "Do it", continuesFrom = first.Id });
+        var escalated = await client.WaitForJobTerminalAsync(failed.EscalatedTo!);
+
+        var warning = new RemoteBehind("origin/main", behind.RemoteCommit);
+        Assert.Equal(warning, first.Behind);
+        foreach (var job in new[] { failed, escalated })
+        {
+            Assert.True(job.ContextCut);
+            Assert.Equal(warning, job.Behind);
+        }
+        var summary = (await client.GetFromJsonAsync<List<JobSummary>>("/jobs", CapatazJson.Options))!
+            .Single(j => j.Id == escalated.Id);
+        Assert.True(summary.ContextCut);
+        Assert.Equal(warning, summary.Behind);
+    }
+
+    [Fact]
+    public async Task Job_list_carries_what_a_partial_job_left_undone()
+    {
+        var client = Start(extraWorkers: Fake("dsh", message: "Done.\nSTATUS: partial - item 66"));
+
+        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Do the list" });
+
+        Assert.Contains("item 66", job.Partial);
+        var summary = Assert.Single((await client.GetFromJsonAsync<List<JobSummary>>("/jobs", CapatazJson.Options))!);
+        Assert.Equal(job.Partial, summary.Partial);
     }
 
     [Fact]

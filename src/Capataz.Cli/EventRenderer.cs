@@ -51,7 +51,8 @@ public sealed class EventRenderer(TextWriter output)
             case EventTypes.VerifyFinished:
                 return Bool(p, "passed") ? "tests passed" : $"tests failed (exit {Int(p, "exitCode")}{(Bool(p, "timedOut") ? ", timed out" : "")})";
             case EventTypes.TaskCompleted:
-                return Bool(p, "approved") ? "done: approved" : "done: rejected";
+                return (Bool(p, "approved") ? "done: approved" : "done: rejected")
+                    + (Str(p, "partial") is { Length: > 0 } left ? $" (partial: {left.ReplaceLineEndings(" ")})" : "");
             case EventTypes.TaskFailed:
                 return $"failed: {Str(p, "reason")}";
             case EventTypes.TaskCancelled:

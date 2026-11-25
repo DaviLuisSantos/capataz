@@ -35,6 +35,7 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 | `Capataz:CodexExecutable` | `codex` | Resolved through `PATH`/`PATHEXT` (`codex.cmd` on Windows) |
 | `Capataz:EnableFakeWorker` | `false` | Registers the in-process `fake` worker |
 | `Capataz:ReuseQuestionWorktree` | `true` | Questions reuse one worktree per repository (see "Question mode") |
+| `Capataz:ContextMaxChars` | `60000` | Size limit of the earlier conversation sent with a continuation (see "Conversation context") |
 
 Data directory layout: `capataz.db` (event log), `logs/{taskId}.jsonl` (raw worker stdout),
 `logs/{taskId}.stderr.log`, `worktrees/{taskId}` and `verify/{taskId}` (both removed when the task ends), and
@@ -98,7 +99,7 @@ A task's state is always computed by folding its events (`TaskProjection.Fold`).
 | `changes.committed` | `commit, files` (`git add -A` + commit in the task worktree) |
 | `verify.started` | `command, commit` |
 | `verify.finished` | `passed, exitCode, timedOut, durationMs, outputTail` (last 40 lines) |
-| `task.completed` | `approved` (tests passed or not), `verified`, `noChanges` (see "No file changed") |
+| `task.completed` | `approved` (tests passed or not), `verified`, `noChanges` (see "No file changed"), `partial` (see "Partial delivery") |
 | `task.failed` | `reason` (timeout, no changes and no answer, `interrupted`, unexpected error) |
 | `task.cancelled` | `reason` |
 
@@ -145,7 +146,9 @@ The job state has `status` (`planning`, `planned`, `running`, `completed`, `fail
 `addedDependencies`, `planAttempts`, `subtasks[]` (`status`: `pending`, `queued`, `running`, `verifying`,
 `succeeded`, `failed`, `skipped`, `cancelled`, plus `taskId`, `branch`, `commit`, `tokens`, `costUsd`,
 `durationMs`, `reason`), `tokens` (lead + workers), `leadCostUsd`, `workerCostUsd`, `estimatedCostUsd`,
-`durationMs`, `reason`, `completedSubtasks`, `decision` and `noChanges`.
+`durationMs`, `reason`, `completedSubtasks`, `decision`, `noChanges`, `partial` (also on each subtask), `contextCut`
+and `behind` (see "Conversation context", "Partial delivery" and "Remote behind warning"; the items of `GET /jobs` have
+the last three too).
 
 **Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.created`, `plan.rejected`,
 `subtask.scheduled`, `subtask.skipped` and one terminal `job.completed` / `job.failed` / `job.cancelled`.
@@ -301,6 +304,7 @@ read keeps the last windows and reports `error`. DSH has no quota.
 | `POST` | `/jobs/{id}/discard` | Deletes the integration and subtask branches of a finished job: `200 { "deleted": [...] }`, `404` unknown, `409` still running. Never touches your branch |
 | `GET` | `/ui/folders` | `{ "last", "recent" }` (up to 10, most recent first) |
 | `POST` | `/ui/folders` | Body `{ "path" }`; returns the project info (`path`, `name`, `isRepo`, `testCommand`, `buildCommand`, `configured`, `commandSource`: `config`, `saved`, `detected` or `none`). Only a git repository is remembered; anything else answers `200` with `isRepo:false` |
+| `GET` | `/ui/remote?path=` | `200 { "behind": { "upstream": "origin/main", "remoteCommit": "<sha>" } }`, or `{ "behind": null }` when there is nothing to warn about (see "Remote behind warning") |
 | `GET` | `/ui/project?path=` | Project info without remembering the folder. Commands come from `.capataz.json`, else from `ui-state.json`, else from detection (.NET, Node, Python, Rust, Go), which is then saved |
 | `PUT` | `/ui/project` | Body `{ "path", "testCommand", "buildCommand" }`; saves to `ui-state.json`; both commands are optional (empty test = no tests). `400` if the path is not a repository |
 | `POST` | `/ui/pick-folder` | Opens a folder dialog on the server machine (Windows only): `200 { "path" }`, `204` cancelled, `501` no dialog available (type the path), `403` if the request is not from loopback |
@@ -324,6 +328,40 @@ The composer opens a command list with `/`: `/planejar`, `/sem-plano`, `/diff`, 
 `/cancelar`, `/pergunta`, `/retomar`, `/novo` (starts a new thread). A thread is the root job plus its continuations and replanned
 (escalated) jobs; `JobSummary` carries `continuesFrom`, `escalatedTo` and `integrationBranch`. Open a thread
 directly with `#/job/<id>`.
+
+### Conversation context
+
+A continuation carries the whole thread: every earlier job reached through `continuesFrom` (a cycle is detected and
+stops the walk), each with its request and the final message of every subtask, whether it was a question or a change.
+`<instruction: ...>` markers and `STATUS:` lines are removed from that text. The conversation reaches every worker run
+(with or without a plan, questions included), the lead and the repairs.
+
+It is limited to `Capataz:ContextMaxChars` characters (60000). The most recent job has priority; text that does not fit
+is cut, marked `[... earlier text cut]`, and the job gets `contextCut: true`, which the Web UI and the CLI show as a
+warning. The router sees the last 12000 characters of the conversation, so a short request such as "go ahead" is judged
+by what it refers to; a request to carry out a list with several independent items is sent to the lead (`plan: true`).
+The body of a commit message is cut at 4000 characters (Windows command line limit).
+
+### Partial delivery
+
+Each worker is asked to end its final message with `STATUS: complete` or `STATUS: partial - <what is left>` (case and
+Markdown formatting are tolerated; without the line the work counts as complete). A successful subtask that reports
+`partial` is delivered with `partial` set to what is left, and the job's `partial` gathers those reasons. The Web UI and
+the CLI show it as a partial delivery; this is not the step-limit warning (see "Step limit"). The `STATUS` line is
+removed from the displayed answer, and a message with nothing but that line is not an answer. The status of the job and
+the CLI exit code do not change (a completed job still exits 0), repairs do not read the line, and partial runs are
+ignored by the worker history given to the router.
+
+### Remote behind warning
+
+Capataz works on your local checkout, so it warns when that checkout is behind its remote. It runs `git ls-remote` for
+the upstream of the current branch, without fetching, with a 5 s limit and no credential prompt, and caches the result
+for 60 s. "Behind" means the remote commit does not exist locally or is not an ancestor of `HEAD`. There is no warning
+without a remote or upstream, on a detached `HEAD`, offline or on any error.
+
+It never blocks a request. The Web UI checks when you pick a folder or focus the composer and shows the warning next to
+it and on the job card; the CLI (`run` and the interactive session) checks before creating the job, and `status` shows
+it too. The job records it in `behind` (`{ upstream, remoteCommit }`). To check by hand, use `GET /ui/remote?path=`.
 
 **Merge from the UI.** `POST /jobs/{id}/merge` runs `git merge --no-ff` of the job's integration branch into the
 branch checked out in your repository. It is the only action that changes your branch and only runs when you ask
@@ -381,7 +419,7 @@ worker did recently, and is asked to cite in `reason` the signal that weighed in
   with `HistoryMinRuns` runs or more. It only informs the router; the code never swaps a worker because of it.
   A success is an approved task. A failure is a rejected task, a timeout, the step limit, a change that altered nothing
   and gave no answer, or, in a job with a single subtask, a failed first job test. Cancelled and interrupted tasks,
-  unexpected errors, merge conflicts and changes that finished with `noChanges` are not counted.
+  unexpected errors, merge conflicts, partial deliveries and changes that finished with `noChanges` are not counted.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -437,7 +475,7 @@ stored, so a finished job does not replay it. The CLI status line needs a real c
 Limits: the worker only sees what is committed (`capataz run --include-uncommitted` snapshots local changes first),
 and it cannot run tests, builds or the project. A question that hits the step limit or otherwise fails is not retried;
 `answer` keeps the last text the worker produced, if any. A completed question can be continued: a follow-up question
-receives the earlier question and answer, and so does a follow-up change request.
+or change request receives the earlier conversation (see "Conversation context").
 
 Screenshots: [`docs/ui/conversa-vazia.png`](docs/ui/conversa-vazia.png), [`docs/ui/conversa-fio.png`](docs/ui/conversa-fio.png).
 

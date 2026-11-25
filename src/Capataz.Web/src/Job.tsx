@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { integrationInfo, mergeText, pipeline, testInfo } from './derive';
-import { activityText, clip, decisionLine, dur, plural, secs, stepLimited, tokensLabel, unique, usd4, whenLong, workerFull, workerShort } from './fmt';
+import { activityText, clip, decisionLine, dur, plural, secs, stepLimited, tokensLabel, unique, upstreamLabel, usd4, whenLong, workerFull, workerShort } from './fmt';
 import {
   announce, cancelJob, dialog, discardJob, escalatedFrom, isDiscarded, isMerged, jobData, mergeJob, resumeJob,
 } from './store';
@@ -149,6 +149,8 @@ export function JobBlock({ sum, onDiff, onError }: JobBlockProps) {
       {!j ? <div class="sys-note">carregando…</div> : (
         <>
           {j.decision && <div class="card-meta mono" title={j.decision.reason}>{decisionLine(j.decision)}</div>}
+          {j.behind && <div class="warn-band">Quando este pedido foi criado, o repositório estava atrás de {upstreamLabel(j.behind)}.</div>}
+          {j.contextCut && <div class="warn-band">A conversa anterior era grande demais: o trecho mais antigo foi cortado.</div>}
           <Pipeline j={j} />
           {!j.question && <PlanCard j={j} open={planOpen} onToggle={() => setPlanOpen(!planOpen)} />}
           {j.subtasks.length > 0 && (
@@ -252,13 +254,17 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
   }
 
   const limited = stepLimited(j.warning);
+  // Partial is what the worker declared left undone; the step limit is a separate warning.
+  const partialNote = j.partial && <div class="warn-band">O worker informou que não terminou. Falta: {j.partial}</div>;
 
   if (j.status === 'completed' && (j.question || j.noChanges)) {
     return (
-      <div class={`card final ${limited ? 'b-warn' : 'b-ok'}`} role="group" aria-label={j.question ? 'Pergunta respondida' : 'Respondido sem alterar arquivos'}>
-        <div class={`final-title ${limited ? 't-warn' : 't-ok'}`}>{limited ? 'Entregue com aviso' : 'Respondido'}</div>
+      <div class={`card final ${limited || j.partial ? 'b-warn' : 'b-ok'}`} role="group"
+        aria-label={j.partial ? 'Entregue parcialmente' : j.question ? 'Pergunta respondida' : 'Respondido sem alterar arquivos'}>
+        <div class={`final-title ${limited || j.partial ? 't-warn' : 't-ok'}`}>{j.partial ? 'Entregue parcialmente' : limited ? 'Entregue com aviso' : 'Respondido'}</div>
         <div class="card-meta mono">{time} · {cost}</div>
         {j.noChanges && <div class="card-meta">Nenhum arquivo foi alterado.</div>}
+        {partialNote}
         {limited && <div class="warn-band">O worker atingiu o limite de passos; a resposta pode estar incompleta.</div>}
         {j.answer ? <Answer text={j.answer} /> : <div class="card-meta">O worker não deixou uma resposta final.</div>}
       </div>
@@ -278,13 +284,14 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
     }
     const files = unique(j.subtasks.flatMap((s) => s.files));
     const merged = isMerged(j.id) || merge?.res?.status === 'merged';
-    const warn = limited || !!j.unverified;
-    const title = limited ? 'Entregue com aviso' : j.unverified ? 'Concluído sem verificação' : 'Entregue';
+    const warn = limited || !!j.unverified || !!j.partial;
+    const title = j.partial ? 'Entregue parcialmente' : limited ? 'Entregue com aviso' : j.unverified ? 'Concluído sem verificação' : 'Entregue';
     const mt = merge?.res ? mergeText(merge.res) : null;
     return (
       <div class={`card final ${warn ? 'b-warn' : 'b-ok'}`} role="group" aria-label={title === 'Entregue' ? 'Pedido entregue' : title}>
         <div class={`final-title ${warn ? 't-warn' : 't-ok'}`}>{title}</div>
         <div class="card-meta mono">{[files.length ? plural(files.length, 'arquivo', 'arquivos') : null, time, cost].filter(Boolean).join(' · ')}</div>
+        {partialNote}
         {stepWarning}
         {j.unverified && <div class="card-meta t-warn">Nada foi testado: este projeto não tem comando de teste. Confira o diff antes de juntar.</div>}
         <code class="branch">{j.integrationBranch}</code>
@@ -303,9 +310,10 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
 
   if (j.status === 'completed') {
     return (
-      <div class="card b-info final" role="group" aria-label="Concluído sem alterações">
-        <div class="final-title t-info">{j.unverified ? 'Concluído sem verificação' : 'Concluído'}</div>
+      <div class={`card ${j.partial ? 'b-warn' : 'b-info'} final`} role="group" aria-label={j.partial ? 'Entregue parcialmente' : 'Concluído sem alterações'}>
+        <div class={`final-title ${j.partial ? 't-warn' : 't-info'}`}>{j.partial ? 'Entregue parcialmente' : j.unverified ? 'Concluído sem verificação' : 'Concluído'}</div>
         <div class="card-meta">Este pedido não deixou alterações para juntar. {time} · {cost}</div>
+        {partialNote}
         {stepWarning}
       </div>
     );

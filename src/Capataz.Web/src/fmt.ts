@@ -1,4 +1,4 @@
-import type { WorkerActivity, RouteDecision } from './types';
+import type { WorkerActivity, RemoteBehind, RouteDecision } from './types';
 
 const nf2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf4 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
@@ -53,6 +53,9 @@ export const workerFull = (w: string) => (WORKERS[w] ? `${WORKERS[w]} (${w})` : 
 
 /** A job warning worth flagging: "no files changed" is a normal outcome, not a partial delivery. */
 export const stepLimited = (warning?: string | null) => !!warning && warning !== 'no files changed';
+
+/** E.g. "origin/main (1a2b3c4d)". */
+export const upstreamLabel = (b: RemoteBehind) => `${b.upstream} (${b.remoteCommit.slice(0, 8)})`;
 
 /** The routing decision, e.g. "alteração · codex high · direto". */
 export function decisionLine(d: RouteDecision): string {

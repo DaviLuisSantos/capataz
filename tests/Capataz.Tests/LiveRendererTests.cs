@@ -41,6 +41,17 @@ public class LiveRendererTests
     }
 
     [Fact]
+    public void A_partial_subtask_says_what_is_left()
+    {
+        using var doc = JsonDocument.Parse("""{"subtaskId":"s1","type":"task.completed","payload":{"approved":true,"partial":"items 2 and 3"}}""");
+        var output = new StringWriter();
+
+        new LiveRenderer(output, live: false).Render(new SseFrame("1", EventTypes.TaskCompleted, doc.RootElement.Clone()));
+
+        Assert.Equal("[s1] done: approved (partial: items 2 and 3)", output.ToString().TrimEnd());
+    }
+
+    [Fact]
     public void Worker_output_is_ignored() =>
         Assert.Empty(Render(EventTypes.WorkerOutput, """{"stream":"stdout","line":"x"}"""));
 }

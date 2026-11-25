@@ -88,7 +88,7 @@ public sealed record VerifyFinished(
     long DurationMs,
     IReadOnlyList<string> OutputTail);
 
-public sealed record TaskCompleted(bool Approved, bool Verified = true, string? Warning = null, bool NoChanges = false);
+public sealed record TaskCompleted(bool Approved, bool Verified = true, string? Warning = null, bool NoChanges = false, string? Partial = null);
 
 public sealed record TaskFailed(string Reason);
 

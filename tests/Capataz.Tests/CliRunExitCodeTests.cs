@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Capataz.Cli;
 using Capataz.Core;
+using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
@@ -199,6 +200,56 @@ public class CliRunExitCodeTests : IAsyncLifetime
         Assert.Equal(0, code);
         Assert.Contains("alteração · claude sonnet low · direto", stdout.ToString());
         Assert.Contains("nothing to change", stdout.ToString());
+    }
+
+    [Theory]
+    [InlineData("run")]
+    [InlineData("status")]
+    public async Task Run_and_status_show_partial_cut_conversation_and_remote_behind(string command)
+    {
+        var (runner, server, stdout, stderr) = Setup(JobStatus.Completed);
+        server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", JobStatus.Completed) with
+            {
+                Partial = "items 2 and 3", ContextCut = true, Behind = new RemoteBehind("origin/main", "0123456789abcdef"),
+            });
+
+        var code = await runner.RunAsync(command == "run" ? ["run", "do it"] : ["status", "job-1"], CancellationToken.None);
+
+        Assert.Equal(0, code);
+        Assert.Contains("Job job-1: completed (unverified, partial)", stdout.ToString());
+        var text = command == "run" ? stderr.ToString() : stdout.ToString();
+        Assert.Contains("delivered PARTIALLY, still to do: items 2 and 3", text);
+        Assert.Contains(Reports.ContextCutMessage, text);
+        Assert.Contains("behind origin/main (remote commit 0123456789)", text);
+    }
+
+    [Fact]
+    public async Task Run_warns_about_a_remote_ahead_before_creating_the_job()
+    {
+        var (runner, server, _, stderr) = Setup(JobStatus.Completed);
+        server.Routes["GET ui/remote"] = _ => FakeCapatazHandler.Json(
+            new { behind = new RemoteBehind("origin/main", "0123456789abcdef") });
+
+        var code = await runner.RunAsync(["run", "do it"], CancellationToken.None);
+
+        Assert.Equal(0, code);
+        Assert.Contains("behind origin/main", stderr.ToString());
+        var paths = server.Requests.Select(r => $"{r.Method.Method} {r.Path}").ToList();
+        Assert.InRange(paths.IndexOf("GET ui/remote"), 0, paths.IndexOf("POST jobs") - 1);
+    }
+
+    [Fact]
+    public async Task A_failing_remote_check_is_silent()
+    {
+        var (runner, server, _, stderr) = Setup(JobStatus.Completed);
+        server.Routes["GET ui/remote"] = _ => new HttpResponseMessage(HttpStatusCode.InternalServerError);
+
+        var code = await runner.RunAsync(["run", "do it"], CancellationToken.None);
+
+        Assert.Equal(0, code);
+        Assert.DoesNotContain("behind", stderr.ToString());
+        Assert.Contains(server.Requests, r => r.Path == "ui/remote");
     }
 
     [Fact]

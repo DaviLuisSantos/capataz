@@ -6,8 +6,10 @@ using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workers;
+using Capataz.Core.Verification;
 using Capataz.Tests.Support;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capataz.Tests;
 
@@ -150,6 +152,75 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
         var completed = events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>();
         Assert.True(completed.NoChanges);
         Assert.Equal(WorkerFailures.NoChangesWarning, completed.Warning);
+    }
+
+    /// <summary>Runs one task through the orchestrator with a worker that ends on <paramref name="finalMessage"/>.</summary>
+    private static async Task<IReadOnlyList<TaskEvent>> RunWithAnswerAsync(
+        string finalMessage, bool makeChanges, bool question = false, string? testCommand = null)
+    {
+        await using var h = await CoreHarness.CreateAsync();
+        using var repo = await TempGitRepo.CreateAsync();
+        var worker = new FakeWorker(new FakeWorkerOptions { MakeChanges = makeChanges, FinalMessage = finalMessage });
+        var orchestrator = new TaskOrchestrator(h.Store, h.Hub, new WorkerRegistry([worker]), h.Worktrees,
+            new Verifier(h.Worktrees), h.Paths, TimeProvider.System, NullLogger<TaskOrchestrator>.Instance);
+        var id = Guid.NewGuid().ToString("N");
+        var prompt = question ? "why?\n\n" + WorkerPrompts.ReadOnly : "change it";
+        await h.Store.AppendAsync(id, EventTypes.TaskCreated,
+            new TaskCreated(repo.Path, prompt, worker.Name, testCommand, 60, "HEAD", repo.InitialCommit));
+
+        await orchestrator.RunAsync(id, CancellationToken.None, CancellationToken.None);
+
+        return await h.Store.ReadAsync(id);
+    }
+
+    [Theory]
+    [InlineData(true, false, null)]
+    [InlineData(true, false, PassingTest)]
+    [InlineData(false, false, null)]
+    [InlineData(false, true, null)]
+    public async Task A_partial_success_records_what_is_left(bool makeChanges, bool question, string? testCommand)
+    {
+        var events = await RunWithAnswerAsync("Did half.\n\n**STATUS: partial** - the other half", makeChanges, question, testCommand);
+
+        var completed = events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>();
+        Assert.True(completed.Approved);
+        Assert.Equal("the other half", completed.Partial);
+    }
+
+    [Fact]
+    public async Task A_rejected_work_records_no_partial()
+    {
+        var events = await RunWithAnswerAsync("STATUS: partial - the other half", makeChanges: true, testCommand: FailingTest);
+
+        var completed = events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>();
+        Assert.False(completed.Approved);
+        Assert.Null(completed.Partial);
+    }
+
+    [Theory]
+    [InlineData(false, "Worker finished without changing any file.")]
+    [InlineData(true, "Worker finished without an answer.")]
+    public async Task A_status_line_alone_is_not_an_answer(bool question, string reason)
+    {
+        var events = await RunWithAnswerAsync("STATUS: complete", makeChanges: false, question);
+
+        Assert.Equal(reason, events.Single(e => e.Type == EventTypes.TaskFailed).GetPayload<TaskFailed>().Reason);
+    }
+
+    [Fact]
+    public async Task A_long_prompt_is_cut_in_the_commit_message()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var prompt = "Change it\n" + new string('x', 40_000) + "END";
+        var created = await _client.CreateTaskAsync(repo.Path, "fake", PassingTest, prompt: prompt);
+
+        var task = await _client.WaitForTerminalAsync(created.Id);
+
+        Assert.Equal("approved", task.Status);
+        var message = await repo.Git.RunCheckedAsync(repo.Path, ["log", "-1", "--format=%B", task.Branch]);
+        Assert.Contains("Change it", message);
+        Assert.DoesNotContain("END", message);
+        Assert.InRange(message.Length, 4000, 4200);
     }
 
     [Fact]

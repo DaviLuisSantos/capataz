@@ -6,6 +6,7 @@ using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Capataz.Tests;
 
@@ -58,6 +59,11 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
     private static async Task<string> GitAsync(TempGitRepo repo, params string[] args) =>
         await repo.Git.RunCheckedAsync(repo.Path,
             ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", .. args]);
+
+    /// <summary>The prompt handed to the worker of a no-plan job.</summary>
+    private async Task<string> WorkerPromptAsync(string jobId) =>
+        (await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(jobId))
+            .Single(e => e.Type == EventTypes.TaskCreated).GetPayload<TaskCreated>().Prompt;
 
     [Fact]
     public async Task A_question_is_answered_without_branches_integration_or_verification()
@@ -139,15 +145,16 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
         Assert.Null(asked.TestCommand);
         Assert.Null(asked.BuildCommand);
         Assert.Equal(JobStatus.Completed, question.Status);
-        Assert.Contains("already applied on this base: Add the first file", Assert.Single(question.Plan!.Subtasks).Description);
+        Assert.Contains("already applied on this base)\nAdd the first file", await WorkerPromptAsync(question.Id));
 
         var (askedAgain, again) = await AskAsync("Are you sure?", question.Id);
         Assert.Equal(first.IntegrationBranch, askedAgain.BaseRef);
         Assert.Equal(first.IntegrationCommit, askedAgain.BaseCommit);
         Assert.Equal(JobStatus.Completed, again.Status);
-        var description = Assert.Single(again.Plan!.Subtasks).Description;
-        Assert.Contains("This continues an earlier question: What did that add?", description);
-        Assert.Contains("Nothing to do.", description);
+        var prompt = await WorkerPromptAsync(again.Id);
+        Assert.Contains("Add the first file", prompt);
+        Assert.Contains("### Earlier question\nWhat did that add?", prompt);
+        Assert.Contains("Nothing to do.", prompt);
 
         var (changed, second) = await RunAsync(new
         {
@@ -165,7 +172,8 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
         Assert.Equal(JobStatus.Completed, second.Status);
         var diff = await _client.GetJobDiffAsync(second.Id);
         Assert.Contains("b.txt", diff);
-        Assert.DoesNotContain("a.txt", diff);
+        // The fake worker writes its prompt, which quotes the earlier answer, so only the changed files are checked.
+        Assert.DoesNotContain("diff --git a/a.txt", diff);
     }
 
     [Fact]
@@ -201,10 +209,11 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
         Assert.Equal(PassingBuild, changed.BuildCommand);
         Assert.Equal(JobStatus.Completed, job.Status);
         Assert.NotNull(job.IntegrationBranch);
-        var description = Assert.Single(job.Plan!.Subtasks).Description;
-        Assert.Contains("This continues an earlier question: What is missing?", description);
-        Assert.Contains("Nothing to do.", description);
-        Assert.DoesNotContain("already applied", description);
+        var prompt = await WorkerPromptAsync(job.Id);
+        Assert.Contains("### Earlier question\nWhat is missing?", prompt);
+        Assert.Contains("Nothing to do.", prompt);
+        Assert.DoesNotContain("already applied", prompt);
+        Assert.False(WorkerPrompts.IsReadOnly(prompt));
 
         var (pinned, _) = await RunAsync(new
         {
@@ -285,25 +294,5 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
         Assert.False(result.Succeeded);
         Assert.True(runner.Request!.Question);
         Assert.Empty(harness.Repair.Calls);
-    }
-
-    [Fact]
-    public async Task A_continuation_carries_at_most_4000_characters_of_the_previous_answer()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var harness = await CoreHarness.CreateAsync();
-        var (questionId, _) = await harness.CreateJobAsync(repo, prompt: "Explain", configure: j => j with { Question = true, SkipPlan = true });
-        await harness.Store.AppendAsync("question-task", EventTypes.WorkerFinished,
-            new WorkerFinished(0, null, 1, false, false, new string('~', 5000), null, false), new EventScope(questionId, "main"));
-        await harness.Store.AppendAsync(questionId, JobEventTypes.JobCompleted,
-            new JobCompleted(false, ["main"], [], null, null), new EventScope(questionId, null));
-        var (jobId, job) = await harness.CreateJobAsync(repo, configure: j => j with { SkipPlan = true, ContinuesFrom = questionId });
-
-        await harness.CreateJobRunner(new FakeLead()).RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
-
-        var state = JobProjection.Fold(await harness.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow);
-        var description = Assert.Single(state.Plan!.Subtasks).Description;
-        Assert.Contains("This continues an earlier question: Explain", description);
-        Assert.Equal(4000, description.Count(c => c == '~'));
     }
 }

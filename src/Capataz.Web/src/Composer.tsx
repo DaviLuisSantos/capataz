@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { dur, plural, tokensLabel, usd4 } from './fmt';
+import { dur, plural, tokensLabel, upstreamLabel, usd4 } from './fmt';
 import {
-  CMDS, activeProject, drafts, isDraft, liveSummary, pickFolder, planChoice, projectInfo, projectList, setPlan, setWorker,
+  CMDS, activeProject, checkRemote, drafts, isDraft, liveSummary, pickFolder, planChoice, projectInfo, projectList, setPlan, setWorker,
   workerChoice,
 } from './store';
-import type { JobState, ModeChoice, PlanChoice, Thread, WorkerChoice } from './types';
+import type { JobState, ModeChoice, PlanChoice, RemoteBehind, Thread, WorkerChoice } from './types';
 import { Icon } from './ui';
 import { jobData } from './store';
 
@@ -68,6 +68,16 @@ export function Composer({ k, thread, value, onValue, onSubmit, sending, disable
   const projectPath = thread ? thread.last.repoPath : draft?.projectPath ?? activeProject.value;
   const info = projectInfo(projectPath);
 
+  // Checked when the folder is chosen and when the text gets focus; sending never waits for it.
+  const [remote, setRemote] = useState<{ path: string; behind: RemoteBehind | null } | null>(null);
+  const askRemote = () => {
+    const path = projectPath;
+    if (path) checkRemote(path).then((behind) => setRemote({ path, behind }));
+  };
+  useEffect(askRemote, [projectPath]);
+  // An answer for a folder that is no longer selected is ignored.
+  const behind = remote && remote.path === projectPath ? remote.behind : null;
+
   let placeholder = 'Diga o que você quer que seja feito. Enter envia, / mostra os comandos';
   if (disabledHint) placeholder = disabledHint;
   else if (thread) placeholder = 'Continue esta sessão: peça o próximo ajuste. Enter envia, / mostra os comandos';
@@ -84,10 +94,15 @@ export function Composer({ k, thread, value, onValue, onSubmit, sending, disable
           ))}
         </div>
       )}
+      {behind && (
+        <div class="warn-band" role="status">
+          O repositório está atrás de {upstreamLabel(behind)}. Atualize com git pull antes de enviar, se o pedido depender disso.
+        </div>
+      )}
       <div class="composer">
         <label class="sr-only" for={`ta-${k}`}>Pedido</label>
         <textarea id={`ta-${k}`} ref={ta} rows={1} value={value} placeholder={placeholder} spellcheck={false}
-          aria-expanded={open} onKeyDown={onKey}
+          aria-expanded={open} onKeyDown={onKey} onFocus={askRemote}
           onInput={(e) => { setSlashOff(false); setIdx(0); onValue(e.currentTarget.value); }} />
         <div class="composer-row">
           {thread ? (

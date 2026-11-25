@@ -315,6 +315,39 @@ public class RouterTests
     }
 
     [Fact]
+    public void Prompt_shows_the_conversation_only_when_there_is_one()
+    {
+        var with = ClaudeRouter.BuildPrompt(Request("repo") with { Conversation = "1. add a README\n2. fix the logger" });
+        var without = ClaudeRouter.BuildPrompt(Request("repo"));
+
+        Assert.Contains("<conversation>", with);
+        Assert.Contains("2. fix the logger", with);
+        Assert.True(with.IndexOf("</conversation>", StringComparison.Ordinal) < with.IndexOf("<request>", StringComparison.Ordinal));
+        Assert.DoesNotContain("<conversation>", without);
+        Assert.Equal(without, ClaudeRouter.BuildPrompt(Request("repo") with { Conversation = "  " }));
+    }
+
+    [Fact]
+    public void Prompt_keeps_only_the_end_of_a_long_conversation()
+    {
+        var kept = "KEPT-START" + new string('x', 12000 - "KEPT-START".Length - "THE-END".Length) + "THE-END";
+
+        var prompt = ClaudeRouter.BuildPrompt(Request("repo") with { Conversation = "DROPPED" + kept });
+
+        Assert.Contains("..." + kept, prompt);
+        Assert.DoesNotContain("DROPPED", prompt);
+    }
+
+    [Fact]
+    public void Prompt_asks_for_a_plan_when_a_list_of_independent_items_must_be_carried_out()
+    {
+        var prompt = ClaudeRouter.BuildPrompt(Request("repo"));
+
+        Assert.Contains("carry out a list with several", prompt);
+        Assert.Contains("independent items, including a list given earlier in the conversation, set plan=true.", prompt);
+    }
+
+    [Fact]
     public async Task Failing_signals_do_not_discard_the_decision()
     {
         using var dir = new TempDir("capataz-router");
@@ -349,6 +382,30 @@ public class RouterTests
             Assert.True(d.Source == "haiku", $"'{prompt}' fell back to rules: {d.Reason}");
             Assert.True(d.Question == question, $"'{prompt}' was routed with question={d.Question}: {d.Reason}");
         }
+    }
+
+    [RealFact]
+    public async Task Real_router_plans_a_list_accepted_from_the_conversation()
+    {
+        using var dir = new TempDir("capataz-router");
+        var options = new RouterOptions();
+        if (Environment.GetEnvironmentVariable("CAPATAZ_CLAUDE") is { Length: > 0 } exe)
+            options.Executable = exe;
+        const string conversation =
+            "Request: What is pending in the system?\n" +
+            "Answer: There are 3 independent pending items:\n" +
+            "1. Add CSV export to the reports screen.\n" +
+            "2. Fix the date validation in the customer form.\n" +
+            "3. Write the installation section of the README.\n" +
+            "Do you want me to carry them out?";
+        // Without claude, which never plans.
+        var request = new RouteRequest("Pode executar", dir.Path, ["dsh", "codex"], false, Conversation: conversation);
+
+        var d = await new ClaudeRouter(options).DecideAsync(request, CancellationToken.None);
+
+        Assert.True(d.Source == "haiku", $"fell back to rules: {d.Reason}");
+        Assert.False(d.Question, $"routed as a question: {d.Reason}");
+        Assert.True(d.Plan, $"routed without a plan: {d.Reason}");
     }
 
     /// <summary>Fixed signals; null makes reading them fail.</summary>

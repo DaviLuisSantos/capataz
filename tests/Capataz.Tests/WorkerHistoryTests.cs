@@ -128,6 +128,17 @@ public class WorkerHistoryTests
         Assert.Empty(await History(env).GetAsync(Repo, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task Partial_tasks_are_not_counted()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await RunAsync(env, new TaskCompleted(true, Partial: "the rest"));
+        await RunAsync(env, new TaskCompleted(true, false, Partial: "the rest"), jobId: "job");
+        await JobTestAsync(env, "job", passed: false);
+
+        Assert.Empty(await History(env).GetAsync(Repo, CancellationToken.None));
+    }
+
     [Theory]
     [InlineData(false, true, 0)]
     [InlineData(false, false, 0)]

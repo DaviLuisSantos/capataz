@@ -2,7 +2,6 @@ using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
-using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -36,7 +35,6 @@ public sealed class JobRunner(
 
     private const string CodexLeadName = "codex";
     private const int EscalationOutputLines = 30;
-    private const int PreviousAnswerMaxChars = 4000;
 
     private readonly GitClient _git = new();
 
@@ -48,7 +46,10 @@ public sealed class JobRunner(
         IReadOnlyList<string> completed = resume?.Succeeded ?? [];
         try
         {
-            var plan = resume?.Plan ?? await PlanAsync(jobId, job, ct).ConfigureAwait(false);
+            // The earlier jobs of the thread: every worker of this job gets them.
+            var context = (await ConversationBuilder
+                .BuildAsync(store, job.ContinuesFrom, options.Value.ContextMaxChars, ct).ConfigureAwait(false))?.Text;
+            var plan = resume?.Plan ?? await PlanAsync(jobId, job, context, ct).ConfigureAwait(false);
             if (plan is null)
                 return; // plan.rejected and job.failed are already written
 
@@ -59,7 +60,8 @@ public sealed class JobRunner(
             }
 
             var repoMap = job.Question ? await RepoMapAsync(job, ct).ConfigureAwait(false) : null;
-            var result = await scheduler.RunAsync(jobId, plan, job, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap).ConfigureAwait(false);
+            var result = await scheduler.RunAsync(
+                jobId, plan, job, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context).ConfigureAwait(false);
             completed = result.Completed;
             if (job.Question)
                 await DeleteSubtaskBranchesAsync(jobId, job.RepoPath, plan).ConfigureAwait(false);
@@ -71,7 +73,7 @@ public sealed class JobRunner(
             else if (result.Succeeded && await ChangedNothingAsync(jobId).ConfigureAwait(false))
                 await AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, completed, result.Branches)).ConfigureAwait(false);
             else if (result.Succeeded)
-                await IntegrateAndFinishAsync(jobId, job, plan, result, ct, shutdown).ConfigureAwait(false);
+                await IntegrateAndFinishAsync(jobId, job, plan, result, context, ct, shutdown).ConfigureAwait(false);
             else
             {
                 var reason = $"{result.FailureReason ?? "job failed"}; completed: [{string.Join(", ", result.Completed)}]";
@@ -92,11 +94,11 @@ public sealed class JobRunner(
     }
 
     /// <summary>Returns the validated plan, or null after writing plan.rejected and job.failed.</summary>
-    private async Task<Plan?> PlanAsync(string jobId, JobCreated job, CancellationToken ct)
+    private async Task<Plan?> PlanAsync(string jobId, JobCreated job, string? context, CancellationToken ct)
     {
         if (job.SkipPlan)
         {
-            var plan = SyntheticPlan(job, await PromptForWorkersAsync(job, ct).ConfigureAwait(false));
+            var plan = SyntheticPlan(job);
             await AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, plan, [], [])).ConfigureAwait(false);
             return plan;
         }
@@ -106,7 +108,7 @@ public sealed class JobRunner(
         var attempts = new List<LeadUsage>();
         string? previousError = null;
 
-        var leadPrompt = await PromptForWorkersAsync(job, ct).ConfigureAwait(false);
+        var leadPrompt = WithConversation(job.Prompt, context);
         var repoMap = await RepoMapAsync(job, ct).ConfigureAwait(false);
 
         for (var attempt = 1; attempt <= MaxPlanAttempts; attempt++)
@@ -187,32 +189,9 @@ public sealed class JobRunner(
             : null;
     }
 
-    /// <summary>
-    /// The text handed to the lead and to the synthetic subtask: the user's prompt, plus the earlier request when this job
-    /// continues one (that request is already applied on the base this job starts from), or the earlier question and its
-    /// answer. An earlier request that changed no file continues like a question: there is nothing applied, only an answer.
-    /// </summary>
-    private async Task<string> PromptForWorkersAsync(JobCreated job, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(job.ContinuesFrom))
-            return job.Prompt;
-        var events = await store.ReadJobAsync(job.ContinuesFrom, 0, ct).ConfigureAwait(false);
-        if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
-            return job.Prompt;
-        var earlier = events[0].GetPayload<JobCreated>();
-        var previous = JobProjection.Fold(events, DateTimeOffset.UtcNow);
-        if (!earlier.Question && !previous.NoChanges)
-            return $"{job.Prompt}\n\nThis continues an earlier request that is already applied on this base: {earlier.Prompt}";
-
-        var text = $"{job.Prompt}\n\nThis continues an earlier question: {earlier.Prompt}";
-        // An answer that quotes the read-only instruction must not turn a change request into a read-only task.
-        var answer = previous.Answer?.Replace(WorkerPrompts.ReadOnly, "", StringComparison.Ordinal);
-        if (string.IsNullOrWhiteSpace(answer))
-            return text;
-        if (answer.Length > PreviousAnswerMaxChars)
-            answer = answer[..(char.IsHighSurrogate(answer[PreviousAnswerMaxChars - 1]) ? PreviousAnswerMaxChars - 1 : PreviousAnswerMaxChars)];
-        return $"{text}\n\nThe answer given to it:\n{answer}";
-    }
+    /// <summary>The job's prompt followed by the earlier conversation, for the lead and the integration repair.</summary>
+    private static string WithConversation(string prompt, string? context) =>
+        string.IsNullOrWhiteSpace(context) ? prompt : $"{prompt}\n\n{SubtaskPrompt.ConversationBlock(context)}";
 
     /// <summary>True when every subtask, including those kept by a resume, succeeded without changing any file.</summary>
     private async Task<bool> ChangedNothingAsync(string jobId)
@@ -243,12 +222,12 @@ public sealed class JobRunner(
     }
 
     /// <summary>The single-subtask plan used when the user skips the lead.</summary>
-    private static Plan SyntheticPlan(JobCreated job, string prompt)
+    private static Plan SyntheticPlan(JobCreated job)
     {
         var line = string.Join(' ', job.Prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         var title = line.Length <= 80 ? line : line[..77].TrimEnd() + "...";
         return new Plan([
-            new Subtask("main", title, prompt, [], [],
+            new Subtask("main", title, job.Prompt, [], [],
                 "The request is done and the build and tests pass.", job.AllowedWorkers[0]),
         ]);
     }
@@ -258,8 +237,9 @@ public sealed class JobRunner(
     /// once) and writes the terminal event. Branches are never deleted.
     /// </summary>
     private async Task IntegrateAndFinishAsync(
-        string jobId, JobCreated job, Plan plan, ScheduleResult result, CancellationToken ct, CancellationToken shutdown)
+        string jobId, JobCreated job, Plan plan, ScheduleResult result, string? context, CancellationToken ct, CancellationToken shutdown)
     {
+        var originalPrompt = WithConversation(job.Prompt, context);
         var ordered = TopologicalBranches(jobId, plan, result.Completed);
         var workerOf = plan.Subtasks.ToDictionary(s => JobScheduler.BranchName(jobId, s.Id), s => s.Worker);
         var defaultWorker = plan.Subtasks.FirstOrDefault(s => result.Completed.Contains(s.Id))?.Worker ?? job.AllowedWorkers.FirstOrDefault() ?? "";
@@ -279,7 +259,7 @@ public sealed class JobRunner(
         {
             var conflictBranch = outcome.ConflictBranch ?? throw new InvalidOperationException("The integration conflict has no branch.");
             var request = new RepairRequest(
-                jobId, null, RepairKind.IntegrationConflict, job.RepoPath, branch, job.Prompt,
+                jobId, null, RepairKind.IntegrationConflict, job.RepoPath, branch, originalPrompt,
                 workerOf.GetValueOrDefault(conflictBranch, defaultWorker), job.BuildCommand ?? "",
                 [], [], outcome.ConflictFiles, conflictBranch);
             var repair = await repairEngine.RepairAsync(request, logger, ct).ConfigureAwait(false);
@@ -315,7 +295,7 @@ public sealed class JobRunner(
             if (!verification.Passed)
             {
                 var request = new RepairRequest(
-                    jobId, null, RepairKind.IntegrationTest, job.RepoPath, branch, job.Prompt, defaultWorker, testCommand,
+                    jobId, null, RepairKind.IntegrationTest, job.RepoPath, branch, originalPrompt, defaultWorker, testCommand,
                     [], verification.OutputTail, [], null);
                 var repair = await repairEngine.RepairAsync(request, logger, ct).ConfigureAwait(false);
                 if (!repair.Succeeded || repair.Commit is null)

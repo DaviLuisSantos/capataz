@@ -10,7 +10,7 @@ namespace Capataz.Core.Stats;
 /// How often each worker's recent tasks succeeded, read from the event log. A run counts as a success when the task was
 /// approved; as a failure when it was rejected, timed out, hit the step limit, changed nothing, or belongs to a job
 /// whose first test failed. Anything else (cancelled, interrupted, internal errors, merge conflicts, a change that
-/// needed no change) says nothing about the worker and is left out.
+/// needed no change, work delivered only in part) says nothing about the worker and is left out.
 /// </summary>
 public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> options, TimeProvider time) : IWorkerHistory
 {
@@ -112,7 +112,7 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
         {
             case EventTypes.TaskCompleted:
                 var completed = end.GetPayload<TaskCompleted>();
-                return completed.NoChanges ? null : completed.Approved && !jobTestFailed;
+                return completed.NoChanges || completed.Partial is not null ? null : completed.Approved && !jobTestFailed;
             case EventTypes.TaskFailed:
                 return IsWorkerFailure(end.GetPayload<TaskFailed>().Reason, question) ? false : null;
             default:

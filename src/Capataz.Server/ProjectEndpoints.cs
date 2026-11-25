@@ -1,4 +1,6 @@
 using System.Net;
+using System.Text.Json.Serialization;
+using Capataz.Core.Git;
 using Capataz.Core.Projects;
 
 namespace Capataz.Server;
@@ -8,6 +10,9 @@ public sealed record FolderRequest(string? Path);
 public sealed record SaveProjectRequest(string? Path, string? TestCommand, string? BuildCommand);
 
 public sealed record PickFolderRequest(string? InitialPath);
+
+/// <param name="Behind">Always written, also as null.</param>
+public sealed record RemoteResponse([property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] RemoteBehind? Behind);
 
 /// <summary>Endpoints the web UI uses to remember folders and per-project commands (/ui/...).</summary>
 public static class ProjectEndpoints
@@ -20,6 +25,7 @@ public static class ProjectEndpoints
         ui.MapGet("/project", GetProjectAsync);
         ui.MapPut("/project", PutProjectAsync);
         ui.MapPost("/pick-folder", PickFolderAsync);
+        ui.MapGet("/remote", GetRemoteAsync);
         return app;
     }
 
@@ -79,6 +85,14 @@ public static class ProjectEndpoints
             default:
                 return Results.NoContent();
         }
+    }
+
+    private static async Task<IResult> GetRemoteAsync(string? path, RemoteChecker remote, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["path"] = ["A pasta é obrigatória."] });
+        // A folder that is missing, not a repository or offline simply has no warning.
+        return Results.Ok(new RemoteResponse(await remote.CheckAsync(path.Trim().Trim('"'), ct)));
     }
 
     private static Task<ProjectInfo> InspectAsync(ProjectStore store, string raw, CancellationToken ct)

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Events;
+using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Workers;
 
@@ -293,6 +294,62 @@ public class JobProjectionTests
         Assert.Null(s.SuggestedMergeCommand);
         Assert.Empty(s.LastTestOutput);
         Assert.Equal(new CostByRole(0.1m, 0m, 0m, 0m), s.CostByRole);
+    }
+
+    [Fact]
+    public void Completed_job_gathers_what_its_subtasks_left()
+    {
+        var events = new List<TaskEvent>
+        {
+            Created(),
+            PlanCreated(TwoSubtasks(), Lead(1, 1, 0m)),
+            E(EventTypes.TaskCompleted, new TaskCompleted(true, Partial: "item 64"), 3, "ta", "a"),
+            E(EventTypes.TaskCompleted, new TaskCompleted(true, Partial: "item 65"), 4, "tb", "b"),
+        };
+        Assert.Null(JobProjection.Fold(events, T0).Partial);
+
+        events.Add(E(JobEventTypes.JobCompleted, new JobCompleted(false, ["a", "b"], []), 5));
+        var s = JobProjection.Fold(events, T0);
+
+        Assert.Equal(["item 64", "item 65"], s.Subtasks.Select(x => x.Partial!));
+        Assert.Equal("a: item 64; b: item 65", s.Partial);
+    }
+
+    [Fact]
+    public void A_single_subtask_gives_its_reason_as_it_is_and_the_answer_loses_the_status_line()
+    {
+        var plan = new Plan([new Subtask("a", "A", "desc", ["a.txt"], [], "ok", "dsh")]);
+        var s = JobProjection.Fold([
+            E(JobEventTypes.JobCreated,
+                new JobCreated("C:/repo", "why?", null, null, ["dsh"], "HEAD", "abc", false, Question: true,
+                    ContextCut: true, Behind: new RemoteBehind("origin/main", "def")), 0),
+            PlanCreated(plan),
+            E(EventTypes.WorkerFinished,
+                new WorkerFinished(0, null, 1, false, false, "Half of it.\n\nSTATUS: partial - the other half"), 2, "ta", "a"),
+            E(EventTypes.TaskCompleted, new TaskCompleted(true, false, Partial: "the other half"), 3, "ta", "a"),
+            E(JobEventTypes.JobCompleted, new JobCompleted(false, ["a"], []), 4),
+        ], T0);
+
+        Assert.Equal("Half of it.", s.Answer);
+        Assert.Equal("the other half", s.Partial);
+        Assert.True(s.ContextCut);
+        Assert.Equal(new RemoteBehind("origin/main", "def"), s.Behind);
+    }
+
+    [Fact]
+    public void A_message_that_is_only_the_status_line_is_not_an_answer()
+    {
+        var s = JobProjection.Fold([
+            E(JobEventTypes.JobCreated,
+                new JobCreated("C:/repo", "why?", null, null, ["dsh"], "HEAD", "abc", false, Question: true), 0),
+            PlanCreated(TwoSubtasks()),
+            E(EventTypes.WorkerFinished, new WorkerFinished(0, null, 1, false, false, "STATUS: complete"), 2, "ta", "a"),
+        ], T0);
+
+        Assert.Null(s.Answer);
+        Assert.Null(s.Partial);
+        Assert.False(s.ContextCut);
+        Assert.Null(s.Behind);
     }
 
     [Fact]
