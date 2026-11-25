@@ -159,15 +159,33 @@ Comando de verificação da T4, igual nos dois braços: `cd web && npm ci && npm
   verificação; degrau 2 (Claude) terminou sem alterar nada. Não é defeito pontual: nenhum papel do Capataz instala
   dependência (backlog B5).
 
+### T4 repetida no Capataz após B5 (`f4d1f28`)
+
+Clone novo `arco-t4-capataz-r2` de `83e3636`, mesmo texto e mesmos comandos.
+
+| Estado | Conferência independente | Tempo | Custo (US$) | Tokens | Diff |
+|---|---|---|---|---|---|
+| ✅ completed | lint (o aviso antigo), build ok; 6 arquivos, 16 testes passam; nenhum skip | 8m58s | 0,3880 (lead 0,3202; escalonamento 0,0678) | 903.562 (out 14.084) | 15 arquivos, +1483 −44 |
+
+- Plano com uma subtarefa (`unit-tests`, codex). **B5 em uso:** depois do worker, `dependencies.synced` em `web`
+  (`npm install --package-lock-only ...`, ok, 8 s) e o `package-lock.json` entrou no commit `capataz: sync lockfiles`.
+  O build da subtarefa (`npm ci && npm run build`) passou.
+- Na integração, 1 de 16 testes falhou (erro de renderização). Reparo degrau 1 (codex) terminou sem mudar nada;
+  degrau 2 (Claude, US$ 0,068) corrigiu o helper `renderWithProviders` (providers via `wrapper`, para valerem no
+  `rerender`). Correção legítima: nenhum teste removido nem enfraquecido.
+- Cobertura menor que a do Claude Code (16 testes contra 59): helpers de quantidade, formato, datas e erros,
+  `LoginPage` (validação e 2FA, visibilidade do Google) e variantes do `HabitCheckInCard`. Fora do pedido: adicionou
+  `npm test` ao job de build do CI (`.github/workflows/deploy.yml`).
+
 ## Totais com as repetições
 
 | Braço | Execuções | Com entrega | Custo (US$) |
 |---|---|---|---|
-| Capataz | 6 (T1, T2, T3, T2 rep., T3 rep., T4) | 3 (T1, T2 rep., T3 rep.) | 2,07 |
+| Capataz | 7 (T1, T2, T3, T2 rep., T3 rep., T4, T4 rep.) | 4 (T1, T2 rep., T3 rep., T4 rep.) | 2,46 |
 | Claude Code | 5 (T1, T2 ×2, T3, T4) | 4 (T1, T2 2ª, T3, T4) | 12,02 |
 
-Por tarefa, na melhor execução de cada braço: T1 0,51 × 5,26; T2 0,50 × 1,22; T3 0,05 × 1,94; T4 sem entrega
-(0,36) × 2,27. Gasto desta segunda rodada: US$ 5,12.
+Por tarefa, na execução que entregou: T1 0,51 × 5,26; T2 0,50 × 1,22; T3 0,05 × 1,94; T4 0,39 × 2,27.
+Gasto da segunda rodada (repetições, T3 Claude Code, T4 e T4 repetida): US$ 5,51.
 
 ## O que este teste NÃO mede
 
