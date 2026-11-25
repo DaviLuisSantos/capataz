@@ -3,7 +3,7 @@ import { Composer } from './Composer';
 import { DiffView } from './DiffView';
 import { JobBlock } from './Job';
 import { statusOf } from './derive';
-import { baseName, clip, plural, usd4 } from './fmt';
+import { baseName, clip, looksLikeQuestion, plural, usd4 } from './fmt';
 import {
   activeProject, cancelJob, closePane, dialog, discardJob, drafts, ensureProject, escalatedFrom, focused, isDiscarded,
   isDraft, isMerged, jobData, jobsLoaded, liveSummary, mergeJob, newSession, panes, planOn, projectInfo, resumeJob,
@@ -20,6 +20,8 @@ export function Pane({ k }: { k: string }) {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
+  // null = automatic detection; a click or /pergunta pins the choice until the prompt is sent.
+  const [questionChoice, setQuestionChoice] = useState<boolean | null>(null);
   const [diffFor, setDiffFor] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const near = useRef(true);
@@ -47,9 +49,15 @@ export function Pane({ k }: { k: string }) {
 
   const reset = () => { setText(''); setError(''); setNote(''); };
 
-  const send = async (t: string, planOverride?: boolean) => {
+  // What the toggle shows follows what Enter would send: /pergunta turns it on, the plan commands with text turn it off.
+  const typed = text.trim();
+  const question = /^\/pergunta(\s|$)/i.test(typed) ? true
+    : /^\/(planejar|sem-plano)\s/i.test(typed) ? false
+      : questionChoice ?? (!typed.startsWith('/') && looksLikeQuestion(typed));
+
+  const send = async (t: string, planOverride?: boolean, asQuestion = false) => {
     setSending(true); setError(''); setNote('');
-    try { await sendPrompt(k, t, planOverride); setText(''); } catch (e) { fail(e); } finally { setSending(false); }
+    try { await sendPrompt(k, t, planOverride, asQuestion); setText(''); setQuestionChoice(null); } catch (e) { fail(e); } finally { setSending(false); }
   };
 
   const mergeNow = (id: string) => {
@@ -67,6 +75,7 @@ export function Pane({ k }: { k: string }) {
     switch (name) {
       case 'planejar': if (arg) { send(arg, true); return; } setPlan(true); reset(); setNote('Planejar ligado: o próximo pedido passa pelo Claude.'); return;
       case 'sem-plano': if (arg) { send(arg, false); return; } setPlan(false); reset(); setNote('Planejar desligado: execução direta.'); return;
+      case 'pergunta': if (arg) { send(arg, undefined, true); return; } setQuestionChoice(true); reset(); setNote('Pergunta ligada: o próximo pedido só responde, sem alterar arquivos.'); return;
       case 'novo': reset(); newSession(projectPath); return;
       case 'cancelar': if (!live || !last) { noRun(); return; } reset(); cancelJob(last.id).catch(fail); return;
       case 'retomar':
@@ -90,7 +99,7 @@ export function Pane({ k }: { k: string }) {
     const m = /^\/([^\s]*)(?:\s+([\s\S]*))?$/.exec(t);
     if (m) { run(m[1].toLowerCase(), (m[2] || '').trim()); return; }
     if (live) { setError('Há um pedido rodando nesta sessão. Use /cancelar para interromper.'); return; }
-    send(t);
+    send(t, undefined, question);
   };
 
   // header
@@ -123,6 +132,7 @@ export function Pane({ k }: { k: string }) {
       {(error || note) && <p class={`pane-msg ${error ? 't-bad' : 't-ok'}`} role={error ? 'alert' : 'status'}>{error || note}</p>}
 
       <Composer k={k} thread={thread} value={text} onValue={setText} onSubmit={submit} sending={sending} disabledHint={disabledHint}
+        question={question} onQuestion={setQuestionChoice}
         onPickProject={(p) => { if (isDraft(k)) { drafts.value = { ...drafts.value, [k]: { projectPath: p } }; activeProject.value = p; ensureProject(p); } }} />
 
       {diffFor && <DiffView id={diffFor} onClose={() => setDiffFor(null)} />}
@@ -146,7 +156,7 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
           <p>Depois de entregue, escreva na mesma sessão para continuar de onde ela parou.</p>
         </>
       )}
-      <p>Digite <code>/</code> para ver os comandos: /planejar, /sem-plano, /diff, /merge, /descartar, /retomar, /cancelar, /novo.</p>
+      <p>Digite <code>/</code> para ver os comandos: /planejar, /sem-plano, /pergunta, /diff, /merge, /descartar, /retomar, /cancelar, /novo.</p>
       <p class="muted">{planOn.value ? 'O lead monta um plano antes de executar.' : 'Execução direta, sem plano (mais barato).'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
     </div>
   );

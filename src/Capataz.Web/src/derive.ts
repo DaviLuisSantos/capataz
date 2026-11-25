@@ -44,7 +44,7 @@ export const summaryOf = (j: JobState): JobSummary => ({
   id: j.id, status: j.status, repoPath: j.repoPath, prompt: j.prompt, estimatedCostUsd: j.estimatedCostUsd,
   durationMs: j.durationMs, createdAt: j.createdAt, isTerminal: j.isTerminal, reason: j.reason, failureKind: j.failureKind,
   skipPlan: j.skipPlan, unverified: j.unverified, escalatedTo: j.escalatedTo, continuesFrom: j.continuesFrom,
-  integrationBranch: j.integrationBranch,
+  integrationBranch: j.integrationBranch, question: j.question, warning: j.warning,
 });
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {
@@ -62,6 +62,8 @@ export interface StatusInfo {
 export function statusOf(j: JobSummary, replanned = false): StatusInfo {
   switch (j.status) {
     case 'completed':
+      if (j.warning) return { text: 'entregue com aviso', tone: 'warn' };
+      if (j.question) return { text: 'respondido', tone: 'ok' };
       return j.unverified ? { text: 'sem verificação', tone: 'warn' } : { text: 'aprovado', tone: 'ok' };
     case 'failed':
       if (j.escalatedTo) return { text: 'replanejado', tone: 'info' };
@@ -110,9 +112,11 @@ export interface Step {
   state: StepState;
 }
 
-/** The pipeline strip: plan, subtasks, integration, verification. */
+/** The pipeline strip: plan, subtasks, integration, verification. A question only has its answer. */
 export function pipeline(j: JobState, evs: JobEvent[]): Step[] {
   const term = j.isTerminal;
+  if (j.question)
+    return [{ label: 'resposta', state: j.status === 'completed' ? 'done' : term ? 'bad' : 'run' }];
   const plan: Step = j.skipPlan
     ? { label: 'sem plano', state: 'skip' }
     : j.plan

@@ -46,17 +46,24 @@ public sealed class JobService(
             Error("prompt", "A prompt is required.");
         // The test command is optional: without one the job skips the final verification and ends "completed, unverified".
 
+        // A question only reads the repository: it never plans, verifies or escalates.
+        var question = request.Question ?? false;
+        if (question && (request.PlanOnly ?? false))
+            Error("question", "A question cannot be plan-only.");
+
         // Without an explicit choice, the classifier skips planning for small single-action requests (and then also
         // retries them through the lead if they fail). A plan-only job exists to produce a plan, so it is never skipped.
-        var autoSkipped = request.SkipPlan is null
+        var autoSkipped = !question
+            && request.SkipPlan is null
             && !(request.PlanOnly ?? false)
             && (options?.Value.Lead.AutoSkipPlan ?? false)
             && !string.IsNullOrWhiteSpace(request.Prompt)
             && PlanHeuristic.ShouldSkipPlan(request.Prompt, out _);
-        var skipPlan = request.SkipPlan ?? autoSkipped;
-        var escalateOnFailure = request.EscalateOnFailure ?? autoSkipped;
+        var skipPlan = question || (request.SkipPlan ?? autoSkipped);
+        var escalateOnFailure = !question && (request.EscalateOnFailure ?? autoSkipped);
 
         // A continuation starts from the integration branch of a finished job and inherits its repo, commands and workers.
+        // A finished question has no integration branch: only its repo (and the base it continued from) carries over.
         JobState? previous = null;
         if (!string.IsNullOrWhiteSpace(request.ContinuesFrom))
         {
@@ -66,19 +73,20 @@ public sealed class JobService(
                 Error("continuesFrom", $"No job with id '{id}'.");
             else if (previous.Status != JobStatus.Completed || previous.PlanOnly)
                 Error("continuesFrom", $"Job '{id}' did not complete, so it cannot be continued.");
-            else if (previous.IntegrationBranch is null || previous.IntegrationCommit is null)
+            else if (!previous.Question && (previous.IntegrationBranch is null || previous.IntegrationCommit is null))
                 Error("continuesFrom", $"Job '{id}' has no integration branch to continue from.");
-            else if (!await worktrees.BranchExistsAsync(previous.RepoPath, previous.IntegrationBranch, ct).ConfigureAwait(false))
+            else if (CarriedBranch(previous) is { } carried
+                && !await worktrees.BranchExistsAsync(previous.RepoPath, carried, ct).ConfigureAwait(false))
                 Error("continuesFrom", $"The integration branch of job '{id}' no longer exists.");
             if (errors.ContainsKey("continuesFrom"))
                 previous = null;
         }
-        var continuing = previous is not null;
 
         var allowed = new List<string>();
         IReadOnlyList<string> candidates = request.AllowedWorkers is { Count: > 0 } requested
             ? requested
-            : continuing ? previous!.AllowedWorkers
+            : question ? ["dsh"]
+            : previous is { Question: false } ? previous.AllowedWorkers
             : skipPlan ? ["dsh"] : DefaultAllowedWorkers;
         foreach (var name in candidates)
         {
@@ -94,25 +102,33 @@ public sealed class JobService(
         string? repoRoot = null;
         string? baseCommit = null;
         var baseRef = string.IsNullOrWhiteSpace(request.BaseRef) ? "HEAD" : request.BaseRef.Trim();
-        if (continuing)
+        var repoPath = previous?.RepoPath ?? request.RepoPath;
+        if (previous is { Question: false })
         {
-            repoRoot = previous!.RepoPath;
+            repoRoot = previous.RepoPath;
             baseRef = previous.IntegrationBranch!;
             baseCommit = previous.IntegrationCommit!;
         }
-        else if (!string.IsNullOrWhiteSpace(request.ContinuesFrom))
+        else if (previous is { ContinuesFrom: not null } && previous.BaseRef != "HEAD")
+        {
+            // A question that continued another job: the next job starts where the question started.
+            repoRoot = previous.RepoPath;
+            baseRef = previous.BaseRef;
+            baseCommit = previous.BaseCommit;
+        }
+        else if (previous is null && !string.IsNullOrWhiteSpace(request.ContinuesFrom))
         {
             // The continuation was rejected above; there is nothing more to validate.
         }
-        else if (string.IsNullOrWhiteSpace(request.RepoPath))
+        else if (string.IsNullOrWhiteSpace(repoPath))
             Error("repoPath", "repoPath is required.");
-        else if (!Path.IsPathFullyQualified(request.RepoPath))
+        else if (!Path.IsPathFullyQualified(repoPath))
             Error("repoPath", "repoPath must be an absolute path.");
         else
         {
-            repoRoot = await worktrees.GetRepositoryRootAsync(request.RepoPath, ct).ConfigureAwait(false);
+            repoRoot = await worktrees.GetRepositoryRootAsync(repoPath, ct).ConfigureAwait(false);
             if (repoRoot is null)
-                Error("repoPath", $"'{request.RepoPath}' is not a git repository.");
+                Error("repoPath", $"'{repoPath}' is not a git repository.");
             else
             {
                 baseCommit = await worktrees.ResolveCommitAsync(repoRoot, baseRef, ct).ConfigureAwait(false);
@@ -127,8 +143,8 @@ public sealed class JobService(
         var job = new JobCreated(
             repoRoot!,
             request.Prompt!,
-            string.IsNullOrWhiteSpace(request.TestCommand) ? previous?.TestCommand : request.TestCommand.Trim(),
-            string.IsNullOrWhiteSpace(request.BuildCommand) ? previous?.BuildCommand : request.BuildCommand.Trim(),
+            question ? null : string.IsNullOrWhiteSpace(request.TestCommand) ? previous?.TestCommand : request.TestCommand.Trim(),
+            question ? null : string.IsNullOrWhiteSpace(request.BuildCommand) ? previous?.BuildCommand : request.BuildCommand.Trim(),
             allowed,
             baseRef,
             baseCommit!,
@@ -136,9 +152,16 @@ public sealed class JobService(
             request.ForceClaude ?? false,
             skipPlan,
             escalateOnFailure,
-            ContinuesFrom: previous?.Id);
+            ContinuesFrom: previous?.Id,
+            Question: question);
         return await CreateFromAsync(job, ct).ConfigureAwait(false);
     }
+
+    /// <summary>The integration branch a continuation of <paramref name="previous"/> builds on, if it builds on one.</summary>
+    private static string? CarriedBranch(JobState previous) =>
+        !previous.Question ? previous.IntegrationBranch
+        : previous.ContinuesFrom is not null && previous.BaseRef.StartsWith("capataz/", StringComparison.Ordinal) ? previous.BaseRef
+        : null;
 
     /// <summary>Writes job.created for an already validated job and starts it (the repository is not checked again).</summary>
     public async Task<JobState> CreateFromAsync(JobCreated job, CancellationToken ct = default)

@@ -16,7 +16,8 @@ public sealed record ScheduleResult(
 /// <summary>
 /// Starts every subtask whose dependencies succeeded. Concurrency is not limited here: the shared task queue does that.
 /// A subtask that fails its build or changes nothing is handed to the repair engine; if that fails too, the
-/// subtask fails with reason <c>needs_human</c>. Does not write the job's terminal events.
+/// subtask fails with reason <c>needs_human</c>. Subtasks of a question job are never repaired.
+/// Does not write the job's terminal events.
 /// </summary>
 public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null)
 {
@@ -78,7 +79,8 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
                         MergeBranchesFor(s, byId, topo, branchOf),
                         // A subtask that does not compile on its own is checked only at integration.
                         s.VerifyAlone ? job.BuildCommand : null,
-                        timeoutSeconds);
+                        timeoutSeconds,
+                        job.Question);
                     running[StartAsync(request, job, ct)] = id;
                 }
             }
@@ -164,7 +166,7 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
             }
 
             var outcome = await runner.RunAsync(request, ct).ConfigureAwait(false);
-            if (outcome.Succeeded || !IsRepairable(outcome) || ct.IsCancellationRequested)
+            if (outcome.Succeeded || job.Question || !IsRepairable(outcome) || ct.IsCancellationRequested)
                 return new Attempt(outcome, null);
             return new Attempt(await RepairAsync(request, outcome, ct).ConfigureAwait(false), null);
         }

@@ -23,6 +23,7 @@ public sealed class CliArgs
         ["plan"] = ["run"],
         ["include-uncommitted"] = ["run"],
         ["force-claude"] = ["run", "chat"],
+        ["question"] = ["run"],
         ["help"] = ["*"],
     };
 
@@ -148,7 +149,7 @@ public sealed class CliArgs
           run "<request>"            Plan and run a job in the current repository
           chat                       Interactive session in the current repository (also: capataz with no arguments
                                      in a terminal): each request is a job, the next one continues from it;
-                                     /ajuda lists the slash commands (/status /diff /merge /descartar /novo ... /sair)
+                                     /ajuda lists the slash commands (/status /diff /merge /pergunta /novo ... /sair)
           list                       List recent jobs
           status [id]                Show a job (or the server health when no id)
           diff <id>                  Print the integration diff of a job
@@ -169,6 +170,8 @@ public sealed class CliArgs
           --worker <name>            Skip the lead: run one task with this worker (needs --test)
           --include-uncommitted      Include uncommitted and untracked files (temporary commit)
           --force-claude             Ignore the Claude call limits for this job
+          --question                 Read-only job: answer the request without changing, building or testing
+                                     anything (not with --plan-only or --worker)
 
         Environment: CAPATAZ_URL (default http://127.0.0.1:5317)
         """;

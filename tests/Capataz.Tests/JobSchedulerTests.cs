@@ -161,7 +161,7 @@ public class JobSchedulerTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync(2, new FakeWorkerOptions { Name = "fake-steps", FileName = "A.txt", StepLimitHit = true });
-        var (jobId, job) = await h.CreateJobAsync(repo);
+        var (jobId, job) = await h.CreateJobAsync(repo, "exit 1");
 
         var result = await h.Scheduler.RunAsync(jobId, P(S("A", "fake-steps")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
 

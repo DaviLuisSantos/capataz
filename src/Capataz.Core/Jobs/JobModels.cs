@@ -41,4 +41,5 @@ public sealed record CreateJobRequest(
     bool? ForceClaude = null,
     bool? SkipPlan = null,
     bool? EscalateOnFailure = null,
-    string? ContinuesFrom = null);
+    string? ContinuesFrom = null,
+    bool? Question = null);

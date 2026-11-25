@@ -132,6 +132,87 @@ public class InteractiveSessionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Pergunta_with_text_asks_a_question_and_prints_the_answer()
+    {
+        var (runner, server, stdout, _) = Setup("/pergunta what is pending?\n/sair\n");
+        server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(AnsweredQuestion("job-1", "nothing is pending"));
+
+        await runner.RunAsync(["chat"], CancellationToken.None);
+
+        var body = Assert.Single(JobPosts(server)).RootElement;
+        Assert.Equal("what is pending?", body.GetProperty("prompt").GetString());
+        Assert.True(body.GetProperty("question").GetBoolean());
+        Assert.Contains("nothing is pending", stdout.ToString());
+        Assert.DoesNotContain("/merge para trazer", stdout.ToString());
+    }
+
+    [Fact]
+    public async Task Pergunta_without_text_applies_to_the_next_request_only_and_the_session_continues_from_it()
+    {
+        var (runner, server, _, _) = Setup("/pergunta\nfirst\nsecond\n/sair\n");
+        server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(AnsweredQuestion("job-1", "answer"));
+
+        await runner.RunAsync(["chat"], CancellationToken.None);
+
+        var posts = JobPosts(server);
+        Assert.Equal(2, posts.Count);
+        Assert.True(posts[0].RootElement.GetProperty("question").GetBoolean());
+        Assert.False(posts[1].RootElement.TryGetProperty("question", out _));
+        Assert.Equal("job-1", posts[1].RootElement.GetProperty("continuesFrom").GetString());
+    }
+
+    [Fact]
+    public async Task Pergunta_after_a_delivered_job_continues_from_it()
+    {
+        var (runner, server, _, _) = Setup("first\n/pergunta why?\n/sair\n");
+
+        await runner.RunAsync(["chat"], CancellationToken.None);
+
+        var second = JobPosts(server)[1].RootElement;
+        Assert.True(second.GetProperty("question").GetBoolean());
+        Assert.Equal("job-1", second.GetProperty("continuesFrom").GetString());
+    }
+
+    [Fact]
+    public async Task A_question_does_not_send_the_configured_workers()
+    {
+        var (runner, server, _, _) = Setup("/pergunta why?\n/sair\n");
+
+        await runner.RunAsync(["chat", "--workers", "codex"], CancellationToken.None);
+
+        var body = Assert.Single(JobPosts(server)).RootElement;
+        Assert.False(body.TryGetProperty("allowedWorkers", out _));
+    }
+
+    [Fact]
+    public async Task A_step_limit_warning_is_reported_in_the_outcome()
+    {
+        var (runner, server, _, stderr) = Setup("first\n/sair\n");
+        server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", JobStatus.Completed) with
+            {
+                Subtasks =
+                [
+                    new SubtaskState
+                    {
+                        Id = "s1", Title = "t", Worker = "dsh", DependsOn = [],
+                        Status = SubtaskStatus.Succeeded, Warning = "step limit reached: partial work delivered",
+                    },
+                ],
+            });
+
+        await runner.RunAsync(["chat"], CancellationToken.None);
+
+        Assert.Contains("Aviso: step limit reached: partial work delivered", stderr.ToString());
+    }
+
+    private static JobState AnsweredQuestion(string id, string answer) =>
+        FakeCapatazHandler.Job(id, JobStatus.Completed) with
+        {
+            Question = true, Answer = answer, IntegrationBranch = null, SuggestedMergeCommand = null,
+        };
+
+    [Fact]
     public async Task Merge_calls_the_route_of_the_last_job_and_reports_it()
     {
         var (runner, server, stdout, _) = Setup("first\n/merge\n/sair\n");

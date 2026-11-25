@@ -13,7 +13,7 @@ namespace Capataz.Core.Orchestration;
 
 /// <summary>
 /// Runs one task end to end: worktree → worker (edits only) → commit → verify in a clean worktree → cleanup.
-/// Every step is recorded as a durable event.
+/// A read-only task stops after the worker: its answer is the result. Every step is recorded as a durable event.
 /// </summary>
 public sealed class TaskOrchestrator(
     IEventStore store,
@@ -126,6 +126,9 @@ public sealed class TaskOrchestrator(
         cancellationToken.ThrowIfCancellationRequested();
         if (result.TimedOut)
             return Failed($"Worker timed out after {state.TimeoutSeconds}s; process tree killed.");
+        // Nothing to commit, sync or verify: whatever the worktree holds is discarded with it.
+        if (WorkerPrompts.IsReadOnly(state.Prompt))
+            return ReadOnlyOutcome(result);
 
         var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Title, state.Prompt), cancellationToken).ConfigureAwait(false);
         if (commit is not null && dependencySync is not null)
@@ -141,32 +144,62 @@ public sealed class TaskOrchestrator(
             }
             commit = sync.Commit;
         }
-        if (result.StepLimitHit)
-        {
-            // Keep the partial work on the branch so a repair can continue from it.
-            if (commit is not null)
-                await AppendAsync(taskId, EventTypes.ChangesCommitted, new ChangesCommitted(commit.Commit, commit.Files)).ConfigureAwait(false);
-            return Failed($"{WorkerFailures.MaxSteps}: {result.FinalMessage ?? "step limit reached"}");
-        }
-
         if (commit is null)
         {
+            if (result.StepLimitHit)
+                return StepLimitFailure(result.FinalMessage);
             return Failed(result.ExitCode == 0
                 ? "Worker finished without changing any file."
                 : $"Worker exited with code {result.ExitCode} without changing any file.");
         }
         await AppendAsync(taskId, EventTypes.ChangesCommitted, new ChangesCommitted(commit.Commit, commit.Files)).ConfigureAwait(false);
 
+        // At the step limit the partial work is delivered with a warning, unless verification rejects it.
+        var warning = result.StepLimitHit ? WorkerFailures.StepLimitWarning : null;
+
         // No command: nothing to verify; the task is approved without verification.
         if (string.IsNullOrWhiteSpace(state.TestCommand))
-            return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false));
+            return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, warning));
 
-        await AppendAsync(taskId, EventTypes.VerifyStarted, new VerifyStarted(state.TestCommand, commit.Commit)).ConfigureAwait(false);
+        var passed = await VerifyAsync(state, state.TestCommand, commit.Commit, timeout, cancellationToken).ConfigureAwait(false);
+        // A rejected partial work stays on the branch, so a repair can continue from it.
+        if (!passed && result.StepLimitHit)
+            return StepLimitFailure(result.FinalMessage);
+        return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(passed, true, warning));
+    }
+
+    private static Terminal StepLimitFailure(string? message) =>
+        Failed($"{WorkerFailures.MaxSteps}: {message ?? "step limit reached"}");
+
+    /// <summary>A read-only task succeeds when the worker finished within its limits and answered.</summary>
+    private static Terminal ReadOnlyOutcome(WorkerResult result)
+    {
+        // The final message is the model's unfinished text here, not a failure reason.
+        if (result.StepLimitHit)
+            return StepLimitFailure(null);
+        var answered = !string.IsNullOrWhiteSpace(result.FinalMessage);
+        if (result.ExitCode != 0)
+        {
+            return Failed(answered
+                ? $"Worker exited with code {result.ExitCode}: {result.FinalMessage}"
+                : $"Worker exited with code {result.ExitCode} without an answer.");
+        }
+        return answered
+            ? new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false))
+            : Failed("Worker finished without an answer.");
+    }
+
+    /// <summary>Verifies the commit in a clean worktree, recording the start and the result.</summary>
+    private async Task<bool> VerifyAsync(
+        TaskState state, string command, string commit, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var taskId = state.Id;
+        await AppendAsync(taskId, EventTypes.VerifyStarted, new VerifyStarted(command, commit)).ConfigureAwait(false);
         var verification = await verifier.VerifyAsync(
             state.RepoPath,
-            commit.Commit,
+            commit,
             paths.VerifyWorktree(taskId),
-            state.TestCommand,
+            command,
             timeout,
             line =>
             {
@@ -182,8 +215,9 @@ public sealed class TaskOrchestrator(
             verification.TimedOut,
             (long)verification.Duration.TotalMilliseconds,
             verification.OutputTail)).ConfigureAwait(false);
-        return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(verification.Passed));
+        return verification.Passed;
     }
+
     private Task AppendAsync<T>(string taskId, string type, T payload) =>
         store.AppendAsync(taskId, type, payload, CancellationToken.None);
 

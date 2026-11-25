@@ -2,6 +2,7 @@ using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
+using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -9,7 +10,8 @@ namespace Capataz.Core.Jobs;
 
 /// <summary>
 /// Drives one job: asks the lead for a plan (up to two attempts), validates it, runs it, integrates the subtask branches,
-/// verifies the integration (repairing it when needed) and writes the terminal event.
+/// verifies the integration (repairing it when needed) and writes the terminal event. A question job only runs the
+/// plan: its branches are deleted and nothing is integrated, verified, repaired or escalated.
 /// </summary>
 public sealed class JobRunner(
     ILead lead,
@@ -33,6 +35,7 @@ public sealed class JobRunner(
 
     private const string CodexLeadName = "codex";
     private const int EscalationOutputLines = 30;
+    private const int PreviousAnswerMaxChars = 4000;
 
     private readonly GitClient _git = new();
 
@@ -56,8 +59,13 @@ public sealed class JobRunner(
 
             var result = await scheduler.RunAsync(jobId, plan, job, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded).ConfigureAwait(false);
             completed = result.Completed;
+            if (job.Question)
+                await DeleteSubtaskBranchesAsync(jobId, job.RepoPath, plan).ConfigureAwait(false);
+
             if (result.Cancelled)
                 await AppendCancelledAsync(jobId, completed, shutdown).ConfigureAwait(false);
+            else if (result.Succeeded && job.Question)
+                await AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, completed, [], null, null)).ConfigureAwait(false);
             else if (result.Succeeded)
                 await IntegrateAndFinishAsync(jobId, job, plan, result, ct, shutdown).ConfigureAwait(false);
             else
@@ -170,7 +178,8 @@ public sealed class JobRunner(
 
     /// <summary>
     /// The text handed to the lead and to the synthetic subtask: the user's prompt, plus the earlier request when this job
-    /// continues one (that request is already applied on the base this job starts from).
+    /// continues one (that request is already applied on the base this job starts from), or the earlier question and its
+    /// answer.
     /// </summary>
     private async Task<string> PromptForWorkersAsync(JobCreated job, CancellationToken ct)
     {
@@ -179,8 +188,35 @@ public sealed class JobRunner(
         var events = await store.ReadJobAsync(job.ContinuesFrom, 0, ct).ConfigureAwait(false);
         if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
             return job.Prompt;
-        var earlier = events[0].GetPayload<JobCreated>().Prompt;
-        return $"{job.Prompt}\n\nThis continues an earlier request that is already applied on this base: {earlier}";
+        var earlier = events[0].GetPayload<JobCreated>();
+        if (!earlier.Question)
+            return $"{job.Prompt}\n\nThis continues an earlier request that is already applied on this base: {earlier.Prompt}";
+
+        var text = $"{job.Prompt}\n\nThis continues an earlier question: {earlier.Prompt}";
+        // An answer that quotes the read-only instruction must not turn a change request into a read-only task.
+        var answer = JobProjection.Fold(events, DateTimeOffset.UtcNow).Answer?.Replace(WorkerPrompts.ReadOnly, "", StringComparison.Ordinal);
+        if (string.IsNullOrWhiteSpace(answer))
+            return text;
+        if (answer.Length > PreviousAnswerMaxChars)
+            answer = answer[..(char.IsHighSurrogate(answer[PreviousAnswerMaxChars - 1]) ? PreviousAnswerMaxChars - 1 : PreviousAnswerMaxChars)];
+        return $"{text}\n\nThe answer given to it:\n{answer}";
+    }
+
+    /// <summary>A question leaves nothing behind. A failed cleanup is logged and does not change the job's result.</summary>
+    private async Task DeleteSubtaskBranchesAsync(string jobId, string repo, Plan plan)
+    {
+        foreach (var subtask in plan.Subtasks)
+        {
+            var branch = JobScheduler.BranchName(jobId, subtask.Id);
+            try
+            {
+                await worktrees.DeleteBranchAsync(repo, branch, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Job {JobId} could not delete the branch {Branch}", jobId, branch);
+            }
+        }
     }
 
     /// <summary>The single-subtask plan used when the user skips the lead.</summary>
@@ -310,7 +346,7 @@ public sealed class JobRunner(
     /// </summary>
     private async Task EscalateAsync(string jobId, JobCreated job, string reason, IReadOnlyList<string> lastOutput)
     {
-        if (escalator is null || !job.SkipPlan || !job.EscalateOnFailure || !options.Value.Lead.EscalateSkipPlanFailures)
+        if (escalator is null || job.Question || !job.SkipPlan || !job.EscalateOnFailure || !options.Value.Lead.EscalateSkipPlanFailures)
             return;
 
         try

@@ -22,6 +22,7 @@ public sealed record SubtaskState
     public long? DurationMs { get; init; }
     public string? Reason { get; init; }
     public IReadOnlyList<string> Files { get; init; } = [];
+    public string? Warning { get; init; }
 }
 
 /// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2).</summary>
@@ -40,7 +41,17 @@ public sealed record JobState
     /// "Completed without verification": the job finished but had no test command, so nothing was tested. Distinct
     /// from an approved job; there is no automatic repair in this case.
     /// </summary>
-    public bool Unverified => Status == JobStatus.Completed && string.IsNullOrWhiteSpace(TestCommand);
+    public bool Unverified => !Question && Status == JobStatus.Completed && string.IsNullOrWhiteSpace(TestCommand);
+
+    /// <summary>A read-only job: it answers a question and changes nothing.</summary>
+    public bool Question { get; init; }
+
+    /// <summary>Question jobs only: the last final message of a worker, also when the job failed.</summary>
+    public string? Answer { get; init; }
+
+    /// <summary>First subtask warning of a completed job.</summary>
+    public string? Warning => Status == JobStatus.Completed
+        ? Subtasks.Select(s => s.Warning).FirstOrDefault(w => w is not null) : null;
 
     public required IReadOnlyList<string> AllowedWorkers { get; init; }
     public required string BaseRef { get; init; }
@@ -111,6 +122,7 @@ public static class JobProjection
         var escalationCost = 0m;
         var repairTokens = ZeroTokens;
         string? escalatedTo = null;
+        string? answer = null;
 
         foreach (var e in events.Skip(1))
         {
@@ -142,9 +154,13 @@ public static class JobProjection
                 status = plan is null ? JobStatus.Planning : JobStatus.Running;
                 subtasks = subtasks.Select(s => s.Status == SubtaskStatus.Succeeded
                     ? s
-                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null }).ToList();
+                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null }).ToList();
                 continue;
             }
+
+            // No continue: the subtask fold below also needs this event.
+            if (created.Question && e.Type == EventTypes.WorkerFinished)
+                answer = e.GetPayload<WorkerFinished>().FinalMessage ?? answer;
 
             if (e.Type == JobEventTypes.JobVerifyFinished)
             {
@@ -263,6 +279,8 @@ public static class JobProjection
             EscalatedFrom = created.EscalatedFrom,
             EscalatedTo = escalatedTo,
             ContinuesFrom = created.ContinuesFrom,
+            Question = created.Question,
+            Answer = answer,
             Plan = plan,
             AddedDependencies = added,
             PlanAttempts = attempts,
@@ -317,7 +335,7 @@ public static class JobProjection
             case EventTypes.TaskCompleted:
                 var tc = e.GetPayload<TaskCompleted>();
                 update(subtaskId, s => tc.Approved
-                    ? s with { Status = SubtaskStatus.Succeeded }
+                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning }
                     : s with { Status = SubtaskStatus.Failed, Reason = s.Reason ?? "rejected" });
                 break;
 

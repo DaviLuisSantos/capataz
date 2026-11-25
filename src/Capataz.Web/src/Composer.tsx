@@ -15,12 +15,14 @@ interface Props {
   onSubmit: () => void;
   sending: boolean;
   disabledHint: string | null;
+  question: boolean;
+  onQuestion: (on: boolean) => void;
   onPickProject: (path: string) => void;
   autoFocus?: boolean;
 }
 
 /** The slash-command menu opens while the text is "/word" and Enter runs the highlighted command. */
-export function Composer({ k, thread, value, onValue, onSubmit, sending, disabledHint, onPickProject }: Props) {
+export function Composer({ k, thread, value, onValue, onSubmit, sending, disabledHint, question, onQuestion, onPickProject }: Props) {
   const ta = useRef<HTMLTextAreaElement>(null);
   const [idx, setIdx] = useState(0);
   const [slashOff, setSlashOff] = useState(false);
@@ -101,10 +103,14 @@ export function Composer({ k, thread, value, onValue, onSubmit, sending, disable
               <option value="__add">+ Adicionar pasta…</option>
             </select>
           )}
+          <button type="button" role="switch" aria-checked={question} class={`pill toggle${question ? ' on' : ''}`}
+            title={question ? 'O DeepSeek responde sem alterar arquivos' : 'O pedido pode alterar arquivos'}
+            onClick={() => onQuestion(!question)}>pergunta</button>
           <button type="button" role="switch" aria-checked={planOn.value} class={`pill toggle${planOn.value ? ' on' : ''}`}
-            title={planOn.value ? 'O Claude monta um plano antes de executar' : 'Execução direta, sem plano (mais barato)'}
+            disabled={question}
+            title={question ? 'Pergunta não usa plano' : planOn.value ? 'O Claude monta um plano antes de executar' : 'Execução direta, sem plano (mais barato)'}
             onClick={() => setPlan(!planOn.value)}>{planOn.value ? 'plano ligado' : 'sem plano'}</button>
-          {info && !info.testCommand && info.isRepo && <span class="pill warn" title="Sem comando de teste: o pedido termina sem verificação">sem testes</span>}
+          {!question && info && !info.testCommand && info.isRepo && <span class="pill warn" title="Sem comando de teste: o pedido termina sem verificação">sem testes</span>}
           {info && !info.isRepo && <span class="pill bad">não é um repositório git</span>}
           <span class="grow" />
           <button type="button" class="send" aria-label="Enviar" disabled={sending || !value.trim()} onClick={onSubmit}>

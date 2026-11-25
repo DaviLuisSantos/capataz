@@ -19,6 +19,8 @@ export interface JobSummary {
   escalatedTo?: string | null;
   continuesFrom?: string | null;
   integrationBranch?: string | null;
+  question?: boolean;
+  warning?: string | null;
 }
 
 export interface TokenUsage {
@@ -38,6 +40,7 @@ export interface SubtaskState {
   costUsd?: number | null;
   reason?: string | null;
   files: string[];
+  warning?: string | null;
 }
 
 export interface PlanSubtask {
@@ -47,6 +50,7 @@ export interface PlanSubtask {
 }
 
 export interface JobState extends JobSummary {
+  answer?: string | null;
   testCommand?: string | null;
   buildCommand?: string | null;
   plan?: { subtasks: PlanSubtask[]; summary?: string | null; atomic?: boolean } | null;

@@ -99,7 +99,7 @@ public sealed class ClaudeWorkerOptions
 public sealed class DshOptions
 {
     public string Executable { get; set; } = "dsh";
-    public int MaxSteps { get; set; } = 40;
+    public int MaxSteps { get; set; } = 80;
     public ModelPrice Price { get; set; } = new();
 }
 
