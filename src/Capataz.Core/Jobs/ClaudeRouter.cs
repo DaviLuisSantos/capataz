@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Budget;
@@ -11,7 +12,7 @@ namespace Capataz.Core.Jobs;
 /// Routes a request with one cheap `claude -p` call without tools. Any failure (budget, missing CLI, timeout,
 /// unreadable answer) falls back to <see cref="RuleRouter"/>; the usage of a call that was made is always kept.
 /// </summary>
-public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = null) : IRouter
+public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = null, IRouteSignals? signals = null) : IRouter
 {
     public const string Source = "haiku";
 
@@ -24,6 +25,9 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
     public async Task<RouteDecision> DecideAsync(RouteRequest request, CancellationToken ct)
     {
         LeadUsage? usage = null;
+        var signalled = await ReadSignalsAsync(request.RepoPath, ct).ConfigureAwait(false);
+        // Filtered first, so the schema, the prompt and every fallback see the same candidates.
+        request = request with { Candidates = WithinQuota(request, signalled.Quotas) };
         try
         {
             if (budget is not null)
@@ -49,7 +53,7 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
                     "--safe-mode", "--no-session-persistence",
                 ],
                 WorkingDirectory = RealPath.Resolve(request.RepoPath),
-                StandardInput = BuildPrompt(request),
+                StandardInput = BuildPrompt(request, signalled, options.WarnAtPercent),
                 Environment = ClaudeEnvironment.Overrides(),
             };
 
@@ -85,6 +89,34 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         {
             return Rules(request, $"router failed: {e.Message}", usage);
         }
+    }
+
+    /// <summary>The signals only help the choice: failing to read them never costs the router's decision.</summary>
+    private async Task<RouteSignals> ReadSignalsAsync(string repoPath, CancellationToken ct)
+    {
+        if (signals is null)
+            return RouteSignals.Empty;
+        try
+        {
+            return await signals.GetAsync(repoPath, ct).ConfigureAwait(false);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return RouteSignals.Empty;
+        }
+    }
+
+    /// <summary>
+    /// The candidates that still have quota. All of them when the request fixed the workers or none would be left.
+    /// </summary>
+    private IReadOnlyList<string> WithinQuota(RouteRequest request, IReadOnlyList<QuotaSignal> quotas)
+    {
+        if (!request.AutoWorkers)
+            return request.Candidates;
+        var left = request.Candidates
+            .Where(c => !quotas.Any(q => Is(q.Worker, c) && q.UsedPercent >= options.AvoidAtPercent))
+            .ToList();
+        return left.Count > 0 ? left : request.Candidates;
     }
 
     /// <summary>
@@ -169,15 +201,19 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
     {
         if (budget is null || request.ForceClaude || !Is(decision.Worker, "claude"))
             return decision;
-        var codex = request.Candidates.FirstOrDefault(c => Is(c, "codex"));
-        if (codex is null)
+        // `codex` may be out because of its own quota; `dsh` has none.
+        var other = request.Candidates.FirstOrDefault(c => Is(c, "codex"))
+            ?? request.Candidates.FirstOrDefault(c => Is(c, "dsh"));
+        if (other is null)
             return decision;
 
         var status = await budget.GetStatusAsync(null, ct).ConfigureAwait(false);
         // The routing call is only recorded with the job, so it is added here.
         var refused = status.ClaudeCallsToday + 1 >= status.ClaudeCallsPerDay
             || status.ClaudeCallsThisWeek + 1 >= status.ClaudeCallsPerWeek;
-        return refused ? decision with { Worker = codex, Model = null } : decision;
+        return refused
+            ? decision with { Worker = other, Model = null, Effort = Is(other, "codex") ? decision.Effort : null }
+            : decision;
     }
 
     private static RouteDecision Rules(RouteRequest request, string reason, LeadUsage? usage) =>
@@ -200,7 +236,7 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         required = new[] { "question", "worker", "plan", "confident", "reason" },
     });
 
-    public static string BuildPrompt(RouteRequest request)
+    public static string BuildPrompt(RouteRequest request, RouteSignals? signals = null, double warnAtPercent = 75)
     {
         var p = new StringBuilder();
         p.AppendLine("You route requests of a system that runs coding agents on a git repository.");
@@ -228,6 +264,7 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         p.AppendLine("plan: true only for a broad change with independent parts that can be done separately. Never for a");
         p.AppendLine("question or a small or single change.");
         p.AppendLine("reason: one short sentence, in the language of the request.");
+        AppendSignals(p, request, signals ?? RouteSignals.Empty, warnAtPercent);
 
         if (!string.IsNullOrWhiteSpace(request.PreviousPrompt))
         {
@@ -244,6 +281,51 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         p.AppendLine(Clip(request.Prompt));
         p.AppendLine("</request>");
         return p.ToString();
+    }
+
+    private static void AppendSignals(StringBuilder p, RouteRequest request, RouteSignals signals, double warnAtPercent)
+    {
+        bool Candidate(string worker) => request.Candidates.Any(c => Is(c, worker));
+        var quotas = signals.Quotas.Where(q => Candidate(q.Worker)).ToList();
+        var history = signals.History.Where(h => Candidate(h.Worker)).ToList();
+
+        if (quotas.Count > 0)
+        {
+            p.AppendLine();
+            p.AppendLine("Subscription quota already used:");
+            foreach (var q in quotas)
+            {
+                var reset = q.ResetsAt is { } at
+                    ? ", resets " + at.ToString("yyyy-MM-dd HH:mm zzz", CultureInfo.InvariantCulture)
+                    : "";
+                p.AppendLine(string.Create(CultureInfo.InvariantCulture,
+                    $"- {q.Worker}: {q.UsedPercent:0.#}% used (window: {q.Window}{reset})"));
+                if (request.AutoWorkers && q.UsedPercent >= warnAtPercent)
+                    p.AppendLine($"  {q.Worker} is close to its limit: prefer another worker.");
+            }
+        }
+
+        if (history.Count > 0)
+        {
+            p.AppendLine();
+            p.AppendLine("Past runs of each worker (successful/total, median duration):");
+            foreach (var h in history)
+            {
+                var kind = h.Question ? "questions" : "changes";
+                var scope = h.ThisRepo ? "this repository" : "all repositories";
+                p.AppendLine($"- {h.Worker}, {kind}, {scope}: {h.Succeeded}/{h.Runs} ok, median {Duration(h.MedianDurationMs)}");
+            }
+            p.AppendLine("Use this history to choose: compare runs of the same kind as this request, this repository first.");
+        }
+
+        if (quotas.Count > 0 || history.Count > 0)
+            p.AppendLine("In reason, cite the quota or history signal that weighed in the choice, if any did.");
+    }
+
+    private static string Duration(long ms)
+    {
+        var seconds = (long)Math.Round(ms / 1000d);
+        return seconds < 60 ? $"{seconds}s" : $"{seconds / 60}m {seconds % 60}s";
     }
 
     private static string Clip(string text) =>

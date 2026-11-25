@@ -9,6 +9,7 @@ using Capataz.Core.Persistence;
 using Capataz.Core.Stats;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Capataz.Tests;
@@ -169,6 +170,24 @@ public class UiAndApiTests : IClassFixture<UiAndApiTests.Host>
         Assert.Null(status.MoneyLimitUsd);
         Assert.False(status.MoneyBlocked);
         Assert.False(status.ClaudeBlocked);
+    }
+
+    [Fact]
+    public async Task Codex_usage_reports_the_windows_of_the_reader()
+    {
+        using var factory = new CapatazFactory();
+        using var host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services => services.AddSingleton(
+            new CodexUsageReader(
+                _ => Task.FromResult("""{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":77,"windowDurationMins":43200}}}}"""),
+                TimeProvider.System))));
+        using var client = host.CreateClient();
+
+        var status = await client.GetFromJsonAsync<ClaudeUsageStatus>("/codex/usage", CapatazJson.Options);
+
+        Assert.NotNull(status);
+        Assert.Null(status.Error);
+        var window = Assert.Single(status.Windows);
+        Assert.Equal(("primary", 77d, "30 dias"), (window.Kind, window.UsedPercent, window.ResetsText));
     }
 
     [Fact]

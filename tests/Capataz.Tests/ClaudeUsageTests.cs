@@ -68,7 +68,44 @@ public class ClaudeUsageTests
         Assert.NotNull(status.Error);
     }
 
-    private sealed class ManualTime(DateTimeOffset now) : TimeProvider
+    [Fact]
+    public async Task Peek_ReturnsTheLastValueWithoutWaitingAndRefreshesInTheBackground()
+    {
+        var time = new ManualTime(Now);
+        var calls = 0;
+        var answer = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new ClaudeUsageReader(_ => { Interlocked.Increment(ref calls); return answer.Task; }, time);
+
+        Assert.Null(reader.Peek());
+        Assert.Null(reader.Peek());
+        answer.SetResult(Output(Report));
+        var first = await PeekUntil(reader, s => s is not null);
+        Assert.Equal(3, first.Windows.Count);
+        Assert.Same(first, reader.Peek());
+        Assert.Equal(1, Volatile.Read(ref calls));
+
+        answer = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        time.Now += ClaudeUsageReader.CacheFor;
+        Assert.Same(first, reader.Peek());
+        answer.SetException(new InvalidOperationException("falhou"));
+        var stale = await PeekUntil(reader, s => s?.Error is not null);
+        Assert.Equal("falhou", stale.Error);
+        Assert.Equal(3, stale.Windows.Count);
+        Assert.Equal(2, Volatile.Read(ref calls));
+    }
+
+    internal static async Task<ClaudeUsageStatus> PeekUntil(IUsageSource source, Func<ClaudeUsageStatus?, bool> done)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            var status = source.Peek();
+            if (done(status)) return status!;
+            await Task.Delay(10, limit.Token);
+        }
+    }
+
+    internal sealed class ManualTime(DateTimeOffset now) : TimeProvider
     {
         public DateTimeOffset Now = now;
         public override DateTimeOffset GetUtcNow() => Now;

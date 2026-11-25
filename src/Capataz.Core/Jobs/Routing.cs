@@ -2,7 +2,29 @@ using Capataz.Core.Events;
 
 namespace Capataz.Core.Jobs;
 
-public sealed record RouteRequest(string Prompt, string RepoPath, IReadOnlyList<string> Candidates, bool ForceClaude, string? PreviousPrompt = null);
+public sealed record RouteRequest(string Prompt, string RepoPath, IReadOnlyList<string> Candidates, bool ForceClaude, string? PreviousPrompt = null,
+    bool AutoWorkers = true);
+
+/// <summary>Highest usage of a worker's subscription limits.</summary>
+public sealed record QuotaSignal(string Worker, double UsedPercent, string Window, DateTimeOffset? ResetsAt);
+
+/// <summary>Past runs of a worker, for questions or changes, in this repository or in all of them.</summary>
+public sealed record HistorySignal(string Worker, bool Question, bool ThisRepo, int Runs, int Succeeded, long MedianDurationMs);
+
+public sealed record RouteSignals(IReadOnlyList<QuotaSignal> Quotas, IReadOnlyList<HistorySignal> History)
+{
+    public static readonly RouteSignals Empty = new([], []);
+}
+
+public interface IRouteSignals
+{
+    Task<RouteSignals> GetAsync(string repoPath, CancellationToken ct);
+}
+
+public interface IWorkerHistory
+{
+    Task<IReadOnlyList<HistorySignal>> GetAsync(string repoPath, CancellationToken ct);
+}
 
 public sealed record RouteDecision(bool Question, string Worker, string? Model, string? Effort, bool Plan,
     string Reason, string Source /* "haiku" | "rules" */, bool AutoWorkers = true, LeadUsage? Usage = null);

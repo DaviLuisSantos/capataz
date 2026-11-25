@@ -284,9 +284,13 @@ The server answers only to the hosts `127.0.0.1`, `localhost` and `[::1]` (421 o
 
 New routes: `GET /health`, `GET /jobs?limit=`, `GET /stats?from=&to=`, `GET /budget`, `POST /admin/stop`.
 
-**Claude usage.** The sidebar shows the 5-hour and weekly limits of the Claude subscription, served by
-`GET /claude/usage`. The server reads them with `claude -p "/usage"` (no model call), caches the answer for a minute
-and, if the call ever reaches a model, stops asking until the next restart.
+**Subscription usage.** The sidebar shows the limits of the Claude and Codex subscriptions, with an alert from 75%
+used. Claude's 5-hour and weekly limits are served by `GET /claude/usage`: the server reads them with
+`claude -p "/usage"` (no model call), caches the answer for a minute and, if the call ever reaches a model, stops asking
+until the next restart. Codex's windows are served by `GET /codex/usage`, in the same format
+(`{ windows, fetchedAt, error }`; `kind` is `primary` or `secondary` and `resetsText` is the window length): the server
+reads them from `codex app-server` (`account/rateLimits/read`, no model call) and caches them for a minute. A failed
+read keeps the last windows and reports `error`. DSH has no quota.
 
 **Web UI endpoints.** The screen remembers folders and per-project commands in `<DataDirectory>/ui-state.json`
 (never in your repository).
@@ -346,20 +350,38 @@ JSON schema, no tools, 30 s timeout) whether it is a **question** (read only) or
 - **Explicit fields win** (`question`, `skipPlan`, `allowedWorkers`, `model`, `effort`); the router only fills what is
   missing. It does not run with `planOnly`, when disabled, or when `question`, `skipPlan` and `allowedWorkers` are
   all given.
-- **Candidates** are `allowedWorkers`, or `dsh`, `codex` and `claude`. A direct job runs only the chosen worker and,
+- **Candidates** are `allowedWorkers`, or `dsh`, `codex` and `claude`, minus those out of quota when the request does
+  not fix the workers (see "Quotas and history"). A direct job runs only the chosen worker and,
   for a change, escalates to a plan if it fails. A planned job gives the lead `dsh` and `codex` (never `claude`
   automatically); choosing `claude` always runs directly.
 - **Model and effort:** Claude gets `sonnet` or `opus` and `low`, `medium` or `high`; Codex only an effort; DSH
   neither. They apply only to subtasks run by the chosen worker.
 - **Doubt and failure:** an unsure answer becomes a question. A failed, slow or unreadable call, or one the budget
-  refuses, falls back to local rules: a question, answered by `dsh`, without a plan.
+  refuses, falls back to local rules: a question, answered by `dsh`, without a plan. A failure to read quotas or
+  history does not discard the router's decision.
 - **Budget:** the router call and each `claude` worker run count as Claude calls. If the budget refuses a chosen
-  `claude` worker, `codex` is used.
+  `claude` worker, `codex` is used, or `dsh` when `codex` is not a candidate.
 
 The job state has `decision: { question, worker, model, effort, plan, reason, source }` (`source` is `haiku` or
 `rules`; the router's cost is added to the lead cost). The Web UI and the CLI show it as one line,
 `leitura|alteração · <worker>[ <model>][ <effort>] · direto|plano`, followed by ` · regras` when the local rules
 decided.
+
+**Quotas and history.** Besides the request, the router receives how much of each subscription is used and how each
+worker did recently, and is asked to cite in `reason` the signal that weighed in the choice.
+
+- **Quota:** for Claude, the most used window that is not specific to one model; for Codex, the most used of its two
+  windows; `dsh` has none. A worker at `AvoidAtPercent` or more is removed from the candidates before the choice; from
+  `WarnAtPercent` it stays and the router is told to prefer another. Both apply only when the request does not fix the
+  workers, and nothing is removed if no candidate would be left. A request never waits for a quota: the router uses the
+  last value read, which is refreshed in the background (the first read happens when the server starts). Without a
+  reading, quotas play no part.
+- **History:** the tasks finished in the last `HistoryDays` days, per worker, with questions and changes apart, for
+  this repository and for all of them: successful runs out of the total and the median duration. A group is shown only
+  with `HistoryMinRuns` runs or more. It only informs the router; the code never swaps a worker because of it.
+  A success is an approved task. A failure is a rejected task, a timeout, the step limit, a change that altered nothing
+  and gave no answer, or, in a job with a single subtask, a failed first job test. Cancelled and interrupted tasks,
+  unexpected errors, merge conflicts and changes that finished with `noChanges` are not counted.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -367,6 +389,10 @@ decided.
 | `Capataz:Router:Executable` | `claude` | The router CLI |
 | `Capataz:Router:Model` | `haiku` | Passed as `--model` |
 | `Capataz:Router:TimeoutSeconds` | `30` | Time limit of the call; beyond it the local rules decide |
+| `Capataz:Router:AvoidAtPercent` | `90` | A worker with this much of its quota used is not a candidate |
+| `Capataz:Router:WarnAtPercent` | `75` | From this much used, the router is told to prefer another worker |
+| `Capataz:Router:HistoryDays` | `30` | Days of history given to the router |
+| `Capataz:Router:HistoryMinRuns` | `3` | Fewer runs than this are not shown to the router |
 
 ### No file changed
 

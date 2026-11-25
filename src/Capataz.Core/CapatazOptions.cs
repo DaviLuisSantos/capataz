@@ -47,6 +47,17 @@ public sealed class RouterOptions
     public string Executable { get; set; } = "claude";
     public string Model { get; set; } = "haiku";
     public int TimeoutSeconds { get; set; } = 30;
+
+    /// <summary>A worker with this much of its quota used is not a candidate.</summary>
+    public double AvoidAtPercent { get; set; } = 90;
+
+    /// <summary>From this much of its quota used, the router is told to prefer another worker.</summary>
+    public double WarnAtPercent { get; set; } = 75;
+
+    public int HistoryDays { get; set; } = 30;
+
+    /// <summary>Fewer runs than this are not shown to the router.</summary>
+    public int HistoryMinRuns { get; set; } = 3;
 }
 
 /// <summary>

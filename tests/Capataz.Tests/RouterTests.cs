@@ -232,6 +232,101 @@ public class RouterTests
         Assert.Equal("rules", d.Source);
     }
 
+    private static ClaudeRouter Router(string exe, IRouteSignals signals) =>
+        new(new RouterOptions { Executable = exe, TimeoutSeconds = 30 }, signals: signals);
+
+    private static FakeSignals Quotas(params (string Worker, double Used)[] quotas) =>
+        new(new RouteSignals([.. quotas.Select(q => new QuotaSignal(q.Worker, q.Used, "30 dias", null))], []));
+
+    [Theory]
+    [InlineData(89.9, true, true)]
+    [InlineData(90, true, false)]
+    [InlineData(100, false, true)] // the request fixed the workers
+    public async Task A_worker_without_quota_is_not_a_candidate(double used, bool auto, bool kept)
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer(worker: "codex")));
+
+        var d = await Router(exe, Quotas(("codex", used)))
+            .DecideAsync(Request(dir.Path) with { AutoWorkers = auto }, CancellationToken.None);
+
+        Assert.Equal(kept ? "haiku" : "rules", d.Source);
+        Assert.Equal(kept ? "codex" : "dsh", d.Worker);
+        var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
+        Assert.Equal(kept, stdin.Contains("- codex: flat subscription"));
+        var args = File.ReadAllText(Path.Combine(dir.Path, "args.txt"));
+        Assert.Equal(kept, args.Contains("codex"));
+    }
+
+    [Fact]
+    public async Task The_fallback_skips_a_worker_without_quota()
+    {
+        using var dir = new TempDir("capataz-router");
+
+        var d = await Router(Path.Combine(dir.Path, "missing.exe"), Quotas(("codex", 95)))
+            .DecideAsync(Request(dir.Path, candidates: ["codex", "claude"]), CancellationToken.None);
+
+        Assert.Equal("claude", d.Worker);
+    }
+
+    [Fact]
+    public async Task No_candidate_is_removed_when_none_would_be_left()
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer(worker: "codex")));
+
+        var d = await Router(exe, Quotas(("codex", 99), ("claude", 92)))
+            .DecideAsync(Request(dir.Path, candidates: ["codex", "claude"]), CancellationToken.None);
+
+        Assert.Equal("haiku", d.Source);
+        Assert.Equal("codex", d.Worker);
+    }
+
+    [Fact]
+    public void Prompt_shows_quotas_and_history()
+    {
+        var reset = new DateTimeOffset(2026, 12, 1, 14, 30, 0, TimeSpan.Zero);
+        var signals = new RouteSignals(
+            [new("codex", 77.5, "30 dias", reset), new("claude", 20, "week", null)],
+            [new("dsh", false, true, 4, 3, 42_000), new("codex", true, false, 10, 9, 185_000)]);
+
+        var prompt = ClaudeRouter.BuildPrompt(Request("repo"), signals, warnAtPercent: 75);
+
+        Assert.Contains("- codex: 77.5% used (window: 30 dias, resets 2026-12-01 14:30 +00:00)", prompt);
+        Assert.Contains("codex is close to its limit: prefer another worker.", prompt);
+        Assert.Contains("- claude: 20% used (window: week)", prompt);
+        Assert.DoesNotContain("claude is close", prompt);
+        Assert.Contains("- dsh, changes, this repository: 3/4 ok, median 42s", prompt);
+        Assert.Contains("- codex, questions, all repositories: 9/10 ok, median 3m 5s", prompt);
+        Assert.Contains("cite the quota or history signal", prompt);
+    }
+
+    [Fact]
+    public void Prompt_shows_only_candidates_and_warns_only_automatic_choices()
+    {
+        var signals = new RouteSignals([new("codex", 80, "30 dias", null)], [new("claude", false, true, 3, 3, 1000)]);
+
+        var pinned = ClaudeRouter.BuildPrompt(Request("repo") with { AutoWorkers = false }, signals);
+        var other = ClaudeRouter.BuildPrompt(Request("repo", candidates: ["dsh"]), signals);
+
+        Assert.Contains("- codex: 80% used", pinned);
+        Assert.DoesNotContain("prefer another worker", pinned);
+        Assert.Equal(ClaudeRouter.BuildPrompt(Request("repo", candidates: ["dsh"])), other);
+    }
+
+    [Fact]
+    public async Task Failing_signals_do_not_discard_the_decision()
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer(worker: "codex")));
+
+        var d = await Router(exe, new FakeSignals(null)).DecideAsync(Request(dir.Path), CancellationToken.None);
+
+        Assert.Equal("haiku", d.Source);
+        Assert.Equal("codex", d.Worker);
+        Assert.DoesNotContain("quota", File.ReadAllText(Path.Combine(dir.Path, "stdin.txt")));
+    }
+
     [RealFact]
     public async Task Real_router_separates_questions_from_changes()
     {
@@ -254,6 +349,13 @@ public class RouterTests
             Assert.True(d.Source == "haiku", $"'{prompt}' fell back to rules: {d.Reason}");
             Assert.True(d.Question == question, $"'{prompt}' was routed with question={d.Question}: {d.Reason}");
         }
+    }
+
+    /// <summary>Fixed signals; null makes reading them fail.</summary>
+    private sealed class FakeSignals(RouteSignals? value) : IRouteSignals
+    {
+        public Task<RouteSignals> GetAsync(string repoPath, CancellationToken ct) =>
+            value is null ? throw new IOException("signals unavailable") : Task.FromResult(value);
     }
 
     /// <summary>Daily Claude call limit with a fixed number of calls already used.</summary>

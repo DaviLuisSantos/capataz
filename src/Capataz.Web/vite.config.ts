@@ -27,6 +27,7 @@ export default defineConfig({
       '/health': 'http://127.0.0.1:5317',
       '/budget': 'http://127.0.0.1:5317',
       '/claude': 'http://127.0.0.1:5317',
+      '/codex': 'http://127.0.0.1:5317',
       '/stats': 'http://127.0.0.1:5317',
     },
   },

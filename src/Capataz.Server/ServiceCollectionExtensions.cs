@@ -39,6 +39,17 @@ public static class ServiceCollectionExtensions
             var directory = sp.GetRequiredService<DataPaths>().Root;
             return new ClaudeUsageReader(ct => ClaudeUsageReader.RunClaudeAsync(executable, directory, ct), TimeProvider.System);
         });
+        services.AddSingleton(sp =>
+        {
+            var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CodexExecutable;
+            var directory = sp.GetRequiredService<DataPaths>().Root;
+            return new CodexUsageReader(ct => CodexUsageReader.RunCodexAsync(executable, directory, ct), TimeProvider.System);
+        });
+        services.AddSingleton<IWorkerHistory, WorkerHistory>();
+        services.AddSingleton<IRouteSignals>(sp => new RouteSignalsProvider(
+            sp.GetRequiredService<ClaudeUsageReader>(),
+            sp.GetRequiredService<CodexUsageReader>(),
+            sp.GetRequiredService<IWorkerHistory>()));
         services.AddSingleton(new GitClient());
         services.AddSingleton<WorktreeManager>();
         services.AddSingleton<ProjectStore>();
@@ -124,13 +135,15 @@ public static class ServiceCollectionExtensions
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
-            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, sp.GetService<IBudgetGuard>()));
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, sp.GetService<IBudgetGuard>(),
+            sp.GetService<IRouteSignals>()));
         services.AddSingleton<JobService>();
         services.AddSingleton<JobMerger>();
 
         // Hosted services start in order, and before the server accepts requests; they stop in reverse order,
         // so running jobs are interrupted (and their tasks cancelled) while the task runner is still alive.
         services.AddHostedService<InitializerHostedService>();
+        services.AddHostedService<UsageWarmUpHostedService>();
         services.AddHostedService<TaskRunnerHostedService>();
         services.AddHostedService<JobRunnerHostedService>();
         return services;
@@ -153,6 +166,19 @@ public static class ServiceCollectionExtensions
 internal sealed class InitializerHostedService(CapatazInitializer initializer) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken) => initializer.InitializeAsync(cancellationToken);
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>Starts the first reading of the quotas, so the router has it early; it does not hold the startup.</summary>
+internal sealed class UsageWarmUpHostedService(ClaudeUsageReader claude, CodexUsageReader codex) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        claude.Peek();
+        codex.Peek();
+        return Task.CompletedTask;
+    }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
