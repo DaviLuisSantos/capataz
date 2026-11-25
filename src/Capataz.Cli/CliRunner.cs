@@ -158,6 +158,9 @@ public sealed class CliRunner(
             return Usage("--question answers without a plan and cannot be combined with --plan-only.");
         if (question && args.Get("worker") is not null)
             return Usage("Use either --question or --worker, not both.");
+        var change = args.Has("change");
+        if (question && change)
+            return Usage("Use either --question or --change, not both.");
 
         var repo = RepoConfig.Load(WorkingDirectory); // InvalidDataException -> exit 2
         var settings = RunSettings.Resolve(args, repo, WorkingDirectory);
@@ -209,16 +212,16 @@ public sealed class CliRunner(
 
         return settings.SingleWorker is not null
             ? await RunSingleTaskAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false)
-            : await RunFullJobAsync(client, prompt, settings, baseRef, question, ct).ConfigureAwait(false);
+            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, ct).ConfigureAwait(false);
     }
 
-    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool question, CancellationToken ct)
+    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, CancellationToken ct)
     {
         var request = new CreateJobRequest(
-            WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, question && !s.ExplicitWorkers ? null : s.Workers, baseRef,
+            WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, question is true && !s.ExplicitWorkers ? null : s.Workers, baseRef,
             s.PlanOnly ? true : null, s.ForceClaude ? true : null,
             s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
-            Question: question ? true : null);
+            Question: question, Model: s.Model, Effort: s.Effort);
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine($"Job {created.Id} created.");
         return await FollowJobAsync(client, created.Id, ct).ConfigureAwait(false);
@@ -270,6 +273,8 @@ public sealed class CliRunner(
             worker = s.SingleWorker,
             testCommand = s.TestCommand,
             baseRef,
+            model = s.Model,
+            effort = s.Effort,
         }, ct).ConfigureAwait(false);
         var id = created.GetProperty("id").GetString()!;
         stdout.WriteLine($"Task {id} created ({s.SingleWorker}).");

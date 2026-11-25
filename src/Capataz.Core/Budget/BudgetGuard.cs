@@ -10,14 +10,6 @@ public sealed class BudgetGuard(IEventStore store, IOptions<CapatazOptions> opti
 {
     private const string ExceededReason = "budget_exceeded";
 
-    private static readonly string[] Types =
-    [
-        JobEventTypes.PlanCreated,
-        JobEventTypes.PlanRejected,
-        EventTypes.WorkerFinished,
-        JobEventTypes.RepairFinished,
-    ];
-
     // (kind, period key) pairs for which a warning has already been emitted.
     private readonly ConcurrentDictionary<(string Kind, string Period), bool> _warned = new();
 
@@ -113,7 +105,7 @@ public sealed class BudgetGuard(IEventStore store, IOptions<CapatazOptions> opti
         var from = UsageCollector.MonthStart(now);
         var week = UsageCollector.WeekStart(now);
         if (week < from) from = week;
-        var events = await store.ReadByTypesAsync(Types, from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+        var events = await store.ReadByTypesAsync(UsageCollector.UsageTypes, from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
         var started = await store.ReadByTypesAsync([EventTypes.WorkerStarted], from.AddDays(-2), DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
         return UsageCollector.Collect(events, started, budget);
     }

@@ -98,7 +98,8 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : I
         string prompt,
         TimeSpan timeLimit,
         Func<OutputLine, ValueTask> onProgress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        WorkerSettings? settings = null)
     {
         var exe = ExecutableResolver.Resolve(options.Executable)
             ?? throw new InvalidOperationException($"DSH executable '{options.Executable}' was not found on PATH.");

@@ -3,6 +3,22 @@
 export type JobStatus = 'planning' | 'planned' | 'running' | 'completed' | 'failed' | 'cancelled';
 export type SubtaskStatus = 'pending' | 'queued' | 'running' | 'verifying' | 'succeeded' | 'failed' | 'skipped' | 'cancelled';
 
+// Composer choices: "auto" sends nothing and the server decides.
+export type ModeChoice = 'auto' | 'read' | 'change';
+export type PlanChoice = 'auto' | 'plan' | 'direct';
+export type WorkerChoice = 'auto' | 'dsh' | 'codex' | 'claude';
+
+/** How the server routed a prompt. */
+export interface RouteDecision {
+  question: boolean;
+  worker: string;
+  model?: string | null;
+  effort?: string | null;
+  plan: boolean;
+  reason: string;
+  source: 'haiku' | 'rules';
+}
+
 export interface JobSummary {
   id: string;
   status: JobStatus;
@@ -21,6 +37,8 @@ export interface JobSummary {
   integrationBranch?: string | null;
   question?: boolean;
   warning?: string | null;
+  decision?: RouteDecision | null;
+  noChanges?: boolean;
 }
 
 export interface TokenUsage {

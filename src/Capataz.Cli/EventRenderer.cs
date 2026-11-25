@@ -28,7 +28,8 @@ public sealed class EventRenderer(TextWriter output)
         switch (type)
         {
             case JobEventTypes.JobCreated:
-                return $"job created (base {Str(p, "baseRef")})";
+                return $"job created (base {Str(p, "baseRef")})"
+                    + (Decision(p) is { } decision ? $"\n{decision}" : "");
             case JobEventTypes.PlanRequested:
                 return $"lead: planning (attempt {Int(p, "attempt")})";
             case JobEventTypes.PlanCreated:
@@ -86,6 +87,12 @@ public sealed class EventRenderer(TextWriter output)
                 return type;
         }
     }
+
+    /// <summary>The decision line of a <c>job.created</c> payload; null when it carries no decision.</summary>
+    public static string? Decision(JsonElement p) =>
+        p.ValueKind == JsonValueKind.Object && p.TryGetProperty("decision", out var d) && d.ValueKind == JsonValueKind.Object
+            ? Reports.DecisionLine(Bool(d, "question"), Str(d, "worker"), Str(d, "model"), Str(d, "effort"), Bool(d, "plan"), Str(d, "source"))
+            : null;
 
     private static string DescribePlan(JsonElement p)
     {

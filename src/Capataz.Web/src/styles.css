@@ -190,7 +190,8 @@ kbd { font-family: var(--mono); font-size: 10px; color: var(--muted); border: 1p
 .composer-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line-2); background: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pill.select { background: var(--line); padding-right: 6px; }
-.pill.toggle.on { color: var(--purple); border-color: var(--purple); }
+.pill.select.on { color: var(--purple); border-color: var(--purple); }
+.pill.select:disabled { opacity: .5; }
 .pill.warn { color: var(--orange); border-color: var(--orange); }
 .pill.bad { color: var(--red); border-color: var(--red); }
 .send { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--purple); color: var(--bg-3); display: inline-flex; align-items: center; justify-content: center; }

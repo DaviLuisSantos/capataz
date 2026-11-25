@@ -45,7 +45,9 @@ public sealed record TaskCreated(
     string BaseCommit,
     IReadOnlyList<string>? MergeBranches = null,
     string? Branch = null,
-    string? Title = null);
+    string? Title = null,
+    string? Model = null,
+    string? Effort = null);
 
 public sealed record WorktreeCreated(
     string Path,
@@ -86,7 +88,7 @@ public sealed record VerifyFinished(
     long DurationMs,
     IReadOnlyList<string> OutputTail);
 
-public sealed record TaskCompleted(bool Approved, bool Verified = true, string? Warning = null);
+public sealed record TaskCompleted(bool Approved, bool Verified = true, string? Warning = null, bool NoChanges = false);
 
 public sealed record TaskFailed(string Reason);
 

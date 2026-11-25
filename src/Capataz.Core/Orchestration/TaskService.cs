@@ -16,7 +16,9 @@ public sealed record CreateTaskRequest(
     string? Worker,
     string? TestCommand,
     int? TimeoutSeconds,
-    string? BaseRef);
+    string? BaseRef,
+    string? Model = null,
+    string? Effort = null);
 
 public sealed class TaskValidationException(IDictionary<string, string[]> errors)
     : Exception("The task request is invalid.")
@@ -100,7 +102,9 @@ public sealed class TaskService(IEventStore store, TaskQueue queue, WorkerRegist
             request.TestCommand!,
             request.TimeoutSeconds!.Value,
             baseRef,
-            baseCommit!), ct).ConfigureAwait(false);
+            baseCommit!,
+            Model: string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
+            Effort: string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim()), ct).ConfigureAwait(false);
         queue.Enqueue(taskId);
         return TaskProjection.Fold([created])!;
     }

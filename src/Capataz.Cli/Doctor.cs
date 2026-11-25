@@ -65,11 +65,11 @@ public static class Doctor
 
         var ok = true;
         ok &= await CheckAsync(stdout, "git", "git", ["--version"], [], null, ct);
-        ok &= await CheckAsync(stdout, "codex", codexName, ["--version"], ["exec", "--help"], ["--json", "--sandbox"], ct,
+        ok &= await CheckAsync(stdout, "codex", codexName, ["--version"], ["exec", "--help"], ["--json", "--sandbox", "--model", "--config"], ct,
             login: () => EnvSet("OPENAI_API_KEY") || FileInHome(".codex", "auth.json"));
         ok &= await CheckAsync(stdout, "dsh", dshName, ["--version"], [], null, ct);
         // ANTHROPIC_API_KEY does not count as a login: Capataz removes it from every claude process.
-        ok &= await CheckAsync(stdout, "claude", claudeName, ["--version"], ["--help"], ["--output-format", "--print"], ct,
+        ok &= await CheckAsync(stdout, "claude", claudeName, ["--version"], ["--help"], ["--output-format", "--print", "--model", "--effort", "--tools"], ct,
             login: () => EnvSet(ClaudeEnvironment.OAuthToken) || FileInHome(".claude", ".credentials.json") || FileInHome(".claude.json"));
         var stripped = ClaudeEnvironment.PresentInEnvironment();
         if (stripped.Count > 0)

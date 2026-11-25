@@ -33,9 +33,13 @@ public sealed class JobService(
     WorktreeManager worktrees,
     WorkerRegistry workers,
     JobRunnerHost host,
-    IOptions<CapatazOptions>? options = null)
+    IOptions<CapatazOptions>? options = null,
+    IRouter? router = null)
 {
     public static readonly IReadOnlyList<string> DefaultAllowedWorkers = ["dsh", "codex"];
+
+    /// <summary>What the router chooses from when the request names no worker.</summary>
+    private static readonly string[] RoutingCandidates = ["dsh", "codex", "claude"];
 
     public async Task<JobState> CreateAsync(CreateJobRequest request, CancellationToken ct = default)
     {
@@ -46,24 +50,13 @@ public sealed class JobService(
             Error("prompt", "A prompt is required.");
         // The test command is optional: without one the job skips the final verification and ends "completed, unverified".
 
-        // A question only reads the repository: it never plans, verifies or escalates.
-        var question = request.Question ?? false;
-        if (question && (request.PlanOnly ?? false))
+        var planOnly = request.PlanOnly ?? false;
+        if (planOnly && request.Question == true)
             Error("question", "A question cannot be plan-only.");
 
-        // Without an explicit choice, the classifier skips planning for small single-action requests (and then also
-        // retries them through the lead if they fail). A plan-only job exists to produce a plan, so it is never skipped.
-        var autoSkipped = !question
-            && request.SkipPlan is null
-            && !(request.PlanOnly ?? false)
-            && (options?.Value.Lead.AutoSkipPlan ?? false)
-            && !string.IsNullOrWhiteSpace(request.Prompt)
-            && PlanHeuristic.ShouldSkipPlan(request.Prompt, out _);
-        var skipPlan = question || (request.SkipPlan ?? autoSkipped);
-        var escalateOnFailure = !question && (request.EscalateOnFailure ?? autoSkipped);
-
         // A continuation starts from the integration branch of a finished job and inherits its repo, commands and workers.
-        // A finished question has no integration branch: only its repo (and the base it continued from) carries over.
+        // A finished question, or a job that changed no file, has no integration branch: only its repo (and the base it
+        // continued from) carries over.
         JobState? previous = null;
         if (!string.IsNullOrWhiteSpace(request.ContinuesFrom))
         {
@@ -73,7 +66,7 @@ public sealed class JobService(
                 Error("continuesFrom", $"No job with id '{id}'.");
             else if (previous.Status != JobStatus.Completed || previous.PlanOnly)
                 Error("continuesFrom", $"Job '{id}' did not complete, so it cannot be continued.");
-            else if (!previous.Question && (previous.IntegrationBranch is null || previous.IntegrationCommit is null))
+            else if (!ChangedNoFile(previous) && (previous.IntegrationBranch is null || previous.IntegrationCommit is null))
                 Error("continuesFrom", $"Job '{id}' has no integration branch to continue from.");
             else if (CarriedBranch(previous) is { } carried
                 && !await worktrees.BranchExistsAsync(previous.RepoPath, carried, ct).ConfigureAwait(false))
@@ -82,28 +75,18 @@ public sealed class JobService(
                 previous = null;
         }
 
-        var allowed = new List<string>();
-        IReadOnlyList<string> candidates = request.AllowedWorkers is { Count: > 0 } requested
-            ? requested
-            : question ? ["dsh"]
-            : previous is { Question: false } ? previous.AllowedWorkers
-            : skipPlan ? ["dsh"] : DefaultAllowedWorkers;
-        foreach (var name in candidates)
-        {
-            if (string.IsNullOrWhiteSpace(name) || workers.Find(name.Trim()) is not { } worker)
-            {
-                Error("allowedWorkers", $"Unknown worker '{name}'. Available: {string.Join(", ", workers.Names.Order())}.");
-                break;
-            }
-            if (!allowed.Contains(worker.Name))
-                allowed.Add(worker.Name);
-        }
+        // Workers named by the request, or inherited from the continued job. A routed choice is never inherited: the
+        // continuation is routed again.
+        var given = request.AllowedWorkers is { Count: > 0 } requested ? requested
+            : previous is not null && !ChangedNoFile(previous) && previous.Decision?.AutoWorkers != true ? previous.AllowedWorkers
+            : null;
+        List<string> allowed = given is null ? [] : ResolveWorkers(given, Error);
 
         string? repoRoot = null;
         string? baseCommit = null;
         var baseRef = string.IsNullOrWhiteSpace(request.BaseRef) ? "HEAD" : request.BaseRef.Trim();
         var repoPath = previous?.RepoPath ?? request.RepoPath;
-        if (previous is { Question: false })
+        if (previous is not null && !ChangedNoFile(previous))
         {
             repoRoot = previous.RepoPath;
             baseRef = previous.IntegrationBranch!;
@@ -111,7 +94,7 @@ public sealed class JobService(
         }
         else if (previous is { ContinuesFrom: not null } && previous.BaseRef != "HEAD")
         {
-            // A question that continued another job: the next job starts where the question started.
+            // A question (or a job without changes) that continued another job: the next job starts where it started.
             repoRoot = previous.RepoPath;
             baseRef = previous.BaseRef;
             baseCommit = previous.BaseCommit;
@@ -140,6 +123,69 @@ public sealed class JobService(
         if (errors.Count > 0)
             throw new JobValidationException(errors);
 
+        // The router only fills what the request left empty; it has nothing to do for a plan-only job.
+        RouteDecision? route = null;
+        if (router is not null && (options?.Value.Router.Enabled ?? true) && !planOnly
+            && (request.Question is null || request.SkipPlan is null || request.AllowedWorkers is not { Count: > 0 }))
+        {
+            // `claude` always runs directly, so it is not offered when the request asks for a plan.
+            IReadOnlyList<string> candidates = given is not null ? allowed
+                : [.. RoutingCandidates.Where(n => workers.Find(n) is not null && (request.SkipPlan != false || !IsClaude(n)))];
+            route = await router.DecideAsync(new RouteRequest(
+                request.Prompt!, repoRoot!, candidates, request.ForceClaude ?? false, previous?.Prompt), ct).ConfigureAwait(false);
+        }
+
+        // A question only reads the repository: it never plans, verifies or escalates. Asking for a plan means a change.
+        var question = request.Question ?? (request.SkipPlan != false && route?.Question == true);
+
+        // Without a router, the classifier skips planning for small single-action requests (and then also retries them
+        // through the lead if they fail). A plan-only job exists to produce a plan, so it is never skipped.
+        var autoSkipped = route is null
+            && !question
+            && request.SkipPlan is null
+            && !planOnly
+            && (options?.Value.Lead.AutoSkipPlan ?? false)
+            && PlanHeuristic.ShouldSkipPlan(request.Prompt!, out _);
+        // `claude` chosen by the router always runs directly.
+        var skipPlan = question
+            || (request.SkipPlan ?? (route is null ? autoSkipped : !route.Plan || (given is null && IsClaude(route.Worker))));
+        // A routed change that runs directly is retried through the lead if it fails.
+        var escalateOnFailure = !question && (request.EscalateOnFailure
+            ?? (route is null ? autoSkipped : skipPlan && (given is null || request.SkipPlan is null)));
+
+        if (given is null)
+        {
+            IReadOnlyList<string> chosen = !skipPlan ? DefaultAllowedWorkers : [route?.Worker ?? "dsh"];
+            allowed = ResolveWorkers(chosen, Error);
+            if (errors.Count > 0)
+                throw new JobValidationException(errors);
+        }
+
+        var model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim();
+        var effort = string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim();
+        RouteDecision? decision = null;
+        if (route is not null)
+        {
+            // A direct job runs on its first worker; the routed model and effort belong only to the routed one.
+            var worker = skipPlan ? allowed[0] : route.Worker;
+            var same = string.Equals(worker, route.Worker, StringComparison.OrdinalIgnoreCase);
+            decision = route with
+            {
+                Question = question,
+                Worker = worker,
+                Model = model ?? (same ? route.Model : null),
+                Effort = effort ?? (same ? route.Effort : null),
+                Plan = !skipPlan,
+                AutoWorkers = given is null,
+            };
+        }
+        else if (model is not null || effort is not null)
+        {
+            // The decision is what carries model and effort to the worker.
+            decision = new RouteDecision(question, allowed[0], model, effort, !skipPlan, "explicit request", RuleRouter.Source,
+                AutoWorkers: false);
+        }
+
         var job = new JobCreated(
             repoRoot!,
             request.Prompt!,
@@ -148,20 +194,43 @@ public sealed class JobService(
             allowed,
             baseRef,
             baseCommit!,
-            request.PlanOnly ?? false,
+            planOnly,
             request.ForceClaude ?? false,
             skipPlan,
             escalateOnFailure,
             ContinuesFrom: previous?.Id,
-            Question: question);
+            Question: question,
+            Decision: decision);
         return await CreateFromAsync(job, ct).ConfigureAwait(false);
     }
 
     /// <summary>The integration branch a continuation of <paramref name="previous"/> builds on, if it builds on one.</summary>
     private static string? CarriedBranch(JobState previous) =>
-        !previous.Question ? previous.IntegrationBranch
+        !ChangedNoFile(previous) ? previous.IntegrationBranch
         : previous.ContinuesFrom is not null && previous.BaseRef.StartsWith("capataz/", StringComparison.Ordinal) ? previous.BaseRef
         : null;
+
+    /// <summary>A question, or a change that ended without changing any file: there is nothing to build on.</summary>
+    private static bool ChangedNoFile(JobState job) => job.Question || job.NoChanges;
+
+    private static bool IsClaude(string worker) => string.Equals(worker, "claude", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The registered names of <paramref name="names"/>, without repeats; the first unknown one is an error.</summary>
+    private List<string> ResolveWorkers(IReadOnlyList<string> names, Action<string, string> error)
+    {
+        var resolved = new List<string>();
+        foreach (var name in names)
+        {
+            if (string.IsNullOrWhiteSpace(name) || workers.Find(name.Trim()) is not { } worker)
+            {
+                error("allowedWorkers", $"Unknown worker '{name}'. Available: {string.Join(", ", workers.Names.Order())}.");
+                break;
+            }
+            if (!resolved.Contains(worker.Name))
+                resolved.Add(worker.Name);
+        }
+        return resolved;
+    }
 
     /// <summary>Writes job.created for an already validated job and starts it (the repository is not checked again).</summary>
     public async Task<JobState> CreateFromAsync(JobCreated job, CancellationToken ct = default)

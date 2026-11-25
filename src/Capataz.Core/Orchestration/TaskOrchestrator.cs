@@ -121,7 +121,8 @@ public sealed class TaskOrchestrator(
                     if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
                         PublishActivity(state, activity);
                 },
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                state.Model is null && state.Effort is null ? null : new WorkerSettings(state.Model, state.Effort)).ConfigureAwait(false);
         }
 
         await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(
@@ -159,9 +160,12 @@ public sealed class TaskOrchestrator(
         {
             if (result.StepLimitHit)
                 return StepLimitFailure(result.FinalMessage);
-            return Failed(result.ExitCode == 0
-                ? "Worker finished without changing any file."
-                : $"Worker exited with code {result.ExitCode} without changing any file.");
+            if (result.ExitCode != 0)
+                return Failed($"Worker exited with code {result.ExitCode} without changing any file.");
+            // An answer without changes is a legitimate result (nothing needed to change); silence is not.
+            return string.IsNullOrWhiteSpace(result.FinalMessage)
+                ? Failed("Worker finished without changing any file.")
+                : new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, WorkerFailures.NoChangesWarning, NoChanges: true));
         }
         await AppendAsync(taskId, EventTypes.ChangesCommitted, new ChangesCommitted(commit.Commit, commit.Files)).ConfigureAwait(false);
 

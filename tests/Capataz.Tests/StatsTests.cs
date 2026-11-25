@@ -1,4 +1,5 @@
 using Capataz.Core;
+using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
@@ -78,6 +79,14 @@ internal sealed class UsageEnv : IDisposable
         await Store.AppendAsync(jobId, JobEventTypes.RepairFinished,
             new RepairFinished("subtask:s1", rung, 1, true, worker, new TokenUsage(input, 0, 0, output, 0), cost, durationMs, null),
             new EventScope(jobId, "s1"));
+    }
+
+    public async Task JobCreatedAsync(string jobId, DateTimeOffset at, LeadUsage? routerUsage)
+    {
+        Time.Now = at;
+        var decision = new RouteDecision(true, "dsh", null, null, false, "r", routerUsage is null ? "rules" : "haiku", Usage: routerUsage);
+        await Store.AppendAsync(jobId, JobEventTypes.JobCreated,
+            new JobCreated("repo", "prompt", null, null, ["dsh"], "main", "abc", false, Decision: decision), new EventScope(jobId, null));
     }
 
     public async Task JobCompletedAsync(string jobId, bool planOnly, DateTimeOffset at)
@@ -174,6 +183,27 @@ public class StatsTests
         Assert.Equal(1, lead.PlansByModel["sonnet"]);
         Assert.Equal(1, lead.PlansByModel["opus"]);
         Assert.False(lead.PlansByModel.ContainsKey("gpt-5"));
+    }
+
+    [Fact]
+    public async Task Router_usage_and_claude_workers_count_as_claude_calls_but_not_as_plans()
+    {
+        using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));
+        var d = UsageEnv.Utc(2026, 3, 9, 10);
+        await env.JobCreatedAsync("j1", d, UsageEnv.Lead(10, 5, 0.01m, 300));
+        await env.JobCreatedAsync("j2", d, null);
+        await env.WorkerAsync("j1", "t1", "claude", 100, 20, 0.10m, 1000, d);
+        await env.WorkerAsync("j2", "t2", "dsh", 100, 20, 0.02m, 1000, d);
+
+        var stats = new StatsService(env.Store, Options.Create(new CapatazOptions()));
+        var r = await stats.GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
+        env.Time.Now = d;
+        var guard = new BudgetGuard(env.Store, Options.Create(new CapatazOptions()), env.Time);
+        var status = await guard.GetStatusAsync(null, default);
+
+        Assert.Null(r.Lead);
+        Assert.Equal(new Totals(10, 5, new CostPair(0m, 0.01m), 300, 1), r.ByWorker.Single(w => w.Worker == "router").Totals);
+        Assert.Equal(2, status.ClaudeCallsToday);
     }
 
     [Fact]

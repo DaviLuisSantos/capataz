@@ -11,7 +11,8 @@ namespace Capataz.Core.Jobs;
 /// <summary>
 /// Drives one job: asks the lead for a plan (up to two attempts), validates it, runs it, integrates the subtask branches,
 /// verifies the integration (repairing it when needed) and writes the terminal event. A question job only runs the
-/// plan: its branches are deleted and nothing is integrated, verified, repaired or escalated.
+/// plan: its branches are deleted and nothing is integrated, verified, repaired or escalated. A job whose subtasks all
+/// succeeded without changing any file is not integrated or verified either.
 /// </summary>
 public sealed class JobRunner(
     ILead lead,
@@ -67,6 +68,8 @@ public sealed class JobRunner(
                 await AppendCancelledAsync(jobId, completed, shutdown).ConfigureAwait(false);
             else if (result.Succeeded && job.Question)
                 await AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, completed, [], null, null)).ConfigureAwait(false);
+            else if (result.Succeeded && await ChangedNothingAsync(jobId).ConfigureAwait(false))
+                await AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, completed, result.Branches)).ConfigureAwait(false);
             else if (result.Succeeded)
                 await IntegrateAndFinishAsync(jobId, job, plan, result, ct, shutdown).ConfigureAwait(false);
             else
@@ -187,7 +190,7 @@ public sealed class JobRunner(
     /// <summary>
     /// The text handed to the lead and to the synthetic subtask: the user's prompt, plus the earlier request when this job
     /// continues one (that request is already applied on the base this job starts from), or the earlier question and its
-    /// answer.
+    /// answer. An earlier request that changed no file continues like a question: there is nothing applied, only an answer.
     /// </summary>
     private async Task<string> PromptForWorkersAsync(JobCreated job, CancellationToken ct)
     {
@@ -197,17 +200,26 @@ public sealed class JobRunner(
         if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
             return job.Prompt;
         var earlier = events[0].GetPayload<JobCreated>();
-        if (!earlier.Question)
+        var previous = JobProjection.Fold(events, DateTimeOffset.UtcNow);
+        if (!earlier.Question && !previous.NoChanges)
             return $"{job.Prompt}\n\nThis continues an earlier request that is already applied on this base: {earlier.Prompt}";
 
         var text = $"{job.Prompt}\n\nThis continues an earlier question: {earlier.Prompt}";
         // An answer that quotes the read-only instruction must not turn a change request into a read-only task.
-        var answer = JobProjection.Fold(events, DateTimeOffset.UtcNow).Answer?.Replace(WorkerPrompts.ReadOnly, "", StringComparison.Ordinal);
+        var answer = previous.Answer?.Replace(WorkerPrompts.ReadOnly, "", StringComparison.Ordinal);
         if (string.IsNullOrWhiteSpace(answer))
             return text;
         if (answer.Length > PreviousAnswerMaxChars)
             answer = answer[..(char.IsHighSurrogate(answer[PreviousAnswerMaxChars - 1]) ? PreviousAnswerMaxChars - 1 : PreviousAnswerMaxChars)];
         return $"{text}\n\nThe answer given to it:\n{answer}";
+    }
+
+    /// <summary>True when every subtask, including those kept by a resume, succeeded without changing any file.</summary>
+    private async Task<bool> ChangedNothingAsync(string jobId)
+    {
+        var events = await store.ReadJobAsync(jobId, 0, CancellationToken.None).ConfigureAwait(false);
+        var subtasks = JobProjection.Fold(events, DateTimeOffset.UtcNow).Subtasks;
+        return subtasks.Count > 0 && subtasks.All(s => s.NoChanges);
     }
 
     /// <summary>A question leaves nothing behind. A failed cleanup is logged and does not change the job's result.</summary>

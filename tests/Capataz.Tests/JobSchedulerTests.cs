@@ -14,6 +14,9 @@ public class JobSchedulerTests
 
     private static Plan P(params Subtask[] subtasks) => new(subtasks);
 
+    /// <summary>Changes nothing and gives no answer, which is still a failure.</summary>
+    private static FakeWorkerOptions Silent => new() { Name = "fake-silent", MakeChanges = false, FinalMessage = "" };
+
     private static TaskEvent Single(IEnumerable<TaskEvent> events, string type) => events.Single(e => e.Type == type);
 
     [Fact]
@@ -102,10 +105,10 @@ public class JobSchedulerTests
     public async Task Failure_skips_transitive_dependents_and_fails_the_result()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, Silent);
         var (jobId, job) = await h.CreateJobAsync(repo);
 
-        var plan = P(S("A", "fake-noop"), S("B", "fake", "A"), S("C", "fake", "B"));
+        var plan = P(S("A", "fake-silent"), S("B", "fake", "A"), S("C", "fake", "B"));
         var result = await h.Scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeout);
 
         Assert.False(result.Succeeded);
@@ -332,10 +335,10 @@ public class JobSchedulerTests
     public async Task Unrepaired_subtask_fails_the_job_with_needs_human_and_skips_dependents()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, Silent);
         var (jobId, job) = await h.CreateJobAsync(repo);
 
-        var result = await h.Scheduler.RunAsync(jobId, P(S("A", "fake-noop"), S("B", "fake", "A")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+        var result = await h.Scheduler.RunAsync(jobId, P(S("A", "fake-silent"), S("B", "fake", "A")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
 
         Assert.False(result.Succeeded);
         Assert.Empty(result.Completed);

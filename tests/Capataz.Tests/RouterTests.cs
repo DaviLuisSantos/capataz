@@ -1,0 +1,271 @@
+using System.Text.Json;
+using Capataz.Core;
+using Capataz.Core.Budget;
+using Capataz.Core.Jobs;
+using Capataz.Tests.Support;
+
+namespace Capataz.Tests;
+
+public class RouterTests
+{
+    private static readonly string[] All = ["dsh", "codex", "claude"];
+
+    private static string Envelope(string body) =>
+        "{\"type\":\"result\",\"is_error\":false,\"duration_ms\":900,\"total_cost_usd\":0.002," +
+        "\"usage\":{\"input_tokens\":10,\"output_tokens\":5},\"modelUsage\":{\"claude-haiku-test\":{}}," + body + "}";
+
+    private static string Answer(bool question = false, string worker = "dsh", string? model = null, string? effort = null,
+        bool plan = false, bool confident = true) =>
+        JsonSerializer.Serialize(new { question, worker, model, effort, plan, confident, reason = "because" });
+
+    private static string Structured(string answer) => Envelope("\"structured_output\":" + answer);
+
+    private static async Task<string> WriteFake(TempDir dir, string output, bool hang = false)
+    {
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "out.json"), output);
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "fake-claude.cmd");
+            var wait = hang ? "ping -n 30 127.0.0.1 > nul\r\n" : "";
+            await File.WriteAllTextAsync(exe,
+                "@echo off\r\necho %*> \"%~dp0args.txt\"\r\nmore > \"%~dp0stdin.txt\"\r\n" + wait + "type \"%~dp0out.json\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "fake-claude.sh");
+            var wait = hang ? "sleep 30\n" : "";
+            await File.WriteAllTextAsync(exe,
+                "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/stdin.txt\"\n" + wait + "cat \"$d/out.json\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return exe;
+    }
+
+    private static RouteRequest Request(string repo, bool force = false, string? previous = null, IReadOnlyList<string>? candidates = null) =>
+        new("fix the bug in Slug.cs", repo, candidates ?? All, force, previous);
+
+    private static ClaudeRouter Router(string exe, IBudgetGuard? budget = null, int timeoutSeconds = 30) =>
+        new(new RouterOptions { Executable = exe, TimeoutSeconds = timeoutSeconds }, budget);
+
+    private static void AssertRules(RouteDecision d)
+    {
+        Assert.Equal("rules", d.Source);
+        Assert.True(d.Question);
+        Assert.False(d.Plan);
+        Assert.Equal("dsh", d.Worker);
+        Assert.Null(d.Model);
+        Assert.Null(d.Effort);
+    }
+
+    [Fact]
+    public async Task Calls_the_cli_without_tools_and_returns_the_decision_with_usage()
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer(worker: "codex", effort: "high", plan: true)));
+
+        var d = await Router(exe).DecideAsync(Request(dir.Path, previous: "list the pending items"), CancellationToken.None);
+
+        Assert.Equal("haiku", d.Source);
+        Assert.False(d.Question);
+        Assert.Equal("codex", d.Worker);
+        Assert.Equal("high", d.Effort);
+        Assert.True(d.Plan);
+        Assert.Equal("because", d.Reason);
+        Assert.Equal(0.002m, d.Usage!.CostUsd);
+        Assert.Equal("claude-haiku-test", d.Usage.Model);
+        Assert.Equal("claude", d.Usage.Provider);
+
+        var args = File.ReadAllText(Path.Combine(dir.Path, "args.txt"));
+        Assert.Contains("-p --output-format json --model haiku --json-schema", args);
+        Assert.Contains(OperatingSystem.IsWindows() ? "--tools \"\" --safe-mode" : "--tools  --safe-mode", args);
+        Assert.Contains("--no-session-persistence", args);
+
+        var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
+        Assert.Contains("fix the bug in Slug.cs", stdin);
+        Assert.Contains("list the pending items", stdin);
+    }
+
+    [Theory]
+    [InlineData("claude", "opus", "high", "opus", "high")]
+    [InlineData("claude", "haiku", "max", null, null)]
+    [InlineData("codex", "opus", "medium", null, "medium")]
+    [InlineData("dsh", "sonnet", "low", null, null)]
+    public void Model_and_effort_depend_on_the_worker(string worker, string model, string effort, string? expectedModel, string? expectedEffort)
+    {
+        var d = ClaudeRouter.Parse(Structured(Answer(worker: worker, model: model, effort: effort)), 0, All, out _)!;
+
+        Assert.Equal(worker, d.Worker);
+        Assert.Equal(expectedModel, d.Model);
+        Assert.Equal(expectedEffort, d.Effort);
+    }
+
+    [Theory]
+    [InlineData(false, "dsh", true, false, true)] // not confident: question, no plan
+    [InlineData(true, "codex", true, true, true)] // a question never plans
+    [InlineData(false, "claude", true, true, false)] // claude runs directly
+    public void Plan_and_question_are_sanitized(bool question, string worker, bool plan, bool confident, bool expectedQuestion)
+    {
+        var d = ClaudeRouter.Parse(Structured(Answer(question, worker, plan: plan, confident: confident)), 0, All, out _)!;
+
+        Assert.Equal(expectedQuestion, d.Question);
+        Assert.False(d.Plan);
+    }
+
+    [Fact]
+    public void Reads_a_fenced_result_string()
+    {
+        var fenced = "```json\n" + Answer(worker: "DSH") + "\n```";
+
+        var d = ClaudeRouter.Parse(Envelope("\"result\":" + JsonSerializer.Serialize(fenced)), 0, All, out _)!;
+
+        Assert.Equal("dsh", d.Worker);
+        Assert.False(d.Question);
+    }
+
+    [Theory]
+    [InlineData("not json", 0)]
+    [InlineData("", 1)]
+    [InlineData("{\"is_error\":true,\"result\":\"rate limited\"}", 0)]
+    [InlineData("{\"structured_output\":{\"question\":false,\"worker\":\"dsh\"}}", 1)]
+    [InlineData("{\"structured_output\":{\"question\":false,\"worker\":\"other\",\"confident\":true}}", 0)]
+    [InlineData("{\"structured_output\":{\"worker\":\"dsh\"}}", 0)]
+    [InlineData("{\"result\":\"I think it is a question\"}", 0)]
+    [InlineData("{\"type\":\"result\"}", 0)]
+    public void Unusable_answers_give_no_decision(string output, int exitCode)
+    {
+        Assert.Null(ClaudeRouter.Parse(output, exitCode, All, out var error));
+        Assert.NotEmpty(error);
+    }
+
+    [Fact]
+    public async Task Unreadable_answer_falls_back_to_rules_and_keeps_the_usage()
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Envelope("\"result\":\"no idea\""));
+
+        var d = await Router(exe).DecideAsync(Request(dir.Path), CancellationToken.None);
+
+        AssertRules(d);
+        Assert.Equal(0.002m, d.Usage!.CostUsd);
+    }
+
+    [Fact]
+    public async Task Timeout_falls_back_to_rules_and_counts_the_call()
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer()), hang: true);
+
+        var d = await Router(exe, timeoutSeconds: 1).DecideAsync(Request(dir.Path), CancellationToken.None);
+
+        AssertRules(d);
+        Assert.Contains("timed out", d.Reason);
+        Assert.NotNull(d.Usage);
+    }
+
+    [Fact]
+    public async Task Missing_executable_falls_back_to_rules_without_usage()
+    {
+        using var dir = new TempDir("capataz-router");
+
+        var d = await Router(Path.Combine(dir.Path, "missing.exe")).DecideAsync(Request(dir.Path), CancellationToken.None);
+
+        AssertRules(d);
+        Assert.Null(d.Usage);
+    }
+
+    [Fact]
+    public async Task Refused_budget_falls_back_to_rules_without_calling_the_cli()
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer()));
+
+        var d = await Router(exe, new FakeBudget(used: 2, limit: 2)).DecideAsync(Request(dir.Path), CancellationToken.None);
+
+        AssertRules(d);
+        Assert.Null(d.Usage);
+        Assert.False(File.Exists(Path.Combine(dir.Path, "args.txt")));
+    }
+
+    [Theory]
+    [InlineData(0, false, "claude", "opus")]
+    [InlineData(1, false, "codex", null)] // the routing call takes the last one
+    [InlineData(1, true, "claude", "opus")]
+    public async Task Claude_becomes_codex_when_no_call_is_left_for_it(int used, bool force, string worker, string? model)
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer(worker: "claude", model: "opus", effort: "high")));
+
+        var d = await Router(exe, new FakeBudget(used, limit: 2)).DecideAsync(Request(dir.Path, force), CancellationToken.None);
+
+        Assert.Equal("haiku", d.Source);
+        Assert.Equal(worker, d.Worker);
+        Assert.Equal(model, d.Model);
+        Assert.Equal("high", d.Effort);
+        Assert.False(d.Plan);
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_is_not_swallowed()
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer()));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Router(exe).DecideAsync(Request(dir.Path), cts.Token));
+    }
+
+    [Theory]
+    [InlineData("claude,codex,dsh", "dsh")]
+    [InlineData("claude,codex", "codex")]
+    [InlineData("claude", "claude")]
+    public async Task Rules_ask_a_question_with_the_cheapest_candidate(string candidates, string expected)
+    {
+        var request = Request("repo", candidates: candidates.Split(','));
+
+        var d = await new RuleRouter().DecideAsync(request, CancellationToken.None);
+
+        Assert.True(d.Question);
+        Assert.False(d.Plan);
+        Assert.Equal(expected, d.Worker);
+        Assert.Equal("rules", d.Source);
+    }
+
+    [RealFact]
+    public async Task Real_router_separates_questions_from_changes()
+    {
+        using var dir = new TempDir("capataz-router");
+        var options = new RouterOptions();
+        if (Environment.GetEnvironmentVariable("CAPATAZ_CLAUDE") is { Length: > 0 } exe)
+            options.Executable = exe;
+        var router = new ClaudeRouter(options);
+        (string Prompt, bool Question)[] cases =
+        [
+            ("Verifique as pendencias do sistema", true),
+            ("Quais são os proximos passos do sistema?", true),
+            ("corrija o bug em Slug.cs", false),
+        ];
+
+        foreach (var (prompt, question) in cases)
+        {
+            var d = await router.DecideAsync(new RouteRequest(prompt, dir.Path, All, false), CancellationToken.None);
+
+            Assert.True(d.Source == "haiku", $"'{prompt}' fell back to rules: {d.Reason}");
+            Assert.True(d.Question == question, $"'{prompt}' was routed with question={d.Question}: {d.Reason}");
+        }
+    }
+
+    /// <summary>Daily Claude call limit with a fixed number of calls already used.</summary>
+    private sealed class FakeBudget(int used, int limit) : IBudgetGuard
+    {
+        public Task<BudgetDecision> CheckWorkerAsync(string worker, IReadOnlyList<string> allowedWorkers, string? jobId, string? subtaskId, bool force, CancellationToken ct) =>
+            Task.FromResult(new BudgetDecision(BudgetAction.Allow, worker, null));
+
+        public Task<BudgetDecision> CheckClaudeCallAsync(string? jobId, bool force, CancellationToken ct) =>
+            Task.FromResult(new BudgetDecision(force || used < limit ? BudgetAction.Allow : BudgetAction.Refuse, "claude", null));
+
+        public Task<BudgetStatus> GetStatusAsync(DateTimeOffset? now, CancellationToken ct) =>
+            Task.FromResult(new BudgetStatus("2026-11", 0, null, 0, used, limit, used, null, false, used >= limit));
+    }
+}

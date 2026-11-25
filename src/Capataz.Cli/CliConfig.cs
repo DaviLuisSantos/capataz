@@ -19,7 +19,9 @@ public sealed record RunSettings(
     bool SkipPlan = false,
     string? DetectedKind = null,
     bool ForcePlan = false,
-    bool ExplicitWorkers = false)
+    bool ExplicitWorkers = false,
+    string? Model = null,
+    string? Effort = null)
 {
     public static RunSettings Resolve(CliArgs args, RepoConfig? repo, string? workingDirectory = null)
     {
@@ -46,7 +48,9 @@ public sealed record RunSettings(
             args.Has("skip-plan"),
             kind,
             args.Has("plan"),
-            CliArgs.SplitList(args.Get("workers")) is not null);
+            CliArgs.SplitList(args.Get("workers")) is not null,
+            Pick(args.Get("model"), null),
+            Pick(args.Get("effort"), null));
     }
 
     private static string? Pick(string? cli, string? repo) =>

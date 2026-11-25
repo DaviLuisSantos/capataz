@@ -88,7 +88,7 @@ public sealed class ScriptedWorker(string name, Func<int, string?> fileForCall) 
     }
 
     public async Task<WorkerResult> RunAsync(
-        string workingDirectory, string prompt, TimeSpan timeLimit, Func<OutputLine, ValueTask> onProgress, CancellationToken cancellationToken)
+        string workingDirectory, string prompt, TimeSpan timeLimit, Func<OutputLine, ValueTask> onProgress, CancellationToken cancellationToken, WorkerSettings? settings = null)
     {
         var call = Interlocked.Increment(ref _calls);
         var file = FileForCall(call);
@@ -155,16 +155,22 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
         builder.UseSetting("Capataz:Lead:Fallback", "");
         builder.ConfigureServices(services =>
         {
+            // The router would call the real Claude CLI; RoutingFlowTests turns it on with a fake.
+            services.Configure<CapatazOptions>(o => o.Router.Enabled = false);
             services.Configure<CapatazOptions>(o => ConfigureBudget?.Invoke(o.Budget));
             services.AddSingleton<ILead>(Lead);
             services.AddSingleton<IWorker>(FixWorker);
             services.AddSingleton<IWorker>(StubbornWorker);
-            // Replaces the ClaudeWorker the server registers for repair escalation; not an IWorker of the registry.
+            // Replaces the ClaudeWorker the server registers for repair escalation.
             services.AddKeyedSingleton<IWorker>(Capataz.Server.ServiceCollectionExtensions.EscalationWorkerKey, Escalation);
             services.AddSingleton<IWorker>(new FakeWorker());
+            // Replaces the real "claude" worker of the registry.
+            services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "claude", FileName = "claude.txt" }));
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-delayed", Delay = TimeSpan.FromSeconds(2) }));
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-slow", Delay = TimeSpan.FromMinutes(5) }));
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-noop", MakeChanges = false }));
+            // Changes nothing and gives no answer, which is a failure ("fake-noop" answers, so it succeeds).
+            services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-silent", MakeChanges = false, FinalMessage = "" }));
             // Distinct file names, so parallel subtasks of a job merge cleanly.
             foreach (var name in new[] { "a", "b", "c" })
                 services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = $"fake-{name}", FileName = $"{name}.txt" }));

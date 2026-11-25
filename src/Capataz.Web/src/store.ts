@@ -1,9 +1,9 @@
 import { computed, effect, signal } from '@preact/signals';
 import { api, getJson, postJson, sendJson } from './api';
 import { buildThreads, describeEvent, summaryOf } from './derive';
-import { baseName, norm, unique } from './fmt';
+import { baseName, norm, unique, stepLimited } from './fmt';
 import type {
-  BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LogLine, MergeResponse, ProjectInfo, Thread, WorkerActivity,
+  BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LogLine, MergeResponse, ProjectInfo, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice,
 } from './types';
 
 // ---------------------------------------------------------------- small persistence helpers
@@ -64,7 +64,7 @@ export const isMerged = (id: string) => (marks.value, lsGet('capataz.merged.' + 
 const mark = (kind: 'discarded' | 'merged', id: string) => { lsSet(`capataz.${kind}.${id}`, '1'); marks.value++; };
 
 export const canContinue = (s: JobSummary | null | undefined) =>
-  !!s && s.status === 'completed' && (!!s.integrationBranch || !!s.question) && !isDiscarded(s.id);
+  !!s && s.status === 'completed' && (!!s.integrationBranch || !!s.question || !!s.noChanges) && !isDiscarded(s.id);
 
 // ---------------------------------------------------------------- header data
 async function refreshClaudeUsage() {
@@ -127,8 +127,9 @@ export async function refreshJob(id: string) {
     patchJob(id, (d) => ({ ...d, j }));
     if (was && !was.isTerminal && j.isTerminal) { refreshJobs(); refreshHeader(); }
     if (j.status === 'completed' && was && was.status !== 'completed') announce(
-      j.warning ? 'Pedido entregue com aviso'
+      stepLimited(j.warning) ? 'Pedido entregue com aviso'
         : j.question ? 'Pergunta respondida'
+          : j.noChanges ? 'Pedido respondido sem alterar arquivos'
           : j.unverified ? 'Pedido concluído sem verificação' : 'Pedido entregue');
   } catch { /* ignore */ }
 }
@@ -409,8 +410,11 @@ export async function restoreLayout() {
 }
 
 // ---------------------------------------------------------------- composer preferences
-export const planOn = signal(lsGet('capataz.plan') === '1');
-export function setPlan(on: boolean) { planOn.value = on; lsSet('capataz.plan', on ? '1' : '0'); }
+const stored = <T extends string>(key: string, valid: readonly T[]): T | 'auto' => valid.find((v) => v === lsGet(key)) ?? 'auto';
+export const planChoice = signal<PlanChoice>(stored('capataz.planChoice', ['plan', 'direct']));
+export function setPlan(v: PlanChoice) { planChoice.value = v; lsSet('capataz.planChoice', v); }
+export const workerChoice = signal<WorkerChoice>(stored('capataz.worker', ['dsh', 'codex', 'claude']));
+export function setWorker(v: WorkerChoice) { workerChoice.value = v; lsSet('capataz.worker', v); }
 
 export const CMDS = [
   { name: 'planejar', desc: 'Ligar o plano com o Claude (ou /planejar texto: envia já com plano)', arg: true },
@@ -428,14 +432,19 @@ export const CMDS = [
 export interface Dialog { text: string; okLabel: string; danger?: boolean; onOk: () => void }
 export const dialog = signal<Dialog | null>(null);
 
-export async function sendPrompt(key: string, text: string, planOverride?: boolean, question = false): Promise<void> {
+export async function sendPrompt(key: string, text: string, mode: ModeChoice = 'auto', planOverride?: PlanChoice): Promise<void> {
   const thread = threadOfKey(key);
   const last = thread ? liveSummary(thread.last) : null;
   if (last && !last.isTerminal) throw new Error('Há um pedido rodando nesta sessão. Use /cancelar para interromper.');
 
-  const plan = planOverride ?? planOn.value;
-  const body: Record<string, unknown> = question ? { prompt: text, question: true } : { prompt: text, skipPlan: !plan };
-  if (!question && !plan) body.escalateOnFailure = true;
+  // Only explicit choices go in the body; whatever is missing the server decides.
+  const read = mode === 'read';
+  const plan = planOverride ?? planChoice.value;
+  const body: Record<string, unknown> = { prompt: text };
+  if (mode !== 'auto') body.question = read;
+  if (!read && plan !== 'auto') body.skipPlan = plan === 'direct';
+  if (!read && plan === 'direct') body.escalateOnFailure = true;
+  if (workerChoice.value !== 'auto') body.allowedWorkers = [workerChoice.value];
   if (last && canContinue(last)) {
     body.continuesFrom = last.id;
   } else {
@@ -445,8 +454,8 @@ export async function sendPrompt(key: string, text: string, planOverride?: boole
     if (!info) throw new Error('Não consegui ler o projeto.');
     if (!info.isRepo) throw new Error('Esta pasta não é um repositório git.');
     body.repoPath = info.path;
-    if (!question && info.testCommand) body.testCommand = info.testCommand;
-    if (!question && info.buildCommand) body.buildCommand = info.buildCommand;
+    if (!read && info.testCommand) body.testCommand = info.testCommand;
+    if (!read && info.buildCommand) body.buildCommand = info.buildCommand;
   }
   const s = await postJson<JobState>('/jobs', body);
   extra.value = { ...extra.value, [s.id]: summaryOf(s) };

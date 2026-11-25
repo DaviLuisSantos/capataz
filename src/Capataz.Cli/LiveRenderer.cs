@@ -81,6 +81,8 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     {
         switch (frame.Event)
         {
+            case JobEventTypes.JobCreated:
+                return EventRenderer.Decision(p);
             case JobEventTypes.JobEscalated:
                 return $"replanejado: segue o job {Str(p, "newJobId")} ({Str(p, "reason")})";
             case JobEventTypes.PlanCreated:

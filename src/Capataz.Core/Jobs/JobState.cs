@@ -23,6 +23,7 @@ public sealed record SubtaskState
     public string? Reason { get; init; }
     public IReadOnlyList<string> Files { get; init; } = [];
     public string? Warning { get; init; }
+    public bool NoChanges { get; init; }
 }
 
 /// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2).</summary>
@@ -41,12 +42,14 @@ public sealed record JobState
     /// "Completed without verification": the job finished but had no test command, so nothing was tested. Distinct
     /// from an approved job; there is no automatic repair in this case.
     /// </summary>
-    public bool Unverified => !Question && Status == JobStatus.Completed && string.IsNullOrWhiteSpace(TestCommand);
+    public bool Unverified => !Question && !NoChanges && Status == JobStatus.Completed && string.IsNullOrWhiteSpace(TestCommand);
 
     /// <summary>A read-only job: it answers a question and changes nothing.</summary>
     public bool Question { get; init; }
 
-    /// <summary>Question jobs only: the last final message of a worker, also when the job failed.</summary>
+    /// <summary>
+    /// The last final message of a worker: of a question job (also when it failed) or of a job that changed nothing.
+    /// </summary>
     public string? Answer { get; init; }
 
     /// <summary>First subtask warning of a completed job.</summary>
@@ -84,6 +87,9 @@ public sealed record JobState
     public DateTimeOffset UpdatedAt { get; init; }
     public long LastEventId { get; init; }
     public bool IsTerminal { get; init; }
+    public RouteDecision? Decision { get; init; }
+    /// <summary>A completed change job whose subtasks all succeeded without changing any file: nothing was integrated.</summary>
+    public bool NoChanges { get; init; }
 }
 
 public static class JobProjection
@@ -154,12 +160,12 @@ public static class JobProjection
                 status = plan is null ? JobStatus.Planning : JobStatus.Running;
                 subtasks = subtasks.Select(s => s.Status == SubtaskStatus.Succeeded
                     ? s
-                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null }).ToList();
+                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null, NoChanges = false }).ToList();
                 continue;
             }
 
             // No continue: the subtask fold below also needs this event.
-            if (created.Question && e.Type == EventTypes.WorkerFinished)
+            if (e.Type == EventTypes.WorkerFinished)
                 answer = e.GetPayload<WorkerFinished>().FinalMessage ?? answer;
 
             if (e.Type == JobEventTypes.JobVerifyFinished)
@@ -256,7 +262,12 @@ public static class JobProjection
             if (s.Tokens is not null) tokens = tokens.Add(s.Tokens);
         tokens = tokens.Add(repairTokens);
 
-        var leadCost = attempts.Sum(a => a.CostUsd ?? 0m);
+        // The routing call counts as part of the lead.
+        var routing = created.Decision?.Usage;
+        if (routing?.Tokens is not null) tokens = tokens.Add(routing.Tokens);
+
+        var noChanges = !created.Question && status == JobStatus.Completed && subtasks.Count > 0 && subtasks.All(s => s.NoChanges);
+        var leadCost = attempts.Sum(a => a.CostUsd ?? 0m) + (routing?.CostUsd ?? 0m);
         var workerCost = subtasks.Sum(s => s.CostUsd ?? 0m);
         var last = events[^1];
         var end = terminalAt ?? now;
@@ -280,7 +291,9 @@ public static class JobProjection
             EscalatedTo = escalatedTo,
             ContinuesFrom = created.ContinuesFrom,
             Question = created.Question,
-            Answer = answer,
+            Answer = created.Question || noChanges ? answer : null,
+            Decision = created.Decision,
+            NoChanges = noChanges,
             Plan = plan,
             AddedDependencies = added,
             PlanAttempts = attempts,
@@ -335,7 +348,7 @@ public static class JobProjection
             case EventTypes.TaskCompleted:
                 var tc = e.GetPayload<TaskCompleted>();
                 update(subtaskId, s => tc.Approved
-                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning }
+                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning, NoChanges = tc.NoChanges }
                     : s with { Status = SubtaskStatus.Failed, Reason = s.Reason ?? "rejected" });
                 break;
 

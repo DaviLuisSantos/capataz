@@ -19,7 +19,9 @@ public sealed record JobSummary(
     string? ContinuesFrom = null,
     string? IntegrationBranch = null,
     bool Question = false,
-    string? Warning = null);
+    string? Warning = null,
+    RouteDecision? Decision = null,
+    bool NoChanges = false);
 
 public sealed record MergeResponse(string Status, string? Branch, string? Commit, string? Message);
 

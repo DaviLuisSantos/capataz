@@ -32,7 +32,8 @@ public sealed class FakeWorker(FakeWorkerOptions options) : IWorker
         string prompt,
         TimeSpan timeLimit,
         Func<OutputLine, ValueTask> onProgress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        WorkerSettings? settings = null)
     {
         var sw = Stopwatch.StartNew();
         await Emit(onProgress, new { type = "fake.started" });
