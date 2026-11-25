@@ -18,3 +18,9 @@ O braço Capataz vale se, ao mesmo tempo:
 Clone limpo em `a75cd9f`: build com 0 avisos; todos os testes passam, nenhum pulado.
 
 ## Resultado
+
+### Braço Capataz (parcial, antes do fim da verificação)
+- Job `01a2146cd71e7126a6f42bbecd633cf8`, branch `capataz/job-cd633cf8/integration` (`ce119dd`).
+- 14 de 14 subtarefas no DSH concluídas sem reparo. Concorrência 2.
+- Até aqui: US$ 1,54 (lead US$ 1,12; DSH US$ 0,42), cerca de 33 min.
+- Teste do job sobre a integração: em andamento. Braço Claude Code: não rodado.
