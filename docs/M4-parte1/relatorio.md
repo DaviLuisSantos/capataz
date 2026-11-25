@@ -201,3 +201,22 @@ Gasto da segunda rodada (repetições, T3 Claude Code, T4 e T4 repetida): US$ 5,
   branch de integração; vazio quando não houve entrega).
 - `t2-capataz-subtarefas.patch`, `t2-claude-tentativa1-permissao.patch`: entregas parciais, para referência.
 - `t<N>-claude.json`, `t<N>-capataz.job.json`: saídas brutas. Logs em `..\logs\`.
+
+## A/B do lead: Sonnet 5.5 × Opus 5.5 (24/11/2026, Capataz `5319dbe`)
+
+Mesmas tarefas e comandos, clones novos (`ocelo-t2-sonnet`, `arco-t4-sonnet`), `skipPlan: false`, lead padrão novo
+(`sonnet`, effort `medium`, `MaxTurns` 30, mapa do repo). Braço Opus = repetições anteriores (T2 rep. e T4 rep.).
+As duas rodaram ao mesmo tempo.
+
+| Tarefa | Braço | Estado | Conferência independente | Tempo | Custo (US$) | Lead |
+|---|---|---|---|---|---|---|
+| T2 | Sonnet | ✅ completed | 132 + 471 = 603 passam | 8m33s | 0,5967 | 18 turnos; in 359.948 (cache read 273.868), out 22.507 |
+| T2 | Opus | ✅ completed | 603 passam | 2m52s | 0,4975 | 718.328 tokens, out 9.405 |
+| T4 | Sonnet | ✅ completed | 4 arquivos, 12 testes; lint (aviso antigo) e build ok; sem skip | 9m16s | 0,2535 | 15 turnos; in 114.881 (cache read 66.539), out 5.349 |
+| T4 | Opus | ✅ completed | 6 arquivos, 16 testes | 8m58s | 0,3880 | lead 0,3202 + escalonamento 0,0678 |
+
+- Os dois planos Sonnet saíram com uma subtarefa (`atomic`). Na T2 a subtarefa do codex falhou no build e o
+  reparo pelo codex (assinatura, US$ 0) resolveu; na T4 não houve reparo.
+- Soma: Sonnet 0,85 × Opus 0,89. O ganho do preço de lista se perdeu em turnos e saída na T2.
+- Cota (Max, claude.ai › Usage, informada pelo dono): antes 26% (5 h) / 17% (semana); depois 28% / 17%.
+  Inclui a conversa de controle. Patches: `t2-capataz-sonnet.patch`, `t4-capataz-sonnet.patch`.

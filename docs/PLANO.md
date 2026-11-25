@@ -192,7 +192,20 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   Feito: lead Sonnet com esforço medium e `--max-turns` (Opus só nas tentativas seguintes); mapa do repo no prompt;
   lead Codex (`Lead:Provider`) e reserva quando o orçamento recusa o Claude (`Lead:Fallback`); classificador que
   pula o plano em pedidos pequenos e escalonamento para job planejado quando o job sem plano falha; `--plan`/`--skip-plan`;
-  linha do lead em `capataz stats`. Falta medir: A/B Sonnet × Opus nas tarefas T2–T4 do M4 e a % de cota por job.
+  linha do lead em `capataz stats`.
+  **A/B de 24/11 (uma execução por braço, mesmas tarefas, clones limpos):**
+
+  | Tarefa | Lead Opus 5.5 | Lead Sonnet 5.5 (medium) |
+  |---|---|---|
+  | T2 rename | entregou, 603 testes; lead US$ 0,50, saída 9,4 mil tokens | entregou, 603 testes; lead **US$ 0,60**, 18 turnos, saída 22,5 mil |
+  | T4 testes do Arco | entregou, 16 testes; US$ 0,39 (lead 0,32 + escalonamento 0,07) | entregou, 12 testes; **US$ 0,25**, sem escalonamento |
+
+  Soma: Opus US$ 0,89 × Sonnet US$ 0,85, empate na prática. O preço de lista do Sonnet é metade, mas ele gastou
+  mais turnos e mais que o dobro de saída na T2 (o risco que a pesquisa apontou).
+  **Cota medida (Max, claude.ai › Usage):** os dois jobs Sonnet levaram a janela de 5 h de 26% para 28% e a semana
+  ficou em 17%, já incluindo a conversa de controle no meio. Estimativa para o Pro (1/5 do Max): ~5 pontos da
+  janela de 5 h por job, ou seja, ~20 jobs por janela; a semana não foi o gargalo. 💭 Uma medição só, arredondada.
+  Próximo: testar `Lead:Effort=low` e `Lead:MaxTurns` menor na T2, e o lead Codex (custo zero em dólar).
 - [ ] Workers Copilot CLI e Antigravity CLI.
 - [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo).
 - [ ] Fila persistente (tarefas na fila se perdem num restart).
