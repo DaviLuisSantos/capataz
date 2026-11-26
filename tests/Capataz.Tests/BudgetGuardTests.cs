@@ -227,6 +227,40 @@ public class BudgetGuardTests
     }
 
     [Fact]
+    public async Task A_worker_configured_as_money_is_held_to_the_monthly_limit()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.WorkerAsync("old", "t0", "extra", 10, 10, 1m, 100, UsageEnv.Utc(2026, 3, 5));
+        env.Time.Now = Now;
+        var options = new CapatazOptions();
+        options.Budget.MonthlyMoneyUsd = 1m;
+        options.Workers["extra"] = new WorkerEntryOptions { Billing = "money" };
+        var guard = new BudgetGuard(env.Store, Options.Create(options), env.Time);
+
+        var refused = await guard.CheckWorkerAsync("extra", ["extra", "dsh"], null, null, false, default);
+        var swapped = await guard.CheckWorkerAsync("extra", ["extra", "codex"], null, null, false, default);
+
+        Assert.Equal(BudgetAction.Refuse, refused.Action);
+        Assert.Equal((BudgetAction.Swap, "codex"), (swapped.Action, swapped.Worker));
+        Assert.Equal(1m, (await guard.GetStatusAsync(null, default)).MoneySpentUsd);
+    }
+
+    [Fact]
+    public async Task A_name_listed_in_the_budget_options_wins_over_the_catalog_billing()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.WorkerAsync("old", "t0", "dsh", 10, 10, 1m, 100, UsageEnv.Utc(2026, 3, 5));
+        env.Time.Now = Now;
+        var options = new CapatazOptions();
+        options.Budget.MonthlyMoneyUsd = 1m;
+        options.Workers["codex"] = new WorkerEntryOptions { Billing = "money" };
+        var guard = new BudgetGuard(env.Store, Options.Create(options), env.Time);
+
+        // codex stays in the default SubscriptionWorkers list.
+        Assert.Equal(BudgetAction.Allow, (await guard.CheckWorkerAsync("codex", ["codex"], null, null, false, default)).Action);
+    }
+
+    [Fact]
     public async Task Without_limits_everything_is_allowed()
     {
         using var env = await UsageEnv.CreateAsync(Now);

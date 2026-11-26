@@ -29,7 +29,7 @@ public sealed class JobEscalator(Lazy<JobService> service) : IJobEscalator
             decision = decision with { Plan = true, Usage = null };
             if (decision.AutoWorkers)
             {
-                var allowed = JobService.DefaultAllowedWorkers;
+                var allowed = service.Value.DefaultWorkers;
                 decision = decision with
                 {
                     Worker = allowed.Contains(decision.Worker, StringComparer.OrdinalIgnoreCase) ? decision.Worker : allowed[0],

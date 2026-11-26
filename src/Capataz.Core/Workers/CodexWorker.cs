@@ -85,9 +85,11 @@ public sealed class CodexWorkerOptions
 /// Runs `codex exec --json --sandbox workspace-write -C &lt;dir&gt; -` with the prompt on stdin; a read-only prompt
 /// uses the read-only sandbox.
 /// </summary>
-public sealed class CodexWorker(CodexWorkerOptions options) : IWorker
+public sealed class CodexWorker(CodexWorkerOptions options) : IWorker, IExecutableWorker
 {
     public string Name => "codex";
+
+    public string Executable => options.Executable;
 
     /// <summary>Builds the argument list. The prompt is sent on stdin (the trailing "-").</summary>
     public static IReadOnlyList<string> BuildArguments(

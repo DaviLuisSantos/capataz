@@ -51,9 +51,10 @@ public sealed record JobCreated(
     RouteDecision? Decision = null,
     bool ContextCut = false,
     RemoteBehind? Behind = null,
-    string? Issues = null);
+    string? Issues = null,
+    AdvisorSuggestion? Advice = null);
 
-public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError);
+public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError, RouteResolution? Route = null);
 
 public sealed record LeadUsage(TokenUsage? Tokens, decimal? CostUsd, long DurationMs, string? Model, bool Lean, int? Turns = null, string? Provider = null);
 
@@ -70,7 +71,8 @@ public sealed record SubtaskScheduled(
     string TaskId,
     string Worker,
     string Branch,
-    IReadOnlyList<string> MergeBranches);
+    IReadOnlyList<string> MergeBranches,
+    RouteResolution? Route = null);
 
 public sealed record SubtaskSkipped(string SubtaskId, string Reason);
 
@@ -79,7 +81,8 @@ public sealed record JobCompleted(
     IReadOnlyList<string> CompletedSubtasks,
     IReadOnlyList<string> Branches,
     string? IntegrationBranch = null,
-    string? IntegrationCommit = null);
+    string? IntegrationCommit = null,
+    string? Answer = null);
 
 public sealed record JobFailed(
     string Reason,
@@ -105,7 +108,7 @@ public sealed record JobVerifyStarted(string Command, string Commit);
 public sealed record JobVerifyFinished(bool Passed, int ExitCode, bool TimedOut, IReadOnlyList<string> OutputTail);
 
 /// <summary>Target is "subtask:{id}" or "integration"; Trigger is build_failed, no_changes, merge_conflict or test_failed.</summary>
-public sealed record RepairStarted(string Target, int Rung, int Attempt, string Worker, string Trigger);
+public sealed record RepairStarted(string Target, int Rung, int Attempt, string Worker, string Trigger, RouteResolution? Route = null);
 
 public sealed record RepairFinished(
     string Target,

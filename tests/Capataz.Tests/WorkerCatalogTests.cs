@@ -1,0 +1,170 @@
+using Capataz.Core;
+using Capataz.Core.Budget;
+using Capataz.Core.Jobs;
+using Capataz.Core.Processes;
+using Capataz.Core.Workers;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Tests;
+
+public class WorkerCatalogTests
+{
+    private class Fake(string name) : IWorker
+    {
+        public string Name => name;
+
+        public Task<WorkerResult> RunAsync(string workingDirectory, string prompt, TimeSpan timeLimit,
+            Func<OutputLine, ValueTask> onProgress, CancellationToken cancellationToken, WorkerSettings? settings = null) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class MissingCli(string name) : Fake(name), IExecutableWorker
+    {
+        public string Executable => "capataz-no-such-executable";
+    }
+
+    private sealed class Signals(params QuotaSignal[] quotas) : IRouteSignals
+    {
+        public Task<RouteSignals> GetAsync(string repoPath, CancellationToken ct) =>
+            Task.FromResult(new RouteSignals(quotas, []));
+    }
+
+    private sealed class Budget(bool money = false, bool claude = false) : IBudgetGuard
+    {
+        public Task<BudgetDecision> CheckWorkerAsync(string worker, IReadOnlyList<string> allowedWorkers, string? jobId,
+            string? subtaskId, bool force, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<BudgetDecision> CheckClaudeCallAsync(string? jobId, bool force, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<BudgetStatus> GetStatusAsync(DateTimeOffset? now, CancellationToken ct) =>
+            Task.FromResult(new BudgetStatus("2026-11", 0, null, 0, 0, null, 0, null, money, claude));
+    }
+
+    private static readonly string[] All = ["dsh", "codex", "claude"];
+
+    private static WorkerCatalog Catalog(CapatazOptions? options = null, IRouteSignals? signals = null,
+        IBudgetGuard? budget = null, params IWorker[] workers) =>
+        new(new WorkerRegistry(workers.Length > 0 ? workers : [new Fake("claude"), new Fake("codex"), new Fake("dsh")]),
+            Options.Create(options ?? new CapatazOptions()), signals, budget);
+
+    private static Task<Eligibility> Eligible(WorkerCatalog catalog, IReadOnlyList<string> candidates, bool forceClaude = false) =>
+        catalog.EligibleAsync(candidates, forceClaude, CancellationToken.None);
+
+    private static QuotaSignal Quota(string worker, double used) => new(worker, used, "week", null);
+
+    [Fact]
+    public void AllListsTheRegisteredWorkersByCostRank()
+    {
+        Assert.Equal(All, Catalog().All.Select(w => w.Name));
+    }
+
+    [Fact]
+    public async Task UnregisteredWorkerIsExcluded()
+    {
+        var result = await Eligible(Catalog(), ["codex", "ghost"]);
+
+        Assert.Equal(["codex"], result.Eligible.Select(w => w.Name));
+        Assert.Equal([new WorkerExclusion("ghost", WorkerExclusions.NotRegistered)], result.Excluded);
+    }
+
+    [Fact]
+    public async Task WorkerWithoutExecutableIsExcludedAndNeverComesBack()
+    {
+        var catalog = Catalog(workers: [new MissingCli("codex")]);
+
+        var result = await Eligible(catalog, ["codex"]);
+
+        Assert.Empty(result.Eligible);
+        Assert.Equal([new WorkerExclusion("codex", WorkerExclusions.NoExecutable)], result.Excluded);
+    }
+
+    [Fact]
+    public async Task WorkerOutOfQuotaIsExcluded()
+    {
+        var catalog = Catalog(signals: new Signals(Quota("codex", 90), Quota("claude", 89)));
+
+        var result = await Eligible(catalog, All);
+
+        Assert.Equal(["dsh", "claude"], result.Eligible.Select(w => w.Name));
+        Assert.Equal([new WorkerExclusion("codex", WorkerExclusions.Quota)], result.Excluded);
+    }
+
+    [Fact]
+    public async Task QuotaFollowsTheQuotaSource()
+    {
+        var options = new CapatazOptions { Workers = { ["other"] = new WorkerEntryOptions { QuotaSource = "codex" } } };
+        var catalog = Catalog(options, new Signals(Quota("codex", 95)), null, new Fake("other"), new Fake("dsh"));
+
+        var result = await Eligible(catalog, ["other", "dsh"]);
+
+        Assert.Equal([new WorkerExclusion("other", WorkerExclusions.Quota)], result.Excluded);
+    }
+
+    [Fact]
+    public async Task BlockedBudgetExcludesMoneyWorkersAndClaude()
+    {
+        var catalog = Catalog(budget: new Budget(money: true, claude: true));
+
+        var result = await Eligible(catalog, All);
+
+        Assert.Equal(["codex"], result.Eligible.Select(w => w.Name));
+        Assert.Equal(
+            [new WorkerExclusion("dsh", WorkerExclusions.Budget), new WorkerExclusion("claude", WorkerExclusions.Budget)],
+            result.Excluded);
+    }
+
+    [Fact]
+    public async Task ForceClaudeIgnoresTheClaudeBudget()
+    {
+        var catalog = Catalog(budget: new Budget(claude: true));
+
+        var result = await Eligible(catalog, All, forceClaude: true);
+
+        Assert.Equal(All, result.Eligible.Select(w => w.Name));
+        Assert.Empty(result.Excluded);
+    }
+
+    [Fact]
+    public async Task LimitedWorkersComeBackWhenNoneWouldBeLeft()
+    {
+        var catalog = Catalog(signals: new Signals(Quota("codex", 100)), budget: new Budget(money: true));
+
+        var result = await Eligible(catalog, ["dsh", "codex", "ghost"]);
+
+        Assert.Equal(["dsh", "codex"], result.Eligible.Select(w => w.Name));
+        Assert.Equal([new WorkerExclusion("ghost", WorkerExclusions.NotRegistered)], result.Excluded);
+    }
+
+    [Fact]
+    public void ConfigurationOverridesTheDefaultsFieldByField()
+    {
+        var options = new CapatazOptions
+        {
+            Workers = { ["CODEX"] = new WorkerEntryOptions { Billing = "money", CostRank = 1, Network = true } },
+        };
+
+        var catalog = Catalog(options);
+        var codex = catalog.Get("codex");
+
+        Assert.Equal(WorkerBilling.Money, codex.Billing);
+        Assert.True(codex.Network);
+        Assert.Equal("codex", codex.QuotaSource);
+        Assert.True(codex.AnswersInPlace);
+        Assert.Equal("codex", catalog.All[0].Name);
+    }
+
+    [Fact]
+    public async Task RegisteredWorkerOutsideTheCatalogGetsASyntheticEntry()
+    {
+        var catalog = Catalog(workers: [new Fake("fake")]);
+
+        var entry = Assert.Single((await Eligible(catalog, ["fake"])).Eligible);
+
+        Assert.Equal("fake", entry.Name);
+        Assert.Equal(WorkerBilling.Subscription, entry.Billing);
+        Assert.Equal(50, entry.CostRank);
+        Assert.Null(entry.QuotaSource);
+        Assert.False(entry.Shell || entry.Network || entry.NeedsPlan || entry.Direct || entry.CheapRepair || entry.AnswersInPlace);
+    }
+}

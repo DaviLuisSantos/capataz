@@ -18,18 +18,18 @@ public sealed class BudgetGuard(IEventStore store, IOptions<CapatazOptions> opti
     {
         var budget = options.Value.Budget;
         // Subscription workers are never gated here, and the money limit is never lifted by `force`.
-        if (budget.MonthlyMoneyUsd is not { } limit || !UsageCollector.IsMoneyWorker(budget, worker))
+        if (budget.MonthlyMoneyUsd is not { } limit || !UsageCollector.IsMoneyWorker(options.Value, worker))
             return new BudgetDecision(BudgetAction.Allow, worker, null);
 
         var now = time.GetUtcNow();
         var usage = await LoadAsync(now, ct).ConfigureAwait(false);
-        var spent = MonthSpent(usage, now, budget).Money;
+        var spent = MonthSpent(usage, now).Money;
 
         if (spent >= limit)
         {
             var alt = allowedWorkers.FirstOrDefault(w =>
                 !string.Equals(w, worker, StringComparison.OrdinalIgnoreCase)
-                && budget.SubscriptionWorkers.Contains(w, StringComparer.OrdinalIgnoreCase));
+                && !UsageCollector.IsMoneyWorker(options.Value, w));
             if (alt is not null)
             {
                 await EmitAsync(jobId, subtaskId, JobEventTypes.BudgetBlocked,
@@ -85,7 +85,7 @@ public sealed class BudgetGuard(IEventStore store, IOptions<CapatazOptions> opti
         var budget = options.Value.Budget;
         var at = now ?? time.GetUtcNow();
         var usage = await LoadAsync(at, ct).ConfigureAwait(false);
-        var (money, subscription) = MonthSpent(usage, at, budget);
+        var (money, subscription) = MonthSpent(usage, at);
         var (day, week) = ClaudeCalls(usage, at);
 
         var moneyBlocked = budget.MonthlyMoneyUsd is { } ml && money >= ml;
@@ -101,16 +101,15 @@ public sealed class BudgetGuard(IEventStore store, IOptions<CapatazOptions> opti
 
     private async Task<List<UsageRecord>> LoadAsync(DateTimeOffset now, CancellationToken ct)
     {
-        var budget = options.Value.Budget;
         var from = UsageCollector.MonthStart(now);
         var week = UsageCollector.WeekStart(now);
         if (week < from) from = week;
         var events = await store.ReadByTypesAsync(UsageCollector.UsageTypes, from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
         var started = await store.ReadByTypesAsync([EventTypes.WorkerStarted], from.AddDays(-2), DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
-        return UsageCollector.Collect(events, started, budget);
+        return UsageCollector.Collect(events, started, options.Value);
     }
 
-    private static (decimal Money, decimal Subscription) MonthSpent(List<UsageRecord> usage, DateTimeOffset now, BudgetOptions budget)
+    private static (decimal Money, decimal Subscription) MonthSpent(List<UsageRecord> usage, DateTimeOffset now)
     {
         var start = UsageCollector.MonthStart(now);
         var end = start.AddMonths(1);

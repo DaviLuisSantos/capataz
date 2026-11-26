@@ -3,6 +3,7 @@ using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
+using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -28,7 +29,8 @@ public sealed class JobRunner(
     IBudgetGuard? budget = null,
     ILead? fallbackLead = null,
     IJobEscalator? escalator = null,
-    IRouteSignals? signals = null)
+    IRouteSignals? signals = null,
+    IWorkerCatalog? catalog = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -198,8 +200,9 @@ public sealed class JobRunner(
     }
 
     /// <summary>
-    /// The workers offered to the lead, with their quota and history. When Capataz chose them (the request named none), a
-    /// worker close to its quota is left out unless none would remain, and the routed one is listed first.
+    /// The workers offered to the lead, with their quota and history. One that cannot run is left out. When Capataz chose
+    /// them (the request named none), so is one that is not eligible or is close to its quota, and the routed one is
+    /// listed first. None of these filters leaves the list empty.
     /// </summary>
     private async Task<(IReadOnlyList<string> Workers, string? Signals)> LeadWorkersAsync(JobCreated job, CancellationToken ct)
     {
@@ -216,7 +219,7 @@ public sealed class JobRunner(
 
         var router = options.Value.Router;
         var auto = job.Decision?.AutoWorkers == true;
-        IReadOnlyList<string> workers = job.AllowedWorkers;
+        var workers = await EligibleWorkersAsync(job, auto, ct).ConfigureAwait(false);
         if (auto)
         {
             var within = workers.Where(w => !current.Quotas.Any(q =>
@@ -229,6 +232,30 @@ public sealed class JobRunner(
         var text = new StringBuilder();
         ClaudeRouter.AppendSignals(text, workers, auto, current, router.WarnAtPercent);
         return (workers, text.Length == 0 ? null : text.ToString().Trim());
+    }
+
+    /// <summary>
+    /// The job's workers the catalog accepts: quota and budget only remove one Capataz chose. All of them when none
+    /// would be left or the eligibility cannot be read.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> EligibleWorkersAsync(JobCreated job, bool auto, CancellationToken ct)
+    {
+        if (catalog is null)
+            return job.AllowedWorkers;
+        try
+        {
+            var (eligible, excluded) = await catalog.EligibleAsync(job.AllowedWorkers, job.ForceClaude, ct).ConfigureAwait(false);
+            var usable = job.AllowedWorkers.Where(w => auto
+                ? eligible.Any(e => string.Equals(e.Name, w, StringComparison.OrdinalIgnoreCase))
+                : !excluded.Any(x => string.Equals(x.Name, w, StringComparison.OrdinalIgnoreCase)
+                    && x.Reason is WorkerExclusions.NotRegistered or WorkerExclusions.NoExecutable)).ToList();
+            return usable.Count > 0 ? usable : job.AllowedWorkers;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not check which workers are eligible for {Repo}", job.RepoPath);
+            return job.AllowedWorkers;
+        }
     }
 
     /// <summary>A throwaway checkout of the base commit for the lead; the repository itself when it cannot be made.</summary>

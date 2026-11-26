@@ -27,7 +27,8 @@ public interface IWorkerHistory
 }
 
 public sealed record RouteDecision(bool Question, string Worker, string? Model, string? Effort, bool Plan,
-    string Reason, string Source /* "haiku" | "rules" */, bool AutoWorkers = true, LeadUsage? Usage = null);
+    string Reason, string Source /* "haiku" | "rules" */, bool AutoWorkers = true, LeadUsage? Usage = null,
+    string? Exit = null /* "answer" | "direct" | "plan" */);
 
 public interface IRouter
 {

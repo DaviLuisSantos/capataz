@@ -32,16 +32,22 @@ public sealed class JobService(
     IEventStore store,
     WorktreeManager worktrees,
     WorkerRegistry workers,
+    IWorkerCatalog catalog,
     JobRunnerHost host,
     IOptions<CapatazOptions>? options = null,
     IRouter? router = null,
     RemoteChecker? remote = null,
     IssueReader? issueReader = null)
 {
+    /// <summary>The planned workers when the catalog has none that may be part of a plan.</summary>
     public static readonly IReadOnlyList<string> DefaultAllowedWorkers = ["dsh", "codex"];
 
-    /// <summary>What the router chooses from when the request names no worker.</summary>
-    private static readonly string[] RoutingCandidates = ["dsh", "codex", "claude"];
+    /// <summary>
+    /// What a planned job gets when the request names no worker: every registered worker that may be part of a plan,
+    /// the cheapest first.
+    /// </summary>
+    public IReadOnlyList<string> DefaultWorkers =>
+        catalog.All.Where(e => !e.Direct).Select(e => e.Name).ToList() is { Count: > 0 } names ? names : DefaultAllowedWorkers;
 
     public async Task<JobState> CreateAsync(CreateJobRequest request, CancellationToken ct = default)
     {
@@ -143,9 +149,9 @@ public sealed class JobService(
         if (router is not null && (options?.Value.Router.Enabled ?? true) && !planOnly
             && (request.Question is null || request.SkipPlan is null || request.AllowedWorkers is not { Count: > 0 }))
         {
-            // `claude` always runs directly, so it is not offered when the request asks for a plan.
+            // A direct worker (`claude`) is never part of a plan, so it is not offered when the request asks for one.
             IReadOnlyList<string> candidates = given is not null ? allowed
-                : [.. RoutingCandidates.Where(n => workers.Find(n) is not null && (request.SkipPlan != false || !IsClaude(n)))];
+                : [.. catalog.All.Where(e => request.SkipPlan != false || !e.Direct).Select(e => e.Name)];
             route = await router.DecideAsync(new RouteRequest(
                 request.Prompt!, repoRoot!, candidates, request.ForceClaude ?? false, previous?.Prompt,
                 AutoWorkers: given is null, Conversation: conversation?.Text), ct).ConfigureAwait(false);
@@ -162,16 +168,17 @@ public sealed class JobService(
             && !planOnly
             && (options?.Value.Lead.AutoSkipPlan ?? false)
             && PlanHeuristic.ShouldSkipPlan(request.Prompt!, out _);
-        // `claude` chosen by the router always runs directly.
+        // A direct worker chosen by the router always runs directly.
         var skipPlan = question
-            || (request.SkipPlan ?? (route is null ? autoSkipped : !route.Plan || (given is null && IsClaude(route.Worker))));
+            || (request.SkipPlan
+                ?? (route is null ? autoSkipped : !route.Plan || (given is null && catalog.Get(route.Worker).Direct)));
         // A routed change that runs directly is retried through the lead if it fails.
         var escalateOnFailure = !question && (request.EscalateOnFailure
             ?? (route is null ? autoSkipped : skipPlan && (given is null || request.SkipPlan is null)));
 
         if (given is null)
         {
-            IReadOnlyList<string> chosen = !skipPlan ? DefaultAllowedWorkers : [route?.Worker ?? "dsh"];
+            IReadOnlyList<string> chosen = !skipPlan ? DefaultWorkers : [route?.Worker ?? "dsh"];
             allowed = ResolveWorkers(chosen, Error);
             if (errors.Count > 0)
                 throw new JobValidationException(errors);
@@ -231,8 +238,6 @@ public sealed class JobService(
 
     /// <summary>A question, or a change that ended without changing any file: there is nothing to build on.</summary>
     private static bool ChangedNoFile(JobState job) => job.Question || job.NoChanges;
-
-    private static bool IsClaude(string worker) => string.Equals(worker, "claude", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The registered names of <paramref name="names"/>, without repeats; the first unknown one is an error.</summary>
     private List<string> ResolveWorkers(IReadOnlyList<string> names, Action<string, string> error)

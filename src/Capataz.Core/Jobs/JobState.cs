@@ -31,6 +31,8 @@ public sealed record SubtaskState
 /// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2).</summary>
 public sealed record CostByRole(decimal Lead, decimal Workers, decimal Escalation, decimal Repair);
 
+public sealed record JobRoute(string Target, RouteResolution Route);
+
 public sealed record JobState
 {
     public required string Id { get; init; }
@@ -98,6 +100,8 @@ public sealed record JobState
     public bool ContextCut { get; init; }
     /// <summary>The checkout was behind its upstream when the job was created.</summary>
     public RemoteBehind? Behind { get; init; }
+    public IReadOnlyList<JobRoute> Routes { get; init; } = [];
+    public AdvisorSuggestion? Advice { get; init; }
 }
 
 public static class JobProjection

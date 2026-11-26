@@ -12,7 +12,8 @@ namespace Capataz.Core.Jobs;
 /// Routes a request with one cheap `claude -p` call without tools. Any failure (budget, missing CLI, timeout,
 /// unreadable answer) falls back to <see cref="RuleRouter"/>; the usage of a call that was made is always kept.
 /// </summary>
-public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = null, IRouteSignals? signals = null) : IRouter
+public sealed class ClaudeRouter(
+    RouterOptions options, IWorkerCatalog catalog, IBudgetGuard? budget = null, IRouteSignals? signals = null) : IRouter
 {
     public const string Source = "haiku";
 
@@ -20,27 +21,27 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
     private const int MaxConversationChars = 12000;
     private const int MaxReasonChars = 300;
 
-    private static readonly string[] Models = ["sonnet", "opus"];
-    private static readonly string[] Efforts = ["low", "medium", "high"];
-
     public async Task<RouteDecision> DecideAsync(RouteRequest request, CancellationToken ct)
     {
         LeadUsage? usage = null;
         var signalled = await ReadSignalsAsync(request.RepoPath, ct).ConfigureAwait(false);
         // Filtered first, so the schema, the prompt and every fallback see the same candidates.
-        request = request with { Candidates = WithinQuota(request, signalled.Quotas) };
+        var candidates = await CandidatesAsync(request, ct).ConfigureAwait(false);
+        if (candidates.Count == 0)
+            return Rules(Entries(request.Candidates), "no candidate worker can run", null);
+        request = request with { Candidates = [.. candidates.Select(c => c.Name)] };
         try
         {
             if (budget is not null)
             {
                 var check = await budget.CheckClaudeCallAsync(null, request.ForceClaude, ct).ConfigureAwait(false);
                 if (check.Action == BudgetAction.Refuse)
-                    return Rules(request, check.Reason ?? "Claude call refused by the budget", null);
+                    return Rules(candidates, check.Reason ?? "Claude call refused by the budget", null);
             }
 
             var exe = ExecutableResolver.Resolve(options.Executable);
             if (exe is null)
-                return Rules(request, $"router executable '{options.Executable}' was not found on PATH", null);
+                return Rules(candidates, $"router executable '{options.Executable}' was not found on PATH", null);
 
             var spec = new ProcessSpec
             {
@@ -49,12 +50,12 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
                 [
                     "-p", "--output-format", "json",
                     "--model", options.Model,
-                    "--json-schema", Schema(request.Candidates),
+                    "--json-schema", Schema(candidates),
                     "--tools", "",
                     "--safe-mode", "--no-session-persistence",
                 ],
                 WorkingDirectory = RealPath.Resolve(request.RepoPath),
-                StandardInput = BuildPrompt(request, signalled, options.WarnAtPercent),
+                StandardInput = BuildPrompt(request, candidates, signalled, options.WarnAtPercent),
                 Environment = ClaudeEnvironment.Overrides(),
             };
 
@@ -77,18 +78,18 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
                 lean: true, options.Model).Usage;
 
             if (result.TimedOut)
-                return Rules(request, $"router timed out after {options.TimeoutSeconds}s", usage);
+                return Rules(candidates, $"router timed out after {options.TimeoutSeconds}s", usage);
 
-            var decision = Parse(output, result.ExitCode, request.Candidates, out var error);
+            var decision = Parse(output, result.ExitCode, candidates, out var error);
             if (decision is null)
-                return Rules(request, error, usage);
+                return Rules(candidates, error, usage);
 
             decision = await ReplaceUnaffordableClaudeAsync(decision, request, ct).ConfigureAwait(false);
-            return WithPlanForCheapWorker(decision, options) with { Usage = usage };
+            return WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker)) with { Usage = usage };
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            return Rules(request, $"router failed: {e.Message}", usage);
+            return Rules(candidates, $"router failed: {e.Message}", usage);
         }
     }
 
@@ -108,34 +109,48 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
     }
 
     /// <summary>
-    /// The candidates that still have quota. All of them when the request fixed the workers or none would be left.
+    /// The candidates that can be chosen. A worker that cannot run is never offered; quota and budget only remove one
+    /// when Capataz chose the workers (the catalog never lets them leave the choice empty). All of them when the
+    /// eligibility cannot be read.
     /// </summary>
-    private IReadOnlyList<string> WithinQuota(RouteRequest request, IReadOnlyList<QuotaSignal> quotas)
+    private async Task<IReadOnlyList<WorkerEntry>> CandidatesAsync(RouteRequest request, CancellationToken ct)
     {
-        if (!request.AutoWorkers)
-            return request.Candidates;
-        var left = request.Candidates
-            .Where(c => !quotas.Any(q => Is(q.Worker, c) && q.UsedPercent >= options.AvoidAtPercent))
-            .ToList();
-        return left.Count > 0 ? left : request.Candidates;
+        try
+        {
+            var (eligible, excluded) = await catalog.EligibleAsync(request.Candidates, request.ForceClaude, ct)
+                .ConfigureAwait(false);
+            return Entries(request.Candidates.Where(name => request.AutoWorkers
+                ? eligible.Any(e => Is(e.Name, name))
+                : !excluded.Any(x => Is(x.Name, name)
+                    && x.Reason is WorkerExclusions.NotRegistered or WorkerExclusions.NoExecutable)));
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return Entries(request.Candidates);
+        }
     }
+
+    /// <summary>The catalog entries of the names, keeping each name as given.</summary>
+    private IReadOnlyList<WorkerEntry> Entries(IEnumerable<string> names) =>
+        names.Select(n => catalog.Get(n) with { Name = n }).ToList();
+
+    /// <summary>
+    /// A change routed to a cheap worker (one that <see cref="WorkerEntry.NeedsPlan"/> or is listed in
+    /// <see cref="RouterOptions.PlanForWorkers"/>, "dsh" by default) always goes through the lead: measured on
+    /// 25/11/2026, the cheap worker alone did the literal minimum, while the lead explored the base, found what was
+    /// still missing and wrote one precise subtask (it keeps small jobs as one).
+    /// </summary>
+    public static RouteDecision WithPlanForCheapWorker(RouteDecision decision, RouterOptions options, WorkerEntry worker) =>
+        options.PlanForCheapWorkers && !decision.Question && !decision.Plan
+            && (worker.NeedsPlan || options.PlanForWorkers.Any(w => Is(w, decision.Worker)))
+            ? decision with { Plan = true }
+            : decision;
 
     /// <summary>
     /// Reads the final JSON of `claude -p --output-format json` and sanitizes the decision. Null (with
     /// <paramref name="error"/> set) when the call failed or the answer cannot be used.
     /// </summary>
-    /// <summary>
-    /// A change routed to a cheap worker (<see cref="RouterOptions.PlanForWorkers"/>, "dsh" by default) always goes
-    /// through the lead: measured on 25/11/2026, the cheap worker alone did the literal minimum, while the lead
-    /// explored the base, found what was still missing and wrote one precise subtask (it keeps small jobs as one).
-    /// </summary>
-    public static RouteDecision WithPlanForCheapWorker(RouteDecision decision, RouterOptions options) =>
-        options.PlanForCheapWorkers && !decision.Question && !decision.Plan
-            && options.PlanForWorkers.Any(w => string.Equals(w, decision.Worker, StringComparison.OrdinalIgnoreCase))
-            ? decision with { Plan = true }
-            : decision;
-
-    public static RouteDecision? Parse(string output, int exitCode, IReadOnlyList<string> candidates, out string error)
+    public static RouteDecision? Parse(string output, int exitCode, IReadOnlyList<WorkerEntry> candidates, out string error)
     {
         try
         {
@@ -176,7 +191,7 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         }
     }
 
-    private static RouteDecision? Sanitize(JsonElement answer, IReadOnlyList<string> candidates, out string error)
+    private static RouteDecision? Sanitize(JsonElement answer, IReadOnlyList<WorkerEntry> candidates, out string error)
     {
         if (answer.ValueKind != JsonValueKind.Object || Bool(answer, "question") is not { } question)
         {
@@ -185,7 +200,7 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         }
 
         var named = Text(answer, "worker")?.Trim();
-        var worker = candidates.FirstOrDefault(c => string.Equals(c, named, StringComparison.OrdinalIgnoreCase));
+        var worker = candidates.FirstOrDefault(c => string.Equals(c.Name, named, StringComparison.OrdinalIgnoreCase));
         if (worker is null)
         {
             error = "router answer has no allowed 'worker'";
@@ -194,28 +209,29 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
 
         // Doubt means question: reading is cheap and changes nothing.
         question |= Bool(answer, "confident") != true;
-        var claude = Is(worker, "claude");
-        var model = claude ? OneOf(Text(answer, "model"), Models) : null;
-        var effort = claude || Is(worker, "codex") ? OneOf(Text(answer, "effort"), Efforts) : null;
-        // `claude` always runs directly: it is never handed to a plan.
-        var plan = !question && !claude && Bool(answer, "plan") == true;
+        var model = OneOf(Text(answer, "model"), worker.Models);
+        var effort = OneOf(Text(answer, "effort"), worker.Efforts);
+        // A direct worker (`claude`) is never handed to a plan.
+        var plan = !question && !worker.Direct && Bool(answer, "plan") == true;
 
         var reason = Text(answer, "reason")?.Trim() ?? "";
         if (reason.Length > MaxReasonChars)
             reason = reason[..MaxReasonChars] + "...";
 
         error = "";
-        return new RouteDecision(question, worker, model, effort, plan, reason, Source);
+        return new RouteDecision(question, worker.Name, model, effort, plan, reason, Source);
     }
 
     /// <summary>Uses `codex` when the budget has no Claude call left for the worker after this routing call.</summary>
     private async Task<RouteDecision> ReplaceUnaffordableClaudeAsync(RouteDecision decision, RouteRequest request, CancellationToken ct)
     {
-        if (budget is null || request.ForceClaude || !Is(decision.Worker, "claude"))
+        if (budget is null || request.ForceClaude || !catalog.Get(decision.Worker).Direct)
             return decision;
         // `codex` may be out because of its own quota; `dsh` has none.
-        var other = request.Candidates.FirstOrDefault(c => Is(c, "codex"))
-            ?? request.Candidates.FirstOrDefault(c => Is(c, "dsh"));
+        var others = Entries(request.Candidates).Where(c => !c.Direct).ToList();
+        var other = others.FirstOrDefault(c => Is(c.Name, "codex"))
+            ?? others.FirstOrDefault(c => Is(c.Name, "dsh"))
+            ?? others.FirstOrDefault();
         if (other is null)
             return decision;
 
@@ -224,31 +240,45 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         var refused = status.ClaudeCallsToday + 1 >= status.ClaudeCallsPerDay
             || status.ClaudeCallsThisWeek + 1 >= status.ClaudeCallsPerWeek;
         return refused
-            ? decision with { Worker = other, Model = null, Effort = Is(other, "codex") ? decision.Effort : null }
+            ? decision with { Worker = other.Name, Model = null, Effort = OneOf(decision.Effort, other.Efforts) }
             : decision;
     }
 
-    private static RouteDecision Rules(RouteRequest request, string reason, LeadUsage? usage) =>
-        RuleRouter.Decide(request.Candidates, reason) with { Usage = usage };
+    private static RouteDecision Rules(IReadOnlyList<WorkerEntry> candidates, string reason, LeadUsage? usage) =>
+        RuleRouter.Decide(candidates, reason) with { Usage = usage };
 
-    private static string Schema(IReadOnlyList<string> candidates) => JsonSerializer.Serialize(new
+    /// <summary>Model and effort are only asked for when some candidate has them.</summary>
+    private static string Schema(IReadOnlyList<WorkerEntry> candidates)
     {
-        type = "object",
-        additionalProperties = false,
-        properties = new
+        var properties = new Dictionary<string, object>
         {
-            question = new { type = "boolean" },
-            worker = new { type = "string", @enum = candidates },
-            model = new { type = "string", @enum = Models },
-            effort = new { type = "string", @enum = Efforts },
-            plan = new { type = "boolean" },
-            confident = new { type = "boolean" },
-            reason = new { type = "string" },
-        },
-        required = new[] { "question", "worker", "plan", "confident", "reason" },
-    });
+            ["question"] = new { type = "boolean" },
+            ["worker"] = new { type = "string", @enum = candidates.Select(c => c.Name).ToList() },
+        };
+        void Choice(string name, IEnumerable<string> values)
+        {
+            var allowed = values.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (allowed.Count > 0)
+                properties[name] = new { type = "string", @enum = allowed };
+        }
+        Choice("model", candidates.SelectMany(c => c.Models));
+        Choice("effort", candidates.SelectMany(c => c.Efforts));
+        properties["plan"] = new { type = "boolean" };
+        properties["confident"] = new { type = "boolean" };
+        properties["reason"] = new { type = "string" };
 
-    public static string BuildPrompt(RouteRequest request, RouteSignals? signals = null, double warnAtPercent = 75)
+        return JsonSerializer.Serialize(new
+        {
+            type = "object",
+            additionalProperties = false,
+            properties,
+            required = new[] { "question", "worker", "plan", "confident", "reason" },
+        });
+    }
+
+    /// <param name="candidates">The workers offered; their names replace those in <paramref name="request"/>.</param>
+    public static string BuildPrompt(
+        RouteRequest request, IReadOnlyList<WorkerEntry> candidates, RouteSignals? signals = null, double warnAtPercent = 75)
     {
         var p = new StringBuilder();
         p.AppendLine("You route requests of a system that runs coding agents on a git repository.");
@@ -260,21 +290,12 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         p.AppendLine("confident: false when you doubt whether files must change. When in doubt, it is a question.");
         p.AppendLine();
         p.AppendLine("worker: the cheapest one able to do the work. Allowed values:");
-        foreach (var candidate in request.Candidates)
-        {
-            var cost = candidate.ToLowerInvariant() switch
-            {
-                "dsh" => "cheap (pay per use). Default for questions and ordinary changes. Has a shell.",
-                "codex" => "flat subscription. For harder changes. Has no network access.",
-                "claude" => "expensive. Only for difficult or risky work. Has no shell and no network access.",
-                _ => "another worker.",
-            };
-            p.AppendLine($"- {candidate}: {cost}");
-        }
+        foreach (var candidate in candidates)
+            p.AppendLine($"- {candidate.Name}: {candidate.Description}");
         p.AppendLine("GitHub issues cited by number are read beforehand and handed to the worker. A request that needs any");
         p.AppendLine("other online data or the output of a command needs a worker with a shell.");
-        p.AppendLine("model: only for claude; sonnet, or opus for the hardest work.");
-        p.AppendLine("effort: only for claude and codex; low, medium or high.");
+        AppendChoices(p, "model", candidates, c => c.Models, "; the later ones are for harder work");
+        AppendChoices(p, "effort", candidates, c => c.Efforts, "");
         p.AppendLine("plan: true only for a broad change with independent parts that can be done separately. Never for a");
         p.AppendLine("question or a small or single change. When the request orders to carry out a list with several");
         p.AppendLine("independent items, including a list given earlier in the conversation, set plan=true.");
@@ -283,7 +304,8 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         p.AppendLine("plan=true only when there are several independent parts worth separate work, such as several issues or a");
         p.AppendLine("list of distinct changes.");
         p.AppendLine("reason: one short sentence, in the language of the request.");
-        AppendSignals(p, request.Candidates, request.AutoWorkers, signals ?? RouteSignals.Empty, warnAtPercent);
+        AppendSignals(p, [.. candidates.Select(c => c.Name)], request.AutoWorkers, signals ?? RouteSignals.Empty,
+            warnAtPercent);
 
         if (!string.IsNullOrWhiteSpace(request.PreviousPrompt))
         {
@@ -310,6 +332,18 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
         p.AppendLine(Clip(request.Prompt));
         p.AppendLine("</request>");
         return p.ToString();
+    }
+
+    /// <summary>Which workers take the field and with which values. Nothing when none does.</summary>
+    private static void AppendChoices(
+        StringBuilder p, string field, IReadOnlyList<WorkerEntry> candidates,
+        Func<WorkerEntry, IReadOnlyList<string>> values, string note)
+    {
+        var takers = candidates.Where(c => values(c).Count > 0)
+            .Select(c => $"{c.Name} ({string.Join(", ", values(c))})")
+            .ToList();
+        if (takers.Count > 0)
+            p.AppendLine($"{field}: only for {string.Join(" and ", takers)}{note}.");
     }
 
     /// <summary>Quota and history of the given workers as prompt text, also used for the lead. Nothing without signals.</summary>
@@ -375,7 +409,7 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
 
     private static bool Is(string worker, string name) => string.Equals(worker, name, StringComparison.OrdinalIgnoreCase);
 
-    private static string? OneOf(string? value, string[] allowed) =>
+    private static string? OneOf(string? value, IReadOnlyList<string> allowed) =>
         allowed.FirstOrDefault(a => string.Equals(a, value?.Trim(), StringComparison.OrdinalIgnoreCase));
 
     private static bool? Bool(JsonElement el, string name) =>
