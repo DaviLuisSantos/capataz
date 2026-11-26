@@ -182,6 +182,8 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
     {
         builder.UseSetting("Capataz:DataDirectory", DataDirectory);
         builder.UseSetting("Capataz:MaxConcurrency", "2");
+        // Exactly 2, whatever RAM the machine has free: tests that queue a third task depend on it.
+        builder.UseSetting("Capataz:AutoConcurrency", "false");
         // Tests that plan with the fake lead must not be turned into no-plan jobs by the classifier (SkipPlanTests turns it
         // on where it needs it), and a budget refusal must never reach the real Codex as a reserve lead.
         builder.UseSetting("Capataz:Lead:AutoSkipPlan", "false");
