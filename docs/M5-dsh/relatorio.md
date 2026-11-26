@@ -196,3 +196,31 @@ Leitura:
 
 Próximo passo sugerido: tarefa pequena **com** lead (agora barato, `effort low`) mas com a regra de uma subtarefa só;
 ou seja, voltar o decisor a planejar issues e manter o lead sem corrente. Patches: `m5b-*-r2.patch`, `m5b-jr3-capataz.patch`.
+
+## Investigação: por que a tarefa pequena sem lead perdeu qualidade, e a solução (26/11/2026)
+
+**Causa.** O DSH sozinho não errou: a resposta dele mostra que verificou a base, viu que o obrigatório da #51 já existia
+e só reforçou um teste. Ele segue o texto ao pé da letra. O lead fazia outra coisa: explorava a base, achava o que
+ainda faltava (método por firmware no COBERTURA, REP por DI na #53) e escrevia uma subtarefa precisa. Sem lead, esse
+trabalho sumiu.
+
+**Hipótese descartada: ferramentas do lead.** O `claude -p` do lead carrega todas as ferramentas (menos as de edição).
+Restringir a `--tools Read,Grep,Glob` cortou 3× a releitura de contexto numa sonda pequena, mas no lead real ficou no
+ruído (planos A/B/grande: US$ 0,21/0,43/0,69 → 0,25/0,42/0,75). O custo do lead é escrita de cache (arquivos lidos) e
+saída, não definição de ferramentas. Mudança desfeita. O `num_turns` (49 com `--max-turns 15`) não é a mesma unidade
+do limite: uma sonda com `--max-turns 2` terminou com sucesso e `num_turns` 4.
+
+**Solução medida: lead + uma subtarefa.** Com o lead barato (`effort low`) e a regra "job pequeno = uma subtarefa":
+
+| | Plano completo (r1) | Sem lead (r2) | Lead + 1 subtarefa (r3) | idem, decisor decide (r4) |
+|---|---|---|---|---|
+| A (#51) | 7m01s, US$ 0,48 | 2m35s, 0,02 | 4m19s, 0,32 | **1m28s, 0,23** |
+| B (#53) | 5m00s, 0,53 | 3m57s, 0,04 | 3m25s, 0,43 | **3m10s, 0,45** |
+| Revisão às cegas | melhor | insuficiente (A) / lacuna REP (B) | mergeável nas duas, "bom o bastante" | A: documentou o que faltava e justificou não fazer o opcional; B: subtarefa direto no REP por DI |
+
+Build estrito e todos os testes passaram em todas. **Regra adotada** (`5a377e9`): mudança roteada para worker barato
+(`Router:PlanForWorkers`, padrão `dsh`) sempre passa pelo lead (`Router:PlanForCheapWorkers=true`); o lead mantém
+tarefa pequena em uma subtarefa. Pular o lead só faz sentido com worker mais forte.
+
+Resultado do conjunto de mudanças de velocidade: tarefa grande 14m21s → 7m13s; tarefas pequenas 5–7 min → 1,5–3,5 min,
+com o lead ainda explorando a base.
