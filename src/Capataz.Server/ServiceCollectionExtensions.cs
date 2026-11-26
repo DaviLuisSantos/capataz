@@ -46,10 +46,15 @@ public static class ServiceCollectionExtensions
             return new CodexUsageReader(ct => CodexUsageReader.RunCodexAsync(executable, directory, ct), TimeProvider.System);
         });
         services.AddSingleton<IWorkerHistory, WorkerHistory>();
+        // The keys are the catalog's quota sources; their order is the order of the quotas shown.
         services.AddSingleton<IRouteSignals>(sp => new RouteSignalsProvider(
-            sp.GetRequiredService<ClaudeUsageReader>(),
-            sp.GetRequiredService<CodexUsageReader>(),
-            sp.GetRequiredService<IWorkerHistory>()));
+            new Dictionary<string, IUsageSource>
+            {
+                ["claude"] = sp.GetRequiredService<ClaudeUsageReader>(),
+                ["codex"] = sp.GetRequiredService<CodexUsageReader>(),
+            },
+            sp.GetRequiredService<IWorkerHistory>(),
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value));
         services.AddSingleton(new GitClient());
         services.AddSingleton<WorktreeManager>();
         services.AddSingleton(new IssueReader());
@@ -71,7 +76,15 @@ public static class ServiceCollectionExtensions
             services.AddSingleton<IWorker>(new FakeWorker());
         // Claude as a subtask worker: only a routed or explicit choice puts it in a job's allowed workers.
         services.AddSingleton<IWorker>(sp => sp.GetRequiredService<ClaudeWorker>());
-        services.AddSingleton<WorkerRegistry>();
+        services.AddSingleton(sp => new WorkerRegistry(
+        [
+            .. sp.GetServices<IWorker>(),
+            // Workers declared only by configuration (Workers:<name>:Command); one with a built-in name replaces it.
+            .. sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Workers
+                .Where(w => w.Value.Command is not null)
+                .Select(w => new CommandWorker(w.Key, w.Value.Command!)),
+        ]));
+        services.AddSingleton<IWorkerCatalog, WorkerCatalog>();
 
         services.AddSingleton<TaskQueue>();
         services.AddSingleton(sp => new DependencySync(
@@ -145,12 +158,13 @@ public static class ServiceCollectionExtensions
                 sp.GetService<IBudgetGuard>(),
                 fallback,
                 sp.GetRequiredService<IJobEscalator>(),
-                sp.GetService<IRouteSignals>());
+                sp.GetService<IRouteSignals>(),
+                sp.GetRequiredService<IWorkerCatalog>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
-            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, sp.GetService<IBudgetGuard>(),
-            sp.GetService<IRouteSignals>()));
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, sp.GetRequiredService<IWorkerCatalog>(),
+            sp.GetService<IBudgetGuard>(), sp.GetService<IRouteSignals>()));
         services.AddSingleton<JobService>();
         services.AddSingleton<JobMerger>();
 

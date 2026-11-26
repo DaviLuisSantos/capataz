@@ -15,7 +15,7 @@ public sealed record ClaudeWorkerOutput(
 /// rung of the repair ladder and is also in the <see cref="WorkerRegistry"/>, where the router can pick it; the default
 /// worker lists leave it out, so the lead only gets it when a request names it.
 /// </summary>
-public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker
+public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker, IExecutableWorker
 {
     /// <summary>Built-in tools the worker may use: file editing and search only, no shell, no network.</summary>
     internal const string AllowedTools = "Read,Edit,Write,Glob,Grep";
@@ -26,6 +26,8 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker
     internal const string DeniedTools = "Bash,PowerShell,WebFetch,WebSearch";
 
     public string Name => "claude";
+
+    public string Executable => options.Executable;
 
     /// <summary>Builds the argument list. The prompt is sent on stdin, never as an argument.</summary>
     public static IReadOnlyList<string> BuildArguments(

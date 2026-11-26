@@ -1,0 +1,190 @@
+using Capataz.Core.Budget;
+using Capataz.Core.Jobs;
+using Capataz.Core.Processes;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Workers;
+
+public enum WorkerBilling { Money, Subscription }
+
+/// <summary>Direct: never part of a plan. CheapRepair: may be rung 1. AnswersInPlace: answers in the repository folder.</summary>
+public sealed record WorkerEntry(string Name, string Description, WorkerBilling Billing, bool Shell, bool Network,
+    IReadOnlyList<string> Models, IReadOnlyList<string> Efforts, int CostRank, string? QuotaSource,
+    bool NeedsPlan, bool Direct, bool CheapRepair, bool AnswersInPlace);
+
+public sealed record WorkerExclusion(string Name, string Reason);
+
+public static class WorkerExclusions
+{
+    public const string NotRegistered = "not_registered", NoExecutable = "no_executable", Quota = "quota", Budget = "budget";
+}
+
+public sealed record Eligibility(IReadOnlyList<WorkerEntry> Eligible, IReadOnlyList<WorkerExclusion> Excluded);
+
+public interface IWorkerCatalog
+{
+    /// <summary>Registered workers, ordered by CostRank.</summary>
+    IReadOnlyList<WorkerEntry> All { get; }
+
+    /// <summary>A registered worker outside the catalog gets a synthetic entry (Subscription, CostRank 50, no flags).</summary>
+    WorkerEntry Get(string name);
+
+    Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude, CancellationToken ct);
+}
+
+/// <summary>Real workers; fakes do not implement it, so no executable check applies to them.</summary>
+public interface IExecutableWorker
+{
+    string Executable { get; }
+}
+
+/// <summary>
+/// Defaults overridden by <see cref="CapatazOptions.Workers"/>. For what cannot depend on the catalog (signals and
+/// budget, which the catalog consumes).
+/// </summary>
+public static class WorkerDefaults
+{
+    private static readonly string[] Efforts = ["low", "medium", "high"];
+
+    private static readonly WorkerEntry[] Defaults =
+    [
+        new("dsh", "cheap (pay per use). Default for questions and ordinary changes. Has a shell.",
+            WorkerBilling.Money, Shell: true, Network: false, Models: [], Efforts: [], CostRank: 10, QuotaSource: null,
+            NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: false),
+        new("codex", "flat subscription. For harder changes. Has no network access.",
+            WorkerBilling.Subscription, Shell: false, Network: false, Models: [], Efforts: Efforts, CostRank: 20, QuotaSource: "codex",
+            NeedsPlan: false, Direct: false, CheapRepair: true, AnswersInPlace: true),
+        new("claude", "expensive. Only for difficult or risky work. Has no shell and no network access.",
+            WorkerBilling.Subscription, Shell: false, Network: false, Models: ["sonnet", "opus"], Efforts: Efforts, CostRank: 90, QuotaSource: "claude",
+            NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: false),
+    ];
+
+    public static WorkerEntry Resolve(string name, CapatazOptions options)
+    {
+        var entry = Defaults.FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase))
+            ?? new WorkerEntry(name, "another worker.", WorkerBilling.Subscription, false, false, [], [], 50, null,
+                false, false, false, false);
+
+        var o = options.Workers.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
+        if (o is null) return entry;
+
+        return entry with
+        {
+            Description = o.Description ?? entry.Description,
+            Billing = Enum.TryParse<WorkerBilling>(o.Billing, ignoreCase: true, out var billing) ? billing : entry.Billing,
+            Shell = o.Shell ?? entry.Shell,
+            Network = o.Network ?? entry.Network,
+            Models = o.Models ?? entry.Models,
+            Efforts = o.Efforts ?? entry.Efforts,
+            CostRank = o.CostRank ?? entry.CostRank,
+            QuotaSource = o.QuotaSource ?? entry.QuotaSource,
+            NeedsPlan = o.NeedsPlan ?? entry.NeedsPlan,
+            Direct = o.Direct ?? entry.Direct,
+            CheapRepair = o.CheapRepair ?? entry.CheapRepair,
+            AnswersInPlace = o.AnswersInPlace ?? entry.AnswersInPlace,
+        };
+    }
+
+    /// <summary>dsh, codex, claude and the configured ones.</summary>
+    public static IReadOnlyList<string> KnownNames(CapatazOptions options) =>
+        Defaults.Select(d => d.Name).Concat(options.Workers.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+}
+
+/// <summary>
+/// The registered workers and which of them can take a task now. Quota and budget never leave the choice empty;
+/// a worker that is not registered or has no executable is never eligible.
+/// </summary>
+public sealed class WorkerCatalog(
+    WorkerRegistry registry,
+    IOptions<CapatazOptions> options,
+    IRouteSignals? signals = null,
+    IBudgetGuard? budget = null) : IWorkerCatalog
+{
+    public IReadOnlyList<WorkerEntry> All => registry.Names
+        .Select(Get)
+        .OrderBy(e => e.CostRank)
+        .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    public WorkerEntry Get(string name) => WorkerDefaults.Resolve(name, options.Value);
+
+    public async Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude, CancellationToken ct)
+    {
+        var quotas = await ReadQuotasAsync(ct).ConfigureAwait(false);
+        var status = budget is null ? null : await budget.GetStatusAsync(null, ct).ConfigureAwait(false);
+
+        var eligible = new List<WorkerEntry>();
+        var limited = new List<WorkerEntry>();
+        var excluded = new List<WorkerExclusion>();
+
+        foreach (var name in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var worker = registry.Find(name);
+            if (worker is null)
+            {
+                excluded.Add(new WorkerExclusion(name, WorkerExclusions.NotRegistered));
+                continue;
+            }
+
+            if (worker is IExecutableWorker cli && ExecutableResolver.Resolve(cli.Executable) is null)
+            {
+                excluded.Add(new WorkerExclusion(worker.Name, WorkerExclusions.NoExecutable));
+                continue;
+            }
+
+            var entry = Get(worker.Name);
+            var reason = Limit(entry, quotas, status, forceClaude);
+            if (reason is null)
+            {
+                eligible.Add(entry);
+                continue;
+            }
+
+            limited.Add(entry);
+            excluded.Add(new WorkerExclusion(entry.Name, reason));
+        }
+
+        if (eligible.Count > 0 || limited.Count == 0)
+            return new Eligibility(eligible, excluded);
+
+        // Nothing would be left: the limited ones stay, as the router does with quotas.
+        excluded.RemoveAll(e => e.Reason is WorkerExclusions.Quota or WorkerExclusions.Budget);
+        return new Eligibility(limited, excluded);
+    }
+
+    /// <summary>The quota or budget reason that keeps the worker out; null when neither does.</summary>
+    private string? Limit(WorkerEntry entry, IReadOnlyList<QuotaSignal> quotas, BudgetStatus? status, bool forceClaude)
+    {
+        if (entry.QuotaSource is { } source
+            && (QuotaOf(quotas, entry.Name) ?? QuotaOf(quotas, source)) >= options.Value.Router.AvoidAtPercent)
+            return WorkerExclusions.Quota;
+
+        if (status is null)
+            return null;
+        if (entry.Billing == WorkerBilling.Money && status.MoneyBlocked)
+            return WorkerExclusions.Budget;
+
+        var claude = entry.Direct || string.Equals(entry.Name, "claude", StringComparison.OrdinalIgnoreCase);
+        return claude && status.ClaudeBlocked && !forceClaude ? WorkerExclusions.Budget : null;
+    }
+
+    /// <summary>Highest usage reported under the name; null without a signal.</summary>
+    private static double? QuotaOf(IReadOnlyList<QuotaSignal> quotas, string name) => quotas
+        .Where(q => string.Equals(q.Worker, name, StringComparison.OrdinalIgnoreCase))
+        .Max(q => (double?)q.UsedPercent);
+
+    /// <summary>Quotas do not depend on a repository; failing to read them excludes nobody.</summary>
+    private async Task<IReadOnlyList<QuotaSignal>> ReadQuotasAsync(CancellationToken ct)
+    {
+        if (signals is null)
+            return [];
+        try
+        {
+            return (await signals.GetAsync("", ct).ConfigureAwait(false)).Quotas;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return [];
+        }
+    }
+}

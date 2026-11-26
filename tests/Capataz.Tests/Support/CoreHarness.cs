@@ -50,6 +50,7 @@ public sealed class CoreHarness : IAsyncDisposable
 {
     private readonly TempDir _data = new("capataz-core");
     private readonly ServiceProvider _services;
+    private readonly WorkerRegistry _registry;
     private readonly CancellationTokenSource _stop = new();
     private Task _runnerTask = Task.CompletedTask;
 
@@ -65,7 +66,7 @@ public sealed class CoreHarness : IAsyncDisposable
         Store = new SqliteEventStore(_services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Hub, time);
         var git = new GitClient();
         Worktrees = new WorktreeManager(git);
-        var registry = new WorkerRegistry(workerOptions.Select(o => (IWorker)new FakeWorker(o)));
+        var registry = _registry = new WorkerRegistry(workerOptions.Select(o => (IWorker)new FakeWorker(o)));
         Queue = new TaskQueue();
         Options = new CapatazOptions();
         QuestionWorktrees = new SharedWorktreePool(git, Worktrees, Paths, Microsoft.Extensions.Options.Options.Create(Options));
@@ -138,7 +139,8 @@ public sealed class CoreHarness : IAsyncDisposable
             lead, Scheduler, Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(Worktrees, Paths, Store),
             new JobVerifier(new Verifier(Worktrees), Store, options, Paths),
-            Repair, Worktrees, Paths, Guard, fallbackLead, escalator, signals);
+            Repair, Worktrees, Paths, Guard, fallbackLead, escalator, signals,
+            new WorkerCatalog(_registry, options, signals, Guard));
     }
 
     /// <summary>Events of the subtask's task stream (task.created onwards), in global order.</summary>

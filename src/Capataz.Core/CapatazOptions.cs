@@ -57,6 +57,37 @@ public sealed class CapatazOptions
     public DependencySyncOptions DependencySync { get; set; } = new();
 
     public RouterOptions Router { get; set; } = new();
+
+    /// <summary>Per-worker overrides of the catalog defaults.</summary>
+    public Dictionary<string, WorkerEntryOptions> Workers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool DirectAnswer { get; set; } = true;
+}
+
+/// <summary>Everything null = the catalog default.</summary>
+public sealed class WorkerEntryOptions
+{
+    public string? Description { get; set; }
+    public string? Billing { get; set; }
+    public bool? Shell { get; set; }
+    public bool? Network { get; set; }
+    public List<string>? Models { get; set; }
+    public List<string>? Efforts { get; set; }
+    public int? CostRank { get; set; }
+    public string? QuotaSource { get; set; }
+    public bool? NeedsPlan { get; set; }
+    public bool? Direct { get; set; }
+    public bool? CheapRepair { get; set; }
+    public bool? AnswersInPlace { get; set; }
+    public CommandWorkerOptions? Command { get; set; }
+}
+
+/// <summary>Placeholders in Args: {dir} {model} {effort} {prompt}.</summary>
+public sealed class CommandWorkerOptions
+{
+    public string Executable { get; set; } = "";
+    public List<string> Args { get; set; } = [];
+    public bool PromptOnStdin { get; set; } = true;
 }
 
 public sealed class RouterOptions
@@ -85,6 +116,9 @@ public sealed class RouterOptions
 
     /// <summary>Fewer runs than this are not shown to the router.</summary>
     public int HistoryMinRuns { get; set; } = 3;
+
+    /// <summary>off, shadow or on.</summary>
+    public string Advisor { get; set; } = "shadow";
 }
 
 /// <summary>

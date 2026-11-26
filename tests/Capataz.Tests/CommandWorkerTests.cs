@@ -1,0 +1,107 @@
+using Capataz.Core;
+using Capataz.Core.Processes;
+using Capataz.Core.Workers;
+using Capataz.Tests.Support;
+
+namespace Capataz.Tests;
+
+public class CommandWorkerTests
+{
+    private static ValueTask Ignore(OutputLine line) => ValueTask.CompletedTask;
+
+    /// <summary>A worker that runs a local script (cmd on Windows, sh elsewhere) placed in <paramref name="dir"/>.</summary>
+    private static CommandWorker Script(TempDir dir, string windows, string unix, bool promptOnStdin = true, params string[] args)
+    {
+        var isWindows = OperatingSystem.IsWindows();
+        var file = Path.Combine(dir.Path, isWindows ? "worker.cmd" : "worker.sh");
+        File.WriteAllText(file, isWindows ? "@echo off\r\n" + windows.Replace("\n", "\r\n") + "\r\n" : unix + "\n");
+        string[] prefix = isWindows ? ["/d", "/c", @".\worker.cmd"] : ["worker.sh"];
+        return new CommandWorker("local", new CommandWorkerOptions
+        {
+            Executable = isWindows ? "cmd" : "sh",
+            Args = [.. prefix, .. args],
+            PromptOnStdin = promptOnStdin,
+        });
+    }
+
+    [Fact]
+    public void Replaces_every_placeholder()
+    {
+        var args = CommandWorker.BuildArguments(
+            ["--dir={dir}", "{model}", "--effort={effort}", "{prompt}", "plain"],
+            "work", "do {model}", new WorkerSettings("m1", "high"));
+
+        Assert.Equal(["--dir=work", "m1", "--effort=high", "do {model}", "plain"], args);
+    }
+
+    [Fact]
+    public void Omits_arguments_with_an_empty_placeholder()
+    {
+        var args = CommandWorker.BuildArguments(
+            ["run", "--model={model}", "{effort}", "{dir}"], "work", "p", new WorkerSettings(Effort: ""));
+
+        Assert.Equal(["run", "work"], args);
+    }
+
+    [Fact]
+    public async Task Writes_a_file_and_answers_with_the_prompt_from_stdin()
+    {
+        using var dir = new TempDir();
+        var worker = Script(dir,
+            "echo changed> out.txt\necho args %*\nfindstr \"^\"",
+            "echo changed > out.txt\necho \"args $*\"\ncat",
+            args: ["{model}", "{effort}"]);
+
+        var result = await worker.RunAsync(dir.Path, "fix it", TimeSpan.FromSeconds(30), Ignore,
+            CancellationToken.None, new WorkerSettings("m1"));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("changed", File.ReadAllText(Path.Combine(dir.Path, "out.txt")).Trim());
+        Assert.NotNull(result.FinalMessage);
+        Assert.Contains("args m1", result.FinalMessage);
+        Assert.Contains("fix it", result.FinalMessage);
+        Assert.Contains(WorkerPrompts.EditOnly, result.FinalMessage);
+        Assert.Null(result.Tokens);
+        Assert.Null(result.EstimatedCostUsd);
+    }
+
+    [Fact]
+    public async Task Final_message_keeps_the_last_40_non_empty_lines()
+    {
+        using var dir = new TempDir();
+        var worker = Script(dir,
+            "for /l %%i in (1,1,50) do (\necho line %%i\necho.\n)",
+            "i=1; while [ $i -le 50 ]; do echo \"line $i\"; echo; i=$((i+1)); done",
+            promptOnStdin: false);
+
+        var result = await worker.RunAsync(dir.Path, "p", TimeSpan.FromSeconds(30), Ignore, CancellationToken.None);
+
+        var lines = result.FinalMessage!.Split('\n');
+        Assert.Equal(40, lines.Length);
+        Assert.Equal("line 11", lines[0].Trim());
+        Assert.Equal("line 50", lines[^1].Trim());
+    }
+
+    [Fact]
+    public async Task Timeout_is_reported()
+    {
+        using var dir = new TempDir();
+        var worker = Script(dir, "ping -n 60 127.0.0.1", "sleep 60; echo done");
+
+        var result = await worker.RunAsync(dir.Path, "p", TimeSpan.FromSeconds(1), Ignore, CancellationToken.None);
+
+        Assert.True(result.TimedOut);
+        Assert.False(result.Cancelled);
+        Assert.True(result.Duration < TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public async Task Missing_executable_throws()
+    {
+        using var dir = new TempDir();
+        var worker = new CommandWorker("ghost", new CommandWorkerOptions { Executable = "capataz-no-such-cli" });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            worker.RunAsync(dir.Path, "p", TimeSpan.FromSeconds(5), Ignore, CancellationToken.None));
+    }
+}

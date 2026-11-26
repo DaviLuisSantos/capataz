@@ -2,6 +2,7 @@ using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Jobs;
+using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
@@ -9,6 +10,18 @@ namespace Capataz.Tests;
 public class RouterTests
 {
     private static readonly string[] All = ["dsh", "codex", "claude"];
+
+    private static WorkerEntry Entry(string name) => WorkerDefaults.Resolve(name, new CapatazOptions());
+
+    private static WorkerEntry[] Entries(IEnumerable<string> names) => [.. names.Select(Entry)];
+
+    /// <summary>The catalog with fake "dsh", "codex" and "claude" workers.</summary>
+    private static WorkerCatalog Catalog(IRouteSignals? signals = null, IBudgetGuard? budget = null) => new(
+        new WorkerRegistry(All.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n }))),
+        Microsoft.Extensions.Options.Options.Create(new CapatazOptions()), signals, budget);
+
+    private static string Prompt(RouteRequest request, RouteSignals? signals = null, double warnAtPercent = 75) =>
+        ClaudeRouter.BuildPrompt(request, Entries(request.Candidates), signals, warnAtPercent);
 
     private static string Envelope(string body) =>
         "{\"type\":\"result\",\"is_error\":false,\"duration_ms\":900,\"total_cost_usd\":0.002," +
@@ -46,7 +59,7 @@ public class RouterTests
         new("fix the bug in Slug.cs", repo, candidates ?? All, force, previous);
 
     private static ClaudeRouter Router(string exe, IBudgetGuard? budget = null, int timeoutSeconds = 30) =>
-        new(new RouterOptions { Executable = exe, TimeoutSeconds = timeoutSeconds }, budget);
+        new(new RouterOptions { Executable = exe, TimeoutSeconds = timeoutSeconds }, Catalog(budget: budget), budget);
 
     private static void AssertRules(RouteDecision d)
     {
@@ -93,7 +106,8 @@ public class RouterTests
     [InlineData("dsh", "sonnet", "low", null, null)]
     public void Model_and_effort_depend_on_the_worker(string worker, string model, string effort, string? expectedModel, string? expectedEffort)
     {
-        var d = ClaudeRouter.Parse(Structured(Answer(worker: worker, model: model, effort: effort)), 0, All, out _)!;
+        var d = ClaudeRouter.Parse(
+            Structured(Answer(worker: worker, model: model, effort: effort)), 0, Entries(All), out _)!;
 
         Assert.Equal(worker, d.Worker);
         Assert.Equal(expectedModel, d.Model);
@@ -106,7 +120,8 @@ public class RouterTests
     [InlineData(false, "claude", true, true, false)] // claude runs directly
     public void Plan_and_question_are_sanitized(bool question, string worker, bool plan, bool confident, bool expectedQuestion)
     {
-        var d = ClaudeRouter.Parse(Structured(Answer(question, worker, plan: plan, confident: confident)), 0, All, out _)!;
+        var d = ClaudeRouter.Parse(
+            Structured(Answer(question, worker, plan: plan, confident: confident)), 0, Entries(All), out _)!;
 
         Assert.Equal(expectedQuestion, d.Question);
         Assert.False(d.Plan);
@@ -117,7 +132,7 @@ public class RouterTests
     {
         var fenced = "```json\n" + Answer(worker: "DSH") + "\n```";
 
-        var d = ClaudeRouter.Parse(Envelope("\"result\":" + JsonSerializer.Serialize(fenced)), 0, All, out _)!;
+        var d = ClaudeRouter.Parse(Envelope("\"result\":" + JsonSerializer.Serialize(fenced)), 0, Entries(All), out _)!;
 
         Assert.Equal("dsh", d.Worker);
         Assert.False(d.Question);
@@ -134,7 +149,7 @@ public class RouterTests
     [InlineData("{\"type\":\"result\"}", 0)]
     public void Unusable_answers_give_no_decision(string output, int exitCode)
     {
-        Assert.Null(ClaudeRouter.Parse(output, exitCode, All, out var error));
+        Assert.Null(ClaudeRouter.Parse(output, exitCode, Entries(All), out var error));
         Assert.NotEmpty(error);
     }
 
@@ -224,7 +239,7 @@ public class RouterTests
     {
         var request = Request("repo", candidates: candidates.Split(','));
 
-        var d = await new RuleRouter().DecideAsync(request, CancellationToken.None);
+        var d = await new RuleRouter(Catalog()).DecideAsync(request, CancellationToken.None);
 
         Assert.True(d.Question);
         Assert.False(d.Plan);
@@ -233,7 +248,7 @@ public class RouterTests
     }
 
     private static ClaudeRouter Router(string exe, IRouteSignals signals) =>
-        new(new RouterOptions { Executable = exe, TimeoutSeconds = 30 }, signals: signals);
+        new(new RouterOptions { Executable = exe, TimeoutSeconds = 30 }, Catalog(signals), signals: signals);
 
     private static FakeSignals Quotas(params (string Worker, double Used)[] quotas) =>
         new(new RouteSignals([.. quotas.Select(q => new QuotaSignal(q.Worker, q.Used, "30 dias", null))], []));
@@ -290,7 +305,7 @@ public class RouterTests
             [new("codex", 77.5, "30 dias", reset), new("claude", 20, "week", null)],
             [new("dsh", false, true, 4, 3, 42_000), new("codex", true, false, 10, 9, 185_000)]);
 
-        var prompt = ClaudeRouter.BuildPrompt(Request("repo"), signals, warnAtPercent: 75);
+        var prompt = Prompt(Request("repo"), signals, warnAtPercent: 75);
 
         Assert.Contains("- codex: 77.5% used (window: 30 dias, resets 2026-12-01 14:30 +00:00)", prompt);
         Assert.Contains("codex is close to its limit: prefer another worker.", prompt);
@@ -306,25 +321,25 @@ public class RouterTests
     {
         var signals = new RouteSignals([new("codex", 80, "30 dias", null)], [new("claude", false, true, 3, 3, 1000)]);
 
-        var pinned = ClaudeRouter.BuildPrompt(Request("repo") with { AutoWorkers = false }, signals);
-        var other = ClaudeRouter.BuildPrompt(Request("repo", candidates: ["dsh"]), signals);
+        var pinned = Prompt(Request("repo") with { AutoWorkers = false }, signals);
+        var other = Prompt(Request("repo", candidates: ["dsh"]), signals);
 
         Assert.Contains("- codex: 80% used", pinned);
         Assert.DoesNotContain("prefer another worker", pinned);
-        Assert.Equal(ClaudeRouter.BuildPrompt(Request("repo", candidates: ["dsh"])), other);
+        Assert.Equal(Prompt(Request("repo", candidates: ["dsh"])), other);
     }
 
     [Fact]
     public void Prompt_shows_the_conversation_only_when_there_is_one()
     {
-        var with = ClaudeRouter.BuildPrompt(Request("repo") with { Conversation = "1. add a README\n2. fix the logger" });
-        var without = ClaudeRouter.BuildPrompt(Request("repo"));
+        var with = Prompt(Request("repo") with { Conversation = "1. add a README\n2. fix the logger" });
+        var without = Prompt(Request("repo"));
 
         Assert.Contains("<conversation>", with);
         Assert.Contains("2. fix the logger", with);
         Assert.True(with.IndexOf("</conversation>", StringComparison.Ordinal) < with.IndexOf("<request>", StringComparison.Ordinal));
         Assert.DoesNotContain("<conversation>", without);
-        Assert.Equal(without, ClaudeRouter.BuildPrompt(Request("repo") with { Conversation = "  " }));
+        Assert.Equal(without, Prompt(Request("repo") with { Conversation = "  " }));
     }
 
     [Fact]
@@ -332,7 +347,7 @@ public class RouterTests
     {
         var kept = "KEPT-START" + new string('x', 12000 - "KEPT-START".Length - "THE-END".Length) + "THE-END";
 
-        var prompt = ClaudeRouter.BuildPrompt(Request("repo") with { Conversation = "DROPPED" + kept });
+        var prompt = Prompt(Request("repo") with { Conversation = "DROPPED" + kept });
 
         Assert.Contains("..." + kept, prompt);
         Assert.DoesNotContain("DROPPED", prompt);
@@ -341,7 +356,7 @@ public class RouterTests
     [Fact]
     public void Prompt_keeps_a_single_issue_with_one_main_change_out_of_a_plan()
     {
-        var prompt = ClaudeRouter.BuildPrompt(Request("repo"));
+        var prompt = Prompt(Request("repo"));
 
         Assert.Contains("A single issue or request with ONE main change is small even when the text is long", prompt);
         Assert.Contains("set plan=false.", prompt);
@@ -358,13 +373,22 @@ public class RouterTests
         var decision = new RouteDecision(question, worker, null, null, routerPlan, "r", ClaudeRouter.Source);
         var options = new RouterOptions { PlanForCheapWorkers = ruleOn };
 
-        Assert.Equal(expected, ClaudeRouter.WithPlanForCheapWorker(decision, options).Plan);
+        Assert.Equal(expected, ClaudeRouter.WithPlanForCheapWorker(decision, options, Entry(worker)).Plan);
+    }
+
+    [Fact]
+    public void A_worker_that_needs_a_plan_gets_one_without_being_listed()
+    {
+        var decision = new RouteDecision(false, "extra", null, null, false, "r", ClaudeRouter.Source);
+        var entry = Entry("extra") with { NeedsPlan = true };
+
+        Assert.True(ClaudeRouter.WithPlanForCheapWorker(decision, new RouterOptions(), entry).Plan);
     }
 
     [Fact]
     public void Prompt_asks_for_a_plan_when_a_list_of_independent_items_must_be_carried_out()
     {
-        var prompt = ClaudeRouter.BuildPrompt(Request("repo"));
+        var prompt = Prompt(Request("repo"));
 
         Assert.Contains("carry out a list with several", prompt);
         Assert.Contains("independent items, including a list given earlier in the conversation, set plan=true.", prompt);
@@ -390,7 +414,7 @@ public class RouterTests
         var options = new RouterOptions();
         if (Environment.GetEnvironmentVariable("CAPATAZ_CLAUDE") is { Length: > 0 } exe)
             options.Executable = exe;
-        var router = new ClaudeRouter(options);
+        var router = new ClaudeRouter(options, Catalog());
         (string Prompt, bool Question)[] cases =
         [
             ("Verifique as pendencias do sistema", true),
@@ -424,7 +448,7 @@ public class RouterTests
         // Without claude, which never plans.
         var request = new RouteRequest("Pode executar", dir.Path, ["dsh", "codex"], false, Conversation: conversation);
 
-        var d = await new ClaudeRouter(options).DecideAsync(request, CancellationToken.None);
+        var d = await new ClaudeRouter(options, Catalog()).DecideAsync(request, CancellationToken.None);
 
         Assert.True(d.Source == "haiku", $"fell back to rules: {d.Reason}");
         Assert.False(d.Question, $"routed as a question: {d.Reason}");

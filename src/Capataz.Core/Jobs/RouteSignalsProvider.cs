@@ -1,19 +1,36 @@
 using Capataz.Core.Budget;
+using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
 
 /// <summary>
-/// Joins the last known subscription usage of Claude and Codex with the workers' history. It never waits for a usage
-/// reading, and a failing source leaves out only its own signals.
+/// Joins the last known subscription usage (by each worker's quota source) with the workers' history. It never waits
+/// for a usage reading, and a failing source leaves out only its own signals.
 /// </summary>
-public sealed class RouteSignalsProvider(IUsageSource claude, IUsageSource codex, IWorkerHistory history) : IRouteSignals
+public sealed class RouteSignalsProvider(
+    IReadOnlyDictionary<string, IUsageSource> sources, IWorkerHistory history, CapatazOptions options) : IRouteSignals
 {
+    private const string ClaudeSource = "claude";
+
+    public RouteSignalsProvider(IUsageSource claude, IUsageSource codex, IWorkerHistory history)
+        : this(new Dictionary<string, IUsageSource> { [ClaudeSource] = claude, ["codex"] = codex }, history, new CapatazOptions())
+    {
+    }
+
     public async Task<RouteSignals> GetAsync(string repoPath, CancellationToken ct)
     {
-        var quotas = new List<QuotaSignal>(2);
-        // A Claude limit restricted to one model (with a scope) does not exhaust the worker; Codex has no scopes.
-        Add(quotas, "claude", claude, w => w.Kind);
-        Add(quotas, "codex", codex, w => w.ResetsText ?? w.Kind);
+        var workers = WorkerDefaults.KnownNames(options).Select(n => WorkerDefaults.Resolve(n, options)).ToList();
+        var quotas = new List<QuotaSignal>(workers.Count);
+        foreach (var (sourceName, source) in sources)
+        {
+            // A Claude limit restricted to one model (with a scope) does not exhaust the worker; Codex has no scopes.
+            Func<ClaudeUsageWindow, string> name = string.Equals(sourceName, ClaudeSource, StringComparison.OrdinalIgnoreCase)
+                ? w => w.Kind
+                : w => w.ResetsText ?? w.Kind;
+            var users = workers.Where(w => string.Equals(w.QuotaSource, sourceName, StringComparison.OrdinalIgnoreCase));
+            foreach (var worker in users)
+                Add(quotas, worker.Name, source, name);
+        }
 
         IReadOnlyList<HistorySignal> runs = [];
         try

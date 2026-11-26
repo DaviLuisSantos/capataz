@@ -35,10 +35,15 @@ internal static class UsageCollector
     public const string RouterName = "router";
     private const string ClaudeWorkerName = "claude";
 
-    public static bool IsMoneyWorker(BudgetOptions budget, string worker) =>
-        budget.MoneyWorkers.Contains(worker, StringComparer.OrdinalIgnoreCase);
+    /// <summary>A name listed in the budget options wins; otherwise the worker's billing in the catalog decides.</summary>
+    public static bool IsMoneyWorker(CapatazOptions options, string worker)
+    {
+        if (options.Budget.MoneyWorkers.Contains(worker, StringComparer.OrdinalIgnoreCase)) return true;
+        if (options.Budget.SubscriptionWorkers.Contains(worker, StringComparer.OrdinalIgnoreCase)) return false;
+        return WorkerDefaults.Resolve(worker, options).Billing == WorkerBilling.Money;
+    }
 
-    public static List<UsageRecord> Collect(IEnumerable<TaskEvent> events, IEnumerable<TaskEvent> started, BudgetOptions budget)
+    public static List<UsageRecord> Collect(IEnumerable<TaskEvent> events, IEnumerable<TaskEvent> started, CapatazOptions options)
     {
         var startedByTask = new Dictionary<string, List<(int Seq, string Worker)>>();
         foreach (var s in started.Where(e => e.Type == EventTypes.WorkerStarted).OrderBy(e => e.Id))
@@ -76,14 +81,14 @@ internal static class UsageCollector
                             if (seq < e.Seq) worker = name;
                     }
                     records.Add(Make(UsageRole.Worker, worker, p.Tokens, p.EstimatedCostUsd, p.DurationMs, e.OccurredAt,
-                        string.Equals(worker, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase), budget));
+                        string.Equals(worker, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase), options));
                     break;
                 }
                 case JobEventTypes.RepairFinished:
                 {
                     var p = e.GetPayload<RepairFinished>();
                     var role = p.Rung >= 2 ? UsageRole.Escalation : UsageRole.Worker;
-                    records.Add(Make(role, p.Worker, p.Tokens, p.CostUsd, p.DurationMs, e.OccurredAt, p.Rung >= 2, budget));
+                    records.Add(Make(role, p.Worker, p.Tokens, p.CostUsd, p.DurationMs, e.OccurredAt, p.Rung >= 2, options));
                     break;
                 }
             }
@@ -113,8 +118,8 @@ internal static class UsageCollector
         return new(UsageRole.Lead, codex ? CodexLeadName : LeadName, false, u.Tokens?.InputTokens ?? 0, u.Tokens?.OutputTokens ?? 0, u.CostUsd ?? 0m, u.DurationMs, at, !codex);
     }
 
-    private static UsageRecord Make(UsageRole role, string worker, TokenUsage? tokens, decimal? cost, long durationMs, DateTimeOffset at, bool claudeCall, BudgetOptions budget) =>
-        new(role, worker, IsMoneyWorker(budget, worker), tokens?.InputTokens ?? 0, tokens?.OutputTokens ?? 0, cost ?? 0m, durationMs, at, claudeCall);
+    private static UsageRecord Make(UsageRole role, string worker, TokenUsage? tokens, decimal? cost, long durationMs, DateTimeOffset at, bool claudeCall, CapatazOptions options) =>
+        new(role, worker, IsMoneyWorker(options, worker), tokens?.InputTokens ?? 0, tokens?.OutputTokens ?? 0, cost ?? 0m, durationMs, at, claudeCall);
 
     public static DateTimeOffset MonthStart(DateTimeOffset now) =>
         new(new DateTime(now.UtcDateTime.Year, now.UtcDateTime.Month, 1, 0, 0, 0, DateTimeKind.Utc));
@@ -141,12 +146,11 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
 
     public async Task<StatsReport> GetAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
     {
-        var budget = options.Value.Budget;
         var events = await store.ReadByTypesAsync(EventTypesRead, from, to, ct).ConfigureAwait(false);
         // The worker.started of a finished task may precede the range slightly.
         var started = await store.ReadByTypesAsync([EventTypes.WorkerStarted], from.AddDays(-2), to, ct).ConfigureAwait(false);
 
-        var usage = UsageCollector.Collect(events, started, budget);
+        var usage = UsageCollector.Collect(events, started, options.Value);
 
         var completedByDay = new Dictionary<string, int>();
         var approved = 0;
@@ -171,7 +175,7 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
         var byWorker = usage
             .GroupBy(u => u.Worker, StringComparer.OrdinalIgnoreCase)
             .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(g => new WorkerStats(g.Key, UsageCollector.IsMoneyWorker(budget, g.Key), Sum(g)))
+            .Select(g => new WorkerStats(g.Key, UsageCollector.IsMoneyWorker(options.Value, g.Key), Sum(g)))
             .ToList();
 
         var days = usage.Select(u => DateKey(u.At)).Concat(completedByDay.Keys).Distinct().Order(StringComparer.Ordinal);

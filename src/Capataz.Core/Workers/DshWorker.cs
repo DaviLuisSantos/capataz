@@ -87,11 +87,13 @@ public sealed class DshRunAccumulator(ModelPrice? price = null)
 }
 
 /// <summary>Runs `dsh --profile headless --json ...` with the prompt on stdin.</summary>
-public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : IWorker
+public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : IWorker, IExecutableWorker
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     public string Name => "dsh";
+
+    public string Executable => options.Executable;
 
     public async Task<WorkerResult> RunAsync(
         string workingDirectory,

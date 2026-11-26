@@ -1,3 +1,4 @@
+using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Jobs;
 using Capataz.Tests.Support;
@@ -71,6 +72,26 @@ public sealed class RouteSignalsTests
 
         Assert.Equal(new QuotaSignal("codex", 95, "primary", null), Assert.Single(signals.Quotas));
         Assert.Empty(signals.History);
+    }
+
+    [Fact]
+    public async Task Every_worker_with_a_quota_source_gets_the_quota_of_that_source()
+    {
+        var options = new CapatazOptions();
+        options.Workers["extra"] = new WorkerEntryOptions { QuotaSource = "codex" };
+        options.Workers["free"] = new WorkerEntryOptions();
+        var sources = new Dictionary<string, IUsageSource>
+        {
+            ["claude"] = new FakeUsage(null),
+            ["codex"] = Usage(new ClaudeUsageWindow("primary", null, 60, Reset, "30 dias")),
+        };
+        var provider = new RouteSignalsProvider(sources, new FakeHistory(_ => []), options);
+
+        var signals = await provider.GetAsync("C:/repo", default);
+
+        Assert.Equal(
+            [new QuotaSignal("codex", 60, "30 dias", Reset), new QuotaSignal("extra", 60, "30 dias", Reset)],
+            signals.Quotas);
     }
 
     [Fact]
