@@ -19,6 +19,19 @@ public sealed class Verifier(WorktreeManager worktrees)
 {
     public int TailLines { get; init; } = 40;
 
+    /// <summary>
+    /// Verifications (build/test commands) running at once across every task, repair and integration; 0 = no limit.
+    /// Builds are the heaviest part of a task, so workers can outnumber them. Waiting for a slot does not count
+    /// against the command's timeout.
+    /// </summary>
+    public int MaxConcurrentRuns { get; init; }
+
+    private SemaphoreSlim? _gate;
+
+    private SemaphoreSlim? Gate => MaxConcurrentRuns <= 0
+        ? null
+        : LazyInitializer.EnsureInitialized(ref _gate, () => new SemaphoreSlim(MaxConcurrentRuns, MaxConcurrentRuns));
+
     /// <summary>Null = <see cref="DependencyInstall.DefaultRules"/>.</summary>
     public IReadOnlyList<(string Lockfile, string Command)>? InstallRules { get; init; }
 
@@ -30,6 +43,29 @@ public sealed class Verifier(WorktreeManager worktrees)
     };
 
     public async Task<VerificationResult> VerifyAsync(
+        string repo,
+        string commit,
+        string verifyPath,
+        string command,
+        TimeSpan timeout,
+        Func<OutputLine, ValueTask> onOutput,
+        CancellationToken cancellationToken)
+    {
+        var gate = Gate;
+        if (gate is null)
+            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, cancellationToken).ConfigureAwait(false);
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<VerificationResult> VerifyCoreAsync(
         string repo,
         string commit,
         string verifyPath,

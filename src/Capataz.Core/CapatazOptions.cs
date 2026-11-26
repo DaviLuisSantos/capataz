@@ -10,7 +10,13 @@ public sealed class CapatazOptions
     /// <summary>Overrides the data directory (default: %LOCALAPPDATA%\Capataz or ~/.local/share/capataz).</summary>
     public string? DataDirectory { get; set; }
 
-    public int MaxConcurrency { get; set; } = 4;
+    public int MaxConcurrency { get; set; } = 6;
+
+    /// <summary>
+    /// Build/test verifications running at once (subtasks, repairs and integration together); 0 = no limit. Kept
+    /// below <see cref="MaxConcurrency"/>: builds are the heaviest step, workers mostly wait on the model.
+    /// </summary>
+    public int MaxConcurrentVerifications { get; set; } = 3;
 
     /// <summary>Limits MaxConcurrency at startup to what the free RAM supports.</summary>
     public bool AutoConcurrency { get; set; } = true;

@@ -30,7 +30,8 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 | Setting | Default | Meaning |
 |---|---|---|
 | `Capataz:Port` | `5317` | Loopback port |
-| `Capataz:MaxConcurrency` | `4` | Tasks running at once; capped at startup by the free RAM when `AutoConcurrency` is on (a DSH worker uses ~1.3 GB, a Codex run ~1 GB) |
+| `Capataz:MaxConcurrency` | `6` | Tasks running at once; capped at startup by the free RAM when `AutoConcurrency` is on (a DSH worker uses ~1.3 GB, a Codex run ~1 GB) |
+| `Capataz:MaxConcurrentVerifications` | `3` | Build/test verifications at once across tasks, repairs and integration (`0` = no limit); waiting for a slot does not count against the timeout |
 | `Capataz:AutoConcurrency` | `true` | Limit `MaxConcurrency` to `(free RAM - ConcurrencyReserveMb) / ConcurrencyPerWorkerMb` (minimum 1) |
 | `Capataz:ConcurrencyReserveMb` | `2048` | RAM kept free for the system by the auto limit |
 | `Capataz:ConcurrencyPerWorkerMb` | `1536` | RAM assumed per concurrent worker by the auto limit |
