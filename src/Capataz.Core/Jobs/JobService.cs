@@ -37,8 +37,12 @@ public sealed class JobService(
     IOptions<CapatazOptions>? options = null,
     IRouter? router = null,
     RemoteChecker? remote = null,
-    IssueReader? issueReader = null)
+    IssueReader? issueReader = null,
+    IRouteSignals? signals = null)
 {
+    private const string AdvisorShadow = "shadow";
+    private const string AdvisorOn = "on";
+
     /// <summary>The planned workers when the catalog has none that may be part of a plan.</summary>
     public static readonly IReadOnlyList<string> DefaultAllowedWorkers = ["dsh", "codex"];
 
@@ -131,9 +135,10 @@ public sealed class JobService(
         if (errors.Count > 0)
             throw new JobValidationException(errors);
 
+        var settings = options?.Value ?? new CapatazOptions();
         // What the earlier jobs of the thread said: the router reads it, and the job records whether it had to be cut.
         var conversation = await ConversationBuilder.BuildAsync(
-            store, previous?.Id, (options?.Value ?? new CapatazOptions()).ContextMaxChars, ct).ConfigureAwait(false);
+            store, previous?.Id, settings.ContextMaxChars, ct).ConfigureAwait(false);
         // Only a warning recorded on the job: it never stops it.
         var behind = remote is null ? null : await remote.CheckAsync(repoRoot!, ct).ConfigureAwait(false);
 
@@ -144,17 +149,49 @@ public sealed class JobService(
             cited = IssueReader.References(previous?.Prompt);
         var issues = issueReader is null ? null : await issueReader.ReadAsync(repoRoot!, cited, ct).ConfigureAwait(false);
 
+        // The rule advisor costs no call. In shadow it is only recorded; when on, it takes the router's place.
+        var advisorMode = settings.Router.Advisor?.Trim();
+        var advisorOn = string.Equals(advisorMode, AdvisorOn, StringComparison.OrdinalIgnoreCase);
+        var advising = !planOnly
+            && (advisorOn || string.Equals(advisorMode, AdvisorShadow, StringComparison.OrdinalIgnoreCase));
+        var read = advising ? await ReadSignalsAsync(repoRoot!, ct).ConfigureAwait(false) : RouteSignals.Empty;
+        Task<(AdvisorSuggestion Suggestion, IReadOnlyList<WorkerEntry> Usable)> Advise(
+            IReadOnlyList<string> names, bool autoWorkers) =>
+            SuggestAsync(
+                new AdvisorInput(request.Prompt!, conversation?.Text, [], read), names, autoWorkers,
+                request.ForceClaude ?? false, settings.Router.WarnAtPercent, ct);
+
+        // Recorded over every worker, even when the request names some: it is compared with what was chosen.
+        var advice = advising
+            ? (await Advise([.. catalog.All.Select(e => e.Name)], autoWorkers: true).ConfigureAwait(false)).Suggestion
+            : null;
+        // A routed change to a cheap worker always gets a plan, so the advice says the same: otherwise it would
+        // diverge from the router on every such job. A request that skips the plan keeps the advice as it is.
+        if (advice is { Exit: "direct", Worker.Length: > 0 } && request.SkipPlan != true
+            && ClaudeRouter.WithPlanForCheapWorker(
+                new RouteDecision(false, advice.Worker, null, null, false, RouteReasons.Advisor, RouteReasons.Advisor, true),
+                settings.Router, catalog.Get(advice.Worker)).Plan)
+            advice = advice with { Exit = "plan" };
+
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
         RouteDecision? route = null;
-        if (router is not null && (options?.Value.Router.Enabled ?? true) && !planOnly
+        if (router is not null && settings.Router.Enabled && !planOnly
             && (request.Question is null || request.SkipPlan is null || request.AllowedWorkers is not { Count: > 0 }))
         {
             // A direct worker (`claude`) is never part of a plan, so it is not offered when the request asks for one.
             IReadOnlyList<string> candidates = given is not null ? allowed
                 : [.. catalog.All.Where(e => request.SkipPlan != false || !e.Direct).Select(e => e.Name)];
-            route = await router.DecideAsync(new RouteRequest(
-                request.Prompt!, repoRoot!, candidates, request.ForceClaude ?? false, previous?.Prompt,
-                AutoWorkers: given is null, Conversation: conversation?.Text), ct).ConfigureAwait(false);
+            if (advisorOn)
+            {
+                var (suggestion, usable) = await Advise(candidates, autoWorkers: given is null).ConfigureAwait(false);
+                route = AdvisedRoute(suggestion, usable, candidates, given is null, settings.Router);
+            }
+            else
+            {
+                route = await router.DecideAsync(new RouteRequest(
+                    request.Prompt!, repoRoot!, candidates, request.ForceClaude ?? false, previous?.Prompt,
+                    AutoWorkers: given is null, Conversation: conversation?.Text), ct).ConfigureAwait(false);
+            }
         }
 
         // A question only reads the repository: it never plans, verifies or escalates. Asking for a plan means a change.
@@ -226,8 +263,69 @@ public sealed class JobService(
             Decision: decision,
             ContextCut: conversation?.Cut ?? false,
             Behind: behind,
-            Issues: issues);
+            Issues: issues,
+            Advice: advice);
         return await CreateFromAsync(job, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The signals only help the advice: failing to read them never stops the job.</summary>
+    private async Task<RouteSignals> ReadSignalsAsync(string repoPath, CancellationToken ct)
+    {
+        if (signals is null)
+            return RouteSignals.Empty;
+        try
+        {
+            return await signals.GetAsync(repoPath, ct).ConfigureAwait(false);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return RouteSignals.Empty;
+        }
+    }
+
+    /// <summary>
+    /// The advice over the workers of <paramref name="names"/> that can be chosen, filtered as the router does: quota
+    /// and budget only remove one when Capataz chose the workers. All of them when the eligibility cannot be read.
+    /// </summary>
+    private async Task<(AdvisorSuggestion Suggestion, IReadOnlyList<WorkerEntry> Usable)> SuggestAsync(
+        AdvisorInput input, IReadOnlyList<string> names, bool autoWorkers, bool forceClaude, double warnAtPercent,
+        CancellationToken ct)
+    {
+        IReadOnlyList<WorkerEntry> usable;
+        try
+        {
+            var (eligible, excluded) = await catalog.EligibleAsync(names, forceClaude, ct).ConfigureAwait(false);
+            usable = autoWorkers
+                ? eligible
+                : names.Where(name => !excluded.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)
+                        && x.Reason is WorkerExclusions.NotRegistered or WorkerExclusions.NoExecutable))
+                    .Select(catalog.Get).ToList();
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            usable = names.Select(catalog.Get).ToList();
+        }
+        return (RuleAdvisor.Suggest(input with { Eligible = usable }, warnAtPercent), usable);
+    }
+
+    /// <summary>
+    /// The routing decision made from the advice. Without a suggested worker (none that is not direct can be chosen)
+    /// the first usable candidate takes the job.
+    /// </summary>
+    private RouteDecision AdvisedRoute(
+        AdvisorSuggestion advice, IReadOnlyList<WorkerEntry> usable, IReadOnlyList<string> candidates, bool autoWorkers,
+        RouterOptions routing)
+    {
+        var worker = advice.Worker.Length > 0 ? advice.Worker
+            : usable.Count > 0 ? usable[0].Name
+            : candidates.Count > 0 ? candidates[0]
+            : DefaultAllowedWorkers[0];
+        var entry = catalog.Get(worker);
+        var question = advice.Exit == "answer";
+        var decision = new RouteDecision(question, worker, null, advice.Effort,
+            advice.Exit == "plan" && !entry.Direct, RouteReasons.Advisor, RouteReasons.Advisor, autoWorkers);
+        // The same rule as for a routed change: a cheap worker always gets a plan.
+        return ClaudeRouter.WithPlanForCheapWorker(decision, routing, entry);
     }
 
     /// <summary>The integration branch a continuation of <paramref name="previous"/> builds on, if it builds on one.</summary>

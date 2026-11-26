@@ -33,6 +33,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IBudgetGuard>(sp => new BudgetGuard(
             sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(), TimeProvider.System));
         services.AddSingleton<IStatsService, StatsService>();
+        services.AddSingleton<IAdvisorReportService, AdvisorReportService>();
         services.AddSingleton(sp =>
         {
             var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Lead.Executable;

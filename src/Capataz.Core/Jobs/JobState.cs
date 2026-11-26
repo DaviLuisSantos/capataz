@@ -332,6 +332,7 @@ public static class JobProjection
             Question = created.Question,
             Answer = created.Question || noChanges ? answer : null,
             Decision = created.Decision,
+            Advice = created.Advice,
             NoChanges = noChanges,
             Partial = status == JobStatus.Completed && partials.Count > 0 ? string.Join("; ", partials) : null,
             ContextCut = created.ContextCut,

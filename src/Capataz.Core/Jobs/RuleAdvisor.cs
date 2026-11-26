@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
@@ -6,7 +9,117 @@ public sealed record AdvisorInput(string Prompt, string? Conversation, IReadOnly
 
 public sealed record AdvisorSuggestion(string Exit, string Worker, string? Effort, string Rule);
 
-public static class RuleAdvisor
+/// <summary>
+/// Suggests an exit and a worker from fixed rules, without any call. <see cref="AdvisorSuggestion.Rule"/> holds the
+/// id of the exit rule and that of the worker rule, joined by '+'. Without an eligible worker that is not direct,
+/// Worker is empty and Rule holds only the exit rule.
+/// </summary>
+public static partial class RuleAdvisor
 {
-    public static AdvisorSuggestion Suggest(AdvisorInput input) => throw new NotImplementedException();
+    public const string AnswerVerbs = "answer.verbs", PlanList = "plan.list", DirectSingle = "direct.single",
+        DirectDefault = "direct.default";
+
+    public const string WorkerCheapest = "worker.cheapest", WorkerHistory = "worker.history", WorkerQuota = "worker.quota";
+
+    private const int MinHistoryRuns = 3;
+
+    // Matched against lower-case text without accents.
+    [GeneratedRegex(@"\b(?:check|verify|list|explain|review|status|show|describe|summari[sz]e|analy[sz]e|pending|next steps|"
+        + @"verifi(?:car|que|ca)|confer(?:ir|e)|confira|listar|liste|lista|explic(?:ar|a)|explique|revis(?:ar|e|a)|"
+        + @"analis(?:ar|e|a)|mostr(?:ar|e|a)|resum(?:ir|a)|descrev(?:er|a|e)|pendencias?|pendentes?|proximos passos)\b")]
+    private static partial Regex ReadWords();
+
+    [GeneratedRegex(@"\b(?:fix|implement|add|remove|rename|update|create|change|delete|refactor|migrate|write|"
+        + @"corrig(?:ir|e)|corrija|consert(?:ar|e|a)|arrum(?:ar|e|a)|implement(?:ar|e|a)|adicion(?:ar|e|a)|"
+        + @"acrescent(?:ar|e|a)|remov(?:er|a|e)|apag(?:ar|a)|apague|exclu(?:ir|a|i)|renome(?:ar|ie|ia)|"
+        + @"atualiz(?:ar|e|a)|cri(?:ar|e|a)|alter(?:ar|e|a)|mud(?:ar|e|a)|troc(?:ar|a)|troque|refator(?:ar|e|a)|"
+        + @"migr(?:ar|e|a)|escrev(?:er|a|e))\b")]
+    private static partial Regex ChangeWords();
+
+    // Only top-level markers: indented ones are details of an item.
+    [GeneratedRegex(@"^ ?(?:[-*•]|\d+[.)])[ \t]+\S", RegexOptions.Multiline)]
+    private static partial Regex ListItem();
+
+    [GeneratedRegex(@"^#{1,6}[ \t]+\S", RegexOptions.Multiline)]
+    private static partial Regex Heading();
+
+    [GeneratedRegex(@"(?<![\w&])#(\d+)\b")]
+    private static partial Regex IssueRef();
+
+    public static AdvisorSuggestion Suggest(AdvisorInput input) => Suggest(input, new RouterOptions().WarnAtPercent);
+
+    public static AdvisorSuggestion Suggest(AdvisorInput input, double warnAtPercent)
+    {
+        var (exit, exitRule) = PickExit(input.Prompt ?? "");
+        var (worker, workerRule) = PickWorker(input, question: exit == "answer", warnAtPercent);
+        return new AdvisorSuggestion(exit, worker, Effort: null,
+            workerRule is null ? exitRule : $"{exitRule}+{workerRule}");
+    }
+
+    private static (string Exit, string Rule) PickExit(string prompt)
+    {
+        var plain = Plain(prompt);
+        if (ReadWords().IsMatch(plain) && !ChangeWords().IsMatch(plain))
+            return ("answer", AnswerVerbs);
+
+        if (IsList(prompt))
+            return ("plan", PlanList);
+
+        return ("direct", PlanHeuristic.ShouldSkipPlan(prompt, out _) ? DirectSingle : DirectDefault);
+    }
+
+    /// <summary>
+    /// Several issues, or a list of items. A list under headings or about a single issue details one change.
+    /// </summary>
+    private static bool IsList(string prompt)
+    {
+        var issues = IssueRef().Matches(prompt).Select(m => m.Groups[1].Value).Distinct().Count();
+        if (issues >= 2)
+            return true;
+
+        return issues == 0 && !Heading().IsMatch(prompt) && ListItem().Matches(prompt).Count >= 2;
+    }
+
+    /// <summary>The cheapest worker, after leaving out those near their quota and then those that tend to fail.</summary>
+    private static (string Worker, string? Rule) PickWorker(AdvisorInput input, bool question, double warnAtPercent)
+    {
+        var all = input.Eligible
+            .Where(w => !w.Direct)
+            .OrderBy(w => w.CostRank)
+            .ThenBy(w => w.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (all.Count == 0)
+            return ("", null);
+
+        var free = OrAll(all, w => !NearQuota(w, input.Signals.Quotas, warnAtPercent));
+        var chosen = OrAll(free, w => !OftenFails(w, input.Signals.History, question))[0];
+
+        var rule = chosen == all[0] ? WorkerCheapest : chosen == free[0] ? WorkerQuota : WorkerHistory;
+        return (chosen.Name, rule);
+    }
+
+    /// <summary>The workers that pass; all of them when none does.</summary>
+    private static List<WorkerEntry> OrAll(List<WorkerEntry> workers, Func<WorkerEntry, bool> passes)
+    {
+        var passed = workers.Where(passes).ToList();
+        return passed.Count > 0 ? passed : workers;
+    }
+
+    private static bool NearQuota(WorkerEntry worker, IReadOnlyList<QuotaSignal> quotas, double warnAtPercent) =>
+        worker.QuotaSource is { } source
+        && quotas.Any(q => (Is(q.Worker, worker.Name) || Is(q.Worker, source)) && q.UsedPercent >= warnAtPercent);
+
+    /// <summary>Under half of success in runs of the same kind in this repository.</summary>
+    private static bool OftenFails(WorkerEntry worker, IReadOnlyList<HistorySignal> history, bool question)
+    {
+        var same = history.Where(h => h.ThisRepo && h.Question == question && Is(h.Worker, worker.Name)).ToList();
+        var runs = same.Sum(h => h.Runs);
+        return runs >= MinHistoryRuns && same.Sum(h => h.Succeeded) * 2 < runs;
+    }
+
+    private static bool Is(string worker, string name) => string.Equals(worker, name, StringComparison.OrdinalIgnoreCase);
+
+    private static string Plain(string text) => string.Concat(text.Normalize(NormalizationForm.FormD)
+        .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark))
+        .ToLowerInvariant();
 }
