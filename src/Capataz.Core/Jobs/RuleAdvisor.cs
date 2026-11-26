@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 using Capataz.Core.Workers;
 
@@ -63,7 +61,7 @@ public static partial class RuleAdvisor
 
     private static (string Exit, string Rule) PickExit(string prompt)
     {
-        var plain = Plain(prompt);
+        var plain = PlainText.Fold(prompt);
         if (ReadWords().IsMatch(plain) && !ChangeWords().IsMatch(plain))
             return ("answer", AnswerVerbs);
         if (Interrogative().IsMatch(plain) && !ChangeWords().IsMatch(plain))
@@ -125,8 +123,4 @@ public static partial class RuleAdvisor
     }
 
     private static bool Is(string worker, string name) => string.Equals(worker, name, StringComparison.OrdinalIgnoreCase);
-
-    private static string Plain(string text) => string.Concat(text.Normalize(NormalizationForm.FormD)
-        .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark))
-        .ToLowerInvariant();
 }
