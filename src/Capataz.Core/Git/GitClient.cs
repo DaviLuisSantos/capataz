@@ -29,6 +29,9 @@ public sealed class GitClient(string executable = "git")
             StandardOutputEncoding = utf8,
             StandardErrorEncoding = utf8,
         };
+        // A long data directory plus a deep repository passes Windows' 260 characters; git ignores this elsewhere.
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("core.longpaths=true");
         foreach (var a in args)
             psi.ArgumentList.Add(a);
         psi.Environment["GIT_TERMINAL_PROMPT"] = "0";

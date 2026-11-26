@@ -317,8 +317,30 @@ Revisão às cegas (um agente; testes de contrato com PostgreSQL e SQL Server no
 (30–60 min de polimento: altura da linha, menu "mais", skill `site-web` não atualizada). "Antes" não mergeável: o menu
 "Mais" fica coberto ou cortado (1–2 h). Testes de contrato: 200/200 e 196/196.
 
-**Decisão:** mudança mantida (plano mais barato, qualidade não piorou). Pendente: medir o tempo do job com os dois
-braços de cache quente e em ordem alternada. Patches: `m5b-jr4-*.patch`.
+**Decisão:** mudança mantida (plano mais barato, qualidade não piorou). Tempo do job medido abaixo. Patches:
+`m5b-jr4-*.patch`.
+
+### Tempo do job com cache quente, ordem alternada (26/11/2026)
+
+Mesma máquina, tarefa e base. Um aquecimento de build e teste, depois antigo (B1), novo (N1), novo (N2), antigo (B2),
+um servidor limpo por execução, concorrência 6 nas quatro. As quatro terminaram `completed` (juiz: `dotnet test -c Release`).
+
+| | B1 antigo | N1 novo | N2 novo | B2 antigo |
+|---|---|---|---|---|
+| Tempo total | 15m54s | 10m51s | 9m53s | 11m37s |
+| Plano | 159 s | 93 s | 98 s | 149 s |
+| Subtarefas / maior cadeia | 12 / 7 | 8 / 2 | 7 / 2 | 10 / 6 |
+| Worker mais longo | 131 s | 272 s | 243 s | 132 s |
+| Verificação média por subtarefa | 75 s | 33 s | 42 s | 41 s |
+| Reparos | 0 | 1 (conflito de merge) | 0 | 0 |
+| Custo (US$) lead + workers | 0,83 + 0,10 | 0,62 + 0,17 | 0,67 + 0,12 | 0,88 + 0,09 |
+| Custo total (US$) | 0,93 | 0,79 | 0,79 | 0,96 |
+
+Média: 13m46s → 10m22s (−25%), US$ 0,95 → 0,79 (−16%), lead −24%. A média de tempo está inflada pela B1, que teve
+verificações quase 2× mais lentas (causa não investigada); contra a B2, o ganho é de 7% a 15%. O plano ficou ~55 s mais
+rápido nas duas, mas os passos maiores quase dobram o worker mais longo e devolvem parte do ganho. Um conflito de merge
+na N1 (`AboutYouPage.razor`), resolvido pelo DSH: passos paralelos podem tocar o mesmo arquivo mais do que o previsto.
+O código destas quatro execuções não passou por revisão às cegas.
 
 Achado à parte: no Windows, uma `DataDirectory` com caminho longo faz o `git worktree add` falhar com
-"Filename too long".
+"Filename too long". Corrigido: o `GitClient` passa `core.longpaths=true` em toda chamada (`LongPathTests`).
