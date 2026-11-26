@@ -40,6 +40,8 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 | `Capataz:EnableFakeWorker` | `false` | Registers the in-process `fake` worker |
 | `Capataz:ReuseQuestionWorktree` | `true` | Questions reuse one worktree per repository (see "Question mode") |
 | `Capataz:ContextMaxChars` | `60000` | Size limit of the earlier conversation sent with a continuation (see "Conversation context") |
+| `Capataz:DirectAnswer` | `true` | Answer questions in the repository folder when the worker allows it (see "Direct answer") |
+| `Capataz:Workers` | built-in | Worker catalog (see "Workers") |
 
 Data directory layout: `capataz.db` (event log), `logs/{taskId}.jsonl` (raw worker stdout),
 `logs/{taskId}.stderr.log`, `worktrees/{taskId}` and `verify/{taskId}` (both removed when the task ends), and
@@ -274,7 +276,8 @@ real DSH subtask left no live child process and no worktree. Peak RAM was not me
 |---|---|
 | `capataz run "<request>"` | Job in the current repo. Options: `--test`, `--build`, `--workers a,b`, `--plan-only`, `--plan` (force the lead), `--skip-plan` (no lead, one subtask), `--question` (read only), `--change` (change files), `--model`, `--effort` (see "Router"), `--base`, `--worker <name>` (single task, M1 flow), `--include-uncommitted`, `--force-claude`. Command line beats `.capataz.json` (`testCommand`, `buildCommand`, `workers`, the latter restricting the router's choice); with neither giving a command, the project's commands are detected. Without a test command the job ends `completed (unverified)` with a warning. Exit 0 only if the job completed (plan-only: planned), 1 on failure or cancel, 2 on usage error |
 | `list`, `status [id]`, `diff <id>`, `cancel <id>` | Inspect and control jobs |
-| `stats [--from --to]`, `budget` | Cost by role and worker, approval rate; this month's budget |
+| `stats [--from --to]`, `budget` | Cost by role and worker, approval rate, routes; this month's budget |
+| `stats --advisor [--from --to]` | Agreement of the rule advisor with the choices made (see "Rule advisor") |
 | `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists) |
 | `stop` | `POST /admin/stop` |
 
@@ -289,7 +292,7 @@ its plan, subtasks, live log, diff, merge/discard and resume. It is written in P
 `npm run dev` (Vite on :5173, proxying the API to a server on :5317) and `npm run build` to refresh `wwwroot`.
 The server answers only to the hosts `127.0.0.1`, `localhost` and `[::1]` (421 otherwise).
 
-New routes: `GET /health`, `GET /jobs?limit=`, `GET /stats?from=&to=`, `GET /budget`, `POST /admin/stop`.
+New routes: `GET /health`, `GET /jobs?limit=`, `GET /stats?from=&to=`, `GET /stats/advisor?from=&to=`, `GET /budget`, `POST /admin/stop`.
 
 **Subscription usage.** The sidebar shows the limits of the Claude and Codex subscriptions, with an alert from 75%
 used. Claude's 5-hour and weekly limits are served by `GET /claude/usage`: the server reads them with
@@ -404,8 +407,8 @@ JSON schema, no tools, 30 s timeout) whether it is a **question** (read only) or
 - **Budget:** the router call and each `claude` worker run count as Claude calls. If the budget refuses a chosen
   `claude` worker, `codex` is used, or `dsh` when `codex` is not a candidate.
 
-The job state has `decision: { question, worker, model, effort, plan, reason, source }` (`source` is `haiku` or
-`rules`; the router's cost is added to the lead cost). The Web UI and the CLI show it as one line,
+The job state has `decision: { question, worker, model, effort, plan, reason, source, exit }` (`source` is `haiku`,
+`rules` or `advisor`; the router's cost is added to the lead cost). The Web UI and the CLI show it as one line,
 `leitura|alteração · <worker>[ <model>][ <effort>] · direto|plano`, followed by ` · regras` when the local rules
 decided.
 
@@ -428,6 +431,7 @@ worker did recently, and is asked to cite in `reason` the signal that weighed in
 | Setting | Default | Meaning |
 |---|---|---|
 | `Capataz:Router:Enabled` | `true` | `false` turns the router off |
+| `Capataz:Router:Advisor` | `shadow` | `off`, `shadow` or `on` (see "Rule advisor") |
 | `Capataz:Router:Executable` | `claude` | The router CLI |
 | `Capataz:Router:Model` | `haiku` | Passed as `--model` |
 | `Capataz:Router:TimeoutSeconds` | `30` | Time limit of the call; beyond it the local rules decide |
@@ -446,7 +450,8 @@ non-zero exit code or at the step limit, the subtask fails as before and goes th
 
 ### Question mode
 
-A **question** job answers on screen without changing anything: no lead or plan, no build or tests, no integration
+A **question** job answers on screen without changing anything (some are answered in the repository folder, see
+"Direct answer"; what follows is the other path): no lead or plan, no build or tests, no integration
 branch, no repair or escalation. One worker runs the request as a read-only task (DSH with
 `--permission-mode read-only`, Codex with `--sandbox read-only`, Claude with only the `Read`, `Glob` and `Grep`
 tools); whatever it leaves in its worktree is discarded. The router picks the worker among the allowed ones
@@ -476,7 +481,8 @@ stored, so a finished job does not replay it. The CLI status line needs a real c
   question; `planOnly` is rejected with `true`). Omitted, the router decides. The job state has `question` and
   `answer`; items of `GET /jobs` have `question`.
 
-Limits: the worker only sees what is committed (`capataz run --include-uncommitted` snapshots local changes first),
+Limits: outside a direct answer the worker only sees what is committed (`capataz run --include-uncommitted`
+snapshots local changes first),
 and it cannot run tests, builds or the project. A question that hits the step limit or otherwise fails is not retried;
 `answer` keeps the last text the worker produced, if any. A completed question can be continued: a follow-up question
 or change request receives the earlier conversation (see "Conversation context").
@@ -509,6 +515,99 @@ the real error and goes to repair). Defaults: `package.json` + `package-lock.jso
 **Acceptance (2026-11-24, [docs/M3-acceptance.md](docs/M3-acceptance.md)).** 241 tests pass (3 real-CLI tests
 skipped without `CAPATAZ_REAL=1`). Real happy path: `Completed` in 51 s for US$ 0.239, peak RAM of the process
 tree 710 MB. The budget guard is tested with fake workers only.
+
+## M6: worker catalog, routes, advisor and direct answer
+
+### Workers (`Capataz:Workers`)
+
+The catalog describes every worker: who can be chosen, how it is billed and what it can do. `dsh`, `codex` and
+`claude` have built-in entries; `Capataz:Workers:<name>` overrides any field of them (what is left out keeps the
+default) or declares a new worker. Before offering workers, Capataz leaves out those that are not registered, have no
+executable, are at `Router:AvoidAtPercent` of their quota or are out of budget. Quota and budget never leave the
+choice empty.
+
+| Field of `Workers:<name>` | New worker | Meaning |
+|---|---|---|
+| `Description` | `another worker.` | Text about the worker given to the router |
+| `Billing` | `Subscription` | `Money` or `Subscription`. For `dsh` and `codex` it does not override the default `Budget:MoneyWorkers` / `SubscriptionWorkers` lists |
+| `Shell`, `Network` | `false` | Capabilities (informative) |
+| `Models`, `Efforts` | empty | Values the router may choose |
+| `CostRank` | `50` | Lower is cheaper (`dsh` 10, `codex` 20, `claude` 90) |
+| `QuotaSource` | unset | Which quota reading applies (`claude`, `codex`) |
+| `NeedsPlan` | `false` | Routed changes always get a plan, while `Router:PlanForCheapWorkers` is on (`dsh`: `true`) |
+| `Direct` | `false` | Never part of a plan (`claude`: `true`) |
+| `CheapRepair` | `false` | Informative: the repair ladder does not read it yet (`dsh`, `codex`: `true`) |
+| `AnswersInPlace` | `false` | May answer questions in the repository folder (`codex`: `true`; see "Direct answer") |
+| `Command` | unset | `{ Executable, Args, PromptOnStdin }`: runs a CLI as a worker. With a built-in name it replaces that worker |
+
+A `Command` worker runs `Executable` in the worktree. `Args` accept `{dir}`, `{model}`, `{effort}` and `{prompt}`; an
+argument whose placeholder has no value is omitted (only that argument, so write `--model={model}`, not `--model` and
+`{model}` as two items). `PromptOnStdin` (default `true`) sends the prompt on standard input. On Windows, `{prompt}`
+with a `.cmd` or `.bat` executable is refused: use `PromptOnStdin`. The final message is the last 40 non-empty lines of
+stdout; tokens and cost are not read, and Capataz adds no sandbox of its own.
+
+Example with GitHub Copilot CLI (illustrative: not run against the real CLI, so check the flags of your version):
+
+```json
+{
+  "Capataz": {
+    "Workers": {
+      "copilot": {
+        "Description": "flat subscription. For ordinary changes.",
+        "CostRank": 30,
+        "Command": { "Executable": "copilot", "Args": ["--allow-all-tools", "--model={model}"], "PromptOnStdin": true }
+      }
+    }
+  }
+}
+```
+
+### Routes
+
+Lead, subtask, repair and direct-answer calls record the planned and the effective worker, model and effort, with a
+reason (`request`, `router`, `rules`, `advisor`, `plan`, `budget_swap`, `quota`, `repair`, `lead_fallback`,
+`escalation_model`). It travels in optional fields of existing events (`plan.requested`, `subtask.scheduled`,
+`repair.started`), so older logs still load. The job state has `routes: [{ target, route }]` (`target`: `lead`,
+`subtask:<id>`, `repair:<target>`, `answer`). `capataz status <id>` prints a `route:` line for each divergent one
+(`<target>: <planned> → <effective> · <reason>`) and `capataz stats` a `routes:` line (calls, diverged, by reason).
+The `Repair:MaxClaudeCalls` limit is counted from the job's log too, so it holds after a restart.
+
+### Rule advisor (`Capataz:Router:Advisor`)
+
+Fixed rules, with no model call, suggest an exit (`answer`, `direct`, `plan`) and a worker.
+
+- `shadow` (default): the suggestion is saved with the job (`advice`) and changes nothing.
+- `on`: it takes the router's place (no router call; the decision has `source: "advisor"`). It has no effect with
+  `Router:Enabled` `false`.
+- `off`: nothing is computed. Plan-only jobs get no advice in any mode.
+
+`GET /stats/advisor?from=&to=` and `capataz stats --advisor [--from --to]` compare the advice with what was chosen:
+`decisions`, `agreed`, `rate`, `claudeOverCheap`, `readyToEnable`, `byRule` and `divergences`. A choice fixed by the
+request counts; a routed one counts only if its job completed; plan-only and escalated jobs never count. With the
+router disabled, a job without a decision counts its default workers as the choice. The period is **the current month**
+(UTC) by default: use `--from` to accumulate decisions across months. `readyToEnable` needs at least 20 decisions,
+80% agreement and no `claude` suggestion where a cheaper worker was chosen. Nothing turns `on` by itself.
+
+### Direct answer (`Capataz:DirectAnswer`)
+
+Default `true`. A question whose routed worker has `AnswersInPlace` (by default only `codex`, run with
+`--sandbox read-only`) is answered in the repository folder itself: no plan, worktree or branch, so it also sees
+uncommitted changes. The answer comes in `job.completed` and in the job's `answer`; the run is recorded as the subtask
+`answer` of the job. `decision.exit` is `answer`, `direct` or `plan`. The question takes the usual path (see "Question
+mode") when the setting is `false`, the job has no routing decision, the worker does not answer in place or cannot run,
+or `HEAD` is not the job's base commit (for example `--include-uncommitted` or a continuation of an integration branch).
+
+Capataz compares `HEAD` and `git status` before and after; if they differ, the job fails with
+`o repositório mudou durante a resposta` and nothing is reverted. The read-only sandbox was proven on Windows with one
+real run (codex-cli 0.169.0, repository under `%TEMP%`: the write was denied). A `Command` worker marked
+`AnswersInPlace` has no such sandbox, only the prompt and this check.
+
+Limits:
+
+- It runs outside the queue, so `MaxConcurrency` does not bound it.
+- Cancelling the `answer` task does not stop the worker; cancel the job.
+- A new write to a file that was already modified does not change `git status` and is not detected.
+- Editing the repository while the answer runs makes the job fail.
 
 ## Cited issues
 

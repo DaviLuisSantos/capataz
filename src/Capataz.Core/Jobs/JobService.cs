@@ -43,6 +43,9 @@ public sealed class JobService(
     private const string AdvisorShadow = "shadow";
     private const string AdvisorOn = "on";
 
+    /// <summary>The reason of a decision made only of what the request asked for.</summary>
+    internal const string ExplicitRequestReason = "explicit request";
+
     /// <summary>The planned workers when the catalog has none that may be part of a plan.</summary>
     public static readonly IReadOnlyList<string> DefaultAllowedWorkers = ["dsh", "codex"];
 
@@ -237,13 +240,14 @@ public sealed class JobService(
                 Effort = effort ?? (same ? route.Effort : null),
                 Plan = !skipPlan,
                 AutoWorkers = given is null,
+                Exit = ClaudeRouter.ExitOf(question, !skipPlan),
             };
         }
         else if (model is not null || effort is not null)
         {
             // The decision is what carries model and effort to the worker.
-            decision = new RouteDecision(question, allowed[0], model, effort, !skipPlan, "explicit request", RuleRouter.Source,
-                AutoWorkers: false);
+            decision = new RouteDecision(question, allowed[0], model, effort, !skipPlan, ExplicitRequestReason, RuleRouter.Source,
+                AutoWorkers: false, Exit: ClaudeRouter.ExitOf(question, !skipPlan));
         }
 
         var job = new JobCreated(

@@ -92,7 +92,8 @@ public sealed class ClaudeRouter(
                     request.Candidates, request.ForceClaude, RouteReasons.Router),
                 ct).ConfigureAwait(false);
             decision = decision with { Worker = choice.Route.Worker, Model = choice.Route.Model, Effort = choice.Route.Effort };
-            return WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker)) with { Usage = usage };
+            decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker));
+            return decision with { Usage = usage, Exit = ExitOf(decision.Question, decision.Plan) };
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
@@ -229,8 +230,14 @@ public sealed class ClaudeRouter(
         return new RouteDecision(question, worker.Name, model, effort, plan, reason, Source);
     }
 
-    private static RouteDecision Rules(IReadOnlyList<WorkerEntry> candidates, string reason, LeadUsage? usage) =>
-        RuleRouter.Decide(candidates, reason) with { Usage = usage };
+    private static RouteDecision Rules(IReadOnlyList<WorkerEntry> candidates, string reason, LeadUsage? usage)
+    {
+        var decision = RuleRouter.Decide(candidates, reason);
+        return decision with { Usage = usage, Exit = ExitOf(decision.Question, decision.Plan) };
+    }
+
+    /// <summary>The <see cref="RouteDecision.Exit"/> of a decision: "answer", "plan" or "direct".</summary>
+    internal static string ExitOf(bool question, bool plan) => question ? "answer" : plan ? "plan" : "direct";
 
     /// <summary>Model and effort are only asked for when some candidate has them.</summary>
     private static string Schema(IReadOnlyList<WorkerEntry> candidates)

@@ -1,0 +1,234 @@
+using Capataz.Core.Events;
+using Capataz.Core.Git;
+using Capataz.Core.Orchestration;
+using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
+using Capataz.Core.Streaming;
+using Capataz.Core.Workers;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>How a direct answer ended; <paramref name="FailureReason"/> is null when the question was answered.</summary>
+public sealed record DirectAnswerOutcome(string? Answer, string? FailureReason = null, string? FailureKind = null);
+
+/// <summary>
+/// Answers a question job in the repository folder itself, with a worker that <see cref="WorkerEntry.AnswersInPlace"/>
+/// and a read-only prompt: no plan, no scheduler, no worktree and no branch. The run is recorded as the task "answer" of
+/// the job, and it fails when HEAD or `git status` changed while it ran. Nothing in the repository is ever reverted.
+/// </summary>
+public sealed class DirectAnswerer(
+    IEventStore store,
+    TaskEventHub hub,
+    WorkerRegistry workers,
+    IWorkerCatalog catalog,
+    IModelPolicy policy,
+    DataPaths paths,
+    IOptions<CapatazOptions> options,
+    TimeProvider time,
+    ILogger<DirectAnswerer> logger)
+{
+    /// <summary>The subtask id of the run in the job's events.</summary>
+    public const string SubtaskId = "answer";
+
+    /// <summary>The route target of the run.</summary>
+    public const string RouteTarget = "answer";
+
+    public const string RepoChangedReason = "o repositório mudou durante a resposta";
+
+    private readonly GitClient _git = new();
+
+    private sealed record Snapshot(string Head, string Status);
+
+    /// <summary>
+    /// Null when the job cannot be answered in place and takes the usual path: no routed worker, one that does not
+    /// answer in place or cannot run, or a base commit other than the one checked out (the folder shows other code).
+    /// </summary>
+    /// <param name="work">The job as the workers read it.</param>
+    /// <param name="shutdown">Tells a shutdown apart from a user cancel.</param>
+    public async Task<DirectAnswerOutcome?> TryAnswerAsync(
+        string jobId, JobCreated job, JobCreated work, string? context, Func<Task<string?>> repoMap,
+        CancellationToken ct, CancellationToken shutdown)
+    {
+        if (job.Decision is not { } decision
+            || !job.AllowedWorkers.Contains(decision.Worker, StringComparer.OrdinalIgnoreCase)
+            || !await CanAnswerAsync(decision.Worker, job.ForceClaude, ct).ConfigureAwait(false))
+            return null;
+
+        var head = await _git.RunAsync(job.RepoPath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
+        if (!head.Success || !string.Equals(head.StdOut.Trim(), job.BaseCommit, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var choice = await policy.ChooseAsync(
+            new PolicyRequest(CallRole.Subtask, jobId, SubtaskId, 1, 0, decision.Worker, null, null,
+                job.AllowedWorkers, job.ForceClaude, ReasonOf(decision)),
+            ct).ConfigureAwait(false);
+        if (!choice.Proceed)
+            return new DirectAnswerOutcome(null, choice.StopReason ?? JobScheduler.BudgetExceeded, JobScheduler.BudgetExceeded);
+
+        // A budget swap may pick a worker that needs a checkout of its own.
+        var route = choice.Route;
+        if (!await CanAnswerAsync(route.Worker, job.ForceClaude, ct).ConfigureAwait(false)
+            || workers.Find(route.Worker) is not { } worker)
+            return null;
+
+        var taskId = Guid.CreateVersion7().ToString("N");
+        var timeout = options.Value.SubtaskTimeoutSeconds;
+        var subtask = new Subtask(SubtaskId, "Answer the question", work.Prompt, [], [], "answered", worker.Name);
+        var prompt = SubtaskPrompt.Build(new SubtaskRunRequest(
+            jobId, subtask, job.RepoPath, work.Prompt, job.BaseRef, job.BaseCommit, "", [], null, timeout,
+            Question: true, RepoMap: await repoMap().ConfigureAwait(false), Context: context));
+        var before = await SnapshotAsync(job.RepoPath, ct).ConfigureAwait(false);
+
+        // The same events as a subtask, so usage, history, conversation and route are read as usual.
+        await store.AppendAsync(jobId, JobEventTypes.SubtaskScheduled,
+            new SubtaskScheduled(SubtaskId, taskId, worker.Name, "", [], route),
+            new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+        await store.AppendAsync(taskId, EventTypes.TaskCreated,
+            new TaskCreated(job.RepoPath, prompt, worker.Name, null, timeout, job.BaseRef, job.BaseCommit,
+                Title: subtask.Title, Model: route.Model, Effort: route.Effort),
+            new EventScope(jobId, SubtaskId), CancellationToken.None).ConfigureAwait(false);
+
+        string? answer = null, partial = null, failure;
+        try
+        {
+            var result = await RunWorkerAsync(jobId, taskId, worker, job.RepoPath, prompt, timeout, route, ct)
+                .ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            var report = WorkerStatus.Parse(result.FinalMessage);
+            (answer, partial) = (report.Message, report.Partial);
+            failure = FailureOf(result, report.Message, timeout);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            if (shutdown.IsCancellationRequested)
+                await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(JobRunner.ShutdownReason)).ConfigureAwait(false);
+            else
+                await AppendAsync(taskId, EventTypes.TaskCancelled, new TaskCancelled("Cancelled by request.")).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Job {JobId}: the direct answer failed", jobId);
+            failure = $"Unexpected error: {ex.Message}";
+        }
+
+        // Checked after a failed run too: a change in the user's folder matters more than why the worker failed.
+        try
+        {
+            if (await SnapshotAsync(job.RepoPath, CancellationToken.None).ConfigureAwait(false) != before)
+                failure = RepoChangedReason;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Job {JobId}: could not check {Repo} after the answer", jobId, job.RepoPath);
+            failure = $"could not check the repository after the answer: {ex.Message}";
+        }
+
+        if (failure is null)
+            await AppendAsync(taskId, EventTypes.TaskCompleted, new TaskCompleted(true, false, Partial: partial)).ConfigureAwait(false);
+        else
+            await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(failure)).ConfigureAwait(false);
+        return new DirectAnswerOutcome(answer, failure);
+    }
+
+    /// <summary>Quota and budget never remove the only candidate, so this is about being able to run at all.</summary>
+    private async Task<bool> CanAnswerAsync(string worker, bool forceClaude, CancellationToken ct)
+    {
+        if (!catalog.Get(worker).AnswersInPlace)
+            return false;
+        try
+        {
+            var eligibility = await catalog.EligibleAsync([worker], forceClaude, ct).ConfigureAwait(false);
+            return eligibility.Eligible.Any(e => string.Equals(e.Name, worker, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not check whether {Worker} is eligible", worker);
+            return false;
+        }
+    }
+
+    private async Task<Snapshot> SnapshotAsync(string repo, CancellationToken ct)
+    {
+        var head = await _git.RunCheckedAsync(repo, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
+        // No optional locks: reading must not rewrite the user's index. Every untracked file is listed, so a new one
+        // inside an already untracked folder is seen.
+        var status = await _git.RunCheckedAsync(
+            repo, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], ct).ConfigureAwait(false);
+        return new Snapshot(head.Trim(), status);
+    }
+
+    private async Task<WorkerResult> RunWorkerAsync(
+        string jobId, string taskId, IWorker worker, string repo, string prompt, int timeoutSeconds,
+        RouteResolution route, CancellationToken ct)
+    {
+        await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name)).ConfigureAwait(false);
+
+        void Publish(string type, object payload) =>
+            hub.Publish(StreamEvent.Transient(taskId, type, time.GetUtcNow(), payload, jobId, SubtaskId));
+
+        WorkerResult result;
+        var activities = new WorkerActivityParser();
+        await using (var log = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
+        {
+            result = await worker.RunAsync(
+                repo,
+                prompt,
+                TimeSpan.FromSeconds(timeoutSeconds),
+                async line =>
+                {
+                    await log.WriteAsync(line).ConfigureAwait(false);
+                    Publish(EventTypes.WorkerOutput, new
+                    {
+                        stream = line.Stream == OutputStream.StdOut ? "stdout" : "stderr",
+                        line = line.Text,
+                    });
+                    if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
+                        Publish(EventTypes.WorkerActivity,
+                            System.Text.Json.JsonSerializer.SerializeToElement(activity, System.Text.Json.JsonSerializerOptions.Web));
+                },
+                ct,
+                route.Model is null && route.Effort is null ? null : new WorkerSettings(route.Model, route.Effort)).ConfigureAwait(false);
+        }
+
+        await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(
+            result.ExitCode,
+            result.Tokens,
+            (long)result.Duration.TotalMilliseconds,
+            result.TimedOut,
+            result.Cancelled,
+            result.FinalMessage,
+            result.EstimatedCostUsd,
+            result.StepLimitHit)).ConfigureAwait(false);
+        return result;
+    }
+
+    /// <summary>The same rules as a read-only task: the worker finished within its limits and answered.</summary>
+    private static string? FailureOf(WorkerResult result, string? answer, int timeoutSeconds)
+    {
+        if (result.TimedOut)
+            return $"Worker timed out after {timeoutSeconds}s; process tree killed.";
+        if (result.StepLimitHit)
+            return $"{WorkerFailures.MaxSteps}: step limit reached";
+        var answered = !string.IsNullOrWhiteSpace(answer);
+        if (result.ExitCode != 0)
+        {
+            return answered
+                ? $"Worker exited with code {result.ExitCode}: {answer}"
+                : $"Worker exited with code {result.ExitCode} without an answer.";
+        }
+        return answered ? null : "Worker finished without an answer.";
+    }
+
+    /// <summary>Why the routed worker is the planned one.</summary>
+    private static string ReasonOf(RouteDecision decision) =>
+        decision.Source == ClaudeRouter.Source ? RouteReasons.Router
+        : decision.Source == RouteReasons.Advisor ? RouteReasons.Advisor
+        : decision.Reason == JobService.ExplicitRequestReason ? RouteReasons.Request
+        : RouteReasons.Rules;
+
+    private Task AppendAsync<T>(string taskId, string type, T payload) =>
+        store.AppendAsync(taskId, type, payload, CancellationToken.None);
+}

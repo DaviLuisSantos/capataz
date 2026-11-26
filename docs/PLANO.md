@@ -72,7 +72,7 @@ Detalhes de API e eventos: `README.md`.
 | M4 Comparação com o Claude Code e medição do Pro | ✅ Parte 1 (24/11) · 🔄 Parte 2 sem registro em 25 e 26/11 | `docs/M4-parte1/relatorio.md`, seção 6 |
 | M5 Só DSH como worker, velocidade e custo do lead | ✅ 25–26/11 | `docs/M5-dsh/` |
 | Decisão do downgrade Max → Pro | ❓ até 09/12/2026 | Seção 6 |
-| M6 Decisor autônomo (camadas da arquitetura de 23/11) | 💭 depois de 09/12/2026 | Seção 7F |
+| M6 Decisor autônomo (camadas da arquitetura de 23/11) | ✅ itens 1, 2, 4 e 5 (26/11) · 🔄 item 3 em sombra | Seção 7F |
 
 ## 5. Números medidos
 
@@ -227,7 +227,7 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 - [ ] Enviar tarefa de uma máquina para outra; MCP; cliente desktop.
 - [ ] Conferir se o nome Capataz está livre no NuGet antes de publicar como `dotnet tool`.
 
-### F. Decisor autônomo (M6, depois de 09/12/2026)
+### F. Decisor autônomo (M6, implementado em 26/11/2026)
 
 Base: arquitetura "Decision Engine" da pesquisa de 23/11/2026 (no vault: `99 - Arquivo/Inbox integrado/2026-11-23 -
 Pesquisa de roteadores de IA e boas práticas.md`, seção "Arquitetura revisada"). Quadro:
@@ -235,17 +235,26 @@ https://claude.ai/artifact/MNxwe5GQHptRefncjX2TZd. Camadas que o Capataz já tem
 Planner (lead), Scheduler (worktrees, concorrência), Supervisor (testes como juiz, reparo) e telemetria de custo.
 Em ordem (plano de implementação: `.claude/plans/2026-11-26-m6-decisor.md`):
 
-- [ ] **1. Registry de política e catálogo** (determinístico, sem IA). Workers com capacidades (código, ferramentas,
+- [x] **1. Registry de política e catálogo** (determinístico, sem IA). Workers com capacidades (código, ferramentas,
   contexto), custo, cota medida e se a cota é de assinatura ou de API; `ClaudeUsage` e `CodexUsage` num catálogo
   que o decisor consulta. Pronto quando: o decisor só escolhe workers disponíveis e dentro do orçamento, e
   Copilot ou Antigravity entram só com uma entrada no catálogo.
-- [ ] **2. Resposta direta como caminho próprio.** Três saídas: responder direto, worker único ou planejar.
+  ✅ 26/11 (`bd9074b`): `Capataz:Workers` e `CommandWorker`, cobertos por teste. ❓ Copilot e Antigravity reais não
+  foram rodados; pelo `CommandWorker` não há leitura de tokens nem custo.
+- [x] **2. Resposta direta como caminho próprio.** Três saídas: responder direto, worker único ou planejar.
   Pronto quando: um pedido sem alteração de arquivo termina com resposta, sem worktree.
+  ✅ 26/11 (E5): `DirectAnswer` ligado por padrão, testado com worker falso; o sandbox `read-only` do Codex negou a
+  escrita no Windows (codex-cli 0.169.0, uma execução, repositório em `%TEMP%`). Limites no README.
 - [ ] **3. Assessor por regras primeiro.** Estender o decisor de entrada (hoje só plano ou sem plano) para escolher
   worker e esforço. Uma semana em dry-run, só registrando o que escolheria; comparar com a escolha do Davi;
   só então decidir sozinho. Classificação por modelo só como sugestão.
-- [ ] **4. Telemetria de rota planejada × efetiva, com o motivo.** Sem isso não dá para avaliar o item 3.
-- [ ] **5. Um dono só** para a escolha de modelo e os retries de cada chamada.
+  🔄 26/11 (`509af87`): assessor em sombra e `capataz stats --advisor`, com testes. Falta o uso: ligar `on` só com
+  20 decisões ou mais, 80% de concordância e nenhum `claude` sugerido onde foi escolhido um worker barato
+  (o relatório usa o mês atual; acumular com `--from`).
+- [x] **4. Telemetria de rota planejada × efetiva, com o motivo.** Sem isso não dá para avaliar o item 3.
+  ✅ 26/11 (`7120b0a`): rota em eventos existentes, no `status` e no `stats`, com testes.
+- [x] **5. Um dono só** para a escolha de modelo e os retries de cada chamada.
+  ✅ 26/11 (`90c6bfa`): `ModelPolicy`; o limite de chamadas Claude do reparo vale após restart.
 
 Fora por agora:
 - ❌ **Gateway** (OmniRoute, CCR, LiteLLM): só faz sentido com dois ou mais provedores por API. 💭 CCR serviria

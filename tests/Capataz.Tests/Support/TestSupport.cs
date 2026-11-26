@@ -152,6 +152,9 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
     /// <summary>Sets budget limits on the server's options (no limits by default); assign before the first request.</summary>
     public Action<BudgetOptions>? ConfigureBudget { get; set; }
 
+    /// <summary>Extra configuration keys (e.g. "Capataz:Workers:..."); set before the first request.</summary>
+    public Dictionary<string, string> Settings { get; } = [];
+
     /// <summary>The planner the server uses in tests; queue plans or errors on it, and call Reset between tests.</summary>
     public FakeLead Lead { get; } = new();
     public DataPaths Paths => Services.GetRequiredService<DataPaths>();
@@ -188,6 +191,8 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
         // on where it needs it), and a budget refusal must never reach the real Codex as a reserve lead.
         builder.UseSetting("Capataz:Lead:AutoSkipPlan", "false");
         builder.UseSetting("Capataz:Lead:Fallback", "");
+        foreach (var (key, value) in Settings)
+            builder.UseSetting(key, value);
         builder.ConfigureServices(services =>
         {
             // The router would call the real Claude CLI; RoutingFlowTests turns it on with a fake.

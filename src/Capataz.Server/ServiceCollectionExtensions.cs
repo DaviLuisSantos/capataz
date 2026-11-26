@@ -139,6 +139,7 @@ public static class ServiceCollectionExtensions
         // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));
         services.AddSingleton<IJobEscalator, JobEscalator>();
+        services.AddSingleton<DirectAnswerer>();
         services.AddSingleton(sp =>
         {
             var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
@@ -164,7 +165,8 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<IJobEscalator>(),
                 sp.GetService<IRouteSignals>(),
                 sp.GetRequiredService<IWorkerCatalog>(),
-                sp.GetRequiredService<IModelPolicy>());
+                sp.GetRequiredService<IModelPolicy>(),
+                sp.GetRequiredService<DirectAnswerer>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
