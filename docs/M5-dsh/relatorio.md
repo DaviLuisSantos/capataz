@@ -260,3 +260,20 @@ nulos no Postgres, fila da /status não é a fila real; 1–2 h de retrabalho). 
 
 **Conclusão:** o Codex como lead zera o Claude, mas planeja raso, a mesma perda de qualidade de pular o lead. O lead
 fica no Sonnet. O que sobra para cortar cota do lead é contexto pré-montado e saída menor, sem atalho barato provado.
+
+## Tarefa grande com 6 workers e no máximo 3 verificações (26/11/2026)
+
+Mesma tarefa grande (job-radar-au, base `bd6bbf3`), lead Sonnet, `MaxConcurrency` 6 (13,4 GB livres, o limite
+automático manteve 6) e `MaxConcurrentVerifications` 3.
+
+| | Concorrência 4 (`9966193`) | Concorrência 6 + gate de verificação |
+|---|---|---|
+| Tempo | 7m13s | 7m35s |
+| Plano | — | 143 s, US$ 0,91, 11 subtarefas |
+| Workers / reparo | — | US$ 0,25 / 0 |
+| Total | — | US$ 1,16 |
+| Resultado | — | ✅ 11/11 subtarefas, build sem avisos, 786 testes passam (0 falhas) |
+
+**Conclusão:** de 4 para 6 workers não há ganho de tempo; o gargalo é o plano (~2,4 min) e a cadeia de dependências
+entre subtarefas, não o número de workers. A configuração fica (não piora nada). O que resta para acelerar e baratear
+é o lead: planos com menos subtarefas e mais independentes, e contexto pré-montado.
