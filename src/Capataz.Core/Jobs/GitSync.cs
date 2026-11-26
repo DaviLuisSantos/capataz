@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
@@ -38,9 +37,7 @@ public sealed partial record GitSyncRequest(string Operation, string? Branch)
     {
         if (string.IsNullOrWhiteSpace(prompt))
             return null;
-        var plain = string.Concat(prompt.Trim().Normalize(NormalizationForm.FormD)
-            .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark))
-            .ToLowerInvariant();
+        var plain = PlainText.Fold(prompt.Trim());
 
         var match = Commands().Match(plain);
         string operation;
