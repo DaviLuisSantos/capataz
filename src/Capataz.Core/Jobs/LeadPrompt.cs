@@ -14,9 +14,12 @@ public static class LeadPrompt
         if (request.AllowedWorkers is [var only] && string.Equals(only, "dsh", StringComparison.OrdinalIgnoreCase))
         {
             sb.AppendLine("- If the job is small (one main change, in a few files), return exactly ONE subtask, even though the worker is cheap. Small chained steps are only for a large job.");
-            sb.AppendLine("- The only worker is a SMALL, CHEAP model. Break the job into SMALL steps: each subtask creates or edits at most 5 files and does one precise thing. A large job should have many subtasks (8 or more is fine), chained with dependsOn when one builds on another.");
+            sb.AppendLine("- The only worker is a SMALL, CHEAP model. Break the job into SMALL steps: each subtask creates or edits at most 5 files and does one precise thing. A large job should have many subtasks (8 or more is fine).");
+            sb.AppendLine("- Steps without dependencies between them run at the same time, so a long chain is what makes the job slow. Split a large job by feature, each step going from the data to the screen when it fits the file limit. Add dependsOn only when a step cannot compile without another or edits the same file; when several steps need the same shared type or member, add it in one first step. Aim for a longest chain of 3 steps.");
             sb.AppendLine("- Each step must leave the project compiling once its dependencies are merged, with its own tests when it adds behaviour. Add new types and members before the code that uses them.");
             sb.AppendLine("- In each description, spell out what to do so that no design decision is left to the worker: the files, the types and signatures, the behaviour, and an existing file to follow as an example.");
+            sb.AppendLine("- Keep each description short, under 900 characters: do not restate the job (the worker already has it), do not paste code beyond signatures, and point to the example file instead of describing what it shows.");
+            sb.AppendLine("- Explore only as far as needed to name files and signatures: search first, read the relevant part of a large file instead of all of it, ask for several reads in the same turn, and write no text between tool calls.");
         }
         else
         {

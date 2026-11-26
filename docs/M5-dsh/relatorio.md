@@ -277,3 +277,48 @@ automático manteve 6) e `MaxConcurrentVerifications` 3.
 **Conclusão:** de 4 para 6 workers não há ganho de tempo; o gargalo é o plano (~2,4 min) e a cadeia de dependências
 entre subtarefas, não o número de workers. A configuração fica (não piora nada). O que resta para acelerar e baratear
 é o lead: planos com menos subtarefas e mais independentes, e contexto pré-montado.
+
+## Lead com passos independentes e descrições curtas (26/11/2026)
+
+Outra máquina, mesma tarefa grande (job-radar-au, base `bd6bbf3`). O `prompts/jr.txt` não estava nela: o pedido foi
+remontado do escopo (#41 sem "Agregadores", #39 parte 1, #33 item 3) com o texto das issues, então os números não se
+comparam direto com as rodadas anteriores.
+
+Medição de partida do plano: a saída era 21–25 mil tokens, o JSON do plano 18–23 mil caracteres (13–16 mil só de
+descrições), 51–60 leituras e buscas e cadeia de dependências de 5–6 passos.
+
+Mudança (`LeadPrompt`, só com `dsh` como único worker): dividir por funcionalidade, `dependsOn` só quando preciso,
+cadeia alvo de 3; descrição com menos de 900 caracteres, sem repetir o pedido; explorar menos, ler em lote, sem texto
+entre chamadas.
+
+| Plano apenas (média de 2) | Antes | Depois |
+|---|---|---|
+| Tempo | 150 s | 117 s (−22%) |
+| Custo (US$) | 0,90 | 0,73 (−19%) |
+| Tokens de saída | 23,3 mil | 17,5 mil (−25%) |
+| Cache write | 149 mil | 119 mil (−20%) |
+| Subtarefas | 12 e 10 | 9 e 8 |
+| Maior cadeia | 6 e 5 | 3 e 2 |
+
+| Job completo (1 execução por braço) | Antes | Depois |
+|---|---|---|
+| Resultado | ✅ 9 subtarefas, sem reparo | ✅ 7 subtarefas, 1 reparo no DSH |
+| Build `-warnaserror` e testes | ✅ | ✅ |
+| Plano | 137 s, US$ 0,90 | 131 s, US$ 0,83 |
+| Total (US$) | 1,01 | 0,96 |
+| Tempo | 9m58s | 14m52s |
+
+O tempo total não vale como comparação: o braço "depois" rodou primeiro, com o cache de build frio (verificação final
+93 s contra 35 s). Mas os passos por funcionalidade também ficaram mais longos no worker (o maior levou 351 s, contra
+213 s), então não há prova de ganho de tempo no job inteiro. No job completo o ganho de plano também foi bem menor que
+na média de plano apenas.
+
+Revisão às cegas (um agente; testes de contrato com PostgreSQL e SQL Server nos dois): **"depois" melhor e mergeável**
+(30–60 min de polimento: altura da linha, menu "mais", skill `site-web` não atualizada). "Antes" não mergeável: o menu
+"Mais" fica coberto ou cortado (1–2 h). Testes de contrato: 200/200 e 196/196.
+
+**Decisão:** mudança mantida (plano mais barato, qualidade não piorou). Pendente: medir o tempo do job com os dois
+braços de cache quente e em ordem alternada. Patches: `m5b-jr4-*.patch`.
+
+Achado à parte: no Windows, uma `DataDirectory` com caminho longo faz o `git worktree add` falhar com
+"Filename too long".
