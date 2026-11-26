@@ -52,7 +52,8 @@ public sealed record JobState
     public bool Question { get; init; }
 
     /// <summary>
-    /// The last final message of a worker: of a question job (also when it failed) or of a job that changed nothing.
+    /// The last final message of a worker, or the answer recorded when the job completed: of a question job (also when
+    /// it failed) or of a job that changed nothing.
     /// </summary>
     public string? Answer { get; init; }
 
@@ -142,6 +143,10 @@ public static class JobProjection
         string? escalatedTo = null;
         string? answer = null;
         var routes = new List<JobRoute>();
+        // A direct answer has no plan, so its run is not one of the subtasks.
+        var directTokens = ZeroTokens;
+        var directCost = 0m;
+        string? directPartial = null;
 
         // Events written before routes were recorded carry none.
         void AddRoute(string target, RouteResolution? route)
@@ -159,7 +164,8 @@ public static class JobProjection
             else if (e.Type == JobEventTypes.SubtaskScheduled)
             {
                 var scheduled = e.GetPayload<SubtaskScheduled>();
-                AddRoute($"subtask:{scheduled.SubtaskId}", scheduled.Route);
+                AddRoute(plan is null && scheduled.SubtaskId == DirectAnswerer.SubtaskId
+                    ? DirectAnswerer.RouteTarget : $"subtask:{scheduled.SubtaskId}", scheduled.Route);
             }
             else if (e.Type == JobEventTypes.RepairStarted)
             {
@@ -202,6 +208,20 @@ public static class JobProjection
             // No continue: the subtask fold below also needs this event.
             if (e.Type == EventTypes.WorkerFinished)
                 answer = WorkerStatus.Parse(e.GetPayload<WorkerFinished>().FinalMessage).Message ?? answer;
+
+            if (plan is null && e.SubtaskId == DirectAnswerer.SubtaskId)
+            {
+                if (e.Type == EventTypes.WorkerFinished)
+                {
+                    var run = e.GetPayload<WorkerFinished>();
+                    directCost += run.EstimatedCostUsd ?? 0m;
+                    if (run.Tokens is not null) directTokens = directTokens.Add(run.Tokens);
+                }
+                else if (e.Type == EventTypes.TaskCompleted)
+                {
+                    directPartial = e.GetPayload<TaskCompleted>().Partial;
+                }
+            }
 
             if (e.Type == JobEventTypes.JobVerifyFinished)
             {
@@ -261,6 +281,7 @@ public static class JobProjection
                     terminalCompleted = jc.CompletedSubtasks;
                     if (jc.IntegrationBranch is not null) integrationBranch = jc.IntegrationBranch;
                     if (jc.IntegrationCommit is not null) integrationCommit = jc.IntegrationCommit;
+                    answer = jc.Answer ?? answer;
                     Terminal(e);
                     break;
 
@@ -295,7 +316,7 @@ public static class JobProjection
             if (a.Tokens is not null) tokens = tokens.Add(a.Tokens);
         foreach (var s in subtasks)
             if (s.Tokens is not null) tokens = tokens.Add(s.Tokens);
-        tokens = tokens.Add(repairTokens);
+        tokens = tokens.Add(repairTokens).Add(directTokens);
 
         // The routing call counts as part of the lead.
         var routing = created.Decision?.Usage;
@@ -306,8 +327,10 @@ public static class JobProjection
         var partials = subtasks.Where(s => s.Partial is not null)
             .Select(s => subtasks.Count > 1 ? $"{s.Id}: {s.Partial}" : s.Partial)
             .ToList();
+        if (directPartial is not null)
+            partials.Add(directPartial);
         var leadCost = attempts.Sum(a => a.CostUsd ?? 0m) + (routing?.CostUsd ?? 0m);
-        var workerCost = subtasks.Sum(s => s.CostUsd ?? 0m);
+        var workerCost = subtasks.Sum(s => s.CostUsd ?? 0m) + directCost;
         var last = events[^1];
         var end = terminalAt ?? now;
 

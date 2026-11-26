@@ -13,7 +13,8 @@ namespace Capataz.Core.Jobs;
 /// Drives one job: asks the lead for a plan (up to two attempts), validates it, runs it, integrates the subtask branches,
 /// verifies the integration (repairing it when needed) and writes the terminal event. A question job only runs the
 /// plan: its branches are deleted and nothing is integrated, verified, repaired or escalated. A job whose subtasks all
-/// succeeded without changing any file is not integrated or verified either.
+/// succeeded without changing any file is not integrated or verified either. A question whose worker answers in place
+/// skips the plan, the scheduler and the worktrees (see <see cref="DirectAnswerer"/>).
 /// </summary>
 public sealed class JobRunner(
     ILead lead,
@@ -31,7 +32,8 @@ public sealed class JobRunner(
     IJobEscalator? escalator = null,
     IRouteSignals? signals = null,
     IWorkerCatalog? catalog = null,
-    IModelPolicy? policy = null)
+    IModelPolicy? policy = null,
+    DirectAnswerer? answerer = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -56,6 +58,22 @@ public sealed class JobRunner(
                 .BuildAsync(store, job.ContinuesFrom, options.Value.ContextMaxChars, ct).ConfigureAwait(false))?.Text;
             // What the lead and the workers read also carries the cited issues; escalation keeps the original request.
             var work = WithIssues(job);
+
+            // A resumed job that already has a plan stays on it.
+            if (job.Question && !job.PlanOnly && options.Value.DirectAnswer && answerer is not null && resume?.Plan is null)
+            {
+                var direct = await answerer.TryAnswerAsync(
+                    jobId, job, work, context, () => RepoMapAsync(job, ct), ct, shutdown).ConfigureAwait(false);
+                if (direct is not null)
+                {
+                    if (direct.FailureReason is { } failure)
+                        await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(failure, [], direct.FailureKind)).ConfigureAwait(false);
+                    else
+                        await AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, [], [], Answer: direct.Answer)).ConfigureAwait(false);
+                    return;
+                }
+            }
+
             var plan = resume?.Plan ?? await PlanAsync(jobId, work, context, ct).ConfigureAwait(false);
             if (plan is null)
                 return; // plan.rejected and job.failed are already written
