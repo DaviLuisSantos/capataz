@@ -62,6 +62,9 @@ public sealed class CapatazOptions
     public Dictionary<string, WorkerEntryOptions> Workers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool DirectAnswer { get; set; } = true;
+
+    /// <summary>A request that only asks for pull or push is run by the server itself, on the checked-out branch.</summary>
+    public bool GitSync { get; set; } = true;
 }
 
 /// <summary>Everything null = the catalog default.</summary>
