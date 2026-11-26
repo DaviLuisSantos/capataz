@@ -1,6 +1,7 @@
 # Prompt: ajuste da área de envio da Web UI
 
-> Escrito em 24/11/2026, ainda não rodado. Colar no Claude Code, na raiz do repositório.
+> Rodado em 24/11/2026; o arquivo fica guardado como histórico.
+> Escrito em 24/11/2026. Colar no Claude Code, na raiz do repositório.
 > Desenho de referência: `docs/ui-reference.html`.
 
 ```text

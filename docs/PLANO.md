@@ -43,8 +43,8 @@ certo são os testes.
 ## 3. Como funciona hoje
 
 1. O pedido entra pela CLI (`capataz run`) ou pela Web UI.
-2. Com plano: o lead devolve subtarefas com dependências e worker atribuído. Sem plano (`skipPlan`,
-   só pela API e pela Web UI): uma subtarefa, sem chamar o lead.
+2. Com plano: o lead devolve subtarefas com dependências e worker atribuído. Sem plano (`skipPlan` na API e
+   na Web UI, `capataz run --skip-plan` na CLI): uma subtarefa, sem chamar o lead.
 3. Cada subtarefa roda num worker, numa worktree e branch próprias (`capataz/job-{id}/{subtarefa}`).
 4. O backend commita, verifica o build da subtarefa e, no fim, une tudo em
    `capataz/job-{id}/integration` e roda o comando de teste do job numa worktree limpa.
@@ -124,6 +124,8 @@ Falta: T3 no Claude Code, a T4, e a escolha de qual diff da T1 seria usado de ve
 | 29/11 | | | | |
 | 30/11 | | | | |
 | 01/12 | | | | |
+
+26/11/2026: 25/11 e 26/11 passaram sem registro.
 
 ### Regra de decisão 💭
 
@@ -240,6 +242,7 @@ uso real, com franquia sem número publicado.
 
 ## 9. Prompts e desenho guardados
 
-- `docs/prompts/web-ui-envio.md`: ajuste da área de envio da Web UI, não rodado.
+- `docs/prompts/web-ui-envio.md`: ajuste da área de envio da Web UI, rodado em 24/11/2026, resultado em
+  `docs/M3-ui-acceptance.md` (seção "Área de envio sem campos de comando").
 - `docs/ui-reference.html`: desenho aprovado da Web UI.
 - `.claude/plans/`: planos arquivados dos marcos M2a, M2b, M3 e da Web UI.
