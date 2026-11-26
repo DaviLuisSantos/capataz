@@ -3,6 +3,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
@@ -59,13 +60,16 @@ public class RepairEngineTests : IAsyncLifetime
 
     private static FakeWorkerOptions Bad(string name) => new() { Name = name, FileName = "build.txt", Content = "still broken\n" };
 
-    private RepairEngine Engine(FakeWorkerOptions rung1, FakeWorkerOptions claude, Action<RepairOptions>? configure = null)
+    private RepairEngine Engine(FakeWorkerOptions rung1, FakeWorkerOptions claude, Action<RepairOptions>? configure = null) =>
+        Engine(new FakeWorker(rung1), new FakeWorker(claude), configure);
+
+    private RepairEngine Engine(IWorker rung1, IWorker claude, Action<RepairOptions>? configure = null)
     {
         var capataz = new CapatazOptions();
         configure?.Invoke(capataz.Repair);
         return new RepairEngine(
-            new WorkerRegistry([new FakeWorker(rung1)]),
-            new FakeWorker(claude),
+            new WorkerRegistry([rung1]),
+            claude,
             _worktrees,
             new Verifier(_worktrees),
             _store,
@@ -223,6 +227,70 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Cancelled_attempt_records_repair_finished_and_rethrows()
+    {
+        var slow = new FakeWorker(new FakeWorkerOptions { Name = "slow", Delay = TimeSpan.FromSeconds(30) });
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var engine = Engine(
+            new StubWorker("slow", (directory, ct) =>
+            {
+                var work = slow.RunAsync(directory, "prompt", TimeSpan.FromMinutes(1), _ => ValueTask.CompletedTask, ct);
+                running.TrySetResult();
+                return work;
+            }),
+            new FakeWorker(Bad("claude")));
+        using var cts = new CancellationTokenSource();
+
+        var repair = engine.RepairAsync(Request("job-cancel", "slow"), null, cts.Token);
+        await running.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => repair);
+        Assert.Equal(["repair.started", "repair.finished"], await EventTypesAsync("job-cancel"));
+        var finished = (await _store.ReadJobAsync("job-cancel"))[^1].GetPayload<RepairFinished>();
+        Assert.False(finished.Succeeded);
+        Assert.Equal("cancelled", finished.Reason);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
+    public async Task Cancelled_attempt_keeps_the_partial_tokens_and_cost()
+    {
+        var usage = new TokenUsage(10, 0, 0, 5, 0);
+        var engine = Engine(
+            new StubWorker("partial", (_, _) => Task.FromResult(
+                new WorkerResult(-1, usage, null, TimedOut: false, Cancelled: true, TimeSpan.Zero, EstimatedCostUsd: 0.5m))),
+            new FakeWorker(Bad("claude")));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => engine.RepairAsync(Request("job-partial", "partial"), null, CancellationToken.None));
+
+        var finished = (await _store.ReadJobAsync("job-partial"))[^1].GetPayload<RepairFinished>();
+        Assert.False(finished.Succeeded);
+        Assert.Equal("cancelled", finished.Reason);
+        Assert.Equal(usage, finished.Tokens);
+        Assert.Equal(0.5m, finished.CostUsd);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
+    public async Task Worker_exception_is_a_failed_attempt()
+    {
+        var engine = Engine(
+            new StubWorker("broken", (_, _) => throw new InvalidOperationException("boom")),
+            new FakeWorker(Fixer("claude")));
+
+        var outcome = await engine.RepairAsync(Request("job-broken", "broken"), null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(2, outcome.RungUsed);
+        var first = (await _store.ReadJobAsync("job-broken")).First(e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>();
+        Assert.False(first.Succeeded);
+        Assert.Equal("worker error: boom", first.Reason);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
     public async Task Claude_call_budget_is_per_job()
     {
         var engine = Engine(Bad("weak"), Bad("claude"), r => { r.Rung2Attempts = 3; r.MaxClaudeCalls = 1; });
@@ -313,5 +381,18 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Equal(outcome.Commit, parents[0]);
         var started = (await _store.ReadJobAsync("job6")).First().GetPayload<RepairStarted>();
         Assert.Equal(new RepairStarted("integration", 1, 1, "resolver", "merge_conflict"), started with { Route = null });
+    }
+
+    private sealed class StubWorker(string name, Func<string, CancellationToken, Task<WorkerResult>> run) : IWorker
+    {
+        public string Name => name;
+
+        public Task<WorkerResult> RunAsync(
+            string workingDirectory,
+            string prompt,
+            TimeSpan timeLimit,
+            Func<OutputLine, ValueTask> onProgress,
+            CancellationToken cancellationToken,
+            WorkerSettings? settings = null) => run(workingDirectory, cancellationToken);
     }
 }

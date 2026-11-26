@@ -70,7 +70,7 @@ public static class ServiceCollectionExtensions
         });
 
         services.AddSingleton<IWorker>(sp =>
-            new CodexWorker(new CodexWorkerOptions { Executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CodexExecutable }));
+            new CodexWorker(new CodexWorkerOptions { Executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CodexExecutable, Price = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CodexPrice }, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IWorker>(sp =>
             new DshWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, sp.GetRequiredService<TimeProvider>()));
         if (configuration.GetValue<bool>($"{CapatazOptions.Section}:{nameof(CapatazOptions.EnableFakeWorker)}"))

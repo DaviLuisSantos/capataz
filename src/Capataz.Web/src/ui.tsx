@@ -19,6 +19,7 @@ const PATHS = {
   chevron: 'M9 6l6 6-6 6',
   menu: 'M4 7h16M4 12h16M4 17h16',
   diff: 'M8 3v18M16 3v18M3 8h10M11 16h10',
+  chart: 'M4 20h16M7 16v-5M12 16V5M17 16V9',
 } as const;
 
 export function Icon({ name, size = 16 }: { name: keyof typeof PATHS; size?: number }) {

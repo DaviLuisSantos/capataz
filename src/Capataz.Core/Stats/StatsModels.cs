@@ -2,7 +2,16 @@ namespace Capataz.Core.Stats;
 
 public sealed record CostPair(decimal MoneyUsd, decimal SubscriptionEquivalentUsd);
 
-public sealed record Totals(long InputTokens, long OutputTokens, CostPair Cost, long DurationMs, int Calls);
+/// <summary><see cref="CallsWithoutUsage"/> counts the calls that recorded no token data: their tokens add up as zero.</summary>
+public sealed record Totals(
+    long InputTokens,
+    long OutputTokens,
+    CostPair Cost,
+    long DurationMs,
+    int Calls,
+    long CachedInputTokens = 0,
+    long CacheWriteInputTokens = 0,
+    int CallsWithoutUsage = 0);
 
 public sealed record WorkerStats(string Worker, bool Paid, Totals Totals);
 

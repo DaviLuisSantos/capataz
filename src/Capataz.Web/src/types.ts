@@ -112,6 +112,10 @@ export interface BudgetStatus {
   moneyLimitUsd?: number | null;
   subscriptionEquivalentUsd: number;
   claudeCallsToday: number;
+  month?: string;
+  claudeCallsPerDay?: number | null;
+  claudeCallsThisWeek?: number;
+  claudeCallsPerWeek?: number | null;
   moneyBlocked: boolean;
   claudeBlocked: boolean;
 }
@@ -130,6 +134,53 @@ export interface ClaudeUsageStatus {
   windows: ClaudeUsageWindow[];
   fetchedAt: string;
   error?: string | null;
+}
+
+export interface Totals {
+  inputTokens: number;
+  outputTokens: number;
+  cost: { moneyUsd: number; subscriptionEquivalentUsd: number };
+  durationMs: number;
+  calls: number;
+  cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
+  callsWithoutUsage?: number;
+}
+
+/** `/stats` */
+export interface StatsReport {
+  from: string;
+  to: string;
+  jobs: number;
+  approved: number;
+  /** 0 to 1. */
+  approvalRate: number;
+  total: Totals;
+  byRole: { lead: Totals; workers: Totals; escalation: Totals };
+  byWorker: { worker: string; paid: boolean; totals: Totals }[];
+  /** `date` is yyyy-MM-dd (UTC). */
+  byDay: { date: string; totals: Totals; jobs: number }[];
+  lead?: {
+    plans: number;
+    turns: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    plansByModel: Record<string, number>;
+    codexPlans: number;
+  } | null;
+  routes?: { calls: number; diverged: number; byReason: Record<string, number> } | null;
+}
+
+/** `/stats/advisor` */
+export interface AdvisorReport {
+  decisions: number;
+  agreed: number;
+  /** 0 to 1. */
+  rate: number;
+  claudeOverCheap: number;
+  readyToEnable: boolean;
+  byRule: { rule: string; decisions: number; agreed: number }[];
+  divergences: { jobId: string; at: string; suggested: string; chosen: string; rule: string }[];
 }
 
 export interface HealthInfo {

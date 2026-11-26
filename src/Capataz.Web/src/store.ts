@@ -18,6 +18,11 @@ export function announce(text: string) {
   setTimeout(() => (n.textContent = text), 30);
 }
 
+// ---------------------------------------------------------------- active view
+export const STATS_HASH = '#/estatisticas';
+/** The statistics screen is shown instead of the sessions. Read from the address at load, before anything rewrites it. */
+export const statsOpen = signal(location.hash === STATS_HASH);
+
 // ---------------------------------------------------------------- server state
 export const health = signal<HealthInfo | 'down' | null>(null);
 export const budget = signal<BudgetStatus | null>(null);
@@ -340,6 +345,7 @@ export function newSession(projectPath?: string | null) {
 
 /** Shows a session: focuses it when visible, otherwise puts it in the focused pane (or beside it with `side`). */
 export function openSession(key: string, side = false) {
+  statsOpen.value = false;
   if (!tabs.value.includes(key)) tabs.value = [...tabs.value, key];
   const repo = threadOfKey(key)?.last.repoPath ?? drafts.value[key]?.projectPath;
   if (repo) activeProject.value = repo;
@@ -418,7 +424,12 @@ export async function restoreLayout() {
   if (pane.length) {
     panes.value = pane;
     focused.value = target ?? (saved.focused && pane.includes(saved.focused) ? saved.focused : pane[0]);
-  } else newSession();
+  } else {
+    // The empty session made at startup must not leave the screen the address asked for.
+    const stats = statsOpen.value;
+    newSession();
+    statsOpen.value = stats;
+  }
 }
 
 // ---------------------------------------------------------------- composer preferences

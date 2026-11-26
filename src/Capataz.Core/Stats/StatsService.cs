@@ -17,7 +17,10 @@ internal sealed record UsageRecord(
     decimal CostUsd,
     long DurationMs,
     DateTimeOffset At,
-    bool IsClaudeCall);
+    bool IsClaudeCall,
+    long CachedInputTokens = 0,
+    long CacheWriteInputTokens = 0,
+    bool HasUsage = true);
 
 /// <summary>Turns usage-bearing events into <see cref="UsageRecord"/>s; shared by the stats service and the budget guard.</summary>
 internal static class UsageCollector
@@ -115,11 +118,13 @@ internal static class UsageCollector
     private static UsageRecord Lead(LeadUsage u, DateTimeOffset at)
     {
         var codex = IsCodexLead(u);
-        return new(UsageRole.Lead, codex ? CodexLeadName : LeadName, false, u.Tokens?.InputTokens ?? 0, u.Tokens?.OutputTokens ?? 0, u.CostUsd ?? 0m, u.DurationMs, at, !codex);
+        return new(UsageRole.Lead, codex ? CodexLeadName : LeadName, false, u.Tokens?.InputTokens ?? 0, u.Tokens?.OutputTokens ?? 0, u.CostUsd ?? 0m, u.DurationMs, at, !codex,
+            u.Tokens?.CachedInputTokens ?? 0, u.Tokens?.CacheWriteInputTokens ?? 0, u.Tokens is not null);
     }
 
     private static UsageRecord Make(UsageRole role, string worker, TokenUsage? tokens, decimal? cost, long durationMs, DateTimeOffset at, bool claudeCall, CapatazOptions options) =>
-        new(role, worker, IsMoneyWorker(options, worker), tokens?.InputTokens ?? 0, tokens?.OutputTokens ?? 0, cost ?? 0m, durationMs, at, claudeCall);
+        new(role, worker, IsMoneyWorker(options, worker), tokens?.InputTokens ?? 0, tokens?.OutputTokens ?? 0, cost ?? 0m, durationMs, at, claudeCall,
+            tokens?.CachedInputTokens ?? 0, tokens?.CacheWriteInputTokens ?? 0, tokens is not null);
 
     public static DateTimeOffset MonthStart(DateTimeOffset now) =>
         new(new DateTime(now.UtcDateTime.Year, now.UtcDateTime.Month, 1, 0, 0, 0, DateTimeKind.Utc));
@@ -246,15 +251,19 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
     {
         long input = 0, output = 0, duration = 0;
         decimal money = 0, sub = 0;
-        var calls = 0;
+        long cacheRead = 0, cacheWrite = 0;
+        int calls = 0, withoutUsage = 0;
         foreach (var r in records)
         {
             input += r.InputTokens;
             output += r.OutputTokens;
+            cacheRead += r.CachedInputTokens;
+            cacheWrite += r.CacheWriteInputTokens;
             duration += r.DurationMs;
             if (r.IsMoney) money += r.CostUsd; else sub += r.CostUsd;
             calls++;
+            if (!r.HasUsage) withoutUsage++;
         }
-        return new Totals(input, output, new CostPair(money, sub), duration, calls);
+        return new Totals(input, output, new CostPair(money, sub), duration, calls, cacheRead, cacheWrite, withoutUsage);
     }
 }
