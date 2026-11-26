@@ -142,6 +142,9 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
         ..UsageCollector.UsageTypes,
         JobEventTypes.JobCompleted,
         JobEventTypes.JobFailed,
+        JobEventTypes.PlanRequested,
+        JobEventTypes.SubtaskScheduled,
+        JobEventTypes.RepairStarted,
     ];
 
     public async Task<StatsReport> GetAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
@@ -193,7 +196,30 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
                 Sum(usage.Where(u => u.Role == UsageRole.Escalation))),
             byWorker,
             byDay,
-            BuildLeadStats(events));
+            BuildLeadStats(events),
+            BuildRouteStats(events));
+    }
+
+    /// <summary>Events written before routes were recorded carry none and are not counted.</summary>
+    private static RouteStats? BuildRouteStats(IEnumerable<TaskEvent> events)
+    {
+        int calls = 0, diverged = 0;
+        var byReason = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in events)
+        {
+            var route = e.Type switch
+            {
+                JobEventTypes.PlanRequested => e.GetPayload<PlanRequested>().Route,
+                JobEventTypes.SubtaskScheduled => e.GetPayload<SubtaskScheduled>().Route,
+                JobEventTypes.RepairStarted => e.GetPayload<RepairStarted>().Route,
+                _ => null,
+            };
+            if (route is null) continue;
+            calls++;
+            if (route.Diverged) diverged++;
+            byReason[route.Reason] = byReason.GetValueOrDefault(route.Reason) + 1;
+        }
+        return calls == 0 ? null : new RouteStats(calls, diverged, byReason);
     }
 
     private static LeadStats? BuildLeadStats(IEnumerable<TaskEvent> events)

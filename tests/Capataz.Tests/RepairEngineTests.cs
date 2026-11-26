@@ -104,7 +104,7 @@ public class RepairEngineTests : IAsyncLifetime
         var events = await _store.ReadJobAsync("job1");
         Assert.All(events, e => Assert.Equal("s1", e.SubtaskId));
         var started = events[0].GetPayload<RepairStarted>();
-        Assert.Equal(new RepairStarted("subtask:s1", 1, 1, "fixer", "build_failed"), started);
+        Assert.Equal(new RepairStarted("subtask:s1", 1, 1, "fixer", "build_failed"), started with { Route = null });
         await AssertNoWorktreesLeftAsync();
     }
 
@@ -312,6 +312,6 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Equal(3, parents.Length);
         Assert.Equal(outcome.Commit, parents[0]);
         var started = (await _store.ReadJobAsync("job6")).First().GetPayload<RepairStarted>();
-        Assert.Equal(new RepairStarted("integration", 1, 1, "resolver", "merge_conflict"), started);
+        Assert.Equal(new RepairStarted("integration", 1, 1, "resolver", "merge_conflict"), started with { Route = null });
     }
 }

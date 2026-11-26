@@ -134,7 +134,7 @@ public sealed class JobRunner(
             }
             var active = choice.Route.Reason == RouteReasons.LeadFallback ? fallbackLead! : lead;
 
-            await AppendAsync(jobId, JobEventTypes.PlanRequested, new PlanRequested(attempt, active.Name, lean, previousError)).ConfigureAwait(false);
+            await AppendAsync(jobId, JobEventTypes.PlanRequested, new PlanRequested(attempt, active.Name, lean, previousError, choice.Route)).ConfigureAwait(false);
 
             LeadResult result;
             try

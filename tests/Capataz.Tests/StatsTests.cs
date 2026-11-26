@@ -1,3 +1,4 @@
+using Capataz.Cli;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
@@ -207,6 +208,65 @@ public class StatsTests
     }
 
     [Fact]
+    public async Task Route_stats_count_calls_divergences_and_reasons()
+    {
+        using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));
+        env.Time.Now = UsageEnv.Utc(2026, 3, 9, 10);
+        var scope = new EventScope("j1", null);
+        var sub = new EventScope("j1", "s1");
+
+        await env.Store.AppendAsync("j1", JobEventTypes.PlanRequested,
+            new PlanRequested(1, "claude", true, null,
+                new RouteResolution("lead", "claude", "sonnet", null, "claude", "sonnet", null, RouteReasons.Plan)), scope);
+        await env.Store.AppendAsync("j1", JobEventTypes.SubtaskScheduled,
+            new SubtaskScheduled("s1", "t1", "codex", "b", [],
+                new RouteResolution("subtask", "dsh", null, null, "codex", null, null, RouteReasons.BudgetSwap)), sub);
+        await env.Store.AppendAsync("j1", JobEventTypes.RepairStarted,
+            new RepairStarted("subtask:s1", 1, 1, "dsh", "test_failed",
+                new RouteResolution("repair", "dsh", null, "low", "dsh", null, "high", RouteReasons.Repair)), sub);
+        // An event without a route (written before routes were recorded) is not counted.
+        await env.Store.AppendAsync("j1", JobEventTypes.SubtaskScheduled,
+            new SubtaskScheduled("s2", "t2", "dsh", "b2", []), new EventScope("j1", "s2"));
+
+        var stats = new StatsService(env.Store, Options.Create(new CapatazOptions()));
+        var r = await stats.GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
+
+        var routes = Assert.IsType<RouteStats>(r.Routes);
+        Assert.Equal(3, routes.Calls);
+        Assert.Equal(2, routes.Diverged);
+        Assert.Equal(3, routes.ByReason.Count);
+        Assert.Equal(1, routes.ByReason[RouteReasons.Plan]);
+        Assert.Equal(1, routes.ByReason[RouteReasons.BudgetSwap]);
+        Assert.Equal(1, routes.ByReason[RouteReasons.Repair]);
+        Assert.Equal(0, r.Total.Calls);
+
+        var text = new StringWriter();
+        Reports.WriteStats(text, r);
+        Assert.Contains("routes: 3 call(s), 2 diverged; by reason: budget_swap 1, plan 1, repair 1", text.ToString());
+    }
+
+    [Fact]
+    public void Status_prints_one_line_per_divergent_route()
+    {
+        var job = new JobState
+        {
+            Id = "j1", Status = JobStatus.Completed, RepoPath = "repo", Prompt = "prompt", AllowedWorkers = ["dsh"],
+            BaseRef = "main", BaseCommit = "abc", Tokens = new TokenUsage(0, 0, 0, 0, 0),
+            Routes =
+            [
+                new JobRoute("lead", new RouteResolution("lead", "claude", "sonnet", null, "claude", "sonnet", null, RouteReasons.Plan)),
+                new JobRoute("subtask:s1", new RouteResolution("subtask", "dsh", "flash", null, "codex", null, "low", RouteReasons.Quota)),
+            ],
+        };
+
+        var text = new StringWriter();
+        Reports.WriteJobDetail(text, job);
+
+        var line = Assert.Single(text.ToString().Split('\n'), l => l.Contains("route:"));
+        Assert.Equal("  route:     subtask:s1: dsh flash → codex low · quota", line.TrimEnd('\r'));
+    }
+
+    [Fact]
     public async Task Empty_range_yields_zeroes()
     {
         using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));
@@ -218,5 +278,6 @@ public class StatsTests
         Assert.Equal(new Totals(0, 0, new CostPair(0m, 0m), 0, 0), r.Total);
         Assert.Empty(r.ByWorker);
         Assert.Empty(r.ByDay);
+        Assert.Null(r.Routes);
     }
 }

@@ -172,6 +172,7 @@ public sealed class JobScheduler(
                 Subtask = request.Subtask with { Worker = choice.Route.Worker },
                 Model = choice.Route.Model,
                 Effort = choice.Route.Effort,
+                Route = choice.Route,
             };
 
             var outcome = await runner.RunAsync(request, ct).ConfigureAwait(false);

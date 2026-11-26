@@ -1,3 +1,5 @@
+using Capataz.Core.Events;
+
 namespace Capataz.Core.Jobs;
 
 /// <summary>Runs one subtask as a task. Writes <c>subtask.scheduled</c> before queueing the task.</summary>
@@ -21,6 +23,7 @@ public sealed record SubtaskRunRequest(
     string? RepoMap = null,
     string? Model = null,
     string? Effort = null,
-    string? Context = null);
+    string? Context = null,
+    RouteResolution? Route = null);
 
 public sealed record SubtaskOutcome(string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false);
