@@ -1,0 +1,21 @@
+diff --git a/docs/COBERTURA.md b/docs/COBERTURA.md
+index b0848fc..2d36b9f 100644
+--- a/docs/COBERTURA.md
++++ b/docs/COBERTURA.md
+@@ -367,7 +367,15 @@ em exemplos, sem descrição, ficam como `string`.
+ 
+ Tudo aqui é comportamento do pacote; o que foi observado em equipamento fica nas seções "Observado num iDFace real".
+ 
+-- **`device_is_alive.fcgi` e `session_is_valid.fcgi` no modo online:** o equipamento chama os dois em **POST** (firmware observado) e a documentação mostra **GET**. As rotas aceitam os dois métodos e aplicam a mesma regra de token (#51).
++- **`device_is_alive.fcgi` e `session_is_valid.fcgi` no modo online:** o equipamento observado chama os dois em **POST** e a documentação mostra **GET**. As rotas aceitam os dois métodos e aplicam a mesma regra de token (#51). O método de `device_is_alive` por origem:
++
++  | Origem | Firmware | Método de `device_is_alive` |
++  | --- | --- | --- |
++  | Documentação oficial | — | GET |
++  | Equipamento observado pelo projeto | iDFace 6.9.12 | POST |
++  | Integração em produção relatada na issue #51 | não informado | GET |
++
++  Depois de 3 falhas seguidas do teste, o equipamento entra em contingência: volta a decidir sozinho e `general.online=1` deixa de ter efeito, sem erro visível (um 405 conta como falha).
+ - **Limites de foto:** não há tabela por modelo; os valores são opções de `ControlIdDeviceOptions` e valem para qualquer modelo: lado maior 1920 px (`MaxImageLongSide`), lado menor 1080 px (`MaxImageShortSide`), 2 MiB por foto (`MaxImageBytes`), 1 MiB de base64 e 100 fotos por lote de `user_set_image_list` (`MaxImageBatchBytes`, `MaxImagesPerBatch`). A foto fora do limite falha com `ControlIdImageRejectedException` antes da requisição; `ValidateImages = false` desliga a checagem para quem sabe que o modelo aceita mais (#56, #35).
+ - **Fallback do upsert:** `CreateOrModifyObjectsAsync` usa `create_or_modify_objects`; quando o equipamento responde "Invalid command" ou 404, o comando fica marcado como não suportado e o pacote faz `modify_objects` por `id` e `create_objects` só para quem não foi alterado. O fallback não é atômico (veja o XML doc). Lotes de até `MaxObjectsPerRequest` (200) objetos (#33, #35).
+ - **Fallback do Push:** quando o equipamento recusa o lote em `transactions` (o 6.9.12 responde "Invalid member 'endpoint'"), o `PushServer` lembra isso por equipamento e reenfileira os comandos como envios individuais; `PushServerOptions.UseTransactions` força o modo (`null` = automático) (#35).

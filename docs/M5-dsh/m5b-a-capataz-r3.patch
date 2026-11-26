@@ -1,0 +1,268 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b1c07ff..cbecbd7 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -13,7 +13,7 @@ Resolve as issues abertas do repositório. Tem duas mudanças de comportamento:
+ - **Validação e lotes de fotos** (#56, #35): `ValidateImages` confere formato e dimensões (`MaxImageLongSide`, `MaxImageShortSide`, `MaxImageBytes`) antes da requisição e lança `ControlIdImageRejectedException`; `SetUserImagesAsync` valida cada foto, divide em lotes (`MaxImageBatchBytes`, `MaxImagesPerBatch`) e cai para `user_set_image` quando o equipamento recusa o lote.
+ - **`ConnectTimeout`** (#53): prazo de conexão separado do `Timeout` (padrão 5 s), no `AccessClient` e no `RepClient` criados direto, no `net8.0` ou superior.
+ - **Hora local dos eventos** (#50, [ADR 0028](docs/adr/0028-hora-local-dos-eventos.md)): `AccessLog.LocalTime`, `AccessDeviceEvent.LocalTimestamp`, `AlarmLog.LocalTime`, `ChangeLog.LocalTimestamp`, `ExitButtonLog.LocalTime` e `OnlineIdentificationEvent.LocalTime`, com `Kind` `Unspecified`.
+-- **Modo online** (#51, #52): `device_is_alive.fcgi` e `session_is_valid.fcgi` em GET e POST; `ControlIdOnlineOptions` (`FallbackAuthorization`, `DecisionTimeout`), log 2014 e contador `controlid.server.online.fallbacks`.
++- **Modo online** (#51, #52): `device_is_alive.fcgi` e `session_is_valid.fcgi` em GET e POST; `ControlIdOnlineOptions` (`FallbackAuthorization`, `DecisionTimeout`), log 2014 e contador `controlid.server.online.fallbacks`. Log 2015: aviso após 3 `device_is_alive` recusados seguidos do mesmo equipamento.
+ - **`CardNumber`** (#57): converte entre `facility,número` e o inteiro do equipamento (`FromFacility`, `ToFacility`, `Parse`, `TryParse`, `Format`).
+ - **`EnrollAndWaitAsync`** (#36): cadastro remoto que acompanha o `enroller_state` até o fim, com prazo e cancelamento.
+ - **Sincronização de pessoas** (#54): `SyncUserAsync` e `SyncUsersAsync` aplicam só a diferença para o estado desejado (`DesiredUser`), com um resultado por pessoa.
+diff --git a/docs/COBERTURA.md b/docs/COBERTURA.md
+index b0848fc..26e3e31 100644
+--- a/docs/COBERTURA.md
++++ b/docs/COBERTURA.md
+@@ -367,7 +367,15 @@ em exemplos, sem descrição, ficam como `string`.
+ 
+ Tudo aqui é comportamento do pacote; o que foi observado em equipamento fica nas seções "Observado num iDFace real".
+ 
+-- **`device_is_alive.fcgi` e `session_is_valid.fcgi` no modo online:** o equipamento chama os dois em **POST** (firmware observado) e a documentação mostra **GET**. As rotas aceitam os dois métodos e aplicam a mesma regra de token (#51).
++- **`device_is_alive.fcgi` e `session_is_valid.fcgi` no modo online:** as rotas aceitam **GET** e **POST**, com a mesma regra de token (#51). Os métodos observados por firmware:
++
++  | Origem | Método observado | Versão do firmware |
++  | --- | --- | --- |
++  | Documentação da ControlId | GET | não registra versão |
++  | Observação anterior deste projeto | POST nos dois endpoints | não registrada neste item |
++  | Relato da #51 (integração em produção) | `device_is_alive` por GET | não informada |
++
++  A seção do iDFace 6.9.12 confirma que o `device_is_alive` chega ao servidor, mas não registra o método. Depois de 3 falhas seguidas do `device_is_alive` do mesmo equipamento (token errado ou equipamento desconhecido), ele entra em contingência e passa a decidir sozinho, sem erro visível; o pacote avisa com o log 2015 (`AliveRepeatedlyRefused`).
+ - **Limites de foto:** não há tabela por modelo; os valores são opções de `ControlIdDeviceOptions` e valem para qualquer modelo: lado maior 1920 px (`MaxImageLongSide`), lado menor 1080 px (`MaxImageShortSide`), 2 MiB por foto (`MaxImageBytes`), 1 MiB de base64 e 100 fotos por lote de `user_set_image_list` (`MaxImageBatchBytes`, `MaxImagesPerBatch`). A foto fora do limite falha com `ControlIdImageRejectedException` antes da requisição; `ValidateImages = false` desliga a checagem para quem sabe que o modelo aceita mais (#56, #35).
+ - **Fallback do upsert:** `CreateOrModifyObjectsAsync` usa `create_or_modify_objects`; quando o equipamento responde "Invalid command" ou 404, o comando fica marcado como não suportado e o pacote faz `modify_objects` por `id` e `create_objects` só para quem não foi alterado. O fallback não é atômico (veja o XML doc). Lotes de até `MaxObjectsPerRequest` (200) objetos (#33, #35).
+ - **Fallback do Push:** quando o equipamento recusa o lote em `transactions` (o 6.9.12 responde "Invalid member 'endpoint'"), o `PushServer` lembra isso por equipamento e reenfileira os comandos como envios individuais; `PushServerOptions.UseTransactions` força o modo (`null` = automático) (#35).
+diff --git a/src/ControlId.Net.AspNetCore/ControlIdOnlineEndpoints.cs b/src/ControlId.Net.AspNetCore/ControlIdOnlineEndpoints.cs
+index 66f6778..d0a849b 100644
+--- a/src/ControlId.Net.AspNetCore/ControlIdOnlineEndpoints.cs
++++ b/src/ControlId.Net.AspNetCore/ControlIdOnlineEndpoints.cs
+@@ -38,7 +38,9 @@ public static class ControlIdOnlineEndpointRouteBuilderExtensions
+     /// <see cref="IOnlineAccessHandler.OnRemoteEnrollAsync"/>;</item>
+     /// <item><c>new_user_enrolled</c> (autocadastro facial no equipamento) → <see cref="IOnlineAccessHandler.OnKioskEnrollmentAsync"/>;</item>
+     /// <item><c>GET user_get_image</c> → <see cref="IOnlineAccessHandler.GetUserImageAsync"/>;</item>
+-    /// <item><c>device_is_alive</c> e <c>session_is_valid</c> (GET ou POST) → 200, para o equipamento sair da contingência.</item>
++    /// <item><c>device_is_alive</c> e <c>session_is_valid</c> (GET ou POST) → 200, para o equipamento sair da contingência;
++    /// após 3 recusas seguidas do <c>device_is_alive</c> do mesmo equipamento (token errado ou equipamento desconhecido),
++    /// o log 2015 avisa que ele entrou em contingência.</item>
+     /// </list>
+     /// Na identificação, exceção do handler, retorno <see langword="null"/>, prazo vencido
+     /// (<see cref="ControlIdOnlineOptions.DecisionTimeout"/>) ou requisição que não pode ser interpretada nunca resultam em 500:
+@@ -88,11 +90,21 @@ public static class ControlIdOnlineEndpointRouteBuilderExtensions
+     private static Task HandleAliveAsync(HttpContext context)
+     {
+         var deviceId = QueryDeviceId(context);
++        var tracker = context.RequestServices.GetService<AliveFailureTracker>();
+         if (CallbackGuard.Authorize(context, deviceId, LoggerCategory) && CallbackGuard.IsKnownDevice(context, deviceId, LoggerCategory))
+         {
+             Touch(context, deviceId);
++            if (deviceId is { } id)
++            {
++                tracker?.RecordSuccess(id);
++            }
++
+             context.Response.StatusCode = StatusCodes.Status200OK;
+         }
++        else if (deviceId is { } id && tracker?.RecordFailure(id) == true)
++        {
++            Log.AliveRepeatedlyRefused(GetLogger(context), id, AliveFailureTracker.Threshold);
++        }
+ 
+         return Task.CompletedTask;
+     }
+@@ -500,6 +512,7 @@ public static class ControlIdOnlineServiceCollectionExtensions
+         }
+ 
+         services.TryAddSingleton<DeviceContactTracker>();
++        services.TryAddSingleton<AliveFailureTracker>();
+         services.TryAddScoped<IOnlineAccessHandler, THandler>();
+         return services;
+     }
+@@ -519,6 +532,7 @@ public static class ControlIdOnlineServiceCollectionExtensions
+         }
+ 
+         services.TryAddSingleton<DeviceContactTracker>();
++        services.TryAddSingleton<AliveFailureTracker>();
+         services.TryAddSingleton<IOnlineAccessHandler>(new DelegateOnlineAccessHandler(authorize));
+         return services;
+     }
+@@ -534,3 +548,53 @@ public static class ControlIdOnlineServiceCollectionExtensions
+             _authorize(identification, cancellationToken);
+     }
+ }
++
++/// <summary>
++/// Conta as falhas seguidas do <c>device_is_alive</c> por equipamento para o aviso 2015 sair uma única vez por sequência
++/// (#51). O <c>device_id</c> vem de requisição não autenticada, por isso o número de equipamentos guardados é limitado.
++/// </summary>
++internal sealed class AliveFailureTracker
++{
++    public const int Threshold = 3;
++
++    private const int MaxDevices = 1000;
++
++    private readonly object _gate = new();
++    private readonly Dictionary<long, int> _failures = new();
++
++    /// <summary>Soma uma falha ao equipamento; devolve <see langword="true"/> só ao atingir <see cref="Threshold"/>.</summary>
++    public bool RecordFailure(long deviceId)
++    {
++        lock (_gate)
++        {
++            if (!_failures.TryGetValue(deviceId, out var failures))
++            {
++                // Requisição não autenticada escolhe o device_id: sem o teto, um cliente encheria a memória.
++                if (_failures.Count >= MaxDevices)
++                {
++                    return false;
++                }
++
++                failures = 0;
++            }
++
++            if (failures >= Threshold)
++            {
++                return false;
++            }
++
++            failures++;
++            _failures[deviceId] = failures;
++            return failures == Threshold;
++        }
++    }
++
++    /// <summary>Um alive aceito reinicia a contagem do equipamento.</summary>
++    public void RecordSuccess(long deviceId)
++    {
++        lock (_gate)
++        {
++            _failures.Remove(deviceId);
++        }
++    }
++}
+diff --git a/src/ControlId.Net.AspNetCore/Log.cs b/src/ControlId.Net.AspNetCore/Log.cs
+index 4906b5f..1ea91e2 100644
+--- a/src/ControlId.Net.AspNetCore/Log.cs
++++ b/src/ControlId.Net.AspNetCore/Log.cs
+@@ -67,4 +67,7 @@ internal static partial class Log
+         Level = LogLevel.Warning,
+         Message = "Modo online: o equipamento {DeviceId} recebeu a resposta de contingência (ControlIdOnlineOptions.FallbackAuthorization) pelo motivo '{Reason}'.")]
+     public static partial void OnlineFallback(ILogger logger, Exception? exception, long? deviceId, string reason);
++
++    [LoggerMessage(EventId = 2015, Level = LogLevel.Warning, Message = "Modo online: o device_is_alive do equipamento {DeviceId} foi recusado {Failures} vezes seguidas; o equipamento entra em contingência e passa a decidir sozinho. Confira o token e ControlIdCallbackOptions.IsKnownDevice.")]
++    public static partial void AliveRepeatedlyRefused(ILogger logger, long deviceId, int failures);
+ }
+diff --git a/tests/ControlId.Net.Tests/OnlineAliveMethodsTests.cs b/tests/ControlId.Net.Tests/OnlineAliveMethodsTests.cs
+index 0675b9d..af47b2d 100644
+--- a/tests/ControlId.Net.Tests/OnlineAliveMethodsTests.cs
++++ b/tests/ControlId.Net.Tests/OnlineAliveMethodsTests.cs
+@@ -1,4 +1,5 @@
+ #if NET8_0_OR_GREATER
++using System.Collections.Concurrent;
+ using System.Net;
+ using System.Net.Http.Headers;
+ using System.Text;
+@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.Hosting;
+ using Microsoft.AspNetCore.Routing;
+ using Microsoft.AspNetCore.TestHost;
+ using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Logging;
+ 
+ namespace ControlId.Tests;
+ 
+@@ -18,11 +20,17 @@ public sealed class OnlineAliveMethodsTests : IAsyncDisposable
+     private const string Token = "s3cret";
+ 
+     private WebApplication? _app;
++    private readonly LogSink _logs = new();
+ 
+-    private async Task<HttpClient> StartAsync(Action<RouteGroupBuilder> configureGroup)
++    private async Task<HttpClient> StartAsync(Action<RouteGroupBuilder> configureGroup, ILoggerProvider? logProvider = null)
+     {
+         var builder = WebApplication.CreateBuilder();
+         builder.WebHost.UseTestServer();
++        if (logProvider is not null)
++        {
++            builder.Logging.AddProvider(logProvider);
++        }
++
+         builder.Services.AddControlIdOnline((_, _) => Task.FromResult(OnlineAuthorization.Deny()));
+ 
+         _app = builder.Build();
+@@ -92,6 +100,44 @@ public sealed class OnlineAliveMethodsTests : IAsyncDisposable
+         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+     }
+ 
++    [Fact]
++    public async Task Third_consecutive_alive_refusal_logs_2015_once_per_sequence()
++    {
++        var http = await StartAsync(group => group.RequireControlIdToken(Token), _logs);
++        var url = "/api/device_is_alive.fcgi?device_id=7";
++
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(HttpMethod.Get, url, "errado"))).StatusCode);
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(HttpMethod.Post, url, "errado"))).StatusCode);
++        Assert.Empty(_logs.Of(2015));
++
++        // A 3ª recusa seguida dispara o aviso; a 4ª e a 5ª não repetem.
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(HttpMethod.Get, url, "errado"))).StatusCode);
++        var warning = Assert.Single(_logs.Of(2015));
++        Assert.Equal(LogLevel.Warning, warning.Level);
++        Assert.Contains("7", warning.Message, StringComparison.Ordinal);
++        Assert.Contains("3", warning.Message, StringComparison.Ordinal);
++
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(HttpMethod.Post, url, "errado"))).StatusCode);
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(HttpMethod.Get, url, "errado"))).StatusCode);
++        Assert.Single(_logs.Of(2015));
++    }
++
++    [Fact]
++    public async Task Alive_success_restarts_the_failure_count()
++    {
++        var http = await StartAsync(group => group.RequireControlIdToken(Token), _logs);
++        var url = "/api/device_is_alive.fcgi?device_id=7";
++
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(HttpMethod.Get, url, "errado"))).StatusCode);
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(HttpMethod.Post, url, "errado"))).StatusCode);
++        Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Request(HttpMethod.Get, url, Token))).StatusCode);
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(HttpMethod.Post, url, "errado"))).StatusCode);
++        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Request(HttpMethod.Get, url, "errado"))).StatusCode);
++
++        // Sem o reinício no sucesso, a 3ª falha da sequência inteira teria disparado o 2015.
++        Assert.Empty(_logs.Of(2015));
++    }
++
+     public async ValueTask DisposeAsync()
+     {
+         if (_app is not null)
+@@ -99,5 +145,32 @@ public sealed class OnlineAliveMethodsTests : IAsyncDisposable
+             await _app.DisposeAsync();
+         }
+     }
++
++    private sealed record LogEntry(int EventId, LogLevel Level, string Message);
++
++    /// <summary>Guarda os logs do app do teste para conferir o evento 2015.</summary>
++    private sealed class LogSink : ILoggerProvider
++    {
++        private readonly ConcurrentQueue<LogEntry> _entries = new();
++
++        public List<LogEntry> Of(int eventId) => _entries.Where(e => e.EventId == eventId).ToList();
++
++        public ILogger CreateLogger(string categoryName) => new Logger(_entries);
++
++        public void Dispose()
++        {
++        }
++
++        private sealed class Logger(ConcurrentQueue<LogEntry> entries) : ILogger
++        {
++            public IDisposable? BeginScope<TState>(TState state)
++                where TState : notnull => null;
++
++            public bool IsEnabled(LogLevel logLevel) => true;
++
++            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
++                entries.Enqueue(new LogEntry(eventId.Id, logLevel, formatter(state, exception)));
++        }
++    }
+ }
+ #endif
