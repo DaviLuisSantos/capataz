@@ -12,18 +12,24 @@
 **Meta.** Descer do Max para o Claude Pro antes da cobrança de **10/12/2026**, sem parar de produzir.
 Teto de gasto total com IA: **US$ 50 por mês** (Claude Pro US$ 20 + ChatGPT Go US$ 8 + API).
 
-**Ideia.** Um modelo forte só planeja; modelos muito mais baratos escrevem o código; quem decide se está
-certo são os testes.
+**Direção (corrigida em 26/11/2026).** Um decisor autônomo: qualquer pedido, em texto livre, vira a escolha
+de provedor, modelo e esforço e a decisão entre responder direto, mandar para um worker ou planejar e dividir
+em subtarefas. "Um modelo forte orquestra modelos baratos" foi um exemplo dado em 24/11, não a direção.
+
+**O que existe hoje (primeira forma da direção).** Um modelo forte só planeja; modelos muito mais baratos
+escrevem o código; quem decide se está certo são os testes.
 
 - **Lead**: lê o pedido, quebra em subtarefas, não edita nada. Hoje é o Claude (`claude -p`).
 - **Worker**: um CLI de agente rodando sem interface, que recebe uma subtarefa e edita arquivos.
   Hoje: DSH com DeepSeek (API paga por token) e Codex CLI (assinatura ChatGPT Go).
 - **Backend**: integra as branches, roda build e testes, repara e entrega uma branch pronta para merge.
 
-## 2. Decisões (todas de 24/11/2026)
+## 2. Decisões (24/11/2026, salvo indicação)
 
 | Decisão | Motivo |
 |---|---|
+| **26/11:** direção é o decisor autônomo; "forte orquestra o barato" era exemplo | Correção do Davi |
+| **26/11:** depois da decisão do downgrade (09/12), entram as camadas da seção 7F; gateway e supervisor genérico ficam fora | O Capataz já cobre Intake, Planner, Scheduler e testes como juiz; construir antes de 09/12 gastaria cota do Claude na semana que mede o uso |
 | Backend central; CLI e Web UI como entradas; MCP depois | Não depender do Claude como ponto de entrada |
 | C#/.NET (ASP.NET Core, SSE, SQLite, EF Core) | Stack principal; nada no desenho exige outra linguagem |
 | Binário local em cada máquina, direto nas pastas locais, sem depender do GitHub | Evita push e fetch a cada ciclo |
@@ -63,8 +69,10 @@ Detalhes de API e eventos: `README.md`.
 | M2a Jobs: lead, subtarefas, agendador com dependências, worker DSH | ✅ 24/11 | `docs/M2a-acceptance.md` |
 | M2b Integração, testes do job, reparo e escalonamento | ✅ 24/11 | `docs/M2b-acceptance.md` |
 | M3 CLI, Web UI, estatísticas, orçamento, binário | ✅ 24/11 (CLI provada em uso real) | `docs/M3-acceptance.md`, `docs/M3-ui-acceptance.md` |
-| M4 Comparação com o Claude Code e medição do Pro | 🔄 Parte 1 parcial em 24/11 | `docs/M4-parte1/relatorio.md` |
+| M4 Comparação com o Claude Code e medição do Pro | ✅ Parte 1 (24/11) · 🔄 Parte 2 sem registro em 25 e 26/11 | `docs/M4-parte1/relatorio.md`, seção 6 |
+| M5 Só DSH como worker, velocidade e custo do lead | ✅ 25–26/11 | `docs/M5-dsh/` |
 | Decisão do downgrade Max → Pro | ❓ até 09/12/2026 | Seção 6 |
+| M6 Decisor autônomo (camadas da arquitetura de 23/11) | 💭 depois de 09/12/2026 | Seção 7F |
 
 ## 5. Números medidos
 
@@ -214,10 +222,36 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   janela de 5 h por job, ou seja, ~20 jobs por janela; a semana não foi o gargalo. 💭 Uma medição só, arredondada.
   Próximo: testar `Lead:Effort=low` e `Lead:MaxTurns` menor na T2, e o lead Codex (custo zero em dólar).
 - [ ] Workers Copilot CLI e Antigravity CLI.
-- [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo).
+- [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo). → vira o item 2 da seção F.
 - [ ] Fila persistente (tarefas na fila se perdem num restart).
 - [ ] Enviar tarefa de uma máquina para outra; MCP; cliente desktop.
 - [ ] Conferir se o nome Capataz está livre no NuGet antes de publicar como `dotnet tool`.
+
+### F. Decisor autônomo (M6, depois de 09/12/2026)
+
+Base: arquitetura "Decision Engine" da pesquisa de 23/11/2026 (no vault: `99 - Arquivo/Inbox integrado/2026-11-23 -
+Pesquisa de roteadores de IA e boas práticas.md`, seção "Arquitetura revisada"). Quadro:
+https://claude.ai/artifact/MNxwe5GQHptRefncjX2TZd. Camadas que o Capataz já tem: Intake (CLI, Web UI, backend),
+Planner (lead), Scheduler (worktrees, concorrência), Supervisor (testes como juiz, reparo) e telemetria de custo.
+Em ordem:
+
+- [ ] **1. Registry de política e catálogo** (determinístico, sem IA). Workers com capacidades (código, ferramentas,
+  contexto), custo, cota medida e se a cota é de assinatura ou de API; `ClaudeUsage` e `CodexUsage` num catálogo
+  que o decisor consulta. Pronto quando: o decisor só escolhe workers disponíveis e dentro do orçamento, e
+  Copilot ou Antigravity entram só com uma entrada no catálogo.
+- [ ] **2. Resposta direta como caminho próprio.** Três saídas: responder direto, worker único ou planejar.
+  Pronto quando: um pedido sem alteração de arquivo termina com resposta, sem worktree.
+- [ ] **3. Assessor por regras primeiro.** Estender o decisor de entrada (hoje só plano ou sem plano) para escolher
+  worker e esforço. Uma semana em dry-run, só registrando o que escolheria; comparar com a escolha do Davi;
+  só então decidir sozinho. Classificação por modelo só como sugestão.
+- [ ] **4. Telemetria de rota planejada × efetiva, com o motivo.** Sem isso não dá para avaliar o item 3.
+- [ ] **5. Um dono só** para a escolha de modelo e os retries de cada chamada.
+
+Fora por agora:
+- ❌ **Gateway** (OmniRoute, CCR, LiteLLM): só faz sentido com dois ou mais provedores por API. 💭 CCR serviria
+  para rodar o Claude Code com DeepSeek como worker alternativo ao DSH, só se o DSH voltar a falhar; nunca para
+  o lead nem para o login de assinatura.
+- ❌ **Supervisor genérico:** os testes cobrem código; entra só junto com tarefas sem teste (item 2).
 
 ## 8. Custos e provedores
 
