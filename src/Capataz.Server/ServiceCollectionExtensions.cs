@@ -60,6 +60,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(sp => new Verifier(sp.GetRequiredService<WorktreeManager>())
         {
             TailLines = Math.Max(40, sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Repair.OutputTailLines),
+            MaxConcurrentRuns = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.MaxConcurrentVerifications,
         });
 
         services.AddSingleton<IWorker>(sp =>

@@ -25,7 +25,6 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
             "--no-session-persistence",
         };
         if (options.Lean) args.Add("--safe-mode");
-        args.Add("--exclude-dynamic-system-prompt-sections");
         var model = !string.IsNullOrWhiteSpace(request.Model) ? request.Model : options.Model;
         if (!string.IsNullOrWhiteSpace(model)) { args.Add("--model"); args.Add(model); }
         if (!string.IsNullOrWhiteSpace(options.Effort)) { args.Add("--effort"); args.Add(options.Effort); }
@@ -38,7 +37,7 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
             Arguments = args,
             WorkingDirectory = RealPath.Resolve(request.RepoPath),
             StandardInput = LeadPrompt.Build(request),
-            Environment = ClaudeEnvironment.Overrides(),
+            Environment = LeadEnvironment(),
         };
 
         var stdout = new StringBuilder();
@@ -61,6 +60,18 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
     }
 
     /// <summary>Parses the final JSON printed by `claude -p --output-format json`.</summary>
+    /// <summary>
+    /// The lead's environment: the usual Claude overrides, plus no git-status snapshot in the system prompt. Workers
+    /// change the repository between plans, so the snapshot would change the prompt prefix and every plan would write
+    /// the cache again instead of reading it (anthropics/claude-code#78720).
+    /// </summary>
+    public static Dictionary<string, string?> LeadEnvironment()
+    {
+        var env = ClaudeEnvironment.Overrides();
+        env["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"] = "1";
+        return env;
+    }
+
     public static LeadResult Parse(string output, int exitCode, string stderr, long durationMs, bool lean, string? configuredModel = null)
     {
         JsonDocument doc;
