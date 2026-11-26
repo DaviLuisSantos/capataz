@@ -17,7 +17,7 @@ public sealed record AdvisorSuggestion(string Exit, string Worker, string? Effor
 public static partial class RuleAdvisor
 {
     public const string AnswerVerbs = "answer.verbs", PlanList = "plan.list", DirectSingle = "direct.single",
-        DirectDefault = "direct.default";
+        DirectDefault = "direct.default", AnswerQuestion = "answer.question";
 
     public const string WorkerCheapest = "worker.cheapest", WorkerHistory = "worker.history", WorkerQuota = "worker.quota";
 
@@ -35,6 +35,11 @@ public static partial class RuleAdvisor
         + @"atualiz(?:ar|e|a)|cri(?:ar|e|a)|alter(?:ar|e|a)|mud(?:ar|e|a)|troc(?:ar|a)|troque|refator(?:ar|e|a)|"
         + @"migr(?:ar|e|a)|escrev(?:er|a|e))\b")]
     private static partial Regex ChangeWords();
+
+    // The request opens as a question and ends as one. "tem como", "por que nao" and the like ask for a change.
+    [GeneratedRegex(@"^\W*(?:o ?que(?! tal)|qual|quais|como|onde|quando|quant[oa]s?|quem|cade|existem?|tem(?! como)|"
+        + @"por ?que(?! nao)|what|which|how(?! about)|where|why(?! not| don)|when|who|is|are|does|do)\b[\s\S]*\?\s*$")]
+    private static partial Regex Interrogative();
 
     // Only top-level markers: indented ones are details of an item.
     [GeneratedRegex(@"^ ?(?:[-*•]|\d+[.)])[ \t]+\S", RegexOptions.Multiline)]
@@ -61,6 +66,8 @@ public static partial class RuleAdvisor
         var plain = Plain(prompt);
         if (ReadWords().IsMatch(plain) && !ChangeWords().IsMatch(plain))
             return ("answer", AnswerVerbs);
+        if (Interrogative().IsMatch(plain) && !ChangeWords().IsMatch(plain))
+            return ("answer", AnswerQuestion);
 
         if (IsList(prompt))
             return ("plan", PlanList);

@@ -27,6 +27,28 @@ public class RuleAdvisorTests
     }
 
     [Theory]
+    [InlineData("o que tem no README?")]
+    [InlineData("Como funciona o roteador?")]
+    [InlineData("Por que o login falha?")]
+    [InlineData("which worker runs the questions?")]
+    public void A_question_without_a_change_suggests_an_answer(string prompt)
+    {
+        var suggestion = Suggest(prompt);
+
+        Assert.Equal("answer", suggestion.Exit);
+        Assert.Equal("answer.question+worker.cheapest", suggestion.Rule);
+    }
+
+    [Theory]
+    [InlineData("tem como colocar um botao de sair?")]
+    [InlineData("por que não usar cache aqui?")]
+    [InlineData("como corrigir o login?")]
+    [InlineData("o botao pode ficar azul?")]
+    [InlineData("Como usuario, quero um botao de sair")]
+    public void A_request_for_a_change_is_not_a_question(string prompt) =>
+        Assert.NotEqual("answer", Suggest(prompt).Exit);
+
+    [Theory]
     [InlineData("Implemente:\n- exportar em CSV\n- tema escuro na tela inicial")]
     [InlineData("resolve issues #12 and #15")]
     public void A_list_or_several_issues_suggest_a_plan(string prompt)
