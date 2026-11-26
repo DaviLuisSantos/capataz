@@ -84,7 +84,7 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
                 return Rules(request, error, usage);
 
             decision = await ReplaceUnaffordableClaudeAsync(decision, request, ct).ConfigureAwait(false);
-            return decision with { Usage = usage };
+            return WithPlanForCheapWorker(decision, options) with { Usage = usage };
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
@@ -124,6 +124,17 @@ public sealed class ClaudeRouter(RouterOptions options, IBudgetGuard? budget = n
     /// Reads the final JSON of `claude -p --output-format json` and sanitizes the decision. Null (with
     /// <paramref name="error"/> set) when the call failed or the answer cannot be used.
     /// </summary>
+    /// <summary>
+    /// A change routed to a cheap worker (<see cref="RouterOptions.PlanForWorkers"/>, "dsh" by default) always goes
+    /// through the lead: measured on 25/11/2026, the cheap worker alone did the literal minimum, while the lead
+    /// explored the base, found what was still missing and wrote one precise subtask (it keeps small jobs as one).
+    /// </summary>
+    public static RouteDecision WithPlanForCheapWorker(RouteDecision decision, RouterOptions options) =>
+        options.PlanForCheapWorkers && !decision.Question && !decision.Plan
+            && options.PlanForWorkers.Any(w => string.Equals(w, decision.Worker, StringComparison.OrdinalIgnoreCase))
+            ? decision with { Plan = true }
+            : decision;
+
     public static RouteDecision? Parse(string output, int exitCode, IReadOnlyList<string> candidates, out string error)
     {
         try
