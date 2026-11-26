@@ -19,6 +19,12 @@ public sealed record LeadStats(
     IReadOnlyDictionary<string, int> PlansByModel,
     int CodexPlans);
 
+/// <summary>
+/// Calls that recorded a route, how many ran with another worker, model or effort than planned, and the count of
+/// all calls by reason.
+/// </summary>
+public sealed record RouteStats(int Calls, int Diverged, IReadOnlyDictionary<string, int> ByReason);
+
 public sealed record StatsReport(
     DateTimeOffset From,
     DateTimeOffset To,
@@ -29,7 +35,8 @@ public sealed record StatsReport(
     RoleStats ByRole,
     IReadOnlyList<WorkerStats> ByWorker,
     IReadOnlyList<DayStats> ByDay,
-    LeadStats? Lead = null);
+    LeadStats? Lead = null,
+    RouteStats? Routes = null);
 
 public interface IStatsService
 {

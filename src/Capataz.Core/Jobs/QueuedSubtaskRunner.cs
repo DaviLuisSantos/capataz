@@ -22,7 +22,7 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
         using var subscription = hub.Subscribe(taskId);
 
         await store.AppendAsync(request.JobId, JobEventTypes.SubtaskScheduled,
-            new SubtaskScheduled(subtask.Id, taskId, subtask.Worker, request.Branch, request.MergeBranches),
+            new SubtaskScheduled(subtask.Id, taskId, subtask.Worker, request.Branch, request.MergeBranches, request.Route),
             new EventScope(request.JobId, null), CancellationToken.None).ConfigureAwait(false);
 
         await store.AppendAsync(taskId, EventTypes.TaskCreated,

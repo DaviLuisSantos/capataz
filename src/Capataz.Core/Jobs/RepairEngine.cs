@@ -71,7 +71,7 @@ public sealed class RepairEngine(
 
             rung1Name = choice.Route.Worker;
             run.RungUsed = 1;
-            var commit = await RunAttemptAsync(request, target, trigger, 1, attempt, rung1Name, workers.Find(rung1Name), run, o, log, ct).ConfigureAwait(false);
+            var commit = await RunAttemptAsync(request, target, trigger, 1, attempt, choice.Route, workers.Find(rung1Name), run, o, log, ct).ConfigureAwait(false);
             if (commit is not null)
                 return Succeeded(run, commit);
         }
@@ -93,7 +93,7 @@ public sealed class RepairEngine(
             }
 
             run.RungUsed = 2;
-            var commit = await RunAttemptAsync(request, target, trigger, 2, attempt, choice.Route.Worker, escalation, run, o, log, ct).ConfigureAwait(false);
+            var commit = await RunAttemptAsync(request, target, trigger, 2, attempt, choice.Route, escalation, run, o, log, ct).ConfigureAwait(false);
             if (commit is not null)
                 return Succeeded(run, commit);
         }
@@ -122,9 +122,10 @@ public sealed class RepairEngine(
     /// <summary>Runs one attempt, emits its events and folds its cost into the run. Returns the verified commit, or null.</summary>
     private async Task<string?> RunAttemptAsync(
         RepairRequest request, string target, string trigger, int rung, int attempt,
-        string workerName, IWorker? worker, RunState run, CapatazOptions o, ILogger? log, CancellationToken ct)
+        RouteResolution route, IWorker? worker, RunState run, CapatazOptions o, ILogger? log, CancellationToken ct)
     {
-        await AppendAsync(request, JobEventTypes.RepairStarted, new RepairStarted(target, rung, attempt, workerName, trigger)).ConfigureAwait(false);
+        var workerName = route.Worker;
+        await AppendAsync(request, JobEventTypes.RepairStarted, new RepairStarted(target, rung, attempt, workerName, trigger, route)).ConfigureAwait(false);
         var started = _clock.GetTimestamp();
 
         var result = await ExecuteAsync(request, workerName, worker, run.LastOutput, o, log, ct).ConfigureAwait(false);

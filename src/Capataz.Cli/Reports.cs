@@ -51,6 +51,14 @@ public static class Reports
         return $"{(question ? "leitura" : "alteração")} · {who} · {(plan ? "plano" : "direto")}{(source == "rules" ? " · regras" : "")}";
     }
 
+    /// <summary>One divergent route: what was planned, what ran and why.</summary>
+    public static string RouteLine(JobRoute route)
+    {
+        static string Who(params string?[] parts) => string.Join(' ', parts.Where(x => !string.IsNullOrWhiteSpace(x)));
+        var r = route.Route;
+        return $"{route.Target}: {Who(r.PlannedWorker, r.PlannedModel, r.PlannedEffort)} → {Who(r.Worker, r.Model, r.Effort)} · {r.Reason}";
+    }
+
     public static string Clip(string text, int max)
     {
         var oneLine = text.ReplaceLineEndings(" ").Trim();
@@ -86,6 +94,8 @@ public static class Reports
         w.WriteLine($"  base:      {s.BaseRef} ({Short(s.BaseCommit)})");
         if (s.Decision is { } d)
             w.WriteLine($"  decision:  {DecisionLine(d.Question, d.Worker, d.Model, d.Effort, d.Plan, d.Source)}");
+        foreach (var route in s.Routes.Where(x => x.Route.Diverged))
+            w.WriteLine($"  route:     {RouteLine(route)}");
         if (s.Reason is not null)
             w.WriteLine($"  reason:    {s.Reason}{(s.FailureKind is not null ? $" [{s.FailureKind}]" : "")}");
         foreach (var t in s.Subtasks)
@@ -136,6 +146,11 @@ public static class Reports
             var avg = l.Plans == 0 ? 0 : (double)l.Turns / l.Plans;
             var models = string.Join(", ", l.PlansByModel.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => $"{p.Key} {p.Value}"));
             w.WriteLine($"  lead: {l.Plans} plans (codex {l.CodexPlans}), avg {avg.ToString("0.#", CultureInfo.InvariantCulture)} turns, cache read {l.CacheReadTokens}, write {l.CacheWriteTokens}; by model: {(models.Length == 0 ? "none" : models)}");
+        }
+        if (r.Routes is { } routes)
+        {
+            var reasons = string.Join(", ", routes.ByReason.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => $"{p.Key} {p.Value}"));
+            w.WriteLine($"  routes: {routes.Calls} call(s), {routes.Diverged} diverged; by reason: {reasons}");
         }
         if (r.ByWorker.Count > 0)
         {

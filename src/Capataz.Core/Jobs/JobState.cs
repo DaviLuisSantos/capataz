@@ -141,9 +141,32 @@ public static class JobProjection
         var repairTokens = ZeroTokens;
         string? escalatedTo = null;
         string? answer = null;
+        var routes = new List<JobRoute>();
+
+        // Events written before routes were recorded carry none.
+        void AddRoute(string target, RouteResolution? route)
+        {
+            if (route is not null) routes.Add(new JobRoute(target, route));
+        }
 
         foreach (var e in events.Skip(1))
         {
+            // Read before the filters below: a subtask repair is scoped to its subtask. No continue.
+            if (e.Type == JobEventTypes.PlanRequested)
+            {
+                AddRoute("lead", e.GetPayload<PlanRequested>().Route);
+            }
+            else if (e.Type == JobEventTypes.SubtaskScheduled)
+            {
+                var scheduled = e.GetPayload<SubtaskScheduled>();
+                AddRoute($"subtask:{scheduled.SubtaskId}", scheduled.Route);
+            }
+            else if (e.Type == JobEventTypes.RepairStarted)
+            {
+                var started = e.GetPayload<RepairStarted>();
+                AddRoute($"repair:{started.Target}", started.Route);
+            }
+
             if (e.Type == JobEventTypes.RepairFinished)
             {
                 var rf = e.GetPayload<RepairFinished>();
@@ -313,6 +336,7 @@ public static class JobProjection
             Partial = status == JobStatus.Completed && partials.Count > 0 ? string.Join("; ", partials) : null,
             ContextCut = created.ContextCut,
             Behind = created.Behind,
+            Routes = routes,
             Plan = plan,
             AddedDependencies = added,
             PlanAttempts = attempts,
