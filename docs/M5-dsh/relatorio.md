@@ -242,3 +242,21 @@ Relatório: `reports/Cota do lead e velocidade do Capataz.md`. Testado aqui, por
 Conclusão para a cota: os dois ganhos baratos de configuração não existem; o que resta para reduzir a cota do lead é
 ler menos (contexto pré-montado ou explorador fora da cota, como o Codex) e escrever menos saída — mudanças maiores e
 que exigem A/B de qualidade.
+
+## Lead Codex × lead Sonnet (26/11/2026)
+
+Servidor com `Lead:Provider=codex` (Codex CLI, assinatura ChatGPT Go), mesmo pedido e mesmas bases.
+
+| Plano (`planOnly`) | Codex | Sonnet |
+|---|---|---|
+| A (#51) | 26 s, 0 Claude; "já atendida, nada a fazer" | 21–27 s, US$ 0,21–0,29; achou o método por firmware que faltava |
+| B (#53) | 37 s; só documentar o HttpClient próprio | 54–62 s, US$ 0,42–0,43; achou o REP por DI |
+| Grande | 63 s; 10 subtarefas, DisplayName só em 3 telas | 2–2,5 min, US$ 0,69–0,75 |
+
+Tarefa grande completa com lead Codex: ✅ completed, 25m27s (concorrência 2 pela RAM), Claude US$ 0,001 (só o
+decisor), DSH US$ 0,49, cota do Codex +1 ponto (80% → 81%); build e 787 testes passam. **Revisão às cegas contra o
+lead Sonnet (jr3): Codex não mergeável** (faltou a tecla `s`, DisplayName em 4 de 10 telas, desempate quebra com
+nulos no Postgres, fila da /status não é a fila real; 1–2 h de retrabalho). Sonnet cobre tudo, ~30 min de ajuste.
+
+**Conclusão:** o Codex como lead zera o Claude, mas planeja raso, a mesma perda de qualidade de pular o lead. O lead
+fica no Sonnet. O que sobra para cortar cota do lead é contexto pré-montado e saída menor, sem atalho barato provado.
