@@ -224,3 +224,21 @@ tarefa pequena em uma subtarefa. Pular o lead só faz sentido com worker mais fo
 
 Resultado do conjunto de mudanças de velocidade: tarefa grande 14m21s → 7m13s; tarefas pequenas 5–7 min → 1,5–3,5 min,
 com o lead ainda explorando a base.
+
+## Pesquisa de cota e velocidade: o que foi testado (26/11/2026)
+
+Relatório: `reports/Cota do lead e velocidade do Capataz.md`. Testado aqui, por custo-benefício:
+
+- **Cache do lead entre planos** (`CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1`, sem `--exclude-dynamic-system-prompt-sections`):
+  dois planos seguidos da tarefa A no mesmo clone. Antes: cache write 48,6k → 55,6k; depois: 54,6k → 62,8k. **Sem
+  ganho**: a gravação de cache é quase toda o conteúdo lido na exploração, novo a cada turno; o prefixo reaproveitável
+  é pequeno. Revertido (`7195f50`).
+- **Medição fracionária da cota:** o `rate_limit_event` do `claude -p --output-format stream-json` existe, mas trouxe
+  `utilization` 0.08 / 0.3, a mesma resolução de pontos inteiros do `/usage`. Não resolve.
+- **Velocidade:** `MaxConcurrency` padrão 6 e `MaxConcurrentVerifications` 3 (semáforo no `Verifier`, a espera não conta
+  no timeout; `f73aca4`, com teste). **Não medido na tarefa grande:** com o Firefox e o WSL ocupando ~7 GB, sobraram
+  5 GB livres e o limite automático baixou a concorrência para 2 (comportamento correto). Medir com a RAM livre.
+
+Conclusão para a cota: os dois ganhos baratos de configuração não existem; o que resta para reduzir a cota do lead é
+ler menos (contexto pré-montado ou explorador fora da cota, como o Codex) e escrever menos saída — mudanças maiores e
+que exigem A/B de qualidade.
