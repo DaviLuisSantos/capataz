@@ -1,4 +1,8 @@
+using Capataz.Core.Budget;
 using Capataz.Core.Events;
+using Capataz.Core.Persistence;
+using Capataz.Core.Workers;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
@@ -13,4 +17,226 @@ public sealed record PolicyChoice(bool Proceed, RouteResolution Route, string? S
 public interface IModelPolicy
 {
     Task<PolicyChoice> ChooseAsync(PolicyRequest request, CancellationToken ct);
+}
+
+/// <summary>
+/// The single owner of the worker, model and effort of a call, and of whether another attempt happens. Per role:
+/// <list type="bullet">
+/// <item><see cref="CallRole.Route"/>: replaces a routed worker the Claude call budget cannot afford.</item>
+/// <item><see cref="CallRole.Lead"/>: <see cref="PolicyRequest.PlannedWorker"/> is the lead and
+/// <see cref="PolicyRequest.AllowedWorkers"/> holds the reserve lead, if any; picks the model of the attempt.</item>
+/// <item><see cref="CallRole.Subtask"/>: budget swap or refusal, then the settings of the job's routing decision.</item>
+/// <item><see cref="CallRole.Repair"/>: rung 1 (cheap worker) and rung 2 (escalation, under the Claude call limits).
+/// After the first attempt of rung 1 the planned worker is the one chosen for the attempt before.</item>
+/// </list>
+/// A choice with <see cref="PolicyChoice.Proceed"/> false and no stop reason means there is simply no such attempt.
+/// </summary>
+public sealed class ModelPolicy(
+    IEventStore? store = null,
+    IOptions<CapatazOptions>? options = null,
+    IBudgetGuard? budget = null,
+    IWorkerCatalog? catalog = null) : IModelPolicy
+{
+    private const string CodexName = "codex";
+    private const string DshName = "dsh";
+    private const string ClaudeName = "claude";
+
+    private readonly CapatazOptions _defaults = new();
+
+    // Claude calls reserved for the repairs of each job; the gate also covers reading the job's log.
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Dictionary<string, int> _claudeCalls = new(StringComparer.Ordinal);
+
+    private CapatazOptions Current => options?.Value ?? _defaults;
+
+    public Task<PolicyChoice> ChooseAsync(PolicyRequest request, CancellationToken ct) => request.Role switch
+    {
+        CallRole.Route => RouteAsync(request, ct),
+        CallRole.Lead => LeadAsync(request, ct),
+        CallRole.Subtask => SubtaskAsync(request, ct),
+        CallRole.Repair => request.Rung <= 1 ? CheapRepairAsync(request, ct) : EscalationAsync(request, ct),
+        _ => throw new ArgumentOutOfRangeException(nameof(request), request.Role, "unknown call role"),
+    };
+
+    /// <summary>Uses `codex` when the budget has no Claude call left for the worker after the routing call.</summary>
+    private async Task<PolicyChoice> RouteAsync(PolicyRequest request, CancellationToken ct)
+    {
+        var unchanged = Go(request, request.PlannedWorker, request.PlannedModel, request.PlannedEffort, request.PlannedReason);
+        if (budget is null || request.ForceClaude || !Entry(request.PlannedWorker).Direct)
+            return unchanged;
+        // `codex` may be out because of its own quota; `dsh` has none.
+        var others = request.AllowedWorkers.Where(w => !Entry(w).Direct).ToList();
+        var other = others.FirstOrDefault(w => Is(w, CodexName))
+            ?? others.FirstOrDefault(w => Is(w, DshName))
+            ?? others.FirstOrDefault();
+        if (other is null)
+            return unchanged;
+
+        var status = await budget.GetStatusAsync(null, ct).ConfigureAwait(false);
+        // The routing call is only recorded with the job, so it is added here.
+        var refused = status.ClaudeCallsToday + 1 >= status.ClaudeCallsPerDay
+            || status.ClaudeCallsThisWeek + 1 >= status.ClaudeCallsPerWeek;
+        if (!refused)
+            return unchanged;
+
+        var effort = Entry(other).Efforts.FirstOrDefault(e => Is(e, request.PlannedEffort?.Trim()));
+        return Go(request, other, null, effort, RouteReasons.BudgetSwap);
+    }
+
+    private async Task<PolicyChoice> LeadAsync(PolicyRequest request, CancellationToken ct)
+    {
+        var lead = Current.Lead;
+        var codex = Is(request.PlannedWorker, CodexName);
+        // Codex never gets a Claude model name.
+        var planned = request with { PlannedModel = codex ? null : request.PlannedModel ?? lead.Model };
+
+        // Only a call to Claude is gated by the budget.
+        if (budget is not null && !codex)
+        {
+            var decision = await budget.CheckClaudeCallAsync(request.JobId, request.ForceClaude, ct).ConfigureAwait(false);
+            if (decision.Action == BudgetAction.Refuse)
+            {
+                // The reserve lead picks its own model.
+                return request.AllowedWorkers.Count == 0
+                    ? Stop(planned, decision.Reason ?? JobScheduler.BudgetExceeded)
+                    : Go(planned, request.AllowedWorkers[0], null, null, RouteReasons.LeadFallback);
+            }
+        }
+
+        var escalate = !codex && request.Attempt > 1 && lead.EscalationModel is not null;
+        return Go(planned, request.PlannedWorker, escalate ? lead.EscalationModel : planned.PlannedModel, request.PlannedEffort,
+            escalate ? RouteReasons.EscalationModel : request.PlannedReason);
+    }
+
+    private async Task<PolicyChoice> SubtaskAsync(PolicyRequest request, CancellationToken ct)
+    {
+        var worker = request.PlannedWorker;
+        var reason = request.PlannedReason;
+        if (budget is not null)
+        {
+            var decision = await budget.CheckWorkerAsync(
+                worker, request.AllowedWorkers, request.JobId, request.SubtaskId, request.ForceClaude, ct).ConfigureAwait(false);
+            if (decision.Action == BudgetAction.Refuse)
+                return Stop(request, decision.Reason ?? JobScheduler.BudgetExceeded);
+            if (decision.Action == BudgetAction.Swap)
+            {
+                worker = decision.Worker;
+                reason = RouteReasons.BudgetSwap;
+            }
+        }
+
+        // The decision's model and effort belong to the worker it chose; checked after a budget swap.
+        var route = await JobDecisionAsync(request.JobId).ConfigureAwait(false);
+        (string? Model, string? Effort) SettingsOf(string name) =>
+            route is not null && Is(route.Worker, name) ? (route.Model, route.Effort)
+            : Is(name, request.PlannedWorker) ? (request.PlannedModel, request.PlannedEffort)
+            : (null, null);
+
+        var planned = SettingsOf(request.PlannedWorker);
+        var chosen = SettingsOf(worker);
+        return Go(request with { PlannedModel = planned.Model, PlannedEffort = planned.Effort },
+            worker, chosen.Model, chosen.Effort, reason);
+    }
+
+    /// <summary>Rung 1: the cheap worker (<c>Repair.Rung1Worker</c> or the worker that failed).</summary>
+    private async Task<PolicyChoice> CheapRepairAsync(PolicyRequest request, CancellationToken ct)
+    {
+        var repair = Current.Repair;
+        if (request.Attempt > repair.Rung1Attempts)
+            return Stop(request, null);
+
+        // Later attempts keep the worker of the one before, which may come from a budget swap.
+        var worker = request.Attempt == 1 && !string.IsNullOrWhiteSpace(repair.Rung1Worker)
+            ? repair.Rung1Worker!
+            : request.PlannedWorker;
+        var reason = request.PlannedReason;
+        if (budget is not null)
+        {
+            var decision = await budget.CheckWorkerAsync(
+                worker, request.AllowedWorkers, request.JobId, request.SubtaskId, request.ForceClaude, ct).ConfigureAwait(false);
+            if (decision.Action == BudgetAction.Refuse)
+                return Stop(request, decision.Reason ?? JobScheduler.BudgetExceeded);
+            if (decision.Action == BudgetAction.Swap)
+            {
+                worker = decision.Worker;
+                reason = RouteReasons.BudgetSwap;
+            }
+        }
+
+        // Claude is never the cheap worker: it only repairs on rung 2, under the Claude call limits.
+        return Is(worker, ClaudeName) ? Stop(request, null) : Go(request, worker, null, null, reason);
+    }
+
+    /// <summary>Rung 2: the escalation worker, limited per job by the budget and by <c>Repair.MaxClaudeCalls</c>.</summary>
+    private async Task<PolicyChoice> EscalationAsync(PolicyRequest request, CancellationToken ct)
+    {
+        var repair = Current.Repair;
+        if (request.Attempt > repair.Rung2Attempts)
+            return Stop(request, null);
+
+        if (budget is not null)
+        {
+            var decision = await budget.CheckClaudeCallAsync(request.JobId, request.ForceClaude, ct).ConfigureAwait(false);
+            if (decision.Action == BudgetAction.Refuse)
+                return Stop(request, decision.Reason ?? JobScheduler.BudgetExceeded);
+        }
+
+        return await TryReserveClaudeCallAsync(request.JobId, repair.MaxClaudeCalls, ct).ConfigureAwait(false)
+            ? Go(request, request.PlannedWorker, null, null, request.PlannedReason)
+            : Stop(request, $"the job's limit of {repair.MaxClaudeCalls} Claude repair calls is exhausted");
+    }
+
+    /// <summary>
+    /// The calls already used are the larger of the escalated repairs in the job's log, which survive a restart, and the
+    /// reservations of this process, which cover parallel repairs whose event is not written yet.
+    /// </summary>
+    private async Task<bool> TryReserveClaudeCallAsync(string jobId, int max, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var logged = 0;
+            if (store is not null)
+            {
+                var events = await store.ReadAsync(jobId, 0, ct).ConfigureAwait(false);
+                logged = events.Count(e => e.Type == JobEventTypes.RepairStarted && e.GetPayload<RepairStarted>().Rung >= 2);
+            }
+
+            var used = Math.Max(logged, _claudeCalls.GetValueOrDefault(jobId));
+            if (used >= max)
+                return false;
+            _claudeCalls[jobId] = used + 1;
+            return true;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>The routing decision saved with the job; null without one.</summary>
+    private async Task<RouteDecision?> JobDecisionAsync(string jobId)
+    {
+        if (store is null)
+            return null;
+        var events = await store.ReadAsync(jobId, 0, CancellationToken.None).ConfigureAwait(false);
+        return events.Count > 0 && events[0].Type == JobEventTypes.JobCreated
+            ? events[0].GetPayload<JobCreated>().Decision
+            : null;
+    }
+
+    private WorkerEntry Entry(string name) => catalog?.Get(name) ?? WorkerDefaults.Resolve(name, Current);
+
+    private static PolicyChoice Go(PolicyRequest request, string worker, string? model, string? effort, string reason) =>
+        new(true, Resolution(request, worker, model, effort, reason));
+
+    private static PolicyChoice Stop(PolicyRequest request, string? why) =>
+        new(false, Resolution(request, request.PlannedWorker, request.PlannedModel, request.PlannedEffort, request.PlannedReason), why);
+
+    private static RouteResolution Resolution(
+        PolicyRequest request, string worker, string? model, string? effort, string reason) =>
+        new(request.Role.ToString().ToLowerInvariant(), request.PlannedWorker, request.PlannedModel, request.PlannedEffort,
+            worker, model, effort, reason);
+
+    private static bool Is(string? value, string? other) => string.Equals(value, other, StringComparison.OrdinalIgnoreCase);
 }

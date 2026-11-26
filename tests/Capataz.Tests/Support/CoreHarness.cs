@@ -77,7 +77,8 @@ public sealed class CoreHarness : IAsyncDisposable
         Tasks = new TaskService(Store, Queue, registry, Worktrees, Guard);
         Runner = new TaskRunner(Queue, orchestrator, maxConcurrency, NullLogger<TaskRunner>.Instance);
         Repair = new FakeRepairEngine();
-        Scheduler = new JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store, Repair, Guard);
+        Policy = new ModelPolicy(Store, Microsoft.Extensions.Options.Options.Create(Options), Guard);
+        Scheduler = new JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store, Repair, Guard, Policy);
         Initializer = new CapatazInitializer(
             _services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Store, Worktrees, Paths, NullLogger<CapatazInitializer>.Instance);
     }
@@ -86,6 +87,8 @@ public sealed class CoreHarness : IAsyncDisposable
     /// <summary>The options the budget guard reads on every call: no limits by default; mutate <c>Options.Budget</c> to set them.</summary>
     public CapatazOptions Options { get; }
     public IBudgetGuard Guard { get; }
+    /// <summary>The model policy shared by the scheduler and the job runners, on <see cref="Options"/> and <see cref="Guard"/>.</summary>
+    public IModelPolicy Policy { get; }
     public TaskEventHub Hub { get; }
     public IEventStore Store { get; }
     public WorktreeManager Worktrees { get; }
@@ -140,7 +143,7 @@ public sealed class CoreHarness : IAsyncDisposable
             new JobIntegrator(Worktrees, Paths, Store),
             new JobVerifier(new Verifier(Worktrees), Store, options, Paths),
             Repair, Worktrees, Paths, Guard, fallbackLead, escalator, signals,
-            new WorkerCatalog(_registry, options, signals, Guard));
+            new WorkerCatalog(_registry, options, signals, Guard), Policy);
     }
 
     /// <summary>Events of the subtask's task stream (task.created onwards), in global order.</summary>

@@ -13,13 +13,16 @@ namespace Capataz.Core.Jobs;
 /// unreadable answer) falls back to <see cref="RuleRouter"/>; the usage of a call that was made is always kept.
 /// </summary>
 public sealed class ClaudeRouter(
-    RouterOptions options, IWorkerCatalog catalog, IBudgetGuard? budget = null, IRouteSignals? signals = null) : IRouter
+    RouterOptions options, IWorkerCatalog catalog, IBudgetGuard? budget = null, IRouteSignals? signals = null,
+    IModelPolicy? policy = null) : IRouter
 {
     public const string Source = "haiku";
 
     private const int MaxPromptChars = 8000;
     private const int MaxConversationChars = 12000;
     private const int MaxReasonChars = 300;
+
+    private readonly IModelPolicy _policy = policy ?? new ModelPolicy(budget: budget, catalog: catalog);
 
     public async Task<RouteDecision> DecideAsync(RouteRequest request, CancellationToken ct)
     {
@@ -84,7 +87,11 @@ public sealed class ClaudeRouter(
             if (decision is null)
                 return Rules(candidates, error, usage);
 
-            decision = await ReplaceUnaffordableClaudeAsync(decision, request, ct).ConfigureAwait(false);
+            var choice = await _policy.ChooseAsync(
+                new PolicyRequest(CallRole.Route, "", null, 1, 0, decision.Worker, decision.Model, decision.Effort,
+                    request.Candidates, request.ForceClaude, RouteReasons.Router),
+                ct).ConfigureAwait(false);
+            decision = decision with { Worker = choice.Route.Worker, Model = choice.Route.Model, Effort = choice.Route.Effort };
             return WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker)) with { Usage = usage };
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
@@ -220,28 +227,6 @@ public sealed class ClaudeRouter(
 
         error = "";
         return new RouteDecision(question, worker.Name, model, effort, plan, reason, Source);
-    }
-
-    /// <summary>Uses `codex` when the budget has no Claude call left for the worker after this routing call.</summary>
-    private async Task<RouteDecision> ReplaceUnaffordableClaudeAsync(RouteDecision decision, RouteRequest request, CancellationToken ct)
-    {
-        if (budget is null || request.ForceClaude || !catalog.Get(decision.Worker).Direct)
-            return decision;
-        // `codex` may be out because of its own quota; `dsh` has none.
-        var others = Entries(request.Candidates).Where(c => !c.Direct).ToList();
-        var other = others.FirstOrDefault(c => Is(c.Name, "codex"))
-            ?? others.FirstOrDefault(c => Is(c.Name, "dsh"))
-            ?? others.FirstOrDefault();
-        if (other is null)
-            return decision;
-
-        var status = await budget.GetStatusAsync(null, ct).ConfigureAwait(false);
-        // The routing call is only recorded with the job, so it is added here.
-        var refused = status.ClaudeCallsToday + 1 >= status.ClaudeCallsPerDay
-            || status.ClaudeCallsThisWeek + 1 >= status.ClaudeCallsPerWeek;
-        return refused
-            ? decision with { Worker = other.Name, Model = null, Effort = OneOf(decision.Effort, other.Efforts) }
-            : decision;
     }
 
     private static RouteDecision Rules(IReadOnlyList<WorkerEntry> candidates, string reason, LeadUsage? usage) =>

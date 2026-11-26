@@ -245,6 +245,29 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_restarted_engine_respects_the_claude_call_limit_of_the_log()
+    {
+        Action<RepairOptions> oneCall = r => r.MaxClaudeCalls = 1;
+        var first = await Engine(Bad("weak"), Bad("claude"), oneCall)
+            .RepairAsync(Request("job-restart", "weak"), null, CancellationToken.None);
+        Assert.Equal(1, first.ClaudeCalls);
+
+        // A new engine on the same log, as after a server restart.
+        var second = await Engine(Bad("weak"), Fixer("claude"), oneCall)
+            .RepairAsync(Request("job-restart", "weak"), null, CancellationToken.None);
+
+        Assert.False(second.Succeeded);
+        Assert.Equal(0, second.ClaudeCalls);
+        Assert.Equal(1, second.RungUsed);
+        var escalated = (await _store.ReadJobAsync("job-restart"))
+            .Where(e => e.Type == JobEventTypes.RepairStarted)
+            .Select(e => e.GetPayload<RepairStarted>())
+            .Count(s => s.Rung == 2);
+        Assert.Equal(1, escalated);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
     public async Task Zero_budget_never_calls_claude()
     {
         var engine = Engine(Bad("weak"), Fixer("claude"), r => r.MaxClaudeCalls = 0);
