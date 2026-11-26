@@ -27,6 +27,7 @@ public sealed class CliArgs
         ["force-claude"] = ["run", "chat"],
         ["question"] = ["run"],
         ["change"] = ["run"],
+        ["advisor"] = ["stats"],
         ["help"] = ["*"],
     };
 
@@ -159,6 +160,7 @@ public sealed class CliArgs
           cancel <id>                Cancel a job
           resume <id>                Resume a job the server interrupted, keeping finished subtasks
           stats [--from D] [--to D]  Usage and cost report (default: this month, UTC)
+          stats --advisor            How often the rule advisor agreed with the choices made (same period options)
           budget                     Show the monthly budget and Claude call limits
           doctor                     Check git, codex, dsh and claude
 

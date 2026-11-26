@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using Capataz.Core.Config;
 using Capataz.Core.Jobs;
+using Capataz.Core.Stats;
 
 namespace Capataz.Cli;
 
@@ -481,9 +482,37 @@ public sealed class CliRunner(
         // A bare date for --to means "through that day".
         if (to is { } end && args.Get("to") is { Length: <= 10 })
             to = end.AddDays(1);
-        Reports.WriteStats(stdout, await client.GetStatsAsync(from, to, ct).ConfigureAwait(false));
+        if (args.Has("advisor"))
+            WriteAdvisor(await client.GetAdvisorReportAsync(from, to, ct).ConfigureAwait(false));
+        else
+            Reports.WriteStats(stdout, await client.GetStatsAsync(from, to, ct).ConfigureAwait(false));
         return 0;
     }
+
+    private void WriteAdvisor(AdvisorReport r)
+    {
+        stdout.WriteLine($"Assessor: {r.Decisions} decisões, concordância {r.Agreed}/{r.Decisions} ({Percent(r.Rate)})");
+        stdout.WriteLine($"  claude sugerido sobre worker mais barato: {r.ClaudeOverCheap}");
+        if (r.ByRule.Count > 0)
+        {
+            stdout.WriteLine("  por regra:");
+            foreach (var rule in r.ByRule)
+                stdout.WriteLine($"    {rule.Rule}: {rule.Agreed}/{rule.Decisions}");
+        }
+        if (r.Divergences.Count > 0)
+        {
+            stdout.WriteLine("  divergências (sugerido -> escolhido):");
+            foreach (var d in r.Divergences)
+                stdout.WriteLine($"    {d.At.UtcDateTime:yyyy-MM-dd} {d.JobId}: {d.Suggested} -> {d.Chosen} [{d.Rule}]");
+        }
+        stdout.WriteLine($"pronto para ligar: {(r.ReadyToEnable ? "sim" : "não")} " +
+            $"(critério: {AdvisorReportService.MinDecisions}+ decisões, concordância de {Percent(AdvisorReportService.MinRate)} ou mais " +
+            "e nenhum claude sobre worker mais barato)");
+    }
+
+    /// <summary>Rounded down, so a rate below the criterion never shows as having reached it.</summary>
+    private static string Percent(double rate) =>
+        Math.Floor(rate * 100 + 1e-9).ToString("0", CultureInfo.InvariantCulture) + "%";
 
     private async Task<int> BudgetAsync(CapatazClient client, CancellationToken ct)
     {

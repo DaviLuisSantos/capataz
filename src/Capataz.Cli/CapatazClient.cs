@@ -154,13 +154,18 @@ public sealed class CapatazClient : IDisposable
     public Task<JsonElement> GetTaskAsync(string id, CancellationToken ct) =>
         SendAsync<JsonElement>(HttpMethod.Get, $"tasks/{Uri.EscapeDataString(id)}", null, ct);
 
-    public Task<StatsReport> GetStatsAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct)
+    public Task<StatsReport> GetStatsAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct) =>
+        SendAsync<StatsReport>(HttpMethod.Get, PeriodUrl("stats", from, to), null, ct);
+
+    public Task<AdvisorReport> GetAdvisorReportAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct) =>
+        SendAsync<AdvisorReport>(HttpMethod.Get, PeriodUrl("stats/advisor", from, to), null, ct);
+
+    private static string PeriodUrl(string path, DateTimeOffset? from, DateTimeOffset? to)
     {
         var query = new List<string>();
         if (from is { } f) query.Add("from=" + Uri.EscapeDataString(f.UtcDateTime.ToString("O")));
         if (to is { } t) query.Add("to=" + Uri.EscapeDataString(t.UtcDateTime.ToString("O")));
-        var url = query.Count == 0 ? "stats" : "stats?" + string.Join('&', query);
-        return SendAsync<StatsReport>(HttpMethod.Get, url, null, ct);
+        return query.Count == 0 ? path : path + "?" + string.Join('&', query);
     }
 
     public Task<BudgetStatus> GetBudgetAsync(CancellationToken ct) =>
