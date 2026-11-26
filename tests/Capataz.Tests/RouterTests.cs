@@ -347,6 +347,20 @@ public class RouterTests
         Assert.Contains("set plan=false.", prompt);
     }
 
+    [Theory]
+    [InlineData("dsh", false, false, true, true)]    // change to the cheap worker: always planned
+    [InlineData("dsh", true, false, true, false)]    // a question is never planned
+    [InlineData("codex", false, false, true, false)] // stronger worker: the router's choice stands
+    [InlineData("dsh", false, false, false, false)]  // rule switched off
+    [InlineData("codex", false, true, true, true)]   // a router plan is kept
+    public void Changes_for_a_cheap_worker_always_get_a_plan(string worker, bool question, bool routerPlan, bool ruleOn, bool expected)
+    {
+        var decision = new RouteDecision(question, worker, null, null, routerPlan, "r", ClaudeRouter.Source);
+        var options = new RouterOptions { PlanForCheapWorkers = ruleOn };
+
+        Assert.Equal(expected, ClaudeRouter.WithPlanForCheapWorker(decision, options).Plan);
+    }
+
     [Fact]
     public void Prompt_asks_for_a_plan_when_a_list_of_independent_items_must_be_carried_out()
     {

@@ -58,6 +58,15 @@ public sealed class RouterOptions
     public bool Enabled { get; set; } = true;
     public string Executable { get; set; } = "claude";
     public string Model { get; set; } = "haiku";
+
+    /// <summary>
+    /// Changes routed to a worker in <see cref="PlanForWorkers"/> always get a plan from the lead (small jobs stay one
+    /// subtask). false = the router's own choice.
+    /// </summary>
+    public bool PlanForCheapWorkers { get; set; } = true;
+
+    /// <summary>The cheap workers for <see cref="PlanForCheapWorkers"/>. Configured values are added to the default.</summary>
+    public List<string> PlanForWorkers { get; set; } = ["dsh"];
     public int TimeoutSeconds { get; set; } = 30;
 
     /// <summary>A worker with this much of its quota used is not a candidate.</summary>
