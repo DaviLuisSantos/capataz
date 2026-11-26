@@ -233,7 +233,7 @@ Base: arquitetura "Decision Engine" da pesquisa de 23/11/2026 (no vault: `99 - A
 Pesquisa de roteadores de IA e boas práticas.md`, seção "Arquitetura revisada"). Quadro:
 https://claude.ai/artifact/MNxwe5GQHptRefncjX2TZd. Camadas que o Capataz já tem: Intake (CLI, Web UI, backend),
 Planner (lead), Scheduler (worktrees, concorrência), Supervisor (testes como juiz, reparo) e telemetria de custo.
-Em ordem:
+Em ordem (plano de implementação: `.claude/plans/2026-11-26-m6-decisor.md`):
 
 - [ ] **1. Registry de política e catálogo** (determinístico, sem IA). Workers com capacidades (código, ferramentas,
   contexto), custo, cota medida e se a cota é de assinatura ou de API; `ClaudeUsage` e `CodexUsage` num catálogo
