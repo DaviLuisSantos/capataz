@@ -33,7 +33,8 @@ public sealed class JobRunner(
     IRouteSignals? signals = null,
     IWorkerCatalog? catalog = null,
     IModelPolicy? policy = null,
-    DirectAnswerer? answerer = null)
+    DirectAnswerer? answerer = null,
+    GitSyncer? gitSyncer = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -53,6 +54,12 @@ public sealed class JobRunner(
         IReadOnlyList<string> completed = resume?.Succeeded ?? [];
         try
         {
+            if (job.GitSync is not null)
+            {
+                await SyncAsync(jobId, job, ct).ConfigureAwait(false);
+                return;
+            }
+
             // The earlier jobs of the thread: every worker of this job gets them.
             var context = (await ConversationBuilder
                 .BuildAsync(store, job.ContinuesFrom, options.Value.ContextMaxChars, ct).ConfigureAwait(false))?.Text;
@@ -116,6 +123,18 @@ public sealed class JobRunner(
             logger.LogError(ex, "Job {JobId} crashed", jobId);
             await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"internal error: {ex.Message}", completed)).ConfigureAwait(false);
         }
+    }
+
+    private async Task SyncAsync(string jobId, JobCreated job, CancellationToken ct)
+    {
+        var outcome = gitSyncer is null || GitSyncRequest.Parse(job.Prompt) is not { } request
+            ? new GitSyncOutcome(null, "this server cannot run the git request")
+            : await gitSyncer.RunAsync(
+                jobId, job.RepoPath, request, job.TestCommand ?? job.BuildCommand, ct).ConfigureAwait(false);
+        if (outcome.FailureReason is { } failure)
+            await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(failure, [])).ConfigureAwait(false);
+        else
+            await AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, [], [], Answer: outcome.Report)).ConfigureAwait(false);
     }
 
     /// <summary>Returns the validated plan, or null after writing plan.rejected and job.failed.</summary>

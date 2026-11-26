@@ -448,6 +448,17 @@ way, the job skips integration and tests and ends `completed` with `noChanges` a
 `unverified` and can be continued like a question. The CLI shows the answer and exits 0. Without an answer, with a
 non-zero exit code or at the step limit, the subtask fails as before and goes through the repair ladder.
 
+### Pull and push
+
+A request that asks only for git synchronisation ("faça pull e push", "git pull", "push na main", "sincroniza com o
+remoto") is run by the server on the checked-out branch: no router, lead or worker, and no cost. It fetches; when both
+sides have commits it merges in a temporary worktree; before a push it runs the job's test command (or the build
+command) on the result; only then it fast-forwards your folder and pushes. A conflict or a failed command changes
+nothing. It never forces a push, and it stops when the branch has no upstream, when a named `main`/`master` is not the
+one checked out, or when `push` alone finds the remote ahead. If the push itself is rejected, the pull stays applied.
+Anything more than that in the request takes the usual path. `Capataz:GitSync` (default `true`) turns it off. The job
+is recorded as a question with `gitSync` set.
+
 ### Question mode
 
 A **question** job answers on screen without changing anything (some are answered in the repository folder, see

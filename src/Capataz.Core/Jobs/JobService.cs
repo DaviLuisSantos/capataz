@@ -139,6 +139,27 @@ public sealed class JobService(
             throw new JobValidationException(errors);
 
         var settings = options?.Value ?? new CapatazOptions();
+        // Pull and push are done by the server itself: no router, lead or worker. Like a question, such a job leaves
+        // nothing to build on; the commands are kept to verify what gets pushed.
+        if (settings.GitSync && !planOnly && request.Question != true
+            && GitSyncRequest.Parse(request.Prompt) is { } sync)
+        {
+            var head = await worktrees.ResolveCommitAsync(repoRoot!, "HEAD", ct).ConfigureAwait(false);
+            return await CreateFromAsync(new JobCreated(
+                repoRoot!,
+                request.Prompt!,
+                string.IsNullOrWhiteSpace(request.TestCommand) ? previous?.TestCommand : request.TestCommand.Trim(),
+                string.IsNullOrWhiteSpace(request.BuildCommand) ? previous?.BuildCommand : request.BuildCommand.Trim(),
+                allowed.Count > 0 ? allowed : DefaultWorkers,
+                "HEAD",
+                head ?? baseCommit!,
+                PlanOnly: false,
+                SkipPlan: true,
+                ContinuesFrom: previous?.Id,
+                Question: true,
+                GitSync: sync.Operation), ct).ConfigureAwait(false);
+        }
+
         // What the earlier jobs of the thread said: the router reads it, and the job records whether it had to be cut.
         var conversation = await ConversationBuilder.BuildAsync(
             store, previous?.Id, settings.ContextMaxChars, ct).ConfigureAwait(false);

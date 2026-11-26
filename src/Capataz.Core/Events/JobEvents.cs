@@ -52,7 +52,8 @@ public sealed record JobCreated(
     bool ContextCut = false,
     RemoteBehind? Behind = null,
     string? Issues = null,
-    AdvisorSuggestion? Advice = null);
+    AdvisorSuggestion? Advice = null,
+    string? GitSync = null);
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError, RouteResolution? Route = null);
 

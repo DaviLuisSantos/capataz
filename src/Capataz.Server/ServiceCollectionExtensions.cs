@@ -140,6 +140,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));
         services.AddSingleton<IJobEscalator, JobEscalator>();
         services.AddSingleton<DirectAnswerer>();
+        services.AddSingleton<GitSyncer>();
         services.AddSingleton(sp =>
         {
             var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
@@ -166,7 +167,8 @@ public static class ServiceCollectionExtensions
                 sp.GetService<IRouteSignals>(),
                 sp.GetRequiredService<IWorkerCatalog>(),
                 sp.GetRequiredService<IModelPolicy>(),
-                sp.GetRequiredService<DirectAnswerer>());
+                sp.GetRequiredService<DirectAnswerer>(),
+                sp.GetRequiredService<GitSyncer>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(

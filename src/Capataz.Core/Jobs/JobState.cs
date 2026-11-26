@@ -50,6 +50,7 @@ public sealed record JobState
 
     /// <summary>A read-only job: it answers a question and changes nothing.</summary>
     public bool Question { get; init; }
+    public string? GitSync { get; init; }
 
     /// <summary>
     /// The last final message of a worker, or the answer recorded when the job completed: of a question job (also when
@@ -353,6 +354,7 @@ public static class JobProjection
             EscalatedTo = escalatedTo,
             ContinuesFrom = created.ContinuesFrom,
             Question = created.Question,
+            GitSync = created.GitSync,
             Answer = created.Question || noChanges ? answer : null,
             Decision = created.Decision,
             Advice = created.Advice,
