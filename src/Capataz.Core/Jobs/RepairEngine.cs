@@ -10,8 +10,8 @@ using Microsoft.Extensions.Options;
 namespace Capataz.Core.Jobs;
 
 /// <summary>
-/// Repairs a failed subtask or integration in two rungs: first with the cheap worker (<c>Repair.Rung1Worker</c> or the
-/// worker that failed), then, within a per-job budget, with the escalation worker (Claude). Each attempt runs in a fresh
+/// Repairs a failed subtask or integration in two rungs: first with a cheap worker, then with the escalation worker
+/// (Claude); <see cref="IModelPolicy"/> decides who runs each attempt and when a rung stops. Each attempt runs in a fresh
 /// worktree on the branch being repaired; the backend commits, and the original verify command decides success.
 /// A failed attempt that was committed stays on the branch, so the next attempt continues from there.
 /// </summary>
@@ -25,18 +25,17 @@ public sealed class RepairEngine(
     IOptions<CapatazOptions> options,
     TimeProvider? clock = null,
     IBudgetGuard? budget = null,
-    DependencySync? dependencySync = null) : IRepairEngine
+    DependencySync? dependencySync = null,
+    IModelPolicy? policy = null) : IRepairEngine
 {
     private const string NeedsHuman = "needs_human";
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    private readonly Lock _gate = new();
-    private readonly Dictionary<string, int> _claudeCalls = new(StringComparer.Ordinal);
+    private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, options, budget);
 
     public async Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
     {
         var o = options.Value;
-        var repair = o.Repair;
         var run = new RunState(request.FailureOutputTail);
         var target = request.SubtaskId is null ? "integration" : $"subtask:{request.SubtaskId}";
         var trigger = request.Kind switch
@@ -48,61 +47,53 @@ public sealed class RepairEngine(
             _ => request.FailureOutputTail.Count == 0 ? "no_changes" : "build_failed",
         };
 
-        // Rung 1: the cheap worker.
-        var rung1Name = string.IsNullOrWhiteSpace(repair.Rung1Worker) ? request.RepairedWorkerName : repair.Rung1Worker!;
-        var (allowed, force) = budget is null ? ([], false) : await JobBudgetContextAsync(request, rung1Name).ConfigureAwait(false);
-        for (var attempt = 1; attempt <= repair.Rung1Attempts; attempt++)
-        {
-            if (budget is not null)
-            {
-                var decision = await budget.CheckWorkerAsync(rung1Name, allowed, request.JobId, request.SubtaskId, force, ct).ConfigureAwait(false);
-                if (decision.Action == BudgetAction.Refuse)
-                {
-                    log?.LogInformation("Repair of {Target} in job {JobId}: rung 1 refused by the budget guard.", target, request.JobId);
-                    break;
-                }
-                if (decision.Action == BudgetAction.Swap)
-                    rung1Name = decision.Worker;
-            }
+        var (allowed, force) = await JobBudgetContextAsync(request).ConfigureAwait(false);
 
-            // Claude is never the cheap worker: it only repairs on rung 2, under the Claude call limits.
-            if (string.Equals(rung1Name, "claude", StringComparison.OrdinalIgnoreCase))
+        async Task<PolicyChoice> ChooseAsync(int rung, int attempt, string planned)
+        {
+            var choice = await _policy.ChooseAsync(
+                new PolicyRequest(CallRole.Repair, request.JobId, request.SubtaskId, attempt, rung, planned, null, null,
+                    allowed, force, RouteReasons.Repair),
+                ct).ConfigureAwait(false);
+            if (!choice.Proceed && choice.StopReason is not null)
+                log?.LogInformation("Repair of {Target} in job {JobId}: rung {Rung} stopped: {Reason}",
+                    target, request.JobId, rung, choice.StopReason);
+            return choice;
+        }
+
+        // Rung 1: the cheap worker.
+        var rung1Name = request.RepairedWorkerName;
+        for (var attempt = 1; ; attempt++)
+        {
+            var choice = await ChooseAsync(1, attempt, rung1Name).ConfigureAwait(false);
+            if (!choice.Proceed)
                 break;
 
-            var rung1Worker = workers.Find(rung1Name);
+            rung1Name = choice.Route.Worker;
             run.RungUsed = 1;
-            var commit = await RunAttemptAsync(request, target, trigger, 1, attempt, rung1Name, rung1Worker, run, o, log, ct).ConfigureAwait(false);
+            var commit = await RunAttemptAsync(request, target, trigger, 1, attempt, rung1Name, workers.Find(rung1Name), run, o, log, ct).ConfigureAwait(false);
             if (commit is not null)
                 return Succeeded(run, commit);
         }
 
-        // Rung 2: the escalation worker, limited per job.
+        // Rung 2: the escalation worker.
         var escalated = false;
-        for (var attempt = 1; attempt <= repair.Rung2Attempts; attempt++)
+        for (var attempt = 1; ; attempt++)
         {
-            if (budget is not null
-                && (await budget.CheckClaudeCallAsync(request.JobId, force, ct).ConfigureAwait(false)).Action == BudgetAction.Refuse)
-            {
-                log?.LogInformation("Repair of {Target} in job {JobId}: Claude call refused by the budget guard.", target, request.JobId);
+            var choice = await ChooseAsync(2, attempt, escalation.Name).ConfigureAwait(false);
+            if (!choice.Proceed)
                 break;
-            }
-
-            if (!TryReserveClaudeCall(request.JobId, repair.MaxClaudeCalls))
-            {
-                log?.LogInformation("Repair of {Target} in job {JobId}: Claude call budget ({Max}) exhausted.", target, request.JobId, repair.MaxClaudeCalls);
-                break;
-            }
 
             run.ClaudeCalls++;
             if (!escalated)
             {
                 escalated = true;
-                if (repair.Rung1Attempts > 0)
+                if (o.Repair.Rung1Attempts > 0)
                     await AppendAsync(request, JobEventTypes.EscalationStarted, new EscalationStarted(target, 1, 2, escalation.Name)).ConfigureAwait(false);
             }
 
             run.RungUsed = 2;
-            var commit = await RunAttemptAsync(request, target, trigger, 2, attempt, escalation.Name, escalation, run, o, log, ct).ConfigureAwait(false);
+            var commit = await RunAttemptAsync(request, target, trigger, 2, attempt, choice.Route.Worker, escalation, run, o, log, ct).ConfigureAwait(false);
             if (commit is not null)
                 return Succeeded(run, commit);
         }
@@ -114,31 +105,19 @@ public sealed class RepairEngine(
     /// Workers a swap may choose from and whether the job forces Claude calls: read from the job's own created event;
     /// without one (a repair outside a job stream), every registered worker is a candidate.
     /// </summary>
-    private async Task<(IReadOnlyList<string> Allowed, bool Force)> JobBudgetContextAsync(RepairRequest request, string worker)
+    private async Task<(IReadOnlyList<string> Allowed, bool Force)> JobBudgetContextAsync(RepairRequest request)
     {
-        var events = await store.ReadJobAsync(request.JobId, 0, CancellationToken.None).ConfigureAwait(false);
+        var events = await store.ReadAsync(request.JobId, 0, CancellationToken.None).ConfigureAwait(false);
         if (events.Count > 0 && events[0].Type == JobEventTypes.JobCreated)
         {
             var created = events[0].GetPayload<JobCreated>();
             return (created.AllowedWorkers, created.ForceClaude);
         }
-        return ([worker, .. workers.Names.Where(n => !string.Equals(n, worker, StringComparison.OrdinalIgnoreCase))], false);
+        return ([.. workers.Names], false);
     }
 
     private static RepairOutcome Succeeded(RunState run, string commit) =>
         new(true, commit, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, null);
-
-    private bool TryReserveClaudeCall(string jobId, int max)
-    {
-        lock (_gate)
-        {
-            var used = _claudeCalls.GetValueOrDefault(jobId);
-            if (used >= max)
-                return false;
-            _claudeCalls[jobId] = used + 1;
-            return true;
-        }
-    }
 
     /// <summary>Runs one attempt, emits its events and folds its cost into the run. Returns the verified commit, or null.</summary>
     private async Task<string?> RunAttemptAsync(

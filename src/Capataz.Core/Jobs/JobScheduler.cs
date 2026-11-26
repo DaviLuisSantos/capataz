@@ -19,8 +19,11 @@ public sealed record ScheduleResult(
 /// too, the subtask fails with reason <c>needs_human</c>. Subtasks of a question job are never repaired.
 /// Does not write the job's terminal events.
 /// </summary>
-public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null)
+public sealed class JobScheduler(
+    ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null)
 {
+    private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, budget: budget);
+
     /// <param name="alreadySucceeded">Subtasks of a resumed job that finished before the interruption; they are not run again.</param>
     /// <param name="context">The earlier conversation of the thread, given to every subtask; null for a first job.</param>
     public async Task<ScheduleResult> RunAsync(
@@ -153,24 +156,23 @@ public sealed class JobScheduler(ISubtaskRunner runner, IEventStore store, IRepa
     {
         try
         {
-            if (budget is not null)
+            var choice = await _policy.ChooseAsync(
+                new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id, 1, 0, request.Subtask.Worker, null, null,
+                    job.AllowedWorkers, job.ForceClaude, RouteReasons.Plan),
+                ct).ConfigureAwait(false);
+            if (!choice.Proceed)
             {
-                var decision = await budget.CheckWorkerAsync(
-                    request.Subtask.Worker, job.AllowedWorkers, request.JobId, request.Subtask.Id, job.ForceClaude, ct).ConfigureAwait(false);
-                if (decision.Action == BudgetAction.Refuse)
-                {
-                    var reason = decision.Reason ?? BudgetExceeded;
-                    await store.AppendAsync(request.JobId, JobEventTypes.SubtaskSkipped, new SubtaskSkipped(request.Subtask.Id, reason),
-                        new EventScope(request.JobId, null), CancellationToken.None).ConfigureAwait(false);
-                    return new Attempt(new SubtaskOutcome(request.Subtask.Id, "", false, reason, null), null, BudgetExceeded);
-                }
-                if (decision.Action == BudgetAction.Swap)
-                    request = request with { Subtask = request.Subtask with { Worker = decision.Worker } };
+                var reason = choice.StopReason ?? BudgetExceeded;
+                await store.AppendAsync(request.JobId, JobEventTypes.SubtaskSkipped, new SubtaskSkipped(request.Subtask.Id, reason),
+                    new EventScope(request.JobId, null), CancellationToken.None).ConfigureAwait(false);
+                return new Attempt(new SubtaskOutcome(request.Subtask.Id, "", false, reason, null), null, BudgetExceeded);
             }
-
-            // The decision's model and effort belong to the worker it chose; checked after a budget swap.
-            if (job.Decision is { } route && string.Equals(route.Worker, request.Subtask.Worker, StringComparison.OrdinalIgnoreCase))
-                request = request with { Model = route.Model, Effort = route.Effort };
+            request = request with
+            {
+                Subtask = request.Subtask with { Worker = choice.Route.Worker },
+                Model = choice.Route.Model,
+                Effort = choice.Route.Effort,
+            };
 
             var outcome = await runner.RunAsync(request, ct).ConfigureAwait(false);
             if (outcome.Succeeded || job.Question || !IsRepairable(outcome) || ct.IsCancellationRequested)

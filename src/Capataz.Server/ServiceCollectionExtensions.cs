@@ -85,6 +85,8 @@ public static class ServiceCollectionExtensions
                 .Select(w => new CommandWorker(w.Key, w.Value.Command!)),
         ]));
         services.AddSingleton<IWorkerCatalog, WorkerCatalog>();
+        // One instance: it holds the Claude call reservations of the running repairs.
+        services.AddSingleton<IModelPolicy, ModelPolicy>();
 
         services.AddSingleton<TaskQueue>();
         services.AddSingleton(sp => new DependencySync(
@@ -128,7 +130,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
             sp.GetRequiredService<TimeProvider>(),
             sp.GetService<IBudgetGuard>(),
-            sp.GetRequiredService<DependencySync>()));
+            sp.GetRequiredService<DependencySync>(),
+            sp.GetRequiredService<IModelPolicy>()));
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>();
         services.AddSingleton<JobScheduler>();
@@ -159,12 +162,13 @@ public static class ServiceCollectionExtensions
                 fallback,
                 sp.GetRequiredService<IJobEscalator>(),
                 sp.GetService<IRouteSignals>(),
-                sp.GetRequiredService<IWorkerCatalog>());
+                sp.GetRequiredService<IWorkerCatalog>(),
+                sp.GetRequiredService<IModelPolicy>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, sp.GetRequiredService<IWorkerCatalog>(),
-            sp.GetService<IBudgetGuard>(), sp.GetService<IRouteSignals>()));
+            sp.GetService<IBudgetGuard>(), sp.GetService<IRouteSignals>(), sp.GetRequiredService<IModelPolicy>()));
         services.AddSingleton<JobService>();
         services.AddSingleton<JobMerger>();
 

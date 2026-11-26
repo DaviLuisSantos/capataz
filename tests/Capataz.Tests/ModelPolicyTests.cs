@@ -1,0 +1,297 @@
+using Capataz.Core;
+using Capataz.Core.Budget;
+using Capataz.Core.Events;
+using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
+using Capataz.Core.Streaming;
+using Capataz.Tests.Support;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Tests;
+
+/// <summary>Every call role and every reason of <see cref="ModelPolicy"/>, on a real store and a scripted budget.</summary>
+public class ModelPolicyTests : IAsyncLifetime
+{
+    private static readonly string[] All = ["dsh", "codex", "claude"];
+
+    private readonly TempDir _data = new("capataz-policy");
+    private readonly CapatazOptions _options = new();
+    private readonly ScriptedBudget _budget = new();
+    private SqliteEventStore _store = null!;
+
+    public async Task InitializeAsync()
+    {
+        var paths = new DataPaths(_data.Path);
+        var dbOptions = new DbContextOptionsBuilder<CapatazDbContext>()
+            .UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
+        var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
+        _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
+    }
+
+    public Task DisposeAsync()
+    {
+        _data.Dispose();
+        return Task.CompletedTask;
+    }
+
+    private ModelPolicy Policy() => new(_store, Options.Create(_options), _budget);
+
+    private Task<PolicyChoice> ChooseAsync(PolicyRequest request) => Policy().ChooseAsync(request, CancellationToken.None);
+
+    private static PolicyRequest Route(string worker, string? model = null, string? effort = null, bool force = false,
+        string[]? allowed = null) =>
+        new(CallRole.Route, "", null, 1, 0, worker, model, effort, allowed ?? All, force, RouteReasons.Router);
+
+    private static PolicyRequest Lead(string lead, int attempt = 1, string? reserve = null) =>
+        new(CallRole.Lead, "job", null, attempt, 0, lead, null, null, reserve is null ? [] : [reserve], false, RouteReasons.Plan);
+
+    private static PolicyRequest SubtaskCall(string worker, string jobId = "job") =>
+        new(CallRole.Subtask, jobId, "A", 1, 0, worker, null, null, All, false, RouteReasons.Plan);
+
+    private static PolicyRequest Repair(int rung, string worker, int attempt = 1, string jobId = "job") =>
+        new(CallRole.Repair, jobId, "A", attempt, rung, worker, null, null, All, false, RouteReasons.Repair);
+
+    private Task CreateJobAsync(string jobId, RouteDecision decision) => _store.AppendAsync(
+        jobId, JobEventTypes.JobCreated,
+        new JobCreated("repo", "Do it", null, null, All, "HEAD", "abc", false, Decision: decision),
+        new EventScope(jobId, null));
+
+    private Task LogRepairAsync(string jobId, int rung) => _store.AppendAsync(
+        jobId, JobEventTypes.RepairStarted, new RepairStarted("subtask:A", rung, 1, "claude", "build_failed"),
+        new EventScope(jobId, "A"));
+
+    [Theory]
+    [InlineData(0, false, "claude", "opus", RouteReasons.Router)]
+    [InlineData(1, false, "codex", null, RouteReasons.BudgetSwap)] // the routing call takes the last one
+    [InlineData(1, true, "claude", "opus", RouteReasons.Router)]
+    public async Task Route_replaces_claude_when_no_call_is_left_for_it(
+        int used, bool force, string worker, string? model, string reason)
+    {
+        _budget.Status = (used, 2);
+
+        var choice = await ChooseAsync(Route("claude", "opus", "high", force));
+
+        Assert.True(choice.Proceed);
+        Assert.Equal((worker, model, "high", reason),
+            (choice.Route.Worker, choice.Route.Model, choice.Route.Effort, choice.Route.Reason));
+        Assert.Equal("route", choice.Route.Role);
+        Assert.Equal(reason == RouteReasons.BudgetSwap, choice.Route.Diverged);
+    }
+
+    [Fact]
+    public async Task Route_keeps_a_cheap_worker_and_a_claude_without_alternative()
+    {
+        _budget.Status = (2, 2);
+
+        var cheap = await ChooseAsync(Route("dsh"));
+        var alone = await ChooseAsync(Route("claude", allowed: ["claude"]));
+
+        Assert.Equal(("dsh", RouteReasons.Router), (cheap.Route.Worker, cheap.Route.Reason));
+        Assert.Equal(("claude", RouteReasons.Router), (alone.Route.Worker, alone.Route.Reason));
+    }
+
+    [Theory]
+    [InlineData("claude", 1, "sonnet", RouteReasons.Plan)]
+    [InlineData("claude", 2, "opus", RouteReasons.EscalationModel)]
+    [InlineData("codex", 2, null, RouteReasons.Plan)] // Codex never gets a Claude model name
+    public async Task Lead_picks_the_model_of_the_attempt(string lead, int attempt, string? model, string reason)
+    {
+        _options.Lead.Model = "sonnet";
+        _options.Lead.EscalationModel = "opus";
+
+        var choice = await ChooseAsync(Lead(lead, attempt));
+
+        Assert.True(choice.Proceed);
+        Assert.Equal((lead, model, reason), (choice.Route.Worker, choice.Route.Model, choice.Route.Reason));
+    }
+
+    [Fact]
+    public async Task Lead_retry_keeps_the_model_without_an_escalation_model()
+    {
+        _options.Lead.Model = "haiku";
+        _options.Lead.EscalationModel = null;
+
+        var choice = await ChooseAsync(Lead("claude", 2));
+
+        Assert.Equal(("haiku", RouteReasons.Plan), (choice.Route.Model, choice.Route.Reason));
+    }
+
+    [Fact]
+    public async Task A_refused_lead_uses_the_reserve_or_stops()
+    {
+        _budget.RefuseClaude = true;
+
+        var reserve = await ChooseAsync(Lead("claude", reserve: "codex"));
+        var none = await ChooseAsync(Lead("claude"));
+
+        Assert.True(reserve.Proceed);
+        Assert.Equal(("codex", null, RouteReasons.LeadFallback),
+            (reserve.Route.Worker, reserve.Route.Model, reserve.Route.Reason));
+        Assert.False(none.Proceed);
+        Assert.Equal("no calls left", none.StopReason);
+    }
+
+    [Fact]
+    public async Task A_codex_lead_is_not_gated_by_the_claude_budget()
+    {
+        _budget.RefuseClaude = true;
+
+        var choice = await ChooseAsync(Lead("codex", reserve: "claude"));
+
+        Assert.True(choice.Proceed);
+        Assert.Equal("codex", choice.Route.Worker);
+        Assert.Equal(0, _budget.ClaudeChecks);
+    }
+
+    [Theory]
+    [InlineData("codex", "high")]
+    [InlineData("dsh", null)]
+    public async Task Subtask_takes_the_decision_settings_only_for_its_worker(string worker, string? effort)
+    {
+        await CreateJobAsync("job", new RouteDecision(false, "codex", null, "high", true, "r", "haiku"));
+
+        var choice = await ChooseAsync(SubtaskCall(worker));
+
+        Assert.True(choice.Proceed);
+        Assert.Equal((worker, effort, RouteReasons.Plan), (choice.Route.Worker, choice.Route.Effort, choice.Route.Reason));
+        Assert.False(choice.Route.Diverged);
+    }
+
+    [Fact]
+    public async Task Subtask_swapped_by_the_budget_gets_the_settings_of_the_new_worker()
+    {
+        await CreateJobAsync("job", new RouteDecision(false, "codex", null, "high", true, "r", "haiku"));
+        _budget.Worker = new BudgetDecision(BudgetAction.Swap, "codex", "money");
+
+        var choice = await ChooseAsync(SubtaskCall("dsh"));
+
+        Assert.Equal(("codex", "high", RouteReasons.BudgetSwap),
+            (choice.Route.Worker, choice.Route.Effort, choice.Route.Reason));
+        Assert.Equal("dsh", choice.Route.PlannedWorker);
+        Assert.True(choice.Route.Diverged);
+    }
+
+    [Fact]
+    public async Task Subtask_refused_by_the_budget_stops()
+    {
+        _budget.Worker = new BudgetDecision(BudgetAction.Refuse, "dsh", "money limit");
+
+        var choice = await ChooseAsync(SubtaskCall("dsh"));
+
+        Assert.False(choice.Proceed);
+        Assert.Equal("money limit", choice.StopReason);
+    }
+
+    [Fact]
+    public async Task Rung_1_uses_the_configured_worker_on_the_first_attempt_only()
+    {
+        _options.Repair.Rung1Worker = "codex";
+        _options.Repair.Rung1Attempts = 2;
+
+        var first = await ChooseAsync(Repair(1, "dsh"));
+        var second = await ChooseAsync(Repair(1, "dsh", attempt: 2));
+        var third = await ChooseAsync(Repair(1, "dsh", attempt: 3));
+
+        Assert.Equal(("codex", RouteReasons.Repair), (first.Route.Worker, first.Route.Reason));
+        Assert.Equal("dsh", second.Route.Worker); // the worker of the attempt before, as the caller passes it
+        Assert.False(third.Proceed);
+        Assert.Null(third.StopReason);
+    }
+
+    [Fact]
+    public async Task Rung_1_follows_the_budget_and_never_runs_claude()
+    {
+        _budget.Worker = new BudgetDecision(BudgetAction.Swap, "codex", "money");
+        var swapped = await ChooseAsync(Repair(1, "dsh"));
+        _budget.Worker = new BudgetDecision(BudgetAction.Swap, "claude", "money");
+        var toClaude = await ChooseAsync(Repair(1, "dsh"));
+        _budget.Worker = new BudgetDecision(BudgetAction.Refuse, "dsh", "money limit");
+        var refused = await ChooseAsync(Repair(1, "dsh"));
+        _budget.Worker = null;
+        var claude = await ChooseAsync(Repair(1, "claude"));
+
+        Assert.Equal(("codex", RouteReasons.BudgetSwap), (swapped.Route.Worker, swapped.Route.Reason));
+        Assert.False(toClaude.Proceed);
+        Assert.False(refused.Proceed);
+        Assert.Equal("money limit", refused.StopReason);
+        Assert.False(claude.Proceed);
+    }
+
+    [Fact]
+    public async Task Rung_2_stops_at_its_attempts_and_at_the_claude_budget()
+    {
+        _options.Repair.Rung2Attempts = 1;
+        var allowed = await ChooseAsync(Repair(2, "claude"));
+        var beyond = await ChooseAsync(Repair(2, "claude", attempt: 2));
+        _budget.RefuseClaude = true;
+        var refused = await ChooseAsync(Repair(2, "claude"));
+
+        Assert.True(allowed.Proceed);
+        Assert.Equal(("claude", RouteReasons.Repair), (allowed.Route.Worker, allowed.Route.Reason));
+        Assert.False(beyond.Proceed);
+        Assert.Null(beyond.StopReason);
+        Assert.False(refused.Proceed);
+        Assert.Equal("no calls left", refused.StopReason);
+    }
+
+    [Fact]
+    public async Task Parallel_repairs_never_exceed_the_claude_call_limit_of_a_job()
+    {
+        _options.Repair.MaxClaudeCalls = 2;
+        var policy = Policy();
+
+        var choices = await Task.WhenAll(Enumerable.Range(0, 8)
+            .Select(_ => Task.Run(() => policy.ChooseAsync(Repair(2, "claude"), CancellationToken.None))));
+        var other = await policy.ChooseAsync(Repair(2, "claude", jobId: "other"), CancellationToken.None);
+
+        Assert.Equal(2, choices.Count(c => c.Proceed));
+        Assert.All(choices.Where(c => !c.Proceed), c => Assert.NotNull(c.StopReason));
+        Assert.True(other.Proceed);
+    }
+
+    [Fact]
+    public async Task The_claude_call_limit_counts_the_log_without_counting_a_reservation_twice()
+    {
+        _options.Repair.MaxClaudeCalls = 3;
+        await LogRepairAsync("job", 1); // the cheap rung does not count
+        await LogRepairAsync("job", 2); // written before this policy existed
+        var policy = Policy();
+
+        var second = await policy.ChooseAsync(Repair(2, "claude"), CancellationToken.None);
+        await LogRepairAsync("job", 2);
+        var third = await policy.ChooseAsync(Repair(2, "claude"), CancellationToken.None);
+        var fourth = await policy.ChooseAsync(Repair(2, "claude"), CancellationToken.None);
+
+        Assert.True(second.Proceed);
+        Assert.True(third.Proceed);
+        Assert.False(fourth.Proceed);
+    }
+
+    /// <summary>Answers what the test sets; by default everything is allowed.</summary>
+    private sealed class ScriptedBudget : IBudgetGuard
+    {
+        public BudgetDecision? Worker { get; set; }
+        public bool RefuseClaude { get; set; }
+        public int ClaudeChecks { get; private set; }
+        public (int Used, int Limit) Status { get; set; } = (0, 100);
+
+        public Task<BudgetDecision> CheckWorkerAsync(string worker, IReadOnlyList<string> allowedWorkers, string? jobId,
+            string? subtaskId, bool force, CancellationToken ct) =>
+            Task.FromResult(Worker ?? new BudgetDecision(BudgetAction.Allow, worker, null));
+
+        public Task<BudgetDecision> CheckClaudeCallAsync(string? jobId, bool force, CancellationToken ct)
+        {
+            ClaudeChecks++;
+            return Task.FromResult(RefuseClaude
+                ? new BudgetDecision(BudgetAction.Refuse, "claude", "no calls left")
+                : new BudgetDecision(BudgetAction.Allow, "claude", null));
+        }
+
+        public Task<BudgetStatus> GetStatusAsync(DateTimeOffset? now, CancellationToken ct) => Task.FromResult(
+            new BudgetStatus("2026-11", 0, null, 0, Status.Used, Status.Limit, Status.Used, null, false, Status.Used >= Status.Limit));
+    }
+}

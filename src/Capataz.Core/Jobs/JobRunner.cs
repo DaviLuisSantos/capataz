@@ -30,17 +30,18 @@ public sealed class JobRunner(
     ILead? fallbackLead = null,
     IJobEscalator? escalator = null,
     IRouteSignals? signals = null,
-    IWorkerCatalog? catalog = null)
+    IWorkerCatalog? catalog = null,
+    IModelPolicy? policy = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
     public const string CancelledReason = "cancelled";
     public const string NeedsHuman = "needs_human";
 
-    private const string CodexLeadName = "codex";
     private const int EscalationOutputLines = 30;
 
     private readonly GitClient _git = new();
+    private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, options, budget, catalog);
 
     /// <param name="ct">Cancelled by a user cancel or by the shutdown.</param>
     /// <param name="shutdown">Tells a shutdown apart from a user cancel.</param>
@@ -109,8 +110,7 @@ public sealed class JobRunner(
             return plan;
         }
 
-        var leadOptions = options.Value.Lead;
-        var lean = leadOptions.Lean;
+        var lean = options.Value.Lead.Lean;
         var attempts = new List<LeadUsage>();
         string? previousError = null;
 
@@ -122,30 +122,17 @@ public sealed class JobRunner(
 
         for (var attempt = 1; attempt <= MaxPlanAttempts; attempt++)
         {
-            var active = lead;
-            var useFallback = false;
-            // Only a call to Claude is gated by the budget.
-            if (budget is not null && !IsCodex(lead))
+            var choice = await _policy.ChooseAsync(
+                new PolicyRequest(CallRole.Lead, jobId, null, attempt, 0, lead.Name, null, null,
+                    fallbackLead is null ? [] : [fallbackLead.Name], job.ForceClaude, RouteReasons.Plan),
+                ct).ConfigureAwait(false);
+            if (!choice.Proceed)
             {
-                var decision = await budget.CheckClaudeCallAsync(jobId, job.ForceClaude, ct).ConfigureAwait(false);
-                if (decision.Action == BudgetAction.Refuse)
-                {
-                    if (fallbackLead is null)
-                    {
-                        var why = decision.Reason ?? JobScheduler.BudgetExceeded;
-                        await AppendAsync(jobId, JobEventTypes.JobFailed,
-                            new JobFailed($"plan not requested: {why}", [], JobScheduler.BudgetExceeded)).ConfigureAwait(false);
-                        return null;
-                    }
-                    active = fallbackLead;
-                    useFallback = true;
-                }
+                await AppendAsync(jobId, JobEventTypes.JobFailed,
+                    new JobFailed($"plan not requested: {choice.StopReason}", [], JobScheduler.BudgetExceeded)).ConfigureAwait(false);
+                return null;
             }
-
-            // The fallback lead picks its own model; Codex never gets a Claude model name.
-            string? model = useFallback || IsCodex(active)
-                ? null
-                : attempt == 1 ? leadOptions.Model : leadOptions.EscalationModel ?? leadOptions.Model;
+            var active = choice.Route.Reason == RouteReasons.LeadFallback ? fallbackLead! : lead;
 
             await AppendAsync(jobId, JobEventTypes.PlanRequested, new PlanRequested(attempt, active.Name, lean, previousError)).ConfigureAwait(false);
 
@@ -154,8 +141,8 @@ public sealed class JobRunner(
             {
                 result = await active.PlanAsync(
                     new LeadRequest(
-                        checkout.Directory, leadPrompt, workers, job.BuildCommand, previousError, model, repoMap, job.PriorFailure,
-                        workerSignals),
+                        checkout.Directory, leadPrompt, workers, job.BuildCommand, previousError, choice.Route.Model, repoMap,
+                        job.PriorFailure, workerSignals),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -452,8 +439,6 @@ public sealed class JobRunner(
         await EscalateAsync(jobId, job, detail, lastOutput).ConfigureAwait(false);
         await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(NeedsHuman, completed, NeedsHuman, lastOutput)).ConfigureAwait(false);
     }
-
-    private static bool IsCodex(ILead l) => string.Equals(l.Name, CodexLeadName, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// A job that skipped the plan and failed gets one planned retry as a new job. The job.escalated event is written
