@@ -1,6 +1,6 @@
 # Capataz: plano e estado
 
-> Atualizado em 24/11/2026, 20h. Cópia do plano mantido no vault Obsidian
+> Atualizado em 26/11/2026, 14h. Cópia do plano mantido no vault Obsidian
 > (`03 - Carreira & Tech/Projetos/Roteador de IAs.md`). Em caso de divergência, vale o vault.
 > Marcadores: ✅ medido ou decidido · 💭 hipótese ou proposta · ❓ não definido ou sem prova.
 
