@@ -367,7 +367,8 @@ public sealed class CliRunner(
                 return true;
             await Task.Delay(500, ct).ConfigureAwait(false);
         }
-        stderr.WriteLine("The server did not become ready in time. Run 'capataz serve' to see its output.");
+        var serverLog = Path.Combine(Path.GetDirectoryName(Doctor.ConfigPath(DataDirectory))!, "logs", "server.log");
+        stderr.WriteLine($"The server did not become ready in time. See {serverLog} or run 'capataz serve' to see its output.");
         return false;
     }
 

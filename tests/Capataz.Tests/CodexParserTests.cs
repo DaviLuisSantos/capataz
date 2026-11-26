@@ -1,3 +1,4 @@
+using Capataz.Core;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
@@ -74,10 +75,8 @@ public class CodexParserTests
         Assert.False(acc.TurnCompleted);
     }
 
-    [Fact]
-    public async Task CodexWorker_runs_the_cli_with_expected_flags_and_parses_its_output()
+    private static async Task<string> WriteFakeCodex(TempDir dir)
     {
-        using var dir = new TempDir("capataz-codex");
         File.Copy(FixturePath, Path.Combine(dir.Path, "sample.jsonl"));
         string exe;
         if (OperatingSystem.IsWindows())
@@ -93,6 +92,43 @@ public class CodexParserTests
                 "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/stdin.txt\"\ncat \"$d/sample.jsonl\"\n");
             File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
+
+        return exe;
+    }
+
+    private static async Task<WorkerResult> RunFakeCodex(ModelPrice? price)
+    {
+        using var dir = new TempDir("capataz-codex");
+        var exe = await WriteFakeCodex(dir);
+        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+        var worker = new CodexWorker(new CodexWorkerOptions { Executable = exe, Price = price });
+        return await worker.RunAsync(workDir, "Fix the slug", TimeSpan.FromSeconds(30),
+            _ => ValueTask.CompletedTask, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task CodexWorker_estimates_the_cost_from_the_price()
+    {
+        var result = await RunFakeCodex(new CapatazOptions().CodexPrice);
+
+        // 800 cached * 0.10 + 400 uncached * 2 + 150 output * 10, per million.
+        Assert.Equal(0.00238m, result.EstimatedCostUsd);
+    }
+
+    [Fact]
+    public async Task CodexWorker_without_price_has_no_cost()
+    {
+        var result = await RunFakeCodex(null);
+
+        Assert.NotNull(result.Tokens);
+        Assert.Null(result.EstimatedCostUsd);
+    }
+
+    [Fact]
+    public async Task CodexWorker_runs_the_cli_with_expected_flags_and_parses_its_output()
+    {
+        using var dir = new TempDir("capataz-codex");
+        var exe = await WriteFakeCodex(dir);
 
         var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
         var lines = new List<OutputLine>();

@@ -29,6 +29,7 @@ public sealed class RepairEngine(
     IModelPolicy? policy = null) : IRepairEngine
 {
     private const string NeedsHuman = "needs_human";
+    private const string CancelledReason = "cancelled";
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, options, budget);
@@ -144,6 +145,9 @@ public sealed class RepairEngine(
             new RepairFinished(target, rung, attempt, result.Commit is not null, workerName, result.Tokens, result.CostUsd, elapsedMs, result.Reason)).ConfigureAwait(false);
         log?.LogInformation("Repair of {Target} rung {Rung} attempt {Attempt} with {Worker}: {Outcome}",
             target, rung, attempt, workerName, result.Commit is not null ? "succeeded" : result.Reason);
+        // Only now that the partial usage is in the log may the cancellation go up.
+        if (result.Cancelled)
+            throw new OperationCanceledException(ct);
         return result.Commit;
     }
 
@@ -169,7 +173,17 @@ public sealed class RepairEngine(
 
             var prompt = RepairPrompt.Build(request, conflicts, failureOutput);
             var timeout = TimeSpan.FromSeconds(Math.Max(1, o.SubtaskTimeoutSeconds));
-            var work = await worker.RunAsync(worktree, prompt, timeout, _ => ValueTask.CompletedTask, ct).ConfigureAwait(false);
+            WorkerResult work;
+            try
+            {
+                work = await worker.RunAsync(worktree, prompt, timeout, _ => ValueTask.CompletedTask, ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                // A worker that breaks is a failed attempt, so the ladder goes on.
+                log?.LogWarning(e, "Repair worker {Worker} failed on {Branch}.", workerName, request.Branch);
+                return new AttemptResult(null, tokens, cost, [], $"worker error: {e.Message}");
+            }
             tokens = work.Tokens;
             cost = work.EstimatedCostUsd;
             ct.ThrowIfCancellationRequested();
@@ -218,6 +232,11 @@ public sealed class RepairEngine(
                 ? new AttemptResult(commit, tokens, cost, output, null)
                 : new AttemptResult(null, tokens, cost, output, verification.TimedOut ? "verification timed out" : $"verification failed (exit {verification.ExitCode})");
         }
+        // Once the job is cancelled, whatever breaks (a killed git or worker process included) is the cancellation.
+        catch (Exception e) when (e is OperationCanceledException || ct.IsCancellationRequested)
+        {
+            return new AttemptResult(null, tokens, cost, [], CancelledReason, Cancelled: true);
+        }
         catch (GitException e)
         {
             log?.LogWarning(e, "Repair attempt for {Branch} failed in git.", request.Branch);
@@ -254,7 +273,8 @@ public sealed class RepairEngine(
     private Task AppendAsync<T>(RepairRequest request, string type, T payload) =>
         store.AppendAsync(request.JobId, type, payload, new EventScope(request.JobId, request.SubtaskId), CancellationToken.None);
 
-    private sealed record AttemptResult(string? Commit, TokenUsage? Tokens, decimal? CostUsd, IReadOnlyList<string> Output, string? Reason)
+    private sealed record AttemptResult(
+        string? Commit, TokenUsage? Tokens, decimal? CostUsd, IReadOnlyList<string> Output, string? Reason, bool Cancelled = false)
     {
         public static AttemptResult Fail(string reason) => new(null, null, null, [], reason);
     }

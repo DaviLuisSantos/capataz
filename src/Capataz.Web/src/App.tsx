@@ -3,8 +3,9 @@ import { useEffect } from 'preact/hooks';
 import { DialogHost } from './Dialog';
 import { Pane } from './Pane';
 import { Sidebar, sideOpen } from './Sidebar';
+import { Stats } from './Stats';
 import { TabBar } from './TabBar';
-import { focused, newSession, panes, start, syncStreams, threadOfKey } from './store';
+import { STATS_HASH, focused, newSession, panes, start, statsOpen, syncStreams, threadOfKey } from './store';
 
 export function App() {
   useEffect(() => { start(); }, []);
@@ -19,8 +20,16 @@ export function App() {
   useSignalEffect(() => {
     const k = focused.value;
     const t = k ? threadOfKey(k) : null;
-    if (t) history.replaceState(null, '', '#/fio/' + encodeURIComponent(t.rootId));
+    if (statsOpen.value) history.replaceState(null, '', STATS_HASH);
+    else if (t) history.replaceState(null, '', '#/fio/' + encodeURIComponent(t.rootId));
+    else if (location.hash === STATS_HASH) history.replaceState(null, '', location.pathname + location.search);
   });
+
+  useEffect(() => {
+    const onHash = () => { statsOpen.value = location.hash === STATS_HASH; };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -40,9 +49,11 @@ export function App() {
       {sideOpen.value && <div class="scrim" onClick={() => (sideOpen.value = false)} />}
       <div class="main">
         <TabBar />
-        <main class={`panes n${panes.value.length}`} aria-label="Sessões">
+        {/* Hidden, not removed: what was typed in a pane survives a visit to the statistics. */}
+        <main class={`panes n${panes.value.length}`} aria-label="Sessões" hidden={statsOpen.value}>
           {panes.value.map((k) => <Pane key={k} k={k} />)}
         </main>
+        {statsOpen.value && <Stats />}
       </div>
       <DialogHost />
     </div>

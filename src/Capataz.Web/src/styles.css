@@ -261,6 +261,34 @@ kbd { font-family: var(--mono); font-size: 10px; color: var(--muted); border: 1p
 .modal-btns { display: flex; justify-content: flex-end; gap: 8px; }
 .scrim { display: none; }
 
+/* ---------- estatísticas ---------- */
+.side-link { display: flex; align-items: center; gap: 8px; padding: 7px 8px; margin: 0 -6px; border-radius: 8px; color: var(--fg-2); text-decoration: none; font-size: 13px; }
+.side-link:hover { background: var(--bg); }
+.side-link.sel { background: var(--line); color: var(--fg); }
+.panes[hidden] { display: none; }
+.stats { flex: 1; min-height: 0; overflow-y: auto; background: var(--bg); }
+.stats-inner { max-width: 1100px; margin: 0 auto; padding: 18px; display: flex; flex-direction: column; gap: 22px; }
+.stats-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.stats-head h1 { margin: 0; font-size: 20px; font-weight: 600; flex: 1; }
+.stats-head .field { width: auto; }
+.stats section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.stats h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--purple); }
+.stats p { margin: 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.tile-value { font: 600 20px var(--mono); overflow-wrap: anywhere; }
+.table-wrap { overflow-x: auto; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; }
+.table-wrap table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.table-wrap th, .table-wrap td { padding: 7px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.table-wrap th { color: var(--muted); font-weight: 500; }
+.table-wrap tbody tr:last-child > * { border-bottom: 0; }
+.table-wrap th:first-child, .table-wrap td:first-child { text-align: left; }
+.table-wrap tbody th { color: var(--fg); }
+.table-wrap td { font-family: var(--mono); color: var(--fg-2); }
+.table-wrap td.bar-cell { min-width: 140px; }
+.table-wrap td.t-warn { color: var(--orange); }
+.bar-cell .bar { margin-top: 4px; }
+.stats-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 22px 16px; align-items: start; }
+
 /* ---------- telas estreitas ---------- */
 @media (max-width: 960px) {
   .app { grid-template-columns: minmax(0, 1fr); }

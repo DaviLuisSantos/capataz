@@ -28,6 +28,11 @@ if (File.Exists(globalConfig))
     builder.Configuration.AddCommandLine(serverArgs);
 }
 
+// A server started in the background has no console: it also logs to <DataDirectory>/logs/server.log.
+// Registered through a factory so the container disposes it and releases the file.
+var serverLog = Path.Combine(dataDirectory, "logs", "server.log");
+builder.Logging.Services.AddSingleton<ILoggerProvider>(_ => new FileLoggerProvider(serverLog));
+
 // CAPATAZ_DSH is the fallback `capataz doctor` checks, so the server must honor it too (explicit config wins).
 var dshKey = $"{CapatazOptions.Section}:{nameof(CapatazOptions.Dsh)}:{nameof(DshOptions.Executable)}";
 if (builder.Configuration[dshKey] is not { Length: > 0 } && Environment.GetEnvironmentVariable("CAPATAZ_DSH") is { Length: > 0 } dshEnv)

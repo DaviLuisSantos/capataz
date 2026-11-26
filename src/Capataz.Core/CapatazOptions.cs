@@ -32,6 +32,20 @@ public sealed class CapatazOptions
 
     public string CodexExecutable { get; set; } = "codex";
 
+    /// <summary>
+    /// Price used to estimate the subscription-equivalent cost of Codex workers. Taken from GPT-6.2 Sol (not
+    /// confirmed); override it as needed.
+    /// </summary>
+    public ModelPrice CodexPrice { get; set; } = new()
+    {
+        CachedInputPerMillion = 0.10m,
+        InputPerMillion = 2m,
+        OutputPerMillion = 10m,
+        PeakMultiplier = 1m,
+        PeakWindowsUtc = [],
+        PeakDays = [],
+    };
+
     /// <summary>Registers the in-process "fake" worker (for local experiments).</summary>
     public bool EnableFakeWorker { get; set; }
 

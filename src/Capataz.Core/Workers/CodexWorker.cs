@@ -79,13 +79,16 @@ public sealed class CodexWorkerOptions
 {
     /// <summary>Executable name or path. On Windows "codex" resolves to the npm shim codex.cmd.</summary>
     public string Executable { get; set; } = "codex";
+
+    /// <summary>Price used to estimate the cost of a run; null = no estimate.</summary>
+    public ModelPrice? Price { get; set; }
 }
 
 /// <summary>
 /// Runs `codex exec --json --sandbox workspace-write -C &lt;dir&gt; -` with the prompt on stdin; a read-only prompt
 /// uses the read-only sandbox.
 /// </summary>
-public sealed class CodexWorker(CodexWorkerOptions options) : IWorker, IExecutableWorker
+public sealed class CodexWorker(CodexWorkerOptions options, TimeProvider? timeProvider = null) : IWorker, IExecutableWorker
 {
     public string Name => "codex";
 
@@ -146,6 +149,20 @@ public sealed class CodexWorker(CodexWorkerOptions options) : IWorker, IExecutab
             acc.FinalMessage ?? acc.Error,
             result.TimedOut,
             result.Cancelled,
-            result.Duration);
+            result.Duration,
+            EstimatedCostUsd: EstimateCost(acc.Usage));
+    }
+
+    private decimal? EstimateCost(TokenUsage? usage)
+    {
+        if (options.Price is not { } price || usage is null)
+            return null;
+        // Codex counts the cached tokens inside input_tokens.
+        return PriceCalculator.Cost(
+            price,
+            usage.CachedInputTokens,
+            Math.Max(0, usage.InputTokens - usage.CachedInputTokens),
+            usage.OutputTokens,
+            (timeProvider ?? TimeProvider.System).GetUtcNow());
     }
 }

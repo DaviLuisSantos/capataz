@@ -267,6 +267,41 @@ public class StatsTests
     }
 
     [Fact]
+    public async Task Totals_include_cache_tokens_and_count_calls_without_usage()
+    {
+        using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));
+        var d = UsageEnv.Utc(2026, 3, 9, 10);
+        await env.PlanCreatedAsync("j1", d, new LeadUsage(new TokenUsage(100, 40, 10, 50, 0), 0.10m, 1000, "sonnet", true));
+
+        env.Time.Now = d;
+        var first = new EventScope("j1", "t1");
+        await env.Store.AppendAsync("t1", EventTypes.WorkerStarted, new WorkerStarted("dsh"), first);
+        await env.Store.AppendAsync("t1", EventTypes.WorkerFinished,
+            new WorkerFinished(0, new TokenUsage(1000, 600, 70, 200, 0), 5000, false, false, null, 0.02m), first);
+        var second = new EventScope("j1", "t2");
+        await env.Store.AppendAsync("t2", EventTypes.WorkerStarted, new WorkerStarted("codex"), second);
+        await env.Store.AppendAsync("t2", EventTypes.WorkerFinished,
+            new WorkerFinished(1, null, 3000, false, false, null, null), second);
+
+        var stats = new StatsService(env.Store, Options.Create(new CapatazOptions()));
+        var r = await stats.GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
+
+        Assert.Equal(new Totals(1100, 250, new CostPair(0.02m, 0.10m), 9000, 3, 640, 80, 1), r.Total);
+        Assert.Equal(new Totals(100, 50, new CostPair(0m, 0.10m), 1000, 1, 40, 10), r.ByRole.Lead);
+        Assert.Equal(new Totals(1000, 200, new CostPair(0.02m, 0m), 8000, 2, 600, 70, 1), r.ByRole.Workers);
+        Assert.Equal(new Totals(0, 0, new CostPair(0m, 0m), 3000, 1, CallsWithoutUsage: 1), r.ByWorker.Single(w => w.Worker == "codex").Totals);
+
+        var text = new StringWriter();
+        Reports.WriteStats(text, r);
+        var lines = text.ToString().Split('\n');
+        var total = Assert.Single(lines, l => l.StartsWith("  total:", StringComparison.Ordinal));
+        Assert.Contains("cache read 640, write 80", total);
+        Assert.Contains("1 without usage data", total);
+        var lead = Assert.Single(lines, l => l.StartsWith("  lead:       ", StringComparison.Ordinal));
+        Assert.DoesNotContain("without usage data", lead);
+    }
+
+    [Fact]
     public async Task Empty_range_yields_zeroes()
     {
         using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));

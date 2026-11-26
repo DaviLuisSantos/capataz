@@ -5,7 +5,7 @@ import { statusOf } from './derive';
 import { clip, dec2, usd2, whenAhead, whenLong, whenShort } from './fmt';
 import {
   activeProject, addFolder, budget, claudeUsage, codexUsage, escalatedFrom, focused, health, liveSummary, newSession, openSession, panes, pickFolder,
-  projectInfo, projectList, saveCommands, ensureProject,
+  projectInfo, projectList, saveCommands, ensureProject, statsOpen, STATS_HASH,
 } from './store';
 import type { ClaudeUsageStatus, ClaudeUsageWindow, Thread } from './types';
 import { Dot, Icon } from './ui';
@@ -22,7 +22,7 @@ function ThreadRow({ t }: { t: Thread }) {
   const last = liveSummary(t.last);
   const st = statusOf(last, !!escalatedFrom.value[last.id]);
   const visible = panes.value.includes(t.rootId);
-  const sel = focused.value === t.rootId;
+  const sel = !statsOpen.value && focused.value === t.rootId;
   return (
     <button
       type="button"
@@ -116,7 +116,7 @@ function windowName(w: ClaudeUsageWindow): string {
   return w.resetsText || (w.kind === 'primary' ? 'principal' : 'secundária');
 }
 
-function Usage({ name, u }: { name: string; u: ClaudeUsageStatus | null }) {
+export function Usage({ name, u }: { name: string; u: ClaudeUsageStatus | null }) {
   if (!u || u.windows.length === 0) {
     return <div class="foot-line" title={u?.error ?? undefined}><span>Uso do {name}</span><span>{u ? 'indisponível' : 'verificando'}</span></div>;
   }
@@ -196,6 +196,10 @@ export function Sidebar() {
       </nav>
 
       <div class="side-foot">
+        <a class={`side-link${statsOpen.value ? ' sel' : ''}`} href={STATS_HASH} aria-current={statsOpen.value ? 'page' : undefined}
+          onClick={() => (sideOpen.value = false)}>
+          <Icon name="chart" /> <span>Estatísticas</span>
+        </a>
         <Usage name="Claude" u={claudeUsage.value} />
         <Usage name="Codex" u={codexUsage.value} />
         <div class="foot-line">

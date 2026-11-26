@@ -167,7 +167,7 @@ public static class Reports
     }
 
     private static string TotalsLine(Totals t) =>
-        $"{t.Calls} call(s), {t.InputTokens + t.OutputTokens} tokens, money {EventRenderer.Usd(t.Cost.MoneyUsd)}, subscription-equivalent {EventRenderer.Usd(t.Cost.SubscriptionEquivalentUsd)}, {EventRenderer.Duration(t.DurationMs)}";
+        $"{t.Calls} call(s), {t.InputTokens + t.OutputTokens} tokens, cache read {t.CachedInputTokens}, write {t.CacheWriteInputTokens}, money {EventRenderer.Usd(t.Cost.MoneyUsd)}, subscription-equivalent {EventRenderer.Usd(t.Cost.SubscriptionEquivalentUsd)}, {EventRenderer.Duration(t.DurationMs)}{(t.CallsWithoutUsage > 0 ? $", {t.CallsWithoutUsage} without usage data" : "")}";
 
     private static string Short(string sha) => sha.Length > 10 ? sha[..10] : sha;
 }
