@@ -147,10 +147,14 @@ public sealed class TaskService(IEventStore store, TaskQueue queue, WorkerRegist
     }
 }
 
-/// <summary>Applies migrations and fails tasks left in progress by a previous run.</summary>
+/// <summary>
+/// Applies migrations and recovers what a previous run left unfinished: direct tasks still queued are enqueued again,
+/// the other unfinished tasks and jobs are failed as interrupted.
+/// </summary>
 public sealed class CapatazInitializer(
     IDbContextFactory<CapatazDbContext> dbFactory,
     IEventStore store,
+    TaskQueue queue,
     WorktreeManager worktrees,
     DataPaths paths,
     ILogger<CapatazInitializer> logger)
@@ -170,6 +174,15 @@ public sealed class CapatazInitializer(
             var state = TaskProjection.Fold(await store.ReadAsync(taskId, 0, ct).ConfigureAwait(false));
             if (state is null || state.IsTerminal)
                 continue;
+
+            // A direct task that never started only goes back to the queue; nothing is written to its log.
+            // A job's subtask is not enqueued: its job is failed below.
+            if (state.Status == CapatazTaskStatus.Queued && state.SubtaskId is null)
+            {
+                queue.Enqueue(taskId);
+                logger.LogInformation("Task {TaskId} was queued at startup and is enqueued again", taskId);
+                continue;
+            }
 
             foreach (var path in new[] { paths.TaskWorktree(taskId), paths.VerifyWorktree(taskId) })
             {
