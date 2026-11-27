@@ -238,13 +238,19 @@ public sealed class LeadOptions
 
     public decimal? MaxBudgetUsd { get; set; }
 
-    /// <summary>"claude" or "codex".</summary>
+    /// <summary>"claude", "codex" or "dsh".</summary>
     public string Provider { get; set; } = "claude";
 
     /// <summary>Lead used when the budget refuses the Claude call; null = no fallback.</summary>
     public string? Fallback { get; set; } = "codex";
 
     public string? CodexModel { get; set; }
+
+    /// <summary>DeepSeek model of the dsh lead.</summary>
+    public string DshModel { get; set; } = "deepseek-v4-pro";
+
+    /// <summary>Price of <see cref="DshModel"/> (defaults: deepseek-v4-pro, off-peak, 24/11/2026).</summary>
+    public ModelPrice DshPrice { get; set; } = new() { CachedInputPerMillion = 0.022m, InputPerMillion = 0.66m, OutputPerMillion = 1.98m };
     public bool RepoMap { get; set; } = true;
     public int RepoMapMaxChars { get; set; } = 12000;
 

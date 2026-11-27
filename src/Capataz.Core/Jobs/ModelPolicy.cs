@@ -86,12 +86,12 @@ public sealed class ModelPolicy(
     private async Task<PolicyChoice> LeadAsync(PolicyRequest request, CancellationToken ct)
     {
         var lead = Current.Lead;
-        var codex = Is(request.PlannedWorker, CodexName);
-        // Codex never gets a Claude model name.
-        var planned = request with { PlannedModel = codex ? null : request.PlannedModel ?? lead.Model };
+        // A Codex or dsh lead never gets a Claude model name.
+        var other = Is(request.PlannedWorker, CodexName) || Is(request.PlannedWorker, DshName);
+        var planned = request with { PlannedModel = other ? null : request.PlannedModel ?? lead.Model };
 
         // Only a call to Claude is gated by the budget.
-        if (budget is not null && !codex)
+        if (budget is not null && !other)
         {
             var decision = await budget.CheckClaudeCallAsync(request.JobId, request.ForceClaude, ct).ConfigureAwait(false);
             if (decision.Action == BudgetAction.Refuse)
@@ -103,7 +103,7 @@ public sealed class ModelPolicy(
             }
         }
 
-        var escalate = !codex && request.Attempt > 1 && lead.EscalationModel is not null;
+        var escalate = !other && request.Attempt > 1 && lead.EscalationModel is not null;
         return Go(planned, request.PlannedWorker, escalate ? lead.EscalationModel : planned.PlannedModel, request.PlannedEffort,
             escalate ? RouteReasons.EscalationModel : request.PlannedReason);
     }
