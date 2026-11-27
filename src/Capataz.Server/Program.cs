@@ -4,10 +4,10 @@ using Capataz.Core;
 using Capataz.Core.Persistence;
 using Capataz.Server;
 
-// Any subcommand other than "serve" is the command-line client; everything else starts the server.
+// Any subcommand other than "serve", or a help option, is the command-line client; everything else starts the server.
 // No arguments in a real terminal opens the interactive session (`capataz chat`); redirected or hosted runs still serve.
 var interactive = args.Length == 0 && !Console.IsInputRedirected && !Console.IsOutputRedirected;
-if (interactive || (args.Length > 0 && !args[0].StartsWith('-') && !string.Equals(args[0], "serve", StringComparison.OrdinalIgnoreCase)))
+if (interactive || CliArgs.IsClientCommand(args))
 {
     var code = await CliApp.RunAsync(args, Console.Out, Console.Error);
     if (code != CliApp.RunServerExitCode)

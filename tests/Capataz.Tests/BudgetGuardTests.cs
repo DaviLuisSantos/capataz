@@ -99,6 +99,26 @@ public class BudgetGuardTests
     }
 
     [Fact]
+    public async Task A_dsh_lead_spends_money_and_counts_toward_the_limit()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.PlanCreatedAsync("old", UsageEnv.Utc(2026, 3, 10),
+            UsageEnv.Lead(1, 1, 0.12m, 1) with { Provider = "dsh" },
+            UsageEnv.Lead(1, 1, 0.30m, 1) with { Provider = "codex" },
+            UsageEnv.Lead(1, 1, 0.50m, 1) with { Provider = "claude" });
+        env.Time.Now = Now;
+        var guard = Guard(env, b => b.MonthlyMoneyUsd = 0.10m);
+
+        var status = await guard.GetStatusAsync(null, default);
+        var decision = await guard.CheckWorkerAsync("dsh", ["dsh"], null, null, false, default);
+
+        Assert.Equal(0.12m, status.MoneySpentUsd);
+        Assert.Equal(0.80m, status.SubscriptionEquivalentUsd);
+        Assert.Equal(1, status.ClaudeCallsThisWeek);
+        Assert.Equal(BudgetAction.Refuse, decision.Action);
+    }
+
+    [Fact]
     public async Task Force_does_not_lift_the_money_limit()
     {
         using var env = await UsageEnv.CreateAsync(Now);
