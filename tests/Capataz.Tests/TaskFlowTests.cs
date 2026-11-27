@@ -270,6 +270,48 @@ public class RecoveryTests
         Assert.Equal("failed", task.Status);
         Assert.Equal(CapatazInitializer.InterruptedReason, task.Reason);
     }
+
+    [Fact]
+    public async Task Queued_tasks_are_enqueued_again_at_startup()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        using var data = new TempDir("capataz-data");
+        const string taskId = "0000000000000000000000000000beef";
+
+        using (var first = new CapatazFactory(data.Path))
+        {
+            var store = first.Services.GetRequiredService<IEventStore>();
+            await store.AppendAsync(taskId, EventTypes.TaskCreated,
+                new TaskCreated(repo.Path, "p", "fake", null, 60, "HEAD", repo.InitialCommit));
+        }
+
+        using var second = new CapatazFactory(data.Path);
+        var task = await second.CreateClient().WaitForTerminalAsync(taskId);
+        Assert.Equal("approved", task.Status);
+        var events = await second.Services.GetRequiredService<IEventStore>().ReadAsync(taskId);
+        Assert.DoesNotContain(events, e => e.Type == EventTypes.TaskFailed);
+    }
+
+    [Fact]
+    public async Task Queued_job_subtasks_at_startup_become_failed_interrupted()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        using var data = new TempDir("capataz-data");
+        const string taskId = "0000000000000000000000000000cafe";
+
+        using (var first = new CapatazFactory(data.Path))
+        {
+            var store = first.Services.GetRequiredService<IEventStore>();
+            await store.AppendAsync(taskId, EventTypes.TaskCreated,
+                new TaskCreated(repo.Path, "p", "fake", null, 60, "HEAD", repo.InitialCommit),
+                new EventScope("job", "sub"));
+        }
+
+        using var second = new CapatazFactory(data.Path);
+        var task = await second.CreateClient().GetTaskAsync(taskId);
+        Assert.Equal("failed", task.Status);
+        Assert.Equal(CapatazInitializer.InterruptedReason, task.Reason);
+    }
 }
 
 public class QueueTests
