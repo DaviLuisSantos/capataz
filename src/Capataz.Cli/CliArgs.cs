@@ -49,6 +49,17 @@ public sealed class CliArgs
     /// <summary>The positionals joined with single spaces (so <c>run fix the bug</c> works without quotes).</summary>
     public string PositionalText => string.Join(' ', _positionals);
 
+    /// <summary>
+    /// Whether the executable's arguments belong to the command-line client: a subcommand other than <c>serve</c>, or
+    /// a help option. Anything else (no arguments, <c>serve</c>, configuration options) is for the server.
+    /// </summary>
+    public static bool IsClientCommand(string[] args) =>
+        args.Length > 0
+        && (IsHelpOption(args[0])
+            || (!args[0].StartsWith('-') && !string.Equals(args[0], "serve", StringComparison.OrdinalIgnoreCase)));
+
+    private static bool IsHelpOption(string arg) => arg is "--help" or "-h" or "-?";
+
     public static CliArgs Parse(string[] args)
     {
         var result = new CliArgs();
@@ -59,7 +70,7 @@ public sealed class CliArgs
         }
 
         var first = args[0];
-        if (first is "--help" or "-h" or "-?")
+        if (IsHelpOption(first))
             first = "help";
         result.Command = first;
         if (!Commands.Contains(first))

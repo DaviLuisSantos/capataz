@@ -64,15 +64,15 @@ internal static class UsageCollector
                 // The entry router's Claude call: it counts as a call, but it is not a plan.
                 case JobEventTypes.JobCreated:
                     if (e.GetPayload<JobCreated>().Decision?.Usage is { } route)
-                        records.Add(Lead(route, e.OccurredAt) with { Worker = RouterName });
+                        records.Add(Lead(route, e.OccurredAt, options) with { Worker = RouterName });
                     break;
                 case JobEventTypes.PlanCreated:
                     foreach (var u in e.GetPayload<PlanCreated>().Attempts)
-                        records.Add(Lead(u, e.OccurredAt));
+                        records.Add(Lead(u, e.OccurredAt, options));
                     break;
                 case JobEventTypes.PlanRejected:
                     foreach (var u in e.GetPayload<PlanRejected>().Attempts)
-                        records.Add(Lead(u, e.OccurredAt));
+                        records.Add(Lead(u, e.OccurredAt, options));
                     break;
                 case EventTypes.WorkerFinished:
                 {
@@ -119,11 +119,13 @@ internal static class UsageCollector
         }
     }
 
-    private static UsageRecord Lead(LeadUsage u, DateTimeOffset at)
+    /// <summary>The lead's provider decides whether it spends money (a dsh lead does), like a worker of that name.</summary>
+    private static UsageRecord Lead(LeadUsage u, DateTimeOffset at, CapatazOptions options)
     {
         var other = IsNonClaudeLead(u);
         var name = !other ? LeadName : IsCodexLead(u) ? CodexLeadName : $"{u.Provider!.ToLowerInvariant()}-lead";
-        return new(UsageRole.Lead, name, false, u.Tokens?.InputTokens ?? 0, u.Tokens?.OutputTokens ?? 0, u.CostUsd ?? 0m, u.DurationMs, at, !other,
+        var money = other && IsMoneyWorker(options, u.Provider!);
+        return new(UsageRole.Lead, name, money, u.Tokens?.InputTokens ?? 0, u.Tokens?.OutputTokens ?? 0, u.CostUsd ?? 0m, u.DurationMs, at, !other,
             u.Tokens?.CachedInputTokens ?? 0, u.Tokens?.CacheWriteInputTokens ?? 0, u.Tokens is not null);
     }
 
@@ -188,7 +190,8 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
         var byWorker = usage
             .GroupBy(u => u.Worker, StringComparer.OrdinalIgnoreCase)
             .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(g => new WorkerStats(g.Key, UsageCollector.IsMoneyWorker(options.Value, g.Key), Sum(g)))
+            // By the records, not the group name: "dsh-lead" is not a worker of the catalog.
+            .Select(g => new WorkerStats(g.Key, g.Any(u => u.IsMoney), Sum(g)))
             .ToList();
 
         var days = usage.Select(u => DateKey(u.At)).Concat(completedByDay.Keys).Distinct().Order(StringComparer.Ordinal);

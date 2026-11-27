@@ -502,7 +502,8 @@ or change request receives the earlier conversation (see "Conversation context")
 
 Screenshots: [`docs/ui/conversa-vazia.png`](docs/ui/conversa-vazia.png), [`docs/ui/conversa-fio.png`](docs/ui/conversa-fio.png).
 
-**Budget** (`Capataz:Budget`, no limit by default): `MonthlyMoneyUsd` (workers in `MoneyWorkers`, default `dsh`),
+**Budget** (`Capataz:Budget`, no limit by default): `MonthlyMoneyUsd` (workers and leads in `MoneyWorkers`, default
+`dsh`; a paid lead adds to the spend but is never refused by it),
 `ClaudeCallsPerDay`, `ClaudeCallsPerWeek` (router, lead and Claude worker calls), `WarnFraction` (0.8). At the money limit a paid worker is swapped for
 the first allowed `SubscriptionWorkers` entry (`budget.blocked`, `swapped`) or refused (`budget_exceeded`). At a
 Claude-call limit the lead and the rung 2 escalation are refused unless the job has `forceClaude`; the money limit

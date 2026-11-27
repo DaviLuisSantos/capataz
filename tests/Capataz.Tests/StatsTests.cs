@@ -108,6 +108,21 @@ internal sealed class UsageEnv : IDisposable
 public class StatsTests
 {
     [Fact]
+    public async Task A_dsh_lead_is_reported_as_money()
+    {
+        using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));
+        await env.PlanCreatedAsync("j1", UsageEnv.Utc(2026, 3, 9), UsageEnv.Lead(100, 50, 0.12m, 1000) with { Provider = "dsh" });
+
+        var stats = new StatsService(env.Store, Options.Create(new CapatazOptions()));
+        var r = await stats.GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
+
+        var lead = Assert.Single(r.ByWorker);
+        Assert.Equal("dsh-lead", lead.Worker);
+        Assert.True(lead.Paid);
+        Assert.Equal(new CostPair(0.12m, 0m), lead.Totals.Cost);
+    }
+
+    [Fact]
     public async Task Aggregates_a_fixed_event_set_into_exact_totals()
     {
         using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));
