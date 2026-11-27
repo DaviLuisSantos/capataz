@@ -80,7 +80,7 @@ public sealed class CoreHarness : IAsyncDisposable
         Policy = new ModelPolicy(Store, Microsoft.Extensions.Options.Options.Create(Options), Guard);
         Scheduler = new JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store, Repair, Guard, Policy);
         Initializer = new CapatazInitializer(
-            _services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Store, Worktrees, Paths, NullLogger<CapatazInitializer>.Instance);
+            _services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Store, Queue, Worktrees, Paths, NullLogger<CapatazInitializer>.Instance);
     }
 
     public DataPaths Paths { get; }
