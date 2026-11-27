@@ -683,6 +683,15 @@ them with `gh issue view` (up to 10, 20 s each) when the job is created and hand
 the workers, because not every worker has a shell or network access. An issue that cannot be read is reported in that
 text and does not stop the job. Follow-ups that refer to issues without numbers rely on the conversation context.
 
+A plan may also cite issues the request did not name (for example "resolve the issues of this repository"). Before the
+subtasks run, the text of the issues each subtask's title or description cites is appended to its description, so the
+worker reads the requirement itself and not only the lead's paraphrase.
+
+The lead is asked to keep every requirement and its conditions (order, "never", limits) in the description and in the
+acceptance criterion with a test that would fail, to cover every public entry point of a changed behaviour and to give
+user-supplied hooks a time limit. The worker is asked to check each requirement before finishing, to document only what
+the code does, and to report `partial` otherwise. These are instructions: no step reviews the diff.
+
 ## What the lead receives
 
 The lead explores a throwaway checkout of the job's base commit, and receives the quota and history of the workers it

@@ -32,6 +32,11 @@ public static class SubtaskPrompt
         sb.AppendLine("## Acceptance criteria");
         sb.AppendLine(s.Acceptance.Trim());
         sb.AppendLine();
+        sb.AppendLine("## Before you finish");
+        sb.AppendLine("- Check each requirement of your subtask, and of the issues it cites, against the code you wrote, including order (\"before X\"), \"never\" and limits, on the success path as well as on failures. Do only the part of an issue that your subtask covers.");
+        sb.AppendLine("- Comments and documentation describe what the code does, not what was asked: confirm each statement in the source.");
+        sb.AppendLine("- If a requirement is not met, or only in some cases, the status is partial: say which.");
+        sb.AppendLine();
         sb.AppendLine(WorkerStatus.Instruction);
         sb.Append(WorkerPrompts.EditOnly);
         return sb.ToString();

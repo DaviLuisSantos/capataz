@@ -34,7 +34,8 @@ public sealed class JobRunner(
     IWorkerCatalog? catalog = null,
     IModelPolicy? policy = null,
     DirectAnswerer? answerer = null,
-    GitSyncer? gitSyncer = null)
+    GitSyncer? gitSyncer = null,
+    IssueReader? issueReader = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -93,7 +94,8 @@ public sealed class JobRunner(
 
             var repoMap = job.Question ? await RepoMapAsync(job, ct).ConfigureAwait(false) : null;
             var result = await scheduler.RunAsync(
-                jobId, plan, work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context).ConfigureAwait(false);
+                jobId, job.Question ? plan : await WithCitedIssuesAsync(job, plan, ct).ConfigureAwait(false),
+                work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context).ConfigureAwait(false);
             completed = result.Completed;
             if (job.Question)
                 await DeleteSubtaskBranchesAsync(jobId, job.RepoPath, plan).ConfigureAwait(false);
@@ -324,6 +326,31 @@ public sealed class JobRunner(
 
     private static JobCreated WithIssues(JobCreated job) =>
         job.Issues is null ? job : job with { Prompt = $"{job.Prompt}\n\n{job.Issues}" };
+
+    /// <summary>
+    /// The plan with the text of the issues each subtask cites appended to its description. A request may name no issue
+    /// ("resolve the issues") and leave the lead to find them; without this the worker only gets the lead's paraphrase.
+    /// Issues the request itself cites are already in the job prompt. The saved plan is not changed.
+    /// </summary>
+    private async Task<Plan> WithCitedIssuesAsync(JobCreated job, Plan plan, CancellationToken ct)
+    {
+        if (issueReader is null)
+            return plan;
+
+        var known = job.Issues is null ? [] : IssueReader.References(job.Prompt);
+        var read = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var subtasks = new List<Subtask>(plan.Subtasks.Count);
+        foreach (var subtask in plan.Subtasks)
+        {
+            var cited = IssueReader.References($"{subtask.Title}\n{subtask.Description}").Except(known).ToList();
+            var key = string.Join(',', cited);
+            if (!read.TryGetValue(key, out var block))
+                read[key] = block = await issueReader.ReadAsync(job.RepoPath, cited, ct).ConfigureAwait(false);
+            subtasks.Add(block is null ? subtask : subtask with { Description = $"{subtask.Description.Trim()}\n\n{block}" });
+        }
+
+        return plan with { Subtasks = subtasks };
+    }
 
     /// <summary>The job's prompt followed by the earlier conversation, for the lead and the integration repair.</summary>
     private static string WithConversation(string prompt, string? context) =>
