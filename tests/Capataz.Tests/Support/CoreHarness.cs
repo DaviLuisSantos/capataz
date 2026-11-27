@@ -135,7 +135,8 @@ public sealed class CoreHarness : IAsyncDisposable
     /// the reserve lead and the escalator are optional.
     /// </summary>
     public JobRunner CreateJobRunner(
-        ILead lead, ILead? fallbackLead = null, IJobEscalator? escalator = null, IRouteSignals? signals = null)
+        ILead lead, ILead? fallbackLead = null, IJobEscalator? escalator = null, IRouteSignals? signals = null,
+        IssueReader? issueReader = null)
     {
         var options = Microsoft.Extensions.Options.Options.Create(Options);
         return new JobRunner(
@@ -143,7 +144,7 @@ public sealed class CoreHarness : IAsyncDisposable
             new JobIntegrator(Worktrees, Paths, Store),
             new JobVerifier(new Verifier(Worktrees), Store, options, Paths),
             Repair, Worktrees, Paths, Guard, fallbackLead, escalator, signals,
-            new WorkerCatalog(_registry, options, signals, Guard), Policy);
+            new WorkerCatalog(_registry, options, signals, Guard), Policy, issueReader: issueReader);
     }
 
     /// <summary>Events of the subtask's task stream (task.created onwards), in global order.</summary>

@@ -1,4 +1,5 @@
 using Capataz.Core.Events;
+using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Tests.Support;
 
@@ -28,6 +29,25 @@ public sealed class LeadWorkersTests
         Assert.Contains("exactly ONE subtask", Prompt("dsh"));
         Assert.DoesNotContain("SMALLEST number", Prompt("dsh"));
         Assert.Contains("SMALLEST number", Prompt("dsh", "codex"));
+    }
+
+    [Fact]
+    public async Task A_subtask_that_cites_an_issue_gets_its_text_even_when_the_request_cites_none()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Resolve the issues of the repo");
+        var lead = new FakeLead().Enqueue(new Plan([new Subtask("a", "#7: observer", "Do a", ["a.txt"], [], "done", "fake")]));
+        // A missing `gh` still yields the block, saying the issue could not be read.
+        var runner = h.CreateJobRunner(lead, issueReader: new IssueReader("capataz-no-such-gh"));
+
+        await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
+
+        var created = Assert.Single(await h.SubtaskEventsAsync(jobId, "a"), e => e.Type == EventTypes.TaskCreated);
+        var prompt = created.GetPayload<TaskCreated>().Prompt;
+        Assert.Contains("## Cited GitHub issues", prompt);
+        Assert.Contains("### #7", prompt);
+        Assert.Contains("## Before you finish", prompt);
     }
 
     [Theory]

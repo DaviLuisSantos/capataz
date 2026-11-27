@@ -168,7 +168,8 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<IWorkerCatalog>(),
                 sp.GetRequiredService<IModelPolicy>(),
                 sp.GetRequiredService<DirectAnswerer>(),
-                sp.GetRequiredService<GitSyncer>());
+                sp.GetRequiredService<GitSyncer>(),
+                sp.GetRequiredService<IssueReader>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(

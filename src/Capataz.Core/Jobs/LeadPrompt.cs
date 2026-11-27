@@ -31,6 +31,11 @@ public static class LeadPrompt
         sb.AppendLine("- \"files\" must list every file the subtask creates or edits (paths relative to the repository root, using forward slashes).");
         sb.AppendLine("- Each subtask needs a short unique id, a title, a self-contained description (the worker sees only its own subtask, the job prompt and the earlier conversation, when there is one), and an acceptance criterion.");
         sb.AppendLine("- The job may be followed by the earlier conversation it continues. Use it to resolve what the job refers to, cover every item the job asks for, and name in each description the items that subtask handles.");
+        // Each of these comes from a delivery that passed build and tests and still missed what was asked.
+        sb.AppendLine("- Pass every requirement of the job, and of the GitHub issues behind it, to the workers with its exact conditions (order such as \"before X\", \"never\", limits). Do not weaken one; if part of it cannot be met, say so in the summary. When a subtask implements an issue, cite it as #N in its description: the issue text is then attached for the worker.");
+        sb.AppendLine("- The acceptance criterion names each of those conditions and a test that fails when it is broken. A test of the failure path does not prove an order or limit on the success path.");
+        sb.AppendLine("- When a behaviour changes or gains an option, search for every public entry point that has it (overloads, single-item and batch variants, interfaces) and every document that describes it, and include them: each caller must be able to reach both the new and the previous behaviour.");
+        sb.AppendLine("- Code that calls user-supplied code (hook, observer, callback) while someone waits for an answer needs a stated time limit and what happens when it throws or exceeds it.");
         sb.AppendLine($"- Pick \"worker\" only from this list: {string.Join(", ", request.AllowedWorkers)}. The list is ordered from the cheapest to the most expensive worker; prefer the cheapest one that can do the subtask.");
         if (!string.IsNullOrWhiteSpace(request.Signals))
             sb.AppendLine(request.Signals.TrimEnd());
