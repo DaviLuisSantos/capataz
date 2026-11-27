@@ -344,3 +344,30 @@ O código destas quatro execuções não passou por revisão às cegas.
 
 Achado à parte: no Windows, uma `DataDirectory` com caminho longo faz o `git worktree add` falhar com
 "Filename too long". Corrigido: o `GitClient` passa `core.longpaths=true` em toda chamada (`LongPathTests`).
+
+## Lead DeepSeek V4 Pro (dsh) × Sonnet × Codex (26/11/2026)
+
+`Lead:Provider=dsh` (novo `DshLead`: `dsh --profile headless` no preset `read-only`, modelo trocado por `--patch`
+para `deepseek-v4-pro`, schema no prompt). Mesmos pedidos, `allowedWorkers=["dsh"]`, `planOnly`, clones limpos
+(`po-*-dsh`), servidor separado na porta 5318. Uma execução por tarefa.
+
+| Plano | dsh V4 Pro | Codex | Sonnet |
+|---|---|---|---|
+| A (#51) | 1m52s, US$ 0,05, 8 passos; **refaz o que já existe** (troca `MapPost` por `MapMethods`, já presente na base); não achou o método por firmware no COBERTURA | 26 s; "nada a fazer" | 21–27 s, US$ 0,21–0,29; achou o que faltava |
+| B (#53) | 3m38s, US$ 0,11, 16 passos; viu que a base já cumpre, com evidência por arquivo e linha; propôs o opcional (prazo por lote), não o REP por DI | 37 s; só documentar | 54–62 s, US$ 0,42–0,43; achou o REP por DI |
+| Grande | 9m17s, US$ 0,30 (1ª tentativa estourou os 300 s, 2ª passou); 8 subtarefas | 63 s; 10 subtarefas | 2–2,5 min, US$ 0,69–0,75; 12 subtarefas |
+
+Tarefa grande, o que pesou na revisão às cegas do Codex:
+- Tecla `s` (abrir na fonte): ✅ (o Codex não fez).
+- DisplayName: barra, gaveta, Hoje e triagem, ~4 telas (Sonnet: as ~10, incluindo vaga, calibragem, captura,
+  requisitos e "sobre você"). Mesma lacuna do Codex.
+- ❌ Põe `DisplayName` em `MatchingProfile`, que entra no `RulesHash` (`ProfileCatalog.cs:177`): trocar o nome
+  exibido reavaliaria todas as vagas. O Sonnet evitou isso de forma explícita.
+- ❌ Fila da /status conta toda vaga sem descrição, sem `minScore` nem `postedSince` de `ListToFetchAsync`: o mesmo
+  "não é a fila real" do Codex. O Sonnet usa as fontes que buscam descrição e os mesmos filtros.
+- Desempate sem tratar nulos de `PostedAt` (o Codex quebrou nos nulos no Postgres); não conferido.
+
+**Conclusão:** o V4 Pro planeja melhor que o Codex do Go na tarefa grande e custa 25–40% do Sonnet em dólar, sem
+cota do Claude, mas repete as lacunas que tornaram o Codex não mergeável e erra a tarefa A. É 2 a 4 vezes mais lento
+e o `Lead:TimeoutSeconds` de 300 s não basta para tarefa grande. O lead fica no Sonnet. 💭 Uma execução por braço;
+não rodei o job completo nem a revisão às cegas do V4 Pro.

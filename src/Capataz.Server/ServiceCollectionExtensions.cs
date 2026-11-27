@@ -186,7 +186,7 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
-    /// <summary>The lead for a provider name ("claude" or "codex"); null for an unknown name.</summary>
+    /// <summary>The lead for a provider name ("claude", "codex" or "dsh"); null for an unknown name.</summary>
     private static ILead? CreateLead(CapatazOptions o, string? provider) => provider?.Trim().ToLowerInvariant() switch
     {
         "claude" => new ClaudeLead(o.Lead),
@@ -195,6 +195,13 @@ public static class ServiceCollectionExtensions
             Executable = o.CodexExecutable,
             Model = o.Lead.CodexModel,
             TimeoutSeconds = o.Lead.TimeoutSeconds,
+        }),
+        "dsh" => new DshLead(new DshLeadOptions
+        {
+            Executable = o.Dsh.Executable,
+            Model = o.Lead.DshModel,
+            TimeoutSeconds = o.Lead.TimeoutSeconds,
+            Price = o.Lead.DshPrice,
         }),
         _ => null,
     };

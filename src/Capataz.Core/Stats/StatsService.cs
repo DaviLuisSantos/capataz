@@ -104,6 +104,10 @@ internal static class UsageCollector
     public static bool IsCodexLead(LeadUsage u) =>
         string.Equals(u.Provider, "codex", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>A lead that does not call Claude (Codex or dsh); older events have no provider and were Claude.</summary>
+    public static bool IsNonClaudeLead(LeadUsage u) =>
+        u.Provider is { Length: > 0 } p && !string.Equals(p, "claude", StringComparison.OrdinalIgnoreCase);
+
     public static IEnumerable<LeadUsage> LeadAttempts(IEnumerable<TaskEvent> events)
     {
         foreach (var e in events)
@@ -117,8 +121,9 @@ internal static class UsageCollector
 
     private static UsageRecord Lead(LeadUsage u, DateTimeOffset at)
     {
-        var codex = IsCodexLead(u);
-        return new(UsageRole.Lead, codex ? CodexLeadName : LeadName, false, u.Tokens?.InputTokens ?? 0, u.Tokens?.OutputTokens ?? 0, u.CostUsd ?? 0m, u.DurationMs, at, !codex,
+        var other = IsNonClaudeLead(u);
+        var name = !other ? LeadName : IsCodexLead(u) ? CodexLeadName : $"{u.Provider!.ToLowerInvariant()}-lead";
+        return new(UsageRole.Lead, name, false, u.Tokens?.InputTokens ?? 0, u.Tokens?.OutputTokens ?? 0, u.CostUsd ?? 0m, u.DurationMs, at, !other,
             u.Tokens?.CachedInputTokens ?? 0, u.Tokens?.CacheWriteInputTokens ?? 0, u.Tokens is not null);
     }
 
