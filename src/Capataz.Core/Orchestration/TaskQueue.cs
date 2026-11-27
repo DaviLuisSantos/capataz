@@ -82,6 +82,9 @@ public sealed class TaskRunner(TaskQueue queue, TaskOrchestrator orchestrator, i
         {
             await foreach (var taskId in queue.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
             {
+                // Buffered ids are still read after a stop is requested: leave them unstarted, so their log stays queued.
+                if (stoppingToken.IsCancellationRequested)
+                    break;
                 if (!queue.TryBeginRun(taskId, out var taskToken))
                     continue;
                 try
