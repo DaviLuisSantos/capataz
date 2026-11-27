@@ -116,7 +116,9 @@ Lifecycle: create branch `capataz/{id}` + worktree at the base commit → run th
 everything → if nothing changed, finish as described in "No file changed" → otherwise create a clean detached worktree at the commit, run the
 test command there with a timeout, remove it → remove the task worktree (the branch is kept) →
 terminal event. On timeout or cancel the whole process tree is killed. Tasks are queued in memory;
-on startup any task without a terminal event becomes `task.failed` with reason `interrupted`.
+on startup a task created through `/tasks` that is still `queued` is enqueued again from the event log, so it
+survives the restart. A task that was already running (or verifying), and any unfinished subtask of a job,
+becomes `task.failed` with reason `interrupted`.
 
 ## M2a: jobs (lead + subtasks)
 
@@ -716,6 +718,8 @@ out of the plan unless no other remains, and the routed worker is listed first.
   Claude desktop app): Windows silently redirects `%LOCALAPPDATA%` to the package's `LocalCache`, and
   Codex's sandbox refuses the redirected path (`CreateProcessWithLogonW failed: 267`). Junctions and
   symbolic links are resolved the same way. On Linux paths are only made absolute.
-- The queue is in memory: queued tasks are lost (and marked `interrupted`) on restart.
+- The queue is in memory. `queued` tasks created through `/tasks` survive a restart (they are enqueued again from
+  the event log), but a task that was running still becomes `task.failed` (`interrupted`). An interrupted job,
+  including its queued subtasks, is not restarted automatically: resume it with `POST /jobs/{id}/resume`.
 - "The worker only edits" is enforced by the prompt and by Capataz running the tests itself; Codex's
   `workspace-write` sandbox (used for changes) can still run commands.
