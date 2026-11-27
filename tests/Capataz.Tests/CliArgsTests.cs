@@ -86,6 +86,18 @@ public class CliArgsTests
         Assert.Equal("help", a.Command);
     }
 
+    [Theory]
+    [InlineData("--help", true)]
+    [InlineData("-h", true)]
+    [InlineData("-?", true)]
+    [InlineData("help", true)]
+    [InlineData("status", true)]
+    [InlineData("serve", false)]
+    [InlineData("--urls=http://127.0.0.1:1", false)]
+    [InlineData("--Capataz:Port=5318", false)]
+    public void The_executable_tells_client_commands_from_server_arguments(string arg, bool client) =>
+        Assert.Equal(client, CliArgs.IsClientCommand([arg]));
+
     [Fact]
     public void Help_flag_after_a_command_is_kept()
     {
