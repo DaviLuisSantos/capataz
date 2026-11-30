@@ -221,7 +221,8 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   ficou em 17%, já incluindo a conversa de controle no meio. Estimativa para o Pro (1/5 do Max): ~5 pontos da
   janela de 5 h por job, ou seja, ~20 jobs por janela; a semana não foi o gargalo. 💭 Uma medição só, arredondada.
   Próximo: testar `Lead:Effort=low` e `Lead:MaxTurns` menor na T2, e o lead Codex (custo zero em dólar).
-- [ ] Workers Copilot CLI e Antigravity CLI.
+- [ ] Workers Copilot CLI e Antigravity CLI. ❌ 30/11: Antigravity pelo `CommandWorker` não alterou arquivos
+  (permissão de comando negada sem interação; issue #8).
 - [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo). → vira o item 2 da seção F.
 - [ ] Fila persistente (tarefas na fila se perdem num restart).
 - [ ] Enviar tarefa de uma máquina para outra; MCP; cliente desktop.
