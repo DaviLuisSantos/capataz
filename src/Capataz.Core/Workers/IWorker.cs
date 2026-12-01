@@ -31,7 +31,8 @@ public sealed record WorkerResult(
     bool Cancelled,
     TimeSpan Duration,
     decimal? EstimatedCostUsd = null,
-    bool StepLimitHit = false);
+    bool StepLimitHit = false,
+    string? ErrorTail = null);
 
 /// <summary>Failure reasons that other components match on.</summary>
 public static class WorkerFailures
