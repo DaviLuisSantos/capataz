@@ -223,6 +223,11 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   Próximo: testar `Lead:Effort=low` e `Lead:MaxTurns` menor na T2, e o lead Codex (custo zero em dólar).
 - [ ] Workers Copilot CLI e Antigravity CLI. ❌ 30/11: Antigravity pelo `CommandWorker` não alterou arquivos
   (permissão de comando negada sem interação; issue #8).
+  ✅ 01/12: com regra `permissions.allow` de leitura via `--settings` (exemplo no README), `agy` 1.5.21 concluiu a
+  correção simples (`gemini-4-carbon-low`, 1 de 1) e a de três arquivos (sem `--model`, 3 de 3 depois de liberar
+  pipes; os logs das duas últimas mostram o padrão da CLI, Gemini 4 Neon High), sem custo. A primeira tentativa de
+  três arquivos, sem pipes na regra, escalou para o Claude (US$ 0,035).
+  ❓ Copilot continua sem teste.
 - [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo). → vira o item 2 da seção F.
 - [ ] Fila persistente (tarefas na fila se perdem num restart).
 - [ ] Enviar tarefa de uma máquina para outra; MCP; cliente desktop.

@@ -576,6 +576,40 @@ Example with GitHub Copilot CLI (illustrative: not run against the real CLI, so 
 }
 ```
 
+Example with Google Antigravity CLI (`agy` 1.5.21, run on Windows):
+
+```json
+{
+  "Capataz": {
+    "Workers": {
+      "antigravity": {
+        "Description": "Google Antigravity CLI, flat subscription. For ordinary changes.",
+        "Billing": "Subscription",
+        "CostRank": 30,
+        "Command": {
+          "Executable": "agy",
+          "Args": [
+            "--mode",
+            "accept-edits",
+            "--model={model}",
+            "--effort={effort}",
+            "--settings",
+            "{\"permissions\":{\"allow\":[\"command(regex:(Get-ChildItem|Get-Content|Select-String|Select-Object|Sort-Object|Measure-Object|Test-Path|Get-Location|ls|dir|cat|type)( [^;|&<>`$(){}\\r\\n]*)?( ?\\\\| ?(Get-ChildItem|Get-Content|Select-String|Select-Object|Sort-Object|Measure-Object|Test-Path|Get-Location|ls|dir|cat|type)( [^;|&<>`$(){}\\r\\n]*)?)*)\"]}}"
+          ],
+          "PromptOnStdin": true
+        }
+      }
+    }
+  }
+}
+```
+
+Headless `agy` denies every command it cannot ask about: it exits `0` without changing files and writes the reason to
+stderr. The `--settings` rule allows read-only PowerShell commands, alone or piped into each other; writes, `;`, script
+blocks, variables and line breaks stay denied. On Windows the rule has to match the whole command line, so a command
+outside the list still ends the attempt, and the repair ladder takes over. The rule does not limit which paths those
+commands read. List the model names with `agy models`.
+
 ### Routes
 
 Lead, subtask, repair and direct-answer calls record the planned and the effective worker, model and effort, with a
