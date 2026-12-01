@@ -32,13 +32,17 @@ public sealed record WorkerResult(
     TimeSpan Duration,
     decimal? EstimatedCostUsd = null,
     bool StepLimitHit = false,
-    string? ErrorTail = null);
+    string? ErrorTail = null,
+    string? FailureReason = null);
 
 /// <summary>Failure reasons that other components match on.</summary>
 public static class WorkerFailures
 {
     /// <summary>Warning of a task that succeeded without changing any file.</summary>
     public const string NoChangesWarning = "no files changed";
+
+    /// <summary>Prefix of the failure of a run whose output matched <c>Command:FailOnOutput</c> (a denied permission).</summary>
+    public const string Denied = "worker_denied";
 
     /// <summary>Prefix of a task failure caused by the worker's step limit; the partial work is committed on the branch.</summary>
     public const string MaxSteps = "max_steps";

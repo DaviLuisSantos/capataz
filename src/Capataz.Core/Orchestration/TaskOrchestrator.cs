@@ -138,6 +138,9 @@ public sealed class TaskOrchestrator(
         cancellationToken.ThrowIfCancellationRequested();
         if (result.TimedOut)
             return Failed($"Worker timed out after {state.TimeoutSeconds}s; process tree killed.");
+        // The CLI ended its session on a denied permission: whatever it changed is not a result, and silence is not success.
+        if (result.FailureReason is not null)
+            return Failed($"{WorkerFailures.Denied}: {result.FailureReason}");
         // Nothing to commit, sync or verify: whatever the worktree holds is discarded with it.
         if (WorkerPrompts.IsReadOnly(state.Prompt))
             return ReadOnlyOutcome(result);
