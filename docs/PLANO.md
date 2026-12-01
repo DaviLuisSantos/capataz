@@ -239,6 +239,16 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   ✅ 01/12, outras tarefas: #19 (tradução no README) e #18 (aba com a tela Estatísticas aberta) saíram certas na primeira
   tentativa, US$ 0 no worker. A #18 custou US$ 0,335 em reparo e escalada por um comando de teste errado
   (`NODE_ENV=production` no ambiente: usar `npm ci --include=dev`). Falta retestar os Gemini.
+  ✅ 01/12, comparação em 5 tarefas reais (`dsh`, Antigravity Sonnet low, Codex; `--worker`, revisão às cegas; relatório
+  em `reports/Planejadores e executores por efetividade e economia.md`): aprovadas 2, 3 e 3 de 5; nota média 6,6, 6,3 e
+  3,4; tempo do worker em T1 a T3: ~4 min, 46 s e ~2,8 min. O Antigravity passou na tarefa grande, mas na T4 parou sem
+  alterar nada (2 de 2). Gemini 4 (reteste na #20): Carbon low e Hydrogen medium passaram, Carbon medium estourou o
+  limite, Hydrogen low não compilou; o Sonnet low segue melhor.
+  ✅ 01/12, causa da T4 e correção (`9fb7dc6`): o `agy` tentou comandos de leitura negados pela regra
+  (`-CaseSensitive:$false`, `Group-Object`), e a negação encerra a sessão. Regra ampliada e `Command:FailOnOutput`
+  (a negação reprova a tarefa com `worker_denied` e segue para o reparo); a T4 passou pelo Capataz (7 arquivos, testes
+  verdes). 💭 Uma execução. ❓ Um worker de outro tipo que termina sem alterar arquivo, mas com mensagem, ainda é
+  aprovado com aviso.
   ❓ Copilot continua sem teste.
 - [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo). → vira o item 2 da seção F.
 - [ ] Fila persistente (tarefas na fila se perdem num restart).
