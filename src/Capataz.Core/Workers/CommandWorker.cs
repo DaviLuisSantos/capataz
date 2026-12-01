@@ -64,6 +64,10 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
                 $"Worker '{name}': {{prompt}} cannot be passed to a batch file; use PromptOnStdin.");
         workingDirectory = RealPath.Resolve(workingDirectory);
         prompt = WorkerPrompts.EnsureEditOnly(prompt);
+        if (!string.IsNullOrWhiteSpace(options.Instructions))
+            prompt = options.Instructions.Trim() + "\n\n" + prompt;
+        if (string.IsNullOrWhiteSpace(settings?.Model) && !string.IsNullOrWhiteSpace(options.Model))
+            settings = new WorkerSettings(options.Model.Trim(), settings?.Effort);
 
         var spec = new ProcessSpec
         {

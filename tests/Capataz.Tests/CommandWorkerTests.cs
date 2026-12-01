@@ -10,18 +10,21 @@ public class CommandWorkerTests
     private static ValueTask Ignore(OutputLine line) => ValueTask.CompletedTask;
 
     /// <summary>A worker that runs a local script (cmd on Windows, sh elsewhere) placed in <paramref name="dir"/>.</summary>
-    private static CommandWorker Script(TempDir dir, string windows, string unix, bool promptOnStdin = true, params string[] args)
+    private static CommandWorker Script(TempDir dir, string windows, string unix, bool promptOnStdin = true, params string[] args) =>
+        new("local", ScriptOptions(dir, windows, unix, promptOnStdin, args));
+
+    private static CommandWorkerOptions ScriptOptions(TempDir dir, string windows, string unix, bool promptOnStdin, string[] args)
     {
         var isWindows = OperatingSystem.IsWindows();
         var file = Path.Combine(dir.Path, isWindows ? "worker.cmd" : "worker.sh");
         File.WriteAllText(file, isWindows ? "@echo off\r\n" + windows.Replace("\n", "\r\n") + "\r\n" : unix + "\n");
         string[] prefix = isWindows ? ["/d", "/c", @".\worker.cmd"] : ["worker.sh"];
-        return new CommandWorker("local", new CommandWorkerOptions
+        return new CommandWorkerOptions
         {
             Executable = isWindows ? "cmd" : "sh",
             Args = [.. prefix, .. args],
             PromptOnStdin = promptOnStdin,
-        });
+        };
     }
 
     [Fact]
@@ -80,6 +83,30 @@ public class CommandWorkerTests
         Assert.Equal(40, lines.Length);
         Assert.Equal("line 11", lines[0].Trim());
         Assert.Equal("line 50", lines[^1].Trim());
+    }
+
+    [Theory]
+    [InlineData(null, "configured")]
+    [InlineData("requested", "requested")]
+    public async Task Instructions_go_first_and_the_configured_model_fills_a_missing_one(string? requested, string expected)
+    {
+        using var dir = new TempDir();
+        var options = ScriptOptions(dir,
+            "echo args %*\nfindstr \"^\"",
+            "echo \"args $*\"\ncat",
+            promptOnStdin: true, args: ["{model}"]);
+        options.Instructions = "use only these commands";
+        options.Model = "configured";
+        var worker = new CommandWorker("local", options);
+
+        var result = await worker.RunAsync(dir.Path, "fix it", TimeSpan.FromSeconds(30), Ignore,
+            CancellationToken.None, requested is null ? null : new WorkerSettings(requested));
+
+        var message = result.FinalMessage!;
+        Assert.Contains("args " + expected, message);
+        Assert.True(message.IndexOf("use only these commands", StringComparison.Ordinal)
+            < message.IndexOf("fix it", StringComparison.Ordinal), message);
+        Assert.Contains(WorkerPrompts.EditOnly, message);
     }
 
     [Fact]
