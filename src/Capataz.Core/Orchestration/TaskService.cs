@@ -7,6 +7,7 @@ using Capataz.Core.Tasks;
 using Capataz.Core.Workers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Orchestration;
 
@@ -42,7 +43,8 @@ public abstract record DiffOutcome
 }
 
 /// <summary>Application service behind the HTTP API.</summary>
-public sealed class TaskService(IEventStore store, TaskQueue queue, WorkerRegistry workers, WorktreeManager worktrees, IBudgetGuard? budget = null)
+public sealed class TaskService(IEventStore store, TaskQueue queue, WorkerRegistry workers, WorktreeManager worktrees, IBudgetGuard? budget = null,
+    IOptions<CapatazOptions>? options = null)
 {
     public const int MaxTimeoutSeconds = 24 * 60 * 60;
 
@@ -59,7 +61,10 @@ public sealed class TaskService(IEventStore store, TaskQueue queue, WorkerRegist
             Error("worker", "A worker is required.");
         else if (workers.Find(request.Worker) is null)
             Error("worker", $"Unknown worker '{request.Worker}'. Available: {string.Join(", ", workers.Names.Order())}.");
-        if (request.TimeoutSeconds is not { } timeout || timeout < 1 || timeout > MaxTimeoutSeconds)
+        // An omitted value takes the subtask time limit, brought into the accepted range; a sent value is only validated.
+        var timeout = request.TimeoutSeconds
+            ?? Math.Clamp((options?.Value ?? new CapatazOptions()).SubtaskTimeoutSeconds, 1, MaxTimeoutSeconds);
+        if (timeout < 1 || timeout > MaxTimeoutSeconds)
             Error("timeoutSeconds", $"timeoutSeconds must be between 1 and {MaxTimeoutSeconds}.");
 
         string? repoRoot = null;
@@ -100,7 +105,7 @@ public sealed class TaskService(IEventStore store, TaskQueue queue, WorkerRegist
             request.Prompt!,
             workers.Find(request.Worker!)!.Name,
             request.TestCommand!,
-            request.TimeoutSeconds!.Value,
+            timeout,
             baseRef,
             baseCommit!,
             Model: string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
