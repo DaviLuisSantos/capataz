@@ -553,12 +553,13 @@ choice empty.
 | `Direct` | `false` | Never part of a plan (`claude`: `true`) |
 | `CheapRepair` | `false` | Informative: the repair ladder does not read it yet (`dsh`, `codex`: `true`) |
 | `AnswersInPlace` | `false` | May answer questions in the repository folder (`codex`: `true`; see "Direct answer") |
-| `Command` | unset | `{ Executable, Args, PromptOnStdin }`: runs a CLI as a worker. With a built-in name it replaces that worker |
+| `Command` | unset | `{ Executable, Args, PromptOnStdin, Model, Instructions }`: runs a CLI as a worker. With a built-in name it replaces that worker |
 
 A `Command` worker runs `Executable` in the worktree. `Args` accept `{dir}`, `{model}`, `{effort}` and `{prompt}`; an
 argument whose placeholder has no value is omitted (only that argument, so write `--model={model}`, not `--model` and
 `{model}` as two items). `PromptOnStdin` (default `true`) sends the prompt on standard input. On Windows, `{prompt}`
-with a `.cmd` or `.bat` executable is refused: use `PromptOnStdin`. The final message is the last 40 non-empty lines of
+with a `.cmd` or `.bat` executable is refused: use `PromptOnStdin`. `Model` fills `{model}` when the task asks for
+none (repair attempts included); `Instructions` is placed before every prompt. The final message is the last 40 non-empty lines of
 stdout; tokens and cost are not read, and Capataz adds no sandbox of its own. A run that neither changes a file nor
 answers fails with the last 5 lines of stderr in the reason.
 
@@ -578,7 +579,7 @@ Example with GitHub Copilot CLI (illustrative: not run against the real CLI, so 
 }
 ```
 
-Example with Google Antigravity CLI (`agy` 1.5.21, run on Windows):
+Example with Google Antigravity CLI (`agy` 1.5.21, on Windows):
 
 ```json
 {
@@ -596,9 +597,11 @@ Example with Google Antigravity CLI (`agy` 1.5.21, run on Windows):
             "--model={model}",
             "--effort={effort}",
             "--settings",
-            "{\"permissions\":{\"allow\":[\"command(regex:(Get-ChildItem|Get-Content|Select-String|Select-Object|Sort-Object|Measure-Object|Test-Path|Get-Location|ls|dir|cat|type)( [^;|&<>`$(){}\\r\\n]*)?( ?\\\\| ?(Get-ChildItem|Get-Content|Select-String|Select-Object|Sort-Object|Measure-Object|Test-Path|Get-Location|ls|dir|cat|type)( [^;|&<>`$(){}\\r\\n]*)?)*)\"]}}"
+            "{\"permissions\":{\"allow\":[\"command(regex:(Get-ChildItem|Get-Content|Select-String|Select-Object|Sort-Object|Measure-Object|Test-Path|Get-Location|ls|dir|cat|type)( ('[^'\\\\r\\\\n\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]*'|\\\\\\\"[^\\\\\\\"$`\\\\r\\\\n\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]*\\\\\\\"|[^;|&<>`$(){}'\\\\\\\"\\\\r\\\\n\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e])*)?( ?[|;] ?(Get-ChildItem|Get-Content|Select-String|Select-Object|Sort-Object|Measure-Object|Test-Path|Get-Location|ls|dir|cat|type)( ('[^'\\\\r\\\\n\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]*'|\\\\\\\"[^\\\\\\\"$`\\\\r\\\\n\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]*\\\\\\\"|[^;|&<>`$(){}'\\\\\\\"\\\\r\\\\n\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e])*)?)*)\"]}}"
           ],
-          "PromptOnStdin": true
+          "PromptOnStdin": true,
+          "Model": "claude-sonnet-5-5-low",
+          "Instructions": "Shell rules for this session: run_command accepts only Get-ChildItem, Get-Content, Select-String, Select-Object, Sort-Object, Measure-Object, Test-Path and Get-Location, joined by | or ;. Anything else is denied and ends the session at once: no rg, git or dotnet, and no parentheses, script blocks, variables or redirections outside quotes. To search file contents use: Get-ChildItem -Recurse -File -Include *.cs | Select-String -Pattern 'text'"
         }
       }
     }
@@ -606,11 +609,17 @@ Example with Google Antigravity CLI (`agy` 1.5.21, run on Windows):
 }
 ```
 
-Headless `agy` denies every command it cannot ask about: it exits `0` without changing files and writes the reason to
-stderr. The `--settings` rule allows read-only PowerShell commands, alone or piped into each other; writes, `;`, script
-blocks, variables and line breaks stay denied. On Windows the rule has to match the whole command line, so a command
-outside the list still ends the attempt, and the repair ladder takes over. The rule does not limit which paths those
-commands read. List the model names with `agy models`.
+Headless `agy` denies every command it cannot ask about, and one denial ends the session: it exits `0` without changing
+files and writes the reason to stderr. In the runs below the model also had no working search or list tool, so it needs
+the shell to find files. The `--settings` rule allows read-only PowerShell commands joined by `|` or `;`, with quoted
+arguments; writes, script blocks, parentheses, variables, line breaks and other commands (`rg` included: its `--pre`
+runs programs) stay denied. The rule does not limit which paths those commands read. `Instructions` tells the model
+those limits.
+
+With `claude-sonnet-5-5-low`, called directly (not through Capataz), a real change in this repository passed the tests
+in 2 of 2 runs with the instructions and this rule; 2 runs without the instructions changed
+nothing. The Gemini models failed the same change with an older rule and had no quota left for a rerun. List the model
+names with `agy models`.
 
 ### Routes
 

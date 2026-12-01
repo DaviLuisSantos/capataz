@@ -105,6 +105,12 @@ public sealed class CommandWorkerOptions
     public string Executable { get; set; } = "";
     public List<string> Args { get; set; } = [];
     public bool PromptOnStdin { get; set; } = true;
+
+    /// <summary>Fills {model} when the task asks for none (a repair attempt, for instance).</summary>
+    public string? Model { get; set; }
+
+    /// <summary>Text placed before every prompt: what this CLI needs to know about its own session.</summary>
+    public string? Instructions { get; set; }
 }
 
 public sealed class RouterOptions
