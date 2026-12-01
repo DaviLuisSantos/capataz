@@ -143,13 +143,15 @@ public sealed class JobScheduler(
     private const string NoChangesMarker = "without changing any file";
 
     /// <summary>
-    /// A rejected build, a worker that changed nothing or a worker stopped by its step limit is worth repairing;
+    /// A rejected build, a worker that changed nothing, one stopped by its step limit or one whose session ended on a denied
+    /// permission is worth repairing;
     /// timeouts, unknown workers and cancellation are not.
     /// </summary>
     private static bool IsRepairable(SubtaskOutcome outcome) =>
         outcome.Reason is { } reason
         && (reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal)
             || reason.StartsWith(WorkerFailures.MaxSteps, StringComparison.Ordinal)
+            || reason.StartsWith(WorkerFailures.Denied, StringComparison.Ordinal)
             || reason.Contains(NoChangesMarker, StringComparison.Ordinal));
 
     private async Task<Attempt> StartAsync(SubtaskRunRequest request, JobCreated job, CancellationToken ct)

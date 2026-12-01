@@ -111,6 +111,13 @@ public sealed class CommandWorkerOptions
 
     /// <summary>Text placed before every prompt: what this CLI needs to know about its own session.</summary>
     public string? Instructions { get; set; }
+
+    /// <summary>
+    /// Regular expression over each output line (stdout and stderr). A match fails the run, whatever the exit code and
+    /// the files changed; the group named <c>reason</c> (or the whole match) is the reason. For a CLI that ends its
+    /// session quietly when a permission is denied.
+    /// </summary>
+    public string? FailOnOutput { get; set; }
 }
 
 public sealed class RouterOptions

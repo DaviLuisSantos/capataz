@@ -132,6 +132,10 @@ revisor Claude por tarefa, só por leitura) e os testes originais do commit onde
 - T4, Antigravity: encerrou em 16 a 20 s com uma frase de intenção ("vou começar explorando o repositório") e sem
   alterar arquivo. O Capataz tratou como concluído sem alterações e mostrou "verified and approved", embora a
   verificação não tenha rodado (aviso "no files changed"). Um resultado assim passa como aprovado numa leitura rápida.
+  Causa (investigada depois): o `agy` tentou um comando de leitura que a regra de permissão negou (primeiro
+  `-CaseSensitive:$false`, depois `Group-Object`), e a negação encerra a sessão sem aviso quando já houve texto na
+  saída. Com a regra ampliada e a reprovação por negação (`FailOnOutput`), a T4 passou pelo Capataz: 7 arquivos, testes
+  verdes, 1m43s de worker (uma execução; não houve revisão às cegas desse diff).
 
 ### Limites
 
@@ -178,7 +182,7 @@ não cobriu as linhas com planejador.
 
 - **Prazo:** o `docs/PLANO.md` marca 09/12 para o downgrade do Max para o Pro, e a tabela de medição semanal que
   decidiria isso está vazia.
-- Por que o Antigravity encerra a T4 logo após anunciar a exploração (duas vezes), e se o Capataz deve reprovar um worker que termina sem alterar arquivo.
+- O Capataz ainda aprova um worker de outro tipo que termina sem alterar arquivo mas com mensagem; só a negação de permissão do `agy` passou a reprovar.
 - Preço do Codex a confirmar (issue #17).
 - Tamanho das cotas do Antigravity: desconhecido. A dos Gemini acabou durante os testes de 01/12, depois de várias
   execuções em paralelo; a do Sonnet seguiu disponível.
