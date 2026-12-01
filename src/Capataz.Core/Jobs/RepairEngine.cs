@@ -191,6 +191,8 @@ public sealed class RepairEngine(
                 throw new OperationCanceledException(ct);
             if (work.TimedOut)
                 return new AttemptResult(null, tokens, cost, [], "worker timed out");
+            if (work.FailureReason is not null)
+                return new AttemptResult(null, tokens, cost, [], $"{WorkerFailures.Denied}: {work.FailureReason}");
             // A repair stopped by the step limit still gets its partial work committed and verified: it may be enough,
             // and if not, the next attempt continues from it.
 

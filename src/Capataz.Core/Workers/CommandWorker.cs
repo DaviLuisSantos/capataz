@@ -12,6 +12,7 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
     private const int FinalMessageLines = 40;
     private const int ErrorTailLines = 5;
     private const int ErrorTailChars = 600;
+    private const int ReasonChars = 300;
 
     public string Name => name;
 
@@ -80,10 +81,14 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
 
         var tail = new Queue<string>();
         var errors = new Queue<string>();
+        var failOn = CompileFailOnOutput();
+        string? failure = null;
         var result = await ProcessRunner.RunAsync(
             spec,
             line =>
             {
+                if (failOn is not null && failure is null && MatchReason(failOn, line.Text) is { } matched)
+                    failure = matched;
                 if (!string.IsNullOrWhiteSpace(line.Text))
                 {
                     var (queue, limit) = line.Stream == OutputStream.StdOut
@@ -105,7 +110,39 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
             result.TimedOut,
             result.Cancelled,
             result.Duration,
-            ErrorTail: errors.Count > 0 ? Truncate(string.Join(' ', errors.Select(e => e.Trim()))) : null);
+            ErrorTail: errors.Count > 0 ? Truncate(string.Join(' ', errors.Select(e => e.Trim()))) : null,
+            FailureReason: failure);
+    }
+
+    private Regex? CompileFailOnOutput()
+    {
+        if (string.IsNullOrWhiteSpace(options.FailOnOutput))
+            return null;
+        try
+        {
+            return new Regex(options.FailOnOutput, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        }
+        catch (ArgumentException e)
+        {
+            throw new InvalidOperationException($"Worker '{name}': FailOnOutput is not a valid regular expression: {e.Message}");
+        }
+    }
+
+    private static string? MatchReason(Regex pattern, string text)
+    {
+        try
+        {
+            var match = pattern.Match(text);
+            if (!match.Success)
+                return null;
+            var group = match.Groups["reason"];
+            var found = group.Success ? group.Value : match.Value;
+            return found.Length <= ReasonChars ? found : found[..ReasonChars] + "…";
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return null;
+        }
     }
 
     private static string Truncate(string text) =>

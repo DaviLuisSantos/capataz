@@ -109,6 +109,34 @@ public class CommandWorkerTests
         Assert.Contains(WorkerPrompts.EditOnly, message);
     }
 
+    [Theory]
+    [InlineData("echo ok", @"permission check failed for (?<reason>.*)", null)]
+    [InlineData("echo permission check failed for cmd X", @"permission check failed for (?<reason>.*)", "cmd X")]
+    [InlineData("echo no match", "", null)]
+    public async Task Output_matching_FailOnOutput_fails_the_run_with_the_reason(string command, string pattern, string? expected)
+    {
+        using var dir = new TempDir();
+        var options = ScriptOptions(dir, command, command, promptOnStdin: false, args: []);
+        options.FailOnOutput = pattern;
+        var worker = new CommandWorker("local", options);
+
+        var result = await worker.RunAsync(dir.Path, "p", TimeSpan.FromSeconds(30), Ignore, CancellationToken.None);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(expected, result.FailureReason);
+    }
+
+    [Fact]
+    public async Task An_invalid_FailOnOutput_is_reported_when_the_worker_runs()
+    {
+        using var dir = new TempDir();
+        var options = ScriptOptions(dir, "echo x", "echo x", promptOnStdin: false, args: []);
+        options.FailOnOutput = "(";
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new CommandWorker("local", options).RunAsync(dir.Path, "p", TimeSpan.FromSeconds(30), Ignore, CancellationToken.None));
+    }
+
     [Fact]
     public async Task A_silent_run_keeps_the_tail_of_stderr()
     {

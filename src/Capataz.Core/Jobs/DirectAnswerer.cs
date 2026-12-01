@@ -212,6 +212,8 @@ public sealed class DirectAnswerer(
             return $"Worker timed out after {timeoutSeconds}s; process tree killed.";
         if (result.StepLimitHit)
             return $"{WorkerFailures.MaxSteps}: step limit reached";
+        if (result.FailureReason is not null)
+            return $"{WorkerFailures.Denied}: {result.FailureReason}";
         var answered = !string.IsNullOrWhiteSpace(answer);
         if (result.ExitCode != 0)
         {

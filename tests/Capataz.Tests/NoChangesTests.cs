@@ -69,6 +69,24 @@ public class NoChangesTests
         Assert.Equal(reason, events.Single(e => e.Type == EventTypes.TaskFailed).GetPayload<TaskFailed>().Reason);
     }
 
+    [Fact]
+    public async Task A_denied_permission_fails_the_subtask_even_with_files_changed_and_is_repaired()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2,
+            new FakeWorkerOptions { Name = "fake-denied", FailureReason = "permission check failed for rg x" });
+        var (jobId, job) = await h.CreateJobAsync(repo);
+
+        var result = await h.Scheduler.RunAsync(jobId, new Plan([S("A", "fake-denied")]), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(RepairKind.SubtaskNoChanges, Assert.Single(h.Repair.Calls).Kind);
+        var events = await h.SubtaskEventsAsync(jobId, "A");
+        Assert.DoesNotContain(events, e => e.Type is EventTypes.ChangesCommitted or EventTypes.VerifyStarted);
+        Assert.Equal("worker_denied: permission check failed for rg x",
+            events.Single(e => e.Type == EventTypes.TaskFailed).GetPayload<TaskFailed>().Reason);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("exit 1")]
