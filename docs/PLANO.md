@@ -227,6 +227,10 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   correção simples (`gemini-4-carbon-low`, 1 de 1) e a de três arquivos (sem `--model`, 3 de 3 depois de liberar
   pipes; os logs das duas últimas mostram o padrão da CLI, Gemini 4 Neon High), sem custo. A primeira tentativa de
   três arquivos, sem pipes na regra, escalou para o Claude (US$ 0,035).
+  ❌ 01/12, primeira tarefa real (issue #20, neste repositório): o worker e o reparo tentaram comandos com bloco
+  `{ }` e subexpressão `( )`, negados pela regra; o Claude resolveu (US$ 0,33). Em 3 chamadas diretas com a
+  instrução de não usar o terminal, nenhum comando foi tentado, mas nenhuma editou em 560 s; a repetição citando
+  as ferramentas de busca parou na cota individual do Antigravity, sem resultado.
   ❓ Copilot continua sem teste.
 - [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo). → vira o item 2 da seção F.
 - [ ] Fila persistente (tarefas na fila se perdem num restart).
