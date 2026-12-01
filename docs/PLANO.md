@@ -231,6 +231,9 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   `{ }` e subexpressão `( )`, negados pela regra; o Claude resolveu (US$ 0,33). Em 3 chamadas diretas com a
   instrução de não usar o terminal, nenhum comando foi tentado, mas nenhuma editou em 560 s; a repetição citando
   as ferramentas de busca parou na cota individual do Antigravity, sem resultado.
+  🔄 01/12, `claude-sonnet-5-5-low` pelo `agy`, com a lista de comandos aceitos no prompt e a regra ampliada (`;` e
+  aspas): a #20 passou nos testes em 2 de 2 (38 a 57 s) e o `medium` em 1 de 1, em chamadas diretas. Configurado com
+  `Command:Model` e `Command:Instructions`. Falta repetir pelo Capataz e retestar os Gemini (sem cota).
   ❓ Copilot continua sem teste.
 - [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo). → vira o item 2 da seção F.
 - [ ] Fila persistente (tarefas na fila se perdem num restart).
