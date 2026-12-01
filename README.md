@@ -53,7 +53,7 @@ Errors use `application/problem+json` (ProblemDetails; validation errors under `
 
 | Method | Path | Result |
 |---|---|---|
-| `POST` | `/tasks` | `202` + derived state. Body: `{ repoPath, prompt, worker, testCommand, timeoutSeconds, baseRef? }` |
+| `POST` | `/tasks` | `202` + derived state. Body: `{ repoPath, prompt, worker, testCommand, timeoutSeconds?, baseRef? }` |
 | `GET` | `/tasks/{id}` | Derived state |
 | `GET` | `/tasks/{id}/events` | Server-Sent Events (see below) |
 | `GET` | `/tasks/{id}/diff` | `text/x-diff` from the base commit to the task commit; `409` if nothing was committed |
@@ -61,7 +61,8 @@ Errors use `application/problem+json` (ProblemDetails; validation errors under `
 
 `repoPath` must be an absolute path inside a git work tree (it is normalised to the top level).
 `baseRef` defaults to `HEAD`. `timeoutSeconds` (1–86400) applies to the worker and, separately,
-to the test command. `worker` is `dsh`, `codex` or `claude` (or `fake` when enabled).
+to the test command; when omitted it is `Capataz:SubtaskTimeoutSeconds` (brought into that range).
+`worker` is `dsh`, `codex` or `claude` (or `fake` when enabled).
 
 ```powershell
 $body = @{ repoPath = "C:\src\myrepo"; prompt = "Make the tests pass"; worker = "codex";
