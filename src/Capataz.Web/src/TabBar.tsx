@@ -1,7 +1,7 @@
 import { statusOf } from './derive';
 import { baseName, clip, plural, usd2 } from './fmt';
 import {
-  MAX_PANES, budget, closeTab, drafts, escalatedFrom, focused, isDraft, liveSummary, newSession, openSession, panes, tabs, threadOfKey,
+  MAX_PANES, budget, closeTab, drafts, escalatedFrom, focused, isDraft, liveSummary, newSession, openSession, panes, statsOpen, tabs, threadOfKey,
 } from './store';
 import { sideOpen } from './Sidebar';
 import { Chip, Dot, Icon } from './ui';
@@ -9,8 +9,9 @@ import { Chip, Dot, Icon } from './ui';
 function Tab({ k }: { k: string }) {
   const draft = isDraft(k) ? drafts.value[k] : null;
   const thread = threadOfKey(k);
-  const visible = panes.value.includes(k);
-  const on = focused.value === k;
+  const stats = statsOpen.value;
+  const visible = !stats && panes.value.includes(k);
+  const on = !stats && focused.value === k;
 
   let label = 'Nova sessão';
   let tone = 'muted' as ReturnType<typeof statusOf>['tone'];
