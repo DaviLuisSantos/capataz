@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Capataz.Cli;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
@@ -245,6 +246,35 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         Assert.Equal("application/problem+json", missing.Content.Headers.ContentType?.MediaType);
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/tasks/does-not-exist/events")).StatusCode);
+    }
+}
+
+/// <summary>The CLI's <c>run --worker</c> against the real API, hosted in memory.</summary>
+public class CliSingleTaskTests
+{
+    [Fact]
+    public async Task Run_with_a_worker_creates_a_task_with_the_subtask_time_limit()
+    {
+        using var factory = new CapatazFactory();
+        factory.Settings["Capataz:SubtaskTimeoutSeconds"] = "123";
+        using var repo = await TempGitRepo.CreateAsync();
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var runner = new CliRunner(stdout, stderr, factory.Server.CreateHandler(), _ => Task.FromResult(false))
+        {
+            WorkingDirectory = repo.Path,
+            ReconnectDelay = TimeSpan.FromMilliseconds(10),
+        };
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+
+        var code = await runner.RunAsync(
+            ["run", "do it", "--worker", "fake", "--test", "git cat-file -e HEAD:FAKE_WORKER.txt"], cts.Token);
+
+        Assert.True(code == 0, $"exit {code}\n{stdout}\n{stderr}");
+        var store = factory.Services.GetRequiredService<IEventStore>();
+        var taskId = Assert.Single(await store.ListTaskIdsAsync());
+        var created = (await store.ReadAsync(taskId)).Single(e => e.Type == EventTypes.TaskCreated).GetPayload<TaskCreated>();
+        Assert.Equal(123, created.TimeoutSeconds);
     }
 }
 
