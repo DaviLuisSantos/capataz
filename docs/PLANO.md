@@ -249,7 +249,9 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   (a negação reprova a tarefa com `worker_denied` e segue para o reparo); a T4 passou pelo Capataz (7 arquivos, testes
   verdes). 💭 Uma execução. ❓ Um worker de outro tipo que termina sem alterar arquivo, mas com mensagem, ainda é
   aprovado com aviso.
-  ❓ Copilot continua sem teste.
+  ❓ Copilot continua sem teste: 01/12, o Copilot CLI 1.0.118 não libera nenhum modelo para a conta (plano individual por
+  cota educacional); o erro é "Model ... is not available" também no terminal do usuário. Aguarda um plano com modelos
+  liberados ou uma conta de organização.
 - [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo). → vira o item 2 da seção F.
 - [ ] Fila persistente (tarefas na fila se perdem num restart).
 - [ ] Enviar tarefa de uma máquina para outra; MCP; cliente desktop.
