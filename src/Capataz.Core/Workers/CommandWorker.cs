@@ -5,11 +5,13 @@ namespace Capataz.Core.Workers;
 
 /// <summary>
 /// Runs a CLI configured in <see cref="CommandWorkerOptions"/>. The final message is the tail of its stdout; tokens and
-/// cost are unknown.
+/// cost are unknown. The tail of stderr explains a run that produced nothing.
 /// </summary>
 public sealed partial class CommandWorker(string name, CommandWorkerOptions options) : IWorker, IExecutableWorker
 {
     private const int FinalMessageLines = 40;
+    private const int ErrorTailLines = 5;
+    private const int ErrorTailChars = 600;
 
     public string Name => name;
 
@@ -73,14 +75,18 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
         };
 
         var tail = new Queue<string>();
+        var errors = new Queue<string>();
         var result = await ProcessRunner.RunAsync(
             spec,
             line =>
             {
-                if (line.Stream == OutputStream.StdOut && !string.IsNullOrWhiteSpace(line.Text))
+                if (!string.IsNullOrWhiteSpace(line.Text))
                 {
-                    tail.Enqueue(line.Text);
-                    if (tail.Count > FinalMessageLines) tail.Dequeue();
+                    var (queue, limit) = line.Stream == OutputStream.StdOut
+                        ? (tail, FinalMessageLines)
+                        : (errors, ErrorTailLines);
+                    queue.Enqueue(line.Text);
+                    if (queue.Count > limit) queue.Dequeue();
                 }
 
                 return onProgress(line);
@@ -94,8 +100,12 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
             tail.Count > 0 ? string.Join('\n', tail) : null,
             result.TimedOut,
             result.Cancelled,
-            result.Duration);
+            result.Duration,
+            ErrorTail: errors.Count > 0 ? Truncate(string.Join(' ', errors.Select(e => e.Trim()))) : null);
     }
+
+    private static string Truncate(string text) =>
+        text.Length <= ErrorTailChars ? text : text[..ErrorTailChars] + "…";
 
     [GeneratedRegex(@"\{(dir|model|effort|prompt)\}")]
     private static partial Regex Placeholder();

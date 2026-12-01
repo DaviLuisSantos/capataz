@@ -558,7 +558,8 @@ A `Command` worker runs `Executable` in the worktree. `Args` accept `{dir}`, `{m
 argument whose placeholder has no value is omitted (only that argument, so write `--model={model}`, not `--model` and
 `{model}` as two items). `PromptOnStdin` (default `true`) sends the prompt on standard input. On Windows, `{prompt}`
 with a `.cmd` or `.bat` executable is refused: use `PromptOnStdin`. The final message is the last 40 non-empty lines of
-stdout; tokens and cost are not read, and Capataz adds no sandbox of its own.
+stdout; tokens and cost are not read, and Capataz adds no sandbox of its own. A run that neither changes a file nor
+answers fails with the last 5 lines of stderr in the reason.
 
 Example with GitHub Copilot CLI (illustrative: not run against the real CLI, so check the flags of your version):
 

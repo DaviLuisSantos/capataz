@@ -162,10 +162,10 @@ public sealed class TaskOrchestrator(
             if (result.StepLimitHit)
                 return StepLimitFailure(report.Message);
             if (result.ExitCode != 0)
-                return Failed($"Worker exited with code {result.ExitCode} without changing any file.");
+                return Failed(WithErrorTail($"Worker exited with code {result.ExitCode} without changing any file.", result));
             // An answer without changes is a legitimate result (nothing needed to change); silence is not.
             return string.IsNullOrWhiteSpace(report.Message)
-                ? Failed("Worker finished without changing any file.")
+                ? Failed(WithErrorTail("Worker finished without changing any file.", result))
                 : new Terminal(EventTypes.TaskCompleted,
                     new TaskCompleted(true, false, WorkerFailures.NoChangesWarning, NoChanges: true, Partial: report.Partial));
         }
@@ -185,6 +185,9 @@ public sealed class TaskOrchestrator(
         return new Terminal(EventTypes.TaskCompleted,
             new TaskCompleted(passed, true, warning, Partial: passed ? report.Partial : null));
     }
+
+    private static string WithErrorTail(string reason, WorkerResult result) =>
+        result.ErrorTail is null ? reason : $"{reason} Worker stderr: {result.ErrorTail}";
 
     /// <summary>
     /// The shared worktree for a read-only task with nothing to merge; null when the task needs one of its own (also
