@@ -41,6 +41,7 @@ significa passar na verificação da tarefa, não passar por revisão.
 | Antigravity, Sonnet Low (configuração final) | 7 de 7 | cerca de 40 s ou menos | cota da assinatura | só #18, #19 e #20, com repetições |
 | Antigravity, Gemini 4 (reteste com a configuração nova) | 2 de 4 variantes na #20 | ver abaixo | cota da assinatura | antes, falhou na única tarefa real |
 | Codex | 2 de 2 | cerca de 68 s | cota do ChatGPT Go | amostra pequena demais |
+| GitHub Copilot CLI | não testado | não testado | não testado | a conta não tem modelos liberados na CLI (ver "Em aberto") |
 | Claude (reparo e escalada) | resolve parte das falhas | não comparado | cerca de US$ 0,20 em média (0,03 a 0,68) | só como último degrau |
 
 Ressalvas do 7 de 7: os pedidos foram escritos com detalhes que ajudam o executor, não houve revisão às cegas, e um dos
@@ -184,6 +185,13 @@ não cobriu as linhas com planejador.
   decidiria isso está vazia.
 - O Capataz ainda aprova um worker de outro tipo que termina sem alterar arquivo mas com mensagem; só a negação de permissão do `agy` passou a reprovar.
 - Preço do Codex a confirmar (issue #17).
+- **GitHub Copilot CLI sem teste (01/12):** a conta é `individual` por cota educacional, com cobrança por token. Na CLI
+  (1.0.118, depois de atualizar e refazer o login), todos os modelos respondem "not available", inclusive no terminal do
+  usuário. O catálogo da API lista `gpt-5.6-luna`, `gpt-6-luna`, `mai-code-1.1-flash`, `mai-code-2-flash`, `kimi-k3`,
+  `claude-haiku-4.5` e `gpt-4.1` como permitidos, mas nenhum vem habilitado no seletor. Para testar como worker é preciso
+  um plano com modelos liberados (Pro ou superior) ou uma conta de organização; a CLI também aceita modelos próprios (BYOK),
+  o que não testaria o serviço Copilot. As permissões já mapeadas para o worker: `--allow-tool=write` para editar,
+  `--deny-tool` e `--no-ask-user` para o resto, e `--usage-output-file` para tokens e créditos.
 - Tamanho das cotas do Antigravity: desconhecido. A dos Gemini acabou durante os testes de 01/12, depois de várias
   execuções em paralelo; a do Sonnet seguiu disponível.
 
