@@ -83,6 +83,22 @@ public class CommandWorkerTests
     }
 
     [Fact]
+    public async Task A_silent_run_keeps_the_tail_of_stderr()
+    {
+        using var dir = new TempDir();
+        var worker = Script(dir,
+            "for /l %%i in (1,1,8) do echo error %%i 1>&2",
+            "i=1; while [ $i -le 8 ]; do echo \"error $i\" >&2; i=$((i+1)); done",
+            promptOnStdin: false);
+
+        var result = await worker.RunAsync(dir.Path, "p", TimeSpan.FromSeconds(30), Ignore, CancellationToken.None);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Null(result.FinalMessage);
+        Assert.Equal("error 4 error 5 error 6 error 7 error 8", result.ErrorTail);
+    }
+
+    [Fact]
     public async Task Timeout_is_reported()
     {
         using var dir = new TempDir();
