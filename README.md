@@ -668,44 +668,43 @@ Limits:
 - A new write to a file that was already modified does not change `git status` and is not detected.
 - Editing the repository while the answer runs makes the job fail.
 
-## Telemetria
+## Telemetry
 
-O consumo e o custo saem do log de eventos. O período é, por padrão, o mês atual (UTC), e os custos são
-estimativas.
+Usage and cost come from the event log. The period defaults to the current month (UTC), and costs are estimates.
 
-| Comando | Endpoint | O que mostra |
+| Command | Endpoint | What it shows |
 |---|---|---|
-| `capataz stats [--from D] [--to D]` | `GET /stats?from=&to=` | Pedidos e aprovação; totais por papel, worker e dia; lead e rotas |
-| `capataz stats --advisor [--from D] [--to D]` | `GET /stats/advisor?from=&to=` | Concordância do assessor (ver "Rule advisor") |
-| `capataz budget` | `GET /budget` | Dinheiro do mês, equivalente de assinatura e chamadas do Claude no dia e na semana, com os limites |
-| (barra lateral da Web UI) | `GET /claude/usage`, `GET /codex/usage` | Cotas das assinaturas |
+| `capataz stats [--from D] [--to D]` | `GET /stats?from=&to=` | Requests and approval; totals by role, worker and day; lead and routes |
+| `capataz stats --advisor [--from D] [--to D]` | `GET /stats/advisor?from=&to=` | Advisor agreement (see "Rule advisor") |
+| `capataz budget` | `GET /budget` | Money for the month, subscription equivalent and Claude calls for the day and the week, with the limits |
+| (Web UI sidebar) | `GET /claude/usage`, `GET /codex/usage` | Subscription quotas |
 
-`D` é uma data `yyyy-MM-dd`. Uma tentativa de reparo cancelada também entra nos totais: ela grava `repair.finished`
-com `succeeded: false`, `reason: "cancelled"` e os tokens e o custo parciais conhecidos.
+`D` is a `yyyy-MM-dd` date. A cancelled repair attempt also counts in the totals: it writes `repair.finished`
+with `succeeded: false`, `reason: "cancelled"` and the partial tokens and cost known so far.
 
-**Tela Estatísticas.** O link **Estatísticas**, na barra lateral da Web UI (ou `#/estatisticas`), abre a visão do mês
-escolhido (UTC): pedidos e aprovação, dinheiro e equivalente de assinatura, chamadas e tokens, tabelas por papel,
-worker e dia, cache e chamadas sem dados de uso, lead, rotas e assessor. O bloco de orçamento e cotas mostra sempre o
-estado atual, seja qual for o mês.
+**Statistics screen.** The **Estatísticas** link (the UI label is in Portuguese) in the Web UI sidebar (or
+`#/estatisticas`) opens the view for the chosen month (UTC): requests and approval, money and subscription equivalent,
+calls and tokens, tables by role, worker and day, cache and calls without usage data, lead, routes and advisor. The
+budget and quotas block always shows the current state, whatever the month.
 
-**Cache e chamadas sem uso.** Cada total de `/stats` traz `cachedInputTokens` (entrada lida do cache),
-`cacheWriteInputTokens` (entrada escrita no cache) e `callsWithoutUsage` (chamadas que não registraram tokens: contam
-em `calls`, mas somam zero tokens, então os totais podem estar subestimados). No `capataz stats` eles aparecem como
-`cache read X, write Y` e, quando há alguma, `N without usage data`.
+**Cache and calls without usage.** Each `/stats` total carries `cachedInputTokens` (input read from the cache),
+`cacheWriteInputTokens` (input written to the cache) and `callsWithoutUsage` (calls that did not record tokens: they
+count in `calls` but add zero tokens, so the totals may be underestimated). In `capataz stats` they appear as
+`cache read X, write Y` and, when there are any, `N without usage data`.
 
-**Custo do Codex** (`Capataz:CodexPrice`). O worker `codex` usa assinatura; Capataz estima o custo de cada execução
-que informa tokens e o soma ao equivalente de assinatura, não ao dinheiro. O padrão, em USD por milhão de tokens, é
-`CachedInputPerMillion` 0.10, `InputPerMillion` 2 e `OutputPerMillion` 10, sem multiplicador de pico. **É uma
-estimativa a confirmar** (preço tomado do GPT-6.2 Sol): ajuste-o ao valor vigente. A estimativa não cobre o lead
-Codex.
+**Codex cost** (`Capataz:CodexPrice`). The `codex` worker uses a subscription; Capataz estimates the cost of each run
+that reports tokens and adds it to the subscription equivalent, not to money. The default, in USD per million tokens,
+is `CachedInputPerMillion` 0.10, `InputPerMillion` 2 and `OutputPerMillion` 10, with no peak multiplier. **This is an
+estimate to be confirmed** (price taken from GPT-6.2 Sol): adjust it to the current value. The estimate does not cover
+the Codex lead.
 
-**Log do servidor.** Além do console, o servidor grava em `<DataDirectory>/logs/server.log`, com os mesmos filtros de
-nível do host. Cada linha é `yyyy-MM-ddTHH:mm:ss.fffZ LEVEL Categoria: mensagem`, seguida da exceção, se houver. Ao
-passar de 5 MB o arquivo vira `server.log.1` (só um é mantido). Se o servidor iniciado pela CLI não subir, olhe esse
-arquivo.
+**Server log.** Besides the console, the server writes to `<DataDirectory>/logs/server.log`, with the same level
+filters as the host. Each line is `yyyy-MM-ddTHH:mm:ss.fffZ LEVEL Category: message`, followed by the exception, if
+any. When it exceeds 5 MB the file becomes `server.log.1` (only one is kept). If the server started by the CLI does not
+come up, look at that file.
 
-**Exemplo de orçamento** em `<DataDirectory>/config.json` (no Windows, `%LOCALAPPDATA%\Capataz\config.json`), lido na
-subida do servidor. Sem `Budget` não há limite; o significado de cada limite está em **Budget**, acima.
+**Budget example** in `<DataDirectory>/config.json` (on Windows, `%LOCALAPPDATA%\Capataz\config.json`), read when the
+server starts. Without `Budget` there is no limit; the meaning of each limit is under **Budget**, above.
 
 ```json
 {
