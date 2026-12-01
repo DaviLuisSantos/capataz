@@ -233,7 +233,12 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   as ferramentas de busca parou na cota individual do Antigravity, sem resultado.
   🔄 01/12, `claude-sonnet-5-5-low` pelo `agy`, com a lista de comandos aceitos no prompt e a regra ampliada (`;` e
   aspas): a #20 passou nos testes em 2 de 2 (38 a 57 s) e o `medium` em 1 de 1, em chamadas diretas. Configurado com
-  `Command:Model` e `Command:Instructions`. Falta repetir pelo Capataz e retestar os Gemini (sem cota).
+  `Command:Model` e `Command:Instructions`.
+  ✅ 01/12, pelo Capataz (`5888ac6`): a #20, a partir de `6623cd6`, passou na primeira tentativa, sem escalada, US$ 0,
+  2m56s.
+  ✅ 01/12, outras tarefas: #19 (tradução no README) e #18 (aba com a tela Estatísticas aberta) saíram certas na primeira
+  tentativa, US$ 0 no worker. A #18 custou US$ 0,335 em reparo e escalada por um comando de teste errado
+  (`NODE_ENV=production` no ambiente: usar `npm ci --include=dev`). Falta retestar os Gemini.
   ❓ Copilot continua sem teste.
 - [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo). → vira o item 2 da seção F.
 - [ ] Fila persistente (tarefas na fila se perdem num restart).
