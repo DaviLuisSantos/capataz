@@ -1,11 +1,13 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Capataz.Core.Processes;
 
 namespace Capataz.Core.Workers;
 
 /// <summary>
-/// Runs a CLI configured in <see cref="CommandWorkerOptions"/>. The final message is the tail of its stdout; tokens and
-/// cost are unknown. The tail of stderr explains a run that produced nothing.
+/// Runs a CLI configured in <see cref="CommandWorkerOptions"/>. The final message is the tail of its stdout. Tokens are
+/// read only from Antigravity's stream-json events; cost is unknown. The tail of stderr explains a run that produced
+/// nothing.
 /// </summary>
 public sealed partial class CommandWorker(string name, CommandWorkerOptions options) : IWorker, IExecutableWorker
 {
@@ -83,12 +85,20 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
         var errors = new Queue<string>();
         var failOn = CompileFailOnOutput();
         string? failure = null;
+        TokenUsage? steps = null;
+        TokenUsage? total = null;
         var result = await ProcessRunner.RunAsync(
             spec,
             line =>
             {
                 if (failOn is not null && failure is null && MatchReason(failOn, line.Text) is { } matched)
                     failure = matched;
+                if (line.Stream == OutputStream.StdOut && ReadUsage(line.Text) is { } read)
+                {
+                    if (read.Final) total = read.Usage;
+                    else steps = steps?.Add(read.Usage) ?? read.Usage;
+                }
+
                 if (!string.IsNullOrWhiteSpace(line.Text))
                 {
                     var (queue, limit) = line.Stream == OutputStream.StdOut
@@ -105,13 +115,49 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
 
         return new WorkerResult(
             result.ExitCode,
-            Tokens: null,
+            // The steps cover a run that ended before its result event (timeout, cancellation).
+            Tokens: total ?? steps,
             tail.Count > 0 ? string.Join('\n', tail) : null,
             result.TimedOut,
             result.Cancelled,
             result.Duration,
             ErrorTail: errors.Count > 0 ? Truncate(string.Join(' ', errors.Select(e => e.Trim()))) : null,
             FailureReason: failure);
+    }
+
+    /// <summary>
+    /// Usage of an Antigravity stream-json line: a step's, or the whole run's in the result event (<c>Final</c>). Its
+    /// input_tokens leaves the cache reads out, so they are added back. Null for any other line.
+    /// </summary>
+    private static (TokenUsage Usage, bool Final)? ReadUsage(string text)
+    {
+        if (!text.StartsWith('{') || !text.Contains("\"usage\"", StringComparison.Ordinal))
+            return null;
+        try
+        {
+            using var json = JsonDocument.Parse(text);
+            var root = json.RootElement;
+            if (!root.TryGetProperty("event", out var kind) || kind.ValueKind != JsonValueKind.String)
+                return null;
+            var name = kind.GetString();
+            if (name is not ("step_update" or "result")
+                || !root.TryGetProperty(name, out var body) || body.ValueKind != JsonValueKind.Object
+                || !body.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object)
+                return null;
+
+            long Count(string property) =>
+                usage.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Number
+                    && value.TryGetInt64(out var number) ? number : 0;
+
+            var cached = Count("cache_read_tokens");
+            return (new TokenUsage(
+                Count("input_tokens") + cached, cached, 0, Count("output_tokens"), Count("thinking_tokens")),
+                name == "result");
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private Regex? CompileFailOnOutput()
