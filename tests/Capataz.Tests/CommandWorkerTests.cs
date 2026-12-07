@@ -110,6 +110,30 @@ public class CommandWorkerTests
     }
 
     [Theory]
+    [InlineData(true, 1100, 1000, 70)]
+    [InlineData(false, 330, 300, 30)]
+    public async Task Reads_antigravity_usage_from_the_result_or_else_from_the_steps(
+        bool finished, long input, long cached, long output)
+    {
+        using var dir = new TempDir();
+        List<string> lines =
+        [
+            """{"event":"step_update","step_update":{"usage":{"input_tokens":10,"output_tokens":10,"cache_read_tokens":100}}}""",
+            """{"event":"step_update","step_update":{"usage":{"input_tokens":20,"output_tokens":20,"cache_read_tokens":200}}}""",
+            """{"event":"step_update","step_update":{"state":"DONE"}}""",
+            """{"usage": broken""",
+        ];
+        if (finished)
+            lines.Add("""{"event":"result","result":{"usage":{"input_tokens":100,"output_tokens":70,"cache_read_tokens":1000}}}""");
+        File.WriteAllLines(Path.Combine(dir.Path, "out.jsonl"), lines);
+        var worker = Script(dir, "type out.jsonl", "cat out.jsonl", promptOnStdin: false);
+
+        var result = await worker.RunAsync(dir.Path, "p", TimeSpan.FromSeconds(30), Ignore, CancellationToken.None);
+
+        Assert.Equal(new TokenUsage(input, cached, 0, output, 0), result.Tokens);
+    }
+
+    [Theory]
     [InlineData("echo ok", @"permission check failed for (?<reason>.*)", null)]
     [InlineData("echo permission check failed for cmd X", @"permission check failed for (?<reason>.*)", "cmd X")]
     [InlineData("echo no match", "", null)]
