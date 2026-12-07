@@ -561,7 +561,8 @@ argument whose placeholder has no value is omitted (only that argument, so write
 with a `.cmd` or `.bat` executable is refused: use `PromptOnStdin`. `Model` fills `{model}` when the task asks for
 none (repair attempts included); `Instructions` is placed before every prompt. `FailOnOutput` is a regular expression tried on each output
 line: a match fails the run with the text of its `reason` group (or the match), whatever the exit code. The final message is the last 40 non-empty lines of
-stdout; tokens and cost are not read, and Capataz adds no sandbox of its own. A run that neither changes a file nor
+stdout. Tokens are read only from Antigravity's `stream-json` events (the `result` total, or the sum of the steps when
+the run ends before it); cost is not read, and Capataz adds no sandbox of its own. A run that neither changes a file nor
 answers fails with the last 5 lines of stderr in the reason.
 
 Example with GitHub Copilot CLI (illustrative: not run against the real CLI, so check the flags of your version):
