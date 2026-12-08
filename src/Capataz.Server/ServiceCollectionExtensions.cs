@@ -97,6 +97,9 @@ public static class ServiceCollectionExtensions
             .. sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Workers
                 .Where(w => w.Value.Command is not null)
                 .Select(w => new CommandWorker(w.Key, w.Value.Command!)),
+            .. sp.GetRequiredService<IOptions<CapatazOptions>>().Value.AcpWorkers
+                .Where(w => !string.IsNullOrWhiteSpace(w.Value.Executable))
+                .Select(w => new AcpWorker(w.Key, w.Value, sp.GetRequiredService<TimeProvider>())),
         ]));
         services.AddSingleton<IWorkerCatalog, WorkerCatalog>();
         // One instance: it holds the Claude call reservations of the running repairs.
@@ -201,6 +204,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<UsageWarmUpHostedService>();
         services.AddHostedService<TaskRunnerHostedService>();
         services.AddHostedService<JobRunnerHostedService>();
+        services.AddHostedService<WebhookNotifierService>();
         return services;
     }
 
