@@ -62,9 +62,14 @@ public static class WorkerDefaults
 
     public static WorkerEntry Resolve(string name, CapatazOptions options)
     {
+        var acp = options.AcpWorkers.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
         var entry = Defaults.FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase))
-            ?? new WorkerEntry(name, "another worker.", WorkerBilling.Subscription, false, false, [], [], 50, null,
-                false, false, false, false);
+            ?? (acp is not null
+                ? new WorkerEntry(name, acp.Description ?? "ACP worker.", WorkerBilling.Subscription, Shell: true, Network: true,
+                    Models: [], Efforts: [], CostRank: acp.CostRank, QuotaSource: null, NeedsPlan: false, Direct: false,
+                    CheapRepair: acp.CheapRepair, AnswersInPlace: false)
+                : new WorkerEntry(name, "another worker.", WorkerBilling.Subscription, false, false, [], [], 50, null,
+                    false, false, false, false));
 
         var o = options.Workers.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
         if (o is null) return entry;
@@ -94,7 +99,11 @@ public static class WorkerDefaults
 
     /// <summary>dsh, codex, claude and the configured ones.</summary>
     public static IReadOnlyList<string> KnownNames(CapatazOptions options) =>
-        Defaults.Select(d => d.Name).Concat(options.Workers.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        Defaults.Select(d => d.Name)
+            .Concat(options.AcpWorkers.Keys)
+            .Concat(options.Workers.Keys)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 }
 
 /// <summary>

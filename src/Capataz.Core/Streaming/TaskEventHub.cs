@@ -32,10 +32,19 @@ public sealed class TaskEventHub
     private readonly Lock _gate = new();
     private readonly Dictionary<string, List<Channel<StreamEvent>>> _taskSubscribers = new();
     private readonly Dictionary<string, List<Channel<StreamEvent>>> _jobSubscribers = new();
+    private readonly List<Channel<StreamEvent>> _globalSubscribers = [];
 
     public Subscription Subscribe(string taskId) => Add(_taskSubscribers, taskId);
 
     public Subscription SubscribeJob(string jobId) => Add(_jobSubscribers, jobId);
+
+    public Subscription SubscribeAll()
+    {
+        var channel = Channel.CreateUnbounded<StreamEvent>(new UnboundedChannelOptions { SingleWriter = false, SingleReader = true });
+        lock (_gate)
+            _globalSubscribers.Add(channel);
+        return new Subscription(this, null, "", channel);
+    }
 
     private Subscription Add(Dictionary<string, List<Channel<StreamEvent>>> map, string key)
     {
@@ -59,17 +68,23 @@ public sealed class TaskEventHub
                 all.AddRange(taskList);
             if (e.JobId is not null && _jobSubscribers.TryGetValue(e.JobId, out var jobList))
                 all.AddRange(jobList);
+            if (_globalSubscribers.Count > 0)
+                all.AddRange(_globalSubscribers);
             targets = [.. all];
         }
         foreach (var c in targets)
             c.Writer.TryWrite(e);
     }
 
-    private void Unsubscribe(Dictionary<string, List<Channel<StreamEvent>>> map, string key, Channel<StreamEvent> channel)
+    private void Unsubscribe(Dictionary<string, List<Channel<StreamEvent>>>? map, string key, Channel<StreamEvent> channel)
     {
         lock (_gate)
         {
-            if (map.TryGetValue(key, out var list))
+            if (map is null)
+            {
+                _globalSubscribers.Remove(channel);
+            }
+            else if (map.TryGetValue(key, out var list))
             {
                 list.Remove(channel);
                 if (list.Count == 0)
@@ -81,7 +96,7 @@ public sealed class TaskEventHub
 
     public sealed class Subscription(
         TaskEventHub hub,
-        Dictionary<string, List<Channel<StreamEvent>>> map,
+        Dictionary<string, List<Channel<StreamEvent>>>? map,
         string key,
         Channel<StreamEvent> channel) : IDisposable
     {

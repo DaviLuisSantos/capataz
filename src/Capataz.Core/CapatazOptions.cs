@@ -88,6 +88,10 @@ public sealed class CapatazOptions
     public StuckDetectionOptions StuckDetection { get; set; } = new();
 
     public CriticOptions Critic { get; set; } = new();
+
+    public Dictionary<string, AcpWorkerOptions> AcpWorkers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public List<WebhookNotifierOptions> Notifiers { get; set; } = [];
 }
 
 public sealed class CircuitBreakerOptions
@@ -115,6 +119,29 @@ public sealed class CriticOptions
     public bool AutoRepairBlocking { get; set; } = false;
     public int TimeoutSeconds { get; set; } = 120;
     public int MaxDiffChars { get; set; } = 24000;
+}
+
+public sealed class AcpWorkerOptions
+{
+    public string Executable { get; set; } = "";
+    public List<string> Arguments { get; set; } = [];
+    public Dictionary<string, string> Environment { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public int? TimeoutSeconds { get; set; }
+    public string? Model { get; set; }
+    public int CostRank { get; set; } = 20;
+    public bool CheapRepair { get; set; } = true;
+    public string? Description { get; set; }
+}
+
+public sealed class WebhookNotifierOptions
+{
+    public string Name { get; set; } = "webhook";
+    public string Url { get; set; } = "";
+    /// <summary>json, discord or slack.</summary>
+    public string Format { get; set; } = "json";
+    public List<string> Events { get; set; } = ["job.completed", "job.failed", "job.cancelled"];
+    public Dictionary<string, string> Headers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public int TimeoutSeconds { get; set; } = 10;
 }
 
 /// <summary>Everything null = the catalog default.</summary>
