@@ -155,7 +155,7 @@ function Choice<T extends string>({ label, title, value, options, onChange, disa
 }
 
 function Metrics({ thread }: { thread: Thread | null }) {
-  if (!thread) return <div class="metrics mono">Enter envia · Shift+Enter quebra a linha · / comandos · Ctrl+K nova sessão</div>;
+  if (!thread) return <div class="metrics mono">Enter envia · Shift+Enter quebra a linha · / comandos · Ctrl+K busca · Alt+N nova</div>;
   const j: JobState | null = jobData.value[liveSummary(thread.last).id]?.j ?? null;
   if (!j) return null;
   const all = thread.jobs.map((s) => jobData.value[s.id]?.j).filter((x): x is JobState => !!x);

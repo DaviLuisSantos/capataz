@@ -1,8 +1,8 @@
 import { statusOf } from './derive';
 import { baseName, clip, dec2, norm, plural, unique, usd2 } from './fmt';
 import {
-  MAX_PANES, addToGrid, budget, closeTab, drafts, escalatedFrom, focused, isDraft, layoutMode, liveSummary, newSession,
-  openSession, panes, setLayoutMode, sidebarCollapsed, statsOpen, tabs, threadOfKey, toggleSidebar,
+  MAX_PANES, addToGrid, boardOpen, budget, closeTab, drafts, escalatedFrom, focused, isDraft, layoutMode, liveSummary, newSession,
+  openSession, panes, setLayoutMode, sidebarCollapsed, statsOpen, tabs, threadOfKey, toggleSidebar, unread,
 } from './store';
 import { sideOpen } from './Sidebar';
 import type { LayoutMode } from './types';
@@ -11,9 +11,10 @@ import { Chip, Dot, Icon } from './ui';
 function Tab({ k, showProj }: { k: string; showProj: boolean }) {
   const draft = isDraft(k) ? drafts.value[k] : null;
   const thread = threadOfKey(k);
-  const stats = statsOpen.value;
-  const visible = !stats && panes.value.includes(k);
-  const on = !stats && focused.value === k;
+  const screenOpen = statsOpen.value || boardOpen.value;
+  const visible = !screenOpen && panes.value.includes(k);
+  const on = !screenOpen && focused.value === k;
+  const unreadTone = unread.value[k];
 
   let label = 'Nova sessão';
   let tone = 'muted' as ReturnType<typeof statusOf>['tone'];
@@ -29,11 +30,11 @@ function Tab({ k, showProj }: { k: string; showProj: boolean }) {
   const proj = showProj && repoPath ? baseName(repoPath) : null;
 
   return (
-    <div class={`tab${on ? ' on' : ''}${visible ? ' vis' : ''}`} role="presentation"
+    <div class={`tab${on ? ' on' : ''}${visible ? ' vis' : ''}${unreadTone && !on ? ' unread' : ''}`} role="presentation"
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeTab(k); } }}>
       <button type="button" class="tab-main" title={thread?.jobs[0].prompt ?? label} aria-current={on ? 'true' : undefined}
         onClick={(e) => openSession(k, e.shiftKey || e.ctrlKey || e.metaKey)}>
-        <Dot tone={tone} />
+        <Dot tone={unreadTone && !on ? unreadTone : tone} />
         {proj && <span class="tab-proj">{proj}</span>}
         <span class="tab-label">{label}</span>
       </button>
@@ -91,7 +92,7 @@ export function TabBar() {
       </button>
       <div class="tabs" role="tablist" aria-label="Sessões abertas">
         {tabs.value.map((k) => <Tab key={k} k={k} showProj={showProj} />)}
-        <button type="button" class="tab-new" title="Nova sessão (Ctrl+K)" aria-label="Nova sessão" onClick={() => newSession()}>
+        <button type="button" class="tab-new" title="Nova sessão (Alt+N)" aria-label="Nova sessão" onClick={() => newSession()}>
           <Icon name="plus" size={14} />
         </button>
       </div>

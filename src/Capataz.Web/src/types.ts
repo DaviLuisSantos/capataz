@@ -230,6 +230,7 @@ export interface LogLine {
 }
 
 export type Tone = 'ok' | 'run' | 'bad' | 'warn' | 'info' | 'muted';
+export type AttentionKind = 'running' | 'needs_attention' | 'ready_merge' | 'idle';
 
 export interface Thread {
   rootId: string;
