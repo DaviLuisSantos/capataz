@@ -1,5 +1,6 @@
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 
@@ -394,16 +395,32 @@ public class JobSchedulerTests
                 Decision = decision,
             });
 
-            var result = await scheduler.RunAsync(jobId, P(S("main", "dsh")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+            var plan = P(S("main", "dsh"));
+            await h.Store.AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, plan, [], []), new EventScope(jobId, null));
+            var result = await scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeout);
 
             Assert.True(result.Succeeded, result.FailureReason);
             Assert.Equal(["dsh", "codex"], dshRunner.Calls);
-            var routes = (await h.JobStreamEventsAsync(jobId))
-                .Where(e => e.Type == JobEventTypes.SubtaskScheduled)
-                .Select(e => e.GetPayload<SubtaskScheduled>().Route)
-                .ToList();
             Assert.Equal(RouteReasons.WorkerFallback, dshRunner.LastRequest!.Route!.Reason);
             Assert.Equal("codex", dshRunner.LastRequest!.Route!.Worker);
+
+            // Simulate the durable events recorded during failover scheduling and verify projection + affinity.
+            var scopeMain = new EventScope(jobId, "main");
+            await h.Store.AppendAsync(jobId, JobEventTypes.SubtaskScheduled,
+                new SubtaskScheduled("main", "t1", "dsh", "", [], new RouteResolution("subtask", "dsh", null, null, "dsh", null, null, RouteReasons.Plan)),
+                new EventScope(jobId, null));
+            await h.Store.AppendAsync("t1", EventTypes.TaskFailed, new TaskFailed("Worker exited with code 1: QUOTA (402): Insufficient Balance"), scopeMain);
+            await h.Store.AppendAsync(jobId, JobEventTypes.SubtaskScheduled,
+                new SubtaskScheduled("main", "t2", "codex", "", [], dshRunner.LastRequest!.Route),
+                new EventScope(jobId, null));
+            await h.Store.AppendAsync("t2", EventTypes.TaskCompleted, new TaskCompleted(true, false), scopeMain);
+
+            var state = JobProjection.Fold(await h.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow);
+            var subtask = Assert.Single(state.Subtasks);
+            Assert.Equal("codex", subtask.Worker);
+            Assert.Equal(SubtaskStatus.Succeeded, subtask.Status);
+            Assert.Null(subtask.Reason);
+            Assert.Equal("codex", JobService.PreviousWorkerOf(state));
         }
         finally
         {
