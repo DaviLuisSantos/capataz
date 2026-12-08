@@ -236,11 +236,11 @@ public sealed class TaskOrchestrator(
                 return StepLimitFailure(report.Message);
             if (result.ExitCode != 0)
                 return Failed(WithErrorTail($"Worker exited with code {result.ExitCode} without changing any file.", result));
-            // An answer without changes is a legitimate result (nothing needed to change); silence is not.
+            // A change task that touched nothing failed, even with a message: it goes to the no_changes repair.
+            // Only a read-only task (handled above) may answer without changing files.
             return string.IsNullOrWhiteSpace(report.Message)
                 ? Failed(WithErrorTail("Worker finished without changing any file.", result))
-                : new Terminal(EventTypes.TaskCompleted,
-                    new TaskCompleted(true, false, WorkerFailures.NoChangesWarning, NoChanges: true, Partial: report.Partial));
+                : Failed(WithErrorTail($"Worker finished without changing any file: {Summarize(report.Message)}", result));
         }
         await AppendAsync(taskId, EventTypes.ChangesCommitted, new ChangesCommitted(commit.Commit, commit.Files)).ConfigureAwait(false);
 
@@ -257,6 +257,13 @@ public sealed class TaskOrchestrator(
             return StepLimitFailure(report.Message);
         return new Terminal(EventTypes.TaskCompleted,
             new TaskCompleted(passed, true, warning, Partial: passed ? report.Partial : null));
+    }
+
+    /// <summary>The first line of the worker's message, capped, to keep the failure reason short.</summary>
+    private static string Summarize(string message)
+    {
+        var line = message.Trim().Split('\n', 2)[0].Trim();
+        return line.Length <= 200 ? line : line[..200] + "...";
     }
 
     private static string WithErrorTail(string reason, WorkerResult result) =>

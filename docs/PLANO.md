@@ -256,8 +256,8 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   ✅ 01/12, causa da T4 e correção (`9fb7dc6`): o `agy` tentou comandos de leitura negados pela regra
   (`-CaseSensitive:$false`, `Group-Object`), e a negação encerra a sessão. Regra ampliada e `Command:FailOnOutput`
   (a negação reprova a tarefa com `worker_denied` e segue para o reparo); a T4 passou pelo Capataz (7 arquivos, testes
-  verdes). 💭 Uma execução. ❓ Um worker de outro tipo que termina sem alterar arquivo, mas com mensagem, ainda é
-  aprovado com aviso.
+  verdes). 💭 Uma execução. ✅ 08/12 (#8): worker que termina sem alterar arquivo, mas com mensagem, agora
+  reprova e vai para o reparo `no_changes` (fora de tarefa só de leitura); a aprovação com aviso acabou.
   ❓ Copilot continua sem teste: 01/12, o Copilot CLI 1.0.118 não libera nenhum modelo para a conta (plano individual por
   cota educacional); o erro é "Model ... is not available" também no terminal do usuário. Aguarda um plano com modelos
   liberados ou uma conta de organização.
