@@ -342,6 +342,12 @@ kbd { font-family: var(--mono); font-size: 10px; color: var(--muted); border: 1p
 .state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
 .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
 .plan-list { margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: var(--fg-2); }
+.critic-list { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.critic-item { display: flex; align-items: baseline; gap: 8px; }
+.critic-badge { font: 10px var(--mono); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); text-transform: uppercase; flex-shrink: 0; }
+.critic-badge.blocking { color: var(--red); border-color: var(--red); }
+.critic-badge.warning { color: var(--orange); border-color: var(--orange); }
+.critic-badge.note { color: var(--cyan); border-color: var(--cyan); }
 .link-btn { background: none; border: 0; color: var(--cyan); padding: 2px 0; font-size: 12px; align-self: flex-start; }
 .link-btn:hover { text-decoration: underline; }
 .run-bar { flex-direction: row; align-items: center; gap: 12px; }

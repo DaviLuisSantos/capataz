@@ -104,6 +104,8 @@ public sealed record JobState
     public RemoteBehind? Behind { get; init; }
     public IReadOnlyList<JobRoute> Routes { get; init; } = [];
     public AdvisorSuggestion? Advice { get; init; }
+    public bool Review { get; init; }
+    public CriticReview? ReviewResult { get; init; }
 }
 
 public static class JobProjection
@@ -144,6 +146,7 @@ public static class JobProjection
         var repairTokens = ZeroTokens;
         string? escalatedTo = null;
         string? answer = null;
+        CriticReview? reviewResult = null;
         var routes = new List<JobRoute>();
         // A direct answer has no plan, so its run is not one of the subtasks.
         var directTokens = ZeroTokens;
@@ -244,6 +247,12 @@ public static class JobProjection
                 var js = e.GetPayload<JobSynced>();
                 baseCommit = js.BaseCommit;
                 integrationCommit = js.IntegrationCommit;
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.CriticFinished)
+            {
+                reviewResult = e.GetPayload<CriticFinished>().Review;
                 continue;
             }
 
@@ -373,6 +382,8 @@ public static class JobProjection
             Behind = created.Behind,
             Routes = routes,
             Plan = plan,
+            Review = created.Review,
+            ReviewResult = reviewResult,
             AddedDependencies = added,
             PlanAttempts = attempts,
             Subtasks = subtasks,

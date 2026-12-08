@@ -46,6 +46,7 @@ public sealed class RepairEngine(
             RepairKind.IntegrationTest => "test_failed",
             RepairKind.SubtaskNoChanges => "no_changes",
             RepairKind.SubtaskMaxSteps => WorkerFailures.MaxSteps,
+            RepairKind.CriticFeedback => "critic_feedback",
             _ => request.FailureOutputTail.Count == 0 ? "no_changes" : "build_failed",
         };
 

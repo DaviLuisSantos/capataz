@@ -256,6 +256,7 @@ export async function loadExtra(id: string): Promise<void> {
 const TYPES = [
   'job.created', 'job.resumed', 'plan.requested', 'plan.created', 'plan.rejected', 'subtask.scheduled', 'subtask.skipped',
   'integration.started', 'integration.merged', 'integration.conflict', 'job.synced', 'job.verify.started', 'job.verify.finished',
+  'critic.started', 'critic.finished',
   'repair.started', 'repair.finished', 'escalation.started', 'budget.warning', 'budget.blocked',
   'job.completed', 'job.failed', 'job.cancelled',
   'worker.started', 'worker.finished', 'changes.committed', 'verify.started', 'verify.finished',
@@ -809,6 +810,7 @@ export const CMDS = [
   { name: 'planejar', desc: 'Ligar o plano com o Claude (ou /planejar texto: envia já com plano)', arg: true },
   { name: 'sem-plano', desc: 'Execução direta, sem plano (ou /sem-plano texto)', arg: true },
   { name: 'pergunta', desc: 'Só perguntar, sem alterar arquivos (ou /pergunta texto: envia já)', arg: true },
+  { name: 'revisar', desc: 'Ativar revisão cross-model no pedido (/revisar texto)', arg: true },
   { name: 'diff', desc: 'Ver as alterações do último pedido' },
   { name: 'sincronizar', desc: 'Atualizar a branch de integração com o HEAD atual (sync-base)' },
   { name: 'merge', desc: 'Juntar o último pedido na sua branch' },
@@ -828,6 +830,7 @@ export async function sendPrompt(
   mode: ModeChoice = 'auto',
   planOverride?: PlanChoice,
   workerOverride?: WorkerChoice,
+  review?: boolean,
 ): Promise<void> {
   const thread = threadOfKey(key);
   const last = thread ? liveSummary(thread.last) : null;
@@ -839,6 +842,7 @@ export async function sendPrompt(
   const worker = workerOverride ?? getPaneWorker(key);
   const body: Record<string, unknown> = { prompt: text };
   if (mode !== 'auto') body.question = read;
+  if (review) body.review = true;
   if (!read && plan !== 'auto') body.skipPlan = plan === 'direct';
   if (!read && plan === 'direct') body.escalateOnFailure = true;
   if (worker !== 'auto') body.allowedWorkers = [worker];

@@ -86,6 +86,8 @@ public sealed class CapatazOptions
     public bool AutoResumeInterrupted { get; set; } = false;
 
     public StuckDetectionOptions StuckDetection { get; set; } = new();
+
+    public CriticOptions Critic { get; set; } = new();
 }
 
 public sealed class CircuitBreakerOptions
@@ -101,6 +103,18 @@ public sealed class StuckDetectionOptions
     public int RepeatToolThreshold { get; set; } = 4;
     public int RepeatOutputThreshold { get; set; } = 3;
     public int MaxIdleSeconds { get; set; } = 0;
+}
+
+public sealed class CriticOptions
+{
+    public bool Enabled { get; set; } = false;
+    public string Provider { get; set; } = "codex";
+    public string FallbackProvider { get; set; } = "claude";
+    public string? Executable { get; set; }
+    public string? Model { get; set; }
+    public bool AutoRepairBlocking { get; set; } = false;
+    public int TimeoutSeconds { get; set; } = 120;
+    public int MaxDiffChars { get; set; } = 24000;
 }
 
 /// <summary>Everything null = the catalog default.</summary>

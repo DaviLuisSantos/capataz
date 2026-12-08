@@ -28,6 +28,8 @@ public static class JobEventTypes
     public const string EscalationStarted = "escalation.started";
     public const string BudgetWarning = "budget.warning";
     public const string BudgetBlocked = "budget.blocked";
+    public const string CriticStarted = "critic.started";
+    public const string CriticFinished = "critic.finished";
 
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
@@ -54,7 +56,8 @@ public sealed record JobCreated(
     RemoteBehind? Behind = null,
     string? Issues = null,
     AdvisorSuggestion? Advice = null,
-    string? GitSync = null);
+    string? GitSync = null,
+    bool Review = false);
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError, RouteResolution? Route = null);
 
@@ -138,3 +141,16 @@ public sealed record BudgetWarning(string Kind, decimal Used, decimal Limit, dou
 
 /// <summary>Action is swapped or refused; Reason is "budget_exceeded".</summary>
 public sealed record BudgetBlocked(string Kind, decimal Used, decimal Limit, string Action, string? FromWorker, string? ToWorker, string Reason);
+
+public sealed record CriticFinding(string Severity, string File, string Message);
+
+public sealed record CriticReview(
+    bool Approved,
+    string Summary,
+    IReadOnlyList<CriticFinding> Findings,
+    string Provider,
+    long DurationMs);
+
+public sealed record CriticStarted(string Provider, string? Model);
+
+public sealed record CriticFinished(CriticReview Review);
