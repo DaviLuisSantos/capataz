@@ -25,6 +25,8 @@ public static class ProjectEndpoints
         ui.MapGet("/project", GetProjectAsync);
         ui.MapPut("/project", PutProjectAsync);
         ui.MapPost("/pick-folder", PickFolderAsync);
+        ui.MapGet("/browse", Browse);
+        ui.MapGet("/repos", GetRepositoriesAsync);
         ui.MapGet("/remote", GetRemoteAsync);
         return app;
     }
@@ -69,8 +71,8 @@ public static class ProjectEndpoints
         HttpContext context, PickFolderRequest? request, IFolderPicker picker, ProjectStore store, CancellationToken ct)
     {
         // A dialog opens on the machine running the server, so only that machine may ask for it.
-        if (context.Connection.RemoteIpAddress is not { } remote || !IPAddress.IsLoopback(remote))
-            return Results.Problem(statusCode: 403, title: "Forbidden.", detail: "Escolher pasta só é permitido a partir da própria máquina.");
+        if (!IsLocal(context))
+            return LocalOnly();
 
         var result = await picker.PickAsync(request?.InitialPath, ct);
         switch (result.Status)
@@ -86,6 +88,29 @@ public static class ProjectEndpoints
                 return Results.NoContent();
         }
     }
+
+    // The listing shows the server machine's folders, so it follows the same rule as the dialog.
+    private static IResult Browse(HttpContext context, string? path)
+    {
+        if (!IsLocal(context))
+            return LocalOnly();
+        return FolderBrowser.List(path?.Trim().Trim('"')) is { } listing
+            ? Results.Ok(listing)
+            : Results.Problem(statusCode: 404, title: "Not found.", detail: "Pasta não encontrada.");
+    }
+
+    private static async Task<IResult> GetRepositoriesAsync(HttpContext context, ProjectStore store)
+    {
+        if (!IsLocal(context))
+            return LocalOnly();
+        return Results.Ok(FolderBrowser.FindRepositories((await store.GetFoldersAsync()).Recent));
+    }
+
+    private static bool IsLocal(HttpContext context) =>
+        context.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote);
+
+    private static IResult LocalOnly() =>
+        Results.Problem(statusCode: 403, title: "Forbidden.", detail: "Escolher pasta só é permitido a partir da própria máquina.");
 
     private static async Task<IResult> GetRemoteAsync(string? path, RemoteChecker remote, CancellationToken ct)
     {

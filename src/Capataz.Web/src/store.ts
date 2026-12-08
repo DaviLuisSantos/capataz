@@ -272,6 +272,10 @@ export async function addFolder(path: string): Promise<ProjectInfo> {
   return info;
 }
 
+/** The project picker is open while this is set; `onPick` receives the chosen repository. */
+export const picker = signal<{ onPick: (path: string) => void } | null>(null);
+export const openPicker = (onPick: (path: string) => void) => { picker.value = { onPick }; };
+
 /** Opens the server's folder dialog. Returns null when cancelled; throws ApiError 501/403 when there is no dialog. */
 export async function pickFolder(): Promise<ProjectInfo | null> {
   const r = await api('/ui/pick-folder', {

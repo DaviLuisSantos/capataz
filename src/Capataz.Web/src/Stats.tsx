@@ -2,8 +2,8 @@ import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { getJson } from './api';
 import { dec2, dur, usd2, usd4, whenLong, workerFull } from './fmt';
-import { hasUsage, Usage } from './Sidebar';
-import { antigravityUsage, budget, claudeUsage, codexUsage,openSession, refreshHeader, loadExtra, threadOfJob } from './store';
+import { QuotaCards } from './Quotas';
+import { budget, openSession,refreshHeader, loadExtra, threadOfJob } from './store';
 import type { AdvisorReport, StatsReport, Totals } from './types';
 import { Chip } from './ui';
 
@@ -259,11 +259,7 @@ function Budget() {
           </div>
         </>
       ) : <p class="muted">Orçamento indisponível.</p>}
-      <div class="stats-cols">
-        <div class="card"><Usage name="Claude" u={claudeUsage.value} /></div>
-        <div class="card"><Usage name="Codex" u={codexUsage.value} /></div>
-        {hasUsage(antigravityUsage.value) && <div class="card"><Usage name="Antigravity" u={antigravityUsage.value} /></div>}
-      </div>
+      <QuotaCards />
     </section>
   );
 }

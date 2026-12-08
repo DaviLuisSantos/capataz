@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { dur, plural, tokensLabel, upstreamLabel, usd4 } from './fmt';
 import {
-  CMDS, activeProject, checkRemote, drafts, isDraft, liveSummary, pickFolder, planChoice, projectInfo, projectList, setPlan, setWorker,
+  CMDS, activeProject, checkRemote, drafts, isDraft, liveSummary, openPicker, planChoice, projectInfo, projectList, setPlan, setWorker,
   workerChoice,
 } from './store';
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, Thread, WorkerChoice } from './types';
@@ -109,9 +109,10 @@ export function Composer({ k, thread, value, onValue, onSubmit, sending, disable
             <span class="pill" title={projectPath ?? ''}><Icon name="folder" size={13} /> {info?.name ?? projectPath?.split(/[\\/]/).pop()}</span>
           ) : (
             <select class="pill select" aria-label="Projeto desta sessão" value={projectPath ?? ''}
-              onChange={async (e) => {
+              onChange={(e) => {
                 if (e.currentTarget.value === '__add') {
-                  try { const p = await pickFolder(); if (p) onPickProject(p.path); } catch { /* the sidebar shows folder errors */ }
+                  e.currentTarget.value = projectPath ?? '';
+                  openPicker(onPickProject);
                 } else onPickProject(e.currentTarget.value);
               }}>
               {!projectPath && <option value="">Escolher projeto…</option>}
