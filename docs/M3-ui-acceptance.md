@@ -74,3 +74,17 @@ Conferência visual (Edge headless contra o servidor publicado em 127.0.0.1:5317
 Não capturados (exigem clique ou ação real): a lista de comandos `/` aberta, o diálogo de merge e o resultado do
 merge (não foi feito merge em nenhum job existente para não alterar repositórios), e a sessão interativa da CLI
 (terminal, coberta por `InteractiveSessionTests`).
+
+## Capturas automatizadas das telas (04/12/2026, regeradas em 08/12 com a UI atual)
+
+As telas que exigiam clique ou um job real agora saem de um procedimento repetível, sem custo (sem worker, sem Claude):
+
+- `tests/Capataz.Tests/UiDemoSeeder.cs` semeia 6 pedidos, dois a mais que antes: concluído sem verificação (sem `testCommand`, vira `unverified`) e escalado (um pedido sem plano que falha e o Capataz reabre com o lead, `EscalatedFrom`/`job.escalated`). Os ids vão para `seeded.txt`.
+- `tests/Capataz.Tests/UiCapture.cs` usa Microsoft.Playwright com o Edge do sistema (`Channel = "msedge"`, sem `playwright install`), abre `#/job/<id>` e grava em `docs/ui/`: `detalhe-pedido.png`, `sem-verificacao.png`, `pedido-escalado.png` e `edicao-comandos.png` (clica na engrenagem "Comandos de <projeto>" da barra lateral, que abre a edição dos comandos de build e teste).
+- Os dois testes só agem com as variáveis de ambiente; sem elas passam sem fazer nada.
+
+Procedimento (um repositório git qualquer em `<repo>`, um diretório de dados temporário em `<dados>`):
+
+1. Subir o servidor com os dados temporários, numa porta que não seja a do servidor em uso: `Capataz__DataDirectory=<dados> Capataz__Port=5318 dotnet run --project src/Capataz.Server` (`--urls` não troca a porta).
+2. Semear: `CAPATAZ_UI_SEED=<dados>` e `CAPATAZ_UI_REPO=<repo>`, depois `dotnet test tests/Capataz.Tests --filter UiDemoSeeder`. Semear depois de subir o servidor: reiniciá-lo marca o pedido "rodando" como interrompido.
+3. Capturar: `CAPATAZ_UI_CAPTURE=http://127.0.0.1:5318` e `CAPATAZ_UI_SEED=<dados>`, depois `dotnet test tests/Capataz.Tests --filter UiCapture`. Opcional: `CAPATAZ_UI_OUT=<pasta>` troca o destino das imagens.
