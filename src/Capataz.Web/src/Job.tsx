@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { integrationInfo, mergeText, pipeline, testInfo } from './derive';
 import { activityText, clip, decisionLine, dur, plural, secs, stepLimited, tokensLabel, unique, upstreamLabel, usd4, whenLong, workerFull, workerShort } from './fmt';
 import {
@@ -7,7 +8,7 @@ import {
 import type { JobBaseSyncResult, JobState, JobSummary, MergeResponse, SubtaskState, Tone } from './types';
 import { Dot, Elapsed, Icon } from './ui';
 import { hms } from './derive';
-import { markdownHtml } from './markdown';
+import { enhanceMarkdown, markdownHtml } from './markdown';
 
 const SUB_STATE: Record<string, [string, Tone]> = {
   succeeded: ['aprovada', 'ok'], running: ['rodando', 'run'], verifying: ['verificando', 'run'], failed: ['falhou', 'bad'],
@@ -178,6 +179,7 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
   const [detail, setDetail] = useState<DetailKind | null>(null);
   const [selectedSub, setSelectedSub] = useState<string | null>(null);
   const [logOpen, setLogOpen] = useState<boolean>(() => !sum.isTerminal);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [merge, setMerge] = useState<{ busy?: boolean; res?: MergeResponse } | null>(null);
   const [sync, setSync] = useState<{ busy?: boolean; res?: JobBaseSyncResult } | null>(null);
   const [discardErr, setDiscardErr] = useState('');
@@ -219,11 +221,79 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
   };
 
   const collapseCompleted = j?.status === 'completed';
+  const isNaturalAnswer = !!j && j.status === 'completed' && (!!j.question || !!j.noChanges);
   const ig = j && !j.question && !j.noChanges ? integrationInfo(j, d?.events ?? []) : null;
   const ts = j && !j.question && !j.noChanges ? testInfo(j, d?.events ?? []) : null;
   const showPlan = j && !j.question && (!collapseCompleted || detail === 'plan');
   const showIg = ig && (!collapseCompleted || ig.tone === 'bad' || detail === 'integration');
   const showTs = ts && (!collapseCompleted || ts.tone === 'bad' || detail === 'tests');
+
+  const renderNaturalAnswer = (job: JobState) => {
+    const limited = stepLimited(job.warning);
+    const workerId = job.decision?.worker || job.subtasks[0]?.worker || '';
+    const assistantName = workerId ? workerShort(workerId) : 'Capataz';
+    const hasProcessDetails = !!job.decision || job.subtasks.length > 0 || (d?.log.length ?? 0) > 0 || (d?.events.length ?? 0) > 0;
+    const pill = job.partial
+      ? { text: 'Parcial', cls: 'warn' }
+      : limited
+        ? { text: 'Com aviso', cls: 'warn' }
+        : job.noChanges && !job.question
+          ? { text: 'Sem alterações', cls: 'muted' }
+          : null;
+
+    const detailsButton = hasProcessDetails ? (
+      <button type="button" class="act-btn" aria-expanded={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)}>
+        <span>Detalhes</span>
+        <span class={`chev${detailsOpen ? ' open' : ''}`}><Icon name="chevron" size={12} /></span>
+      </button>
+    ) : null;
+
+    return (
+      <div class="assistant-turn" role="group"
+        aria-label={job.partial ? (job.noChanges ? 'Nada foi implementado' : 'Entregue parcialmente') : job.question ? 'Pergunta respondida' : 'Respondido sem alterar arquivos'}>
+        <div class="assistant-head">
+          <span class="assistant-badge" aria-hidden="true"><Icon name="spark" size={12} /></span>
+          <span class="assistant-name">{assistantName}</span>
+          {pill && <span class={`assistant-pill ${pill.cls}`}>{pill.text}</span>}
+          <span class="grow" />
+          <span class="assistant-meta mono">{dur(job.durationMs)} · {usd4(job.estimatedCostUsd)}</span>
+        </div>
+        {job.behind && <div class="warn-band">Quando este pedido foi criado, o repositório estava atrás de {upstreamLabel(job.behind)}.</div>}
+        {job.contextCut && <div class="warn-band">A conversa anterior era grande demais: o trecho mais antigo foi cortado.</div>}
+        {job.partial && <div class="warn-band">O worker informou que não terminou. Falta: {job.partial}</div>}
+        {limited && <div class="warn-band">O worker atingiu o limite de passos; a resposta pode estar incompleta.</div>}
+        {job.answer ? (
+          <Answer text={job.answer} footerExtra={detailsButton} />
+        ) : (
+          <>
+            <div class="card-meta">O worker não deixou uma resposta final.</div>
+            {detailsButton && <div class="answer-actions">{detailsButton}</div>}
+          </>
+        )}
+        {detailsOpen && hasProcessDetails && (
+          <div class="process-drawer">
+            {job.decision && <div class="card-meta mono" title={job.decision.reason}>{decisionLine(job.decision)}</div>}
+            <Pipeline j={job} detail={detail} onToggle={toggleDetail} />
+            {detail === 'plan' && <PlanCard j={job} open={true} onToggle={() => setDetail(null)} />}
+            {job.subtasks.length > 0 && (
+              <div class="grid-cards">
+                {job.subtasks.map((s) => (
+                  <SubtaskCard key={s.id} s={s} note={repairNote(job, s.id)} activity={activityOf(s)}
+                    selected={selectedSub === s.id} onSelect={() => selectSub(s.id)} />
+                ))}
+              </div>
+            )}
+            <LiveLog id={job.id} running={false} succeeded={true}
+              open={logOpen} onToggle={setLogOpen}
+              subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} />
+            {ig && detail === 'integration' && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />}
+            {ts && detail === 'tests' && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />}
+            {job.reviewResult && detail === 'review' && <CriticCard review={job.reviewResult} />}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <section class="msg" id={`job-${sum.id}`} aria-label={`Pedido: ${clip(sum.prompt, 60)}`}>
@@ -235,7 +305,7 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
           <div class="bubble-meta">{whenLong(sum.createdAt)}{sum.continuesFrom ? ' · continuação' : ''}</div>
         </div>
       )}
-      {!j ? <div class="sys-note">carregando…</div> : (
+      {!j ? <div class="sys-note">carregando…</div> : isNaturalAnswer ? renderNaturalAnswer(j) : (
         <>
           {j.decision && <div class="card-meta mono" title={j.decision.reason}>{decisionLine(j.decision)}</div>}
           {j.behind && <div class="warn-band">Quando este pedido foi criado, o repositório estava atrás de {upstreamLabel(j.behind)}.</div>}
@@ -334,16 +404,44 @@ function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; onToggle:
   );
 }
 
-function Answer({ text }: { text: string }) {
+function MarkdownBody({ text }: { text: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const html = useMemo(() => markdownHtml(text), [text]);
+
+  useEffect(() => {
+    if (ref.current) enhanceMarkdown(ref.current, () => announce('Código copiado'));
+  }, [html]);
+
+  return <div ref={ref} class="answer md" tabIndex={0} aria-label="Resposta" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function Answer({ text, footerExtra }: { text: string; footerExtra?: ComponentChildren }) {
   const [copied, setCopied] = useState<'ok' | 'bad' | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+
   const copy = async () => {
-    try { await navigator.clipboard.writeText(text); setCopied('ok'); announce('Resposta copiada'); } catch { setCopied('bad'); }
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied('ok');
+      announce('Resposta copiada');
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(null), 1800);
+    } catch {
+      setCopied('bad');
+    }
   };
+
   return (
     <>
-      <div class="answer md" tabIndex={0} aria-label="Resposta" dangerouslySetInnerHTML={{ __html: markdownHtml(text) }} />
-      <div class="row-btns">
-        <button type="button" class="btn" onClick={copy}>{copied === 'ok' ? 'Copiado' : 'Copiar'}</button>
+      <MarkdownBody text={text} />
+      <div class="answer-actions">
+        <button type="button" class={`act-btn${copied === 'ok' ? ' copied' : ''}`} onClick={copy}>
+          <Icon name={copied === 'ok' ? 'check' : 'copy'} size={13} />
+          <span>{copied === 'ok' ? 'Copiado' : 'Copiar'}</span>
+        </button>
+        {footerExtra}
         {copied === 'bad' && <span class="msg-res t-bad" role="alert">Não consegui copiar; selecione o texto.</span>}
       </div>
     </>
@@ -373,7 +471,7 @@ function FinalCard({ j, merge, sync, discardErr, onDiff, onSync, onMerge, onDisc
   if (!j.isTerminal) {
     return (
       <div class="card b-run run-bar" role="group" aria-label="Pedido em andamento">
-        <span class="pulse" aria-hidden="true" />
+        <span class="typing-dots" aria-hidden="true"><i /><i /><i /></span>
         <span class="t-run">{j.status === 'planning' ? 'planejando' : 'rodando'}</span>
         <span class="mono muted"><Elapsed since={j.createdAt} /></span>
         <span class="mono muted">{cost}</span>
