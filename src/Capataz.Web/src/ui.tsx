@@ -31,6 +31,13 @@ const PATHS = {
   menu: 'M4 7h16M4 12h16M4 17h16',
   diff: 'M8 3v18M16 3v18M3 8h10M11 16h10',
   chart: 'M4 20h16M7 16v-5M12 16V5M17 16V9',
+  board: 'M4 5h4v14H4zM10 5h4v10h-4zM16 5h4v12h-4z',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
+  bellOff: 'M13.7 21a2 2 0 0 1-3.4 0M18.6 13A9 9 0 0 1 18 8a6 6 0 0 0-9.3-5M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14M2 2l20 20',
+  alert: 'M12 9v4M12 17h.01M10.3 3.8 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0z',
+  check: 'M20 6L9 17l-5-5',
+  gitMerge: 'M18 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 8v8M6 8a6 6 0 0 0 6 6h4',
 } as const;
 
 export function Icon({ name, size = 16 }: { name: keyof typeof PATHS; size?: number }) {

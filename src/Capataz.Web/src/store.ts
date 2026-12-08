@@ -1,9 +1,9 @@
 import { computed, effect, signal } from '@preact/signals';
 import { api, getJson, postJson, sendJson } from './api';
-import { buildThreads, describeEvent, summaryOf } from './derive';
-import { baseName, norm, unique, stepLimited } from './fmt';
+import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
+import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import type {
-  BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice,
+  AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice,
   RemoteBehind, ProjectGroup,
 } from './types';
 
@@ -20,8 +20,22 @@ export function announce(text: string) {
 
 // ---------------------------------------------------------------- active view
 export const STATS_HASH = '#/estatisticas';
-/** The statistics screen is shown instead of the sessions. Read from the address at load, before anything rewrites it. */
+export const BOARD_HASH = '#/quadro';
+/** The statistics or board screen is shown instead of the sessions. Read from the address at load, before anything rewrites it. */
 export const statsOpen = signal(location.hash === STATS_HASH);
+export const boardOpen = signal(location.hash === BOARD_HASH);
+export const paletteOpen = signal(false);
+export const diffRequest = signal<{ key: string; id: string } | null>(null);
+
+export function openStats() {
+  boardOpen.value = false;
+  statsOpen.value = true;
+}
+
+export function openBoard() {
+  statsOpen.value = false;
+  boardOpen.value = true;
+}
 
 // ---------------------------------------------------------------- server state
 export const health = signal<HealthInfo | 'down' | null>(null);
@@ -74,6 +88,76 @@ const mark = (kind: 'discarded' | 'merged', id: string) => { lsSet(`capataz.${ki
 export const canContinue = (s: JobSummary | null | undefined) =>
   !!s && s.status === 'completed' && (!!s.integrationBranch || !!s.question || !!s.noChanges) && !isDiscarded(s.id);
 
+// ---------------------------------------------------------------- attention, unread & notifications
+export const notifyEnabled = signal<boolean>(lsGet('capataz.notify') === '1');
+export async function toggleNotify() {
+  if (!notifyEnabled.value && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+    try {
+      const res = await Notification.requestPermission();
+      if (res !== 'granted') { announce('Permissão de notificação negada.'); return; }
+    } catch { return; }
+  }
+  notifyEnabled.value = !notifyEnabled.value;
+  lsSet('capataz.notify', notifyEnabled.value ? '1' : '0');
+  announce(notifyEnabled.value ? 'Notificações do navegador ligadas' : 'Notificações do navegador desligadas');
+}
+
+export const unread = signal<Record<string, 'ok' | 'warn' | 'bad'>>({});
+const prevTerminal = new Map<string, boolean>();
+
+export function markRead(rootId: string) {
+  if (!rootId || !unread.value[rootId]) return;
+  const { [rootId]: _, ...rest } = unread.value;
+  unread.value = rest;
+}
+
+function noteTransition(j: JobSummary) {
+  const was = prevTerminal.get(j.id);
+  prevTerminal.set(j.id, j.isTerminal);
+  if (was !== false || !j.isTerminal) return;
+  const rootId = threadOfJob.value.get(j.id)?.rootId ?? j.id;
+  const hidden = typeof document !== 'undefined' && document.hidden;
+  const visibleFocus = !hidden && !statsOpen.value && !boardOpen.value && focused.value === rootId;
+  if (!visibleFocus) {
+    const tone: 'ok' | 'warn' | 'bad' =
+      j.status === 'failed' && !j.escalatedTo ? 'bad'
+        : (j.partial || stepLimited(j.warning) || /^interrupted/.test(j.reason || '')) ? 'warn'
+          : 'ok';
+    unread.value = { ...unread.value, [rootId]: tone };
+  }
+  if (hidden && notifyEnabled.value && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    const title = j.status === 'failed' ? 'Capataz · pedido falhou'
+      : j.question ? 'Capataz · pergunta respondida'
+        : 'Capataz · pedido concluído';
+    try {
+      const n = new Notification(title, { body: clip(j.prompt, 90) });
+      n.onclick = () => { window.focus(); openSession(rootId); n.close(); };
+    } catch { /* ignore */ }
+  }
+}
+
+export const attentionMap = computed<Record<string, AttentionKind>>(() => {
+  const map: Record<string, AttentionKind> = {};
+  for (const t of threads.value) {
+    map[t.rootId] = attentionOf(liveSummary(t.last), isMerged, isDiscarded);
+  }
+  return map;
+});
+
+export const attentionThreads = computed(() => {
+  const m = attentionMap.value;
+  const running: Thread[] = [];
+  const needsAttention: Thread[] = [];
+  const readyMerge: Thread[] = [];
+  for (const t of threads.value) {
+    const k = m[t.rootId];
+    if (k === 'running') running.push(t);
+    else if (k === 'needs_attention') needsAttention.push(t);
+    else if (k === 'ready_merge') readyMerge.push(t);
+  }
+  return { running, needsAttention, readyMerge };
+});
+
 // ---------------------------------------------------------------- header data
 async function refreshUsage(target: typeof claudeUsage, url: string) {
   try { target.value = await getJson<ClaudeUsageStatus>(url); } catch { /* keep the last value */ }
@@ -94,8 +178,12 @@ export async function refreshJobs() {
   try {
     const list = await getJson<JobSummary[]>('/jobs?limit=100');
     if (req !== jobsReq) return;
-    jobs.value = list || [];
+    const hadLoaded = jobsLoaded.value;
+    const items = list || [];
+    if (!hadLoaded) items.forEach((j) => prevTerminal.set(j.id, j.isTerminal));
+    jobs.value = items;
     jobsLoaded.value = true;
+    if (hadLoaded) items.forEach(noteTransition);
   } catch { /* offline: keep what we have */ }
 }
 
@@ -136,6 +224,7 @@ export async function refreshJob(id: string) {
     const j = await getJson<JobState>('/jobs/' + encodeURIComponent(id));
     const was = jobData.value[id]?.j;
     patchJob(id, (d) => ({ ...d, j }));
+    noteTransition(summaryOf(j));
     if (was && !was.isTerminal && j.isTerminal) { refreshJobs(); refreshHeader(); }
     if (j.status === 'completed' && was && was.status !== 'completed') announce(
       j.partial ? 'Pedido entregue parcialmente'
@@ -383,7 +472,7 @@ export const projectList = computed<ProjectEntry[]>(() => {
       lastActivity: ts.length ? Date.parse(ts[0].last.createdAt) : 0,
     };
   });
-  return entries.sort((a, b) => b.lastActivity - a.lastActivity);
+  return entries.sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name));
 });
 
 // ---------------------------------------------------------------- layout: tabs, panes, focus, modes
@@ -451,6 +540,7 @@ export function newSession(projectPath?: string | null) {
 
 export function setLayoutMode(mode: LayoutMode) {
   statsOpen.value = false;
+  boardOpen.value = false;
   maximizedPane.value = null;
   const cur = (focused.value && panes.value.includes(focused.value) ? focused.value : panes.value[0]) ?? '';
   if (mode === 'single') {
@@ -479,12 +569,14 @@ export function promotePane(key: string) {
   if (!panes.value.includes(key)) return;
   panes.value = [key, ...panes.value.filter((k) => k !== key)];
   focused.value = key;
+  markRead(key);
   maximizedPane.value = null;
 }
 
 export function toggleMaximize(key: string) {
   if (!panes.value.includes(key)) return;
   focused.value = key;
+  markRead(key);
   maximizedPane.value = maximizedPane.value === key ? null : key;
 }
 
@@ -498,6 +590,8 @@ export function addToGrid(key: string) {
 /** Shows a session: focuses it when visible, otherwise puts it in the focused pane (or adds it with `side`). */
 export function openSession(key: string, side = false) {
   statsOpen.value = false;
+  boardOpen.value = false;
+  markRead(key);
   if (maximizedPane.value && maximizedPane.value !== key) maximizedPane.value = null;
   if (!tabs.value.includes(key)) tabs.value = [...tabs.value, key];
   const repo = threadOfKey(key)?.last.repoPath ?? drafts.value[key]?.projectPath;
@@ -596,8 +690,10 @@ export async function restoreLayout() {
     layoutMode.value = 'single';
     // The empty session made at startup must not leave the screen the address asked for.
     const stats = statsOpen.value;
+    const board = boardOpen.value;
     newSession();
     statsOpen.value = stats;
+    boardOpen.value = board;
   }
 }
 
