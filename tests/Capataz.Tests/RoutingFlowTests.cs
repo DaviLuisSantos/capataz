@@ -260,9 +260,11 @@ public sealed class RoutingFlowTests : IAsyncLifetime
     [Fact]
     public async Task Job_without_changes_is_continued_like_a_question_and_routed_again()
     {
+        // A change task that touches nothing now fails; only a question may end without changing files.
+        _router.Handler = _ => Route("dsh", question: true);
         var client = Start(extraWorkers: Fake("dsh", changes: false));
         var first = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Rename the thing" });
-        Assert.True(first.NoChanges, first.Reason);
+        Assert.True(first.Status == JobStatus.Completed && first.Question, first.Reason);
 
         _router.Handler = _ => Route("codex") with { Usage = null };
         var next = await RunAsync(client, new { prompt = "Then do it", continuesFrom = first.Id });
@@ -279,6 +281,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
     public async Task Continuation_gives_the_router_the_conversation_of_the_thread()
     {
         var client = Start(extraWorkers: Fake("dsh", changes: false, message: "Pending: item 64 and item 65."));
+        _router.Handler = _ => Route("dsh", question: true);
         var first = await RunAsync(client, new { repoPath = _repo.Path, prompt = "What is pending?" });
 
         var next = await RunAsync(client, new { prompt = "Do it", continuesFrom = first.Id });

@@ -138,21 +138,20 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
     }
 
     [Fact]
-    public async Task Worker_that_answers_without_changes_succeeds_without_verification()
+    public async Task Worker_that_answers_without_changes_fails_without_verification()
     {
         using var repo = await TempGitRepo.CreateAsync();
         // The test command would fail: it must not run.
         var created = await _client.CreateTaskAsync(repo.Path, "fake-noop", FailingTest);
         var task = await _client.WaitForTerminalAsync(created.Id);
 
-        Assert.Equal("approved", task.Status);
-        Assert.Null(task.Reason);
+        Assert.Equal("failed", task.Status);
+        Assert.Contains("without changing any file", task.Reason);
         Assert.Null(task.Changes);
         Assert.Null(task.Verification);
         var events = await _factory.Services.GetRequiredService<IEventStore>().ReadAsync(created.Id);
-        var completed = events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>();
-        Assert.True(completed.NoChanges);
-        Assert.Equal(WorkerFailures.NoChangesWarning, completed.Warning);
+        Assert.DoesNotContain(events, e => e.Type is EventTypes.TaskCompleted or EventTypes.VerifyStarted);
+        Assert.Contains("without changing any file", events.Single(e => e.Type == EventTypes.TaskFailed).GetPayload<TaskFailed>().Reason);
     }
 
     /// <summary>Runs one task through the orchestrator with a worker that ends on <paramref name="finalMessage"/>.</summary>
@@ -177,7 +176,6 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
     [Theory]
     [InlineData(true, false, null)]
     [InlineData(true, false, PassingTest)]
-    [InlineData(false, false, null)]
     [InlineData(false, true, null)]
     public async Task A_partial_success_records_what_is_left(bool makeChanges, bool question, string? testCommand)
     {
@@ -186,6 +184,16 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
         var completed = events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>();
         Assert.True(completed.Approved);
         Assert.Equal("the other half", completed.Partial);
+    }
+
+    [Fact]
+    public async Task A_partial_without_changes_fails_the_change_task()
+    {
+        var events = await RunWithAnswerAsync("Did half.\n\n**STATUS: partial** - the other half", makeChanges: false);
+
+        Assert.DoesNotContain(events, e => e.Type == EventTypes.TaskCompleted);
+        var failed = events.Single(e => e.Type == EventTypes.TaskFailed).GetPayload<TaskFailed>();
+        Assert.Contains("without changing any file", failed.Reason);
     }
 
     [Fact]
@@ -336,6 +344,8 @@ public class RecoveryTests
         }
 
         using var second = new CapatazFactory(data.Path);
+        // Without it the restart would also resume the job (JobRecoveryTests); here only the subtask's task is checked.
+        second.Settings["Capataz:ResumeJobsOnStartup"] = "false";
         var task = await second.CreateClient().GetTaskAsync(taskId);
         Assert.Equal("failed", task.Status);
         Assert.Equal(CapatazInitializer.InterruptedReason, task.Reason);
