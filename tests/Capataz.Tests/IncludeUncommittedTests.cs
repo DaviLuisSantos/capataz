@@ -96,12 +96,18 @@ public class IncludeUncommittedTests
     public async Task Snapshot_is_not_reachable_from_any_ref_and_temp_index_is_removed()
     {
         using var repo = await DirtyRepoAsync();
-        var leftoversBefore = Directory.GetFiles(Path.GetTempPath(), "capataz-index-*").Length;
+        string[] TempIndexes() => Directory.GetFiles(Path.GetTempPath(), "capataz-index-*");
+        var before = TempIndexes();
 
         var sha = await UncommittedSnapshot.CreateAsync(repo.Path, CancellationToken.None);
 
         var containing = await repo.Git.RunCheckedAsync(repo.Path, ["branch", "-a", "--contains", sha]);
         Assert.Empty(containing.Trim());
-        Assert.True(Directory.GetFiles(Path.GetTempPath(), "capataz-index-*").Length <= leftoversBefore);
+        // The temp folder is shared: an index of a test suite running in parallel is gone shortly, a leftover is not.
+        var added = TempIndexes().Except(before).ToList();
+        var deadline = DateTime.UtcNow + TestTimeouts.Flow;
+        while (added.Any(File.Exists) && DateTime.UtcNow < deadline)
+            await Task.Delay(100);
+        Assert.DoesNotContain(added, File.Exists);
     }
 }

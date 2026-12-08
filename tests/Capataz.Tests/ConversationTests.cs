@@ -9,7 +9,7 @@ namespace Capataz.Tests;
 /// <summary>The earlier conversation of a continuation: what it holds, its limit, and how it reaches the workers.</summary>
 public class ConversationTests
 {
-    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan TestTimeout = TestTimeouts.Flow;
     private const string Marker = "[... earlier text cut]";
     private const string List = "1. fix #64\n2. fix #65\n3. fix #66\n4. fix #68";
 

@@ -263,7 +263,7 @@ public class CliSingleTaskTests
             WorkingDirectory = repo.Path,
             ReconnectDelay = TimeSpan.FromMilliseconds(10),
         };
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(TestTimeouts.Flow);
 
         var code = await runner.RunAsync(
             ["run", "do it", "--worker", "fake", "--test", "git cat-file -e HEAD:FAKE_WORKER.txt"], cts.Token);

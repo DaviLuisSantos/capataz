@@ -8,7 +8,7 @@ namespace Capataz.Tests;
 
 public class JobSchedulerTests
 {
-    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan TestTimeout = TestTimeouts.Flow;
 
     private static Subtask S(string id, string worker = "fake", params string[] dependsOn) =>
         new(id, $"Title {id}", $"Do {id}", [$"{id}.txt"], dependsOn, "done", worker);

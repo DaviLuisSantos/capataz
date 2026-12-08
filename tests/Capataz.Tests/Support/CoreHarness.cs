@@ -155,7 +155,7 @@ public sealed class CoreHarness : IAsyncDisposable
     public async Task<List<TaskEvent>> JobStreamEventsAsync(string jobId) =>
         (await Store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId).ToList();
 
-    public async Task<bool> WaitUntilAsync(Func<Task<bool>> condition, int timeoutSeconds = 30)
+    public async Task<bool> WaitUntilAsync(Func<Task<bool>> condition, int timeoutSeconds = TestTimeouts.FlowSeconds)
     {
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
         while (DateTime.UtcNow < deadline)
@@ -172,7 +172,7 @@ public sealed class CoreHarness : IAsyncDisposable
         await _stop.CancelAsync();
         try
         {
-            await _runnerTask.WaitAsync(TimeSpan.FromSeconds(30));
+            await _runnerTask.WaitAsync(TestTimeouts.Flow);
         }
         catch (Exception)
         {
