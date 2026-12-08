@@ -19,8 +19,11 @@ public static class CommandSources
 
 public sealed record FolderMemory(string? Last, IReadOnlyList<string> Recent);
 
+/// <summary>A named set of projects in the sidebar. A project belongs to at most one group.</summary>
+public sealed record ProjectGroup(string Name, IReadOnlyList<string> Projects);
+
 /// <summary>
-/// Remembers what the web UI needs between visits (recent folders and per-project commands) in
+/// Remembers what the web UI needs between visits (recent folders, project groups and per-project commands) in
 /// <c>ui-state.json</c> under the data directory, so the user's repository is never touched.
 /// </summary>
 public sealed class ProjectStore(DataPaths paths, WorktreeManager worktrees)
@@ -54,6 +57,36 @@ public sealed class ProjectStore(DataPaths paths, WorktreeManager worktrees)
             var state = await LoadAsync().ConfigureAwait(false);
             var recent = state.Recent.Where(p => !SamePath(p, path)).Prepend(path).Take(MaxRecent).ToList();
             await SaveAsync(state with { Recent = recent }).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<ProjectGroup>> GetGroupsAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return (await LoadAsync().ConfigureAwait(false)).Groups;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Replaces every group and returns what was kept (see <see cref="CleanGroups"/>).</summary>
+    public async Task<IReadOnlyList<ProjectGroup>> SaveGroupsAsync(IEnumerable<ProjectGroup?> groups)
+    {
+        var clean = CleanGroups(groups);
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var state = await LoadAsync().ConfigureAwait(false);
+            await SaveAsync(state with { Groups = clean }).ConfigureAwait(false);
+            return clean;
         }
         finally
         {
@@ -145,6 +178,32 @@ public sealed class ProjectStore(DataPaths paths, WorktreeManager worktrees)
         return name.Length > 0 ? name : trimmed;
     }
 
+    // Blank names and paths are dropped, groups with the same name are merged, and a project stays in its first group.
+    private static List<ProjectGroup> CleanGroups(IEnumerable<ProjectGroup?> groups)
+    {
+        var byName = new List<(string Name, List<string> Projects)>();
+        var taken = new List<string>();
+        foreach (var group in groups)
+        {
+            if (Clean(group?.Name) is not { } name)
+                continue;
+            var at = byName.FindIndex(g => string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (at < 0)
+            {
+                at = byName.Count;
+                byName.Add((name, []));
+            }
+            foreach (var path in group!.Projects ?? [])
+            {
+                if (string.IsNullOrWhiteSpace(path) || taken.Exists(p => SamePath(p, path)))
+                    continue;
+                taken.Add(path);
+                byName[at].Projects.Add(path);
+            }
+        }
+        return byName.Select(g => new ProjectGroup(g.Name, g.Projects)).ToList();
+    }
+
     private static bool SamePath(string a, string b) =>
         string.Equals(a.TrimEnd('\\', '/'), b.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
 
@@ -160,7 +219,8 @@ public sealed class ProjectStore(DataPaths paths, WorktreeManager worktrees)
                 return UiState.Empty;
             return new UiState(
                 (raw.Recent ?? []).Where(p => !string.IsNullOrWhiteSpace(p)).Take(MaxRecent).ToList(),
-                new Dictionary<string, SavedCommands>(raw.Projects ?? new Dictionary<string, SavedCommands>(), StringComparer.OrdinalIgnoreCase));
+                new Dictionary<string, SavedCommands>(raw.Projects ?? new Dictionary<string, SavedCommands>(), StringComparer.OrdinalIgnoreCase),
+                CleanGroups(raw.Groups ?? []));
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -178,9 +238,10 @@ public sealed class ProjectStore(DataPaths paths, WorktreeManager worktrees)
 
     private sealed record SavedCommands(string? TestCommand, string? BuildCommand);
 
-    private sealed record UiState(IReadOnlyList<string> Recent, IReadOnlyDictionary<string, SavedCommands> Projects)
+    private sealed record UiState(
+        IReadOnlyList<string> Recent, IReadOnlyDictionary<string, SavedCommands> Projects, IReadOnlyList<ProjectGroup> Groups)
     {
         public static UiState Empty { get; } =
-            new([], new Dictionary<string, SavedCommands>(StringComparer.OrdinalIgnoreCase));
+            new([], new Dictionary<string, SavedCommands>(StringComparer.OrdinalIgnoreCase), []);
     }
 }

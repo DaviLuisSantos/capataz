@@ -4,7 +4,7 @@ import { buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, norm, unique, stepLimited } from './fmt';
 import type {
   BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LogLine, MergeResponse, ProjectInfo, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice,
-  RemoteBehind,
+  RemoteBehind, ProjectGroup,
 } from './types';
 
 // ---------------------------------------------------------------- small persistence helpers
@@ -244,6 +244,66 @@ export async function loadFolders() {
   try { folders.value = await getJson<FolderMemory>('/ui/folders'); } catch { /* keep */ }
 }
 
+/** Project groups of the sidebar; null until read, so a failed read is never saved over what the server has. */
+export const groups = signal<ProjectGroup[] | null>(null);
+
+export async function loadGroups() {
+  try { groups.value = await getJson<ProjectGroup[]>('/ui/groups'); } catch { /* keep */ }
+}
+
+/** Shows the new groups at once and goes back to the previous ones when the server refuses them. */
+async function saveGroups(next: ProjectGroup[]) {
+  const before = groups.value;
+  groups.value = next;
+  try {
+    groups.value = (await (await sendJson('PUT', '/ui/groups', { groups: next })).json()) as ProjectGroup[];
+  } catch (e) {
+    groups.value = before;
+    announce('Não consegui salvar os grupos');
+    throw e;
+  }
+}
+
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const without = (list: ProjectGroup[], path: string) =>
+  list.map((g) => ({ ...g, projects: g.projects.filter((p) => norm(p) !== norm(path)) }));
+
+export const groupOf = (path: string) => groups.value?.find((g) => g.projects.some((p) => norm(p) === norm(path)))?.name ?? null;
+
+/** Puts a project in a group (created when it does not exist), or takes it out of any group with `null`. */
+export async function moveToGroup(path: string, name: string | null) {
+  if (!groups.value) return;
+  const wanted = name?.trim();
+  if ((wanted ?? '') && groupOf(path)?.toLowerCase() === wanted!.toLowerCase()) return;
+  let next = without(groups.value, path);
+  if (wanted) {
+    if (!next.some((g) => sameName(g.name, wanted))) next = [...next, { name: wanted, projects: [] }];
+    next = next.map((g) => (sameName(g.name, wanted) ? { ...g, projects: [...g.projects, path] } : g));
+  }
+  await saveGroups(next);
+}
+
+export async function createGroup(name: string) {
+  if (!groups.value) throw new Error('Os grupos ainda não foram carregados.');
+  const wanted = name.trim();
+  if (!wanted) throw new Error('Dê um nome ao grupo.');
+  if (groups.value.some((g) => sameName(g.name, wanted))) throw new Error('Já existe um grupo com esse nome.');
+  await saveGroups([...groups.value, { name: wanted, projects: [] }]);
+}
+
+export async function renameGroup(from: string, to: string) {
+  if (!groups.value) return;
+  const wanted = to.trim();
+  if (!wanted) throw new Error('Dê um nome ao grupo.');
+  if (groups.value.some((g) => g.name !== from && sameName(g.name, wanted))) throw new Error('Já existe um grupo com esse nome.');
+  await saveGroups(groups.value.map((g) => (g.name === from ? { ...g, name: wanted } : g)));
+}
+
+/** Removes the group only: its projects stay in the sidebar, ungrouped. */
+export async function deleteGroup(name: string) {
+  if (groups.value) await saveGroups(groups.value.filter((g) => g.name !== name));
+}
+
 export async function ensureProject(path: string): Promise<ProjectInfo | null> {
   const key = norm(path);
   const cached = projectInfos.value[key];
@@ -314,6 +374,8 @@ export const projectList = computed<ProjectEntry[]>(() => {
   add(folders.value.last);
   folders.value.recent.forEach(add);
   add(activeProject.value);
+  // A grouped project stays listed after it leaves the recent folders.
+  groups.value?.forEach((g) => g.projects.forEach(add));
   const entries = order.map((k) => {
     const ts = threads.value.filter((t) => norm(t.last.repoPath) === k);
     return {
@@ -534,6 +596,7 @@ export async function fetchDiff(id: string): Promise<string> {
 // ---------------------------------------------------------------- startup and polling
 export async function start() {
   refreshHeader();
+  loadGroups();
   await loadFolders();
   await refreshJobs();
   if (!activeProject.value && folders.value.last) activeProject.value = folders.value.last;
@@ -546,6 +609,6 @@ export async function start() {
       if (d && !d.isTerminal) refreshJob(s.id);
     }));
   }, 5000);
-  window.addEventListener('focus', () => { refreshJobs(); refreshHeader(); });
+  window.addEventListener('focus', () => { refreshJobs(); refreshHeader(); loadGroups(); });
 }
 

@@ -94,6 +94,11 @@ export interface JobState extends JobSummary {
   lastEventId: number;
 }
 
+export interface ProjectGroup {
+  name: string;
+  projects: string[];
+}
+
 export interface ProjectInfo {
   path: string;
   name: string;
