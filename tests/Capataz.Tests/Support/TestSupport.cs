@@ -201,6 +201,7 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
             // The usage readers would run the real CLIs, also at startup: these answer nothing readable.
             services.AddSingleton(new ClaudeUsageReader(_ => Task.FromResult(""), TimeProvider.System));
             services.AddSingleton(new CodexUsageReader(_ => Task.FromResult(""), TimeProvider.System));
+            services.AddSingleton(new AntigravityUsageReader(_ => Task.FromResult<string?>(null), TimeProvider.System));
             services.AddSingleton<ILead>(Lead);
             services.AddSingleton<IWorker>(FixWorker);
             services.AddSingleton<IWorker>(StubbornWorker);
