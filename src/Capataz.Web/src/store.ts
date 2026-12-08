@@ -3,7 +3,7 @@ import { api, getJson, postJson, sendJson } from './api';
 import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import type {
-  AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
+  AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, ThemeName, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
   RemoteBehind, ProjectGroup,
 } from './types';
 
@@ -25,7 +25,37 @@ export const BOARD_HASH = '#/quadro';
 export const statsOpen = signal(location.hash === STATS_HASH);
 export const boardOpen = signal(location.hash === BOARD_HASH);
 export const paletteOpen = signal(false);
-export const diffRequest = signal<{ key: string; id: string } | null>(null);
+export const activeDiff = signal<{ key: string; id: string } | null>(null);
+
+export function openDiff(key: string, id: string) {
+  activeDiff.value = { key, id };
+}
+
+export function closeDiff() {
+  activeDiff.value = null;
+}
+
+export const THEMES: readonly ThemeName[] = ['dracula', 'slate', 'light'];
+export const THEME_LABELS: Record<ThemeName, string> = {
+  dracula: 'Dracula',
+  slate: 'Slate',
+  light: 'Claro',
+};
+const initialTheme = (): ThemeName => {
+  const saved = lsGet('capataz.theme');
+  return THEMES.includes(saved as ThemeName) ? (saved as ThemeName) : 'dracula';
+};
+export const theme = signal<ThemeName>(initialTheme());
+if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme.value;
+effect(() => {
+  if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme.value;
+  lsSet('capataz.theme', theme.value);
+});
+export function setTheme(t: ThemeName) { theme.value = t; }
+export function cycleTheme() {
+  const i = THEMES.indexOf(theme.value);
+  setTheme(THEMES[(i + 1) % THEMES.length]);
+}
 
 export function openStats() {
   boardOpen.value = false;

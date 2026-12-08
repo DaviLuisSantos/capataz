@@ -1,5 +1,5 @@
 import { clip, dur, plural, stepLimited, workerShort } from './fmt';
-import type { AttentionKind, DiffFile, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
+import type { AttentionKind, DiffFile, DiffLine, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
 
 /** A thread is a root job plus its continuations (continuesFrom) and its replanned jobs (escalatedTo). */
 export function buildThreads(list: JobSummary[]): { threads: Thread[]; escalatedFrom: Record<string, string> } {
@@ -188,6 +188,8 @@ export function parseDiff(text: string): DiffFile[] {
   const files: (DiffFile & { head: string[] })[] = [];
   let cur: (DiffFile & { head: string[] }) | null = null;
   let inHunk = false;
+  let oldLine = 0;
+  let newLine = 0;
   text.split(/\r?\n/).forEach((line) => {
     if (line.startsWith('diff --git ')) {
       const m = /^diff --git a\/(.*?) b\/(.*)$/.exec(line);
@@ -199,6 +201,9 @@ export function parseDiff(text: string): DiffFile[] {
     if (!cur) return;
     if (line.startsWith('@@')) {
       inHunk = true;
+      const hm = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      oldLine = hm ? Number(hm[1]) : 1;
+      newLine = hm ? Number(hm[2]) : 1;
       cur.lines.push({ k: 'hunk', t: line });
       return;
     }
@@ -208,11 +213,13 @@ export function parseDiff(text: string): DiffFile[] {
     }
     if (line.startsWith('+')) {
       cur.add++;
-      cur.lines.push({ k: 'add', t: line });
+      cur.lines.push({ k: 'add', t: line, oldNum: null, newNum: newLine++ });
     } else if (line.startsWith('-')) {
       cur.del++;
-      cur.lines.push({ k: 'del', t: line });
-    } else cur.lines.push({ k: 'ctx', t: line });
+      cur.lines.push({ k: 'del', t: line, oldNum: oldLine++, newNum: null });
+    } else {
+      cur.lines.push({ k: 'ctx', t: line, oldNum: oldLine++, newNum: newLine++ });
+    }
   });
   files.forEach((f) => {
     const l = f.lines[f.lines.length - 1];
@@ -221,6 +228,45 @@ export function parseDiff(text: string): DiffFile[] {
       f.lines = f.head.filter((h) => !/^(index |--- |\+\+\+ )/.test(h)).map((h) => ({ k: 'ctx' as const, t: h }));
   });
   return files;
+}
+
+export interface SideBySideRow {
+  kind: 'hunk' | 'row';
+  hunk?: string;
+  left?: DiffLine | null;
+  right?: DiffLine | null;
+}
+
+/** Pairs contiguous del/add blocks for side-by-side diff viewing. */
+export function buildSideBySide(lines: DiffLine[]): SideBySideRow[] {
+  const rows: SideBySideRow[] = [];
+  let dels: DiffLine[] = [];
+  let adds: DiffLine[] = [];
+
+  const flush = () => {
+    const n = Math.max(dels.length, adds.length);
+    for (let i = 0; i < n; i++) {
+      rows.push({ kind: 'row', left: dels[i] ?? null, right: adds[i] ?? null });
+    }
+    dels = [];
+    adds = [];
+  };
+
+  for (const l of lines) {
+    if (l.k === 'hunk') {
+      flush();
+      rows.push({ kind: 'hunk', hunk: l.t });
+    } else if (l.k === 'del') {
+      dels.push(l);
+    } else if (l.k === 'add') {
+      adds.push(l);
+    } else {
+      flush();
+      rows.push({ kind: 'row', left: l, right: l });
+    }
+  }
+  flush();
+  return rows;
 }
 
 const hms = (iso: string) => {

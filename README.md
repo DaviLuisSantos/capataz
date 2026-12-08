@@ -287,10 +287,11 @@ real DSH subtask left no live child process and no worktree. Peak RAM was not me
 `--include-uncommitted` snapshots tracked and untracked (not ignored) files into a temporary commit built with a
 temporary index, without touching your worktree, index or branches.
 
-The Web UI is served at `/` from files embedded in the exe: projects and their sessions in the sidebar, open
-sessions as tabs, up to three sessions side by side (Shift-click a session, or the split button on a tab), each with
-its plan, subtasks, live log, diff, merge/discard and resume. Projects can be put in named, collapsible groups (drag a
-project onto a group, or use its move button); deleting a group keeps its projects. Groups are saved in `ui-state.json`
+The Web UI is served at `/` from files embedded in the exe: projects (with search, attention inbox and collapsible
+groups) and their sessions in the sidebar, open sessions as tabs, flexible workspace layouts (`Foco`, `Split`,
+`Spotlight`, and `Grid` up to 6 panes side by side via Shift-click or the grid button), a live **Quadro** (`#/quadro`),
+a `Ctrl+K` command palette, side-by-side/unified diff review with syntax highlighting, queued follow-up prompts,
+theme selector (`Dracula`, `Slate`, `Claro`), and live plan/subtask/diff/merge/resume controls. Groups are saved in `ui-state.json`
 under the data directory (`GET`/`PUT /ui/groups`). It is written in Preact + TypeScript in
 `src/Capataz.Web` and **the built files are committed** in `src/Capataz.Server/wwwroot` (fixed names `app.js`,
 `app.css`), so building the exe needs no Node. To change the UI: `cd src/Capataz.Web && npm install --include=dev`,
