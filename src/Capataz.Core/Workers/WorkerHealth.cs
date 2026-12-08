@@ -2,149 +2,350 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
 
+public enum CircuitState { Closed, Open, HalfOpen }
+
 public sealed record WorkerHealthStatus(
     string Worker,
     bool Healthy,
     int ConsecutiveFailures,
     DateTimeOffset? CircuitOpenUntil,
-    string? LastFailureReason);
+    string? LastFailureReason,
+    string? Model = null,
+    CircuitState State = CircuitState.Closed);
 
 public interface IWorkerHealth
 {
-    bool IsAvailable(string worker);
-    WorkerHealthStatus GetStatus(string worker);
-    void RecordSuccess(string worker);
-    void RecordFailure(string worker, string reason);
+    /// <summary>Does not change any state.</summary>
+    bool IsAvailable(string worker, string? model = null);
+    WorkerHealthStatus GetStatus(string worker, string? model = null);
+
+    /// <summary>In <see cref="CircuitState.HalfOpen"/> reserves the single probe; false = unavailable.</summary>
+    bool TryAcquire(string worker, string? model = null);
+    void RecordSuccess(string worker, string? model = null);
+    void RecordFailure(string worker, string reason, string? model = null);
 }
 
 /// <summary>
-/// In-memory circuit breaker per worker. Infrastructure/provider failures (timeouts, denied permissions, rate limits,
-/// missing executables) open the circuit for a cooldown period; normal build/test failures of user code do not.
+/// Three-state circuit breaker over two keys: the execution one (<c>w:worker|m:model</c>), punished by transient
+/// infrastructure failures, and the quota one (<c>q:scope</c>), shared by everything on the same account and punished by
+/// rate limits and auth/billing failures. A worker is available only when both are free. Failures of user code, stuck
+/// runs and denied actions do not count. Only the auth/billing openings survive a restart.
 /// </summary>
-public sealed class WorkerHealthTracker(IOptions<CapatazOptions>? options = null, TimeProvider? time = null) : IWorkerHealth
+public sealed class WorkerHealthTracker : IWorkerHealth
 {
-    private sealed class Entry
+    private sealed class Circuit
     {
+        public CircuitState State;
+        /// <summary>End of the opening or of the rate-limit block.</summary>
+        public DateTimeOffset? BlockedUntil;
+        /// <summary>Lease of the half-open probe: a run that never reports back cannot hold the key forever.</summary>
+        public DateTimeOffset? ProbeUntil;
         public int ConsecutiveFailures;
-        public DateTimeOffset? OpenUntil;
+        public int ConsecutiveOpens;
+        public int HalfOpenSuccesses;
+        public bool Fatal;
         public string? LastReason;
+        public DateTimeOffset LastFailureAt;
+        /// <summary>One bucket per minute of the sliding window.</summary>
+        public readonly List<(long Minute, int Total, int Failed)> Window = [];
     }
 
-    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly IOptions<CapatazOptions>? _options;
+    private readonly TimeProvider _time;
+    private readonly IHealthStore? _store;
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Circuit> _circuits = new(StringComparer.OrdinalIgnoreCase);
 
-    private CircuitBreakerOptions Config => options?.Value.CircuitBreaker ?? new CircuitBreakerOptions();
+    public WorkerHealthTracker(
+        IOptions<CapatazOptions>? options = null, TimeProvider? time = null, IHealthStore? store = null)
+    {
+        _options = options;
+        _time = time ?? TimeProvider.System;
+        _store = store;
 
-    public bool IsAvailable(string worker)
+        var now = _time.GetUtcNow();
+        foreach (var open in store?.Load() ?? [])
+        {
+            if (open.OpenUntil <= now)
+                continue;
+            _circuits[open.Key] = new Circuit
+            {
+                State = CircuitState.Open,
+                BlockedUntil = open.OpenUntil,
+                Fatal = true,
+                ConsecutiveFailures = 1,
+                ConsecutiveOpens = 1,
+                LastReason = open.Reason,
+                LastFailureAt = now,
+            };
+        }
+    }
+
+    private CircuitBreakerOptions Config => _options?.Value.CircuitBreaker ?? new CircuitBreakerOptions();
+
+    public bool IsAvailable(string worker, string? model = null)
     {
         if (!Config.Enabled || string.IsNullOrWhiteSpace(worker))
             return true;
 
+        var (execution, quota) = Keys(worker, model);
         var now = _time.GetUtcNow();
         lock (_gate)
-        {
-            if (!_entries.TryGetValue(worker, out var entry) || entry.OpenUntil is null)
-                return true;
-            return now >= entry.OpenUntil.Value;
-        }
+            return IsFree(Find(execution), now) && IsFree(Find(quota), now);
     }
 
-    public WorkerHealthStatus GetStatus(string worker)
+    public bool TryAcquire(string worker, string? model = null)
     {
+        var cfg = Config;
+        if (!cfg.Enabled || string.IsNullOrWhiteSpace(worker))
+            return true;
+
+        var (execution, quota) = Keys(worker, model);
         var now = _time.GetUtcNow();
         lock (_gate)
         {
-            if (!_entries.TryGetValue(worker, out var entry))
-                return new WorkerHealthStatus(worker, true, 0, null, null);
-            var openUntil = entry.OpenUntil is { } until && now < until ? until : (DateTimeOffset?)null;
-            return new WorkerHealthStatus(worker, !Config.Enabled || openUntil is null, entry.ConsecutiveFailures, openUntil, entry.LastReason);
+            Circuit?[] circuits = [Find(execution), Find(quota)];
+            // Both or none: a refusal must not keep the probe of the other key.
+            if (!circuits.All(c => IsFree(c, now)))
+                return false;
+
+            foreach (var circuit in circuits)
+            {
+                if (circuit is null || circuit.State == CircuitState.Closed)
+                    continue;
+                circuit.State = CircuitState.HalfOpen;
+                circuit.ProbeUntil = now + Ceiling(cfg);
+            }
+            return true;
         }
     }
 
-    public void RecordSuccess(string worker)
+    public WorkerHealthStatus GetStatus(string worker, string? model = null)
+    {
+        if (string.IsNullOrWhiteSpace(worker))
+            return new WorkerHealthStatus(worker, true, 0, null, null, model);
+
+        var enabled = Config.Enabled;
+        var (execution, quota) = Keys(worker, model);
+        var now = _time.GetUtcNow();
+        lock (_gate)
+        {
+            var circuits = new[] { Find(execution), Find(quota) }.OfType<Circuit>().ToList();
+            if (circuits.Count == 0)
+                return new WorkerHealthStatus(worker, true, 0, null, null, model);
+
+            var states = circuits.Select(c => StateOf(c, now)).ToList();
+            var state = states.Contains(CircuitState.Open) ? CircuitState.Open
+                : states.Contains(CircuitState.HalfOpen) ? CircuitState.HalfOpen
+                : CircuitState.Closed;
+            var until = circuits.Max(c => c.BlockedUntil > now ? c.BlockedUntil : null);
+            var reason = circuits
+                .Where(c => c.LastReason is not null)
+                .OrderByDescending(c => c.BlockedUntil > now ? c.BlockedUntil : null)
+                .ThenByDescending(c => c.LastFailureAt)
+                .FirstOrDefault()?.LastReason;
+
+            return new WorkerHealthStatus(worker, !enabled || circuits.All(c => IsFree(c, now)),
+                circuits.Max(c => c.ConsecutiveFailures), until, reason, model, state);
+        }
+    }
+
+    public void RecordSuccess(string worker, string? model = null)
     {
         if (string.IsNullOrWhiteSpace(worker))
             return;
+
+        var cfg = Config;
+        var (execution, quota) = Keys(worker, model);
+        var now = _time.GetUtcNow();
         lock (_gate)
         {
-            if (_entries.TryGetValue(worker, out var entry))
-            {
-                entry.ConsecutiveFailures = 0;
-                entry.OpenUntil = null;
-                entry.LastReason = null;
-            }
+            // The execution key is created even without failures: the failure rate needs the successes.
+            var closedFatal = Succeed(GetOrCreate(execution), now, cfg);
+            if (Find(quota) is { } shared)
+                closedFatal |= Succeed(shared, now, cfg);
+            if (closedFatal)
+                Persist(now);
         }
     }
 
-    public void RecordFailure(string worker, string reason)
+    public void RecordFailure(string worker, string reason, string? model = null)
     {
         var cfg = Config;
         if (!cfg.Enabled || string.IsNullOrWhiteSpace(worker))
             return;
 
+        var failure = FailureClassifier.Classify(reason);
+        var (execution, quota) = Keys(worker, model);
         var now = _time.GetUtcNow();
-        var threshold = Math.Max(1, cfg.FailureThreshold);
-        var cooldown = TimeSpan.FromSeconds(Math.Max(1, cfg.CooldownSeconds));
         lock (_gate)
         {
-            if (!_entries.TryGetValue(worker, out var entry))
+            // Any outcome resolves the probe, also the ones that do not punish.
+            foreach (var circuit in new[] { Find(execution), Find(quota) })
             {
-                entry = new Entry();
-                _entries[worker] = entry;
+                if (circuit is not null)
+                    circuit.ProbeUntil = null;
             }
-            entry.ConsecutiveFailures++;
-            entry.LastReason = reason;
-            if (IsImmediateFailure(reason))
-                entry.OpenUntil = now.Add(TimeSpan.FromSeconds(Math.Max(1, cfg.FatalCooldownSeconds)));
-            else if (entry.ConsecutiveFailures >= threshold)
-                entry.OpenUntil = now.Add(cooldown);
+
+            switch (failure.Class)
+            {
+                case FailureClass.RateLimited:
+                    Throttle(GetOrCreate(quota), reason, failure.RetryAfter, now, cfg);
+                    break;
+                case FailureClass.ProviderAuthOrBilling:
+                    Fail(GetOrCreate(quota), reason, failure.RetryAfter, fatal: true, now, cfg);
+                    Persist(now);
+                    break;
+                case FailureClass.TransientInfra:
+                    Fail(GetOrCreate(execution), reason, failure.RetryAfter, fatal: false, now, cfg);
+                    break;
+            }
         }
     }
 
     /// <summary>
     /// Fatal provider/account failures (empty balance, bad key, unauthorized, missing CLI) open the circuit on the very first failure.
     /// </summary>
-    public static bool IsImmediateFailure(string? reason)
+    public static bool IsImmediateFailure(string? reason) =>
+        FailureClassifier.Classify(reason).Class == FailureClass.ProviderAuthOrBilling;
+
+    /// <summary>True when the failure reflects provider/runner health (timeout, rate limit, auth, quota, crash).</summary>
+    public static bool IsHealthFailure(string? reason, bool timedOut) =>
+        FailureClassifier.PunishesHealth(FailureClassifier.Classify(reason, timedOut).Class);
+
+    private (string Execution, string Quota) Keys(string worker, string? model)
     {
-        if (string.IsNullOrWhiteSpace(reason))
-            return false;
-        return reason.Contains("insufficient balance", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("insufficient_quota", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("quota", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("402", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("billing", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("invalid api key", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("auth_failed", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("unauthorized", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("401", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("403", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("not found on PATH", StringComparison.OrdinalIgnoreCase);
+        var entry = WorkerDefaults.Resolve(worker, _options?.Value ?? new CapatazOptions());
+        return ($"w:{worker}|m:{model ?? "*"}", $"q:{entry.QuotaScope ?? entry.QuotaSource ?? worker}");
     }
 
-    /// <summary>
-    /// True when the failure reflects provider/runner health (timeout, denied action, rate limit, auth, quota, crash) rather
-    /// than normal user-code build/test errors.
-    /// </summary>
-    public static bool IsHealthFailure(string? reason, bool timedOut)
+    private Circuit? Find(string key) => _circuits.GetValueOrDefault(key);
+
+    private Circuit GetOrCreate(string key)
     {
-        if (timedOut)
-            return true;
-        if (string.IsNullOrWhiteSpace(reason))
-            return false;
-        return IsImmediateFailure(reason)
-            || reason.StartsWith(WorkerFailures.Denied, StringComparison.OrdinalIgnoreCase)
-            || reason.StartsWith(WorkerFailures.Stuck, StringComparison.OrdinalIgnoreCase)
-            || reason.StartsWith("worker error:", StringComparison.OrdinalIgnoreCase)
-            || reason.StartsWith("worker timed out", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("429", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("overloaded", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("service unavailable", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("econnrefused", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("connection refused", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("HTTP 500", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("HTTP 502", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("HTTP 503", StringComparison.OrdinalIgnoreCase);
+        if (!_circuits.TryGetValue(key, out var circuit))
+            _circuits[key] = circuit = new Circuit();
+        return circuit;
     }
+
+    private static bool IsFree(Circuit? circuit, DateTimeOffset now) =>
+        circuit is null || (!(circuit.BlockedUntil > now) && !(circuit.ProbeUntil > now));
+
+    /// <summary>An opening whose cooldown is over is half-open, whether or not someone has acquired it.</summary>
+    private static CircuitState StateOf(Circuit circuit, DateTimeOffset now) =>
+        circuit.State == CircuitState.Open && !(circuit.BlockedUntil > now) ? CircuitState.HalfOpen : circuit.State;
+
+    private static TimeSpan Ceiling(CircuitBreakerOptions cfg) => TimeSpan.FromSeconds(Math.Max(1, cfg.FatalCooldownSeconds));
+
+    /// <summary>True when an auth/billing opening was closed, so the store is out of date.</summary>
+    private static bool Succeed(Circuit circuit, DateTimeOffset now, CircuitBreakerOptions cfg)
+    {
+        circuit.State = StateOf(circuit, now);
+        circuit.ProbeUntil = null;
+        circuit.ConsecutiveFailures = 0;
+        Count(circuit, failed: false, now, cfg);
+
+        var blocked = circuit.BlockedUntil > now;
+        var wasFatal = false;
+        if (circuit.State == CircuitState.HalfOpen)
+        {
+            if (++circuit.HalfOpenSuccesses < Math.Max(1, cfg.HalfOpenSuccessesToClose))
+                return false;
+            wasFatal = circuit.Fatal;
+            circuit.State = CircuitState.Closed;
+            circuit.Fatal = false;
+            circuit.ConsecutiveOpens = 0;
+            circuit.HalfOpenSuccesses = 0;
+            circuit.Window.Clear();
+        }
+
+        // A late success does not lift an opening or a rate-limit block still running.
+        if (circuit.State == CircuitState.Closed && !blocked)
+        {
+            circuit.BlockedUntil = null;
+            circuit.LastReason = null;
+        }
+        return wasFatal;
+    }
+
+    /// <summary>A rate limit only blocks for a while: it neither opens the circuit nor counts for the failure rate.</summary>
+    private static void Throttle(
+        Circuit circuit, string reason, TimeSpan? retryAfter, DateTimeOffset now, CircuitBreakerOptions cfg)
+    {
+        circuit.State = StateOf(circuit, now);
+        circuit.LastReason = reason;
+        circuit.LastFailureAt = now;
+
+        var wait = retryAfter ?? TimeSpan.FromSeconds(Math.Max(1, cfg.RateLimitDefaultSeconds));
+        var ceiling = Ceiling(cfg);
+        var until = now + (wait < ceiling ? wait : ceiling);
+        if (!(circuit.BlockedUntil >= until))
+            circuit.BlockedUntil = until;
+    }
+
+    private static void Fail(
+        Circuit circuit, string reason, TimeSpan? retryAfter, bool fatal, DateTimeOffset now, CircuitBreakerOptions cfg)
+    {
+        circuit.State = StateOf(circuit, now);
+        circuit.ConsecutiveFailures++;
+        circuit.LastReason = reason;
+        circuit.LastFailureAt = now;
+        var (total, failed) = Count(circuit, failed: true, now, cfg);
+
+        // Runs that were already going when it opened do not escalate the backoff.
+        if (circuit.State == CircuitState.Open && !fatal)
+            return;
+
+        var rateTripped = total >= Math.Max(1, cfg.MinimumRequests) && (double)failed / total >= cfg.FailureRateThreshold;
+        if (fatal || circuit.State == CircuitState.HalfOpen || rateTripped
+            || circuit.ConsecutiveFailures >= Math.Max(1, cfg.FailureThreshold))
+            Trip(circuit, retryAfter, fatal, now, cfg);
+    }
+
+    private static void Trip(Circuit circuit, TimeSpan? retryAfter, bool fatal, DateTimeOffset now, CircuitBreakerOptions cfg)
+    {
+        var ceiling = Ceiling(cfg);
+        TimeSpan duration;
+        if (fatal)
+            duration = ceiling;
+        else if (retryAfter is { } wait)
+            duration = wait;
+        else
+        {
+            var exponential = Math.Max(1, cfg.CooldownSeconds) * Math.Pow(2, Math.Min(circuit.ConsecutiveOpens, 30));
+            var jitter = 0.8 + Random.Shared.NextDouble() * 0.4;
+            duration = TimeSpan.FromSeconds(Math.Min(exponential * jitter, ceiling.TotalSeconds));
+        }
+
+        var until = now + (duration < ceiling ? duration : ceiling);
+        if (!(circuit.BlockedUntil >= until))
+            circuit.BlockedUntil = until;
+        circuit.State = CircuitState.Open;
+        circuit.Fatal = fatal;
+        circuit.ConsecutiveOpens++;
+        circuit.HalfOpenSuccesses = 0;
+    }
+
+    /// <summary>Adds the outcome to the current bucket and returns the totals of the window.</summary>
+    private static (int Total, int Failed) Count(Circuit circuit, bool failed, DateTimeOffset now, CircuitBreakerOptions cfg)
+    {
+        var minute = now.UtcTicks / TimeSpan.TicksPerMinute;
+        var span = Math.Max(1, (cfg.WindowSeconds + 59) / 60);
+        var window = circuit.Window;
+        window.RemoveAll(b => b.Minute <= minute - span);
+
+        if (window.Count == 0 || window[^1].Minute != minute)
+            window.Add((minute, 0, 0));
+        var last = window[^1];
+        window[^1] = (minute, last.Total + 1, last.Failed + (failed ? 1 : 0));
+
+        return (window.Sum(b => b.Total), window.Sum(b => b.Failed));
+    }
+
+    /// <summary>Called under the lock, so that two saves cannot land out of order.</summary>
+    private void Persist(DateTimeOffset now) =>
+        _store?.Save(_circuits
+            .Where(p => p.Value is { Fatal: true, State: CircuitState.Open } && p.Value.BlockedUntil > now)
+            .Select(p => new PersistedOpen(p.Key, p.Value.BlockedUntil!.Value, p.Value.LastReason ?? ""))
+            .ToList());
 }

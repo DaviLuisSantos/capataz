@@ -1,0 +1,111 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Capataz.Core.Workers;
+
+public enum FailureClass
+{
+    None, UserCodeFailure, StuckOrMaxSteps, NoChanges, PermissionDenied, ContextOverflow,
+    RateLimited, TransientInfra, ProviderAuthOrBilling, InvalidRequest,
+}
+
+public sealed record ClassifiedFailure(FailureClass Class, TimeSpan? RetryAfter = null);
+
+/// <summary>
+/// Turns the failure reason of a run into a class. HTTP statuses count only next to a marker ("HTTP", "status", "code",
+/// "QUOTA ("), never as a loose number: build and test output is full of those.
+/// </summary>
+public static partial class FailureClassifier
+{
+    private static readonly string[] AuthOrBilling =
+        ["insufficient balance", "insufficient_quota", "billing", "invalid api key", "auth_failed", "unauthorized", "not found on PATH"];
+
+    private static readonly string[] Overflow = ["context_length_exceeded", "context window", "prompt is too long"];
+
+    private static readonly string[] Transient = ["overloaded", "service unavailable", "econnrefused", "connection refused"];
+
+    [GeneratedRegex(@"\b(?:HTTP/?[\d.]*\s+|status[:=\s]+|QUOTA\s*\(|code[:=\s]+)(401|402|403|429|5\d\d)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HttpStatus();
+
+    [GeneratedRegex(@"\bretry-after-ms[""']?\s*[:=]\s*[""']?(\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RetryAfterMs();
+
+    [GeneratedRegex(@"\bretry-after[""']?\s*[:=]\s*[""']?(\d+(?:\.\d+)?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RetryAfterSeconds();
+
+    [GeneratedRegex(@"\bretry-after[""']?\s*[:=]\s*[""']?([A-Z]{3}, \d{2} [A-Z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RetryAfterDate();
+
+    public static ClassifiedFailure Classify(string? reason, bool timedOut = false)
+    {
+        var failure = ClassOf(reason, timedOut);
+        return new ClassifiedFailure(failure, PunishesHealth(failure) ? ParseRetryAfter(reason) : null);
+    }
+
+    public static bool PunishesHealth(FailureClass c) =>
+        c is FailureClass.RateLimited or FailureClass.TransientInfra or FailureClass.ProviderAuthOrBilling;
+
+    /// <summary>"Retry-After: 30", "retry-after-ms: 1500" or an HTTP date; null when there is none.</summary>
+    public static TimeSpan? ParseRetryAfter(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+
+        if (RetryAfterMs().Match(text) is { Success: true } ms)
+            return Bounded(ms.Groups[1].Value, 0.001);
+        if (RetryAfterSeconds().Match(text) is { Success: true } seconds)
+            return Bounded(seconds.Groups[1].Value, 1);
+
+        if (RetryAfterDate().Match(text) is { Success: true } date
+            && DateTimeOffset.TryParseExact(date.Groups[1].Value, "r", CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal, out var at))
+        {
+            var wait = at - DateTimeOffset.UtcNow;
+            return wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
+        }
+
+        return null;
+    }
+
+    /// <summary>Null for a value too large to be a real wait.</summary>
+    private static TimeSpan? Bounded(string value, double secondsPerUnit)
+    {
+        var seconds = double.Parse(value, CultureInfo.InvariantCulture) * secondsPerUnit;
+        return seconds <= TimeSpan.FromDays(30).TotalSeconds ? TimeSpan.FromSeconds(seconds) : null;
+    }
+
+    private static FailureClass ClassOf(string? reason, bool timedOut)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            return timedOut ? FailureClass.TransientInfra : FailureClass.None;
+
+        // The prefixes the server itself writes come first: what follows them is free text.
+        if (Starts(reason, WorkerFailures.Stuck) || Starts(reason, WorkerFailures.MaxSteps))
+            return FailureClass.StuckOrMaxSteps;
+        if (Starts(reason, WorkerFailures.Denied))
+            return FailureClass.PermissionDenied;
+        if (Starts(reason, WorkerFailures.NoChangesWarning))
+            return FailureClass.NoChanges;
+
+        if (Has(reason, Overflow))
+            return FailureClass.ContextOverflow;
+
+        var status = HttpStatus().Match(reason) is { Success: true } m ? m.Groups[1].Value : null;
+        if (status is "401" or "402" or "403" || Has(reason, AuthOrBilling))
+            return FailureClass.ProviderAuthOrBilling;
+        if (status is "429" || reason.Contains("rate limit", StringComparison.OrdinalIgnoreCase))
+            return FailureClass.RateLimited;
+        if (status is not null || timedOut || Has(reason, Transient)
+            || Starts(reason, "worker timed out") || Starts(reason, "worker error:"))
+            return FailureClass.TransientInfra;
+
+        return FailureClass.UserCodeFailure;
+    }
+
+    private static bool Starts(string reason, string prefix) => reason.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+
+    private static bool Has(string reason, string[] words) =>
+        words.Any(w => reason.Contains(w, StringComparison.OrdinalIgnoreCase));
+}

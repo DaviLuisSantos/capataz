@@ -9,7 +9,8 @@ public sealed record RouteRequest(string Prompt, string RepoPath, IReadOnlyList<
 public sealed record QuotaSignal(string Worker, double UsedPercent, string Window, DateTimeOffset? ResetsAt);
 
 /// <summary>Past runs of a worker, for questions or changes, in this repository or in all of them.</summary>
-public sealed record HistorySignal(string Worker, bool Question, bool ThisRepo, int Runs, int Succeeded, long MedianDurationMs);
+public sealed record HistorySignal(string Worker, bool Question, bool ThisRepo, int Runs, int Succeeded, long MedianDurationMs,
+    double WilsonLow = 0, double WilsonHigh = 1);
 
 public sealed record RouteSignals(IReadOnlyList<QuotaSignal> Quotas, IReadOnlyList<HistorySignal> History)
 {
@@ -26,9 +27,14 @@ public interface IWorkerHistory
     Task<IReadOnlyList<HistorySignal>> GetAsync(string repoPath, CancellationToken ct);
 }
 
+/// <summary>What the bandit saw and suggested; <see cref="Applied"/> when its arm was the one used.</summary>
+public sealed record BanditTrace(string PolicyVersion, IReadOnlyList<string> EligibleArms,
+    IReadOnlyDictionary<string, double> Propensities, string SuggestedArm, double SuggestedPropensity, bool Applied,
+    string TaskKind, string RepoKey, int PromptChars);
+
 public sealed record RouteDecision(bool Question, string Worker, string? Model, string? Effort, bool Plan,
     string Reason, string Source /* "haiku" | "rules" */, bool AutoWorkers = true, LeadUsage? Usage = null,
-    string? Exit = null /* "answer" | "direct" | "plan" */);
+    string? Exit = null /* "answer" | "direct" | "plan" */, BanditTrace? Bandit = null);
 
 public interface IRouter
 {

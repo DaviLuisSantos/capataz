@@ -294,6 +294,64 @@ public class ModelPolicyTests : IAsyncLifetime
         Assert.False(third.Proceed);
     }
 
+    /// <summary>A policy over a catalog of these registered workers.</summary>
+    private ModelPolicy CatalogPolicy(params string[] names)
+    {
+        var registry = new WorkerRegistry(names.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n })));
+        return new ModelPolicy(_store, Options.Create(_options), _budget, new WorkerCatalog(registry, Options.Create(_options)));
+    }
+
+    /// <summary>A second DeepSeek worker, cheaper than `codex`.</summary>
+    private void AddSameFamilyAsDsh() => _options.Workers["twin"] =
+        new WorkerEntryOptions { ModelFamily = "deepseek", CostRank = 15, CheapRepair = true };
+
+    [Theory]
+    [InlineData(true, "codex")] // another family wins over a cheaper worker of the same one
+    [InlineData(false, "twin")] // without another family, the cheapest as before
+    public async Task Cross_model_repair_prefers_another_model_family(bool withCodex, string expected)
+    {
+        _options.Repair.Rung1Attempts = 1;
+        AddSameFamilyAsDsh();
+        string[] names = withCodex ? ["dsh", "twin", "codex"] : ["dsh", "twin"];
+
+        var choice = await CatalogPolicy(names).ChooseAsync(
+            Repair(1, "dsh", attempt: 2) with { AllowedWorkers = names, ExcludedWorkers = ["dsh"] }, CancellationToken.None);
+
+        Assert.True(choice.Proceed);
+        Assert.Equal((expected, RouteReasons.CrossModelRepair), (choice.Route.Worker, choice.Route.Reason));
+    }
+
+    [Theory]
+    [InlineData(RepairKind.SubtaskNoChanges, true, "codex", RouteReasons.CrossModelRepair)]
+    [InlineData(RepairKind.SubtaskMaxSteps, true, "codex", RouteReasons.CrossModelRepair)]
+    [InlineData(RepairKind.IntegrationTest, true, "codex", RouteReasons.CrossModelRepair)]
+    [InlineData(RepairKind.SubtaskBuild, true, "dsh", RouteReasons.Repair)]
+    [InlineData(RepairKind.SubtaskNoChanges, false, "dsh", RouteReasons.Repair)]
+    public async Task First_repair_attempt_goes_cross_family_for_some_kinds(
+        RepairKind kind, bool crossModel, string worker, string reason)
+    {
+        _options.Repair.CrossModelRung1 = crossModel;
+        AddSameFamilyAsDsh();
+
+        var choice = await CatalogPolicy("dsh", "twin", "codex").ChooseAsync(
+            Repair(1, "dsh") with { Kind = kind, AllowedWorkers = ["dsh", "twin", "codex"] }, CancellationToken.None);
+
+        Assert.True(choice.Proceed);
+        Assert.Equal((worker, reason), (choice.Route.Worker, choice.Route.Reason));
+    }
+
+    [Fact]
+    public async Task First_repair_attempt_keeps_the_worker_without_a_cross_family_candidate()
+    {
+        AddSameFamilyAsDsh();
+
+        var choice = await CatalogPolicy("dsh", "twin").ChooseAsync(
+            Repair(1, "dsh") with { Kind = RepairKind.SubtaskNoChanges, AllowedWorkers = ["dsh", "twin"] }, CancellationToken.None);
+
+        Assert.True(choice.Proceed);
+        Assert.Equal(("dsh", RouteReasons.Repair), (choice.Route.Worker, choice.Route.Reason));
+    }
+
     /// <summary>Answers what the test sets; by default everything is allowed.</summary>
     private sealed class ScriptedBudget : IBudgetGuard
     {

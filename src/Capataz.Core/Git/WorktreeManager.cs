@@ -144,6 +144,13 @@ public sealed class WorktreeManager(GitClient git)
     public Task<string> DiffAsync(string repo, string from, string to, CancellationToken ct = default) =>
         git.RunCheckedAsync(repo, ["diff", from, to], ct);
 
+    /// <summary>
+    /// <c>git reset --hard</c>: moves the branch checked out in the worktree to <paramref name="commit"/>, dropping
+    /// the commits after it and any uncommitted change.
+    /// </summary>
+    public Task ResetHardAsync(string worktreePath, string commit, CancellationToken ct = default) =>
+        git.RunCheckedAsync(worktreePath, ["reset", "--hard", "--quiet", commit], ct);
+
     private static async Task DeleteDirectoryAsync(string path)
     {
         for (var attempt = 0; ; attempt++)

@@ -175,7 +175,7 @@ public class WorkerCatalogTests
         {
             CircuitBreaker = new CircuitBreakerOptions { Enabled = true, FailureThreshold = 1, CooldownSeconds = 300 },
         }));
-        health.RecordFailure("dsh", "worker_denied: rm");
+        health.RecordFailure("dsh", "worker timed out");
 
         var catalog = new WorkerCatalog(
             new WorkerRegistry([new Fake("dsh"), new Fake("codex")]),

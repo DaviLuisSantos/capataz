@@ -8,11 +8,15 @@ namespace Capataz.Core.Stats;
 
 /// <summary>
 /// How often each worker's recent tasks succeeded, read from the event log. A run counts as a success when the task was
-/// approved; as a failure when it was rejected, timed out, hit the step limit, changed nothing, or belongs to a job
-/// whose first test failed. Anything else (cancelled, interrupted, internal errors, merge conflicts, a change that
-/// needed no change, work delivered only in part) says nothing about the worker and is left out.
+/// approved; as a failure when it was rejected, belongs to a job whose first test failed, or the worker itself failed
+/// (timeout, step limit, loop, denied permission, error exit, error while running, nothing delivered). Anything else
+/// (cancelled, interrupted, internal errors, merge conflicts, a change that needed no change, work delivered only in
+/// part) says nothing about the worker and is left out.
+/// <see cref="HistorySignal"/> counts are weighted by age (<see cref="RouterOptions.HalfLifeDays"/>) and read only the
+/// last <see cref="RouterOptions.HistoryDays"/> days.
 /// </summary>
-public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> options, TimeProvider time) : IWorkerHistory
+public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> options, TimeProvider time)
+    : IWorkerHistory, IArmStatsSource
 {
     private static readonly TimeSpan CacheLifetime = TimeSpan.FromMinutes(1);
 
@@ -27,7 +31,8 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
         JobEventTypes.JobVerifyFinished,
     ];
 
-    private sealed record Run(string RepoKey, string Worker, bool Question, bool Succeeded, long? DurationMs);
+    private sealed record Run(string RepoKey, string Worker, string? Model, bool Question, bool Succeeded, long? DurationMs,
+        decimal? CostUsd, DateTimeOffset At);
 
     private sealed record Snapshot(DateTimeOffset At, IReadOnlyList<Run> Runs);
 
@@ -36,22 +41,55 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
 
     public async Task<IReadOnlyList<HistorySignal>> GetAsync(string repoPath, CancellationToken ct)
     {
-        var runs = await RunsAsync(ct).ConfigureAwait(false);
-        var repo = RepoKey(repoPath);
+        var now = time.GetUtcNow();
+        var from = now.AddDays(-options.Value.Router.HistoryDays);
+        var runs = (await RunsAsync(ct).ConfigureAwait(false)).Where(r => r.At >= from).ToList();
+        var repo = ArmStatistics.RepoKey(repoPath);
         return
         [
-            .. Summarize(runs.Where(r => r.RepoKey == repo), thisRepo: true),
-            .. Summarize(runs, thisRepo: false),
+            .. Summarize(runs.Where(r => r.RepoKey == repo), thisRepo: true, now),
+            .. Summarize(runs, thisRepo: false, now),
         ];
     }
 
-    private IEnumerable<HistorySignal> Summarize(IEnumerable<Run> runs, bool thisRepo) =>
-        runs.GroupBy(r => (r.Worker, r.Question))
-            .Where(g => g.Count() >= options.Value.Router.HistoryMinRuns)
-            .OrderBy(g => g.Key.Worker, StringComparer.Ordinal)
-            .ThenBy(g => g.Key.Question)
-            .Select(g => new HistorySignal(g.Key.Worker, g.Key.Question, thisRepo, g.Count(), g.Count(r => r.Succeeded),
-                Median(g.Select(r => r.DurationMs).OfType<long>())));
+    public async Task<IReadOnlyList<ArmObservation>> ObservationsAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        var runs = await RunsAsync(ct).ConfigureAwait(false);
+        return
+        [
+            .. runs.Where(r => r.At >= since).Select(r => new ArmObservation(
+                ArmIds.Of(r.Worker, r.Model), r.Worker, r.Model, r.Question ? "question" : "change", r.RepoKey,
+                r.Succeeded, r.CostUsd, r.DurationMs ?? 0, r.At)),
+        ];
+    }
+
+    private IEnumerable<HistorySignal> Summarize(IEnumerable<Run> runs, bool thisRepo, DateTimeOffset now)
+    {
+        var minimum = Math.Max(1, options.Value.Router.HistoryMinRuns);
+        var halfLife = options.Value.Router.HalfLifeDays;
+        foreach (var g in runs.GroupBy(r => (r.Worker, r.Question))
+                     .OrderBy(g => g.Key.Worker, StringComparer.Ordinal)
+                     .ThenBy(g => g.Key.Question))
+        {
+            double total = 0, succeeded = 0;
+            foreach (var run in g)
+            {
+                var weight = ArmStatistics.Decay(now - run.At, halfLife);
+                total += weight;
+                if (run.Succeeded)
+                    succeeded += weight;
+            }
+
+            var count = Round(total);
+            if (count < minimum)
+                continue;
+            var (low, high) = ArmStatistics.Wilson(succeeded, total);
+            yield return new HistorySignal(g.Key.Worker, g.Key.Question, thisRepo, count, Round(succeeded),
+                Median(g.Select(r => r.DurationMs).OfType<long>()), low, high);
+        }
+    }
+
+    private static int Round(double value) => (int)Math.Round(value, MidpointRounding.AwayFromZero);
 
     private async Task<IReadOnlyList<Run>> RunsAsync(CancellationToken ct)
     {
@@ -61,12 +99,12 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
 
         // A task may have started before the window it finished in, so everything is read and the end is what counts.
         var events = await store.ReadByTypesAsync(EventTypesRead, DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
-        var runs = Collect(events, now.AddDays(-options.Value.Router.HistoryDays));
+        var runs = Collect(events);
         _cache = new Snapshot(now, runs);
         return runs;
     }
 
-    private static List<Run> Collect(IReadOnlyList<TaskEvent> events, DateTimeOffset from)
+    private static List<Run> Collect(IReadOnlyList<TaskEvent> events)
     {
         // Events come in global id order, so the first verification of a job is the first one seen.
         var failedJobs = events
@@ -87,26 +125,32 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
         foreach (var task in events.Where(e => e.Type != JobEventTypes.JobVerifyFinished).GroupBy(e => e.TaskId))
         {
             var end = task.LastOrDefault(e => EventTypes.IsTerminal(e.Type));
-            if (end is null || end.OccurredAt < from)
+            if (end is null)
                 continue;
             if (task.FirstOrDefault(e => e.Type == EventTypes.TaskCreated)?.GetPayload<TaskCreated>() is not { } created)
                 continue;
 
             var question = WorkerPrompts.IsReadOnly(created.Prompt);
             var jobFailed = end.JobId is not null && failedJobs.Contains(end.JobId);
-            if (Outcome(end, question, jobFailed) is not { } succeeded)
+            var started = task.LastOrDefault(e => e.Type == EventTypes.WorkerStarted);
+            var finished = task.LastOrDefault(e => e.Type == EventTypes.WorkerFinished);
+            // Started and never finished: the run itself threw.
+            var threw = started is not null && (finished is null || finished.Seq < started.Seq);
+            if (Outcome(end, jobFailed, threw) is not { } succeeded)
                 continue;
 
-            var worker = task.LastOrDefault(e => e.Type == EventTypes.WorkerStarted)?.GetPayload<WorkerStarted>().Worker
-                ?? created.Worker;
-            var duration = task.LastOrDefault(e => e.Type == EventTypes.WorkerFinished)?.GetPayload<WorkerFinished>().DurationMs;
-            runs.Add(new Run(RepoKey(created.RepoPath), worker, question, succeeded, duration));
+            var worker = started?.GetPayload<WorkerStarted>().Worker ?? created.Worker;
+            // The model of the task belongs to the worker it was created for.
+            var model = string.Equals(worker, created.Worker, StringComparison.OrdinalIgnoreCase) ? created.Model : null;
+            var result = threw ? null : finished?.GetPayload<WorkerFinished>();
+            runs.Add(new Run(ArmStatistics.RepoKey(created.RepoPath), worker, model, question, succeeded,
+                result?.DurationMs, result?.EstimatedCostUsd, end.OccurredAt));
         }
         return runs;
     }
 
     /// <summary>True for a success, false for a failure, null for a run that is not counted.</summary>
-    private static bool? Outcome(TaskEvent end, bool question, bool jobTestFailed)
+    private static bool? Outcome(TaskEvent end, bool jobTestFailed, bool threw)
     {
         switch (end.Type)
         {
@@ -114,22 +158,24 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
                 var completed = end.GetPayload<TaskCompleted>();
                 return completed.NoChanges || completed.Partial is not null ? null : completed.Approved && !jobTestFailed;
             case EventTypes.TaskFailed:
-                return IsWorkerFailure(end.GetPayload<TaskFailed>().Reason, question) ? false : null;
+                return IsWorkerFailure(end.GetPayload<TaskFailed>().Reason, threw) ? false : null;
             default:
                 return null;
         }
     }
 
-    // The reasons written by the task orchestrator for a worker that ran and did not deliver.
-    private static bool IsWorkerFailure(string reason, bool question) =>
-        reason.StartsWith("Worker timed out", StringComparison.Ordinal)
-        || reason.StartsWith(WorkerFailures.MaxSteps, StringComparison.Ordinal)
-        // A question's failure quotes the worker's answer, which may say anything.
-        || (!question
-            && reason.StartsWith("Worker ", StringComparison.Ordinal)
-            && reason.Contains("without changing any file", StringComparison.Ordinal));
+    // The reasons written by the server for a worker that ran and did not deliver. Only the start is matched: what
+    // follows may quote the worker, which may say anything.
+    private static bool IsWorkerFailure(string reason, bool threw) =>
+        Starts(reason, "Worker timed out")
+        || Starts(reason, "Worker exited with code ")
+        || Starts(reason, "Worker finished without ")
+        || Starts(reason, WorkerFailures.MaxSteps)
+        || Starts(reason, WorkerFailures.Stuck)
+        || Starts(reason, WorkerFailures.Denied)
+        || (threw && Starts(reason, "Unexpected error:"));
 
-    private static string RepoKey(string path) => path.Replace('\\', '/').TrimEnd('/').ToUpperInvariant();
+    private static bool Starts(string reason, string prefix) => reason.StartsWith(prefix, StringComparison.Ordinal);
 
     private static long Median(IEnumerable<long> values)
     {

@@ -21,7 +21,7 @@ public sealed record ScheduleResult(
 /// </summary>
 public sealed class JobScheduler(
     ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null,
-    IWorkerCatalog? catalog = null)
+    IWorkerCatalog? catalog = null, IWorkerHealth? health = null)
 {
     private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, budget: budget);
 
@@ -161,17 +161,23 @@ public sealed class JobScheduler(
 
     private static bool ShouldFailover(SubtaskOutcome outcome, JobCreated job)
     {
-        if (outcome.Reason is not { } reason)
+        // A rejected build is the user's code, whatever its output says: it goes to repair, not to another worker.
+        if (outcome.Reason is not { } reason || reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal))
             return false;
-        if (WorkerHealthTracker.IsImmediateFailure(reason))
+        var timedOut = reason.Contains("timed out", StringComparison.OrdinalIgnoreCase);
+        var failure = FailureClassifier.Classify(reason, timedOut).Class;
+        // The provider refused the call: a repair on the same worker would be refused again.
+        if (failure is FailureClass.ProviderAuthOrBilling or FailureClass.RateLimited or FailureClass.ContextOverflow)
             return true;
         if (!job.Question && IsRepairable(outcome))
             return false;
-        var timedOut = reason.Contains("timed out", StringComparison.OrdinalIgnoreCase);
-        if (WorkerHealthTracker.IsHealthFailure(reason, timedOut))
+        if (failure is FailureClass.TransientInfra)
             return true;
+        // A question is never repaired, so another worker is the only way out of these.
         return job.Question
-            && (reason.StartsWith("Worker exited with code ", StringComparison.Ordinal)
+            && (failure is FailureClass.PermissionDenied
+                || reason.StartsWith(WorkerFailures.Stuck, StringComparison.Ordinal)
+                || reason.StartsWith("Worker exited with code ", StringComparison.Ordinal)
                 || reason.StartsWith("Worker finished without an answer", StringComparison.Ordinal));
     }
 
@@ -199,8 +205,8 @@ public sealed class JobScheduler(
             };
 
             var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (await IsCircuitOpenAsync(request.Subtask.Worker, job.ForceClaude, ct).ConfigureAwait(false)
-                && await TryPickFallbackAsync(request, job, tried, ct).ConfigureAwait(false) is { } preSwap)
+            if (IsCircuitOpen(request.Subtask.Worker, request.Model)
+                && await TryPickFallbackAsync(request, job, tried, null, ct).ConfigureAwait(false) is { } preSwap)
             {
                 tried.Add(request.Subtask.Worker);
                 request = request with
@@ -219,8 +225,12 @@ public sealed class JobScheduler(
                 if (outcome.Succeeded || ct.IsCancellationRequested || !ShouldFailover(outcome, job) || tried.Count >= MaxFailovers)
                     break;
 
+                // After a context overflow only a worker with a larger window is worth trying.
+                var largerThan = FailureClassifier.Classify(outcome.Reason).Class == FailureClass.ContextOverflow
+                    ? catalog?.Get(request.Subtask.Worker).MaxContextTokens
+                    : null;
                 tried.Add(request.Subtask.Worker);
-                var fallback = await TryPickFallbackAsync(request, job, tried, ct).ConfigureAwait(false);
+                var fallback = await TryPickFallbackAsync(request, job, tried, largerThan, ct).ConfigureAwait(false);
                 if (fallback is null)
                     break;
 
@@ -247,24 +257,15 @@ public sealed class JobScheduler(
         }
     }
 
-    private async Task<bool> IsCircuitOpenAsync(string worker, bool forceClaude, CancellationToken ct)
-    {
-        if (catalog is null)
-            return false;
-        try
-        {
-            var eligibility = await catalog.EligibleAsync([worker], forceClaude, ct).ConfigureAwait(false);
-            return eligibility.Excluded.Any(x =>
-                string.Equals(x.Name, worker, StringComparison.OrdinalIgnoreCase) && x.Reason == WorkerExclusions.CircuitOpen);
-        }
-        catch (Exception) when (!ct.IsCancellationRequested)
-        {
-            return false;
-        }
-    }
+    /// <summary>
+    /// Asked to the health tracker, not to the catalog: the catalog keeps a limited worker when it is the only candidate.
+    /// A false result reserves the probe of a half-open circuit.
+    /// </summary>
+    private bool IsCircuitOpen(string worker, string? model) => health is not null && !health.TryAcquire(worker, model);
 
+    /// <param name="largerThan">Context window the candidate must exceed; a candidate of unknown size is accepted.</param>
     private async Task<PolicyChoice?> TryPickFallbackAsync(
-        SubtaskRunRequest request, JobCreated job, HashSet<string> tried, CancellationToken ct)
+        SubtaskRunRequest request, JobCreated job, HashSet<string> tried, int? largerThan, CancellationToken ct)
     {
         if (catalog is null)
             return null;
@@ -297,6 +298,8 @@ public sealed class JobScheduler(
         var preferNonDirect = !job.Question && !job.SkipPlan;
         var ordered = eligibility.Eligible
             .Where(e => !hardExcluded.Contains(e.Name) && !tried.Contains(e.Name))
+            .Where(e => health?.IsAvailable(e.Name) != false)
+            .Where(e => largerThan is null || e.MaxContextTokens is null || e.MaxContextTokens > largerThan)
             .OrderBy(e => preferNonDirect && e.Direct ? 1 : 0)
             .ThenBy(e => e.CostRank)
             .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
@@ -308,7 +311,8 @@ public sealed class JobScheduler(
                 new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id, tried.Count + 1, 0,
                     candidate.Name, null, null, [candidate.Name], job.ForceClaude, RouteReasons.WorkerFallback),
                 ct).ConfigureAwait(false);
-            if (choice.Proceed && !tried.Contains(choice.Route.Worker))
+            if (choice.Proceed && !tried.Contains(choice.Route.Worker)
+                && !IsCircuitOpen(choice.Route.Worker, choice.Route.Model))
                 return choice;
         }
 

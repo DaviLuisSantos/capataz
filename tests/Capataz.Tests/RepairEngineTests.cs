@@ -421,7 +421,37 @@ public class RepairEngineTests : IAsyncLifetime
         await AssertNoWorktreesLeftAsync();
     }
 
-    private sealed class StubWorker(string name, Func<string, CancellationToken, Task<WorkerResult>> run) : IWorker
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_cross_family_attempt_resets_the_failed_one_only_when_configured(bool reset)
+    {
+        var prompt = "";
+        var escalation = new StubWorker("claude", async (directory, ct) =>
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "build.txt"), "FIXED\n", ct);
+            return new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero);
+        }, p => prompt = p);
+        var engine = Engine(
+            new FakeWorker(new FakeWorkerOptions { Name = "weak", FileName = "junk.txt", Content = "wrong idea\n" }),
+            escalation,
+            r => r.CleanCrossFamilyReset = reset);
+
+        var outcome = await engine.RepairAsync(Request("job-reset", "weak"), null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(2, outcome.RungUsed);
+        Assert.Equal(outcome.Commit, await _worktrees.ResolveCommitAsync(_repo.Path, Branch));
+        var files = (await _repo.Git.RunCheckedAsync(_repo.Path, ["ls-tree", "--name-only", Branch]))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Assert.Equal(!reset, files.Contains("junk.txt"));
+        Assert.Equal(reset, prompt.Contains("diagnostic only", StringComparison.Ordinal));
+        Assert.Equal(reset, prompt.Contains("+wrong idea", StringComparison.Ordinal));
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    private sealed class StubWorker(
+        string name, Func<string, CancellationToken, Task<WorkerResult>> run, Action<string>? onPrompt = null) : IWorker
     {
         public string Name => name;
 
@@ -431,6 +461,10 @@ public class RepairEngineTests : IAsyncLifetime
             TimeSpan timeLimit,
             Func<OutputLine, ValueTask> onProgress,
             CancellationToken cancellationToken,
-            WorkerSettings? settings = null) => run(workingDirectory, cancellationToken);
+            WorkerSettings? settings = null)
+        {
+            onPrompt?.Invoke(prompt);
+            return run(workingDirectory, cancellationToken);
+        }
     }
 }

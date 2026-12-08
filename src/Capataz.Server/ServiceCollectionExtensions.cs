@@ -57,7 +57,11 @@ public static class ServiceCollectionExtensions
                 async ct => executable is null ? null : await AntigravityUsageReader.RunAgyAsync(executable, directory, ct),
                 TimeProvider.System);
         });
-        services.AddSingleton<IWorkerHistory, WorkerHistory>();
+        // One instance: the signals of the router and the past runs of the bandit come from the same reader.
+        services.AddSingleton<WorkerHistory>();
+        services.AddSingleton<IWorkerHistory>(sp => sp.GetRequiredService<WorkerHistory>());
+        services.AddSingleton<IArmStatsSource>(sp => sp.GetRequiredService<WorkerHistory>());
+        services.AddSingleton<BanditAdvisor>();
         // The keys are the catalog's quota sources; their order is the order of the quotas shown.
         services.AddSingleton<IRouteSignals>(sp => new RouteSignalsProvider(
             new Dictionary<string, IUsageSource>
@@ -68,7 +72,13 @@ public static class ServiceCollectionExtensions
             },
             sp.GetRequiredService<IWorkerHistory>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value));
-        services.AddSingleton<IWorkerHealth, WorkerHealthTracker>();
+        // The auth/billing openings survive a restart, in a file next to the database.
+        services.AddSingleton<IHealthStore>(sp =>
+            new FileHealthStore(Path.Combine(sp.GetRequiredService<DataPaths>().Root, "health.json")));
+        services.AddSingleton<IWorkerHealth>(sp => new WorkerHealthTracker(
+            sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<IHealthStore>()));
         services.AddSingleton(new GitClient());
         services.AddSingleton<WorktreeManager>();
         services.AddSingleton(new IssueReader());

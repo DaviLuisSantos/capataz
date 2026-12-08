@@ -172,26 +172,26 @@ public sealed class TaskOrchestrator(
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                health?.RecordFailure(worker.Name, $"worker error: {ex.Message}");
+                health?.RecordFailure(worker.Name, $"worker error: {ex.Message}", state.Model);
                 throw;
             }
         }
 
         var stuckReason = !cancellationToken.IsCancellationRequested ? detector?.TriggeredReason : null;
         if (stuckReason is not null)
-            health?.RecordFailure(worker.Name, WorkerFailures.Stuck);
+            health?.RecordFailure(worker.Name, WorkerFailures.Stuck, state.Model);
         else if (result.TimedOut)
-            health?.RecordFailure(worker.Name, "worker timed out");
+            health?.RecordFailure(worker.Name, "worker timed out", state.Model);
         else if (result.FailureReason is not null)
-            health?.RecordFailure(worker.Name, result.FailureReason);
+            health?.RecordFailure(worker.Name, result.FailureReason, state.Model);
         else if (!result.Cancelled && result.ExitCode != 0)
         {
             var detail = result.ErrorTail ?? result.FinalMessage;
-            if (WorkerHealthTracker.IsHealthFailure(detail, false))
-                health?.RecordFailure(worker.Name, detail!);
+            if (FailureClassifier.PunishesHealth(FailureClassifier.Classify(detail).Class))
+                health?.RecordFailure(worker.Name, detail!, state.Model);
         }
         else if (!result.Cancelled && result.ExitCode == 0)
-            health?.RecordSuccess(worker.Name);
+            health?.RecordSuccess(worker.Name, state.Model);
 
         await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(
             result.ExitCode,

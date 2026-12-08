@@ -83,6 +83,61 @@ public class AdvisorReportTests
         Assert.False(report.ReadyToEnable);
     }
 
+    private static async Task BanditJobAsync(UsageEnv env, string jobId, string arm, bool applied = true,
+        bool skipPlan = true)
+    {
+        env.Time.Now = At;
+        var trace = new BanditTrace("bandit-v1", ["dsh", "codex"],
+            new Dictionary<string, double> { ["dsh"] = 0.5, ["codex"] = 0.5 }, arm, 0.5, applied, "change", "repo", 6);
+        var decision = new RouteDecision(false, arm, null, null, false, "r", "rules", Bandit: trace);
+        await env.Store.AppendAsync(jobId, JobEventTypes.JobCreated,
+            new JobCreated("repo", "prompt", null, null, [arm], "main", "abc", false, SkipPlan: skipPlan, Decision: decision),
+            new EventScope(jobId, null));
+    }
+
+    [Fact]
+    public async Task Off_policy_uses_applied_decisions_and_keeps_failed_and_cancelled_jobs()
+    {
+        using var env = await UsageEnv.CreateAsync(At);
+        await BanditJobAsync(env, "done", "dsh");
+        await env.WorkerAsync("done", "s1", "dsh", 1, 1, 0.5m, 10, At);
+        await env.JobCompletedAsync("done", false, At);
+        await BanditJobAsync(env, "failed", "dsh");
+        await env.JobFailedAsync("failed", At);
+        await BanditJobAsync(env, "cancelled", "codex");
+        await env.Store.AppendAsync("cancelled", JobEventTypes.JobCancelled, new JobCancelled("x", []),
+            new EventScope("cancelled", null));
+        await BanditJobAsync(env, "running", "codex");
+        await BanditJobAsync(env, "shadow", "codex", applied: false);
+        await env.JobCompletedAsync("shadow", false, At);
+        await BanditJobAsync(env, "planned", "codex", skipPlan: false);
+        await env.JobCompletedAsync("planned", false, At);
+
+        var offPolicy = (await ReportAsync(env)).OffPolicy;
+
+        Assert.NotNull(offPolicy);
+        Assert.Equal(3, offPolicy.Logged);
+        Assert.Equal(new[] { "codex", "dsh" }, offPolicy.Arms.Select(a => a.Arm));
+        var dsh = offPolicy.Arms[1];
+        Assert.Equal(2, dsh.N);
+        Assert.Equal(0.5, dsh.Rate, 6);
+        Assert.Equal(0.5, dsh.MeanCostUsd, 6);
+        Assert.True(dsh.WilsonLow < 0.5 && dsh.WilsonHigh > 0.5);
+        Assert.Equal(new[] { "sempre codex", "sempre dsh", "greedy-média" }, offPolicy.Estimates.Select(e => e.Policy));
+        Assert.Equal(0.5, offPolicy.Estimates[1].Snips, 6);
+        Assert.Equal(2, offPolicy.Estimates[1].Ess, 6);
+        Assert.Equal(0, offPolicy.Estimates[0].Snips, 6);
+    }
+
+    [Fact]
+    public async Task Off_policy_is_absent_without_applied_decisions()
+    {
+        using var env = await UsageEnv.CreateAsync(At);
+        await JobAsync(env, "job", "dsh", "dsh");
+
+        Assert.Null((await ReportAsync(env)).OffPolicy);
+    }
+
     [Fact]
     public void The_parser_accepts_advisor_only_for_stats()
     {

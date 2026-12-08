@@ -133,19 +133,22 @@ public sealed class DirectAnswerer(
 
         if (failure is null)
         {
-            health?.RecordSuccess(worker.Name);
+            health?.RecordSuccess(worker.Name, route.Model);
             await AppendAsync(taskId, EventTypes.TaskCompleted, new TaskCompleted(true, false, Partial: partial)).ConfigureAwait(false);
             return new DirectAnswerOutcome(answer, null);
         }
 
-        var canHealthRecord = WorkerHealthTracker.IsHealthFailure(failure, timedOut);
+        var failureClass = FailureClassifier.Classify(failure, timedOut).Class;
+        var canHealthRecord = FailureClassifier.PunishesHealth(failureClass);
         if (canHealthRecord)
-            health?.RecordFailure(worker.Name, failure);
+            health?.RecordFailure(worker.Name, failure, route.Model);
 
         await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(failure)).ConfigureAwait(false);
 
         if (failure != RepoChangedReason
-            && (canHealthRecord || (exitNonZero && job.Decision?.AutoWorkers == true))
+            // A denied permission says nothing about the provider's health, but another worker may still answer.
+            && (canHealthRecord || failureClass == FailureClass.PermissionDenied
+                || (exitNonZero && job.Decision?.AutoWorkers == true))
             && await HasFailoverCandidateAsync(job, worker.Name, ct).ConfigureAwait(false))
         {
             logger.LogWarning("Job {JobId}: direct answer by {Worker} failed ({Failure}); handing off to scheduler for failover.",
