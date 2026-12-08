@@ -359,7 +359,7 @@ It is limited to `Capataz:ContextMaxChars` characters (60000). The most recent j
 is cut, marked `[... earlier text cut]`, and the job gets `contextCut: true`, which the Web UI and the CLI show as a
 warning. The router sees the last 12000 characters of the conversation, so a short request such as "go ahead" is judged
 by what it refers to; a request to carry out a list with several independent items is sent to the lead (`plan: true`).
-The body of a commit message is cut at 4000 characters (Windows command line limit).
+A commit message has only the subtask title and the task id: neither the prompt nor the conversation goes into git.
 
 ### Partial delivery
 
