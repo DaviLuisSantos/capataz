@@ -27,7 +27,8 @@ public sealed class DirectAnswerer(
     DataPaths paths,
     IOptions<CapatazOptions> options,
     TimeProvider time,
-    ILogger<DirectAnswerer> logger)
+    ILogger<DirectAnswerer> logger,
+    IWorkerHealth? health = null)
 {
     /// <summary>The subtask id of the run in the job's events.</summary>
     public const string SubtaskId = "answer";
@@ -91,11 +92,15 @@ public sealed class DirectAnswerer(
             new EventScope(jobId, SubtaskId), CancellationToken.None).ConfigureAwait(false);
 
         string? answer = null, partial = null, failure;
+        var timedOut = false;
+        var exitNonZero = false;
         try
         {
             var result = await RunWorkerAsync(jobId, taskId, worker, job.RepoPath, prompt, timeout, route, ct)
                 .ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+            timedOut = result.TimedOut;
+            exitNonZero = result.ExitCode != 0;
             var report = WorkerStatus.Parse(result.FinalMessage);
             (answer, partial) = (report.Message, report.Partial);
             failure = FailureOf(result, report.Message, timeout);
@@ -127,10 +132,52 @@ public sealed class DirectAnswerer(
         }
 
         if (failure is null)
+        {
+            health?.RecordSuccess(worker.Name);
             await AppendAsync(taskId, EventTypes.TaskCompleted, new TaskCompleted(true, false, Partial: partial)).ConfigureAwait(false);
-        else
-            await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(failure)).ConfigureAwait(false);
+            return new DirectAnswerOutcome(answer, null);
+        }
+
+        var canHealthRecord = WorkerHealthTracker.IsHealthFailure(failure, timedOut);
+        if (canHealthRecord)
+            health?.RecordFailure(worker.Name, failure);
+
+        await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(failure)).ConfigureAwait(false);
+
+        if (failure != RepoChangedReason
+            && (canHealthRecord || (exitNonZero && job.Decision?.AutoWorkers == true))
+            && await HasFailoverCandidateAsync(job, worker.Name, ct).ConfigureAwait(false))
+        {
+            logger.LogWarning("Job {JobId}: direct answer by {Worker} failed ({Failure}); handing off to scheduler for failover.",
+                jobId, worker.Name, failure);
+            return null;
+        }
+
         return new DirectAnswerOutcome(answer, failure);
+    }
+
+    private async Task<bool> HasFailoverCandidateAsync(JobCreated job, string failedWorker, CancellationToken ct)
+    {
+        var pool = (job.Decision?.AutoWorkers == true
+                ? catalog.All.Select(e => e.Name)
+                : job.AllowedWorkers)
+            .Where(w => !string.Equals(w, failedWorker, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (pool.Count == 0)
+            return false;
+
+        try
+        {
+            var eligibility = await catalog.EligibleAsync(pool, job.ForceClaude, ct).ConfigureAwait(false);
+            return eligibility.Eligible.Any(e => !string.Equals(e.Name, failedWorker, StringComparison.OrdinalIgnoreCase))
+                || eligibility.Excluded.Any(x => !string.Equals(x.Name, failedWorker, StringComparison.OrdinalIgnoreCase)
+                    && x.Reason is not WorkerExclusions.NotRegistered and not WorkerExclusions.NoExecutable and not WorkerExclusions.CircuitOpen);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return false;
+        }
     }
 
     /// <summary>Quota and budget never remove the only candidate, so this is about being able to run at all.</summary>

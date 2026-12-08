@@ -362,4 +362,96 @@ public class JobSchedulerTests
         Assert.Contains("Unknown worker", result.FailureReason);
         Assert.Empty(h.Repair.Calls);
     }
+
+    [Fact]
+    public async Task Auto_routed_question_fails_over_to_next_healthy_worker_when_dsh_fails_with_quota_error()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var clock = TimeProvider.System;
+        var data = new TempDir("capataz-failover");
+        try
+        {
+            var dshRunner = new FailOnceSubtaskRunner(new()
+            {
+                ["dsh"] = _ => new SubtaskOutcome("main", "t1", false, "Worker exited with code 1: QUOTA (402): Insufficient Balance", null),
+                ["codex"] = _ => new SubtaskOutcome("main", "t2", true, null, null),
+            });
+            var registry = new WorkerRegistry([
+                new FakeWorker(new FakeWorkerOptions { Name = "dsh" }),
+                new FakeWorker(new FakeWorkerOptions { Name = "codex" }),
+            ]);
+            await using var h = await CoreHarness.CreateAsync();
+            var health = new WorkerHealthTracker(Microsoft.Extensions.Options.Options.Create(h.Options), clock);
+            var catalog = new WorkerCatalog(registry, Microsoft.Extensions.Options.Options.Create(h.Options), health: health);
+            var scheduler = new JobScheduler(dshRunner, h.Store, h.Repair, h.Guard, h.Policy, catalog);
+
+            var decision = new RouteDecision(true, "dsh", null, null, false, "cheapest", "haiku", AutoWorkers: true);
+            var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
+            {
+                Question = true,
+                SkipPlan = true,
+                AllowedWorkers = ["dsh"],
+                Decision = decision,
+            });
+
+            var result = await scheduler.RunAsync(jobId, P(S("main", "dsh")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+            Assert.True(result.Succeeded, result.FailureReason);
+            Assert.Equal(["dsh", "codex"], dshRunner.Calls);
+            var routes = (await h.JobStreamEventsAsync(jobId))
+                .Where(e => e.Type == JobEventTypes.SubtaskScheduled)
+                .Select(e => e.GetPayload<SubtaskScheduled>().Route)
+                .ToList();
+            Assert.Equal(RouteReasons.WorkerFallback, dshRunner.LastRequest!.Route!.Reason);
+            Assert.Equal("codex", dshRunner.LastRequest!.Route!.Worker);
+        }
+        finally
+        {
+            data.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Explicit_allowed_workers_does_not_fail_over_to_unlisted_catalog_worker()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        var runner = new FailOnceSubtaskRunner(new()
+        {
+            ["dsh"] = _ => new SubtaskOutcome("main", "t1", false, "Worker exited with code 1: QUOTA (402): Insufficient Balance", null),
+            ["codex"] = _ => new SubtaskOutcome("main", "t2", true, null, null),
+        });
+        var registry = new WorkerRegistry([
+            new FakeWorker(new FakeWorkerOptions { Name = "dsh" }),
+            new FakeWorker(new FakeWorkerOptions { Name = "codex" }),
+        ]);
+        var catalog = new WorkerCatalog(registry, Microsoft.Extensions.Options.Options.Create(h.Options));
+        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog);
+
+        var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
+        {
+            Question = true,
+            SkipPlan = true,
+            AllowedWorkers = ["dsh"],
+            Decision = null,
+        });
+
+        var result = await scheduler.RunAsync(jobId, P(S("main", "dsh")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(["dsh"], runner.Calls);
+    }
+
+    private sealed class FailOnceSubtaskRunner(Dictionary<string, Func<SubtaskRunRequest, SubtaskOutcome>> handlers) : ISubtaskRunner
+    {
+        public List<string> Calls { get; } = [];
+        public SubtaskRunRequest? LastRequest { get; private set; }
+
+        public Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
+        {
+            Calls.Add(request.Subtask.Worker);
+            LastRequest = request;
+            return Task.FromResult(handlers[request.Subtask.Worker](request));
+        }
+    }
 }
