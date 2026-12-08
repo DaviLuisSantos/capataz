@@ -4,7 +4,7 @@ import { ApiError } from './api';
 import { statusOf } from './derive';
 import { clip, dec2, usd2, whenAhead, whenLong, whenShort } from './fmt';
 import {
-  activeProject, addFolder, budget, claudeUsage, codexUsage, escalatedFrom, focused, health, liveSummary, newSession, openSession, panes, pickFolder,
+  activeProject, addFolder, antigravityUsage, budget, claudeUsage, codexUsage,escalatedFrom, focused, health, liveSummary, newSession, openSession, panes, pickFolder,
   projectInfo, projectList, saveCommands, ensureProject, statsOpen, STATS_HASH,
 } from './store';
 import type { ClaudeUsageStatus, ClaudeUsageWindow, Thread } from './types';
@@ -111,10 +111,13 @@ function AddProject() {
 const USAGE_WARN_PERCENT = 75;
 
 function windowName(w: ClaudeUsageWindow): string {
-  if (w.kind === 'session') return '5 h';
+  if (w.kind === 'session') return `5 h${w.scope ? ` (${w.scope})` : ''}`;
   if (w.kind === 'week') return `semana${w.scope ? ` (${w.scope})` : ''}`;
   return w.resetsText || (w.kind === 'primary' ? 'principal' : 'secundária');
 }
+
+/** Whether there is anything to show: without Antigravity configured there are no windows and no error. */
+export const hasUsage = (u: ClaudeUsageStatus | null) => !!u && (u.windows.length > 0 || !!u.error);
 
 export function Usage({ name, u }: { name: string; u: ClaudeUsageStatus | null }) {
   if (!u || u.windows.length === 0) {
@@ -202,6 +205,7 @@ export function Sidebar() {
         </a>
         <Usage name="Claude" u={claudeUsage.value} />
         <Usage name="Codex" u={codexUsage.value} />
+        {hasUsage(antigravityUsage.value) && <Usage name="Antigravity" u={antigravityUsage.value} />}
         <div class="foot-line">
           <span>Orçamento do mês</span>
           <span class="mono">{limit > 0 ? `${usd2(spent)} / ${dec2(limit)}` : `${usd2(spent)} · sem limite`}</span>

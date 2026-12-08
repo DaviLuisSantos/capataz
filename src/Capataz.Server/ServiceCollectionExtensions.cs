@@ -46,6 +46,17 @@ public static class ServiceCollectionExtensions
             var directory = sp.GetRequiredService<DataPaths>().Root;
             return new CodexUsageReader(ct => CodexUsageReader.RunCodexAsync(executable, directory, ct), TimeProvider.System);
         });
+        services.AddSingleton(sp =>
+        {
+            // The quota is read from whichever configured command worker runs `agy`, under any name.
+            var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Workers.Values
+                .Select(w => w.Command?.Executable)
+                .FirstOrDefault(e => string.Equals(Path.GetFileNameWithoutExtension(e), "agy", StringComparison.OrdinalIgnoreCase));
+            var directory = sp.GetRequiredService<DataPaths>().Root;
+            return new AntigravityUsageReader(
+                async ct => executable is null ? null : await AntigravityUsageReader.RunAgyAsync(executable, directory, ct),
+                TimeProvider.System);
+        });
         services.AddSingleton<IWorkerHistory, WorkerHistory>();
         // The keys are the catalog's quota sources; their order is the order of the quotas shown.
         services.AddSingleton<IRouteSignals>(sp => new RouteSignalsProvider(
