@@ -12,7 +12,7 @@ public static partial class ConversationBuilder
     internal const string CutMarker = "[... earlier text cut]";
     private const string Separator = "\n\n";
 
-    private sealed record Turn(string Entry, string Prompt, bool Question, IReadOnlyList<string> Files);
+    private sealed record Turn(string Entry, string Prompt, bool Question, bool Planned, IReadOnlyList<string> Files);
 
     /// <summary>
     /// Follows ContinuesFrom from <paramref name="continuesFrom"/> back to the root job and writes, oldest first, each
@@ -31,13 +31,14 @@ public static partial class ConversationBuilder
             if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
                 break;
             var created = events[0].GetPayload<JobCreated>();
-            var entry = Entry(created, events);
+            var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
+            var entry = Entry(created, state, events);
             var files = events
                 .Where(e => e.Type == EventTypes.ChangesCommitted)
                 .SelectMany(e => e.GetPayload<ChangesCommitted>().Files)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            turns.Add(new Turn(entry, Sanitize(created.Prompt), created.Question, files));
+            turns.Add(new Turn(entry, Sanitize(created.Prompt), created.Question, state.Status == JobStatus.Planned, files));
             id = created.ContinuesFrom;
         }
 
@@ -77,7 +78,7 @@ public static partial class ConversationBuilder
         for (var i = 1; i < turns.Count - 1; i++)
         {
             var t = turns[i];
-            var kind = t.Question ? "Q" : "Change";
+            var kind = t.Question ? "Q" : t.Planned ? "Plan" : "Change";
             var files = t.Files.Count > 0 ? $" (files: {string.Join(", ", t.Files.Take(6))})" : "";
             middleLines.Add($"- {kind}: {ClipLine(t.Prompt, 140)}{files}");
         }
@@ -92,10 +93,10 @@ public static partial class ConversationBuilder
         return single.Length <= max ? single : single[..max] + "...";
     }
 
-    private static string Entry(JobCreated created, IReadOnlyList<TaskEvent> events)
+    private static string Entry(JobCreated created, JobState state, IReadOnlyList<TaskEvent> events)
     {
-        var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
         var heading = created.Question ? "### Earlier question"
+            : state.Status == JobStatus.Planned ? "### Earlier plan (not executed yet)"
             : state.Status != JobStatus.Completed ? "### Earlier request (it did not complete)"
             : state.NoChanges ? "### Earlier request (no file was changed)"
             : "### Earlier request (its changes are already applied on this base)";
@@ -112,6 +113,21 @@ public static partial class ConversationBuilder
         }
 
         var parts = new List<string> { $"{heading}\n{Sanitize(created.Prompt)}" };
+        if (state.Status == JobStatus.Planned && state.Plan is { } plan)
+        {
+            var summary = Sanitize(plan.Summary);
+            if (summary.Length > 0)
+                parts.Add($"Plan summary:\n{summary}");
+            if (plan.Subtasks.Count > 0)
+            {
+                var subLines = plan.Subtasks.Select(s =>
+                {
+                    var files = s.Files.Count > 0 ? $"; files: {string.Join(", ", s.Files)}" : "";
+                    return $"- [{s.Id}] {s.Title} (worker: {s.Worker}{files}): {Sanitize(s.Description)}";
+                });
+                parts.Add($"Planned subtasks:\n{string.Join('\n', subLines)}");
+            }
+        }
         parts.AddRange(messages.Select(m => $"Final message (subtask {m.Subtask}):\n{m.Text}"));
         return string.Join(Separator, parts);
     }

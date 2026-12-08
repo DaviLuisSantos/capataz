@@ -129,7 +129,10 @@ export const isMerged = (id: string) => (marks.value, lsGet('capataz.merged.' + 
 const mark = (kind: 'discarded' | 'merged', id: string) => { lsSet(`capataz.${kind}.${id}`, '1'); marks.value++; };
 
 export const canContinue = (s: JobSummary | null | undefined) =>
-  !!s && s.status === 'completed' && (!!s.integrationBranch || !!s.question || !!s.noChanges) && !isDiscarded(s.id);
+  !!s && (
+    (s.status === 'completed' && (!!s.integrationBranch || !!s.question || !!s.noChanges))
+    || s.status === 'planned'
+  ) && !isDiscarded(s.id);
 
 // ---------------------------------------------------------------- attention, unread & notifications
 export const notifyEnabled = signal<boolean>(lsGet('capataz.notify') === '1');
@@ -170,6 +173,7 @@ function noteTransition(j: JobSummary) {
   }
   if (hidden && notifyEnabled.value && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     const title = j.status === 'failed' ? 'Capataz · pedido falhou'
+      : j.status === 'planned' ? 'Capataz · plano pronto para revisão'
       : j.question ? 'Capataz · pergunta respondida'
         : 'Capataz · pedido concluído';
     try {
@@ -180,7 +184,7 @@ function noteTransition(j: JobSummary) {
   const queued = queuedPrompts.value[rootId];
   if (queued) {
     clearQueuedPrompt(rootId);
-    if (j.status === 'completed' && canContinue(j)) {
+    if ((j.status === 'completed' || j.status === 'planned') && canContinue(j)) {
       sendPrompt(rootId, queued.text, queued.mode, queued.planOverride, queued.workerOverride).catch((e) => {
         setDraftText(rootId, queued.text);
         announce((e as Error).message);
@@ -768,7 +772,7 @@ export async function restoreLayout() {
 
 // ---------------------------------------------------------------- composer preferences (per-pane + defaults)
 const stored = <T extends string>(key: string, valid: readonly T[]): T | 'auto' => valid.find((v) => v === lsGet(key)) ?? 'auto';
-export const planChoice = signal<PlanChoice>(stored('capataz.planChoice', ['plan', 'direct']));
+export const planChoice = signal<PlanChoice>(stored('capataz.planChoice', ['plan-only', 'plan', 'direct']));
 export function setPlan(v: PlanChoice) { planChoice.value = v; lsSet('capataz.planChoice', v); }
 export const workerChoice = signal<WorkerChoice>(lsGet('capataz.worker') || 'auto');
 export function setWorker(v: WorkerChoice) { workerChoice.value = v; lsSet('capataz.worker', v); }
@@ -807,7 +811,8 @@ export function clearQueuedPrompt(k: string) {
 }
 
 export const CMDS = [
-  { name: 'planejar', desc: 'Ligar o plano com o Claude (ou /planejar texto: envia já com plano)', arg: true },
+  { name: 'planejar', desc: 'Montar plano com o Claude e aguardar aprovação antes de executar (ou /planejar texto)', arg: true },
+  { name: 'executar', desc: 'Executar o plano pronto do último pedido' },
   { name: 'sem-plano', desc: 'Execução direta, sem plano (ou /sem-plano texto)', arg: true },
   { name: 'pergunta', desc: 'Só perguntar, sem alterar arquivos (ou /pergunta texto: envia já)', arg: true },
   { name: 'revisar', desc: 'Ativar revisão cross-model no pedido (/revisar texto)', arg: true },
@@ -843,7 +848,12 @@ export async function sendPrompt(
   const body: Record<string, unknown> = { prompt: text };
   if (mode !== 'auto') body.question = read;
   if (review) body.review = true;
-  if (!read && plan !== 'auto') body.skipPlan = plan === 'direct';
+  if (!read && plan === 'plan-only') {
+    body.planOnly = true;
+    body.skipPlan = false;
+  } else if (!read && plan !== 'auto') {
+    body.skipPlan = plan === 'direct';
+  }
   if (!read && plan === 'direct') body.escalateOnFailure = true;
   if (worker !== 'auto') body.allowedWorkers = [worker];
   if (last && canContinue(last)) {
@@ -876,6 +886,14 @@ export async function cancelJob(id: string) {
 
 export async function resumeJob(id: string) {
   await api('/jobs/' + encodeURIComponent(id) + '/resume', { method: 'POST' });
+  closeStream(id);
+  await refreshJob(id);
+  openStream(id);
+  refreshJobs();
+}
+
+export async function executePlan(id: string) {
+  await api('/jobs/' + encodeURIComponent(id) + '/execute', { method: 'POST' });
   closeStream(id);
   await refreshJob(id);
   openStream(id);
