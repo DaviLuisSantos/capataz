@@ -285,7 +285,7 @@ public static class JobProjection
                     var sc = e.GetPayload<SubtaskScheduled>();
                     Update(sc.SubtaskId, s => s with
                     {
-                        Status = SubtaskStatus.Queued, TaskId = sc.TaskId, Branch = sc.Branch,
+                        Worker = sc.Worker, Status = SubtaskStatus.Queued, TaskId = sc.TaskId, Branch = sc.Branch, Reason = null,
                     });
                     break;
 

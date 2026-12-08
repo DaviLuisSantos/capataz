@@ -1,7 +1,10 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { integrationInfo, mergeText, pipeline, testInfo } from './derive';
-import { activityText, clip, decisionLine, dur, plural, secs, stepLimited, tokensLabel, unique, upstreamLabel, usd4, whenLong, workerFull, workerShort } from './fmt';
+import {
+  activityText, clip, decisionLine, dur, plural, routeReasonLabel, routeSourceLabel, routeTargetLabel,
+  secs, stepLimited, tokensLabel, unique, upstreamLabel, usd4, whenLong, workerChain, workerFull, workerShort,
+} from './fmt';
 import {
   announce, cancelJob, dialog, discardJob, escalatedFrom, isDiscarded, isMerged, jobData, mergeJob, resumeJob, syncJobBase,
 } from './store';
@@ -230,9 +233,14 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
 
   const renderNaturalAnswer = (job: JobState) => {
     const limited = stepLimited(job.warning);
-    const workerId = job.decision?.worker || job.subtasks[0]?.worker || '';
+    const { workers, hadSwap } = workerChain(job);
+    const workerId = workers[workers.length - 1]
+      || job.subtasks.find((s) => s.status === 'succeeded')?.worker
+      || job.subtasks[0]?.worker
+      || job.decision?.worker
+      || '';
     const assistantName = workerId ? workerShort(workerId) : 'Capataz';
-    const hasProcessDetails = !!job.decision || job.subtasks.length > 0 || (d?.log.length ?? 0) > 0 || (d?.events.length ?? 0) > 0;
+    const hasProcessDetails = !!job.decision || (job.routes?.length ?? 0) > 0 || job.subtasks.length > 0 || (d?.log.length ?? 0) > 0 || (d?.events.length ?? 0) > 0;
     const pill = job.partial
       ? { text: 'Parcial', cls: 'warn' }
       : limited
@@ -254,10 +262,16 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
         <div class="assistant-head">
           <span class="assistant-badge" aria-hidden="true"><Icon name="spark" size={12} /></span>
           <span class="assistant-name">{assistantName}</span>
+          {hadSwap && workers.length > 1 && (
+            <span class="assistant-pill warn" title="Worker inicial falhou e houve troca automática">
+              failover de {workerShort(workers[0])}
+            </span>
+          )}
           {pill && <span class={`assistant-pill ${pill.cls}`}>{pill.text}</span>}
           <span class="grow" />
           <span class="assistant-meta mono">{dur(job.durationMs)} · {usd4(job.estimatedCostUsd)}</span>
         </div>
+        <DecisionSection j={job} onRetryWithPlan={onRetryWithPlan} />
         {job.behind && <div class="warn-band">Quando este pedido foi criado, o repositório estava atrás de {upstreamLabel(job.behind)}.</div>}
         {job.contextCut && <div class="warn-band">A conversa anterior era grande demais: o trecho mais antigo foi cortado.</div>}
         {job.partial && <div class="warn-band">O worker informou que não terminou. Falta: {job.partial}</div>}
@@ -272,7 +286,6 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
         )}
         {detailsOpen && hasProcessDetails && (
           <div class="process-drawer">
-            {job.decision && <div class="card-meta mono" title={job.decision.reason}>{decisionLine(job.decision)}</div>}
             <Pipeline j={job} detail={detail} onToggle={toggleDetail} />
             {detail === 'plan' && <PlanCard j={job} open={true} onToggle={() => setDetail(null)} />}
             {job.subtasks.length > 0 && (
@@ -307,7 +320,7 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
       )}
       {!j ? <div class="sys-note">carregando…</div> : isNaturalAnswer ? renderNaturalAnswer(j) : (
         <>
-          {j.decision && <div class="card-meta mono" title={j.decision.reason}>{decisionLine(j.decision)}</div>}
+          <DecisionSection j={j} onRetryWithPlan={onRetryWithPlan} />
           {j.behind && <div class="warn-band">Quando este pedido foi criado, o repositório estava atrás de {upstreamLabel(j.behind)}.</div>}
           {j.contextCut && <div class="warn-band">A conversa anterior era grande demais: o trecho mais antigo foi cortado.</div>}
           <Pipeline j={j} detail={detail} onToggle={toggleDetail} />
@@ -347,6 +360,92 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
         </>
       )}
     </section>
+  );
+}
+
+function DecisionSection({ j, onRetryWithPlan }: { j: JobState; onRetryWithPlan?: (prompt: string) => void }) {
+  const [open, setOpen] = useState(false);
+  if (!j.decision && (!j.routes || j.routes.length === 0) && !j.advice) return null;
+
+  const { workers, hadSwap } = workerChain(j);
+  const summary = j.decision
+    ? decisionLine(j.decision, j.routes)
+    : workers.map(workerShort).join(' → ');
+  const srcLabel = j.decision ? routeSourceLabel(j.decision.source) : 'Pipeline';
+  const swapRoutes = (j.routes ?? []).filter((r) =>
+    r.route.diverged || ['worker_fallback', 'budget_swap', 'cross_model_repair', 'lead_fallback', 'escalation_model'].includes(r.route.reason));
+
+  return (
+    <div class="decision-wrap">
+      <button type="button" class={`decision-pill${open ? ' open' : ''}`} aria-expanded={open}
+        onClick={() => setOpen(!open)} title="Ver o porquê da escolha de modelo e modo">
+        <span class="mono">{summary}</span>
+        <span class="decision-tag">{srcLabel}</span>
+        {(hadSwap || swapRoutes.length > 0) && <span class="decision-tag warn">troca/failover</span>}
+        <span class="grow" />
+        <span class="decision-toggle">{open ? 'Ocultar ▴' : 'Por que? ▾'}</span>
+      </button>
+      {open && (
+        <div class="decision-card" role="region" aria-label="Tomada de decisão deste pedido">
+          {j.decision && (
+            <div class="decision-block">
+              <div class="decision-lbl">Por que essa decisão</div>
+              <div class="decision-reason">{j.decision.reason || 'Sem justificativa registrada.'}</div>
+              <div class="decision-meta mono">
+                {[
+                  `decisor: ${srcLabel}`,
+                  j.decision.usage?.model ? `modelo: ${j.decision.usage.model}` : null,
+                  j.decision.usage?.durationMs != null ? dur(j.decision.usage.durationMs) : null,
+                  j.decision.usage?.costUsd ? usd4(j.decision.usage.costUsd) : null,
+                  j.decision.autoWorkers === true ? 'seleção automática' : j.decision.autoWorkers === false ? 'workers definidos no pedido' : null,
+                ].filter(Boolean).join(' · ')}
+              </div>
+            </div>
+          )}
+          {j.routes && j.routes.length > 0 && (
+            <div class="decision-block">
+              <div class="decision-lbl">Trilha de modelos executados</div>
+              <ul class="decision-trace">
+                {j.routes.map((item, idx) => {
+                  const r = item.route;
+                  const changed = r.plannedWorker.toLowerCase() !== r.worker.toLowerCase();
+                  const modelBits = [r.model, r.effort].filter(Boolean).join(' ');
+                  const isFallback = ['worker_fallback', 'budget_swap', 'cross_model_repair', 'lead_fallback', 'escalation_model'].includes(r.reason);
+                  return (
+                    <li key={`${item.target}-${idx}`} class="decision-step">
+                      <span class="decision-step-target mono">{routeTargetLabel(item.target)}</span>
+                      <span>
+                        {changed ? (
+                          <>
+                            <span class="muted">{workerShort(r.plannedWorker)}</span> → <b>{workerShort(r.worker)}</b>
+                          </>
+                        ) : (
+                          <b>{workerShort(r.worker)}</b>
+                        )}
+                        {modelBits ? ` (${modelBits})` : ''}
+                      </span>
+                      <span class={`decision-tag${isFallback ? ' warn' : ''}`}>{routeReasonLabel(r.reason)}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+          {j.advice && (
+            <div class="decision-meta mono">
+              assessor de regras: {j.advice.exit} · {workerShort(j.advice.worker)} ({j.advice.rule}{j.advice.confidence ? `, confiança ${j.advice.confidence}` : ''})
+            </div>
+          )}
+          {j.decision && (j.question || !j.decision.plan) && onRetryWithPlan && (
+            <div class="decision-actions">
+              <button type="button" class="btn btn-sm" onClick={() => onRetryWithPlan(j.prompt)}>
+                Reenviar com plano (Lead)
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

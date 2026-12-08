@@ -95,7 +95,9 @@ public sealed class WorkerHealthTracker(IOptions<CapatazOptions>? options = null
             }
             entry.ConsecutiveFailures++;
             entry.LastReason = reason;
-            if (IsImmediateFailure(reason) || entry.ConsecutiveFailures >= threshold)
+            if (IsImmediateFailure(reason))
+                entry.OpenUntil = now.Add(TimeSpan.FromSeconds(Math.Max(1, cfg.FatalCooldownSeconds)));
+            else if (entry.ConsecutiveFailures >= threshold)
                 entry.OpenUntil = now.Add(cooldown);
         }
     }

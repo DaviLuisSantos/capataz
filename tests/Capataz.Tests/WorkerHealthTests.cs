@@ -69,12 +69,14 @@ public class WorkerHealthTests
         var clock = new FakeTime(new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero));
         var tracker = new WorkerHealthTracker(Options.Create(new CapatazOptions
         {
-            CircuitBreaker = new CircuitBreakerOptions { Enabled = true, FailureThreshold = 3, CooldownSeconds = 120 },
+            CircuitBreaker = new CircuitBreakerOptions { Enabled = true, FailureThreshold = 3, CooldownSeconds = 120, FatalCooldownSeconds = 1800 },
         }), clock);
 
         tracker.RecordFailure("dsh", reason);
 
         Assert.False(tracker.IsAvailable("dsh"));
-        Assert.Equal(1, tracker.GetStatus("dsh").ConsecutiveFailures);
+        var status = tracker.GetStatus("dsh");
+        Assert.Equal(1, status.ConsecutiveFailures);
+        Assert.Equal(clock.Now.AddSeconds(1800), status.CircuitOpenUntil);
     }
 }
