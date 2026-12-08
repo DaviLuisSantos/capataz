@@ -79,7 +79,8 @@ public sealed class CoreHarness : IAsyncDisposable
         Repair = new FakeRepairEngine();
         Policy = new ModelPolicy(Store, Microsoft.Extensions.Options.Options.Create(Options), Guard);
         var catalog = new WorkerCatalog(_registry, Microsoft.Extensions.Options.Options.Create(Options), null, Guard);
-        Scheduler = new JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store, Repair, Guard, Policy, catalog);
+        Scheduler = new JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store, Repair, Guard, Policy, catalog,
+            worktrees: Worktrees);
         Initializer = new CapatazInitializer(
             _services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Store, Queue, Worktrees, Paths, NullLogger<CapatazInitializer>.Instance);
     }
