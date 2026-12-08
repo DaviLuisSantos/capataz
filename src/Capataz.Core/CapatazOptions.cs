@@ -157,8 +157,14 @@ public sealed class RouterOptions
     /// <summary>Fewer runs than this are not shown to the router.</summary>
     public int HistoryMinRuns { get; set; } = 3;
 
-    /// <summary>off, shadow or on.</summary>
+    /// <summary>off, shadow, hybrid or on.</summary>
     public string Advisor { get; set; } = "shadow";
+
+    /// <summary>Optional fallback CLI when the Claude router is blocked or fails (e.g. "codex" or "dsh").</summary>
+    public string? Fallback { get; set; }
+
+    /// <summary>Optional executable override for <see cref="Fallback"/> (defaults to the provider name on PATH).</summary>
+    public string? FallbackExecutable { get; set; }
 }
 
 /// <summary>
@@ -212,6 +218,7 @@ public sealed class RepairOptions
     public int Rung2Attempts { get; set; } = 1;
     public int MaxClaudeCalls { get; set; } = 2;
     public string? Rung1Worker { get; set; }
+    public bool CrossModelRung1 { get; set; } = true;
     public int JobVerifyTimeoutSeconds { get; set; } = 900;
     public int OutputTailLines { get; set; } = 60;
 }

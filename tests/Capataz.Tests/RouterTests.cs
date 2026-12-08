@@ -455,6 +455,31 @@ public class RouterTests
         Assert.True(d.Plan, $"routed without a plan: {d.Reason}");
     }
 
+    [Fact]
+    public async Task Prompt_includes_previous_worker_affinity_and_falls_back_to_dsh_when_claude_unavailable()
+    {
+        using var dir = new TempDir("capataz-router-fb");
+        var dshLine = "{\"type\":\"text\",\"text\":" + JsonSerializer.Serialize(Answer(worker: "codex", plan: false)) + "}";
+        var fbExe = await WriteFake(dir, dshLine + "\n");
+
+        var router = new ClaudeRouter(
+            new RouterOptions
+            {
+                Executable = "missing-claude-executable-xyz",
+                Fallback = "dsh",
+                FallbackExecutable = fbExe,
+            },
+            Catalog());
+
+        var req = new RouteRequest("fix bug in Foo.cs", dir.Path, All, false, PreviousWorker: "codex");
+        var d = await router.DecideAsync(req, CancellationToken.None);
+
+        Assert.Equal("dsh", d.Source);
+        Assert.Equal("codex", d.Worker);
+        var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
+        Assert.Contains("previously handled by 'codex'", stdin);
+    }
+
     /// <summary>Fixed signals; null makes reading them fail.</summary>
     private sealed class FakeSignals(RouteSignals? value) : IRouteSignals
     {
