@@ -209,19 +209,17 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
     }
 
     [Fact]
-    public async Task A_long_prompt_is_cut_in_the_commit_message()
+    public async Task The_commit_message_does_not_carry_the_prompt()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        var prompt = "Change it\n" + new string('x', 40_000) + "END";
+        var prompt = "Change it\n## Earlier conversation\n" + new string('x', 40_000);
         var created = await _client.CreateTaskAsync(repo.Path, "fake", PassingTest, prompt: prompt);
 
         var task = await _client.WaitForTerminalAsync(created.Id);
 
         Assert.Equal("approved", task.Status);
         var message = await repo.Git.RunCheckedAsync(repo.Path, ["log", "-1", "--format=%B", task.Branch]);
-        Assert.Contains("Change it", message);
-        Assert.DoesNotContain("END", message);
-        Assert.InRange(message.Length, 4000, 4200);
+        Assert.Equal($"capataz: Change it\n\nTask {created.Id}", message.Replace("\r\n", "\n").Trim());
     }
 
     [Fact]
