@@ -197,7 +197,8 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   pedido, `git merge --no-ff`); `capataz` sem argumentos num terminal abre a sessão interativa. Rodar o servidor
   pelo código: `dotnet run --project src/Capataz.Server -c Release -- serve`. Detalhes: README e
   `docs/M3-ui-acceptance.md`; capturas `docs/ui/conversa-*.png`.
-- [ ] Conferência visual da Web UI com capturas em `docs/ui/`. 🔄 24/11: Edge headless funciona
+- [x] Conferência visual da Web UI com capturas em `docs/ui/`. ✅ 08/12 (#3): `UiCapture` (Playwright com o Edge do
+  sistema) gera detalhe do pedido, sem verificação, pedido escalado e edição de comandos (docs/M3-ui-acceptance.md). 🔄 24/11: Edge headless funciona
   (`msedge --headless=new --screenshot`); feitas as duas capturas da área de envio. Faltam as telas que exigem
   clique ou job real (detalhe do pedido, edição de comandos, "concluído sem verificação").
 
