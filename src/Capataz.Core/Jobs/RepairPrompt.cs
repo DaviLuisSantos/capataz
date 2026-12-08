@@ -41,9 +41,11 @@ public static class RepairPrompt
         if (failureOutput.Count > 0)
         {
             sb.AppendLine();
-            sb.AppendLine(request.Kind == RepairKind.IntegrationTest
-                ? "## Failing test output (end)"
-                : "## Failing build/verification output (end)");
+            sb.AppendLine(request.Kind == RepairKind.CriticFeedback
+                ? "## Cross-model review findings (fix the blocking issues)"
+                : request.Kind == RepairKind.IntegrationTest
+                    ? "## Failing test output (end)"
+                    : "## Failing build/verification output (end)");
             sb.AppendLine("```");
             foreach (var line in failureOutput.TakeLast(MaxOutputLines))
                 sb.AppendLine(line);

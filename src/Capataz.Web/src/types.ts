@@ -93,6 +93,20 @@ export interface PlanSubtask {
   worker: string;
 }
 
+export interface CriticFinding {
+  severity: 'blocking' | 'warning' | 'note' | string;
+  file: string;
+  message: string;
+}
+
+export interface CriticReview {
+  approved: boolean;
+  summary: string;
+  findings: CriticFinding[];
+  provider: string;
+  durationMs: number;
+}
+
 export interface JobState extends JobSummary {
   answer?: string | null;
   testCommand?: string | null;
@@ -105,6 +119,8 @@ export interface JobState extends JobSummary {
   completedSubtasks: string[];
   lastTestOutput: string[];
   lastEventId: number;
+  review?: boolean;
+  reviewResult?: CriticReview | null;
 }
 
 export interface ProjectGroup {

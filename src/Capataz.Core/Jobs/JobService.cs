@@ -302,7 +302,8 @@ public sealed class JobService(
             ContextCut: conversation?.Cut ?? false,
             Behind: behind,
             Issues: issues,
-            Advice: advice);
+            Advice: advice,
+            Review: request.Review == true);
         return await CreateFromAsync(job, ct).ConfigureAwait(false);
     }
 

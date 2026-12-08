@@ -4,7 +4,7 @@ using Capataz.Core.Workers;
 namespace Capataz.Core.Jobs;
 
 /// <summary>SubtaskMaxSteps: the worker hit its step limit; its partial work (if any) is already on the branch.</summary>
-public enum RepairKind { SubtaskBuild, SubtaskNoChanges, IntegrationConflict, IntegrationTest, SubtaskMaxSteps }
+public enum RepairKind { SubtaskBuild, SubtaskNoChanges, IntegrationConflict, IntegrationTest, SubtaskMaxSteps, CriticFeedback }
 
 /// <summary>Branch is where the repair is committed (subtask or integration branch). For IntegrationConflict, MergeBranch is the branch whose merge conflicted.</summary>
 public sealed record RepairRequest(

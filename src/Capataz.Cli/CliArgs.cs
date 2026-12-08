@@ -27,6 +27,7 @@ public sealed class CliArgs
         ["force-claude"] = ["run", "chat"],
         ["question"] = ["run"],
         ["change"] = ["run"],
+        ["review"] = ["run"],
         ["advisor"] = ["stats"],
         ["help"] = ["*"],
     };
@@ -192,6 +193,7 @@ public sealed class CliArgs
           --change                   Change job: the router may not treat the request as a question
           --model <name>             Worker model (default: the router decides)
           --effort <level>           Worker reasoning effort: low, medium or high (default: the router decides)
+          --review                   Run cross-model diff review after integration verification
 
         Environment: CAPATAZ_URL (default http://127.0.0.1:5317)
         """;
