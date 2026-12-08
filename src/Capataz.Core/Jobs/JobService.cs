@@ -41,6 +41,7 @@ public sealed class JobService(
     IRouteSignals? signals = null)
 {
     private const string AdvisorShadow = "shadow";
+    private const string AdvisorHybrid = "hybrid";
     private const string AdvisorOn = "on";
 
     /// <summary>The reason of a decision made only of what the request asked for.</summary>
@@ -173,16 +174,18 @@ public sealed class JobService(
             cited = IssueReader.References(previous?.Prompt);
         var issues = issueReader is null ? null : await issueReader.ReadAsync(repoRoot!, cited, ct).ConfigureAwait(false);
 
-        // The rule advisor costs no call. In shadow it is only recorded; when on, it takes the router's place.
+        // The rule advisor costs no call. In shadow it is only recorded; in hybrid it decides high-confidence prompts; when on, it takes the router's place.
         var advisorMode = settings.Router.Advisor?.Trim();
         var advisorOn = string.Equals(advisorMode, AdvisorOn, StringComparison.OrdinalIgnoreCase);
+        var advisorHybrid = string.Equals(advisorMode, AdvisorHybrid, StringComparison.OrdinalIgnoreCase);
         var advising = !planOnly
-            && (advisorOn || string.Equals(advisorMode, AdvisorShadow, StringComparison.OrdinalIgnoreCase));
+            && (advisorOn || advisorHybrid || string.Equals(advisorMode, AdvisorShadow, StringComparison.OrdinalIgnoreCase));
+        var previousWorker = PreviousWorkerOf(previous);
         var read = advising ? await ReadSignalsAsync(repoRoot!, ct).ConfigureAwait(false) : RouteSignals.Empty;
         Task<(AdvisorSuggestion Suggestion, IReadOnlyList<WorkerEntry> Usable)> Advise(
             IReadOnlyList<string> names, bool autoWorkers) =>
             SuggestAsync(
-                new AdvisorInput(request.Prompt!, conversation?.Text, [], read), names, autoWorkers,
+                new AdvisorInput(request.Prompt!, conversation?.Text, [], read, previousWorker), names, autoWorkers,
                 request.ForceClaude ?? false, settings.Router.WarnAtPercent, ct);
 
         // Recorded over every worker, even when the request names some: it is compared with what was chosen.
@@ -210,11 +213,21 @@ public sealed class JobService(
                 var (suggestion, usable) = await Advise(candidates, autoWorkers: given is null).ConfigureAwait(false);
                 route = AdvisedRoute(suggestion, usable, candidates, given is null, settings.Router);
             }
+            else if (advisorHybrid)
+            {
+                var (suggestion, usable) = await Advise(candidates, autoWorkers: given is null).ConfigureAwait(false);
+                if (string.Equals(suggestion.Confidence, "high", StringComparison.OrdinalIgnoreCase) && suggestion.Worker.Length > 0)
+                    route = AdvisedRoute(suggestion, usable, candidates, given is null, settings.Router);
+                else
+                    route = await router.DecideAsync(new RouteRequest(
+                        request.Prompt!, repoRoot!, candidates, request.ForceClaude ?? false, previous?.Prompt,
+                        AutoWorkers: given is null, Conversation: conversation?.Text, PreviousWorker: previousWorker), ct).ConfigureAwait(false);
+            }
             else
             {
                 route = await router.DecideAsync(new RouteRequest(
                     request.Prompt!, repoRoot!, candidates, request.ForceClaude ?? false, previous?.Prompt,
-                    AutoWorkers: given is null, Conversation: conversation?.Text), ct).ConfigureAwait(false);
+                    AutoWorkers: given is null, Conversation: conversation?.Text, PreviousWorker: previousWorker), ct).ConfigureAwait(false);
             }
         }
 
@@ -358,6 +371,11 @@ public sealed class JobService(
         !ChangedNoFile(previous) ? previous.IntegrationBranch
         : previous.ContinuesFrom is not null && previous.BaseRef.StartsWith("capataz/", StringComparison.Ordinal) ? previous.BaseRef
         : null;
+
+    private static string? PreviousWorkerOf(JobState? previous) =>
+        previous?.Decision?.Worker
+        ?? previous?.Subtasks.LastOrDefault(s => s.Status == SubtaskStatus.Succeeded)?.Worker
+        ?? previous?.Subtasks.LastOrDefault()?.Worker;
 
     /// <summary>A question, or a change that ended without changing any file: there is nothing to build on.</summary>
     private static bool ChangedNoFile(JobState job) => job.Question || job.NoChanges;

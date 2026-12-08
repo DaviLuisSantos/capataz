@@ -51,11 +51,11 @@ public sealed class RepairEngine(
 
         var (allowed, force) = await JobBudgetContextAsync(request).ConfigureAwait(false);
 
-        async Task<PolicyChoice> ChooseAsync(int rung, int attempt, string planned)
+        async Task<PolicyChoice> ChooseAsync(int rung, int attempt, string planned, IReadOnlyList<string>? excluded = null)
         {
             var choice = await _policy.ChooseAsync(
                 new PolicyRequest(CallRole.Repair, request.JobId, request.SubtaskId, attempt, rung, planned, null, null,
-                    allowed, force, RouteReasons.Repair),
+                    allowed, force, RouteReasons.Repair, excluded),
                 ct).ConfigureAwait(false);
             if (!choice.Proceed && choice.StopReason is not null)
                 log?.LogInformation("Repair of {Target} in job {JobId}: rung {Rung} stopped: {Reason}",
@@ -63,19 +63,27 @@ public sealed class RepairEngine(
             return choice;
         }
 
-        // Rung 1: the cheap worker.
+        // Rung 1: the cheap worker, plus an optional cross-model cheap attempt when configured.
         var rung1Name = request.RepairedWorkerName;
+        var attemptedRung1 = new List<string>();
+        var deniedRung1 = new List<string>();
         for (var attempt = 1; ; attempt++)
         {
-            var choice = await ChooseAsync(1, attempt, rung1Name).ConfigureAwait(false);
+            var excluded = attempt > o.Repair.Rung1Attempts ? attemptedRung1 : deniedRung1;
+            var choice = await ChooseAsync(1, attempt, rung1Name, excluded.Count > 0 ? excluded : null).ConfigureAwait(false);
             if (!choice.Proceed)
                 break;
 
             rung1Name = choice.Route.Worker;
             run.RungUsed = 1;
-            var commit = await RunAttemptAsync(request, target, trigger, 1, attempt, choice.Route, workers.Find(rung1Name), run, o, log, ct).ConfigureAwait(false);
-            if (commit is not null)
-                return Succeeded(run, commit);
+            var outcome = await RunAttemptAsync(request, target, trigger, 1, attempt, choice.Route, workers.Find(rung1Name), run, o, log, ct).ConfigureAwait(false);
+            if (outcome.Commit is not null)
+                return Succeeded(run, outcome.Commit);
+            if (!attemptedRung1.Contains(rung1Name, StringComparer.OrdinalIgnoreCase))
+                attemptedRung1.Add(rung1Name);
+            if (outcome.Reason?.StartsWith(WorkerFailures.Denied, StringComparison.OrdinalIgnoreCase) == true
+                && !deniedRung1.Contains(rung1Name, StringComparer.OrdinalIgnoreCase))
+                deniedRung1.Add(rung1Name);
         }
 
         // Rung 2: the escalation worker.
@@ -95,9 +103,9 @@ public sealed class RepairEngine(
             }
 
             run.RungUsed = 2;
-            var commit = await RunAttemptAsync(request, target, trigger, 2, attempt, choice.Route, escalation, run, o, log, ct).ConfigureAwait(false);
-            if (commit is not null)
-                return Succeeded(run, commit);
+            var outcome = await RunAttemptAsync(request, target, trigger, 2, attempt, choice.Route, escalation, run, o, log, ct).ConfigureAwait(false);
+            if (outcome.Commit is not null)
+                return Succeeded(run, outcome.Commit);
         }
 
         return new RepairOutcome(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman);
@@ -121,8 +129,8 @@ public sealed class RepairEngine(
     private static RepairOutcome Succeeded(RunState run, string commit) =>
         new(true, commit, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, null);
 
-    /// <summary>Runs one attempt, emits its events and folds its cost into the run. Returns the verified commit, or null.</summary>
-    private async Task<string?> RunAttemptAsync(
+    /// <summary>Runs one attempt, emits its events and folds its cost into the run. Returns the verified commit (or null) and failure reason.</summary>
+    private async Task<(string? Commit, string? Reason)> RunAttemptAsync(
         RepairRequest request, string target, string trigger, int rung, int attempt,
         RouteResolution route, IWorker? worker, RunState run, CapatazOptions o, ILogger? log, CancellationToken ct)
     {
@@ -149,7 +157,7 @@ public sealed class RepairEngine(
         // Only now that the partial usage is in the log may the cancellation go up.
         if (result.Cancelled)
             throw new OperationCanceledException(ct);
-        return result.Commit;
+        return (result.Commit, result.Reason);
     }
 
     private async Task<AttemptResult> ExecuteAsync(

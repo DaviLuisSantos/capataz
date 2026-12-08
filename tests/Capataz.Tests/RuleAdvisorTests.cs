@@ -142,4 +142,19 @@ public class RuleAdvisorTests
 
         Assert.Equal(RuleAdvisor.Suggest(input), RuleAdvisor.Suggest(input));
     }
+
+    [Fact]
+    public void Prefers_previous_worker_affinity_and_marks_high_confidence_on_unambiguous_prompts()
+    {
+        var list = Workers("claude", "codex", "dsh");
+        var affinityInput = new AdvisorInput("Corrija Slug.cs", null, list, RouteSignals.Empty, PreviousWorker: "codex");
+        var affinity = RuleAdvisor.Suggest(affinityInput);
+        var question = RuleAdvisor.Suggest(new AdvisorInput("Quais sao os proximos passos?", null, list, RouteSignals.Empty));
+
+        Assert.Equal("codex", affinity.Worker);
+        Assert.Contains(RuleAdvisor.WorkerAffinity, affinity.Rule);
+        Assert.Equal("high", affinity.Confidence);
+        Assert.Equal("answer", question.Exit);
+        Assert.Equal("high", question.Confidence);
+    }
 }
