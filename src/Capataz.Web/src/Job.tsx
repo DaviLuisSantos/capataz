@@ -648,7 +648,7 @@ function FinalCard({ j, merge, sync, executing, discardErr, onDiff, onSync, onEx
       );
     }
     const files = unique(j.subtasks.flatMap((s) => s.files));
-    const merged = isMerged(j.id) || merge?.res?.status === 'merged';
+    const merged = j.merged || isMerged(j.id) || merge?.res?.status === 'merged';
     const warn = limited || !!j.unverified || !!j.partial;
     const title = j.partial ? 'Entregue parcialmente' : limited ? 'Entregue com aviso' : j.unverified ? 'Concluído sem verificação' : 'Entregue';
     const mt = merge?.res ? mergeText(merge.res) : null;
@@ -674,6 +674,7 @@ function FinalCard({ j, merge, sync, executing, discardErr, onDiff, onSync, onEx
           </button>
         </div>
         <div class="card-meta">{merged ? 'Sua branch recebeu este pedido.' : 'Sua branch não foi tocada. O merge junta com git merge --no-ff.'}</div>
+        {!merged && j.autoMerge && <div class="card-meta t-warn">Merge automático não feito. {j.autoMerge.message}</div>}
         <div class="row-btns">
           <button type="button" class="btn" onClick={onDiff}>Ver diff</button>
           {!merged && (

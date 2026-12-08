@@ -125,7 +125,9 @@ export function liveSummary(s: JobSummary): JobSummary {
 // ---------------------------------------------------------------- merge / discard marks (kept per browser)
 const marks = signal(0);
 export const isDiscarded = (id: string) => (marks.value, lsGet('capataz.discarded.' + id) === '1');
-export const isMerged = (id: string) => (marks.value, lsGet('capataz.merged.' + id) === '1');
+/** Merged by hand in this browser, or by the server's automatic merge. */
+export const isMerged = (id: string) => (marks.value, lsGet('capataz.merged.' + id) === '1')
+  || !!(jobData.value[id]?.j?.merged ?? allSummaries.value.find((j) => j.id === id)?.merged);
 const mark = (kind: 'discarded' | 'merged', id: string) => { lsSet(`capataz.${kind}.${id}`, '1'); marks.value++; };
 
 export const canContinue = (s: JobSummary | null | undefined) =>
@@ -259,7 +261,7 @@ export async function loadExtra(id: string): Promise<void> {
 // ---------------------------------------------------------------- per-job live data (state + SSE)
 const TYPES = [
   'job.created', 'job.resumed', 'plan.requested', 'plan.created', 'plan.rejected', 'subtask.scheduled', 'subtask.skipped',
-  'integration.started', 'integration.merged', 'integration.conflict', 'job.synced', 'job.verify.started', 'job.verify.finished',
+  'integration.started', 'integration.merged', 'integration.conflict', 'job.synced', 'job.automerge', 'job.verify.started', 'job.verify.finished',
   'critic.started', 'critic.finished',
   'repair.started', 'repair.finished', 'escalation.started', 'budget.warning', 'budget.blocked',
   'job.completed', 'job.failed', 'job.cancelled',
@@ -497,9 +499,9 @@ export async function pickFolder(): Promise<ProjectInfo | null> {
   return addFolder(path);
 }
 
-export async function saveCommands(path: string, testCommand: string, buildCommand: string): Promise<void> {
+export async function saveCommands(path: string, testCommand: string, buildCommand: string, autoMerge: boolean): Promise<void> {
   const info = (await (await sendJson('PUT', '/ui/project', {
-    path, testCommand: testCommand.trim() || null, buildCommand: buildCommand.trim() || null,
+    path, testCommand: testCommand.trim() || null, buildCommand: buildCommand.trim() || null, autoMerge,
   })).json()) as ProjectInfo;
   projectInfos.value = { ...projectInfos.value, [norm(info.path)]: info };
 }

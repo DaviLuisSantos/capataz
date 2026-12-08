@@ -7,6 +7,10 @@ using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
+using Capataz.Core.Api;
+
+using Capataz.Core.Projects;
+
 namespace Capataz.Core.Jobs;
 
 /// <summary>
@@ -36,7 +40,9 @@ public sealed class JobRunner(
     DirectAnswerer? answerer = null,
     GitSyncer? gitSyncer = null,
     IssueReader? issueReader = null,
-    IDiffCritic? critic = null)
+    IDiffCritic? critic = null,
+    BranchMerger? merger = null,
+    ProjectStore? projects = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -485,20 +491,60 @@ public sealed class JobRunner(
             }
         }
 
-        var (finalCommit, reviewed) = await RunCriticAsync(
+        var (finalCommit, review) = await RunCriticAsync(
             jobId, job, branch, commit, originalPrompt, defaultWorker, ct).ConfigureAwait(false);
+        // A fix made for the critic comes after the tests ran, so it still needs them.
+        var held = review is { Approved: false } || finalCommit != commit ? "the review found problems" : null;
         commit = finalCommit;
+        await AutoMergeAsync(jobId, job, branch, held, ct).ConfigureAwait(false);
 
         await AppendAsync(jobId, JobEventTypes.JobCompleted,
             new JobCompleted(false, result.Completed, result.Branches, branch, commit)).ConfigureAwait(false);
     }
 
-    private async Task<(string Commit, bool Reviewed)> RunCriticAsync(
+    /// <summary>
+    /// For a project that turned it on, merges the branch of a job that was tested and finished everything it was asked;
+    /// anything else is left for the user, with the reason recorded. A failed merge never fails the job.
+    /// </summary>
+    private async Task AutoMergeAsync(string jobId, JobCreated job, string branch, string? held, CancellationToken ct)
+    {
+        if (merger is null || projects is null)
+            return;
+
+        JobAutoMerged outcome;
+        try
+        {
+            if (!await projects.GetAutoMergeAsync(job.RepoPath, ct).ConfigureAwait(false))
+                return;
+
+            var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+            var subtasks = JobProjection.Fold(events, DateTimeOffset.UtcNow).Subtasks;
+            held = string.IsNullOrWhiteSpace(job.TestCommand) ? "nothing was tested"
+                : subtasks.Any(s => s.Partial is not null) ? "the delivery is partial"
+                : subtasks.Any(s => s.Warning == WorkerFailures.StepLimitWarning) ? "a worker hit the step limit"
+                : held;
+            if (held is not null)
+                outcome = new JobAutoMerged(MergeStatuses.Skipped, branch, null, $"Not merged: {held}.");
+            else
+            {
+                var merge = await merger.MergeAsync(job.RepoPath, branch, jobId, ct, job.BaseCommit).ConfigureAwait(false);
+                outcome = new JobAutoMerged(merge.Status, branch, merge.Commit, merge.Message);
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Job {JobId}: the automatic merge failed", jobId);
+            outcome = new JobAutoMerged(MergeStatuses.Skipped, branch, null, $"Not merged: {ex.Message}");
+        }
+        await AppendAsync(jobId, JobEventTypes.JobAutoMerge, outcome).ConfigureAwait(false);
+    }
+
+    private async Task<(string Commit, CriticReview? Review)> RunCriticAsync(
         string jobId, JobCreated job, string branch, string commit, string originalPrompt, string defaultWorker, CancellationToken ct)
     {
         var o = options.Value;
         if (critic is null || (!job.Review && !o.Critic.Enabled))
-            return (commit, false);
+            return (commit, null);
 
         string diff;
         try
@@ -508,14 +554,14 @@ public sealed class JobRunner(
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Job {JobId}: could not compute diff for DiffCritic", jobId);
-            return (commit, false);
+            return (commit, null);
         }
 
         var provider = DiffCritic.ChooseProvider(defaultWorker, o.Critic);
         await AppendAsync(jobId, JobEventTypes.CriticStarted, new CriticStarted(provider, o.Critic.Model)).ConfigureAwait(false);
         var review = await critic.ReviewAsync(new CriticRequest(job.RepoPath, originalPrompt, diff, defaultWorker, branch), ct).ConfigureAwait(false);
         if (review is null)
-            return (commit, false);
+            return (commit, null);
 
         await AppendAsync(jobId, JobEventTypes.CriticFinished, new CriticFinished(review)).ConfigureAwait(false);
         if (!review.Approved && o.Critic.AutoRepairBlocking)
@@ -538,7 +584,7 @@ public sealed class JobRunner(
                 commit = repair.Commit;
             }
         }
-        return (commit, true);
+        return (commit, review);
     }
 
     /// <summary>The repair engine commits on the integration branch itself; this guards the contract.</summary>

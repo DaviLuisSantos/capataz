@@ -53,7 +53,7 @@ public static class JobEndpoints
             list.Add(new JobSummary(s.Id, s.Status, s.RepoPath, s.Prompt, s.EstimatedCostUsd, s.DurationMs, s.CreatedAt, s.IsTerminal,
                 s.Reason, s.FailureKind, s.SkipPlan, s.Unverified, s.EscalatedTo,
                 s.ContinuesFrom, s.IntegrationBranch, s.Question, s.Warning, s.Decision, s.NoChanges,
-                s.Partial, s.ContextCut, s.Behind));
+                s.Partial, s.ContextCut, s.Behind, s.Merged));
         }
         return Results.Ok(list.OrderByDescending(j => j.CreatedAt));
     }

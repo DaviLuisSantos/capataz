@@ -83,9 +83,10 @@ function CommandsEditor({ path, onDone }: { path: string; onDone: () => void }) 
   const info = projectInfo(path);
   const [test, setTest] = useState(info?.testCommand ?? '');
   const [build, setBuild] = useState(info?.buildCommand ?? '');
+  const [autoMerge, setAutoMerge] = useState(info?.autoMerge ?? false);
   const [err, setErr] = useState('');
   const save = async () => {
-    try { await saveCommands(path, test, build); onDone(); } catch (e) { setErr((e as Error).message); }
+    try { await saveCommands(path, test, build, autoMerge); onDone(); } catch (e) { setErr((e as Error).message); }
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Enter') { e.preventDefault(); save(); }
@@ -97,6 +98,9 @@ function CommandsEditor({ path, onDone }: { path: string; onDone: () => void }) 
         spellcheck={false} onInput={(e) => setBuild(e.currentTarget.value)} onKeyDown={onKey} />
       <input class="field mono" value={test} placeholder="Comando de testes (vazio = sem testes)" aria-label="Comando de testes"
         spellcheck={false} onInput={(e) => setTest(e.currentTarget.value)} onKeyDown={onKey} />
+      <label class="card-meta" title="Só quando os testes passam e a entrega está completa">
+        <input type="checkbox" checked={autoMerge} onChange={(e) => setAutoMerge(e.currentTarget.checked)} /> Merge automático
+      </label>
       {err && <p class="field-err" role="alert">{err}</p>}
       <div class="row-btns">
         <button type="button" class="btn btn-primary btn-sm" onClick={save}>Salvar</button>

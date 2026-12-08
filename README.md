@@ -383,12 +383,22 @@ it and on the job card; the CLI (`run` and the interactive session) checks befor
 it too. The job records it in `behind` (`{ upstream, remoteCommit }`). To check by hand, use `GET /ui/remote?path=`.
 
 **Merge from the UI.** `POST /jobs/{id}/merge` runs `git merge --no-ff` of the job's integration branch into the
-branch checked out in your repository. It is the only action that changes your branch and only runs when you ask
-(button "Merge" after a confirmation, or `/merge`). Answer `{ status, branch, commit, message }`: `200` when
+branch checked out in your repository. It is the only action that changes your branch; it runs when you ask
+(button "Merge" after a confirmation, or `/merge`) or through the automatic merge below. Answer `{ status, branch, commit, message }`: `200` when
 `merged`; `404` `not_found`; `409` for `not_finished` (job still running), `no_integration` (no integration
 branch), `dirty` (tracked files with uncommitted changes; untracked files are ignored), `detached` (detached HEAD)
 and `conflict` (the merge is aborted and the repository is left as it was, the message lists the files). One merge
 runs at a time. If your git identity is not configured, a fallback identity is used for the merge commit.
+
+**Automatic merge.** Off by default; turn it on per project ("Merge automático" in the project commands, or
+`autoMerge` in `PUT /ui/project`). A job is then merged as soon as it ends if it has a test command that passed, nothing
+was reported `partial`, no worker hit the step limit and the diff review (when it ran) approved it. It also requires the
+checked-out branch to still have the files the job started from, so what lands is what was tested and earlier unmerged
+work of the thread does not go along. Otherwise it is left for you. The job records the outcome in `autoMerge`
+(event `job.automerge`).
+
+**Carrying out a plan.** A follow-up such as "agora execute o plano" is sent to the lead, unless the request sets
+`skipPlan` or `question`. A continuation also takes the project's test and build commands when it has none to inherit.
 
 **Interactive CLI.** `capataz` with no arguments in a terminal opens a session (it starts the server in the
 background if needed and uses the folder's `.capataz.json` or detected commands). Text without `/` creates a job;

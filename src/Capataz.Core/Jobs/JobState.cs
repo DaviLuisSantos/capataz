@@ -2,6 +2,8 @@ using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Workers;
 
+using Capataz.Core.Api;
+
 namespace Capataz.Core.Jobs;
 
 public enum JobStatus { Planning, Planned, Running, Completed, Failed, Cancelled }
@@ -84,6 +86,9 @@ public sealed record JobState
     public string? IntegrationBranch { get; init; }
     public string? IntegrationCommit { get; init; }
     public string? SuggestedMergeCommand { get; init; }
+    /// <summary>Set when the project has the automatic merge on and the job reached its end with a branch.</summary>
+    public JobAutoMerged? AutoMerge { get; init; }
+    public bool Merged => AutoMerge?.Status == MergeStatuses.Merged;
     public IReadOnlyList<string> LastTestOutput { get; init; } = [];
     public string? FailureKind { get; init; }
     public long DurationMs { get; init; }
@@ -153,6 +158,7 @@ public static class JobProjection
         var directTokens = ZeroTokens;
         var directCost = 0m;
         string? directPartial = null;
+        JobAutoMerged? autoMerge = null;
 
         // Events written before routes were recorded carry none.
         void AddRoute(string target, RouteResolution? route)
@@ -260,6 +266,12 @@ public static class JobProjection
                 var js = e.GetPayload<JobSynced>();
                 baseCommit = js.BaseCommit;
                 integrationCommit = js.IntegrationCommit;
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.JobAutoMerge)
+            {
+                autoMerge = e.GetPayload<JobAutoMerged>();
                 continue;
             }
 
@@ -407,7 +419,9 @@ public static class JobProjection
             CostByRole = new CostByRole(leadCost, workerCost, escalationCost, repairCost),
             IntegrationBranch = integrationBranch,
             IntegrationCommit = integrationCommit,
+            AutoMerge = autoMerge,
             SuggestedMergeCommand = status == JobStatus.Completed && integrationBranch is not null
+                && autoMerge?.Status != MergeStatuses.Merged
                 ? $"git merge {integrationBranch}" : null,
             LastTestOutput = lastTestOutput,
             FailureKind = failureKind,

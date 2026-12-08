@@ -19,6 +19,7 @@ public static class JobEventTypes
     public const string JobEscalated = "job.escalated";
     public const string JobResumed = "job.resumed";
     public const string JobSynced = "job.synced";
+    public const string JobAutoMerge = "job.automerge";
     public const string IntegrationStarted = "integration.started";
     public const string IntegrationMerged = "integration.merged";
     public const string IntegrationConflict = "integration.conflict";
@@ -158,3 +159,6 @@ public sealed record CriticReview(
 public sealed record CriticStarted(string Provider, string? Model);
 
 public sealed record CriticFinished(CriticReview Review);
+
+/// <summary>What the automatic merge did, written before job.completed. Status is one of the merge statuses.</summary>
+public sealed record JobAutoMerged(string Status, string Branch, string? Commit, string? Message);

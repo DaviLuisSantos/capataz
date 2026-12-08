@@ -45,7 +45,7 @@ export const summaryOf = (j: JobState): JobSummary => ({
   durationMs: j.durationMs, createdAt: j.createdAt, isTerminal: j.isTerminal, reason: j.reason, failureKind: j.failureKind,
   skipPlan: j.skipPlan, unverified: j.unverified, escalatedTo: j.escalatedTo, continuesFrom: j.continuesFrom,
   integrationBranch: j.integrationBranch, question: j.question, warning: j.warning,
-  decision: j.decision, noChanges: j.noChanges, partial: j.partial, contextCut: j.contextCut, behind: j.behind,
+  decision: j.decision, noChanges: j.noChanges, partial: j.partial, contextCut: j.contextCut, behind: j.behind, merged: j.merged,
 });
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {
@@ -69,7 +69,7 @@ export function attentionOf(
   if (last.status === 'planned' || (last.status === 'failed' && !last.escalatedTo) || !!last.partial || stepLimited(last.warning)) {
     return 'needs_attention';
   }
-  if (last.status === 'completed' && !!last.integrationBranch && !isMergedFn(last.id) && !isDiscardedFn(last.id)) {
+  if (last.status === 'completed' && !!last.integrationBranch && !last.merged && !isMergedFn(last.id) && !isDiscardedFn(last.id)) {
     return 'ready_merge';
   }
   return 'idle';
