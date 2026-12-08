@@ -1,13 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Composer } from './Composer';
-import { DiffView } from './DiffView';
 import { JobBlock } from './Job';
 import { statusOf } from './derive';
 import { baseName, clip, plural, usd4 } from './fmt';
 import {
-  activeProject, attentionMap, cancelJob, clearQueuedPrompt, closePane, dialog, diffRequest, discardJob, drafts,
+  activeProject, attentionMap, cancelJob, clearQueuedPrompt, closePane, dialog, discardJob, drafts,
   ensureProject, escalatedFrom, focused, getDraftText, getPaneMode, getPanePlan, getPaneWorker, isDiscarded, isDraft,
-  isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, panes,
+  isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, panes,
   projectInfo, promotePane, queuePrompt, queuedPrompts, resumeJob, sendPrompt, setDraftText, setPaneMode, setPanePlan,
   setPaneWorker, threadOfKey, toggleMaximize, unread, CMDS,
 } from './store';
@@ -28,7 +27,6 @@ export function Pane({ k }: { k: string }) {
   const plan = getPanePlan(k);
   const worker = getPaneWorker(k);
   const queued = queuedPrompts.value[k] ?? null;
-  const [diffFor, setDiffFor] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const near = useRef(true);
   const multi = panes.value.length > 1;
@@ -44,10 +42,6 @@ export function Pane({ k }: { k: string }) {
   const projectPath = thread ? thread.last.repoPath : draft?.projectPath ?? activeProject.value;
 
   useEffect(() => { if (projectPath) ensureProject(projectPath); }, [projectPath]);
-  useEffect(() => {
-    const req = diffRequest.value;
-    if (req && req.key === k) { setDiffFor(req.id); diffRequest.value = null; }
-  }, [diffRequest.value, k]);
 
   // Follow the conversation while the reader is at the bottom; leave the scroll alone otherwise.
   const sig = thread ? thread.jobs.map((s) => {
@@ -96,7 +90,7 @@ export function Pane({ k }: { k: string }) {
       case 'retomar':
         if (!last || !/^interrupted/.test(last.reason || '') || last.status !== 'failed') { setError('O último pedido desta sessão não foi interrompido pelo servidor.'); return; }
         reset(); resumeJob(last.id).catch(fail); return;
-      case 'diff': if (!delivered || !last) { setError('O último pedido desta sessão não tem alterações para mostrar.'); return; } reset(); setDiffFor(last.id); return;
+      case 'diff': if (!delivered || !last) { setError('O último pedido desta sessão não tem alterações para mostrar.'); return; } reset(); openDiff(k, last.id); return;
       case 'merge':
         if (!delivered || !last) { setError('O último pedido desta sessão não tem branch para juntar.'); return; }
         if (isMerged(last.id)) { setError('O último pedido já foi juntado.'); return; }
@@ -169,7 +163,7 @@ export function Pane({ k }: { k: string }) {
         <div class="pane-inner">
           {thread
             ? thread.jobs.map((s) => (
-              <JobBlock key={s.id} sum={s} onDiff={setDiffFor} onError={setError}
+              <JobBlock key={s.id} sum={s} onDiff={(id) => openDiff(k, id)} onError={setError}
                 onRetryWithPlan={live ? undefined : (p) => send(p, 'change', 'plan')}
                 onEditPrompt={(p) => setText(p)} />
             ))
@@ -187,8 +181,6 @@ export function Pane({ k }: { k: string }) {
         onEditQueued={queued ? () => { setText(queued.text); clearQueuedPrompt(k); } : undefined}
         onClearQueued={queued ? () => clearQueuedPrompt(k) : undefined}
         onPickProject={(p) => { if (isDraft(k)) { drafts.value = { ...drafts.value, [k]: { projectPath: p } }; activeProject.value = p; ensureProject(p); } }} />
-
-      {diffFor && <DiffView id={diffFor} onClose={() => setDiffFor(null)} />}
     </section>
   );
 }

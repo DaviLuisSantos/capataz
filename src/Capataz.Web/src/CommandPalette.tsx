@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { statusOf } from './derive';
 import { baseName, clip, norm } from './fmt';
 import {
-  addToGrid, attentionMap, cancelJob, dialog, diffRequest, discardJob, escalatedFrom, focused, isDiscarded, isMerged,
-  layoutMode, liveSummary, mergeJob, newSession, notifyEnabled, openBoard, openPicker, openSession, openStats,
-  paletteOpen, projectList, resumeJob, setLayoutMode, sidebarCollapsed, threads, threadOfKey, toggleNotify, toggleSidebar,
+  THEMES, THEME_LABELS, addToGrid, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, focused, isDiscarded, isMerged,
+  layoutMode, liveSummary, mergeJob, newSession, notifyEnabled, openBoard, openDiff, openPicker, openSession, openStats,
+  paletteOpen, projectList, resumeJob, setLayoutMode, setTheme, sidebarCollapsed, theme, threads, threadOfKey, toggleNotify, toggleSidebar,
   announce,
 } from './store';
 import { mergeText } from './derive';
@@ -107,6 +107,14 @@ function PaletteModal() {
       search: 'layout grid grade multiplos chats',
       run: () => { close(); setLayoutMode('grid'); },
     },
+    ...THEMES.map((t): PaletteItem => ({
+      id: 'thm:' + t,
+      group: 'Tema',
+      label: `Tema: ${THEME_LABELS[t]}`,
+      meta: theme.value === t ? 'ativo' : undefined,
+      search: `tema theme aparencia ${THEME_LABELS[t]} ${t}`,
+      run: () => { close(); setTheme(t); },
+    })),
   ];
 
   if (curThread && curLast) {
@@ -130,8 +138,7 @@ function PaletteModal() {
         search: 'diff alteracoes mudancas codigo',
         run: () => {
           close();
-          openSession(curThread.rootId);
-          diffRequest.value = { key: curThread.rootId, id: curLast.id };
+          openDiff(curThread.rootId, curLast.id);
         },
       });
       if (!isMerged(curLast.id)) {

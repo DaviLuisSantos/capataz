@@ -248,12 +248,21 @@ export interface Thread {
   last: JobSummary;
 }
 
+export interface DiffLine {
+  k: 'hunk' | 'add' | 'del' | 'ctx';
+  t: string;
+  oldNum?: number | null;
+  newNum?: number | null;
+}
+
 export interface DiffFile {
   name: string;
   add: number;
   del: number;
-  lines: { k: 'hunk' | 'add' | 'del' | 'ctx'; t: string }[];
+  lines: DiffLine[];
 }
+
+export type ThemeName = 'dracula' | 'slate' | 'light';
 
 export interface FolderEntry { name: string; path: string; isRepo: boolean }
 export interface FolderListing { path?: string | null; parent?: string | null; isRepo: boolean; entries: FolderEntry[] }

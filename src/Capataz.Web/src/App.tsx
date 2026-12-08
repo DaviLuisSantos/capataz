@@ -3,14 +3,15 @@ import { useEffect, useRef } from 'preact/hooks';
 import { Board } from './Board';
 import { CommandPalette } from './CommandPalette';
 import { DialogHost } from './Dialog';
+import { DiffView } from './DiffView';
 import { Pane } from './Pane';
 import { ProjectPicker } from './ProjectPicker';
 import { Sidebar, sideOpen } from './Sidebar';
 import { Stats } from './Stats';
 import { TabBar } from './TabBar';
 import {
-  BOARD_HASH, STATS_HASH, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen, panes,
-  setSplitRatio, sidebarCollapsed, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
+  BOARD_HASH, STATS_HASH, activeDiff, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen,
+  panes, setSplitRatio, sidebarCollapsed, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
 } from './store';
 
 export function App() {
@@ -69,7 +70,7 @@ export function App() {
         }
       } else if (e.key === 'Escape') {
         if (sideOpen.value && !document.querySelector('.modal-back')) sideOpen.value = false;
-        else if (maximizedPane.value && !document.querySelector('.modal-back, .diffpanel')) maximizedPane.value = null;
+        else if (maximizedPane.value && !activeDiff.value && !document.querySelector('.modal-back')) maximizedPane.value = null;
       }
     };
     document.addEventListener('keydown', onKey);
@@ -124,6 +125,7 @@ export function App() {
       </div>
       <ProjectPicker />
       <CommandPalette />
+      <DiffView />
       <DialogHost />
     </div>
   );
