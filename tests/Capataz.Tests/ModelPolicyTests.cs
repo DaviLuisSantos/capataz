@@ -4,6 +4,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
+using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -269,6 +270,28 @@ public class ModelPolicyTests : IAsyncLifetime
         Assert.True(second.Proceed);
         Assert.True(third.Proceed);
         Assert.False(fourth.Proceed);
+    }
+
+    [Fact]
+    public async Task Rung_1_falls_back_to_cross_model_cheap_worker_when_catalog_is_present()
+    {
+        _options.Repair.Rung1Attempts = 1;
+        _options.Repair.CrossModelRung1 = true;
+        var registry = new Capataz.Core.Workers.WorkerRegistry(
+            All.Select(n => (Capataz.Core.Workers.IWorker)new FakeWorker(new FakeWorkerOptions { Name = n })));
+        var catalog = new Capataz.Core.Workers.WorkerCatalog(registry, Options.Create(_options));
+        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, catalog);
+
+        var first = await policy.ChooseAsync(Repair(1, "dsh", attempt: 1), CancellationToken.None);
+        var cross = await policy.ChooseAsync(Repair(1, "dsh", attempt: 2) with { ExcludedWorkers = ["dsh"] }, CancellationToken.None);
+        var third = await policy.ChooseAsync(Repair(1, "dsh", attempt: 3) with { ExcludedWorkers = ["dsh", "codex"] }, CancellationToken.None);
+
+        Assert.True(first.Proceed);
+        Assert.Equal("dsh", first.Route.Worker);
+        Assert.True(cross.Proceed);
+        Assert.Equal("codex", cross.Route.Worker);
+        Assert.Equal(RouteReasons.CrossModelRepair, cross.Route.Reason);
+        Assert.False(third.Proceed);
     }
 
     /// <summary>Answers what the test sets; by default everything is allowed.</summary>

@@ -10,7 +10,7 @@ public enum CallRole { Route, Lead, Subtask, Repair }
 
 public sealed record PolicyRequest(CallRole Role, string JobId, string? SubtaskId, int Attempt, int Rung,
     string PlannedWorker, string? PlannedModel, string? PlannedEffort, IReadOnlyList<string> AllowedWorkers,
-    bool ForceClaude, string PlannedReason);
+    bool ForceClaude, string PlannedReason, IReadOnlyList<string>? ExcludedWorkers = null);
 
 public sealed record PolicyChoice(bool Proceed, RouteResolution Route, string? StopReason = null);
 
@@ -138,22 +138,57 @@ public sealed class ModelPolicy(
             worker, chosen.Model, chosen.Effort, reason);
     }
 
-    /// <summary>Rung 1: the cheap worker (<c>Repair.Rung1Worker</c> or the worker that failed).</summary>
+    /// <summary>Rung 1: the cheap worker (<c>Repair.Rung1Worker</c> or the worker that failed), plus optional cross-model fallback.</summary>
     private async Task<PolicyChoice> CheapRepairAsync(PolicyRequest request, CancellationToken ct)
     {
         var repair = Current.Repair;
-        if (request.Attempt > repair.Rung1Attempts)
+        if (repair.Rung1Attempts <= 0)
             return Stop(request, null);
+
+        var excluded = request.ExcludedWorkers is { Count: > 0 }
+            ? new HashSet<string>(request.ExcludedWorkers, StringComparer.OrdinalIgnoreCase)
+            : null;
+
+        if (request.Attempt > repair.Rung1Attempts)
+        {
+            if (!repair.CrossModelRung1 || catalog is null || request.Attempt != repair.Rung1Attempts + 1)
+                return Stop(request, null);
+
+            var skip = excluded is not null
+                ? new HashSet<string>(excluded, StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            skip.Add(request.PlannedWorker);
+
+            var alt = await PickCrossModelAsync(request, skip, ct).ConfigureAwait(false);
+            return alt is not null
+                ? await CheckAndGoAsync(request, alt, RouteReasons.CrossModelRepair, ct, pool: [alt]).ConfigureAwait(false)
+                : Stop(request, null);
+        }
 
         // Later attempts keep the worker of the one before, which may come from a budget swap.
         var worker = request.Attempt == 1 && !string.IsNullOrWhiteSpace(repair.Rung1Worker)
             ? repair.Rung1Worker!
             : request.PlannedWorker;
         var reason = request.PlannedReason;
+
+        if (excluded is not null && excluded.Contains(worker) && repair.CrossModelRung1 && catalog is not null)
+        {
+            var skip = new HashSet<string>(excluded, StringComparer.OrdinalIgnoreCase) { worker };
+            var alt = await PickCrossModelAsync(request, skip, ct).ConfigureAwait(false);
+            if (alt is not null)
+                return await CheckAndGoAsync(request, alt, RouteReasons.CrossModelRepair, ct, pool: [alt]).ConfigureAwait(false);
+        }
+
+        return await CheckAndGoAsync(request, worker, reason, ct).ConfigureAwait(false);
+    }
+
+    private async Task<PolicyChoice> CheckAndGoAsync(
+        PolicyRequest request, string worker, string reason, CancellationToken ct, IReadOnlyList<string>? pool = null)
+    {
         if (budget is not null)
         {
             var decision = await budget.CheckWorkerAsync(
-                worker, request.AllowedWorkers, request.JobId, request.SubtaskId, request.ForceClaude, ct).ConfigureAwait(false);
+                worker, pool ?? request.AllowedWorkers, request.JobId, request.SubtaskId, request.ForceClaude, ct).ConfigureAwait(false);
             if (decision.Action == BudgetAction.Refuse)
                 return Stop(request, decision.Reason ?? JobScheduler.BudgetExceeded);
             if (decision.Action == BudgetAction.Swap)
@@ -165,6 +200,29 @@ public sealed class ModelPolicy(
 
         // Claude is never the cheap worker: it only repairs on rung 2, under the Claude call limits.
         return Is(worker, ClaudeName) ? Stop(request, null) : Go(request, worker, null, null, reason);
+    }
+
+    private async Task<string?> PickCrossModelAsync(PolicyRequest request, HashSet<string> skip, CancellationToken ct)
+    {
+        if (catalog is null)
+            return null;
+
+        // Cross-model repair expands to the full catalog only when the job's workers were auto-selected;
+        // explicit AllowedWorkers (and jobs without an auto-routed decision) stay constrained to AllowedWorkers.
+        var decision = await JobDecisionAsync(request.JobId).ConfigureAwait(false);
+        var pool = decision?.AutoWorkers == true || request.AllowedWorkers.Count == 0
+            ? catalog.All.Select(e => e.Name).ToList()
+            : request.AllowedWorkers.ToList();
+        if (pool.Count == 0)
+            return null;
+
+        var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude, ct).ConfigureAwait(false);
+        return eligible
+            .Where(e => !e.Direct && !Is(e.Name, ClaudeName) && e.CheapRepair && !skip.Contains(e.Name))
+            .OrderBy(e => e.CostRank)
+            .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(e => e.Name)
+            .FirstOrDefault();
     }
 
     /// <summary>Rung 2: the escalation worker, limited per job by the budget and by <c>Repair.MaxClaudeCalls</c>.</summary>

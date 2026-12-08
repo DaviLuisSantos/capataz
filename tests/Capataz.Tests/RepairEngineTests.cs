@@ -383,6 +383,44 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Equal(new RepairStarted("integration", 1, 1, "resolver", "merge_conflict"), started with { Route = null });
     }
 
+    [Fact]
+    public async Task Rung_1_tries_cross_model_cheap_worker_before_escalating_to_claude()
+    {
+        var capataz = new CapatazOptions();
+        capataz.Repair.Rung1Attempts = 1;
+        capataz.Repair.CrossModelRung1 = true;
+        var registry = new WorkerRegistry([
+            new FakeWorker(Bad("dsh")),
+            new FakeWorker(Fixer("codex")),
+        ]);
+        var catalog = new WorkerCatalog(registry, Options.Create(capataz));
+        var policy = new ModelPolicy(_store, Options.Create(capataz), catalog: catalog);
+        var engine = new RepairEngine(
+            registry,
+            new FakeWorker(Fixer("claude")),
+            _worktrees,
+            new Verifier(_worktrees),
+            _store,
+            _paths,
+            Options.Create(capataz),
+            policy: policy);
+
+        var outcome = await engine.RepairAsync(Request("job-cross", "dsh"), null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(1, outcome.RungUsed);
+        Assert.Equal(0, outcome.ClaudeCalls);
+        var started = (await _store.ReadJobAsync("job-cross"))
+            .Where(e => e.Type == JobEventTypes.RepairStarted)
+            .Select(e => e.GetPayload<RepairStarted>())
+            .ToList();
+        Assert.Equal(2, started.Count);
+        Assert.Equal("dsh", started[0].Worker);
+        Assert.Equal("codex", started[1].Worker);
+        Assert.Equal(RouteReasons.CrossModelRepair, started[1].Route?.Reason);
+        await AssertNoWorktreesLeftAsync();
+    }
+
     private sealed class StubWorker(string name, Func<string, CancellationToken, Task<WorkerResult>> run) : IWorker
     {
         public string Name => name;

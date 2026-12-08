@@ -3,9 +3,10 @@ using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
 
-public sealed record AdvisorInput(string Prompt, string? Conversation, IReadOnlyList<WorkerEntry> Eligible, RouteSignals Signals);
+public sealed record AdvisorInput(string Prompt, string? Conversation, IReadOnlyList<WorkerEntry> Eligible, RouteSignals Signals,
+    string? PreviousWorker = null);
 
-public sealed record AdvisorSuggestion(string Exit, string Worker, string? Effort, string Rule);
+public sealed record AdvisorSuggestion(string Exit, string Worker, string? Effort, string Rule, string Confidence = "medium");
 
 /// <summary>
 /// Suggests an exit and a worker from fixed rules, without any call. <see cref="AdvisorSuggestion.Rule"/> holds the
@@ -17,7 +18,8 @@ public static partial class RuleAdvisor
     public const string AnswerVerbs = "answer.verbs", PlanList = "plan.list", DirectSingle = "direct.single",
         DirectDefault = "direct.default", AnswerQuestion = "answer.question";
 
-    public const string WorkerCheapest = "worker.cheapest", WorkerHistory = "worker.history", WorkerQuota = "worker.quota";
+    public const string WorkerCheapest = "worker.cheapest", WorkerHistory = "worker.history", WorkerQuota = "worker.quota",
+        WorkerAffinity = "worker.affinity";
 
     private const int MinHistoryRuns = 3;
 
@@ -53,39 +55,43 @@ public static partial class RuleAdvisor
 
     public static AdvisorSuggestion Suggest(AdvisorInput input, double warnAtPercent)
     {
-        var (exit, exitRule) = PickExit(input.Prompt ?? "");
+        var prompt = input.Prompt ?? "";
+        var (exit, exitRule, confidence) = PickExit(prompt);
         var (worker, workerRule) = PickWorker(input, question: exit == "answer", warnAtPercent);
+        if (exit == "direct" && exitRule == DirectSingle && workerRule == WorkerAffinity && prompt.Trim().Length < 250)
+            confidence = "high";
         return new AdvisorSuggestion(exit, worker, Effort: null,
-            workerRule is null ? exitRule : $"{exitRule}+{workerRule}");
+            workerRule is null ? exitRule : $"{exitRule}+{workerRule}", confidence);
     }
 
-    private static (string Exit, string Rule) PickExit(string prompt)
+    private static (string Exit, string Rule, string Confidence) PickExit(string prompt)
     {
         var plain = PlainText.Fold(prompt);
+        var shortPrompt = prompt.Trim().Length < 400;
         if (ReadWords().IsMatch(plain) && !ChangeWords().IsMatch(plain))
-            return ("answer", AnswerVerbs);
+            return ("answer", AnswerVerbs, shortPrompt ? "high" : "medium");
         if (Interrogative().IsMatch(plain) && !ChangeWords().IsMatch(plain))
-            return ("answer", AnswerQuestion);
+            return ("answer", AnswerQuestion, shortPrompt ? "high" : "medium");
 
-        if (IsList(prompt))
-            return ("plan", PlanList);
+        var issues = IssueRef().Matches(prompt).Select(m => m.Groups[1].Value).Distinct().Count();
+        if (IsList(prompt, issues))
+            return ("plan", PlanList, issues >= 2 ? "high" : "medium");
 
-        return ("direct", PlanHeuristic.ShouldSkipPlan(prompt, out _) ? DirectSingle : DirectDefault);
+        return ("direct", PlanHeuristic.ShouldSkipPlan(prompt, out _) ? DirectSingle : DirectDefault, "medium");
     }
 
     /// <summary>
     /// Several issues, or a list of items. A list under headings or about a single issue details one change.
     /// </summary>
-    private static bool IsList(string prompt)
+    private static bool IsList(string prompt, int issues)
     {
-        var issues = IssueRef().Matches(prompt).Select(m => m.Groups[1].Value).Distinct().Count();
         if (issues >= 2)
             return true;
 
         return issues == 0 && !Heading().IsMatch(prompt) && ListItem().Matches(prompt).Count >= 2;
     }
 
-    /// <summary>The cheapest worker, after leaving out those near their quota and then those that tend to fail.</summary>
+    /// <summary>The cheapest worker (or matching thread worker affinity), after leaving out those near quota and then failing ones.</summary>
     private static (string Worker, string? Rule) PickWorker(AdvisorInput input, bool question, double warnAtPercent)
     {
         var all = input.Eligible
@@ -95,6 +101,12 @@ public static partial class RuleAdvisor
             .ToList();
         if (all.Count == 0)
             return ("", null);
+
+        if (!string.IsNullOrWhiteSpace(input.PreviousWorker)
+            && all.FirstOrDefault(w => Is(w.Name, input.PreviousWorker)) is { } affinity
+            && !NearQuota(affinity, input.Signals.Quotas, warnAtPercent)
+            && !OftenFails(affinity, input.Signals.History, question))
+            return (affinity.Name, WorkerAffinity);
 
         var free = OrAll(all, w => !NearQuota(w, input.Signals.Quotas, warnAtPercent));
         var chosen = OrAll(free, w => !OftenFails(w, input.Signals.History, question))[0];

@@ -39,12 +39,12 @@ public sealed class ClaudeRouter(
             {
                 var check = await budget.CheckClaudeCallAsync(null, request.ForceClaude, ct).ConfigureAwait(false);
                 if (check.Action == BudgetAction.Refuse)
-                    return Rules(candidates, check.Reason ?? "Claude call refused by the budget", null);
+                    return await FallbackOrRulesAsync(request, candidates, signalled, check.Reason ?? "Claude call refused by the budget", null, ct).ConfigureAwait(false);
             }
 
             var exe = ExecutableResolver.Resolve(options.Executable);
             if (exe is null)
-                return Rules(candidates, $"router executable '{options.Executable}' was not found on PATH", null);
+                return await FallbackOrRulesAsync(request, candidates, signalled, $"router executable '{options.Executable}' was not found on PATH", null, ct).ConfigureAwait(false);
 
             var spec = new ProcessSpec
             {
@@ -81,23 +81,160 @@ public sealed class ClaudeRouter(
                 lean: true, options.Model).Usage;
 
             if (result.TimedOut)
-                return Rules(candidates, $"router timed out after {options.TimeoutSeconds}s", usage);
+                return await FallbackOrRulesAsync(request, candidates, signalled, $"router timed out after {options.TimeoutSeconds}s", usage, ct).ConfigureAwait(false);
 
             var decision = Parse(output, result.ExitCode, candidates, out var error);
             if (decision is null)
-                return Rules(candidates, error, usage);
+                return await FallbackOrRulesAsync(request, candidates, signalled, error, usage, ct).ConfigureAwait(false);
 
-            var choice = await _policy.ChooseAsync(
-                new PolicyRequest(CallRole.Route, "", null, 1, 0, decision.Worker, decision.Model, decision.Effort,
-                    request.Candidates, request.ForceClaude, RouteReasons.Router),
-                ct).ConfigureAwait(false);
-            decision = decision with { Worker = choice.Route.Worker, Model = choice.Route.Model, Effort = choice.Route.Effort };
-            decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker));
-            return decision with { Usage = usage, Exit = ExitOf(decision.Question, decision.Plan) };
+            return await FinalizeAsync(decision, request, usage, ct).ConfigureAwait(false);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            return Rules(candidates, $"router failed: {e.Message}", usage);
+            return await FallbackOrRulesAsync(request, candidates, signalled, $"router failed: {e.Message}", usage, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<RouteDecision> FinalizeAsync(RouteDecision decision, RouteRequest request, LeadUsage? usage, CancellationToken ct)
+    {
+        var choice = await _policy.ChooseAsync(
+            new PolicyRequest(CallRole.Route, "", null, 1, 0, decision.Worker, decision.Model, decision.Effort,
+                request.Candidates, request.ForceClaude, RouteReasons.Router),
+            ct).ConfigureAwait(false);
+        decision = decision with { Worker = choice.Route.Worker, Model = choice.Route.Model, Effort = choice.Route.Effort };
+        decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker));
+        return decision with { Usage = usage, Exit = ExitOf(decision.Question, decision.Plan) };
+    }
+
+    private async Task<RouteDecision> FallbackOrRulesAsync(
+        RouteRequest request, IReadOnlyList<WorkerEntry> candidates, RouteSignals signalled,
+        string primaryReason, LeadUsage? primaryUsage, CancellationToken ct)
+    {
+        var fb = options.Fallback?.Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(fb) || fb is not ("codex" or "dsh"))
+            return Rules(candidates, primaryReason, primaryUsage);
+
+        var exeName = !string.IsNullOrWhiteSpace(options.FallbackExecutable) ? options.FallbackExecutable! : fb;
+        var exe = ExecutableResolver.Resolve(exeName);
+        if (exe is null)
+            return Rules(candidates, $"{primaryReason}; fallback '{exeName}' not found", primaryUsage);
+
+        try
+        {
+            var prompt = BuildPrompt(request, candidates, signalled, options.WarnAtPercent);
+            var (decision, fbUsage, fbError) = fb == "codex"
+                ? await RunCodexFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false)
+                : await RunDshFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false);
+
+            if (decision is null)
+                return Rules(candidates, $"{primaryReason}; fallback ({fb}): {fbError}", primaryUsage ?? fbUsage);
+
+            decision = decision with
+            {
+                Source = fb,
+                Reason = string.IsNullOrWhiteSpace(decision.Reason) ? RouteReasons.RouterFallback : decision.Reason,
+            };
+            return await FinalizeAsync(decision, request, fbUsage ?? primaryUsage, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            return Rules(candidates, $"{primaryReason}; fallback ({fb}) failed: {e.Message}", primaryUsage);
+        }
+    }
+
+    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunCodexFallbackAsync(
+        string exe, string repoPath, string prompt, IReadOnlyList<WorkerEntry> candidates, CancellationToken ct)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var schemaPath = Path.Combine(Path.GetTempPath(), $"capataz-router-schema-{id}.json");
+        var outputPath = Path.Combine(Path.GetTempPath(), $"capataz-router-out-{id}.json");
+        try
+        {
+            await File.WriteAllTextAsync(schemaPath, Schema(candidates), ct).ConfigureAwait(false);
+            var repo = RealPath.Resolve(repoPath);
+            var spec = new ProcessSpec
+            {
+                FileName = exe,
+                Arguments = ["exec", "--json", "-s", "read-only", "--skip-git-repo-check", "--ephemeral", "--output-schema", schemaPath, "-o", outputPath, "-C", repo, "-"],
+                WorkingDirectory = repo,
+                StandardInput = prompt,
+            };
+
+            var acc = new CodexRunAccumulator();
+            var result = await ProcessRunner.RunAsync(
+                spec,
+                line => { if (line.Stream == OutputStream.StdOut) acc.Add(line.Text); return ValueTask.CompletedTask; },
+                TimeSpan.FromSeconds(options.TimeoutSeconds),
+                ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+
+            var usage = new LeadUsage(acc.Usage, 0m, (long)result.Duration.TotalMilliseconds, null, false, null, "codex");
+            if (result.TimedOut)
+                return (null, usage, $"timed out after {options.TimeoutSeconds}s");
+            if (result.ExitCode != 0)
+                return (null, usage, $"exit {result.ExitCode}");
+
+            var body = File.Exists(outputPath) ? await File.ReadAllTextAsync(outputPath, ct).ConfigureAwait(false) : acc.FinalMessage;
+            if (string.IsNullOrWhiteSpace(body))
+                return (null, usage, "empty output");
+
+            using var doc = JsonDocument.Parse(DshLead.ExtractJson(body));
+            var decision = Sanitize(doc.RootElement, candidates, out var error);
+            return (decision, usage, error);
+        }
+        catch (JsonException)
+        {
+            return (null, null, "unreadable JSON");
+        }
+        finally
+        {
+            try { File.Delete(schemaPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { File.Delete(outputPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunDshFallbackAsync(
+        string exe, string repoPath, string prompt, IReadOnlyList<WorkerEntry> candidates, CancellationToken ct)
+    {
+        var sb = new StringBuilder(prompt);
+        sb.AppendLine();
+        sb.AppendLine("Required JSON Schema for your answer (respond ONLY with the JSON object, no fences):");
+        sb.AppendLine(Schema(candidates));
+
+        var repo = RealPath.Resolve(repoPath);
+        var spec = new ProcessSpec
+        {
+            FileName = exe,
+            Arguments = ["--profile", "headless", "--json", "--permission-mode", "read-only", "--approval-policy", "never", "-"],
+            WorkingDirectory = repo,
+            StandardInput = sb.ToString(),
+        };
+
+        var acc = new DshRunAccumulator(new ModelPrice());
+        var result = await ProcessRunner.RunAsync(
+            spec,
+            line => { if (line.Stream == OutputStream.StdOut) acc.Add(line.Text, DateTimeOffset.UtcNow); return ValueTask.CompletedTask; },
+            TimeSpan.FromSeconds(options.TimeoutSeconds),
+            ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+
+        var usage = new LeadUsage(acc.Usage, acc.EstimatedCostUsd ?? 0m, (long)result.Duration.TotalMilliseconds, null, false, acc.Steps, "dsh");
+        if (result.TimedOut)
+            return (null, usage, $"timed out after {options.TimeoutSeconds}s");
+        if (result.ExitCode != 0 && !acc.FinalSeen)
+            return (null, usage, $"exit {result.ExitCode}");
+        if (string.IsNullOrWhiteSpace(acc.FinalMessage))
+            return (null, usage, "empty output");
+
+        try
+        {
+            using var doc = JsonDocument.Parse(DshLead.ExtractJson(acc.FinalMessage));
+            var decision = Sanitize(doc.RootElement, candidates, out var error);
+            return (decision, usage, error);
+        }
+        catch (JsonException)
+        {
+            return (null, usage, "unreadable JSON");
         }
     }
 
@@ -298,6 +435,13 @@ public sealed class ClaudeRouter(
         p.AppendLine("reason: one short sentence, in the language of the request.");
         AppendSignals(p, [.. candidates.Select(c => c.Name)], request.AutoWorkers, signals ?? RouteSignals.Empty,
             warnAtPercent);
+
+        if (!string.IsNullOrWhiteSpace(request.PreviousWorker)
+            && candidates.Any(c => Is(c.Name, request.PreviousWorker)))
+        {
+            p.AppendLine();
+            p.AppendLine($"This request continues a thread previously handled by '{request.PreviousWorker}'. Prefer '{request.PreviousWorker}' if it is among candidates and not near its quota.");
+        }
 
         if (!string.IsNullOrWhiteSpace(request.PreviousPrompt))
         {
