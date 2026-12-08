@@ -303,7 +303,10 @@ used. Claude's 5-hour and weekly limits are served by `GET /claude/usage`: the s
 until the next restart. Codex's windows are served by `GET /codex/usage`, in the same format
 (`{ windows, fetchedAt, error }`; `kind` is `primary` or `secondary` and `resetsText` is the window length): the server
 reads them from `codex app-server` (`account/rateLimits/read`, no model call) and caches them for a minute. A failed
-read keeps the last windows and reports `error`. DSH has no quota.
+read keeps the last windows and reports `error`. DSH has no quota. When a `Command` worker runs `agy`, the sidebar and
+the statistics screen also show the Antigravity account quotas, from `GET /antigravity/usage` (same format; `kind` is
+`session`, 5 hours, or `week`, and `scope` is the model group): the server reads them with `agy usage --json` (no model
+call), with the same cache. They are only shown: the router does not read them.
 
 **Web UI endpoints.** The screen remembers folders and per-project commands in `<DataDirectory>/ui-state.json`
 (never in your repository).
@@ -684,7 +687,7 @@ Usage and cost come from the event log. The period defaults to the current month
 | `capataz stats [--from D] [--to D]` | `GET /stats?from=&to=` | Requests and approval; totals by role, worker and day; lead and routes |
 | `capataz stats --advisor [--from D] [--to D]` | `GET /stats/advisor?from=&to=` | Advisor agreement (see "Rule advisor") |
 | `capataz budget` | `GET /budget` | Money for the month, subscription equivalent and Claude calls for the day and the week, with the limits |
-| (Web UI sidebar) | `GET /claude/usage`, `GET /codex/usage` | Subscription quotas |
+| (Web UI sidebar) | `GET /claude/usage`, `GET /codex/usage`, `GET /antigravity/usage` | Subscription quotas |
 
 `D` is a `yyyy-MM-dd` date. A cancelled repair attempt also counts in the totals: it writes `repair.finished`
 with `succeeded: false`, `reason: "cancelled"` and the partial tokens and cost known so far.
