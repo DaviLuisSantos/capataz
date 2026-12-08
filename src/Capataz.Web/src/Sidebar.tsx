@@ -4,7 +4,7 @@ import { statusOf } from './derive';
 import { clip, norm, whenShort } from './fmt';
 import { QuotaRings } from './Quotas';
 import {
-  activeProject, escalatedFrom, focused, health, liveSummary, newSession, openPicker, openSession, panes,
+  MAX_PANES, activeProject, addToGrid, escalatedFrom, focused, health, liveSummary, newSession, openPicker, openSession, panes,
   projectInfo, projectList, saveCommands, ensureProject, statsOpen, STATS_HASH,
   createGroup, deleteGroup, dialog, groupOf, groups, moveToGroup, renameGroup, type ProjectEntry,
 } from './store';
@@ -45,18 +45,28 @@ function ThreadRow({ t }: { t: Thread }) {
   const st = statusOf(last, !!escalatedFrom.value[last.id]);
   const visible = panes.value.includes(t.rootId);
   const sel = !statsOpen.value && focused.value === t.rootId;
+  const canAdd = !visible && panes.value.length < MAX_PANES;
   return (
-    <button
-      type="button"
-      class={`thread${visible ? ' vis' : ''}${sel ? ' sel' : ''}`}
-      title={`${t.jobs[0].prompt}\n${st.text}`}
-      aria-current={sel ? 'true' : undefined}
-      onClick={(e) => { openSession(t.rootId, e.shiftKey || e.ctrlKey || e.metaKey); sideOpen.value = false; }}
-    >
-      <Dot tone={st.tone} />
-      <span class="thread-text">{clip(t.jobs[0].prompt, 60)}</span>
-      <small>{whenShort(t.last.createdAt)}</small>
-    </button>
+    <div class={`thread-row${visible ? ' vis' : ''}${sel ? ' sel' : ''}`}>
+      <button
+        type="button"
+        class="thread"
+        title={`${t.jobs[0].prompt}\n${st.text}`}
+        aria-current={sel ? 'true' : undefined}
+        onClick={(e) => { openSession(t.rootId, e.shiftKey || e.ctrlKey || e.metaKey); sideOpen.value = false; }}
+      >
+        <Dot tone={st.tone} />
+        <span class="thread-text">{clip(t.jobs[0].prompt, 60)}</span>
+        <small>{whenShort(t.last.createdAt)}</small>
+      </button>
+      {canAdd && (
+        <button type="button" class="icon-btn thread-add" title="Abrir no grid"
+          aria-label={`Abrir ${clip(t.jobs[0].prompt, 40)} no grid`}
+          onClick={() => { addToGrid(t.rootId); sideOpen.value = false; }}>
+          <Icon name="layoutGrid" size={13} />
+        </button>
+      )}
+    </div>
   );
 }
 

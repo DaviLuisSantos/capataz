@@ -6,8 +6,8 @@ import { statusOf } from './derive';
 import { baseName, clip, plural, usd4 } from './fmt';
 import {
   activeProject, cancelJob, closePane, dialog, discardJob, drafts, ensureProject, escalatedFrom, focused, isDiscarded,
-  isDraft, isMerged, jobData, jobsLoaded, liveSummary, mergeJob, newSession, panes, planChoice, projectInfo, resumeJob,
-  sendPrompt, setPlan, threadOfKey, CMDS,
+  isDraft, isMerged, jobData, jobsLoaded, layoutMode, liveSummary, maximizedPane, mergeJob, newSession, panes, planChoice,
+  projectInfo, promotePane, resumeJob, sendPrompt, setPlan, threadOfKey, toggleMaximize, CMDS,
 } from './store';
 import { announce } from './store';
 import { mergeText } from './derive';
@@ -28,6 +28,11 @@ export function Pane({ k }: { k: string }) {
   const near = useRef(true);
   const multi = panes.value.length > 1;
   const isFocus = focused.value === k;
+  const idx = panes.value.indexOf(k);
+  const isMax = maximizedPane.value === k;
+  const hiddenByMax = !!maximizedPane.value && panes.value.includes(maximizedPane.value) && !isMax;
+  const isSpotlightSub = layoutMode.value === 'spotlight' && multi && idx > 0;
+  const isSpotlightMain = layoutMode.value === 'spotlight' && multi && idx === 0;
 
   const last = thread ? liveSummary(thread.last) : null;
   const live = !!last && !last.isTerminal;
@@ -110,14 +115,30 @@ export function Pane({ k }: { k: string }) {
   const disabledHint = live ? 'Há um pedido rodando nesta sessão. Só /cancelar por enquanto.' : null;
 
   return (
-    <section class={`pane${isFocus && multi ? ' focus' : ''}`} aria-label={`Sessão: ${title}`} onMouseDown={() => { if (!isFocus) focused.value = k; }}>
-      <header class="pane-head">
+    <section class={`pane${isFocus && multi ? ' focus' : ''}${isMax ? ' maximized' : ''}${hiddenByMax ? ' hidden-by-max' : ''}${isSpotlightMain ? ' spotlight-main' : ''}`}
+      aria-label={`Sessão: ${title}`} onMouseDown={() => { if (!isFocus) focused.value = k; }}>
+      <header class="pane-head" onDblClick={(e) => {
+        if ((e.target as HTMLElement).closest('button')) return;
+        if (isSpotlightSub) promotePane(k);
+        else if (multi) toggleMaximize(k);
+      }}>
         <Dot tone={st?.tone ?? 'muted'} />
         <h2 title={thread?.jobs[0].prompt}>{title}</h2>
         {projectPath && <span class="pane-proj">{baseName(projectPath)}</span>}
         <span class="grow" />
         {st && <Chip tone={st.tone}>{st.text}{live && last ? <> · <Elapsed since={last.createdAt} /></> : null}</Chip>}
         {thread && <Chip>{usd4(costAll)}</Chip>}
+        {isSpotlightSub && (
+          <button type="button" class="icon-btn" title="Destacar no Spotlight" aria-label="Destacar painel no Spotlight" onClick={() => promotePane(k)}>
+            <Icon name="star" size={14} />
+          </button>
+        )}
+        {multi && (
+          <button type="button" class="icon-btn" title={isMax ? 'Restaurar painel (Esc)' : 'Maximizar painel'}
+            aria-label={isMax ? 'Restaurar painel' : 'Maximizar painel'} onClick={() => toggleMaximize(k)}>
+            <Icon name={isMax ? 'compress' : 'expand'} size={14} />
+          </button>
+        )}
         {multi && <button type="button" class="icon-btn" title="Fechar o painel (a aba continua aberta)" aria-label="Fechar o painel" onClick={() => closePane(k)}><Icon name="close" /></button>}
       </header>
 
