@@ -159,7 +159,15 @@ export function pipeline(j: JobState, evs: JobEvent[]): Step[] {
     label: 'verificação',
     state: !ts ? (j.status === 'completed' ? 'skip' : 'wait') : ts.tone === 'ok' ? 'done' : ts.tone === 'bad' ? 'bad' : ts.tone === 'run' ? 'run' : 'wait',
   };
-  return [plan, subs, integ, ver];
+  const steps: Step[] = [plan, subs, integ, ver];
+  const revStart = evs.some((e) => e.type === 'critic.started');
+  if (j.review || revStart || j.reviewResult) {
+    steps.push({
+      label: 'revisão',
+      state: j.reviewResult ? (j.reviewResult.approved ? 'done' : 'bad') : revStart ? 'run' : 'wait',
+    });
+  }
+  return steps;
 }
 
 export function mergeText(res: MergeResponse): { ok: boolean; text: string } {
@@ -303,6 +311,12 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'integration.conflict': return mk('integração', 'bad', 'conflito em ' + (p.conflictFiles || []).join(', '));
     case 'job.verify.started': return mk('testes', 'run', clip(p.command, 100));
     case 'job.verify.finished': return mk('testes', p.passed ? 'ok' : 'bad', p.passed ? 'passaram' : 'falharam');
+    case 'job.synced': return mk('sync', 'ok', p.repaired ? 'sincronizado com reparo' : 'sincronizado com HEAD');
+    case 'critic.started': return mk('revisão', 'run', `revisando com ${workerShort(p.provider || '')}`);
+    case 'critic.finished': {
+      const r = p.review || {};
+      return mk('revisão', r.approved ? 'ok' : 'warn', r.approved ? 'aprovado' : `${(r.findings || []).length} achado(s)`);
+    }
     case 'repair.started': return mk('reparo', 'warn', `${clip(String(p.target || '').replace('subtask:', ''), 40)} com ${workerShort(p.worker)}`);
     case 'repair.finished': return mk('reparo', p.succeeded ? 'ok' : 'bad', p.succeeded ? 'reparado' : 'não resolveu');
     case 'escalation.started': return mk('escalonado', 'warn', `para ${workerShort(p.worker)}`);

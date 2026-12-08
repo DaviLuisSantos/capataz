@@ -116,7 +116,7 @@ function LiveLog({
   );
 }
 
-type DetailKind = 'plan' | 'integration' | 'tests';
+type DetailKind = 'plan' | 'integration' | 'tests' | 'review';
 
 function Pipeline({ j, detail, onToggle }: { j: JobState; detail: DetailKind | null; onToggle: (k: DetailKind) => void }) {
   const evs = jobData.value[j.id]?.events ?? [];
@@ -125,6 +125,7 @@ function Pipeline({ j, detail, onToggle }: { j: JobState; detail: DetailKind | n
     if (label === 'plano' && !j.skipPlan) return 'plan';
     if (label === 'integração' && integrationInfo(j, evs)) return 'integration';
     if (label === 'verificação' && testInfo(j, evs)) return 'tests';
+    if (label === 'revisão' && j.reviewResult) return 'review';
     return null;
   };
   return (
@@ -254,6 +255,9 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
             subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} />
           {showIg && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />}
           {showTs && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />}
+          {j.reviewResult && (!collapseCompleted || !j.reviewResult.approved || detail === 'review' || j.reviewResult.findings.length > 0) && (
+            <CriticCard review={j.reviewResult} />
+          )}
           <FinalCard j={j} merge={merge} sync={sync} discardErr={discardErr}
             onDiff={() => onDiff(j.id)}
             onSync={doSync}
@@ -273,6 +277,29 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
         </>
       )}
     </section>
+  );
+}
+
+function CriticCard({ review }: { review: NonNullable<JobState['reviewResult']> }) {
+  const tone: Tone = review.approved ? 'ok' : 'warn';
+  return (
+    <div class={`card slim b-${tone}`} role="group" aria-label="Revisão cross-model">
+      <div class="card-top">
+        <span class="card-title">Revisão cross-model ({workerShort(review.provider)})</span>
+        <span class={`state t-${tone}`}>{review.approved ? 'Aprovado' : `${plural(review.findings.length, 'achado', 'achados')}`} · {dur(review.durationMs)}</span>
+      </div>
+      {review.summary && <div class="card-meta">{review.summary}</div>}
+      {review.findings.length > 0 && (
+        <ul class="critic-list">
+          {review.findings.map((f, i) => (
+            <li key={i} class="critic-item">
+              <span class={`critic-badge ${f.severity}`}>{f.severity}</span>
+              <span>{f.file ? <code class="mono">{f.file}</code> : null}{f.file ? ': ' : ''}{f.message}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

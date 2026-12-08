@@ -35,7 +35,8 @@ public sealed class JobRunner(
     IModelPolicy? policy = null,
     DirectAnswerer? answerer = null,
     GitSyncer? gitSyncer = null,
-    IssueReader? issueReader = null)
+    IssueReader? issueReader = null,
+    IDiffCritic? critic = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -484,8 +485,60 @@ public sealed class JobRunner(
             }
         }
 
+        var (finalCommit, reviewed) = await RunCriticAsync(
+            jobId, job, branch, commit, originalPrompt, defaultWorker, ct).ConfigureAwait(false);
+        commit = finalCommit;
+
         await AppendAsync(jobId, JobEventTypes.JobCompleted,
             new JobCompleted(false, result.Completed, result.Branches, branch, commit)).ConfigureAwait(false);
+    }
+
+    private async Task<(string Commit, bool Reviewed)> RunCriticAsync(
+        string jobId, JobCreated job, string branch, string commit, string originalPrompt, string defaultWorker, CancellationToken ct)
+    {
+        var o = options.Value;
+        if (critic is null || (!job.Review && !o.Critic.Enabled))
+            return (commit, false);
+
+        string diff;
+        try
+        {
+            diff = await worktrees.DiffAsync(job.RepoPath, job.BaseCommit, branch, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Job {JobId}: could not compute diff for DiffCritic", jobId);
+            return (commit, false);
+        }
+
+        var provider = DiffCritic.ChooseProvider(defaultWorker, o.Critic);
+        await AppendAsync(jobId, JobEventTypes.CriticStarted, new CriticStarted(provider, o.Critic.Model)).ConfigureAwait(false);
+        var review = await critic.ReviewAsync(new CriticRequest(job.RepoPath, originalPrompt, diff, defaultWorker, branch), ct).ConfigureAwait(false);
+        if (review is null)
+            return (commit, false);
+
+        await AppendAsync(jobId, JobEventTypes.CriticFinished, new CriticFinished(review)).ConfigureAwait(false);
+        if (!review.Approved && o.Critic.AutoRepairBlocking)
+        {
+            var blocking = review.Findings
+                .Where(f => string.Equals(f.Severity, "blocking", StringComparison.OrdinalIgnoreCase))
+                .Select(f => $"[{f.Severity}] {(string.IsNullOrEmpty(f.File) ? "" : f.File + ": ")}{f.Message}")
+                .ToList();
+            if (blocking.Count == 0)
+                blocking.Add(review.Summary);
+
+            var repair = await repairEngine.RepairAsync(
+                new RepairRequest(
+                    jobId, null, RepairKind.CriticFeedback, job.RepoPath, branch, originalPrompt, defaultWorker,
+                    job.TestCommand ?? "", [], blocking, [], null),
+                logger, ct).ConfigureAwait(false);
+            if (repair.Succeeded && repair.Commit is not null)
+            {
+                await EnsureBranchAtAsync(job.RepoPath, branch, repair.Commit, ct).ConfigureAwait(false);
+                commit = repair.Commit;
+            }
+        }
+        return (commit, true);
     }
 
     /// <summary>The repair engine commits on the integration branch itself; this guards the contract.</summary>

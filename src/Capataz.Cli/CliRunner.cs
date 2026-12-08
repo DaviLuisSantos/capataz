@@ -217,16 +217,16 @@ public sealed class CliRunner(
 
         return settings.SingleWorker is not null
             ? await RunSingleTaskAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false)
-            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, ct).ConfigureAwait(false);
+            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, args.Has("review"), ct).ConfigureAwait(false);
     }
 
-    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, CancellationToken ct)
+    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct)
     {
         var request = new CreateJobRequest(
             WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, question is true && !s.ExplicitWorkers ? null : s.Workers, baseRef,
             s.PlanOnly ? true : null, s.ForceClaude ? true : null,
             s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
-            Question: question, Model: s.Model, Effort: s.Effort);
+            Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null);
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine($"Job {created.Id} created.");
         return await FollowJobAsync(client, created.Id, ct).ConfigureAwait(false);

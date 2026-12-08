@@ -64,9 +64,9 @@ export function Pane({ k }: { k: string }) {
     : /^\/(planejar|sem-plano)\s/i.test(typed) && modeChoice === 'read' ? 'auto'
       : modeChoice;
 
-  const send = async (t: string, asMode: ModeChoice, planOverride?: PlanChoice) => {
+  const send = async (t: string, asMode: ModeChoice, planOverride?: PlanChoice, review?: boolean) => {
     setSending(true); setError(''); setNote('');
-    try { await sendPrompt(k, t, asMode, planOverride, worker); setText(''); setPaneMode(k, 'auto'); } catch (e) { fail(e); } finally { setSending(false); }
+    try { await sendPrompt(k, t, asMode, planOverride, worker, review); setText(''); setPaneMode(k, 'auto'); } catch (e) { fail(e); } finally { setSending(false); }
   };
 
   const mergeNow = (id: string) => {
@@ -85,6 +85,9 @@ export function Pane({ k }: { k: string }) {
       case 'planejar': if (arg) { send(arg, mode, 'plan'); return; } setPanePlan(k, 'plan'); reset(); setNote('Planejar ligado: o próximo pedido passa pelo Claude.'); return;
       case 'sem-plano': if (arg) { send(arg, mode, 'direct'); return; } setPanePlan(k, 'direct'); reset(); setNote('Planejar desligado: execução direta.'); return;
       case 'pergunta': if (arg) { send(arg, 'read'); return; } setPaneMode(k, 'read'); reset(); setNote('Pergunta ligada: o próximo pedido só responde, sem alterar arquivos.'); return;
+      case 'revisar':
+        if (!arg) { setError('Use /revisar seguido do pedido, ex.: /revisar corrigir validação'); return; }
+        send(arg, mode === 'read' ? 'change' : mode, undefined, true); return;
       case 'novo': reset(); newSession(projectPath); return;
       case 'cancelar': if (!live || !last) { noRun(); return; } reset(); cancelJob(last.id).catch(fail); return;
       case 'retomar':

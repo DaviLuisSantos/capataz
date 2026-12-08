@@ -44,4 +44,5 @@ public sealed record CreateJobRequest(
     string? ContinuesFrom = null,
     bool? Question = null,
     string? Model = null,
-    string? Effort = null);
+    string? Effort = null,
+    bool? Review = null);

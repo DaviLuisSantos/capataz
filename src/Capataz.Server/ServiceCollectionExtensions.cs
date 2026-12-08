@@ -155,6 +155,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IJobEscalator, JobEscalator>();
         services.AddSingleton<DirectAnswerer>();
         services.AddSingleton<GitSyncer>();
+        services.AddSingleton<IDiffCritic, DiffCritic>();
         services.AddSingleton(sp =>
         {
             var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
@@ -183,7 +184,8 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<IModelPolicy>(),
                 sp.GetRequiredService<DirectAnswerer>(),
                 sp.GetRequiredService<GitSyncer>(),
-                sp.GetRequiredService<IssueReader>());
+                sp.GetRequiredService<IssueReader>(),
+                sp.GetService<IDiffCritic>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
