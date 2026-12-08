@@ -184,6 +184,12 @@ public sealed class TaskOrchestrator(
             health?.RecordFailure(worker.Name, "worker timed out");
         else if (result.FailureReason is not null)
             health?.RecordFailure(worker.Name, result.FailureReason);
+        else if (!result.Cancelled && result.ExitCode != 0)
+        {
+            var detail = result.ErrorTail ?? result.FinalMessage;
+            if (WorkerHealthTracker.IsHealthFailure(detail, false))
+                health?.RecordFailure(worker.Name, detail!);
+        }
         else if (!result.Cancelled && result.ExitCode == 0)
             health?.RecordSuccess(worker.Name);
 
@@ -290,7 +296,7 @@ public sealed class TaskOrchestrator(
         {
             return Failed(answered
                 ? $"Worker exited with code {result.ExitCode}: {report.Message}"
-                : $"Worker exited with code {result.ExitCode} without an answer.");
+                : WithErrorTail($"Worker exited with code {result.ExitCode} without an answer.", result));
         }
         return answered
             ? new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, Partial: report.Partial))

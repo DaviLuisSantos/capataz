@@ -59,4 +59,22 @@ public class WorkerHealthTests
         Assert.False(WorkerHealthTracker.IsHealthFailure("verification failed (exit 1)", timedOut: false));
         Assert.False(WorkerHealthTracker.IsHealthFailure(null, timedOut: false));
     }
+
+    [Theory]
+    [InlineData("QUOTA (402): Insufficient Balance")]
+    [InlineData("dsh: AUTH_FAILED: invalid api key")]
+    [InlineData("HTTP 401 Unauthorized")]
+    public void OpensCircuitImmediatelyOnFatalQuotaOrAuthFailure(string reason)
+    {
+        var clock = new FakeTime(new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero));
+        var tracker = new WorkerHealthTracker(Options.Create(new CapatazOptions
+        {
+            CircuitBreaker = new CircuitBreakerOptions { Enabled = true, FailureThreshold = 3, CooldownSeconds = 120 },
+        }), clock);
+
+        tracker.RecordFailure("dsh", reason);
+
+        Assert.False(tracker.IsAvailable("dsh"));
+        Assert.Equal(1, tracker.GetStatus("dsh").ConsecutiveFailures);
+    }
 }

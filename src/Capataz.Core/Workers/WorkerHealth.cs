@@ -95,13 +95,33 @@ public sealed class WorkerHealthTracker(IOptions<CapatazOptions>? options = null
             }
             entry.ConsecutiveFailures++;
             entry.LastReason = reason;
-            if (entry.ConsecutiveFailures >= threshold)
+            if (IsImmediateFailure(reason) || entry.ConsecutiveFailures >= threshold)
                 entry.OpenUntil = now.Add(cooldown);
         }
     }
 
     /// <summary>
-    /// True when the failure reflects provider/runner health (timeout, denied action, rate limit, auth, crash) rather
+    /// Fatal provider/account failures (empty balance, bad key, unauthorized, missing CLI) open the circuit on the very first failure.
+    /// </summary>
+    public static bool IsImmediateFailure(string? reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            return false;
+        return reason.Contains("insufficient balance", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("insufficient_quota", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("quota", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("402", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("billing", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("invalid api key", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("auth_failed", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("unauthorized", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("401", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("403", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("not found on PATH", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// True when the failure reflects provider/runner health (timeout, denied action, rate limit, auth, quota, crash) rather
     /// than normal user-code build/test errors.
     /// </summary>
     public static bool IsHealthFailure(string? reason, bool timedOut)
@@ -110,13 +130,19 @@ public sealed class WorkerHealthTracker(IOptions<CapatazOptions>? options = null
             return true;
         if (string.IsNullOrWhiteSpace(reason))
             return false;
-        return reason.StartsWith(WorkerFailures.Denied, StringComparison.OrdinalIgnoreCase)
+        return IsImmediateFailure(reason)
+            || reason.StartsWith(WorkerFailures.Denied, StringComparison.OrdinalIgnoreCase)
             || reason.StartsWith(WorkerFailures.Stuck, StringComparison.OrdinalIgnoreCase)
             || reason.StartsWith("worker error:", StringComparison.OrdinalIgnoreCase)
             || reason.StartsWith("worker timed out", StringComparison.OrdinalIgnoreCase)
             || reason.Contains("429", StringComparison.OrdinalIgnoreCase)
             || reason.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("not found on PATH", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("unauthorized", StringComparison.OrdinalIgnoreCase);
+            || reason.Contains("overloaded", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("service unavailable", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("econnrefused", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("connection refused", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("HTTP 500", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("HTTP 502", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("HTTP 503", StringComparison.OrdinalIgnoreCase);
     }
 }
