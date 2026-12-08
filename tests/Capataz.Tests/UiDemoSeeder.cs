@@ -14,7 +14,8 @@ namespace Capataz.Tests;
 /// <summary>
 /// Not a real test: seeds demo jobs for the visual check of the Web UI, at no cost (no worker, no Claude).
 /// It only runs when CAPATAZ_UI_SEED (a Capataz data directory) and CAPATAZ_UI_REPO (an existing git repository)
-/// are set; otherwise it returns at once and passes. The ids are written to CAPATAZ_UI_SEED/seeded.txt.
+/// are set; otherwise it returns at once and passes. The ids are written to CAPATAZ_UI_SEED/seeded.txt
+/// (read by <see cref="UiCapture"/>).
 /// Seed before starting the server, or while it runs: a server restart marks a job without a terminal event
 /// (the "running" one) as interrupted.
 /// </summary>
@@ -56,6 +57,8 @@ public class UiDemoSeeder
         var failed = await seeder.FailedAsync(now.AddHours(-2));
         var noPlan = await seeder.ApprovedWithoutPlanAsync(now.AddHours(-1));
         var running = await seeder.RunningAsync(now.AddMinutes(-4));
+        var unverified = await seeder.UnverifiedAsync(now.AddMinutes(-40));
+        var (escalatedFrom, escalatedTo) = await seeder.EscalatedAsync(now.AddMinutes(-30));
 
         await File.WriteAllLinesAsync(Path.Combine(paths.Root, "seeded.txt"),
         [
@@ -64,6 +67,9 @@ public class UiDemoSeeder
             $"failed={failed}",
             $"approved-no-plan={noPlan}",
             $"running={running}",
+            $"unverified={unverified}",
+            $"escalated={escalatedFrom}",
+            $"escalated-to={escalatedTo}",
         ]);
 
         SqliteConnection.ClearAllPools();
@@ -232,6 +238,93 @@ public class UiDemoSeeder
             return jobId;
         }
 
+        // (e) Completed without verification: the job has no test command, so it skips the final verify.
+        public async Task<string> UnverifiedAsync(DateTimeOffset start)
+        {
+            var jobId = NewJobId(start);
+            var prompt = "Adicionar um README com instruções de uso";
+            var branch = JobScheduler.BranchName(jobId, "main");
+            var integration = JobIntegrator.BranchName(jobId);
+
+            var commit = await CommitOnBranchAsync(branch, baseCommit, "main: " + prompt, dir =>
+                WriteFile(dir, "docs/USO.md", "# Uso\n\n1. Instale as dependências.\n2. Execute o programa.\n"));
+            var integrationCommit = await MergeOnBranchAsync(integration, [branch], $"Integração do job {jobId[^8..]}");
+
+            var plan = new Plan([new Subtask("main", prompt, prompt, [], [], SyntheticAcceptance, "dsh")]);
+
+            clock.Set(start);
+            await Job(jobId, JobEventTypes.JobCreated, NewJob(prompt, skipPlan: true, testCommand: null), 0);
+            await Job(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, plan, [], []), 0);
+
+            await RunSubtaskAsync(jobId, "main", "dsh", branch, [], commit, ["docs/USO.md"], 22, 0.0092m, 9_600, passed: true, null);
+
+            await Job(jobId, JobEventTypes.IntegrationStarted, new IntegrationStarted(integration, [branch]), 1);
+            await Job(jobId, JobEventTypes.IntegrationMerged, new IntegrationMerged(integration, integrationCommit), 2);
+            await Job(jobId, JobEventTypes.JobCompleted,
+                new JobCompleted(false, ["main"], [branch], integration, integrationCommit), 1);
+            return jobId;
+        }
+
+        // (f) Escalated: a no-plan job fails, and the Capataz opens a second job that goes through the lead and delivers.
+        public async Task<(string Failed, string Replanned)> EscalatedAsync(DateTimeOffset start)
+        {
+            var failedId = NewJobId(start);
+            var prompt = "Trocar o formato de data dos relatórios para ISO 8601";
+            var failedBranch = JobScheduler.BranchName(failedId, "main");
+            var reason = "build_failed";
+
+            clock.Set(start);
+            await Job(failedId, JobEventTypes.JobCreated, NewJob(prompt, skipPlan: true, escalateOnFailure: true), 0);
+            await Job(failedId, JobEventTypes.PlanCreated,
+                new PlanCreated(1, new Plan([new Subtask("main", prompt, prompt, [], [], SyntheticAcceptance, "dsh")]), [], []), 0);
+            await RunSubtaskAsync(failedId, "main", "dsh", failedBranch, [], baseCommit, ["src/Reports.cs"], 38, 0.0160m, 15_200, passed: false,
+                ["Reports.cs(42,17): error CS0103: The name 'IsoFormat' does not exist in the current context", "Build FAILED."]);
+
+            // The second job exists before job.escalated is written on the first one (as the runner does).
+            var replannedId = NewId(clock.GetUtcNow().AddSeconds(2));
+            var s1Branch = JobScheduler.BranchName(replannedId, "s1");
+            var s2Branch = JobScheduler.BranchName(replannedId, "s2");
+            var integration = JobIntegrator.BranchName(replannedId);
+
+            var s1Commit = await CommitOnBranchAsync(s1Branch, baseCommit, "s1: Criar o formato ISO", dir =>
+                WriteFile(dir, "src/IsoFormat.cs",
+                    "namespace Demo;\n\npublic static class IsoFormat\n{\n    public static string Date(DateTime value) => value.ToString(\"yyyy-MM-dd\");\n}\n"));
+            var s2Commit = await CommitOnBranchAsync(s2Branch, s1Branch, "s2: Usar o formato nos relatórios", dir =>
+                WriteFile(dir, "src/Reports.cs",
+                    "namespace Demo;\n\npublic static class Reports\n{\n    public static string Header(DateTime day) => $\"Relatório de {IsoFormat.Date(day)}\";\n}\n"));
+            var integrationCommit = await MergeOnBranchAsync(integration, [s1Branch, s2Branch], $"Integração do job {replannedId[^8..]}");
+
+            await Job(failedId, JobEventTypes.JobEscalated, new JobEscalated(replannedId, reason), 1);
+            await Job(failedId, JobEventTypes.JobFailed,
+                new JobFailed(JobRunner.NeedsHuman, [], JobRunner.NeedsHuman, ["Reports.cs(42,17): error CS0103", "Build FAILED."]), 0);
+
+            var plan = new Plan(
+            [
+                new Subtask("s1", "Criar o formato ISO", "Criar src/IsoFormat.cs com a data em yyyy-MM-dd.",
+                    ["src/IsoFormat.cs"], [], "O formato existe e compila.", "dsh"),
+                new Subtask("s2", "Usar o formato nos relatórios", "Trocar a data do cabeçalho do relatório pelo formato ISO.",
+                    ["src/Reports.cs"], ["s1"], "O relatório mostra a data em ISO.", "dsh"),
+            ], "Duas etapas: o formato e depois o uso nos relatórios.");
+
+            clock.Set(start.AddSeconds(90));
+            await Job(replannedId, JobEventTypes.JobCreated,
+                NewJob(prompt, skipPlan: false, escalatedFrom: failedId, priorFailure: $"{reason}\nReports.cs(42,17): error CS0103\nBuild FAILED."), 0);
+            await Job(replannedId, JobEventTypes.PlanRequested, new PlanRequested(1, "claude", true, null), 1);
+            await Job(replannedId, JobEventTypes.PlanCreated, new PlanCreated(1, plan, [],
+                [new LeadUsage(new TokenUsage(2600, 0, 0, 640, 0), 0.0450m, 8800, "claude-sonnet", true)]), 9);
+
+            await RunSubtaskAsync(replannedId, "s1", "dsh", s1Branch, [], s1Commit, ["src/IsoFormat.cs"], 25, 0.0110m, 10_400, passed: true, null);
+            await RunSubtaskAsync(replannedId, "s2", "dsh", s2Branch, [s1Branch], s2Commit, ["src/Reports.cs"], 29, 0.0130m, 12_100, passed: true, null);
+
+            await Job(replannedId, JobEventTypes.IntegrationStarted, new IntegrationStarted(integration, [s1Branch, s2Branch]), 2);
+            await Job(replannedId, JobEventTypes.IntegrationMerged, new IntegrationMerged(integration, integrationCommit), 3);
+            await Job(replannedId, JobEventTypes.JobVerifyStarted, new JobVerifyStarted(TestCommand, integrationCommit), 1);
+            await Job(replannedId, JobEventTypes.JobVerifyFinished, new JobVerifyFinished(true, 0, false, PassingOutput), 22);
+            await Job(replannedId, JobEventTypes.JobCompleted,
+                new JobCompleted(false, ["s1", "s2"], [s1Branch, s2Branch], integration, integrationCommit), 1);
+            return (failedId, replannedId);
+        }
+
         private static readonly string[] PassingOutput =
         [
             "Passed!  - Failed:     0, Passed:    14, Skipped:     0, Total:    14, Duration: 3 s",
@@ -274,8 +367,11 @@ public class UiDemoSeeder
         private TaskCreated TaskCreatedPayload(string subtaskId, string worker, string branch, IReadOnlyList<string> mergeBranches) =>
             new(repo, $"Subtarefa {subtaskId}", worker, BuildCommand, 600, "HEAD", baseCommit, mergeBranches, branch);
 
-        private JobCreated NewJob(string prompt, bool skipPlan) =>
-            new(repo, prompt, TestCommand, BuildCommand, ["dsh"], "HEAD", baseCommit, false, ForceClaude: false, SkipPlan: skipPlan);
+        private JobCreated NewJob(
+            string prompt, bool skipPlan, string? testCommand = TestCommand, bool escalateOnFailure = false,
+            string? escalatedFrom = null, string? priorFailure = null) =>
+            new(repo, prompt, testCommand, BuildCommand, ["dsh"], "HEAD", baseCommit, false, ForceClaude: false, SkipPlan: skipPlan,
+                EscalateOnFailure: escalateOnFailure, EscalatedFrom: escalatedFrom, PriorFailure: priorFailure);
 
         private string NewJobId(DateTimeOffset at) => NewId(at);
 
