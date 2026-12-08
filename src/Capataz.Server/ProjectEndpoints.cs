@@ -15,7 +15,8 @@ public sealed record PickFolderRequest(string? InitialPath);
 public sealed record SaveGroupsRequest(IReadOnlyList<ProjectGroup?>? Groups);
 
 public sealed record WorkerUiInfo(
-    string Name, string Description, string Billing, int CostRank, bool Direct, bool NeedsPlan, bool AnswersInPlace);
+    string Name, string Description, string Billing, int CostRank, bool Direct, bool NeedsPlan, bool AnswersInPlace,
+    bool Healthy = true, DateTimeOffset? CircuitOpenUntil = null);
 
 /// <param name="Behind">Always written, also as null.</param>
 public sealed record RemoteResponse([property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] RemoteBehind? Behind);
@@ -40,15 +41,21 @@ public static class ProjectEndpoints
         return app;
     }
 
-    private static IResult GetWorkers(IWorkerCatalog catalog) => Results.Ok(
-        catalog.All.Select(w => new WorkerUiInfo(
-            w.Name,
-            w.Description,
-            w.Billing.ToString().ToLowerInvariant(),
-            w.CostRank,
-            w.Direct,
-            w.NeedsPlan,
-            w.AnswersInPlace)).ToList());
+    private static IResult GetWorkers(IWorkerCatalog catalog, IWorkerHealth? health = null) => Results.Ok(
+        catalog.All.Select(w =>
+        {
+            var status = health?.GetStatus(w.Name);
+            return new WorkerUiInfo(
+                w.Name,
+                w.Description,
+                w.Billing.ToString().ToLowerInvariant(),
+                w.CostRank,
+                w.Direct,
+                w.NeedsPlan,
+                w.AnswersInPlace,
+                status?.Healthy ?? true,
+                status?.CircuitOpenUntil);
+        }).ToList());
 
     private static async Task<IResult> GetFoldersAsync(ProjectStore store) => Results.Ok(await store.GetFoldersAsync());
 
