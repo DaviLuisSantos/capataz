@@ -94,7 +94,10 @@ export function Composer({
   const workerList = workers.value;
   const workerOpts: [WorkerChoice, string][] = [
     ['auto', 'executor: auto'],
-    ...workerList.map((w): [WorkerChoice, string] => [w.name, `${workerShort(w.name)}${w.billing === 'money' ? ' ($)' : ''}`]),
+    ...workerList.map((w): [WorkerChoice, string] => [
+      w.name,
+      `${workerShort(w.name)}${w.billing === 'money' ? ' ($)' : ''}${w.healthy === false ? ' (indisponível)' : ''}`,
+    ]),
   ];
   if (worker !== 'auto' && !workerList.some((w) => w.name === worker)) {
     workerOpts.push([worker, workerShort(worker)]);

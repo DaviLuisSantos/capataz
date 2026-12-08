@@ -79,6 +79,15 @@ public sealed class CapatazOptions
 
     /// <summary>A request that only asks for pull or push is run by the server itself, on the checked-out branch.</summary>
     public bool GitSync { get; set; } = true;
+
+    public CircuitBreakerOptions CircuitBreaker { get; set; } = new();
+}
+
+public sealed class CircuitBreakerOptions
+{
+    public bool Enabled { get; set; } = true;
+    public int FailureThreshold { get; set; } = 3;
+    public int CooldownSeconds { get; set; } = 300;
 }
 
 /// <summary>Everything null = the catalog default.</summary>
@@ -92,6 +101,7 @@ public sealed class WorkerEntryOptions
     public List<string>? Efforts { get; set; }
     public int? CostRank { get; set; }
     public string? QuotaSource { get; set; }
+    public string? QuotaScope { get; set; }
     public bool? NeedsPlan { get; set; }
     public bool? Direct { get; set; }
     public bool? CheapRepair { get; set; }

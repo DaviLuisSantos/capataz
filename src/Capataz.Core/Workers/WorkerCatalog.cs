@@ -10,13 +10,14 @@ public enum WorkerBilling { Money, Subscription }
 /// <summary>Direct: never part of a plan. CheapRepair: may be rung 1. AnswersInPlace: answers in the repository folder.</summary>
 public sealed record WorkerEntry(string Name, string Description, WorkerBilling Billing, bool Shell, bool Network,
     IReadOnlyList<string> Models, IReadOnlyList<string> Efforts, int CostRank, string? QuotaSource,
-    bool NeedsPlan, bool Direct, bool CheapRepair, bool AnswersInPlace);
+    bool NeedsPlan, bool Direct, bool CheapRepair, bool AnswersInPlace, string? QuotaScope = null);
 
 public sealed record WorkerExclusion(string Name, string Reason);
 
 public static class WorkerExclusions
 {
-    public const string NotRegistered = "not_registered", NoExecutable = "no_executable", Quota = "quota", Budget = "budget";
+    public const string NotRegistered = "not_registered", NoExecutable = "no_executable", Quota = "quota",
+        Budget = "budget", CircuitOpen = "circuit_open";
 }
 
 public sealed record Eligibility(IReadOnlyList<WorkerEntry> Eligible, IReadOnlyList<WorkerExclusion> Excluded);
@@ -68,6 +69,11 @@ public static class WorkerDefaults
         var o = options.Workers.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
         if (o is null) return entry;
 
+        var inferredQuotaSource = o.QuotaSource ?? entry.QuotaSource;
+        if (inferredQuotaSource is null && string.Equals(
+                Path.GetFileNameWithoutExtension(o.Command?.Executable), "agy", StringComparison.OrdinalIgnoreCase))
+            inferredQuotaSource = "antigravity";
+
         return entry with
         {
             Description = o.Description ?? entry.Description,
@@ -77,7 +83,8 @@ public static class WorkerDefaults
             Models = o.Models ?? entry.Models,
             Efforts = o.Efforts ?? entry.Efforts,
             CostRank = o.CostRank ?? entry.CostRank,
-            QuotaSource = o.QuotaSource ?? entry.QuotaSource,
+            QuotaSource = inferredQuotaSource,
+            QuotaScope = o.QuotaScope ?? entry.QuotaScope,
             NeedsPlan = o.NeedsPlan ?? entry.NeedsPlan,
             Direct = o.Direct ?? entry.Direct,
             CheapRepair = o.CheapRepair ?? entry.CheapRepair,
@@ -98,7 +105,8 @@ public sealed class WorkerCatalog(
     WorkerRegistry registry,
     IOptions<CapatazOptions> options,
     IRouteSignals? signals = null,
-    IBudgetGuard? budget = null) : IWorkerCatalog
+    IBudgetGuard? budget = null,
+    IWorkerHealth? health = null) : IWorkerCatalog
 {
     public IReadOnlyList<WorkerEntry> All => registry.Names
         .Select(Get)
@@ -148,13 +156,16 @@ public sealed class WorkerCatalog(
             return new Eligibility(eligible, excluded);
 
         // Nothing would be left: the limited ones stay, as the router does with quotas.
-        excluded.RemoveAll(e => e.Reason is WorkerExclusions.Quota or WorkerExclusions.Budget);
+        excluded.RemoveAll(e => e.Reason is WorkerExclusions.Quota or WorkerExclusions.Budget or WorkerExclusions.CircuitOpen);
         return new Eligibility(limited, excluded);
     }
 
-    /// <summary>The quota or budget reason that keeps the worker out; null when neither does.</summary>
+    /// <summary>The health, quota or budget reason that keeps the worker out; null when none does.</summary>
     private string? Limit(WorkerEntry entry, IReadOnlyList<QuotaSignal> quotas, BudgetStatus? status, bool forceClaude)
     {
+        if (health is not null && !health.IsAvailable(entry.Name))
+            return WorkerExclusions.CircuitOpen;
+
         if (entry.QuotaSource is { } source
             && (QuotaOf(quotas, entry.Name) ?? QuotaOf(quotas, source)) >= options.Value.Router.AvoidAtPercent)
             return WorkerExclusions.Quota;

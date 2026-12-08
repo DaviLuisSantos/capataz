@@ -64,9 +64,11 @@ public static class ServiceCollectionExtensions
             {
                 ["claude"] = sp.GetRequiredService<ClaudeUsageReader>(),
                 ["codex"] = sp.GetRequiredService<CodexUsageReader>(),
+                ["antigravity"] = sp.GetRequiredService<AntigravityUsageReader>(),
             },
             sp.GetRequiredService<IWorkerHistory>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value));
+        services.AddSingleton<IWorkerHealth, WorkerHealthTracker>();
         services.AddSingleton(new GitClient());
         services.AddSingleton<WorktreeManager>();
         services.AddSingleton(new IssueReader());
@@ -143,7 +145,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<TimeProvider>(),
             sp.GetService<IBudgetGuard>(),
             sp.GetRequiredService<DependencySync>(),
-            sp.GetRequiredService<IModelPolicy>()));
+            sp.GetRequiredService<IModelPolicy>(),
+            sp.GetRequiredService<IWorkerHealth>()));
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>();
         services.AddSingleton<JobScheduler>();
@@ -227,12 +230,13 @@ internal sealed class InitializerHostedService(CapatazInitializer initializer) :
 }
 
 /// <summary>Starts the first reading of the quotas, so the router has it early; it does not hold the startup.</summary>
-internal sealed class UsageWarmUpHostedService(ClaudeUsageReader claude, CodexUsageReader codex) : IHostedService
+internal sealed class UsageWarmUpHostedService(ClaudeUsageReader claude, CodexUsageReader codex, AntigravityUsageReader agy) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
         claude.Peek();
         codex.Peek();
+        agy.Peek();
         return Task.CompletedTask;
     }
 
