@@ -350,23 +350,16 @@ public sealed class TaskOrchestrator(
         hub.Publish(StreamEvent.Transient(state.Id, EventTypes.WorkerActivity, time.GetUtcNow(),
             JsonSerializer.SerializeToElement(activity, JsonSerializerOptions.Web), state.JobId, state.SubtaskId));
 
-    /// <summary>The message goes on git's command line, which Windows limits; a longer body is cut.</summary>
-    private const int CommitBodyMaxChars = 4000;
-
-    /// <summary>The subject is the task's title (a subtask's title) when it has one, else the prompt's first line.</summary>
+    /// <summary>
+    /// The subject is the task's title (a subtask's title) when it has one, else the prompt's first line. The prompt
+    /// itself stays out: it carries the earlier conversation of the thread, and commits get pushed.
+    /// </summary>
     internal static string CommitMessage(string taskId, string? title, string prompt)
     {
         var subject = (string.IsNullOrWhiteSpace(title) ? prompt : title).Split('\n', 2)[0].Trim();
         if (subject.Length > 60)
             subject = subject[..60] + "…";
-        var body = prompt.Trim();
-        if (body.Length > CommitBodyMaxChars)
-        {
-            // Never between the two halves of a surrogate pair.
-            var length = char.IsHighSurrogate(body[CommitBodyMaxChars - 1]) ? CommitBodyMaxChars - 1 : CommitBodyMaxChars;
-            body = body[..length] + "…";
-        }
-        return $"capataz: {subject}\n\nTask {taskId}\n\n{body}\n";
+        return $"capataz: {subject}\n\nTask {taskId}\n";
     }
 }
 
