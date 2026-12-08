@@ -42,6 +42,32 @@ public class ProjectStoreTests
     }
 
     [Fact]
+    public async Task ProjectStore_persists_groups_keeping_each_project_in_one_group()
+    {
+        using var data = new TempDir("capataz-ui");
+        var store = NewStore(data);
+        Assert.Empty(await store.GetGroupsAsync());
+
+        await store.SaveGroupsAsync(
+        [
+            new ProjectGroup(" Trabalho ", ["/work/a", " ", "/work/b"]),
+            new ProjectGroup("Pessoal", ["/work/a/", "/work/c"]),
+            new ProjectGroup("trabalho", ["/work/d"]),
+            new ProjectGroup("  ", ["/work/e"]),
+            new ProjectGroup("Vazio", null!),
+            null,
+        ]);
+        // Saving something else must not drop the groups.
+        await store.RememberFolderAsync("/work/a");
+
+        var groups = await NewStore(data).GetGroupsAsync();
+        Assert.Equal(["Trabalho", "Pessoal", "Vazio"], groups.Select(g => g.Name));
+        Assert.Equal(["/work/a", "/work/b", "/work/d"], groups[0].Projects);
+        Assert.Equal(["/work/c"], groups[1].Projects);
+        Assert.Empty(groups[2].Projects);
+    }
+
+    [Fact]
     public async Task ProjectStore_tolerates_a_corrupted_state_file()
     {
         using var data = new TempDir("capataz-ui");

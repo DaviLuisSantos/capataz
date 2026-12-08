@@ -11,10 +11,12 @@ public sealed record SaveProjectRequest(string? Path, string? TestCommand, strin
 
 public sealed record PickFolderRequest(string? InitialPath);
 
+public sealed record SaveGroupsRequest(IReadOnlyList<ProjectGroup?>? Groups);
+
 /// <param name="Behind">Always written, also as null.</param>
 public sealed record RemoteResponse([property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] RemoteBehind? Behind);
 
-/// <summary>Endpoints the web UI uses to remember folders and per-project commands (/ui/...).</summary>
+/// <summary>Endpoints the web UI uses to remember folders, project groups and per-project commands (/ui/...).</summary>
 public static class ProjectEndpoints
 {
     public static IEndpointRouteBuilder MapProjectEndpoints(this IEndpointRouteBuilder app)
@@ -22,6 +24,8 @@ public static class ProjectEndpoints
         var ui = app.MapGroup("/ui");
         ui.MapGet("/folders", GetFoldersAsync);
         ui.MapPost("/folders", PostFolderAsync);
+        ui.MapGet("/groups", GetGroupsAsync);
+        ui.MapPut("/groups", PutGroupsAsync);
         ui.MapGet("/project", GetProjectAsync);
         ui.MapPut("/project", PutProjectAsync);
         ui.MapPost("/pick-folder", PickFolderAsync);
@@ -32,6 +36,13 @@ public static class ProjectEndpoints
     }
 
     private static async Task<IResult> GetFoldersAsync(ProjectStore store) => Results.Ok(await store.GetFoldersAsync());
+
+    private static async Task<IResult> GetGroupsAsync(ProjectStore store) => Results.Ok(await store.GetGroupsAsync());
+
+    private static async Task<IResult> PutGroupsAsync(SaveGroupsRequest? request, ProjectStore store) =>
+        request?.Groups is { } groups
+            ? Results.Ok(await store.SaveGroupsAsync(groups))
+            : Results.ValidationProblem(new Dictionary<string, string[]> { ["groups"] = ["A lista de grupos é obrigatória."] });
 
     private static async Task<IResult> PostFolderAsync(FolderRequest? request, ProjectStore store, CancellationToken ct)
     {
