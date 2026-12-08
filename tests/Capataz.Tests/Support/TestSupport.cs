@@ -202,6 +202,8 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
             services.AddSingleton(new ClaudeUsageReader(_ => Task.FromResult(""), TimeProvider.System));
             services.AddSingleton(new CodexUsageReader(_ => Task.FromResult(""), TimeProvider.System));
             services.AddSingleton(new AntigravityUsageReader(_ => Task.FromResult<string?>(null), TimeProvider.System));
+            // The default limit of a few seconds drops the warning on a loaded machine.
+            services.AddSingleton(new RemoteChecker(TimeProvider.System, limit: TestTimeouts.Flow));
             services.AddSingleton<ILead>(Lead);
             services.AddSingleton<IWorker>(FixWorker);
             services.AddSingleton<IWorker>(StubbornWorker);
@@ -247,6 +249,16 @@ public sealed record TaskDto(
 
 public sealed record SseFrame(string? Id, string Event, JsonElement Data);
 
+/// <summary>
+/// Wall-clock ceiling for waits on end-to-end flows. They drive real git repositories and child processes, so their
+/// runtime follows the load of the machine; the ceiling only makes a stuck flow fail instead of hanging the run.
+/// </summary>
+public static class TestTimeouts
+{
+    public const int FlowSeconds = 5 * 60;
+    public static readonly TimeSpan Flow = TimeSpan.FromSeconds(FlowSeconds);
+}
+
 public static class ApiExtensions
 {
     public static async Task<TaskDto> CreateTaskAsync(this HttpClient client, string repo, string worker, string testCommand, int timeoutSeconds = 60, string prompt = "Do the thing")
@@ -259,7 +271,7 @@ public static class ApiExtensions
     public static async Task<TaskDto> GetTaskAsync(this HttpClient client, string id) =>
         (await client.GetFromJsonAsync<TaskDto>($"/tasks/{id}", CapatazJson.Options))!;
 
-    public static async Task<TaskDto> WaitForAsync(this HttpClient client, string id, Func<TaskDto, bool> condition, int timeoutSeconds = 60)
+    public static async Task<TaskDto> WaitForAsync(this HttpClient client, string id, Func<TaskDto, bool> condition, int timeoutSeconds = TestTimeouts.FlowSeconds)
     {
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
         while (true)
@@ -285,7 +297,7 @@ public static class ApiExtensions
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (lastEventId is { } last)
             request.Headers.Add("Last-Event-ID", last.ToString());
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(TestTimeouts.Flow);
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         response.EnsureSuccessStatusCode();
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
@@ -321,7 +333,7 @@ public static class ApiExtensions
     public static async Task<JobState> GetJobAsync(this HttpClient client, string id) =>
         (await client.GetFromJsonAsync<JobState>($"/jobs/{id}", CapatazJson.Options))!;
 
-    public static async Task<JobState> WaitForJobAsync(this HttpClient client, string id, Func<JobState, bool> condition, int timeoutSeconds = 60)
+    public static async Task<JobState> WaitForJobAsync(this HttpClient client, string id, Func<JobState, bool> condition, int timeoutSeconds = TestTimeouts.FlowSeconds)
     {
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
         while (true)

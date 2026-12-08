@@ -242,7 +242,7 @@ public class RepairEngineTests : IAsyncLifetime
         using var cts = new CancellationTokenSource();
 
         var repair = engine.RepairAsync(Request("job-cancel", "slow"), null, cts.Token);
-        await running.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await running.Task.WaitAsync(TestTimeouts.Flow);
         await cts.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => repair);

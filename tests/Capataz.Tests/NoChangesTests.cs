@@ -16,7 +16,7 @@ namespace Capataz.Tests;
 /// </summary>
 public class NoChangesTests
 {
-    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan TestTimeout = TestTimeouts.Flow;
     private static readonly LeadUsage RoutingUsage = new(new TokenUsage(100, 0, 0, 20, 0), 0.01m, 5, "haiku", true);
 
     private static Subtask S(string id, string worker) =>

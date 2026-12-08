@@ -15,7 +15,7 @@ namespace Capataz.Tests;
 /// <summary>The budget guard wired into the scheduler, the job runner and the task service (real guard, real store).</summary>
 public class BudgetFlowTests
 {
-    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan TestTimeout = TestTimeouts.Flow;
 
     private static readonly FakeWorkerOptions Paid = new() { Name = "fake-paid", FileName = "paid.txt" };
 

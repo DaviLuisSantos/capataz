@@ -10,13 +10,13 @@ public sealed record RemoteBehind(string Upstream, string RemoteCommit);
 /// Tells whether the upstream of the current branch has commits the checkout lacks, using <c>ls-remote</c>
 /// (never fetching). It is only a warning: anything that goes wrong means "no warning".
 /// </summary>
-public sealed class RemoteChecker(TimeProvider time, string executable = "git")
+public sealed class RemoteChecker(TimeProvider time, string executable = "git", TimeSpan? limit = null)
 {
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(60);
 
     private readonly TimeProvider _time = time;
     private readonly string _executable = executable;
+    private readonly TimeSpan _limit = limit ?? TimeSpan.FromSeconds(5);
 
     // Only the network answer is cached (failures too); the local comparison is redone, so a pull clears the warning.
     private readonly ConcurrentDictionary<(string Repo, string Remote, string Ref), (DateTimeOffset At, string? Commit)> _cache = new();
@@ -24,7 +24,7 @@ public sealed class RemoteChecker(TimeProvider time, string executable = "git")
     public async Task<RemoteBehind?> CheckAsync(string repo, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        using var limit = new CancellationTokenSource(Limit);
+        using var limit = new CancellationTokenSource(_limit);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
         try
         {
