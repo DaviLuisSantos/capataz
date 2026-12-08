@@ -111,6 +111,48 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
         Assert.Equal(repo.InitialCommit, (await GitAsync(repo, "rev-parse", "HEAD")).Trim());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_question_ends_with_an_answer_on_both_paths_and_never_verifies_or_repairs(bool answersInPlace)
+    {
+        using var factory = new CapatazFactory();
+        // With AnswersInPlace the DirectAnswerer takes it; without it the question runs as a read-only subtask.
+        factory.Settings["Capataz:Workers:fake-noop:AnswersInPlace"] = answersInPlace ? "true" : "false";
+        var client = factory.CreateClient();
+        using var repo = await TempGitRepo.CreateAsync();
+        const string FailingCommand = "git cat-file -e HEAD:missing-file.txt";
+
+        var created = await client.CreateJobAsync(new
+        {
+            repoPath = repo.Path,
+            prompt = "What is in the readme?",
+            question = true,
+            testCommand = FailingCommand,
+            buildCommand = FailingCommand,
+            allowedWorkers = new[] { "fake-noop" },
+            effort = "low",
+        });
+        var frames = await client.ReadJobEventsAsync(created.Id);
+        var job = await client.GetJobAsync(created.Id);
+
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+        Assert.Equal("Nothing to do.", job.Answer);
+        Assert.Equal(answersInPlace, job.Plan is null);
+        Assert.Null(job.IntegrationBranch);
+        Assert.False(job.Unverified);
+        Assert.Equal(0, factory.Lead.Calls);
+
+        string[] forbidden =
+        [
+            EventTypes.ChangesCommitted, EventTypes.VerifyStarted, JobEventTypes.JobVerifyStarted,
+            JobEventTypes.IntegrationMerged, JobEventTypes.RepairStarted, JobEventTypes.JobEscalated,
+        ];
+        Assert.DoesNotContain(frames, f => forbidden.Contains(f.Event));
+        Assert.Equal("", (await GitAsync(repo, "branch", "--list", "capataz/*")).Trim());
+        Assert.Equal(repo.InitialCommit, (await GitAsync(repo, "rev-parse", "HEAD")).Trim());
+    }
+
     [Fact]
     public async Task A_plan_only_question_is_a_400_on_question()
     {

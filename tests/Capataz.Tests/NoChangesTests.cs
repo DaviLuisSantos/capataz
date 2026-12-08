@@ -29,7 +29,7 @@ public class NoChangesTests
         JobProjection.Fold(await h.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow);
 
     [Fact]
-    public async Task Subtask_that_answers_without_changes_succeeds_without_verification_or_repair()
+    public async Task Subtask_that_answers_without_changes_fails_and_is_repaired()
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
@@ -38,17 +38,14 @@ public class NoChangesTests
 
         var result = await h.Scheduler.RunAsync(jobId, new Plan([S("A", "fake-noop")]), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
 
-        Assert.True(result.Succeeded, result.FailureReason);
-        Assert.Equal(["A"], result.Completed);
-        Assert.Empty(h.Repair.Calls);
+        Assert.False(result.Succeeded);
+        Assert.Equal(RepairKind.SubtaskNoChanges, Assert.Single(h.Repair.Calls).Kind);
 
         var events = await h.SubtaskEventsAsync(jobId, "A");
-        Assert.DoesNotContain(events, e => e.Type is EventTypes.ChangesCommitted or EventTypes.VerifyStarted);
-        var completed = events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>();
-        Assert.Equal(new TaskCompleted(true, false, WorkerFailures.NoChangesWarning, true), completed);
-        var task = TaskProjection.Fold(events)!;
-        Assert.Equal(CapatazTaskStatus.Approved, task.Status);
-        Assert.True(task.NoChanges);
+        Assert.DoesNotContain(events, e => e.Type is EventTypes.ChangesCommitted or EventTypes.VerifyStarted or EventTypes.TaskCompleted);
+        var failed = events.Single(e => e.Type == EventTypes.TaskFailed).GetPayload<TaskFailed>();
+        Assert.Equal("Worker finished without changing any file: Nothing to do.", failed.Reason);
+        Assert.Equal(CapatazTaskStatus.Failed, TaskProjection.Fold(events)!.Status);
     }
 
     [Theory]
@@ -90,12 +87,11 @@ public class NoChangesTests
     [Theory]
     [InlineData(null)]
     [InlineData("exit 1")]
-    public async Task Job_that_changes_nothing_completes_with_the_answer_and_skips_integration_and_test(string? testCommand)
+    public async Task Job_that_changes_nothing_fails_after_the_repair_and_skips_integration_and_test(string? testCommand)
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
-        var escalator = new RecordingEscalator();
-        var runner = h.CreateJobRunner(new FakeLead(), escalator: escalator);
+        var runner = h.CreateJobRunner(new FakeLead(), escalator: new RecordingEscalator());
         var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with
         {
             AllowedWorkers = ["fake-noop"], SkipPlan = true, EscalateOnFailure = true, TestCommand = testCommand,
@@ -105,21 +101,15 @@ public class NoChangesTests
         await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
 
         var state = await FoldAsync(h, jobId);
-        Assert.Equal(JobStatus.Completed, state.Status);
-        Assert.True(state.NoChanges);
-        Assert.False(state.Unverified);
-        Assert.Equal("Nothing to do.", state.Answer);
-        Assert.Equal(WorkerFailures.NoChangesWarning, state.Warning);
-        Assert.True(Assert.Single(state.Subtasks).NoChanges);
+        Assert.Equal(JobStatus.Failed, state.Status);
+        Assert.False(state.NoChanges);
         Assert.Null(state.IntegrationBranch);
         Assert.Equal("fake-noop", state.Decision!.Worker);
         // The routing call is counted with the lead.
         Assert.Equal(0.01m, state.LeadCostUsd);
         Assert.Equal(0.01m, state.CostByRole.Lead);
-        Assert.Equal(new TokenUsage(110, 0, 0, 25, 0), state.Tokens);
 
-        Assert.Empty(h.Repair.Calls);
-        Assert.Equal(0, escalator.Calls);
+        Assert.Equal(RepairKind.SubtaskNoChanges, Assert.Single(h.Repair.Calls).Kind);
         Assert.DoesNotContain(await h.Store.ReadJobAsync(jobId), e =>
             e.Type is JobEventTypes.IntegrationStarted or JobEventTypes.JobVerifyStarted);
     }
@@ -128,10 +118,10 @@ public class NoChangesTests
     public async Task Job_with_some_changes_is_integrated_as_usual()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, new FakeWorkerOptions { Name = "fake-b", FileName = "B.txt" });
         var runner = h.CreateJobRunner(new FakeLead());
         var (jobId, job) = await h.CreateJobAsync(repo);
-        var plan = new Plan([S("A", "fake"), S("B", "fake-noop")]);
+        var plan = new Plan([S("A", "fake"), S("B", "fake-b")]);
         await h.Store.AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, plan, [], []), new EventScope(jobId, null));
 
         await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None, new JobResume(plan, [])).WaitAsync(TestTimeout);
@@ -145,13 +135,13 @@ public class NoChangesTests
     }
 
     [Fact]
-    public async Task Job_that_changed_nothing_is_continued_like_a_question()
+    public async Task Question_that_changed_nothing_is_continued_with_its_answer()
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
         var runner = h.CreateJobRunner(new FakeLead());
         JobCreated NoPlan(JobCreated j) => j with { AllowedWorkers = ["fake-noop"], SkipPlan = true };
-        var (firstId, first) = await h.CreateJobAsync(repo, prompt: "Rename the thing", configure: NoPlan);
+        var (firstId, first) = await h.CreateJobAsync(repo, prompt: "Rename the thing", configure: j => NoPlan(j) with { Question = true });
         await runner.RunAsync(firstId, first, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
 
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Then do it", configure: j => NoPlan(j) with { ContinuesFrom = firstId });
@@ -159,7 +149,7 @@ public class NoChangesTests
 
         var prompt = (await h.SubtaskEventsAsync(jobId, "main"))
             .Single(e => e.Type == EventTypes.TaskCreated).GetPayload<TaskCreated>().Prompt;
-        Assert.Contains("### Earlier request (no file was changed)\nRename the thing", prompt);
+        Assert.Contains("### Earlier question\nRename the thing", prompt);
         Assert.Contains("Nothing to do.", prompt);
         Assert.DoesNotContain("already applied on this base", prompt);
     }
@@ -190,7 +180,7 @@ public class NoChangesTests
         var jobs = host.Services.GetRequiredService<JobService>();
 
         var created = await jobs.CreateFromAsync(new JobCreated(
-            repo.Path, "Explain it", null, null, [worker.Name], "HEAD", repo.InitialCommit, false, SkipPlan: true,
+            repo.Path, "Explain it", null, null, [worker.Name], "HEAD", repo.InitialCommit, false, SkipPlan: true, Question: true,
             Decision: Route(worker.Name, "sonnet", "low")));
 
         var deadline = DateTime.UtcNow + TestTimeout;
