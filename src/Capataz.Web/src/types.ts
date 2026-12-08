@@ -5,7 +5,7 @@ export type SubtaskStatus = 'pending' | 'queued' | 'running' | 'verifying' | 'su
 
 // Composer choices: "auto" sends nothing and the server decides.
 export type ModeChoice = 'auto' | 'read' | 'change';
-export type PlanChoice = 'auto' | 'plan' | 'direct';
+export type PlanChoice = 'auto' | 'plan-only' | 'plan' | 'direct';
 export type WorkerChoice = string;
 export type LayoutMode = 'single' | 'split' | 'spotlight' | 'grid';
 
@@ -119,6 +119,10 @@ export interface PlanSubtask {
   id: string;
   title: string;
   worker: string;
+  description?: string;
+  files?: string[];
+  dependsOn?: string[];
+  acceptance?: string;
 }
 
 export interface CriticFinding {

@@ -10,6 +10,7 @@ public static class JobEventTypes
     public const string PlanRequested = "plan.requested";
     public const string PlanCreated = "plan.created";
     public const string PlanRejected = "plan.rejected";
+    public const string PlanApproved = "plan.approved";
     public const string SubtaskScheduled = "subtask.scheduled";
     public const string SubtaskSkipped = "subtask.skipped";
     public const string JobCompleted = "job.completed";
@@ -101,6 +102,9 @@ public sealed record JobEscalated(string NewJobId, string Reason);
 
 /// <summary>Written after a job.failed whose reason starts with "interrupted": the job runs again, keeping <paramref name="ReusedSubtasks"/>.</summary>
 public sealed record JobResumed(IReadOnlyList<string> ReusedSubtasks);
+
+/// <summary>Written after a job.completed (PlanOnly) when the user approves executing the saved plan.</summary>
+public sealed record PlanApproved();
 
 public sealed record JobSynced(
     string BaseRef,

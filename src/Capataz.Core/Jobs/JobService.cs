@@ -23,6 +23,11 @@ public enum JobResumeStatus { Resumed, NotFound, NotResumable, AlreadyRunning }
 /// <param name="Detail">Why the job cannot be resumed.</param>
 public sealed record JobResumeResult(JobResumeStatus Status, IReadOnlyList<string> Reused, string? Detail = null);
 
+public enum JobExecutePlanStatus { Started, NotFound, NotPlanned, AlreadyRunning }
+
+/// <param name="Detail">Why the job plan cannot be executed.</param>
+public sealed record JobExecutePlanResult(JobExecutePlanStatus Status, string? Detail = null);
+
 public enum JobDiscardStatus { Ok, NotFound, NotFinished }
 
 public sealed record JobDiscardResult(JobDiscardStatus Status, IReadOnlyList<string> Deleted);
@@ -80,7 +85,7 @@ public sealed class JobService(
             previous = await GetAsync(id, ct).ConfigureAwait(false);
             if (previous is null)
                 Error("continuesFrom", $"No job with id '{id}'.");
-            else if (previous.Status != JobStatus.Completed || previous.PlanOnly)
+            else if (previous.Status != JobStatus.Completed && previous.Status != JobStatus.Planned)
                 Error("continuesFrom", $"Job '{id}' did not complete, so it cannot be continued.");
             else if (!ChangedNoFile(previous) && (previous.IntegrationBranch is null || previous.IntegrationCommit is null))
                 Error("continuesFrom", $"Job '{id}' has no integration branch to continue from.");
@@ -379,8 +384,9 @@ public sealed class JobService(
         ?? previous?.Decision?.Worker
         ?? previous?.Subtasks.LastOrDefault()?.Worker;
 
-    /// <summary>A question, or a change that ended without changing any file: there is nothing to build on.</summary>
-    private static bool ChangedNoFile(JobState job) => job.Question || job.NoChanges;
+    /// <summary>A question, a planned-only job, or a change that ended without changing any file: there is nothing to build on.</summary>
+    private static bool ChangedNoFile(JobState job) =>
+        job.Question || job.NoChanges || job.Status == JobStatus.Planned;
 
     /// <summary>The registered names of <paramref name="names"/>, without repeats; the first unknown one is an error.</summary>
     private List<string> ResolveWorkers(IReadOnlyList<string> names, Action<string, string> error)
@@ -501,11 +507,39 @@ public sealed class JobService(
                 await worktrees.DeleteBranchAsync(state.RepoPath, branch, ct).ConfigureAwait(false);
         }
 
-        var created = events[0].GetPayload<JobCreated>();
+        var created = events[0].GetPayload<JobCreated>() with { PlanOnly = state.PlanOnly };
         await store.AppendAsync(jobId, JobEventTypes.JobResumed, new JobResumed(kept),
             new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
         host.Start(jobId, created, new JobResume(state.Plan, kept));
         return new JobResumeResult(JobResumeStatus.Resumed, kept);
+    }
+
+    /// <summary>Executes the saved plan of a <see cref="JobStatus.Planned"/> job without calling the lead again.</summary>
+    public async Task<JobExecutePlanResult> ExecutePlanAsync(string jobId, CancellationToken ct = default)
+    {
+        var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+        if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
+            return new JobExecutePlanResult(JobExecutePlanStatus.NotFound);
+        if (host.IsRunning(jobId))
+            return new JobExecutePlanResult(JobExecutePlanStatus.AlreadyRunning);
+
+        var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
+        if (state.Status != JobStatus.Planned || state.Plan is null)
+            return new JobExecutePlanResult(JobExecutePlanStatus.NotPlanned,
+                "Only a job whose plan is ready can be executed.");
+        if (!Directory.Exists(state.RepoPath)
+            || await worktrees.GetRepositoryRootAsync(state.RepoPath, ct).ConfigureAwait(false) is null)
+            return new JobExecutePlanResult(JobExecutePlanStatus.NotPlanned,
+                $"'{state.RepoPath}' is no longer a git repository.");
+        if (await worktrees.ResolveCommitAsync(state.RepoPath, state.BaseCommit, ct).ConfigureAwait(false) is null)
+            return new JobExecutePlanResult(JobExecutePlanStatus.NotPlanned,
+                $"Base commit '{state.BaseCommit}' no longer exists in '{state.RepoPath}'.");
+
+        await store.AppendAsync(jobId, JobEventTypes.PlanApproved, new PlanApproved(),
+            new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+        var created = events[0].GetPayload<JobCreated>() with { PlanOnly = false };
+        host.Start(jobId, created, new JobResume(state.Plan, []));
+        return new JobExecutePlanResult(JobExecutePlanStatus.Started);
     }
 
     public async Task<CancelOutcome> CancelAsync(string jobId, CancellationToken ct = default)

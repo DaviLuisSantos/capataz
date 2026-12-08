@@ -89,6 +89,7 @@ export function Composer({
 
   let placeholder = 'Diga o que você quer que seja feito. Enter envia, / mostra os comandos';
   if (live) placeholder = 'Pedido rodando: escreva a próxima mensagem para enfileirar ao terminar, ou /cancelar';
+  else if (thread && liveSummary(thread.last).status === 'planned') placeholder = 'Plano pronto: clique em "Executar plano", use /executar ou escreva aqui para ajustar o plano';
   else if (thread) placeholder = 'Continue esta sessão: peça o próximo ajuste. Enter envia, / mostra os comandos';
 
   const workerList = workers.value;
@@ -157,8 +158,8 @@ export function Composer({
             title={mode === 'read' ? 'Só responde, sem alterar arquivos' : mode === 'change' ? 'O pedido altera arquivos' : 'O Capataz decide se o pedido só lê ou altera'}
             options={[['auto', 'modo: auto'], ['read', 'só leitura'], ['change', 'alterar']]} />
           <Choice<PlanChoice> label="Plano" value={mode === 'read' ? 'auto' : plan} onChange={onPlan} disabled={mode === 'read'}
-            title={mode === 'read' ? 'Leitura não usa essa escolha' : plan === 'plan' ? 'O Claude monta um plano antes de executar' : plan === 'direct' ? 'Execução direta, sem plano (mais barato)' : 'O Capataz decide se há plano'}
-            options={[['auto', 'plano: auto'], ['plan', 'com plano'], ['direct', 'sem plano']]} />
+            title={mode === 'read' ? 'Leitura não usa essa escolha' : plan === 'plan-only' ? 'O Claude monta um plano e aguarda sua aprovação antes de executar' : plan === 'plan' ? 'O Claude monta um plano e já executa em seguida' : plan === 'direct' ? 'Execução direta, sem plano (mais barato)' : 'O Capataz decide se há plano'}
+            options={[['auto', 'plano: auto'], ['plan-only', 'só planejar'], ['plan', 'planejar e executar'], ['direct', 'sem plano']]} />
           <Choice<WorkerChoice> label="Executor" value={worker} onChange={onWorker}
             title={workerTitle}
             options={workerOpts} />

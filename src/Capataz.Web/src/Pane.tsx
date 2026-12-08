@@ -5,7 +5,7 @@ import { statusOf } from './derive';
 import { baseName, clip, plural, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from './fmt';
 import {
   activeProject, attentionMap, cancelJob, clearQueuedPrompt, closePane, dialog, discardJob, drafts,
-  ensureProject, escalatedFrom, focused, getDraftText, getPaneMode, getPanePlan, getPaneWorker, isDiscarded, isDraft,
+  ensureProject, escalatedFrom, executePlan, focused, getDraftText, getPaneMode, getPanePlan, getPaneWorker, isDiscarded, isDraft,
   isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, panes,
   projectInfo, promotePane, queuePrompt, queuedPrompts, refreshJob, resumeJob, sendPrompt, setDraftText, setPaneMode, setPanePlan,
   setPaneWorker, syncJobBase, threadOfKey, toggleMaximize, unread, CMDS,
@@ -83,7 +83,10 @@ export function Pane({ k }: { k: string }) {
     const noRun = () => setError('Não há pedido rodando nesta sessão.');
     const delivered = last && last.status === 'completed' && last.integrationBranch && !isDiscarded(last.id);
     switch (name) {
-      case 'planejar': if (arg) { send(arg, mode, 'plan'); return; } setPanePlan(k, 'plan'); reset(); setNote('Planejar ligado: o próximo pedido passa pelo Claude.'); return;
+      case 'planejar': if (arg) { send(arg, mode, 'plan-only'); return; } setPanePlan(k, 'plan-only'); reset(); setNote('Modo plano ligado: o Claude monta o plano e pergunta antes de executar.'); return;
+      case 'executar':
+        if (!last || last.status !== 'planned') { setError('O último pedido desta sessão não tem um plano aguardando aprovação.'); return; }
+        reset(); executePlan(last.id).catch(fail); return;
       case 'sem-plano': if (arg) { send(arg, mode, 'direct'); return; } setPanePlan(k, 'direct'); reset(); setNote('Planejar desligado: execução direta.'); return;
       case 'pergunta': if (arg) { send(arg, 'read'); return; } setPaneMode(k, 'read'); reset(); setNote('Pergunta ligada: o próximo pedido só responde, sem alterar arquivos.'); return;
       case 'revisar':
@@ -199,7 +202,12 @@ export function Pane({ k }: { k: string }) {
           {thread
             ? thread.jobs.map((s) => (
               <JobBlock key={s.id} sum={s} onDiff={(id) => openDiff(k, id)} onError={setError}
-                onRetryWithPlan={live ? undefined : (p) => send(p, 'change', 'plan')}
+                onRetryWithPlan={live ? undefined : (p, pMode) => send(p, 'change', pMode ?? 'plan-only')}
+                onAdjustPlan={live ? undefined : () => {
+                  setPanePlan(k, 'plan-only');
+                  setNote('Descreva o que deseja ajustar no plano acima e aperte Enter.');
+                  document.getElementById(`ta-${k}`)?.focus();
+                }}
                 onEditPrompt={(p) => setText(p)} />
             ))
             : <Empty k={k} loading={!draft && !jobsLoaded.value} missing={!draft && jobsLoaded.value} />}
@@ -323,8 +331,8 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
           <p>Depois de entregue, escreva na mesma sessão para continuar de onde ela parou.</p>
         </>
       )}
-      <p>Digite <code>/</code> para ver os comandos: /planejar, /sem-plano, /pergunta, /diff, /merge, /descartar, /retomar, /cancelar, /novo.</p>
-      <p class="muted">{plan === 'plan' ? 'O lead monta um plano antes de executar.' : plan === 'direct' ? 'Execução direta, sem plano (mais barato).' : 'O Capataz decide o modo, o executor e se há plano.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+      <p>Digite <code>/</code> para ver os comandos: /planejar, /executar, /sem-plano, /pergunta, /diff, /merge, /descartar, /retomar, /cancelar, /novo.</p>
+      <p class="muted">{plan === 'plan-only' ? 'O lead monta um plano e aguarda sua aprovação antes de executar.' : plan === 'plan' ? 'O lead monta um plano e já executa.' : plan === 'direct' ? 'Execução direta, sem plano (mais barato).' : 'O Capataz decide o modo, o executor e se há plano.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
     </div>
   );
 }

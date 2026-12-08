@@ -66,7 +66,7 @@ export function attentionOf(
   isDiscardedFn: (id: string) => boolean,
 ): AttentionKind {
   if (!last.isTerminal) return 'running';
-  if ((last.status === 'failed' && !last.escalatedTo) || !!last.partial || stepLimited(last.warning)) {
+  if (last.status === 'planned' || (last.status === 'failed' && !last.escalatedTo) || !!last.partial || stepLimited(last.warning)) {
     return 'needs_attention';
   }
   if (last.status === 'completed' && !!last.integrationBranch && !isMergedFn(last.id) && !isDiscardedFn(last.id)) {
@@ -146,7 +146,7 @@ export function pipeline(j: JobState, evs: JobEvent[]): Step[] {
   const anyBad = j.subtasks.some((s) => s.status === 'failed');
   const subs: Step = {
     label: total ? `subtarefas ${ok}/${total}` : 'subtarefas',
-    state: !total ? 'wait' : ok === total ? 'done' : anyBad ? 'bad' : term ? 'bad' : 'run',
+    state: !total || j.status === 'planned' ? 'wait' : ok === total ? 'done' : anyBad ? 'bad' : term ? 'bad' : 'run',
   };
   if (j.noChanges) return [plan, subs, { label: 'resposta', state: 'done' }];
   const ig = integrationInfo(j, evs);
@@ -296,6 +296,7 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'plan.requested': return mk('plano', 'run', `o lead está planejando (tentativa ${p.attempt ?? 1})`);
     case 'plan.created': return mk('plano', 'ok', `${plural(p.plan?.subtasks?.length ?? 0, 'subtarefa', 'subtarefas')}${p.plan?.summary ? ' · ' + clip(p.plan.summary, 90) : ''}`);
     case 'plan.rejected': return mk('plano', 'bad', 'rejeitado: ' + clip(p.reason, 120));
+    case 'plan.approved': return mk('plano', 'ok', 'plano aprovado — iniciando execução');
     case 'subtask.scheduled': return mk('fila', 'info', `${sub} em ${workerShort(p.worker)}`.trim());
     case 'subtask.skipped': return mk('ignorada', 'muted', `${sub}: ${p.reason}`.trim());
     case 'worker.started': return mk('worker', 'run', `${sub} ${workerShort(p.worker)} começou`.trim());
