@@ -99,6 +99,7 @@ public sealed class CircuitBreakerOptions
     public bool Enabled { get; set; } = true;
     public int FailureThreshold { get; set; } = 3;
     public int CooldownSeconds { get; set; } = 300;
+    public int FatalCooldownSeconds { get; set; } = 1800;
 }
 
 public sealed class StuckDetectionOptions

@@ -29,7 +29,35 @@ export interface RouteDecision {
   effort?: string | null;
   plan: boolean;
   reason: string;
-  source: 'haiku' | 'rules';
+  source: string;
+  autoWorkers?: boolean;
+  exit?: string;
+  usage?: { costUsd?: number | null; durationMs?: number; model?: string | null; provider?: string | null } | null;
+}
+
+export interface RouteResolution {
+  role: string;
+  plannedWorker: string;
+  plannedModel?: string | null;
+  plannedEffort?: string | null;
+  worker: string;
+  model?: string | null;
+  effort?: string | null;
+  reason: string;
+  diverged?: boolean;
+}
+
+export interface JobRoute {
+  target: string;
+  route: RouteResolution;
+}
+
+export interface AdvisorSuggestion {
+  exit: string;
+  worker: string;
+  effort?: string | null;
+  rule: string;
+  confidence?: string;
 }
 
 /** The checkout is behind its upstream branch. */
@@ -121,6 +149,8 @@ export interface JobState extends JobSummary {
   lastEventId: number;
   review?: boolean;
   reviewResult?: CriticReview | null;
+  routes?: JobRoute[];
+  advice?: AdvisorSuggestion | null;
 }
 
 export interface ProjectGroup {

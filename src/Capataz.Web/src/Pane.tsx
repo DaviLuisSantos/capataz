@@ -2,17 +2,17 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Composer } from './Composer';
 import { JobBlock } from './Job';
 import { statusOf } from './derive';
-import { baseName, clip, plural, usd4 } from './fmt';
+import { baseName, clip, plural, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from './fmt';
 import {
   activeProject, attentionMap, cancelJob, clearQueuedPrompt, closePane, dialog, discardJob, drafts,
   ensureProject, escalatedFrom, focused, getDraftText, getPaneMode, getPanePlan, getPaneWorker, isDiscarded, isDraft,
   isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, panes,
-  projectInfo, promotePane, queuePrompt, queuedPrompts, resumeJob, sendPrompt, setDraftText, setPaneMode, setPanePlan,
+  projectInfo, promotePane, queuePrompt, queuedPrompts, refreshJob, resumeJob, sendPrompt, setDraftText, setPaneMode, setPanePlan,
   setPaneWorker, syncJobBase, threadOfKey, toggleMaximize, unread, CMDS,
 } from './store';
 import { announce } from './store';
 import { mergeText } from './derive';
-import type { ModeChoice, PlanChoice } from './types';
+import type { ModeChoice, PlanChoice, Thread } from './types';
 import { Chip, Dot, Elapsed, Icon } from './ui';
 
 export function Pane({ k }: { k: string }) {
@@ -23,6 +23,7 @@ export function Pane({ k }: { k: string }) {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
+  const [showDecisions, setShowDecisions] = useState(false);
   const modeChoice = getPaneMode(k);
   const plan = getPanePlan(k);
   const worker = getPaneWorker(k);
@@ -159,6 +160,14 @@ export function Pane({ k }: { k: string }) {
         <span class="grow" />
         {st && <Chip tone={st.tone}>{st.text}{live && last ? <> · <Elapsed since={last.createdAt} /></> : null}</Chip>}
         {thread && <Chip>{usd4(costAll)}</Chip>}
+        {thread && (
+          <button type="button" class={`btn btn-sm${showDecisions ? ' btn-primary' : ''}`}
+            aria-pressed={showDecisions}
+            title="Ver decisões de modelo e roteamento de toda a conversa"
+            onClick={() => setShowDecisions(!showDecisions)}>
+            Decisões
+          </button>
+        )}
         {isSpotlightSub && (
           <button type="button" class="icon-btn" title="Destacar no Spotlight" aria-label="Destacar painel no Spotlight" onClick={() => promotePane(k)}>
             <Icon name="star" size={14} />
@@ -172,6 +181,17 @@ export function Pane({ k }: { k: string }) {
         )}
         {multi && <button type="button" class="icon-btn" title="Fechar o painel (a aba continua aberta)" aria-label="Fechar o painel" onClick={() => closePane(k)}><Icon name="close" /></button>}
       </header>
+
+      {showDecisions && thread && (
+        <SessionDecisions
+          thread={thread}
+          onJump={(id) => {
+            setShowDecisions(false);
+            document.getElementById(`job-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }}
+          onClose={() => setShowDecisions(false)}
+        />
+      )}
 
       <div class="pane-scroll" ref={scroller}
         onScroll={(e) => { const n = e.currentTarget; near.current = n.scrollHeight - n.scrollTop - n.clientHeight < 90; }}>
@@ -196,6 +216,92 @@ export function Pane({ k }: { k: string }) {
         onEditQueued={queued ? () => { setText(queued.text); clearQueuedPrompt(k); } : undefined}
         onClearQueued={queued ? () => clearQueuedPrompt(k) : undefined}
         onPickProject={(p) => { if (isDraft(k)) { drafts.value = { ...drafts.value, [k]: { projectPath: p } }; activeProject.value = p; ensureProject(p); } }} />
+    </section>
+  );
+}
+
+function SessionDecisions({ thread, onJump, onClose }: {
+  thread: Thread;
+  onJump: (jobId: string) => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    for (const sum of thread.jobs) {
+      if (!jobData.value[sum.id]?.j) void refreshJob(sum.id);
+    }
+  }, [thread.jobs.map((s) => s.id).join(',')]);
+
+  const turns = thread.jobs.map((sum) => ({ sum, full: jobData.value[sum.id]?.j ?? null }));
+  const cost = turns.reduce((acc, t) => {
+    const c = t.full?.costByRole;
+    return {
+      lead: acc.lead + (c?.lead ?? 0),
+      workers: acc.workers + (c?.workers ?? 0),
+      repair: acc.repair + (c?.repair ?? 0) + (c?.escalation ?? 0),
+    };
+  }, { lead: 0, workers: 0, repair: 0 });
+  const swaps = turns.filter((t) => {
+    if (t.full) return workerChain(t.full).hadSwap;
+    return false;
+  }).length;
+
+  return (
+    <section class="decisions-panel" aria-label="Tomada de decisão da conversa">
+      <div class="decisions-head">
+        <strong>Tomada de decisão da conversa</strong>
+        <span class="card-meta mono">
+          {plural(turns.length, 'turno', 'turnos')}
+          {swaps > 0 ? ` · ${plural(swaps, 'troca/failover', 'trocas/failovers')}` : ''}
+          {(cost.lead + cost.workers + cost.repair) > 0
+            ? ` · lead ${usd4(cost.lead)} · workers ${usd4(cost.workers)}${cost.repair > 0 ? ` · reparo ${usd4(cost.repair)}` : ''}`
+            : ''}
+        </span>
+        <span class="grow" />
+        <button type="button" class="icon-btn" title="Fechar seção de decisões" aria-label="Fechar seção de decisões" onClick={onClose}>
+          <Icon name="close" />
+        </button>
+      </div>
+      <div class="decisions-list">
+        {turns.map(({ sum, full }, idx) => {
+          const liveSum = liveSummary(sum);
+          const chain = full ? workerChain(full) : { workers: liveSum.decision ? [liveSum.decision.worker] : [], hadSwap: false };
+          const d = full?.decision ?? liveSum.decision;
+          return (
+            <div key={sum.id} class="decisions-turn">
+              <div class="decisions-turn-head">
+                <button type="button" class="link-btn mono" onClick={() => onJump(sum.id)}>
+                  Turno {idx + 1}
+                </button>
+                <span class="decisions-prompt" title={liveSum.prompt}>{clip(liveSum.prompt, 72)}</span>
+                <span class="grow" />
+                {chain.workers.length > 0 && (
+                  <span class={`decision-tag${chain.hadSwap ? ' warn' : ''}`}>
+                    {chain.workers.map(workerShort).join(' → ')}
+                  </span>
+                )}
+                {d && <span class="decision-tag">{routeSourceLabel(d.source)}</span>}
+              </div>
+              {d?.reason && <div class="decision-reason">{d.reason}</div>}
+              {full?.routes && full.routes.length > 0 && (
+                <div class="decisions-routes">
+                  {full.routes.map((r, rIdx) => (
+                    <span key={rIdx} class="decisions-route-chip mono">
+                      {routeTargetLabel(r.target)}: {r.route.plannedWorker.toLowerCase() !== r.route.worker.toLowerCase()
+                        ? `${workerShort(r.route.plannedWorker)} → ${workerShort(r.route.worker)}`
+                        : workerShort(r.route.worker)} ({routeReasonLabel(r.route.reason)})
+                    </span>
+                  ))}
+                </div>
+              )}
+              {full?.advice && (
+                <div class="card-meta mono">
+                  assessor: {full.advice.exit} · {workerShort(full.advice.worker)} ({full.advice.rule}{full.advice.confidence ? `, ${full.advice.confidence}` : ''})
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }

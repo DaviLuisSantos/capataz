@@ -373,9 +373,10 @@ public sealed class JobService(
         : previous.ContinuesFrom is not null && previous.BaseRef.StartsWith("capataz/", StringComparison.Ordinal) ? previous.BaseRef
         : null;
 
-    private static string? PreviousWorkerOf(JobState? previous) =>
-        previous?.Decision?.Worker
-        ?? previous?.Subtasks.LastOrDefault(s => s.Status == SubtaskStatus.Succeeded)?.Worker
+    public static string? PreviousWorkerOf(JobState? previous) =>
+        previous?.Subtasks.LastOrDefault(s => s.Status == SubtaskStatus.Succeeded)?.Worker
+        ?? previous?.Routes.LastOrDefault(r => !string.Equals(r.Target, "lead", StringComparison.OrdinalIgnoreCase))?.Route.Worker
+        ?? previous?.Decision?.Worker
         ?? previous?.Subtasks.LastOrDefault()?.Worker;
 
     /// <summary>A question, or a change that ended without changing any file: there is nothing to build on.</summary>

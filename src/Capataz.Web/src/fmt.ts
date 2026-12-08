@@ -1,4 +1,4 @@
-import type { WorkerActivity, RemoteBehind, RouteDecision } from './types';
+import type { JobRoute, JobState, RemoteBehind, RouteDecision, WorkerActivity } from './types';
 
 const nf2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf4 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
@@ -59,10 +59,87 @@ export const stepLimited = (warning?: string | null) => !!warning && warning !==
 /** E.g. "origin/main (1a2b3c4d)". */
 export const upstreamLabel = (b: RemoteBehind) => `${b.upstream} (${b.remoteCommit.slice(0, 8)})`;
 
-/** The routing decision, e.g. "alteração · codex high · direto". */
-export function decisionLine(d: RouteDecision): string {
-  const who = [d.worker, d.model, d.effort].filter(Boolean).join(' ');
-  const parts = [d.question ? 'leitura' : 'alteração', who, d.plan ? 'plano' : 'direto'];
+const ROUTE_SOURCES: Record<string, string> = {
+  haiku: 'Roteador Haiku',
+  advisor: 'Assessor',
+  rules: 'Regras',
+  codex: 'Fallback Codex',
+  dsh: 'Fallback DeepSeek',
+};
+
+const ROUTE_REASONS: Record<string, string> = {
+  plan: 'plano',
+  router: 'roteador',
+  advisor: 'assessor',
+  rules: 'regras',
+  request: 'escolha manual',
+  worker_fallback: 'failover de worker',
+  budget_swap: 'troca por orçamento',
+  quota: 'cota',
+  repair: 'reparo',
+  cross_model_repair: 'reparo cross-model',
+  lead_fallback: 'fallback do lead',
+  escalation_model: 'escalação de modelo',
+  router_fallback: 'fallback do roteador',
+};
+
+export const routeSourceLabel = (source?: string | null) =>
+  !source ? 'Desconhecido' : ROUTE_SOURCES[source] || workerShort(source);
+
+export const routeReasonLabel = (reason?: string | null) =>
+  !reason ? '' : ROUTE_REASONS[reason] || reason;
+
+export function routeTargetLabel(target: string): string {
+  if (target === 'lead') return 'Lead';
+  if (target === 'answer') return 'Resposta direta';
+  if (target.startsWith('subtask:')) return `Subtarefa ${target.slice(8)}`;
+  if (target.startsWith('repair:')) return `Reparo (${target.slice(7).replace(/^subtask:/, '')})`;
+  return target;
+}
+
+/** Ordered sequence of execution workers actually tried (excluding lead planning), plus whether a swap/fallback occurred. */
+export function workerChain(j: Pick<JobState, 'decision' | 'routes' | 'subtasks'>): { workers: string[]; hadSwap: boolean } {
+  const seq: string[] = [];
+  const push = (w?: string | null) => {
+    if (!w) return;
+    if (!seq.length || seq[seq.length - 1].toLowerCase() !== w.toLowerCase()) seq.push(w);
+  };
+  let hadSwap = false;
+  for (const item of j.routes ?? []) {
+    if (item.target === 'lead') continue;
+    const r = item.route;
+    if (r.diverged || ['worker_fallback', 'budget_swap', 'cross_model_repair', 'escalation_model'].includes(r.reason)) {
+      hadSwap = true;
+    }
+    if (r.plannedWorker && r.worker && r.plannedWorker.toLowerCase() !== r.worker.toLowerCase()) {
+      hadSwap = true;
+      push(r.plannedWorker);
+    }
+    push(r.worker);
+  }
+  if (!seq.length) {
+    const succeeded = j.subtasks.find((s) => s.status === 'succeeded')?.worker;
+    push(succeeded || j.subtasks[0]?.worker || j.decision?.worker);
+  }
+  if (!seq.length && j.decision?.worker) push(j.decision.worker);
+  return { workers: seq, hadSwap: hadSwap || seq.length > 1 };
+}
+
+/** The routing decision, e.g. "leitura · DeepSeek → Codex · direto". */
+export function decisionLine(d: RouteDecision, routes?: JobRoute[]): string {
+  const chain: string[] = [];
+  const push = (w?: string | null) => {
+    if (w && (!chain.length || chain[chain.length - 1].toLowerCase() !== w.toLowerCase())) chain.push(w);
+  };
+  for (const item of routes ?? []) {
+    if (item.target === 'lead') continue;
+    if (item.route.plannedWorker) push(item.route.plannedWorker);
+    push(item.route.worker);
+  }
+  const who = chain.length > 1
+    ? chain.map(workerShort).join(' → ')
+    : [workerShort(chain[0] || d.worker), d.model, d.effort].filter(Boolean).join(' ');
+  const parts = [d.question ? 'leitura' : 'alteração', who, d.plan ? 'com plano' : 'direto'];
   if (d.source === 'rules') parts.push('regras');
   return parts.join(' · ');
 }
