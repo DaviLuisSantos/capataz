@@ -1,11 +1,12 @@
 import { signal } from '@preact/signals';
 import { useState } from 'preact/hooks';
 import { statusOf } from './derive';
-import { clip, whenShort } from './fmt';
+import { clip, norm, whenShort } from './fmt';
 import { QuotaRings } from './Quotas';
 import {
   activeProject, escalatedFrom, focused, health, liveSummary, newSession, openPicker, openSession, panes,
   projectInfo, projectList, saveCommands, ensureProject, statsOpen, STATS_HASH,
+  createGroup, deleteGroup, dialog, groupOf, groups, moveToGroup, renameGroup, type ProjectEntry,
 } from './store';
 import type { Thread } from './types';
 import { Dot, Icon } from './ui';
@@ -17,6 +18,27 @@ const toggle = (path: string) => {
 };
 
 export const sideOpen = signal(false);
+
+/** Path of the project being dragged to another group. */
+const dragging = signal<string | null>(null);
+/** Drop target under the pointer: a group name, or '' for "no group". */
+const over = signal<string | null>(null);
+const endDrag = () => { dragging.value = null; over.value = null; };
+const groupKey = (name: string) => 'group:' + name;
+
+const dropTarget = (name: string) => ({
+  onDragOver: (e: DragEvent) => { if (dragging.value) { e.preventDefault(); over.value = name; } },
+  onDragLeave: (e: DragEvent) => {
+    if (over.value === name && !(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) over.value = null;
+  },
+  onDrop: (e: DragEvent) => {
+    const path = dragging.value;
+    if (!path) return;
+    e.preventDefault();
+    endDrag();
+    moveToGroup(path, name || null).catch(() => { /* announced by the store */ });
+  },
+});
 
 function ThreadRow({ t }: { t: Thread }) {
   const last = liveSummary(t.last);
@@ -74,9 +96,138 @@ function AddProject() {
   );
 }
 
+/** One-line input for a group's name: Enter saves, Esc cancels. */
+function NameForm({ initial = '', label, onSave, onDone }: {
+  initial?: string; label: string; onSave: (name: string) => Promise<void>; onDone: () => void;
+}) {
+  const [name, setName] = useState(initial);
+  const [err, setErr] = useState('');
+  const save = async () => {
+    try { await onSave(name); onDone(); } catch (e) { setErr((e as Error).message); }
+  };
+  return (
+    <form class="name-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <input class="field" value={name} placeholder={label} aria-label={label} maxLength={60} autoFocus
+        onInput={(e) => setName(e.currentTarget.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onDone(); } }} />
+      <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
+      {err && <p class="field-err" role="alert">{err}</p>}
+    </form>
+  );
+}
+
+/** The same move as dragging, for keyboard and touch. */
+function GroupChooser({ path, onDone }: { path: string; onDone: () => void }) {
+  const current = groupOf(path);
+  const [err, setErr] = useState('');
+  const move = async (name: string | null) => {
+    try { await moveToGroup(path, name); onDone(); } catch (e) { setErr((e as Error).message); }
+  };
+  return (
+    <div class="group-chooser" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onDone(); } }}>
+      {groups.value!.map((g) => (
+        <button type="button" class="btn btn-sm" key={g.name} aria-pressed={g.name === current}
+          onClick={() => move(g.name)}>{g.name}</button>
+      ))}
+      {current && <button type="button" class="btn btn-sm" onClick={() => move(null)}>Sem grupo</button>}
+      <NameForm label="Novo grupo" onDone={onDone}
+        onSave={async (name) => { if (!name.trim()) throw new Error('Dê um nome ao grupo.'); await moveToGroup(path, name); }} />
+      {err && <p class="field-err" role="alert">{err}</p>}
+    </div>
+  );
+}
+
+type Panel = { path: string; kind: 'commands' | 'group' } | null;
+
+function ProjectItem({ p, panel, setPanel }: { p: ProjectEntry; panel: Panel; setPanel: (v: Panel) => void }) {
+  const open = !collapsed.value[p.path];
+  const active = activeProject.value === p.path;
+  const shown = panel?.path === p.path ? panel.kind : null;
+  const flip = (kind: 'commands' | 'group') => setPanel(shown === kind ? null : { path: p.path, kind });
+  return (
+    <div class="project">
+      <div class={`project-row${active ? ' active' : ''}`} draggable={!!groups.value} onDragEnd={endDrag}
+        onDragStart={(e) => {
+          e.dataTransfer?.setData('text/plain', p.path);
+          dragging.value = p.path;
+        }}>
+        <button type="button" class="project-main" aria-expanded={open}
+          title={p.path}
+          onClick={() => { activeProject.value = p.path; ensureProject(p.path); toggle(p.path); }}>
+          <span class={`chev${open ? ' open' : ''}`}><Icon name="chevron" size={14} /></span>
+          <Icon name="folder" />
+          <span class="project-name">{p.name}</span>
+          <span class="count">{p.threads.length}</span>
+        </button>
+        {groups.value && (
+          <button type="button" class="icon-btn" title="Mover para um grupo" aria-label={`Mover ${p.name} para um grupo`}
+            aria-expanded={shown === 'group'} onClick={() => flip('group')}><Icon name="move" size={14} /></button>
+        )}
+        <button type="button" class="icon-btn" title="Comandos de build e teste" aria-label={`Comandos de ${p.name}`}
+          onClick={() => { ensureProject(p.path); flip('commands'); }}><Icon name="gear" size={14} /></button>
+        <button type="button" class="icon-btn" title="Nova sessão neste projeto" aria-label={`Nova sessão em ${p.name}`}
+          onClick={() => { activeProject.value = p.path; newSession(p.path); sideOpen.value = false; }}><Icon name="plus" size={14} /></button>
+      </div>
+      {shown === 'commands' && <CommandsEditor path={p.path} onDone={() => setPanel(null)} />}
+      {shown === 'group' && groups.value && <GroupChooser path={p.path} onDone={() => setPanel(null)} />}
+      {open && p.threads.map((t) => <ThreadRow key={t.rootId} t={t} />)}
+      {open && p.threads.length === 0 && <p class="thread-empty">Sem sessões.</p>}
+    </div>
+  );
+}
+
+function GroupSection({ name, items, panel, setPanel }: {
+  name: string; items: ProjectEntry[]; panel: Panel; setPanel: (v: Panel) => void;
+}) {
+  const [renaming, setRenaming] = useState(false);
+  const open = !collapsed.value[groupKey(name)];
+  const remove = () => deleteGroup(name).catch(() => { /* announced by the store */ });
+  const rename = async (to: string) => {
+    const wasClosed = !open;
+    await renameGroup(name, to);
+    if (wasClosed && to.trim() !== name) toggle(groupKey(to.trim()));
+  };
+  return (
+    <section class={`group${over.value === name ? ' drop' : ''}`} aria-label={`Grupo ${name}`} {...dropTarget(name)}>
+      {renaming ? (
+        <NameForm initial={name} label="Nome do grupo" onSave={rename} onDone={() => setRenaming(false)} />
+      ) : (
+        <div class="group-row">
+          <button type="button" class="group-main" aria-expanded={open} onClick={() => toggle(groupKey(name))}>
+            <span class={`chev${open ? ' open' : ''}`}><Icon name="chevron" size={14} /></span>
+            <span class="project-name">{name}</span>
+            <span class="count">{items.length}</span>
+          </button>
+          <button type="button" class="icon-btn" title="Renomear grupo" aria-label={`Renomear o grupo ${name}`}
+            onClick={() => setRenaming(true)}><Icon name="pencil" size={14} /></button>
+          <button type="button" class="icon-btn" title="Excluir grupo" aria-label={`Excluir o grupo ${name}`}
+            onClick={() => {
+              if (!items.length) remove();
+              else dialog.value = { text: `Excluir o grupo "${name}"? Os projetos continuam na lista, sem grupo.`, okLabel: 'Excluir grupo', danger: true, onOk: remove };
+            }}><Icon name="close" size={14} /></button>
+        </div>
+      )}
+      {open && (
+        <div class="group-body">
+          {items.map((p) => <ProjectItem key={p.path} p={p} panel={panel} setPanel={setPanel} />)}
+          {items.length === 0 && <p class="side-empty">Arraste um projeto para cá.</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function Sidebar() {
-  const [editing, setEditing] = useState<string | null>(null);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [adding, setAdding] = useState(false);
   const h = health.value;
+  const list = projectList.value;
+  const sections = (groups.value ?? []).map((g) => {
+    const keys = new Set(g.projects.map(norm));
+    return { name: g.name, items: list.filter((p) => keys.has(norm(p.path))) };
+  });
+  const loose = list.filter((p) => !groupOf(p.path));
+  const draggingGrouped = !!dragging.value && !!groupOf(dragging.value);
 
   return (
     <aside class={`side${sideOpen.value ? ' open' : ''}`} aria-label="Projetos e sessões">
@@ -91,36 +242,23 @@ export function Sidebar() {
 
       <div class="side-head">
         <span>Projetos</span>
-        <AddProject />
+        <span class="side-actions">
+          {groups.value && (
+            <button type="button" class="icon-btn" title="Novo grupo" aria-label="Novo grupo" aria-expanded={adding}
+              onClick={() => setAdding(!adding)}><Icon name="folderPlus" /></button>
+          )}
+          <AddProject />
+        </span>
       </div>
+      {adding && <NameForm label="Nome do grupo" onSave={createGroup} onDone={() => setAdding(false)} />}
 
       <nav class="projects" aria-label="Projetos">
-        {projectList.value.length === 0 && <p class="side-empty">Nenhum projeto ainda. Adicione uma pasta com o +.</p>}
-        {projectList.value.map((p) => {
-          const open = !collapsed.value[p.path];
-          const active = activeProject.value === p.path;
-          return (
-            <div class="project" key={p.path}>
-              <div class={`project-row${active ? ' active' : ''}`}>
-                <button type="button" class="project-main" aria-expanded={open}
-                  title={p.path}
-                  onClick={() => { activeProject.value = p.path; ensureProject(p.path); toggle(p.path); }}>
-                  <span class={`chev${open ? ' open' : ''}`}><Icon name="chevron" size={14} /></span>
-                  <Icon name="folder" />
-                  <span class="project-name">{p.name}</span>
-                  <span class="count">{p.threads.length}</span>
-                </button>
-                <button type="button" class="icon-btn" title="Comandos de build e teste" aria-label={`Comandos de ${p.name}`}
-                  onClick={() => { ensureProject(p.path); setEditing(editing === p.path ? null : p.path); }}><Icon name="gear" size={14} /></button>
-                <button type="button" class="icon-btn" title="Nova sessão neste projeto" aria-label={`Nova sessão em ${p.name}`}
-                  onClick={() => { activeProject.value = p.path; newSession(p.path); sideOpen.value = false; }}><Icon name="plus" size={14} /></button>
-              </div>
-              {editing === p.path && <CommandsEditor path={p.path} onDone={() => setEditing(null)} />}
-              {open && p.threads.map((t) => <ThreadRow key={t.rootId} t={t} />)}
-              {open && p.threads.length === 0 && <p class="thread-empty">Sem sessões.</p>}
-            </div>
-          );
-        })}
+        {list.length === 0 && sections.length === 0 && <p class="side-empty">Nenhum projeto ainda. Adicione uma pasta com o +.</p>}
+        {sections.map((s) => <GroupSection key={s.name} name={s.name} items={s.items} panel={panel} setPanel={setPanel} />)}
+        <div class={`ungrouped${over.value === '' ? ' drop' : ''}`} {...dropTarget('')}>
+          {loose.map((p) => <ProjectItem key={p.path} p={p} panel={panel} setPanel={setPanel} />)}
+          {draggingGrouped && <p class="drop-hint">Solte aqui para tirar do grupo</p>}
+        </div>
       </nav>
 
       <div class="side-foot">

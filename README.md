@@ -289,7 +289,9 @@ temporary index, without touching your worktree, index or branches.
 
 The Web UI is served at `/` from files embedded in the exe: projects and their sessions in the sidebar, open
 sessions as tabs, up to three sessions side by side (Shift-click a session, or the split button on a tab), each with
-its plan, subtasks, live log, diff, merge/discard and resume. It is written in Preact + TypeScript in
+its plan, subtasks, live log, diff, merge/discard and resume. Projects can be put in named, collapsible groups (drag a
+project onto a group, or use its move button); deleting a group keeps its projects. Groups are saved in `ui-state.json`
+under the data directory (`GET`/`PUT /ui/groups`). It is written in Preact + TypeScript in
 `src/Capataz.Web` and **the built files are committed** in `src/Capataz.Server/wwwroot` (fixed names `app.js`,
 `app.css`), so building the exe needs no Node. To change the UI: `cd src/Capataz.Web && npm install --include=dev`,
 `npm run dev` (Vite on :5173, proxying the API to a server on :5317) and `npm run build` to refresh `wwwroot`.
