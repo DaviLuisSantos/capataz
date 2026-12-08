@@ -8,7 +8,8 @@ namespace Capataz.Server;
 
 public sealed record FolderRequest(string? Path);
 
-public sealed record SaveProjectRequest(string? Path, string? TestCommand, string? BuildCommand);
+/// <param name="AutoMerge">Null keeps what is saved.</param>
+public sealed record SaveProjectRequest(string? Path, string? TestCommand, string? BuildCommand, bool? AutoMerge = null);
 
 public sealed record PickFolderRequest(string? InitialPath);
 
@@ -97,6 +98,8 @@ public static class ProjectEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["path"] = ["Esta pasta não é um repositório git."] });
 
         await store.SaveCommandsAsync(info.Path, request.TestCommand, request.BuildCommand);
+        if (request.AutoMerge is { } autoMerge)
+            await store.SaveAutoMergeAsync(info.Path, autoMerge);
         return Results.Ok(await store.GetProjectAsync(info.Path, ct));
     }
 

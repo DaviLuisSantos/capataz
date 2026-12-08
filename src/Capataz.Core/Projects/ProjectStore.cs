@@ -7,7 +7,8 @@ namespace Capataz.Core.Projects;
 /// <param name="Configured">True when a test command is known (the job will be verified).</param>
 /// <param name="CommandSource">Where the commands came from: "config" (.capataz.json), "saved", "detected" or "none".</param>
 public sealed record ProjectInfo(
-    string Path, string Name, bool IsRepo, string? TestCommand, string? BuildCommand, bool Configured, string CommandSource = "none");
+    string Path, string Name, bool IsRepo, string? TestCommand, string? BuildCommand, bool Configured, string CommandSource = "none",
+    bool AutoMerge = false);
 
 public static class CommandSources
 {
@@ -101,7 +102,8 @@ public sealed class ProjectStore(DataPaths paths, WorktreeManager worktrees)
             return new ProjectInfo(path, NameOf(path), false, null, null, false);
 
         var (test, build, source) = await ResolveCommandsAsync(root, ct).ConfigureAwait(false);
-        return new ProjectInfo(root, NameOf(root), true, test, build, !string.IsNullOrWhiteSpace(test), source);
+        return new ProjectInfo(root, NameOf(root), true, test, build, !string.IsNullOrWhiteSpace(test), source,
+            await GetAutoMergeAsync(root, ct).ConfigureAwait(false));
     }
 
     /// <summary>
@@ -150,6 +152,35 @@ public sealed class ProjectStore(DataPaths paths, WorktreeManager worktrees)
                 [repoRoot] = new SavedCommands(Clean(testCommand), Clean(buildCommand)),
             };
             await SaveAsync(state with { Projects = projects }).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Whether verified and complete work of this project is merged without asking. Off unless turned on.</summary>
+    public async Task<bool> GetAutoMergeAsync(string repoRoot, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return (await LoadAsync().ConfigureAwait(false)).AutoMerge.Any(p => SamePath(p, repoRoot));
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task SaveAutoMergeAsync(string repoRoot, bool enabled)
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var state = await LoadAsync().ConfigureAwait(false);
+            var others = state.AutoMerge.Where(p => !SamePath(p, repoRoot));
+            await SaveAsync(state with { AutoMerge = (enabled ? others.Append(repoRoot) : others).ToList() }).ConfigureAwait(false);
         }
         finally
         {
@@ -220,7 +251,8 @@ public sealed class ProjectStore(DataPaths paths, WorktreeManager worktrees)
             return new UiState(
                 (raw.Recent ?? []).Where(p => !string.IsNullOrWhiteSpace(p)).Take(MaxRecent).ToList(),
                 new Dictionary<string, SavedCommands>(raw.Projects ?? new Dictionary<string, SavedCommands>(), StringComparer.OrdinalIgnoreCase),
-                CleanGroups(raw.Groups ?? []));
+                CleanGroups(raw.Groups ?? []),
+                raw.AutoMerge ?? []);
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -239,9 +271,10 @@ public sealed class ProjectStore(DataPaths paths, WorktreeManager worktrees)
     private sealed record SavedCommands(string? TestCommand, string? BuildCommand);
 
     private sealed record UiState(
-        IReadOnlyList<string> Recent, IReadOnlyDictionary<string, SavedCommands> Projects, IReadOnlyList<ProjectGroup> Groups)
+        IReadOnlyList<string> Recent, IReadOnlyDictionary<string, SavedCommands> Projects, IReadOnlyList<ProjectGroup> Groups,
+        IReadOnlyList<string> AutoMerge)
     {
         public static UiState Empty { get; } =
-            new([], new Dictionary<string, SavedCommands>(StringComparer.OrdinalIgnoreCase), []);
+            new([], new Dictionary<string, SavedCommands>(StringComparer.OrdinalIgnoreCase), [], []);
     }
 }

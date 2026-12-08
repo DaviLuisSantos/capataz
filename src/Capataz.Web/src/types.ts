@@ -67,6 +67,7 @@ export interface RemoteBehind {
 }
 
 export interface JobSummary {
+  merged?: boolean;
   id: string;
   status: JobStatus;
   repoPath: string;
@@ -140,6 +141,8 @@ export interface CriticReview {
 }
 
 export interface JobState extends JobSummary {
+  merged?: boolean;
+  autoMerge?: AutoMergeResult | null;
   answer?: string | null;
   testCommand?: string | null;
   buildCommand?: string | null;
@@ -168,6 +171,7 @@ export interface ProjectInfo {
   isRepo: boolean;
   testCommand?: string | null;
   buildCommand?: string | null;
+  autoMerge?: boolean;
 }
 
 export interface FolderMemory {
@@ -254,6 +258,13 @@ export interface AdvisorReport {
 export interface HealthInfo {
   status: string;
   workingSetBytes: number;
+}
+
+export interface AutoMergeResult {
+  status: string;
+  branch: string;
+  commit?: string | null;
+  message?: string | null;
 }
 
 export interface MergeResponse {

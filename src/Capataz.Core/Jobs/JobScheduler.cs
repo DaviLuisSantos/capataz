@@ -87,7 +87,8 @@ public sealed class JobScheduler(
                         timeoutSeconds,
                         job.Question,
                         repoMap,
-                        Context: context);
+                        Context: context,
+                        WholeJob: plan.Subtasks.Count == 1);
                     running[StartAsync(request, job, ct)] = id;
                 }
             }

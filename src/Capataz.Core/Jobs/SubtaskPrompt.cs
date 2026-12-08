@@ -13,7 +13,9 @@ public static class SubtaskPrompt
 
         var s = request.Subtask;
         var sb = new StringBuilder();
-        sb.AppendLine("You are implementing one subtask of a larger job. Other subtasks are handled separately; do only this one.");
+        sb.AppendLine(request.WholeJob
+            ? "You are carrying out the whole request. No other worker will do what you leave out: do all of it."
+            : "You are implementing one subtask of a larger job. Other subtasks are handled separately; do only this one.");
         sb.AppendLine();
         AppendConversation(sb, request.Context);
         sb.AppendLine("## Overall job (context only)");
@@ -36,6 +38,7 @@ public static class SubtaskPrompt
         sb.AppendLine("- Check each requirement of your subtask, and of the issues it cites, against the code you wrote, including order (\"before X\"), \"never\" and limits, on the success path as well as on failures. Do only the part of an issue that your subtask covers.");
         sb.AppendLine("- Comments and documentation describe what the code does, not what was asked: confirm each statement in the source.");
         sb.AppendLine("- If a requirement is not met, or only in some cases, the status is partial: say which.");
+        sb.AppendLine("- The build and the tests run after you finish. Not having run them is not a missing requirement and never makes the status partial.");
         sb.AppendLine();
         sb.AppendLine(WorkerStatus.Instruction);
         sb.Append(WorkerPrompts.EditOnly);

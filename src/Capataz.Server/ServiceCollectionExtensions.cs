@@ -188,13 +188,16 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<DirectAnswerer>(),
                 sp.GetRequiredService<GitSyncer>(),
                 sp.GetRequiredService<IssueReader>(),
-                sp.GetService<IDiffCritic>());
+                sp.GetService<IDiffCritic>(),
+                sp.GetRequiredService<BranchMerger>(),
+                sp.GetRequiredService<ProjectStore>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, sp.GetRequiredService<IWorkerCatalog>(),
             sp.GetService<IBudgetGuard>(), sp.GetService<IRouteSignals>(), sp.GetRequiredService<IModelPolicy>()));
         services.AddSingleton<JobService>();
+        services.AddSingleton<BranchMerger>();
         services.AddSingleton<JobMerger>();
         services.AddSingleton<JobBaseSyncer>();
 

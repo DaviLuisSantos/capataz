@@ -5,6 +5,8 @@ using Capataz.Core.Persistence;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
+using Capataz.Core.Projects;
+
 namespace Capataz.Core.Jobs;
 
 public sealed class JobValidationException(IDictionary<string, string[]> errors)
@@ -43,7 +45,8 @@ public sealed class JobService(
     IRouter? router = null,
     RemoteChecker? remote = null,
     IssueReader? issueReader = null,
-    IRouteSignals? signals = null)
+    IRouteSignals? signals = null,
+    ProjectStore? projects = null)
 {
     private const string AdvisorShadow = "shadow";
     private const string AdvisorHybrid = "hybrid";
@@ -183,6 +186,12 @@ public sealed class JobService(
         var advisorMode = settings.Router.Advisor?.Trim();
         var advisorOn = string.Equals(advisorMode, AdvisorOn, StringComparison.OrdinalIgnoreCase);
         var advisorHybrid = string.Equals(advisorMode, AdvisorHybrid, StringComparison.OrdinalIgnoreCase);
+        // Carrying out an earlier plan has several steps: unless the request says otherwise, the lead splits it. A request
+        // that names only direct workers cannot be planned.
+        var executesPlan = !planOnly && request.SkipPlan is null && request.Question != true && previous is not null
+            && (given is null || allowed.Any(name => !catalog.Get(name).Direct))
+            && PlanExecutionRequest.Matches(request.Prompt!, previous.Prompt);
+        var askedSkipPlan = executesPlan ? false : request.SkipPlan;
         var advising = !planOnly
             && (advisorOn || advisorHybrid || string.Equals(advisorMode, AdvisorShadow, StringComparison.OrdinalIgnoreCase));
         var previousWorker = PreviousWorkerOf(previous);
@@ -199,7 +208,7 @@ public sealed class JobService(
             : null;
         // A routed change to a cheap worker always gets a plan, so the advice says the same: otherwise it would
         // diverge from the router on every such job. A request that skips the plan keeps the advice as it is.
-        if (advice is { Exit: "direct", Worker.Length: > 0 } && request.SkipPlan != true
+        if (advice is { Exit: "direct", Worker.Length: > 0 } && askedSkipPlan != true
             && ClaudeRouter.WithPlanForCheapWorker(
                 new RouteDecision(false, advice.Worker, null, null, false, RouteReasons.Advisor, RouteReasons.Advisor, true),
                 settings.Router, catalog.Get(advice.Worker)).Plan)
@@ -208,11 +217,11 @@ public sealed class JobService(
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
         RouteDecision? route = null;
         if (router is not null && settings.Router.Enabled && !planOnly
-            && (request.Question is null || request.SkipPlan is null || request.AllowedWorkers is not { Count: > 0 }))
+            && (request.Question is null || askedSkipPlan is null || request.AllowedWorkers is not { Count: > 0 }))
         {
             // A direct worker (`claude`) is never part of a plan, so it is not offered when the request asks for one.
             IReadOnlyList<string> candidates = given is not null ? allowed
-                : [.. catalog.All.Where(e => request.SkipPlan != false || !e.Direct).Select(e => e.Name)];
+                : [.. catalog.All.Where(e => askedSkipPlan != false || !e.Direct).Select(e => e.Name)];
             if (advisorOn)
             {
                 var (suggestion, usable) = await Advise(candidates, autoWorkers: given is null).ConfigureAwait(false);
@@ -237,19 +246,19 @@ public sealed class JobService(
         }
 
         // A question only reads the repository: it never plans, verifies or escalates. Asking for a plan means a change.
-        var question = request.Question ?? (request.SkipPlan != false && route?.Question == true);
+        var question = request.Question ?? (askedSkipPlan != false && route?.Question == true);
 
         // Without a router, the classifier skips planning for small single-action requests (and then also retries them
         // through the lead if they fail). A plan-only job exists to produce a plan, so it is never skipped.
         var autoSkipped = route is null
             && !question
-            && request.SkipPlan is null
+            && askedSkipPlan is null
             && !planOnly
             && (options?.Value.Lead.AutoSkipPlan ?? false)
             && PlanHeuristic.ShouldSkipPlan(request.Prompt!, out _);
         // A direct worker chosen by the router always runs directly.
         var skipPlan = question
-            || (request.SkipPlan
+            || (askedSkipPlan
                 ?? (route is null ? autoSkipped : !route.Plan || (given is null && catalog.Get(route.Worker).Direct)));
         // A routed change that runs directly is retried through the lead if it fails.
         var escalateOnFailure = !question && (request.EscalateOnFailure
@@ -289,11 +298,21 @@ public sealed class JobService(
                 AutoWorkers: false, Exit: ClaudeRouter.ExitOf(question, !skipPlan));
         }
 
+        var testCommand = string.IsNullOrWhiteSpace(request.TestCommand) ? previous?.TestCommand : request.TestCommand.Trim();
+        var buildCommand = string.IsNullOrWhiteSpace(request.BuildCommand) ? previous?.BuildCommand : request.BuildCommand.Trim();
+        // A thread that started with a question has no commands to inherit: a change in it takes the project's.
+        if (!question && previous is not null && projects is not null && (testCommand is null || buildCommand is null))
+        {
+            var (test, build, _) = await projects.ResolveCommandsAsync(repoRoot!, ct).ConfigureAwait(false);
+            testCommand ??= test;
+            buildCommand ??= build;
+        }
+
         var job = new JobCreated(
             repoRoot!,
             request.Prompt!,
-            question ? null : string.IsNullOrWhiteSpace(request.TestCommand) ? previous?.TestCommand : request.TestCommand.Trim(),
-            question ? null : string.IsNullOrWhiteSpace(request.BuildCommand) ? previous?.BuildCommand : request.BuildCommand.Trim(),
+            question ? null : testCommand,
+            question ? null : buildCommand,
             allowed,
             baseRef,
             baseCommit!,
