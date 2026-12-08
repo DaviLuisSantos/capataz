@@ -6,8 +6,18 @@ export type SubtaskStatus = 'pending' | 'queued' | 'running' | 'verifying' | 'su
 // Composer choices: "auto" sends nothing and the server decides.
 export type ModeChoice = 'auto' | 'read' | 'change';
 export type PlanChoice = 'auto' | 'plan' | 'direct';
-export type WorkerChoice = 'auto' | 'dsh' | 'codex' | 'claude';
+export type WorkerChoice = string;
 export type LayoutMode = 'single' | 'split' | 'spotlight' | 'grid';
+
+export interface WorkerInfo {
+  name: string;
+  description: string;
+  billing: 'money' | 'subscription';
+  costRank: number;
+  direct: boolean;
+  needsPlan: boolean;
+  answersInPlace: boolean;
+}
 
 /** How the server routed a prompt. */
 export interface RouteDecision {
