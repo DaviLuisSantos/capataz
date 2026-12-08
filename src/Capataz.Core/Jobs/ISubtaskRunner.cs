@@ -24,6 +24,7 @@ public sealed record SubtaskRunRequest(
     string? Model = null,
     string? Effort = null,
     string? Context = null,
-    RouteResolution? Route = null);
+    RouteResolution? Route = null,
+    bool WholeJob = false);
 
 public sealed record SubtaskOutcome(string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false);

@@ -215,6 +215,10 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-noop", MakeChanges = false }));
             // Changes nothing and gives no answer, which is a failure ("fake-noop" answers, so it succeeds).
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-silent", MakeChanges = false, FinalMessage = "" }));
+            services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions
+            {
+                Name = "fake-partial", FileName = "partial.txt", FinalMessage = "Did half.\nSTATUS: partial - the other half",
+            }));
             // Distinct file names, so parallel subtasks of a job merge cleanly.
             foreach (var name in new[] { "a", "b", "c" })
                 services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = $"fake-{name}", FileName = $"{name}.txt" }));

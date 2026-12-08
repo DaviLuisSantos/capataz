@@ -25,13 +25,16 @@ public sealed record JobSummary(
     bool NoChanges = false,
     string? Partial = null,
     bool ContextCut = false,
-    RemoteBehind? Behind = null);
+    RemoteBehind? Behind = null,
+    bool Merged = false);
 
 public sealed record MergeResponse(string Status, string? Branch, string? Commit, string? Message);
 
 public static class MergeStatuses
 {
     public const string Merged = "merged";
+    /// <summary>The automatic merge decided to leave the branch for the user.</summary>
+    public const string Skipped = "skipped";
     public const string NotFound = "not_found";
     public const string NotFinished = "not_finished";
     public const string NoIntegration = "no_integration";
