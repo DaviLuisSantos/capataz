@@ -1,3 +1,4 @@
+using Capataz.Core.Config;
 using Capataz.Core.Git;
 using Capataz.Core.Processes;
 
@@ -99,6 +100,21 @@ public sealed class Verifier(WorktreeManager worktrees)
                 cancellationToken);
 
             var installTime = TimeSpan.Zero;
+            RepoConfig? repoConfig = null;
+            try { repoConfig = RepoConfig.Load(repo); } catch (InvalidDataException) { }
+            if (WorktreeSetup.HasWork(repoConfig, forVerify: true))
+            {
+                var hook = await WorktreeSetup.RunAsync(
+                    repo, verifyPath, repoConfig!.CopyFiles, repoConfig.BeforeVerifyCommand,
+                    repoConfig.SetupTimeoutSeconds, ct: cancellationToken).ConfigureAwait(false);
+                installTime += TimeSpan.FromMilliseconds(hook.DurationMs);
+                if (!hook.Succeeded)
+                {
+                    Keep($"Worktree setup failed: {hook.Error}");
+                    return new VerificationResult(false, 1, false, false, installTime, tail.ToArray());
+                }
+            }
+
             foreach (var (directory, install) in DependencyInstall.Plan(verifyPath, command, InstallRules))
             {
                 var installed = await RunAsync(install, Path.Combine(verifyPath, directory)).ConfigureAwait(false);
