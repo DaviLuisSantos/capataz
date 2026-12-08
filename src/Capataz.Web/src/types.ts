@@ -17,6 +17,8 @@ export interface WorkerInfo {
   direct: boolean;
   needsPlan: boolean;
   answersInPlace: boolean;
+  healthy?: boolean;
+  circuitOpenUntil?: string | null;
 }
 
 /** How the server routed a prompt. */

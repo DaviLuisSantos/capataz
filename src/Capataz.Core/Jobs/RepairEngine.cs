@@ -26,7 +26,8 @@ public sealed class RepairEngine(
     TimeProvider? clock = null,
     IBudgetGuard? budget = null,
     DependencySync? dependencySync = null,
-    IModelPolicy? policy = null) : IRepairEngine
+    IModelPolicy? policy = null,
+    IWorkerHealth? health = null) : IRepairEngine
 {
     private const string NeedsHuman = "needs_human";
     private const string CancelledReason = "cancelled";
@@ -182,6 +183,7 @@ public sealed class RepairEngine(
             {
                 // A worker that breaks is a failed attempt, so the ladder goes on.
                 log?.LogWarning(e, "Repair worker {Worker} failed on {Branch}.", workerName, request.Branch);
+                health?.RecordFailure(workerName, $"worker error: {e.Message}");
                 return new AttemptResult(null, tokens, cost, [], $"worker error: {e.Message}");
             }
             tokens = work.Tokens;
@@ -190,9 +192,17 @@ public sealed class RepairEngine(
             if (work.Cancelled)
                 throw new OperationCanceledException(ct);
             if (work.TimedOut)
+            {
+                health?.RecordFailure(workerName, "worker timed out");
                 return new AttemptResult(null, tokens, cost, [], "worker timed out");
+            }
             if (work.FailureReason is not null)
+            {
+                health?.RecordFailure(workerName, work.FailureReason);
                 return new AttemptResult(null, tokens, cost, [], $"{WorkerFailures.Denied}: {work.FailureReason}");
+            }
+            if (work.ExitCode == 0)
+                health?.RecordSuccess(workerName);
             // A repair stopped by the step limit still gets its partial work committed and verified: it may be enough,
             // and if not, the next attempt continues from it.
 

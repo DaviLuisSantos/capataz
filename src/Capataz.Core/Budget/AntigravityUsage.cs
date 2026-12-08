@@ -9,7 +9,7 @@ namespace Capataz.Core.Budget;
 /// <see cref="ClaudeUsageReader"/>; each window has <c>Kind</c> "session" (5 hours) or "week" and its model group in
 /// <c>Scope</c>. A null answer from <c>fetch</c> means Antigravity is not configured: no windows and no error.
 /// </summary>
-public sealed class AntigravityUsageReader(Func<CancellationToken, Task<string?>> fetch, TimeProvider time)
+public sealed class AntigravityUsageReader(Func<CancellationToken, Task<string?>> fetch, TimeProvider time) : IUsageSource
 {
     public static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(1);
 
@@ -18,6 +18,8 @@ public sealed class AntigravityUsageReader(Func<CancellationToken, Task<string?>
         await fetch(CancellationToken.None).ConfigureAwait(false) is { } output ? Parse(output) : ([], null, false));
 
     public Task<ClaudeUsageStatus> GetAsync(CancellationToken ct) => _cache.GetAsync(ct);
+
+    public ClaudeUsageStatus? Peek() => _cache.Peek();
 
     /// <summary>Runs the real command and returns its JSON output.</summary>
     public static async Task<string> RunAgyAsync(string executable, string workingDirectory, CancellationToken ct)

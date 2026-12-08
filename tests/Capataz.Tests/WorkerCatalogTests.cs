@@ -167,4 +167,46 @@ public class WorkerCatalogTests
         Assert.Null(entry.QuotaSource);
         Assert.False(entry.Shell || entry.Network || entry.NeedsPlan || entry.Direct || entry.CheapRepair || entry.AnswersInPlace);
     }
+
+    [Fact]
+    public async Task OpenCircuitExcludesWorkerUntilCooldownOrWhenNoOtherRemains()
+    {
+        var health = new WorkerHealthTracker(Options.Create(new CapatazOptions
+        {
+            CircuitBreaker = new CircuitBreakerOptions { Enabled = true, FailureThreshold = 1, CooldownSeconds = 300 },
+        }));
+        health.RecordFailure("dsh", "worker_denied: rm");
+
+        var catalog = new WorkerCatalog(
+            new WorkerRegistry([new Fake("dsh"), new Fake("codex")]),
+            Options.Create(new CapatazOptions()),
+            health: health);
+
+        var result = await catalog.EligibleAsync(["dsh", "codex"], forceClaude: false, CancellationToken.None);
+        Assert.Equal(["codex"], result.Eligible.Select(w => w.Name));
+        Assert.Equal([new WorkerExclusion("dsh", WorkerExclusions.CircuitOpen)], result.Excluded);
+
+        var single = await catalog.EligibleAsync(["dsh"], forceClaude: false, CancellationToken.None);
+        Assert.Equal(["dsh"], single.Eligible.Select(w => w.Name));
+        Assert.Empty(single.Excluded);
+    }
+
+    [Fact]
+    public void InfersAntigravityQuotaSourceFromAgyExecutable()
+    {
+        var options = new CapatazOptions
+        {
+            Workers =
+            {
+                ["antigravity"] = new WorkerEntryOptions
+                {
+                    QuotaScope = "Claude",
+                    Command = new CommandWorkerOptions { Executable = "agy" },
+                },
+            },
+        };
+        var entry = Catalog(options).Get("antigravity");
+        Assert.Equal("antigravity", entry.QuotaSource);
+        Assert.Equal("Claude", entry.QuotaScope);
+    }
 }

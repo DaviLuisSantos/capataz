@@ -26,10 +26,10 @@ public sealed class RouteSignalsProvider(
             // A Claude limit restricted to one model (with a scope) does not exhaust the worker; Codex has no scopes.
             Func<ClaudeUsageWindow, string> name = string.Equals(sourceName, ClaudeSource, StringComparison.OrdinalIgnoreCase)
                 ? w => w.Kind
-                : w => w.ResetsText ?? w.Kind;
+                : w => w.Scope is { Length: > 0 } s ? $"{s} ({w.Kind})" : w.ResetsText ?? w.Kind;
             var users = workers.Where(w => string.Equals(w.QuotaSource, sourceName, StringComparison.OrdinalIgnoreCase));
             foreach (var worker in users)
-                Add(quotas, worker.Name, source, name);
+                Add(quotas, worker.Name, worker.QuotaScope, source, name);
         }
 
         IReadOnlyList<HistorySignal> runs = [];
@@ -45,12 +45,27 @@ public sealed class RouteSignalsProvider(
         return new RouteSignals(quotas, runs);
     }
 
-    /// <summary>Adds the most used window without a scope, when the source has one.</summary>
-    private static void Add(List<QuotaSignal> quotas, string worker, IUsageSource source, Func<ClaudeUsageWindow, string> name)
+    /// <summary>Adds the most used window matching <paramref name="scope"/>, or unscoped when omitted.</summary>
+    private static void Add(
+        List<QuotaSignal> quotas, string worker, string? scope, IUsageSource source, Func<ClaudeUsageWindow, string> name)
     {
         try
         {
-            if (source.Peek()?.Windows.Where(w => w.Scope is null).MaxBy(w => w.UsedPercent) is { } window)
+            var all = source.Peek()?.Windows;
+            if (all is null || all.Count == 0)
+                return;
+            ClaudeUsageWindow? window = null;
+            if (!string.IsNullOrWhiteSpace(scope))
+            {
+                var wanted = scope.Trim();
+                window = all.Where(w => w.Scope is { } s
+                    && (string.Equals(s, wanted, StringComparison.OrdinalIgnoreCase)
+                        || s.Contains(wanted, StringComparison.OrdinalIgnoreCase)))
+                    .MaxBy(w => w.UsedPercent);
+            }
+            window ??= all.Where(w => w.Scope is null).MaxBy(w => w.UsedPercent)
+                ?? (string.IsNullOrWhiteSpace(scope) ? all.MaxBy(w => w.UsedPercent) : null);
+            if (window is not null)
                 quotas.Add(new QuotaSignal(worker, window.UsedPercent, name(window), window.ResetsAt));
         }
         catch (Exception)

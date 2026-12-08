@@ -47,6 +47,9 @@ public static class WorkerFailures
     /// <summary>Prefix of a task failure caused by the worker's step limit; the partial work is committed on the branch.</summary>
     public const string MaxSteps = "max_steps";
 
+    /// <summary>Prefix of a failure caused by repeated tool/output loops or inactivity.</summary>
+    public const string Stuck = "stuck_loop";
+
     /// <summary>Warning of a task delivered although the worker hit its step limit.</summary>
     public const string StepLimitWarning = "step limit reached: partial work delivered";
 }

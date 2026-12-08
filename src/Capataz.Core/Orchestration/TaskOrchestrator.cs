@@ -27,7 +27,8 @@ public sealed class TaskOrchestrator(
     TimeProvider time,
     ILogger<TaskOrchestrator> logger,
     DependencySync? dependencySync = null,
-    SharedWorktreePool? sharedWorktrees = null)
+    SharedWorktreePool? sharedWorktrees = null,
+    IWorkerHealth? health = null)
 {
     public async Task RunAsync(string taskId, CancellationToken cancellationToken, CancellationToken shutdownToken)
     {
@@ -110,20 +111,35 @@ public sealed class TaskOrchestrator(
         var activities = new WorkerActivityParser();
         await using (var log = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
         {
-            result = await worker.RunAsync(
-                worktreePath,
-                state.Prompt,
-                timeout,
-                async line =>
-                {
-                    await log.WriteAsync(line).ConfigureAwait(false);
-                    PublishOutput(state, EventTypes.WorkerOutput, line);
-                    if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
-                        PublishActivity(state, activity);
-                },
-                cancellationToken,
-                state.Model is null && state.Effort is null ? null : new WorkerSettings(state.Model, state.Effort)).ConfigureAwait(false);
+            try
+            {
+                result = await worker.RunAsync(
+                    worktreePath,
+                    state.Prompt,
+                    timeout,
+                    async line =>
+                    {
+                        await log.WriteAsync(line).ConfigureAwait(false);
+                        PublishOutput(state, EventTypes.WorkerOutput, line);
+                        if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
+                            PublishActivity(state, activity);
+                    },
+                    cancellationToken,
+                    state.Model is null && state.Effort is null ? null : new WorkerSettings(state.Model, state.Effort)).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                health?.RecordFailure(worker.Name, $"worker error: {ex.Message}");
+                throw;
+            }
         }
+
+        if (result.TimedOut)
+            health?.RecordFailure(worker.Name, "worker timed out");
+        else if (result.FailureReason is not null)
+            health?.RecordFailure(worker.Name, result.FailureReason);
+        else if (!result.Cancelled && result.ExitCode == 0)
+            health?.RecordSuccess(worker.Name);
 
         await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(
             result.ExitCode,
