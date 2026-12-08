@@ -118,7 +118,7 @@ public sealed class JobRunner(
             else
             {
                 var reason = $"{result.FailureReason ?? "job failed"}; completed: [{string.Join(", ", result.Completed)}]";
-                if (result.FailureKind != JobScheduler.BudgetExceeded)
+                if (result.FailureKind is not (JobScheduler.BudgetExceeded or WorkerFailures.OutOfCredit))
                     await EscalateAsync(jobId, job, reason, []).ConfigureAwait(false);
                 await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed, result.FailureKind)).ConfigureAwait(false);
             }

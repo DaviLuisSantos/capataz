@@ -157,6 +157,12 @@ public sealed class JobScheduler(
             || reason.StartsWith(WorkerFailures.Denied, StringComparison.Ordinal)
             || reason.Contains(NoChangesMarker, StringComparison.Ordinal));
 
+    /// <summary>A rejected build is the user's code, whatever its output says.</summary>
+    private static bool IsOutOfCredit(SubtaskOutcome outcome) =>
+        outcome.Reason is { } reason
+        && !reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal)
+        && WorkerFailures.SaysOutOfCredit(reason);
+
     private const int MaxFailovers = 2;
 
     private static bool ShouldFailover(SubtaskOutcome outcome, JobCreated job)
@@ -243,6 +249,9 @@ public sealed class JobScheduler(
                 };
             }
 
+            // No other worker took over an empty account: a repair would only reach Claude for a subtask that never ran.
+            if (!outcome.Succeeded && !ct.IsCancellationRequested && IsOutOfCredit(outcome))
+                return new Attempt(outcome, null, WorkerFailures.OutOfCredit);
             if (outcome.Succeeded || job.Question || !IsRepairable(outcome) || ct.IsCancellationRequested)
                 return new Attempt(outcome, null);
             return new Attempt(await RepairAsync(request, outcome, ct).ConfigureAwait(false), null);

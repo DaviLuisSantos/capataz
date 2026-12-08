@@ -156,7 +156,7 @@ public sealed class DirectAnswerer(
             return null;
         }
 
-        return new DirectAnswerOutcome(answer, failure);
+        return new DirectAnswerOutcome(answer, failure, WorkerFailures.SaysOutOfCredit(failure) ? WorkerFailures.OutOfCredit : null);
     }
 
     private async Task<bool> HasFailoverCandidateAsync(JobCreated job, string failedWorker, CancellationToken ct)
