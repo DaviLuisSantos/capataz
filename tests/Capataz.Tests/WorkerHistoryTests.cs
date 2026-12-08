@@ -59,6 +59,10 @@ public class WorkerHistoryTests
     private static async Task<HistorySignal?> ThisRepoAsync(WorkerHistory history) =>
         (await history.GetAsync(Repo, CancellationToken.None)).SingleOrDefault(s => s.ThisRepo);
 
+    /// <summary>The signals without their Wilson interval, which depends on the exact age of each run.</summary>
+    private static IEnumerable<HistorySignal> Counts(IEnumerable<HistorySignal> signals) =>
+        signals.Select(s => s with { WilsonLow = 0, WilsonHigh = 1 });
+
     [Fact]
     public async Task An_approved_task_is_a_success()
     {
@@ -69,7 +73,7 @@ public class WorkerHistoryTests
 
         Assert.Equal(
             [new HistorySignal("codex", false, true, 1, 1, 1000), new HistorySignal("codex", false, false, 1, 1, 1000)],
-            signals);
+            Counts(signals));
     }
 
     [Fact]
@@ -90,6 +94,11 @@ public class WorkerHistoryTests
     [InlineData("max_steps: step limit reached", true)]
     [InlineData("Worker finished without changing any file.", false)]
     [InlineData("Worker exited with code 2 without changing any file.", false)]
+    [InlineData("Worker exited with code 1: it stopped without changing any file", true)]
+    [InlineData("Worker exited with code 1 without an answer.", true)]
+    [InlineData("Worker finished without an answer.", true)]
+    [InlineData("stuck_loop: the same command repeated", false)]
+    [InlineData("worker_denied: permission denied", false)]
     public async Task Worker_failures_are_counted(string reason, bool question)
     {
         using var env = await UsageEnv.CreateAsync(Now);
@@ -106,7 +115,6 @@ public class WorkerHistoryTests
     [InlineData("Unexpected error: boom", false)]
     [InlineData("merge conflict with capataz/a: x.cs", false)]
     [InlineData("Unknown worker 'codex'.", false)]
-    [InlineData("Worker exited with code 1: it stopped without changing any file", true)]
     public async Task Other_failures_are_not_counted(string reason, bool question)
     {
         using var env = await UsageEnv.CreateAsync(Now);
@@ -218,7 +226,7 @@ public class WorkerHistoryTests
                 new HistorySignal("codex", true, true, 2, 2, 20),
                 new HistorySignal("dsh", false, true, 1, 1, 7),
             ],
-            signals.Where(s => s.ThisRepo));
+            Counts(signals.Where(s => s.ThisRepo)));
     }
 
     [Fact]
@@ -260,7 +268,7 @@ public class WorkerHistoryTests
 
         var signals = await History(env, minRuns: 3).GetAsync(Repo, CancellationToken.None);
 
-        Assert.Equal([new HistorySignal("codex", false, false, 3, 3, 1000)], signals);
+        Assert.Equal([new HistorySignal("codex", false, false, 3, 3, 1000)], Counts(signals));
     }
 
     [Theory]
@@ -277,7 +285,61 @@ public class WorkerHistoryTests
 
         Assert.Equal(
             [new HistorySignal("codex", false, true, 1, 1, 1000), new HistorySignal("codex", false, false, 2, 1, 1000)],
-            signals);
+            Counts(signals));
+    }
+
+    [Fact]
+    public async Task Older_runs_weigh_less_and_the_signal_carries_the_wilson_interval()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        // One half-life old: each weighs 0.5.
+        await RunAsync(env, new TaskCompleted(false), at: Now.AddDays(-21));
+        await RunAsync(env, new TaskCompleted(false), at: Now.AddDays(-21));
+        await RunAsync(env, Approved, at: Now);
+
+        var signal = await ThisRepoAsync(History(env));
+
+        var (low, high) = ArmStatistics.Wilson(1, 2);
+        Assert.Equal((2, 1), (signal!.Runs, signal.Succeeded));
+        Assert.Equal(low, signal.WilsonLow, 6);
+        Assert.Equal(high, signal.WilsonHigh, 6);
+    }
+
+    [Fact]
+    public async Task An_error_while_the_worker_ran_is_a_failure()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        env.Time.Now = Now.AddHours(-1);
+        await env.Store.AppendAsync("t", EventTypes.TaskCreated, new TaskCreated(Repo, "change it", "codex", null, 60, "main", "abc"));
+        await env.Store.AppendAsync("t", EventTypes.WorkerStarted, new WorkerStarted("codex"));
+        await env.Store.AppendAsync("t", EventTypes.TaskFailed, new TaskFailed("Unexpected error: boom"));
+
+        var signal = await ThisRepoAsync(History(env));
+
+        Assert.Equal((1, 0), (signal!.Runs, signal.Succeeded));
+    }
+
+    [Fact]
+    public async Task Observations_describe_each_executed_task()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        var at = Now.AddDays(-40);
+        env.Time.Now = at;
+        await env.Store.AppendAsync("t", EventTypes.TaskCreated,
+            new TaskCreated(Repo, "change it", "codex", null, 60, "main", "abc", Model: "GPT-5"));
+        await env.Store.AppendAsync("t", EventTypes.WorkerStarted, new WorkerStarted("codex"));
+        await env.Store.AppendAsync("t", EventTypes.WorkerFinished, new WorkerFinished(1, null, 2500, false, false, null, 0.25m));
+        await env.Store.AppendAsync("t", EventTypes.TaskFailed, new TaskFailed("Worker exited with code 1 without changing any file."));
+        var history = History(env);
+
+        // HistoryDays only limits the signals; the observations are cut by the caller.
+        var observations = await history.ObservationsAsync(at, CancellationToken.None);
+
+        Assert.Equal(
+            [new ArmObservation("codex:gpt-5", "codex", "GPT-5", "change", ArmStatistics.RepoKey(Repo), false, 0.25m, 2500, at)],
+            observations);
+        Assert.Empty(await history.ObservationsAsync(at.AddSeconds(1), CancellationToken.None));
+        Assert.Empty(await history.GetAsync(Repo, CancellationToken.None));
     }
 
     [Fact]

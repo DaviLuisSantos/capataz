@@ -519,6 +519,24 @@ public sealed class CliRunner(
         stdout.WriteLine($"pronto para ligar: {(r.ReadyToEnable ? "sim" : "não")} " +
             $"(critério: {AdvisorReportService.MinDecisions}+ decisões, concordância de {Percent(AdvisorReportService.MinRate)} ou mais " +
             "e nenhum claude sobre worker mais barato)");
+        if (r.OffPolicy is { } offPolicy)
+            WriteOffPolicy(offPolicy);
+    }
+
+    private void WriteOffPolicy(OffPolicyReport r)
+    {
+        stdout.WriteLine($"Off-policy: {r.Logged} decisões aplicadas pelo bandit");
+        stdout.WriteLine("  por braço (sucesso, intervalo de Wilson, custo médio):");
+        foreach (var arm in r.Arms)
+            stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"    {arm.Arm}: n={arm.N}, {Percent(arm.Rate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], US$ {arm.MeanCostUsd:0.0000}"));
+        stdout.WriteLine("  estimativas por política (SNIPS, DR, ESS):");
+        foreach (var e in r.Estimates)
+            stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"    {e.Policy}: SNIPS {e.Snips:0.00}, DR {e.DoublyRobust:0.00}, ESS {e.Ess:0.0}{(e.Ess < OffPolicy.MinEss ? " (!)" : "")}"));
+        if (r.Estimates.Any(e => e.Ess < OffPolicy.MinEss))
+            stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"  aviso: (!) ESS < {OffPolicy.MinEss:0}, amostra pequena demais para confiar na estimativa"));
     }
 
     /// <summary>Rounded down, so a rate below the criterion never shows as having reached it.</summary>

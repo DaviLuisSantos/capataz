@@ -1,0 +1,195 @@
+using Capataz.Core.Stats;
+using Capataz.Core.Workers;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>One arm to choose from. QuotaPressure: 0..1 between WarnAtPercent and AvoidAtPercent.</summary>
+public sealed record ArmCandidate(string ArmId, string Worker, string? Model, double EstimatedCostUsd,
+    double EstimatedDurationSec, double QuotaPressure);
+
+/// <summary>The sampled arm and the probability every arm had of being sampled.</summary>
+public sealed record BanditSelection(ArmCandidate Chosen, IReadOnlyDictionary<string, double> Propensities,
+    IReadOnlyDictionary<string, (double Mean, double WilsonLow, double EffN)> Diagnostics);
+
+/// <summary>
+/// Hierarchical Beta Thompson sampling (global, then kind, then repository and kind): each scope's posterior mean is the
+/// prior of the next, with the strength of <c>priorKappa</c> observations. Utility is the sampled success rate less
+/// cost, duration and quota pressure.
+/// </summary>
+public sealed class HierarchicalBanditSelector(
+    double priorKappa = 6.0,
+    double lambdaPerUsd = 1.5,
+    double muPerSec = 0.0005,
+    double quotaPenalty = 0.25,
+    double exploreFloor = 0.05,
+    int samples = 1000)
+{
+    private const double MinShape = 1e-6;
+
+    /// <summary>
+    /// The arm is drawn from the propensities (never their maximum), so the logged probability is the one used.
+    /// <paramref name="arms"/> must have distinct ids; <paramref name="statsForScope"/> returns decayed counts.
+    /// </summary>
+    public BanditSelection Select(
+        IReadOnlyList<ArmCandidate> arms,
+        Func<string, string, (double S, double F)> statsForScope,
+        string repoKey,
+        string taskKind,
+        Random rng)
+    {
+        if (arms.Count == 0)
+            throw new ArgumentException("No arm to choose from.", nameof(arms));
+
+        string[] scopes = ["global", $"kind:{taskKind}", $"repo:{repoKey}|kind:{taskKind}"];
+        var posteriors = new (double A, double B)[arms.Count];
+        var penalties = new double[arms.Count];
+        var diagnostics = new Dictionary<string, (double, double, double)>(arms.Count);
+
+        for (var i = 0; i < arms.Count; i++)
+        {
+            double mean = 0.5, kappa = 2.0, a = 1, b = 1, effective = 0;
+            foreach (var scope in scopes)
+            {
+                var (s, f) = statsForScope(arms[i].ArmId, scope);
+                a = Math.Max(MinShape, mean * kappa + s);
+                b = Math.Max(MinShape, (1 - mean) * kappa + f);
+                mean = a / (a + b);
+                kappa = priorKappa;
+                effective = s + f;
+            }
+
+            posteriors[i] = (a, b);
+            penalties[i] = lambdaPerUsd * arms[i].EstimatedCostUsd
+                + muPerSec * arms[i].EstimatedDurationSec
+                + quotaPenalty * arms[i].QuotaPressure;
+            diagnostics[arms[i].ArmId] = (mean, ArmStatistics.Wilson(mean * effective, effective).Low, effective);
+        }
+
+        var draws = Math.Max(1, samples);
+        var wins = new int[arms.Count];
+        for (var draw = 0; draw < draws; draw++)
+        {
+            var best = 0;
+            var bestScore = double.NegativeInfinity;
+            for (var i = 0; i < arms.Count; i++)
+            {
+                var score = SampleBeta(posteriors[i].A, posteriors[i].B, rng) - penalties[i];
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = i;
+                }
+            }
+
+            wins[best]++;
+        }
+
+        var floor = Math.Clamp(exploreFloor, 0, 1);
+        var probabilities = new double[arms.Count];
+        var propensities = new Dictionary<string, double>(arms.Count);
+        for (var i = 0; i < arms.Count; i++)
+        {
+            probabilities[i] = (1 - floor) * (wins[i] / (double)draws) + floor / arms.Count;
+            propensities[arms[i].ArmId] = probabilities[i];
+        }
+
+        return new BanditSelection(arms[SampleCategorical(probabilities, rng)], propensities, diagnostics);
+    }
+
+    private static double SampleBeta(double a, double b, Random rng)
+    {
+        double x = SampleGamma(a, rng), y = SampleGamma(b, rng);
+        var sum = x + y;
+        // Tiny shapes can underflow both draws; the distribution is then all at 0 and 1.
+        return sum > 0 ? x / sum : rng.NextDouble() < a / (a + b) ? 1 : 0;
+    }
+
+    /// <summary>Marsaglia and Tsang.</summary>
+    private static double SampleGamma(double shape, Random rng)
+    {
+        if (shape < 1)
+            return SampleGamma(shape + 1, rng) * Math.Pow(rng.NextDouble(), 1 / shape);
+
+        double d = shape - 1.0 / 3.0, c = 1 / Math.Sqrt(9 * d);
+        while (true)
+        {
+            var z = Math.Sqrt(-2 * Math.Log(1 - rng.NextDouble())) * Math.Cos(2 * Math.PI * rng.NextDouble());
+            var t = 1 + c * z;
+            if (t <= 0)
+                continue;
+            var v = t * t * t;
+            var u = rng.NextDouble();
+            if (u < 1 - 0.0331 * z * z * z * z || Math.Log(u) < 0.5 * z * z + d * (1 - v + Math.Log(v)))
+                return d * v;
+        }
+    }
+
+    private static int SampleCategorical(double[] probabilities, Random rng)
+    {
+        double u = rng.NextDouble(), accumulated = 0;
+        for (var i = 0; i < probabilities.Length - 1; i++)
+        {
+            accumulated += probabilities[i];
+            if (u < accumulated)
+                return i;
+        }
+
+        return probabilities.Length - 1;
+    }
+}
+
+/// <summary>Builds the arms of the eligible workers, with their past runs and quota, and asks the selector.</summary>
+public sealed class BanditAdvisor(IArmStatsSource source, IOptions<CapatazOptions> options, TimeProvider time)
+{
+    /// <summary>Null when no worker can be an arm. Workers with Direct are never one.</summary>
+    public async Task<BanditTrace?> SuggestAsync(IReadOnlyList<WorkerEntry> eligible, RouteSignals signals, string repoKey,
+        string taskKind, int promptChars, bool apply, Random rng, CancellationToken ct)
+    {
+        var arms = eligible
+            .Where(w => !w.Direct)
+            .SelectMany(w => w.Models.DefaultIfEmpty<string?>(null).Select(m => (Worker: w, Model: m)))
+            .DistinctBy(a => ArmIds.Of(a.Worker.Name, a.Model))
+            .ToList();
+        if (arms.Count == 0)
+            return null;
+
+        var router = options.Value.Router;
+        var now = time.GetUtcNow();
+        var observations = await source.ObservationsAsync(now - TimeSpan.FromDays(router.HistoryDays), ct).ConfigureAwait(false);
+        var stats = ScopedArmStats.Build(observations, now, router.HalfLifeDays);
+
+        var candidates = arms.Select(a =>
+        {
+            var id = ArmIds.Of(a.Worker.Name, a.Model);
+            return new ArmCandidate(id, a.Worker.Name, a.Model, stats.MeanCostUsd(id), stats.MeanDurationSec(id),
+                QuotaPressure(a.Worker, signals.Quotas, router));
+        }).ToList();
+
+        var bandit = router.Bandit;
+        var selector = new HierarchicalBanditSelector(bandit.PriorKappa, bandit.LambdaPerUsd, bandit.MuPerSec,
+            bandit.QuotaPenalty, bandit.ExploreFloor, bandit.Samples);
+        var selection = selector.Select(candidates, stats.Get, repoKey, taskKind, rng);
+
+        return new BanditTrace(bandit.PolicyVersion, candidates.Select(c => c.ArmId).ToList(), selection.Propensities,
+            selection.Chosen.ArmId, selection.Propensities[selection.Chosen.ArmId], apply, taskKind, repoKey, promptChars);
+    }
+
+    /// <summary>0 up to WarnAtPercent, 1 from AvoidAtPercent on, linear between; 0 without a quota reading.</summary>
+    private static double QuotaPressure(WorkerEntry worker, IReadOnlyList<QuotaSignal> quotas, RouterOptions router)
+    {
+        if (worker.QuotaSource is not { } quotaSource)
+            return 0;
+        if ((UsedBy(quotas, worker.Name) ?? UsedBy(quotas, quotaSource)) is not { } used)
+            return 0;
+
+        var range = router.AvoidAtPercent - router.WarnAtPercent;
+        return range > 0
+            ? Math.Clamp((used - router.WarnAtPercent) / range, 0, 1)
+            : used >= router.AvoidAtPercent ? 1 : 0;
+    }
+
+    private static double? UsedBy(IReadOnlyList<QuotaSignal> quotas, string name) => quotas
+        .Where(q => string.Equals(q.Worker, name, StringComparison.OrdinalIgnoreCase))
+        .Max(q => (double?)q.UsedPercent);
+}

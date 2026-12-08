@@ -1,4 +1,5 @@
 using Capataz.Core.Events;
+using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
@@ -11,7 +12,7 @@ public sealed record AdvisorDivergence(string JobId, DateTimeOffset At, string S
 
 /// <summary>ReadyToEnable = Decisions >= 20 &amp;&amp; Rate >= 0.8 &amp;&amp; ClaudeOverCheap == 0.</summary>
 public sealed record AdvisorReport(int Decisions, int Agreed, double Rate, int ClaudeOverCheap, bool ReadyToEnable,
-    IReadOnlyList<RuleAgreement> ByRule, IReadOnlyList<AdvisorDivergence> Divergences);
+    IReadOnlyList<RuleAgreement> ByRule, IReadOnlyList<AdvisorDivergence> Divergences, OffPolicyReport? OffPolicy = null);
 
 public interface IAdvisorReportService
 {
@@ -22,6 +23,7 @@ public interface IAdvisorReportService
 /// Compares the advice recorded on each job created in the period with what was chosen. A choice fixed by the request
 /// (named workers, or no router decision at all) always counts; a routed one counts only if its job completed.
 /// Plan-only jobs and escalations (not a request of their own) never count.
+/// The off-policy block uses only the decisions the bandit applied, and keeps the failed and cancelled jobs.
 /// </summary>
 public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOptions> options) : IAdvisorReportService
 {
@@ -34,8 +36,11 @@ public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOpti
     {
         var created = await store.ReadByTypesAsync([JobEventTypes.JobCreated], from, to, ct).ConfigureAwait(false);
         // A job created near the end of the period may complete after it.
-        var completed = (await store
-                .ReadByTypesAsync([JobEventTypes.JobCompleted], from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false))
+        var outcomes = await store.ReadByTypesAsync(
+            [JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled, JobEventTypes.JobResumed],
+            from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+        var completed = outcomes
+            .Where(e => e.Type == JobEventTypes.JobCompleted)
             .Select(e => e.TaskId)
             .ToHashSet(StringComparer.Ordinal);
 
@@ -78,7 +83,108 @@ public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOpti
         return new AdvisorReport(decisions, agreed, rate, claudeOverCheap,
             decisions >= MinDecisions && rate >= MinRate && claudeOverCheap == 0,
             byRule.Select(r => new RuleAgreement(r.Key, r.Value.Decisions, r.Value.Agreed)).ToList(),
-            divergences);
+            divergences,
+            await OffPolicyAsync(created, outcomes, from, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>Null without any applied bandit decision whose job has ended.</summary>
+    private async Task<OffPolicyReport?> OffPolicyAsync(IReadOnlyList<TaskEvent> created, IReadOnlyList<TaskEvent> outcomes,
+        DateTimeOffset from, CancellationToken ct)
+    {
+        // A job resumed after failing is still running until it ends again.
+        var last = outcomes.GroupBy(e => e.TaskId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.MaxBy(e => e.Id)!.Type, StringComparer.Ordinal);
+
+        var ended = new List<(TaskEvent Event, BanditTrace Trace, bool Success)>();
+        foreach (var e in created)
+        {
+            var job = e.GetPayload<JobCreated>();
+            // In a planned job the lead picks the worker of each subtask, so the bandit's arm is not what ran.
+            if (job.PlanOnly || !job.SkipPlan || job.EscalatedFrom is not null
+                || job.Decision?.Bandit is not { Applied: true } trace)
+                continue;
+            if (!last.TryGetValue(e.TaskId, out var type) || type == JobEventTypes.JobResumed)
+                continue;
+            ended.Add((e, trace, type == JobEventTypes.JobCompleted));
+        }
+
+        if (ended.Count == 0)
+            return null;
+
+        var costs = await JobCostsAsync(from, ct).ConfigureAwait(false);
+        var log = new List<LoggedDecision>(ended.Count);
+        var context = new Dictionary<LoggedDecision, string>(ReferenceEqualityComparer.Instance);
+        var observations = new List<ArmObservation>(ended.Count);
+        foreach (var (e, trace, success) in ended)
+        {
+            var arm = trace.SuggestedArm.ToLowerInvariant();
+            var eligible = trace.EligibleArms.Select(a => a.ToLowerInvariant()).Append(arm)
+                .Distinct(StringComparer.Ordinal).ToList();
+            var decision = new LoggedDecision(arm, trace.SuggestedPropensity, success ? 1 : 0, eligible);
+            log.Add(decision);
+            context[decision] = $"kind:{trace.TaskKind}";
+            var (worker, model) = ArmIds.Parse(arm);
+            observations.Add(new ArmObservation(arm, worker, model, trace.TaskKind, trace.RepoKey, success,
+                costs.TryGetValue(e.TaskId, out var cost) ? cost : null, 0, e.OccurredAt));
+        }
+
+        var stats = ScopedArmStats.Build(observations, observations.Max(o => o.At), options.Value.Router.HalfLifeDays);
+
+        // r̂: mean of the decayed Beta(1 + successes, 1 + failures) of the arm for this kind of task.
+        double RewardModel(LoggedDecision d, string arm)
+        {
+            var (s, f) = stats.Get(arm, context[d]);
+            return (s + 1) / (s + f + 2);
+        }
+
+        var summaries = observations.GroupBy(o => o.ArmId, StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g =>
+            {
+                var n = g.Count();
+                var successes = g.Count(o => o.Success);
+                var (low, high) = ArmStatistics.Wilson(successes, n);
+                var meanCost = g.Where(o => o.CostUsd is not null).Select(o => (double)o.CostUsd!.Value)
+                    .DefaultIfEmpty(0).Average();
+                return new ArmSummary(g.Key, n, (double)successes / n, low, high, meanCost);
+            })
+            .ToList();
+
+        PolicyEstimate Estimate(string name, IReadOnlyList<LoggedDecision> over, Func<LoggedDecision, string, double> policy) =>
+            new(name, OffPolicy.Snips(over, policy), OffPolicy.DoublyRobust(over, policy, RewardModel),
+                OffPolicy.Ess(over, policy));
+
+        // "Always X" is judged only where X could have been chosen.
+        var estimates = log.SelectMany(d => d.EligibleArms)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .Select(arm => Estimate($"sempre {arm}", log.Where(d => d.EligibleArms.Contains(arm)).ToList(),
+                (_, a) => a == arm ? 1 : 0))
+            .ToList();
+
+        var greedy = log.ToDictionary(d => d, d => d.EligibleArms.MaxBy(a => RewardModel(d, a))!,
+            (IEqualityComparer<LoggedDecision>)ReferenceEqualityComparer.Instance);
+        estimates.Add(Estimate("greedy-média", log, (d, a) => a == greedy[d] ? 1 : 0));
+
+        return new OffPolicyReport(log.Count, summaries, estimates);
+    }
+
+    /// <summary>Reported cost of each job: its worker runs and repairs.</summary>
+    private async Task<Dictionary<string, decimal>> JobCostsAsync(DateTimeOffset from, CancellationToken ct)
+    {
+        var events = await store.ReadByTypesAsync([EventTypes.WorkerFinished, JobEventTypes.RepairFinished],
+            from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+        var costs = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        foreach (var e in events)
+        {
+            var cost = e.Type == EventTypes.WorkerFinished
+                ? e.GetPayload<WorkerFinished>().EstimatedCostUsd
+                : e.GetPayload<RepairFinished>().CostUsd;
+            if (e.JobId is { } jobId && cost is { } value)
+                costs[jobId] = costs.GetValueOrDefault(jobId) + value;
+        }
+
+        return costs;
     }
 
     private bool IsClaudeOverCheap(string suggested, string chosen)

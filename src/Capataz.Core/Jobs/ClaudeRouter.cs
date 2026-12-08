@@ -509,12 +509,14 @@ public sealed class ClaudeRouter(
         if (history.Count > 0)
         {
             p.AppendLine();
-            p.AppendLine("Past runs of each worker (successful/total, median duration):");
+            p.AppendLine("Past runs of each worker (successful/total weighted by age, 95% Wilson interval, median duration):");
             foreach (var h in history)
             {
                 var kind = h.Question ? "questions" : "changes";
                 var scope = h.ThisRepo ? "this repository" : "all repositories";
-                p.AppendLine($"- {h.Worker}, {kind}, {scope}: {h.Succeeded}/{h.Runs} ok, median {Duration(h.MedianDurationMs)}");
+                var interval = string.Create(CultureInfo.InvariantCulture,
+                    $"Wilson {h.WilsonLow * 100:0}–{h.WilsonHigh * 100:0}%");
+                p.AppendLine($"- {h.Worker}, {kind}, {scope}: {h.Succeeded}/{h.Runs} ok ({interval}), median {Duration(h.MedianDurationMs)}");
             }
             p.AppendLine("Use this history to choose: compare runs of the same kind as this request, this repository first.");
         }

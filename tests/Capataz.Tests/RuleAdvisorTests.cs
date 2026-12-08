@@ -1,5 +1,6 @@
 using Capataz.Core;
 using Capataz.Core.Jobs;
+using Capataz.Core.Stats;
 using Capataz.Core.Workers;
 
 namespace Capataz.Tests;
@@ -89,11 +90,17 @@ public class RuleAdvisorTests
         Assert.Null(suggestion.Effort);
     }
 
+    private static HistorySignal Past(bool question, bool thisRepo, int runs, int succeeded)
+    {
+        var (low, high) = ArmStatistics.Wilson(succeeded, runs);
+        return new HistorySignal("dsh", question, thisRepo, runs, succeeded, 1000, low, high);
+    }
+
     [Fact]
     public void Bad_history_of_the_same_kind_in_this_repository_changes_the_worker()
     {
         var suggestion = Suggest("fix the typo",
-            new RouteSignals([], [new HistorySignal("dsh", Question: false, ThisRepo: true, Runs: 3, Succeeded: 1, 1000)]));
+            new RouteSignals([], [Past(question: false, thisRepo: true, runs: 10, succeeded: 1)]));
 
         Assert.Equal("codex", suggestion.Worker);
         Assert.EndsWith("+worker.history", suggestion.Rule);
@@ -102,12 +109,14 @@ public class RuleAdvisorTests
     [Theory]
     [InlineData(false, true, 2, 0)] // too few runs
     [InlineData(false, true, 4, 2)] // half succeeded
+    [InlineData(false, true, 3, 1)] // one in three is not enough evidence
+    [InlineData(false, true, 3, 0)] // nor three failures
     [InlineData(false, false, 5, 0)] // other repositories
     [InlineData(true, true, 5, 0)] // other kind
     public void Other_history_keeps_the_cheapest(bool question, bool thisRepo, int runs, int succeeded)
     {
         var suggestion = Suggest("fix the typo",
-            new RouteSignals([], [new HistorySignal("dsh", question, thisRepo, runs, succeeded, 1000)]));
+            new RouteSignals([], [Past(question, thisRepo, runs, succeeded)]));
 
         Assert.Equal("dsh", suggestion.Worker);
     }

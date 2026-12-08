@@ -126,12 +126,14 @@ public static partial class RuleAdvisor
         worker.QuotaSource is { } source
         && quotas.Any(q => (Is(q.Worker, worker.Name) || Is(q.Worker, source)) && q.UsedPercent >= warnAtPercent);
 
-    /// <summary>Under half of success in runs of the same kind in this repository.</summary>
+    /// <summary>
+    /// Under half of success in runs of the same kind in this repository, even at the top of the Wilson interval, so a
+    /// few unlucky runs do not ban a worker.
+    /// </summary>
     private static bool OftenFails(WorkerEntry worker, IReadOnlyList<HistorySignal> history, bool question)
     {
         var same = history.Where(h => h.ThisRepo && h.Question == question && Is(h.Worker, worker.Name)).ToList();
-        var runs = same.Sum(h => h.Runs);
-        return runs >= MinHistoryRuns && same.Sum(h => h.Succeeded) * 2 < runs;
+        return same.Sum(h => h.Runs) >= MinHistoryRuns && same.All(h => h.WilsonHigh < 0.5);
     }
 
     private static bool Is(string worker, string name) => string.Equals(worker, name, StringComparison.OrdinalIgnoreCase);

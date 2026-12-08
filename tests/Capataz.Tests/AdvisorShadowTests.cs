@@ -1,6 +1,7 @@
 using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
+using Capataz.Core.Stats;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -10,10 +11,14 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
 
-/// <summary>The rule advisor on new jobs: recorded only (shadow), absent (off) or in the router's place (on).</summary>
+/// <summary>
+/// The rule advisor on new jobs: recorded only (shadow), absent (off) or in the router's place (on); and the bandit,
+/// recorded only (shadow) or picking the worker (bandit).
+/// </summary>
 public sealed class AdvisorShadowTests : IAsyncLifetime
 {
     private const string Question = "What is pending in the system?";
+    private const string BanditPick = "bandit-pick";
 
     private readonly CapatazFactory _factory = new();
     private readonly FakeRouter _router = new();
@@ -43,8 +48,35 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// Past runs that leave the bandit a single choice: <see cref="BanditPick"/> always succeeded for free, and every
+    /// other worker failed at a cost no sampled success rate makes up for.
+    /// </summary>
+    private sealed class FakeArmStats(Func<IReadOnlyList<WorkerEntry>> workers) : IArmStatsSource
+    {
+        public Task<IReadOnlyList<ArmObservation>> ObservationsAsync(DateTimeOffset since, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ArmObservation>>(workers()
+                .SelectMany(w => w.Models.DefaultIfEmpty<string?>(null).Select(m => (w.Name, Model: m)))
+                .Select(a => new ArmObservation(ArmIds.Of(a.Name, a.Model), a.Name, a.Model, "question", "",
+                    Success: a.Name == BanditPick, CostUsd: a.Name == BanditPick ? 0m : 100m, DurationMs: 1000,
+                    At: DateTimeOffset.UtcNow))
+                .ToList());
+    }
+
+    /// <summary>
+    /// Adds the worker neither the router nor the rules pick, and makes the bandit choose it without exploring.
+    /// </summary>
+    private static void UseBanditPick(IServiceCollection services)
+    {
+        services.Configure<CapatazOptions>(o => o.Router.Bandit.ExploreFloor = 0);
+        services.AddSingleton<IWorker>(new FakeWorker(
+            new FakeWorkerOptions { Name = BanditPick, FileName = "pick.txt", MakeChanges = false }));
+        services.AddSingleton<IArmStatsSource>(sp =>
+            new FakeArmStats(() => sp.GetRequiredService<IWorkerCatalog>().All));
+    }
+
     /// <summary>The server with the router on, the advisor in <paramref name="mode"/> and fake "dsh" and "codex".</summary>
-    private HttpClient Start(string mode)
+    private HttpClient Start(string mode, Action<IServiceCollection>? configure = null)
     {
         _host = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
         {
@@ -58,6 +90,7 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
             foreach (var name in new[] { "dsh", "codex" })
                 services.AddSingleton<IWorker>(new FakeWorker(
                     new FakeWorkerOptions { Name = name, FileName = $"{name}.txt", MakeChanges = false }));
+            configure?.Invoke(services);
         }));
         return _host.CreateClient();
     }
@@ -81,9 +114,43 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
         Assert.Null(off.Advice);
         Assert.NotNull(shadow.Advice);
         Assert.Equal("answer", shadow.Advice.Exit);
-        Assert.Equal(off.Decision, shadow.Decision);
+        // Apart from the bandit's trace, which off does not have.
+        Assert.Null(off.Decision!.Bandit);
+        Assert.Equal(off.Decision, shadow.Decision! with { Bandit = null });
         Assert.Equal(off.AllowedWorkers, shadow.AllowedWorkers);
         Assert.Equal(2, _router.Calls);
+    }
+
+    [Fact]
+    public async Task Shadow_records_the_bandit_trace_without_changing_the_worker()
+    {
+        var client = Start("shadow", UseBanditPick);
+
+        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = Question });
+
+        Assert.Equal("codex", job.Decision!.Worker);
+        Assert.Equal(["codex"], job.AllowedWorkers);
+        Assert.NotNull(job.Decision.Bandit);
+        Assert.False(job.Decision.Bandit.Applied);
+        Assert.Equal(BanditPick, job.Decision.Bandit.SuggestedArm);
+    }
+
+    [Fact]
+    public async Task Bandit_replaces_the_worker_and_records_it_as_applied()
+    {
+        var client = Start("bandit", UseBanditPick);
+
+        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = Question });
+
+        Assert.True(job.Question);
+        Assert.Equal(BanditPick, job.Decision!.Worker);
+        Assert.Null(job.Decision.Model);
+        Assert.Null(job.Decision.Effort);
+        Assert.Equal([BanditPick], job.AllowedWorkers);
+        Assert.NotNull(job.Decision.Bandit);
+        Assert.True(job.Decision.Bandit.Applied);
+        Assert.Equal(BanditPick, job.Decision.Bandit.SuggestedArm);
+        Assert.Equal("question", job.Decision.Bandit.TaskKind);
     }
 
     [Fact]

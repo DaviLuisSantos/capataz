@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 namespace Capataz.Core.Workers;
 
 /// <summary>
-/// Detects repeated identical tool invocations or identical error/output lines within a worker run.
+/// Detects repeated identical tool invocations, A/B ping-pong between two invocations, or identical error/output lines
+/// within a worker run.
 /// Thread-safe: worker stdout/stderr callbacks and optional idle checks may read/update simultaneously.
 /// </summary>
 public sealed partial class StuckDetector
@@ -14,6 +15,7 @@ public sealed partial class StuckDetector
 
     private (string Tool, string? Target, string? Scope)? _lastActivity;
     private int _activityRepeats;
+    private readonly Queue<(string Tool, string? Target, string? Scope)> _recentActivities = new();
 
     private string? _lastLine;
     private int _lineRepeats;
@@ -32,7 +34,7 @@ public sealed partial class StuckDetector
     /// <summary>Records one structured tool activity; returns a non-null trigger reason when stuck threshold is hit.</summary>
     public string? FeedActivity(WorkerActivity activity)
     {
-        if (!_options.Enabled || _options.RepeatToolThreshold <= 0)
+        if (!_options.Enabled || (_options.RepeatToolThreshold <= 0 && _options.PingPongWindow <= 0))
             return null;
 
         var key = (
@@ -56,7 +58,7 @@ public sealed partial class StuckDetector
                 _activityRepeats = 1;
             }
 
-            if (_activityRepeats >= _options.RepeatToolThreshold)
+            if (_options.RepeatToolThreshold > 0 && _activityRepeats >= _options.RepeatToolThreshold)
             {
                 var detail = key.Target ?? key.Scope;
                 TriggeredReason = detail is null
@@ -64,8 +66,40 @@ public sealed partial class StuckDetector
                     : $"repeated tool '{key.Tool}' on '{detail}' {_activityRepeats} times";
                 return TriggeredReason;
             }
+
+            TriggeredReason = DetectPingPong(key);
+            return TriggeredReason;
         }
-        return null;
+    }
+
+    /// <summary>Trips when the last <c>PingPongWindow</c> activities strictly alternate between two signatures.</summary>
+    private string? DetectPingPong((string Tool, string? Target, string? Scope) key)
+    {
+        var size = _options.PingPongWindow;
+        if (size <= 0)
+            return null;
+
+        _recentActivities.Enqueue(key);
+        if (_recentActivities.Count > size)
+            _recentActivities.Dequeue();
+        if (_recentActivities.Count < size)
+            return null;
+
+        var window = _recentActivities.ToArray();
+        if (window.Length < 2 || window[0] == window[1])
+            return null;
+        for (var i = 2; i < window.Length; i++)
+        {
+            if (window[i] != window[i - 2])
+                return null;
+        }
+        return $"ping-pong: {Describe(window[0])} <-> {Describe(window[1])}";
+    }
+
+    private static string Describe((string Tool, string? Target, string? Scope) key)
+    {
+        var detail = key.Target ?? key.Scope;
+        return detail is null ? key.Tool : $"{key.Tool} '{detail}'";
     }
 
     /// <summary>Records one raw line; non-trivial repeated lines trigger when threshold is met.</summary>

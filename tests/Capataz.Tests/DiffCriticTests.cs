@@ -18,6 +18,26 @@ public class DiffCriticTests
         Assert.Equal("claude", DiffCritic.ChooseProvider("codex", opts));
     }
 
+    [Theory]
+    [InlineData("acp-gpt", "codex", "claude", "claude")]   // primary of the same family: fallback of another one
+    [InlineData("dsh", "codex", "claude", "codex")]        // primary of another family: kept
+    [InlineData("acp-gpt", "codex", "other-gpt", "codex")] // fallback of the same family: rule by name
+    [InlineData("codex", "codex", "other-gpt", "other-gpt")]
+    [InlineData("acp-gpt", "codex", null, "codex")]
+    public void ChooseProvider_prefers_a_reviewer_of_another_family(
+        string executed, string primary, string? fallback, string expected)
+    {
+        var opts = new CriticOptions { Provider = primary, FallbackProvider = fallback! };
+        static string FamilyOf(string worker) => worker switch
+        {
+            "codex" or "acp-gpt" or "other-gpt" => "openai",
+            "claude" => "anthropic",
+            _ => worker,
+        };
+
+        Assert.Equal(expected, DiffCritic.ChooseProvider(executed, opts, FamilyOf));
+    }
+
     [Fact]
     public void ParseReview_reads_findings_from_json_or_fenced_envelope()
     {

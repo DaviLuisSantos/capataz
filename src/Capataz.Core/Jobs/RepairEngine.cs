@@ -13,7 +13,9 @@ namespace Capataz.Core.Jobs;
 /// Repairs a failed subtask or integration in two rungs: first with a cheap worker, then with the escalation worker
 /// (Claude); <see cref="IModelPolicy"/> decides who runs each attempt and when a rung stops. Each attempt runs in a fresh
 /// worktree on the branch being repaired; the backend commits, and the original verify command decides success.
-/// A failed attempt that was committed stays on the branch, so the next attempt continues from there.
+/// A failed attempt that was committed stays on the branch, so the next attempt continues from there; except, with
+/// <c>Repair.CleanCrossFamilyReset</c>, when the next attempt is of another model family: the branch goes back to where
+/// it was before the failed attempt, whose diff is only shown in the prompt as a diagnostic.
 /// </summary>
 public sealed class RepairEngine(
     WorkerRegistry workers,
@@ -31,6 +33,7 @@ public sealed class RepairEngine(
 {
     private const string NeedsHuman = "needs_human";
     private const string CancelledReason = "cancelled";
+    private const int MaxDiagnosticDiffChars = 12_000;
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, options, budget);
@@ -56,7 +59,7 @@ public sealed class RepairEngine(
         {
             var choice = await _policy.ChooseAsync(
                 new PolicyRequest(CallRole.Repair, request.JobId, request.SubtaskId, attempt, rung, planned, null, null,
-                    allowed, force, RouteReasons.Repair, excluded),
+                    allowed, force, RouteReasons.Repair, excluded, request.Kind),
                 ct).ConfigureAwait(false);
             if (!choice.Proceed && choice.StopReason is not null)
                 log?.LogInformation("Repair of {Target} in job {JobId}: rung {Rung} stopped: {Reason}",
@@ -139,7 +142,7 @@ public sealed class RepairEngine(
         await AppendAsync(request, JobEventTypes.RepairStarted, new RepairStarted(target, rung, attempt, workerName, trigger, route)).ConfigureAwait(false);
         var started = _clock.GetTimestamp();
 
-        var result = await ExecuteAsync(request, workerName, worker, run.LastOutput, o, log, ct).ConfigureAwait(false);
+        var result = await ExecuteAsync(request, route, worker, run, o, log, ct).ConfigureAwait(false);
 
         var elapsedMs = (long)_clock.GetElapsedTime(started).TotalMilliseconds;
         if (result.Tokens is not null)
@@ -162,9 +165,10 @@ public sealed class RepairEngine(
     }
 
     private async Task<AttemptResult> ExecuteAsync(
-        RepairRequest request, string workerName, IWorker? worker, IReadOnlyList<string> failureOutput,
+        RepairRequest request, RouteResolution route, IWorker? worker, RunState run,
         CapatazOptions o, ILogger? log, CancellationToken ct)
     {
+        var workerName = route.Worker;
         if (worker is null)
             return AttemptResult.Fail($"worker '{workerName}' is not available");
 
@@ -175,13 +179,31 @@ public sealed class RepairEngine(
         decimal? cost = null;
         try
         {
+            var before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
             await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, worktree, request.Branch, ct).ConfigureAwait(false);
+
+            // Before any merge is started: the reset would drop it.
+            var family = ModelFamilies.Of(WorkerDefaults.Resolve(workerName, o), route.Model);
+            string? discarded = null;
+            if (o.Repair.CleanCrossFamilyReset
+                && run.Previous is { Base: { } start } previous
+                && before is not null && before != start
+                && !string.Equals(previous.Family, family, StringComparison.OrdinalIgnoreCase))
+            {
+                discarded = await worktrees.DiffAsync(worktree, start, before, ct).ConfigureAwait(false);
+                await worktrees.ResetHardAsync(worktree, start, ct).ConfigureAwait(false);
+                log?.LogInformation("Repair of {Branch} with {Worker}: reset from {From} to {To}.", request.Branch, workerName, before, start);
+                before = start;
+            }
+            run.Previous = (family, before);
 
             IReadOnlyList<string> conflicts = [];
             if (request.Kind == RepairKind.IntegrationConflict && request.MergeBranch is not null)
                 conflicts = await worktrees.StartMergeAsync(worktree, request.MergeBranch, ct).ConfigureAwait(false);
 
-            var prompt = RepairPrompt.Build(request, conflicts, failureOutput);
+            var prompt = RepairPrompt.Build(request, conflicts, run.LastOutput);
+            if (discarded is not null)
+                prompt += DiscardedAttempt(discarded);
             var timeout = TimeSpan.FromSeconds(Math.Max(1, o.SubtaskTimeoutSeconds));
             WorkerResult work;
             try
@@ -192,7 +214,7 @@ public sealed class RepairEngine(
             {
                 // A worker that breaks is a failed attempt, so the ladder goes on.
                 log?.LogWarning(e, "Repair worker {Worker} failed on {Branch}.", workerName, request.Branch);
-                health?.RecordFailure(workerName, $"worker error: {e.Message}");
+                health?.RecordFailure(workerName, $"worker error: {e.Message}", route.Model);
                 return new AttemptResult(null, tokens, cost, [], $"worker error: {e.Message}");
             }
             tokens = work.Tokens;
@@ -202,18 +224,18 @@ public sealed class RepairEngine(
                 throw new OperationCanceledException(ct);
             if (work.TimedOut)
             {
-                health?.RecordFailure(workerName, "worker timed out");
+                health?.RecordFailure(workerName, "worker timed out", route.Model);
                 return new AttemptResult(null, tokens, cost, [], "worker timed out");
             }
             if (work.FailureReason is not null)
             {
-                health?.RecordFailure(workerName, work.FailureReason);
+                health?.RecordFailure(workerName, work.FailureReason, route.Model);
                 return new AttemptResult(null, tokens, cost, [], $"{WorkerFailures.Denied}: {work.FailureReason}");
             }
             if (work.ExitCode == 0)
-                health?.RecordSuccess(workerName);
+                health?.RecordSuccess(workerName, route.Model);
             // A repair stopped by the step limit still gets its partial work committed and verified: it may be enough,
-            // and if not, the next attempt continues from it.
+            // and if not, the next attempt continues from it (or, after a cross-family reset, only reads its diff).
 
             string commit;
             if (conflicts.Count > 0)
@@ -276,6 +298,23 @@ public sealed class RepairEngine(
         }
     }
 
+    /// <summary>The prompt section about a failed attempt that was taken off the branch.</summary>
+    private static string DiscardedAttempt(string diff)
+    {
+        var shown = diff.Length <= MaxDiagnosticDiffChars ? diff : diff[..MaxDiagnosticDiffChars] + "\n[diff truncated]";
+        return $"""
+
+
+            ## Previous attempt (discarded, diagnostic only)
+            Another model tried this and failed verification. Its changes were removed and are NOT in this working copy,
+            whatever is said above. Use the diff only to understand what did not work; do not apply it as it is.
+            ~~~~diff
+            {shown.TrimEnd()}
+            ~~~~
+
+            """;
+    }
+
     private static async Task<List<string>> FilesWithMarkersAsync(string worktree, IReadOnlyList<string> files, CancellationToken ct)
     {
         var left = new List<string>();
@@ -308,5 +347,7 @@ public sealed class RepairEngine(
         public decimal CostUsd;
         public decimal EscalationCostUsd;
         public IReadOnlyList<string> LastOutput = initialOutput;
+        /// <summary>Model family of the last attempt and the branch's commit when it started.</summary>
+        public (string Family, string? Base)? Previous;
     }
 }

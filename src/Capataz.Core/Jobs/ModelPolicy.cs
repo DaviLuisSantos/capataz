@@ -10,7 +10,7 @@ public enum CallRole { Route, Lead, Subtask, Repair }
 
 public sealed record PolicyRequest(CallRole Role, string JobId, string? SubtaskId, int Attempt, int Rung,
     string PlannedWorker, string? PlannedModel, string? PlannedEffort, IReadOnlyList<string> AllowedWorkers,
-    bool ForceClaude, string PlannedReason, IReadOnlyList<string>? ExcludedWorkers = null);
+    bool ForceClaude, string PlannedReason, IReadOnlyList<string>? ExcludedWorkers = null, RepairKind? Kind = null);
 
 public sealed record PolicyChoice(bool Proceed, RouteResolution Route, string? StopReason = null);
 
@@ -27,7 +27,8 @@ public interface IModelPolicy
 /// <see cref="PolicyRequest.AllowedWorkers"/> holds the reserve lead, if any; picks the model of the attempt.</item>
 /// <item><see cref="CallRole.Subtask"/>: budget swap or refusal, then the settings of the job's routing decision.</item>
 /// <item><see cref="CallRole.Repair"/>: rung 1 (cheap worker) and rung 2 (escalation, under the Claude call limits).
-/// After the first attempt of rung 1 the planned worker is the one chosen for the attempt before.</item>
+/// After the first attempt of rung 1 the planned worker is the one chosen for the attempt before. A cross-model
+/// choice prefers another model family; rung 2 keeps the escalation worker even when the failed one shares its family.</item>
 /// </list>
 /// A choice with <see cref="PolicyChoice.Proceed"/> false and no stop reason means there is simply no such attempt.
 /// </summary>
@@ -138,7 +139,10 @@ public sealed class ModelPolicy(
             worker, chosen.Model, chosen.Effort, reason);
     }
 
-    /// <summary>Rung 1: the cheap worker (<c>Repair.Rung1Worker</c> or the worker that failed), plus optional cross-model fallback.</summary>
+    /// <summary>
+    /// Rung 1: the cheap worker (<c>Repair.Rung1Worker</c> or the worker that failed), plus optional cross-model fallback.
+    /// No changes, step limit and failing integration tests go to another model family from the first attempt.
+    /// </summary>
     private async Task<PolicyChoice> CheapRepairAsync(PolicyRequest request, CancellationToken ct)
     {
         var repair = Current.Repair;
@@ -171,6 +175,18 @@ public sealed class ModelPolicy(
             : request.PlannedWorker;
         var reason = request.PlannedReason;
 
+        // The same family tends to fail the same way here. A configured worker of another family is already enough.
+        // Not after Claude, which has no cheap rung: its failures keep going straight to the escalation.
+        if (request.Attempt == 1 && repair.CrossModelRung1 && catalog is not null && !Is(worker, ClaudeName)
+            && request.Kind is RepairKind.SubtaskNoChanges or RepairKind.SubtaskMaxSteps or RepairKind.IntegrationTest
+            && Is(Family(catalog.Get(worker)), Family(catalog.Get(request.PlannedWorker))))
+        {
+            var skip = new HashSet<string>(excluded ?? [], StringComparer.OrdinalIgnoreCase) { request.PlannedWorker };
+            var alt = await PickCrossModelAsync(request, skip, ct, otherFamilyOnly: true).ConfigureAwait(false);
+            if (alt is not null)
+                return await CheckAndGoAsync(request, alt, RouteReasons.CrossModelRepair, ct, pool: [alt]).ConfigureAwait(false);
+        }
+
         if (excluded is not null && excluded.Contains(worker) && repair.CrossModelRung1 && catalog is not null)
         {
             var skip = new HashSet<string>(excluded, StringComparer.OrdinalIgnoreCase) { worker };
@@ -202,7 +218,12 @@ public sealed class ModelPolicy(
         return Is(worker, ClaudeName) ? Stop(request, null) : Go(request, worker, null, null, reason);
     }
 
-    private async Task<string?> PickCrossModelAsync(PolicyRequest request, HashSet<string> skip, CancellationToken ct)
+    /// <summary>
+    /// The cheapest repair worker outside <paramref name="skip"/>, those of another model family than the planned
+    /// worker first; with <paramref name="otherFamilyOnly"/>, only those.
+    /// </summary>
+    private async Task<string?> PickCrossModelAsync(
+        PolicyRequest request, HashSet<string> skip, CancellationToken ct, bool otherFamilyOnly = false)
     {
         if (catalog is null)
             return null;
@@ -217,13 +238,18 @@ public sealed class ModelPolicy(
             return null;
 
         var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude, ct).ConfigureAwait(false);
+        var failed = Family(catalog.Get(request.PlannedWorker));
         return eligible
             .Where(e => !e.Direct && !Is(e.Name, ClaudeName) && e.CheapRepair && !skip.Contains(e.Name))
-            .OrderBy(e => e.CostRank)
+            .Where(e => !otherFamilyOnly || !Is(Family(e), failed))
+            .OrderBy(e => Is(Family(e), failed))
+            .ThenBy(e => e.CostRank)
             .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
             .Select(e => e.Name)
             .FirstOrDefault();
     }
+
+    private static string Family(WorkerEntry entry) => ModelFamilies.Of(entry, null);
 
     /// <summary>Rung 2: the escalation worker, limited per job by the budget and by <c>Repair.MaxClaudeCalls</c>.</summary>
     private async Task<PolicyChoice> EscalationAsync(PolicyRequest request, CancellationToken ct)

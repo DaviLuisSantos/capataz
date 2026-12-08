@@ -98,8 +98,18 @@ public sealed class CircuitBreakerOptions
 {
     public bool Enabled { get; set; } = true;
     public int FailureThreshold { get; set; } = 3;
+
+    /// <summary>Base of the exponential cooldown.</summary>
     public int CooldownSeconds { get; set; } = 300;
+
+    /// <summary>Ceiling of the cooldown, and the duration for fatal failures.</summary>
     public int FatalCooldownSeconds { get; set; } = 1800;
+
+    public int WindowSeconds { get; set; } = 900;
+    public int MinimumRequests { get; set; } = 4;
+    public double FailureRateThreshold { get; set; } = 0.5;
+    public int HalfOpenSuccessesToClose { get; set; } = 1;
+    public int RateLimitDefaultSeconds { get; set; } = 60;
 }
 
 public sealed class StuckDetectionOptions
@@ -108,6 +118,9 @@ public sealed class StuckDetectionOptions
     public int RepeatToolThreshold { get; set; } = 4;
     public int RepeatOutputThreshold { get; set; } = 3;
     public int MaxIdleSeconds { get; set; } = 0;
+
+    /// <summary>0 = off.</summary>
+    public int PingPongWindow { get; set; } = 6;
 }
 
 public sealed class CriticOptions
@@ -161,6 +174,8 @@ public sealed class WorkerEntryOptions
     public bool? Direct { get; set; }
     public bool? CheapRepair { get; set; }
     public bool? AnswersInPlace { get; set; }
+    public string? ModelFamily { get; set; }
+    public int? MaxContextTokens { get; set; }
     public CommandWorkerOptions? Command { get; set; }
 }
 
@@ -212,14 +227,30 @@ public sealed class RouterOptions
     /// <summary>Fewer runs than this are not shown to the router.</summary>
     public int HistoryMinRuns { get; set; } = 3;
 
-    /// <summary>off, shadow, hybrid or on.</summary>
+    /// <summary>off, shadow, hybrid, on or bandit.</summary>
     public string Advisor { get; set; } = "shadow";
+
+    /// <summary>Age at which a past run weighs half in the arm statistics.</summary>
+    public double HalfLifeDays { get; set; } = 21;
+
+    public BanditOptions Bandit { get; set; } = new();
 
     /// <summary>Optional fallback CLI when the Claude router is blocked or fails (e.g. "codex" or "dsh").</summary>
     public string? Fallback { get; set; }
 
     /// <summary>Optional executable override for <see cref="Fallback"/> (defaults to the provider name on PATH).</summary>
     public string? FallbackExecutable { get; set; }
+}
+
+public sealed class BanditOptions
+{
+    public double PriorKappa { get; set; } = 6;
+    public double LambdaPerUsd { get; set; } = 1.5;
+    public double MuPerSec { get; set; } = 0.0005;
+    public double QuotaPenalty { get; set; } = 0.25;
+    public double ExploreFloor { get; set; } = 0.05;
+    public int Samples { get; set; } = 1000;
+    public string PolicyVersion { get; set; } = "bandit-v1";
 }
 
 /// <summary>
@@ -274,6 +305,7 @@ public sealed class RepairOptions
     public int MaxClaudeCalls { get; set; } = 2;
     public string? Rung1Worker { get; set; }
     public bool CrossModelRung1 { get; set; } = true;
+    public bool CleanCrossFamilyReset { get; set; } = false;
     public int JobVerifyTimeoutSeconds { get; set; } = 900;
     public int OutputTailLines { get; set; } = 60;
 }
