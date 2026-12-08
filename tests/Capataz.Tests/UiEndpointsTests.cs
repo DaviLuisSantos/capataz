@@ -114,6 +114,17 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
             skipPlan = true,
         });
 
+    // ---- browse ----
+
+    [Theory]
+    [InlineData("/ui/browse")]
+    [InlineData("/ui/repos")]
+    public async Task Browse_endpoints_answer_only_to_loopback(string url)
+    {
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(Local(HttpMethod.Get, url))).StatusCode);
+    }
+
     // ---- pick-folder ----
 
     [Fact]

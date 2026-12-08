@@ -1,5 +1,5 @@
 import { statusOf } from './derive';
-import { baseName, clip, plural, usd2 } from './fmt';
+import { baseName, clip, dec2, plural, usd2 } from './fmt';
 import {
   MAX_PANES, budget, closeTab, drafts, escalatedFrom, focused, isDraft, liveSummary, newSession, openSession, panes, statsOpen, tabs, threadOfKey,
 } from './store';
@@ -39,6 +39,22 @@ function Tab({ k }: { k: string }) {
   );
 }
 
+/** Money spent this month against its limit, with a bar when there is one. */
+function MonthBudget({ spent, limit }: { spent: number; limit: number }) {
+  const frac = limit > 0 ? Math.min(1, spent / limit) : 0;
+  return (
+    <div class="month-budget" title="Orçamento do mês">
+      <span>mês</span>
+      <span class="mono">{limit > 0 ? `${usd2(spent)} / ${dec2(limit)}` : `${usd2(spent)} · sem limite`}</span>
+      {limit > 0 && (
+        <div class="bar" aria-hidden="true">
+          <div class={`bar-fill${frac >= 1 ? ' full' : frac >= 0.8 ? ' warn' : ''}`} style={{ width: `${Math.max(frac > 0 ? 3 : 0, frac * 100)}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TabBar() {
   const b = budget.value;
   return (
@@ -57,6 +73,7 @@ export function TabBar() {
           <>
             <Chip tone={b.moneyBlocked ? 'bad' : undefined} title="Planos do Claude hoje">{`claude hoje · ${plural(b.claudeCallsToday, 'plano', 'planos')}`}</Chip>
             <Chip title="Equivalente em cota de assinatura">{`${usd2(b.subscriptionEquivalentUsd)} em cota`}</Chip>
+            <MonthBudget spent={b.moneySpentUsd} limit={b.moneyLimitUsd ?? 0} />
           </>
         )}
       </div>

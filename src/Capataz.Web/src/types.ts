@@ -237,3 +237,6 @@ export interface DiffFile {
   del: number;
   lines: { k: 'hunk' | 'add' | 'del' | 'ctx'; t: string }[];
 }
+
+export interface FolderEntry { name: string; path: string; isRepo: boolean }
+export interface FolderListing { path?: string | null; parent?: string | null; isRepo: boolean; entries: FolderEntry[] }

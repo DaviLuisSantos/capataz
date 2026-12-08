@@ -1,13 +1,13 @@
 import { signal } from '@preact/signals';
 import { useState } from 'preact/hooks';
-import { ApiError } from './api';
 import { statusOf } from './derive';
-import { clip, dec2, usd2, whenAhead, whenLong, whenShort } from './fmt';
+import { clip, whenShort } from './fmt';
+import { QuotaRings } from './Quotas';
 import {
-  activeProject, addFolder, antigravityUsage, budget, claudeUsage, codexUsage,escalatedFrom, focused, health, liveSummary, newSession, openSession, panes, pickFolder,
+  activeProject, escalatedFrom, focused, health, liveSummary, newSession, openPicker, openSession, panes,
   projectInfo, projectList, saveCommands, ensureProject, statsOpen, STATS_HASH,
 } from './store';
-import type { ClaudeUsageStatus, ClaudeUsageWindow, Thread } from './types';
+import type { Thread } from './types';
 import { Dot, Icon } from './ui';
 
 const collapsed = signal<Record<string, boolean>>(JSON.parse(localStorage.getItem('capataz.collapsed') || '{}'));
@@ -66,91 +66,16 @@ function CommandsEditor({ path, onDone }: { path: string; onDone: () => void }) 
 }
 
 function AddProject() {
-  const [text, setText] = useState(false);
-  const [path, setPath] = useState('');
-  const [msg, setMsg] = useState('');
-
-  const submit = async (p: string) => {
-    if (!p.trim()) { setMsg('Digite o caminho da pasta.'); return; }
-    try {
-      const info = await addFolder(p.trim());
-      setText(false); setPath(''); setMsg('');
-      if (!info.isRepo) setMsg('Esta pasta não é um repositório git.');
-      else newSession(info.path);
-    } catch (e) { setMsg((e as Error).message); }
-  };
-  const pick = async () => {
-    setMsg('');
-    try {
-      const info = await pickFolder();
-      if (info) { if (!info.isRepo) setMsg('Esta pasta não é um repositório git.'); else newSession(info.path); }
-    } catch (e) {
-      if (e instanceof ApiError && (e.status === 501 || e.status === 403)) { setText(true); setMsg(e.message); }
-      else setMsg((e as Error).message);
-    }
-  };
-
   return (
-    <>
-      <button type="button" class="icon-btn" title="Adicionar projeto (escolher pasta)" aria-label="Adicionar projeto" onClick={pick}>
-        <Icon name="plus" />
-      </button>
-      {text && (
-        <div class="add-text">
-          <input class="field mono" value={path} placeholder="Caminho da pasta do projeto" aria-label="Caminho da pasta do projeto"
-            spellcheck={false} autoFocus onInput={(e) => setPath(e.currentTarget.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(path); } else if (e.key === 'Escape') setText(false); }} />
-          <button type="button" class="btn btn-primary btn-sm" onClick={() => submit(path)}>OK</button>
-        </div>
-      )}
-      {msg && <p class="side-msg" role="status">{msg}</p>}
-    </>
-  );
-}
-
-const USAGE_WARN_PERCENT = 75;
-
-function windowName(w: ClaudeUsageWindow): string {
-  if (w.kind === 'session') return `5 h${w.scope ? ` (${w.scope})` : ''}`;
-  if (w.kind === 'week') return `semana${w.scope ? ` (${w.scope})` : ''}`;
-  return w.resetsText || (w.kind === 'primary' ? 'principal' : 'secundária');
-}
-
-/** Whether there is anything to show: without Antigravity configured there are no windows and no error. */
-export const hasUsage = (u: ClaudeUsageStatus | null) => !!u && (u.windows.length > 0 || !!u.error);
-
-export function Usage({ name, u }: { name: string; u: ClaudeUsageStatus | null }) {
-  if (!u || u.windows.length === 0) {
-    return <div class="foot-line" title={u?.error ?? undefined}><span>Uso do {name}</span><span>{u ? 'indisponível' : 'verificando'}</span></div>;
-  }
-  return (
-    <>
-      {u.windows.map((w) => {
-        const label = `${name} · ${windowName(w)}`;
-        // For Codex `resetsText` is the window length, not a reset moment.
-        const codex = w.kind === 'primary' || w.kind === 'secondary';
-        const resets = w.resetsAt ? whenAhead(w.resetsAt) : codex ? null : w.resetsText;
-        const pct = Math.min(100, Math.max(0, w.usedPercent));
-        return (
-          <div class="usage" key={`${w.kind}:${w.scope ?? ''}`} title={u.error ? `Última leitura ${whenLong(u.fetchedAt)}. ${u.error}` : undefined}>
-            <div class="foot-line"><span>{label}</span><span class="mono">{Math.round(w.usedPercent)}%{u.error ? ' (antigo)' : ''}</span></div>
-            <div class="bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-              <div class={`bar-fill${pct >= 100 ? ' full' : pct >= USAGE_WARN_PERCENT ? ' warn' : ''}`} style={{ width: `${pct}%` }} />
-            </div>
-            {resets && <small>zera {resets}</small>}
-          </div>
-        );
-      })}
-    </>
+    <button type="button" class="icon-btn" title="Adicionar projeto" aria-label="Adicionar projeto"
+      onClick={() => { sideOpen.value = false; openPicker(newSession); }}>
+      <Icon name="plus" />
+    </button>
   );
 }
 
 export function Sidebar() {
   const [editing, setEditing] = useState<string | null>(null);
-  const b = budget.value;
-  const spent = b?.moneySpentUsd ?? 0;
-  const limit = b?.moneyLimitUsd ?? 0;
-  const frac = limit > 0 ? Math.min(1, spent / limit) : 0;
   const h = health.value;
 
   return (
@@ -203,14 +128,7 @@ export function Sidebar() {
           onClick={() => (sideOpen.value = false)}>
           <Icon name="chart" /> <span>Estatísticas</span>
         </a>
-        <Usage name="Claude" u={claudeUsage.value} />
-        <Usage name="Codex" u={codexUsage.value} />
-        {hasUsage(antigravityUsage.value) && <Usage name="Antigravity" u={antigravityUsage.value} />}
-        <div class="foot-line">
-          <span>Orçamento do mês</span>
-          <span class="mono">{limit > 0 ? `${usd2(spent)} / ${dec2(limit)}` : `${usd2(spent)} · sem limite`}</span>
-        </div>
-        <div class="bar" aria-hidden="true"><div class={`bar-fill${frac >= 1 ? ' full' : frac >= 0.8 ? ' warn' : ''}`} style={{ width: `${Math.max(frac > 0 ? 1 : 0, frac * 100)}%` }} /></div>
+        <QuotaRings />
         <div class="foot-line">
           <span><span class={`dot ${h === 'down' ? 't-bad' : h ? 't-ok' : 't-muted'}`} /> {h === 'down' ? 'servidor fora do ar' : h ? `servidor no ar · ${Math.round(h.workingSetBytes / 1048576)} MB` : 'verificando'}</span>
         </div>
