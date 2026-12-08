@@ -6,9 +6,9 @@ import {
   secs, stepLimited, tokensLabel, unique, upstreamLabel, usd4, whenLong, workerChain, workerFull, workerShort,
 } from './fmt';
 import {
-  announce, cancelJob, dialog, discardJob, escalatedFrom, isDiscarded, isMerged, jobData, mergeJob, resumeJob, syncJobBase,
+  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, isDiscarded, isMerged, jobData, mergeJob, resumeJob, syncJobBase,
 } from './store';
-import type { JobBaseSyncResult, JobState, JobSummary, MergeResponse, SubtaskState, Tone } from './types';
+import type { JobBaseSyncResult, JobState, JobSummary, MergeResponse, PlanChoice, SubtaskState, Tone } from './types';
 import { Dot, Elapsed, Icon } from './ui';
 import { hms } from './derive';
 import { enhanceMarkdown, markdownHtml } from './markdown';
@@ -171,11 +171,12 @@ interface JobBlockProps {
   sum: JobSummary;
   onDiff: (id: string) => void;
   onError: (msg: string) => void;
-  onRetryWithPlan?: (prompt: string) => void;
+  onRetryWithPlan?: (prompt: string, plan?: PlanChoice) => void;
+  onAdjustPlan?: () => void;
   onEditPrompt?: (prompt: string) => void;
 }
 
-export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }: JobBlockProps) {
+export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, onEditPrompt }: JobBlockProps) {
   const d = jobData.value[sum.id];
   const j = d?.j ?? null;
   const [planOpen, setPlanOpen] = useState(false);
@@ -185,6 +186,7 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [merge, setMerge] = useState<{ busy?: boolean; res?: MergeResponse } | null>(null);
   const [sync, setSync] = useState<{ busy?: boolean; res?: JobBaseSyncResult } | null>(null);
+  const [executing, setExecuting] = useState(false);
   const [discardErr, setDiscardErr] = useState('');
   const replanned = !!escalatedFrom.value[sum.id];
 
@@ -212,6 +214,17 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
       setSync({ res });
       announce(res.reason || 'Base sincronizada.');
     } catch (e) { setSync({ res: { status: 'failed', repaired: false, reason: (e as Error).message } }); }
+  };
+
+  const doExecute = async () => {
+    setExecuting(true);
+    try {
+      await executePlan(sum.id);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setExecuting(false);
+    }
   };
 
   const toggleDetail = (k: DetailKind) => setDetail((cur) => (cur === k ? null : k));
@@ -324,8 +337,8 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
           {j.behind && <div class="warn-band">Quando este pedido foi criado, o repositório estava atrás de {upstreamLabel(j.behind)}.</div>}
           {j.contextCut && <div class="warn-band">A conversa anterior era grande demais: o trecho mais antigo foi cortado.</div>}
           <Pipeline j={j} detail={detail} onToggle={toggleDetail} />
-          {showPlan && <PlanCard j={j} open={planOpen || detail === 'plan'} onToggle={() => setPlanOpen(!planOpen)} />}
-          {j.subtasks.length > 0 && (
+          {showPlan && <PlanCard j={j} open={j.status === 'planned' || planOpen || detail === 'plan'} onToggle={() => setPlanOpen(!planOpen)} />}
+          {j.subtasks.length > 0 && j.status !== 'planned' && (
             <div class="grid-cards">
               {j.subtasks.map((s) => (
                 <SubtaskCard key={s.id} s={s} note={repairNote(j, s.id)} activity={activityOf(s)}
@@ -341,9 +354,11 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
           {j.reviewResult && (!collapseCompleted || !j.reviewResult.approved || detail === 'review' || j.reviewResult.findings.length > 0) && (
             <CriticCard review={j.reviewResult} />
           )}
-          <FinalCard j={j} merge={merge} sync={sync} discardErr={discardErr}
+          <FinalCard j={j} merge={merge} sync={sync} executing={executing} discardErr={discardErr}
             onDiff={() => onDiff(j.id)}
             onSync={doSync}
+            onExecutePlan={doExecute}
+            onAdjustPlan={onAdjustPlan}
             onMerge={() => dialog.value = {
               text: `Juntar ${j.integrationBranch ?? 'a branch de integração'} na branch atual do seu repositório com git merge --no-ff? É a única ação do Capataz que altera a sua branch.`,
               okLabel: 'Fazer merge', onOk: doMerge,
@@ -354,7 +369,7 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
             }}
             onCancel={() => cancelJob(j.id).catch(fail)}
             onResume={() => resumeJob(j.id).catch(fail)}
-            onRetryWithPlan={onRetryWithPlan ? () => onRetryWithPlan(j.prompt) : undefined}
+            onRetryWithPlan={onRetryWithPlan ? () => onRetryWithPlan(j.prompt, 'plan') : undefined}
             onEditPrompt={onEditPrompt ? () => onEditPrompt(j.prompt) : undefined}
           />
         </>
@@ -363,7 +378,7 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
   );
 }
 
-function DecisionSection({ j, onRetryWithPlan }: { j: JobState; onRetryWithPlan?: (prompt: string) => void }) {
+function DecisionSection({ j, onRetryWithPlan }: { j: JobState; onRetryWithPlan?: (prompt: string, plan?: PlanChoice) => void }) {
   const [open, setOpen] = useState(false);
   if (!j.decision && (!j.routes || j.routes.length === 0) && !j.advice) return null;
 
@@ -438,7 +453,7 @@ function DecisionSection({ j, onRetryWithPlan }: { j: JobState; onRetryWithPlan?
           )}
           {j.decision && (j.question || !j.decision.plan) && onRetryWithPlan && (
             <div class="decision-actions">
-              <button type="button" class="btn btn-sm" onClick={() => onRetryWithPlan(j.prompt)}>
+              <button type="button" class="btn btn-sm" onClick={() => onRetryWithPlan(j.prompt, 'plan-only')}>
                 Reenviar com plano (Lead)
               </button>
             </div>
@@ -492,11 +507,31 @@ function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; onToggle:
     <div class="card slim b-ok" role="group" aria-label={`Plano: ${plural(n, 'subtarefa', 'subtarefas')}`}>
       <div class="card-top"><span class="card-title">Plano</span><span class="state t-ok"><Dot tone="ok" /> pronto</span></div>
       <div class="card-meta">{meta.join(' · ')}</div>
-      {subs.length > 0 && <button type="button" class="link-btn" aria-expanded={open} onClick={onToggle}>{open ? 'Esconder subtarefas' : 'Ver subtarefas'}</button>}
+      {subs.length > 0 && j.status !== 'planned' && (
+        <button type="button" class="link-btn" aria-expanded={open} onClick={onToggle}>{open ? 'Esconder subtarefas' : 'Ver subtarefas'}</button>
+      )}
       {open && (
         <>
           {j.plan.summary && <div class="card-sum">{j.plan.summary}</div>}
-          <ul class="plan-list">{subs.map((s) => <li key={s.id}><span class="mono accent">{s.id}</span> {s.title} · {workerShort(s.worker)}</li>)}</ul>
+          <ul class="plan-list">
+            {subs.map((s) => (
+              <li key={s.id} class="plan-item">
+                <div class="plan-item-head">
+                  <span class="mono accent">{s.id}</span>
+                  <strong>{s.title}</strong>
+                  <span class="decision-tag">{workerShort(s.worker)}</span>
+                  {s.dependsOn && s.dependsOn.length > 0 && (
+                    <span class="plan-item-meta mono">depende de: {s.dependsOn.join(', ')}</span>
+                  )}
+                </div>
+                {s.files && s.files.length > 0 && (
+                  <div class="plan-item-files mono">{s.files.join(' · ')}</div>
+                )}
+                {s.description && <div class="plan-item-desc">{s.description}</div>}
+                {s.acceptance && <div class="plan-item-meta"><b>Critério:</b> {s.acceptance}</div>}
+              </li>
+            ))}
+          </ul>
         </>
       )}
     </div>
@@ -551,9 +586,12 @@ interface FinalProps {
   j: JobState;
   merge: { busy?: boolean; res?: MergeResponse } | null;
   sync: { busy?: boolean; res?: JobBaseSyncResult } | null;
+  executing?: boolean;
   discardErr: string;
   onDiff: () => void;
   onSync: () => void;
+  onExecutePlan: () => void;
+  onAdjustPlan?: () => void;
   onMerge: () => void;
   onDiscard: () => void;
   onCancel: () => void;
@@ -562,7 +600,7 @@ interface FinalProps {
   onEditPrompt?: () => void;
 }
 
-function FinalCard({ j, merge, sync, discardErr, onDiff, onSync, onMerge, onDiscard, onCancel, onResume, onRetryWithPlan, onEditPrompt }: FinalProps) {
+function FinalCard({ j, merge, sync, executing, discardErr, onDiff, onSync, onExecutePlan, onAdjustPlan, onMerge, onDiscard, onCancel, onResume, onRetryWithPlan, onEditPrompt }: FinalProps) {
   const [branchCopied, setBranchCopied] = useState(false);
   const cost = usd4(j.estimatedCostUsd);
   const time = dur(j.durationMs);
@@ -670,9 +708,17 @@ function FinalCard({ j, merge, sync, discardErr, onDiff, onSync, onMerge, onDisc
   }
   if (j.status === 'planned') {
     return (
-      <div class="card b-info final" role="group" aria-label="Plano pronto">
-        <div class="final-title t-info">Plano pronto</div>
-        <div class="card-meta">Só o plano foi pedido; nada foi executado. {cost}</div>
+      <div class="card b-info final" role="group" aria-label="Plano pronto para revisão">
+        <div class="final-title t-info">Plano pronto — pronto para implementar?</div>
+        <div class="card-meta">Revise o plano acima. Você pode aprovar e executar essas subtarefas agora (sem replanejar) ou ajustar o plano abaixo. {time} · {cost}</div>
+        <div class="row-btns">
+          <button type="button" class="btn btn-green" disabled={executing} onClick={onExecutePlan}>
+            {executing ? 'Iniciando execução…' : 'Executar plano'}
+          </button>
+          {onAdjustPlan && (
+            <button type="button" class="btn" disabled={executing} onClick={onAdjustPlan}>Ajustar plano</button>
+          )}
+        </div>
       </div>
     );
   }

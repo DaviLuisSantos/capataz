@@ -24,6 +24,7 @@ public static class JobEndpoints
         jobs.MapGet("/{id}/events", StreamEventsAsync);
         jobs.MapPost("/{id}/cancel", CancelAsync);
         jobs.MapPost("/{id}/resume", ResumeAsync);
+        jobs.MapPost("/{id}/execute", ExecutePlanAsync);
         jobs.MapGet("/{id}/diff", DiffAsync);
         jobs.MapPost("/{id}/discard", DiscardAsync);
         jobs.MapPost("/{id}/merge", MergeAsync);
@@ -136,6 +137,18 @@ public static class JobEndpoints
         };
     }
 
+    private static async Task<IResult> ExecutePlanAsync(string id, JobService service, CancellationToken ct)
+    {
+        var result = await service.ExecutePlanAsync(id, ct);
+        return result.Status switch
+        {
+            JobExecutePlanStatus.NotFound => JobNotFound(id),
+            JobExecutePlanStatus.AlreadyRunning => Results.Problem(statusCode: 409, title: "Job already running.", detail: $"Job '{id}' is running."),
+            JobExecutePlanStatus.NotPlanned => Results.Problem(statusCode: 409, title: "Job plan cannot be executed.", detail: result.Detail),
+            _ => Results.Accepted($"/jobs/{id}", await service.GetAsync(id, ct)),
+        };
+    }
+
     private static async Task<IResult> CancelAsync(string id, JobService service, CancellationToken ct) =>
         await service.CancelAsync(id, ct) switch
         {
@@ -171,8 +184,9 @@ public static class JobEndpoints
         await response.Body.FlushAsync(ct);
 
         var sentId = lastEventId;
-        // A resumed job has a terminal event in its past: only the last of terminal/resumed says whether it is over.
-        var finished = history.LastOrDefault(e => e.TaskId == e.JobId && (JobEventTypes.IsTerminal(e.Type) || e.Type == JobEventTypes.JobResumed)) is { } lastEnd
+        // A resumed or executed-from-plan job has a terminal event in its past: only the last of terminal/resumed/approved says whether it is over.
+        var finished = history.LastOrDefault(e => e.TaskId == e.JobId
+                && (JobEventTypes.IsTerminal(e.Type) || e.Type is JobEventTypes.JobResumed or JobEventTypes.PlanApproved)) is { } lastEnd
             && IsJobTerminal(lastEnd);
         foreach (var e in history.Where(e => e.Id > lastEventId))
         {

@@ -345,10 +345,15 @@ kbd { font-family: var(--mono); font-size: 10px; color: var(--muted); border: 1p
 .card-meta { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .card-meta.mono { font-size: 11px; }
 .card-activity { font-size: 12px; color: var(--muted); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.card-sum { font-size: 12px; color: var(--fg-2); }
+.card-sum { font-size: 12px; color: var(--fg-2); white-space: pre-wrap; line-height: 1.45; }
 .state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
 .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
-.plan-list { margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: var(--fg-2); }
+.plan-list { margin: 6px 0 0; padding-left: 16px; font-size: 12px; color: var(--fg-2); display: flex; flex-direction: column; gap: 8px; }
+.plan-item { display: flex; flex-direction: column; gap: 3px; }
+.plan-item-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+.plan-item-files { font-size: 11px; color: var(--cyan); overflow-wrap: anywhere; }
+.plan-item-desc { font-size: 12px; color: var(--fg); white-space: pre-wrap; line-height: 1.45; }
+.plan-item-meta { font-size: 11px; color: var(--muted); }
 .critic-list { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .critic-item { display: flex; align-items: baseline; gap: 8px; }
 .critic-badge { font: 10px var(--mono); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); text-transform: uppercase; flex-shrink: 0; }

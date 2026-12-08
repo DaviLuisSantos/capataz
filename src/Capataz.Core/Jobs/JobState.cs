@@ -123,6 +123,7 @@ public static class JobProjection
         var created = first.GetPayload<JobCreated>();
 
         var status = JobStatus.Planning;
+        var planOnly = created.PlanOnly;
         Plan? plan = null;
         IReadOnlyList<AddedDependency> added = [];
         IReadOnlyList<LeadUsage> attempts = [];
@@ -190,6 +191,18 @@ public static class JobProjection
             if (e.Type == JobEventTypes.JobEscalated)
             {
                 escalatedTo = e.GetPayload<JobEscalated>().NewJobId;
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.PlanApproved)
+            {
+                terminal = false;
+                terminalAt = null;
+                terminalCompleted = null;
+                reason = null;
+                failureKind = null;
+                planOnly = false;
+                status = JobStatus.Running;
                 continue;
             }
 
@@ -364,7 +377,7 @@ public static class JobProjection
             AllowedWorkers = created.AllowedWorkers,
             BaseRef = created.BaseRef,
             BaseCommit = baseCommit,
-            PlanOnly = created.PlanOnly,
+            PlanOnly = planOnly,
             ForceClaude = created.ForceClaude,
             SkipPlan = created.SkipPlan,
             EscalateOnFailure = created.EscalateOnFailure,
