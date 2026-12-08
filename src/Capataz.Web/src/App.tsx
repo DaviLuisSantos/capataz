@@ -2,6 +2,7 @@ import { untracked, useSignalEffect } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { DialogHost } from './Dialog';
 import { Pane } from './Pane';
+import { ProjectPicker } from './ProjectPicker';
 import { Sidebar, sideOpen } from './Sidebar';
 import { Stats } from './Stats';
 import { TabBar } from './TabBar';
@@ -55,6 +56,7 @@ export function App() {
         </main>
         {statsOpen.value && <Stats />}
       </div>
+      <ProjectPicker />
       <DialogHost />
     </div>
   );
