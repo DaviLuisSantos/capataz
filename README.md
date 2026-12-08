@@ -784,3 +784,12 @@ out of the plan unless no other remains, and the routed worker is listed first.
   including its queued subtasks, is not restarted automatically: resume it with `POST /jobs/{id}/resume`.
 - "The worker only edits" is enforced by the prompt and by Capataz running the tests itself; Codex's
   `workspace-write` sandbox (used for changes) can still run commands.
+
+## Orchestration, Routing & Connectivity Additions
+
+- **Scoped quotas & circuit breaker (`Capataz:CircuitBreaker`, `Workers:<name>:QuotaScope`)**: Antigravity usage (`agy`) and other quota-scoped providers report per-window/per-model usage (`QuotaSource = "antigravity"`), while `WorkerHealthTracker` temporarily excludes unhealthy workers after repeated timeouts/denials.
+- **Hybrid routing, affinity & fallback (`Capataz:Router`)**: `Repair:CrossModelRung1` tries another cheap eligible worker in rung 1 when an attempt fails or is denied; `Router:Advisor = "hybrid"` decides high-confidence prompts locally; thread continuations pass `PreviousWorker` affinity; `Router:Fallback` delegates to `"codex"` or `"dsh"` when Claude routing is unavailable.
+- **Loop guard, condensation & worktree hooks (`Capataz:StuckDetection`, `.capataz.json`)**: `StuckDetector` interrupts repeated tool/output loops (`stuck_loop`); `ConversationBuilder` condenses middle turns in 3+ turn threads while keeping root and latest turns; `.capataz.json` supports `copyFiles`, `setupCommand`, `beforeVerifyCommand`, and `setupTimeoutSeconds`.
+- **Base sync & auto-resume (`POST /jobs/{id}/sync-base`, `capataz sync`, `Capataz:AutoResumeInterrupted`)**: merges current `HEAD` into a completed job's integration branch, re-runs tests, repairs conflicts/failures automatically, and optionally resumes interrupted jobs at startup.
+- **Optional cross-model diff critic (`Capataz:Critic`, `--review`, `/revisar`)**: runs an independent read-only review after integration verification and displays findings directly in the job panel.
+- **Universal ACP workers, MCP server & webhooks (`Capataz:AcpWorkers`, `capataz mcp`, `Capataz:Notifiers`)**: connects external JSON-RPC 2.0 ACP agents, exposes Capataz job/diff/sync tools over stdio MCP, and emits asynchronous JSON/Discord/Slack webhooks on terminal job events.

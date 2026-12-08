@@ -76,6 +76,7 @@ public sealed class CliRunner(
                 "cancel" => await CancelAsync(parsed, client, ct).ConfigureAwait(false),
                 "resume" => await ResumeAsync(parsed, client, ct).ConfigureAwait(false),
                 "sync" => await SyncAsync(parsed, client, ct).ConfigureAwait(false),
+                "mcp" => await new McpServer(client, Input ?? Console.In, stdout).RunAsync(ct).ConfigureAwait(false),
                 "stats" => await StatsAsync(parsed, client, ct).ConfigureAwait(false),
                 "budget" => await BudgetAsync(client, ct).ConfigureAwait(false),
                 _ => Usage($"Unknown command '{parsed.Command}'."),
