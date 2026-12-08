@@ -2,8 +2,8 @@ import { useState } from 'preact/hooks';
 import { mergeText, statusOf } from './derive';
 import { baseName, clip, dur, norm, plural, usd4, whenShort, workerShort } from './fmt';
 import {
-  addToGrid, announce, attentionMap, cancelJob, dialog, diffRequest, discardJob, escalatedFrom, liveSummary,
-  mergeJob, openSession, projectList, resumeJob, threads,
+  addToGrid, announce, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, liveSummary,
+  mergeJob, openDiff, openSession, projectList, resumeJob, threads,
 } from './store';
 import type { AttentionKind, Thread, Tone } from './types';
 import { Dot, Elapsed, Icon } from './ui';
@@ -69,7 +69,7 @@ function BoardCard({ t, kind }: { t: Thread; kind: AttentionKind }) {
         <button type="button" class="btn btn-sm" onClick={() => addToGrid(t.rootId)}>+ Grid</button>
         {kind === 'ready_merge' && (
           <>
-            <button type="button" class="btn btn-sm" onClick={() => { openSession(t.rootId); diffRequest.value = { key: t.rootId, id: last.id }; }}>Diff</button>
+            <button type="button" class="btn btn-sm" onClick={() => openDiff(t.rootId, last.id)}>Diff</button>
             <button type="button" class="btn btn-green btn-sm" onClick={askMerge}>Merge</button>
             <button type="button" class="btn btn-sm" onClick={askDiscard}>Descartar</button>
           </>

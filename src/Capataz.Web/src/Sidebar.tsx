@@ -4,10 +4,10 @@ import { statusOf } from './derive';
 import { baseName, clip, norm, whenShort } from './fmt';
 import { QuotaRings } from './Quotas';
 import {
-  BOARD_HASH, MAX_PANES, STATS_HASH, activeProject, addToGrid, attentionMap, attentionThreads, boardOpen,
-  createGroup, deleteGroup, dialog, ensureProject, escalatedFrom, focused, groupOf, groups, health, isMerged,
+  BOARD_HASH, MAX_PANES, STATS_HASH, THEME_LABELS, activeProject, addToGrid, attentionMap, attentionThreads, boardOpen,
+  createGroup, cycleTheme, deleteGroup, dialog, ensureProject, escalatedFrom, focused, groupOf, groups, health, isMerged,
   liveSummary, moveToGroup, newSession, notifyEnabled, openPicker, openSession, paletteOpen, panes, projectInfo,
-  projectList, renameGroup, saveCommands, statsOpen, toggleNotify, unread, type ProjectEntry,
+  projectList, renameGroup, saveCommands, statsOpen, theme, toggleNotify, unread, type ProjectEntry,
 } from './store';
 import type { AttentionKind, Thread } from './types';
 import { Dot, Icon } from './ui';
@@ -384,13 +384,21 @@ export function Sidebar() {
         <QuotaRings />
         <div class="foot-line">
           <span><span class={`dot ${h === 'down' ? 't-bad' : h ? 't-ok' : 't-muted'}`} /> {h === 'down' ? 'servidor fora do ar' : h ? `servidor no ar · ${Math.round(h.workingSetBytes / 1048576)} MB` : 'verificando'}</span>
-          <button type="button" class={`icon-btn${notifyEnabled.value ? ' t-info' : ''}`}
-            title={notifyEnabled.value ? 'Notificações do navegador ligadas' : 'Ligar notificações do navegador'}
-            aria-label={notifyEnabled.value ? 'Desativar notificações do navegador' : 'Ativar notificações do navegador'}
-            aria-pressed={notifyEnabled.value}
-            onClick={toggleNotify}>
-            <Icon name={notifyEnabled.value ? 'bell' : 'bellOff'} size={14} />
-          </button>
+          <span class="side-actions">
+            <button type="button" class="icon-btn"
+              title={`Tema: ${THEME_LABELS[theme.value]} (clique para trocar)`}
+              aria-label={`Trocar tema (atual: ${THEME_LABELS[theme.value]})`}
+              onClick={cycleTheme}>
+              <Icon name={theme.value === 'light' ? 'sun' : 'moon'} size={14} />
+            </button>
+            <button type="button" class={`icon-btn${notifyEnabled.value ? ' t-info' : ''}`}
+              title={notifyEnabled.value ? 'Notificações do navegador ligadas' : 'Ligar notificações do navegador'}
+              aria-label={notifyEnabled.value ? 'Desativar notificações do navegador' : 'Ativar notificações do navegador'}
+              aria-pressed={notifyEnabled.value}
+              onClick={toggleNotify}>
+              <Icon name={notifyEnabled.value ? 'bell' : 'bellOff'} size={14} />
+            </button>
+          </span>
         </div>
       </div>
     </aside>
