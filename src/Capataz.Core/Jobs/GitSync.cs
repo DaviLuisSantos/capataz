@@ -93,6 +93,13 @@ public sealed class GitSyncer(
         if (remote is null or "." || remoteRef is null)
             return Fail($"a branch '{branch}' não acompanha nenhuma branch remota");
 
+        // A branch merged and deleted on the remote stays configured here, with or without a leftover tracking ref.
+        // Exit code 2 is "no such ref"; any other failure is left for the fetch to report.
+        var listed = await _git.RunAsync(repo, ["ls-remote", "--exit-code", remote, remoteRef], ct).ConfigureAwait(false);
+        if (listed.ExitCode == 2)
+            return Fail($"a branch remota que '{branch}' acompanha não existe mais em '{remote}' (apagada depois do merge?); " +
+                "troque para outra branch e peça de novo");
+
         var fetch = await _git.RunAsync(repo, ["fetch", "--quiet", remote], ct).ConfigureAwait(false);
         if (!fetch.Success)
             return Fail($"git fetch falhou: {fetch.StdErr.Trim()}");
