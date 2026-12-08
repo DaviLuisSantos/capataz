@@ -325,6 +325,7 @@ call), with the same cache. They are only shown: the router does not read them.
 | `POST` | `/ui/pick-folder` | Opens a folder dialog on the server machine (Windows only): `200 { "path" }`, `204` cancelled, `501` no dialog available (type the path), `403` if the request is not from loopback |
 | `GET` | `/ui/browse?path=` | Subfolders for the project picker: `{ "path", "parent", "isRepo", "entries": [{ "name", "path", "isRepo" }] }`; without `path`, the user folder and drives. `404` unknown folder, `403` if the request is not from loopback |
 | `GET` | `/ui/repos` | Git repositories next to the recent projects and in the usual places under the user folder (one level deep); `403` if the request is not from loopback |
+| `GET` | `/ui/workers` | Registered workers from `WorkerCatalog` ordered by `costRank`: `[{ name, description, billing, costRank, direct, needsPlan, answersInPlace }]` |
 
 **Jobs without a plan.** `POST /jobs` accepts `"skipPlan": true`: the lead is not called; the job gets one subtask
 (`main`) that carries the whole prompt, run by the first of `allowedWorkers` (the router's choice, or `dsh`).
