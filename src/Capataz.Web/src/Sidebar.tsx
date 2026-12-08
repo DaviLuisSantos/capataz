@@ -1,14 +1,15 @@
 import { signal } from '@preact/signals';
 import { useState } from 'preact/hooks';
 import { statusOf } from './derive';
-import { clip, norm, whenShort } from './fmt';
+import { baseName, clip, norm, whenShort } from './fmt';
 import { QuotaRings } from './Quotas';
 import {
-  MAX_PANES, activeProject, addToGrid, escalatedFrom, focused, health, liveSummary, newSession, openPicker, openSession, panes,
-  projectInfo, projectList, saveCommands, ensureProject, statsOpen, STATS_HASH,
-  createGroup, deleteGroup, dialog, groupOf, groups, moveToGroup, renameGroup, type ProjectEntry,
+  BOARD_HASH, MAX_PANES, STATS_HASH, activeProject, addToGrid, attentionMap, attentionThreads, boardOpen,
+  createGroup, deleteGroup, dialog, ensureProject, escalatedFrom, focused, groupOf, groups, health, isMerged,
+  liveSummary, moveToGroup, newSession, notifyEnabled, openPicker, openSession, paletteOpen, panes, projectInfo,
+  projectList, renameGroup, saveCommands, statsOpen, toggleNotify, unread, type ProjectEntry,
 } from './store';
-import type { Thread } from './types';
+import type { AttentionKind, Thread } from './types';
 import { Dot, Icon } from './ui';
 
 const collapsed = signal<Record<string, boolean>>(JSON.parse(localStorage.getItem('capataz.collapsed') || '{}'));
@@ -43,11 +44,16 @@ const dropTarget = (name: string) => ({
 function ThreadRow({ t }: { t: Thread }) {
   const last = liveSummary(t.last);
   const st = statusOf(last, !!escalatedFrom.value[last.id]);
+  const screenOpen = statsOpen.value || boardOpen.value;
   const visible = panes.value.includes(t.rootId);
-  const sel = !statsOpen.value && focused.value === t.rootId;
+  const sel = !screenOpen && focused.value === t.rootId;
   const canAdd = !visible && panes.value.length < MAX_PANES;
+  const att = attentionMap.value[t.rootId];
+  const unreadTone = unread.value[t.rootId];
+  const merged = isMerged(last.id);
+
   return (
-    <div class={`thread-row${visible ? ' vis' : ''}${sel ? ' sel' : ''}`}>
+    <div class={`thread-row${visible ? ' vis' : ''}${sel ? ' sel' : ''}${unreadTone ? ' unread' : ''}`}>
       <button
         type="button"
         class="thread"
@@ -55,8 +61,11 @@ function ThreadRow({ t }: { t: Thread }) {
         aria-current={sel ? 'true' : undefined}
         onClick={(e) => { openSession(t.rootId, e.shiftKey || e.ctrlKey || e.metaKey); sideOpen.value = false; }}
       >
-        <Dot tone={st.tone} />
+        <Dot tone={unreadTone ?? st.tone} />
         <span class="thread-text">{clip(t.jobs[0].prompt, 60)}</span>
+        {att === 'ready_merge' && <span class="t-badge ok">merge</span>}
+        {att === 'needs_attention' && <span class="t-badge warn">!</span>}
+        {merged && <span class="t-badge muted">ok</span>}
         <small>{whenShort(t.last.createdAt)}</small>
       </button>
       {canAdd && (
@@ -227,17 +236,95 @@ function GroupSection({ name, items, panel, setPanel }: {
   );
 }
 
+type InboxFilter = 'all' | Exclude<AttentionKind, 'idle'>;
+
+function InboxSection({ filter, onFilter }: { filter: InboxFilter; onFilter: (f: InboxFilter) => void }) {
+  const att = attentionThreads.value;
+  const total = att.running.length + att.needsAttention.length + att.readyMerge.length;
+  if (total === 0) return null;
+
+  const shown = filter === 'running' ? att.running
+    : filter === 'needs_attention' ? att.needsAttention
+      : filter === 'ready_merge' ? att.readyMerge
+        : [...att.needsAttention, ...att.readyMerge, ...att.running].slice(0, 6);
+
+  return (
+    <section class="inbox" aria-label="Atenção">
+      <div class="inbox-pills" role="group" aria-label="Filtrar por estado">
+        <button type="button" class={`inbox-pill${filter === 'all' ? ' on' : ''}`} onClick={() => onFilter('all')}>
+          Atenção <span class="count">{total}</span>
+        </button>
+        {att.running.length > 0 && (
+          <button type="button" class={`inbox-pill run${filter === 'running' ? ' on' : ''}`} onClick={() => onFilter(filter === 'running' ? 'all' : 'running')}>
+            Rodando <span class="count">{att.running.length}</span>
+          </button>
+        )}
+        {att.needsAttention.length > 0 && (
+          <button type="button" class={`inbox-pill warn${filter === 'needs_attention' ? ' on' : ''}`} onClick={() => onFilter(filter === 'needs_attention' ? 'all' : 'needs_attention')}>
+            Ação <span class="count">{att.needsAttention.length}</span>
+          </button>
+        )}
+        {att.readyMerge.length > 0 && (
+          <button type="button" class={`inbox-pill ok${filter === 'ready_merge' ? ' on' : ''}`} onClick={() => onFilter(filter === 'ready_merge' ? 'all' : 'ready_merge')}>
+            Merge <span class="count">{att.readyMerge.length}</span>
+          </button>
+        )}
+      </div>
+      {shown.length > 0 && (
+        <div class="inbox-list">
+          {shown.map((t) => {
+            const last = liveSummary(t.last);
+            const st = statusOf(last, !!escalatedFrom.value[last.id]);
+            const sel = !statsOpen.value && !boardOpen.value && focused.value === t.rootId;
+            return (
+              <div key={t.rootId} class={`inbox-row${sel ? ' sel' : ''}`}>
+                <button type="button" class="inbox-item" title={`${baseName(t.last.repoPath)} · ${t.jobs[0].prompt}\n${st.text}`}
+                  onClick={(e) => { openSession(t.rootId, e.shiftKey || e.ctrlKey || e.metaKey); sideOpen.value = false; }}>
+                  <Dot tone={st.tone} />
+                  <span class="inbox-proj">{baseName(t.last.repoPath)}</span>
+                  <span class="thread-text">{clip(t.jobs[0].prompt, 44)}</span>
+                </button>
+                {!panes.value.includes(t.rootId) && panes.value.length < MAX_PANES && (
+                  <button type="button" class="icon-btn thread-add" title="Abrir no grid" aria-label="Abrir no grid"
+                    onClick={() => { addToGrid(t.rootId); sideOpen.value = false; }}>
+                    <Icon name="layoutGrid" size={12} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function Sidebar() {
   const [panel, setPanel] = useState<Panel>(null);
   const [adding, setAdding] = useState(false);
+  const [query, setQuery] = useState('');
+  const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all');
   const h = health.value;
-  const list = projectList.value;
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = words.length
+    ? projectList.value
+      .map((p) => {
+        const nameHit = words.every((w) => p.name.toLowerCase().includes(w) || p.path.toLowerCase().includes(w));
+        const ts = nameHit
+          ? p.threads
+          : p.threads.filter((t) => words.every((w) => t.jobs.some((j) => j.prompt.toLowerCase().includes(w))));
+        return nameHit || ts.length > 0 ? { ...p, threads: ts } : null;
+      })
+      .filter((p): p is ProjectEntry => p !== null)
+    : projectList.value;
   const sections = (groups.value ?? []).map((g) => {
     const keys = new Set(g.projects.map(norm));
     return { name: g.name, items: list.filter((p) => keys.has(norm(p.path))) };
-  });
+  }).filter((s) => !words.length || s.items.length > 0);
   const loose = list.filter((p) => !groupOf(p.path));
   const draggingGrouped = !!dragging.value && !!groupOf(dragging.value);
+  const att = attentionThreads.value;
+  const attBadge = att.needsAttention.length + att.readyMerge.length;
 
   return (
     <aside class={`side${sideOpen.value ? ' open' : ''}`} aria-label="Projetos e sessões">
@@ -247,8 +334,19 @@ export function Sidebar() {
       </div>
 
       <button type="button" class="new-btn" onClick={() => { newSession(); sideOpen.value = false; }}>
-        <Icon name="plus" /> <span>Nova sessão</span> <kbd aria-hidden="true">Ctrl+K</kbd>
+        <Icon name="plus" /> <span>Nova sessão</span> <kbd aria-hidden="true">Alt+N</kbd>
       </button>
+      <button type="button" class="palette-btn" onClick={() => { sideOpen.value = false; paletteOpen.value = true; }}>
+        <Icon name="search" size={14} /> <span>Buscar / comandos…</span> <kbd aria-hidden="true">Ctrl+K</kbd>
+      </button>
+
+      <InboxSection filter={inboxFilter} onFilter={setInboxFilter} />
+
+      <div class="side-filter">
+        <Icon name="search" size={13} />
+        <input class="field" value={query} placeholder="Filtrar projetos e sessões…" aria-label="Filtrar projetos e sessões"
+          onInput={(e) => setQuery(e.currentTarget.value)} />
+      </div>
 
       <div class="side-head">
         <span>Projetos</span>
@@ -263,7 +361,9 @@ export function Sidebar() {
       {adding && <NameForm label="Nome do grupo" onSave={createGroup} onDone={() => setAdding(false)} />}
 
       <nav class="projects" aria-label="Projetos">
-        {list.length === 0 && sections.length === 0 && <p class="side-empty">Nenhum projeto ainda. Adicione uma pasta com o +.</p>}
+        {list.length === 0 && sections.length === 0 && (
+          <p class="side-empty">{words.length ? 'Nenhum projeto ou sessão encontrada.' : 'Nenhum projeto ainda. Adicione uma pasta com o +.'}</p>
+        )}
         {sections.map((s) => <GroupSection key={s.name} name={s.name} items={s.items} panel={panel} setPanel={setPanel} />)}
         <div class={`ungrouped${over.value === '' ? ' drop' : ''}`} {...dropTarget('')}>
           {loose.map((p) => <ProjectItem key={p.path} p={p} panel={panel} setPanel={setPanel} />)}
@@ -272,6 +372,11 @@ export function Sidebar() {
       </nav>
 
       <div class="side-foot">
+        <a class={`side-link${boardOpen.value ? ' sel' : ''}`} href={BOARD_HASH} aria-current={boardOpen.value ? 'page' : undefined}
+          onClick={() => (sideOpen.value = false)}>
+          <Icon name="board" /> <span>Quadro</span>
+          {attBadge > 0 && <span class="badge-pill">{attBadge}</span>}
+        </a>
         <a class={`side-link${statsOpen.value ? ' sel' : ''}`} href={STATS_HASH} aria-current={statsOpen.value ? 'page' : undefined}
           onClick={() => (sideOpen.value = false)}>
           <Icon name="chart" /> <span>Estatísticas</span>
@@ -279,6 +384,13 @@ export function Sidebar() {
         <QuotaRings />
         <div class="foot-line">
           <span><span class={`dot ${h === 'down' ? 't-bad' : h ? 't-ok' : 't-muted'}`} /> {h === 'down' ? 'servidor fora do ar' : h ? `servidor no ar · ${Math.round(h.workingSetBytes / 1048576)} MB` : 'verificando'}</span>
+          <button type="button" class={`icon-btn${notifyEnabled.value ? ' t-info' : ''}`}
+            title={notifyEnabled.value ? 'Notificações do navegador ligadas' : 'Ligar notificações do navegador'}
+            aria-label={notifyEnabled.value ? 'Desativar notificações do navegador' : 'Ativar notificações do navegador'}
+            aria-pressed={notifyEnabled.value}
+            onClick={toggleNotify}>
+            <Icon name={notifyEnabled.value ? 'bell' : 'bellOff'} size={14} />
+          </button>
         </div>
       </div>
     </aside>

@@ -1,5 +1,7 @@
 import { untracked, useSignalEffect } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
+import { Board } from './Board';
+import { CommandPalette } from './CommandPalette';
 import { DialogHost } from './Dialog';
 import { Pane } from './Pane';
 import { ProjectPicker } from './ProjectPicker';
@@ -7,8 +9,8 @@ import { Sidebar, sideOpen } from './Sidebar';
 import { Stats } from './Stats';
 import { TabBar } from './TabBar';
 import {
-  STATS_HASH, focused, layoutMode, maximizedPane, newSession, panes, setSplitRatio,
-  sidebarCollapsed, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
+  BOARD_HASH, STATS_HASH, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen, panes,
+  setSplitRatio, sidebarCollapsed, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
 } from './store';
 
 export function App() {
@@ -27,12 +29,18 @@ export function App() {
     const k = focused.value;
     const t = k ? threadOfKey(k) : null;
     if (statsOpen.value) history.replaceState(null, '', STATS_HASH);
+    else if (boardOpen.value) history.replaceState(null, '', BOARD_HASH);
     else if (t) history.replaceState(null, '', '#/fio/' + encodeURIComponent(t.rootId));
-    else if (location.hash === STATS_HASH) history.replaceState(null, '', location.pathname + location.search);
+    else if (location.hash === STATS_HASH || location.hash === BOARD_HASH) {
+      history.replaceState(null, '', location.pathname + location.search);
+    }
   });
 
   useEffect(() => {
-    const onHash = () => { statsOpen.value = location.hash === STATS_HASH; };
+    const onHash = () => {
+      statsOpen.value = location.hash === STATS_HASH;
+      boardOpen.value = location.hash === BOARD_HASH;
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -40,6 +48,10 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        sideOpen.value = false;
+        paletteOpen.value = !paletteOpen.value;
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         sideOpen.value = false;
         newSession();
@@ -51,7 +63,9 @@ export function App() {
         if (target) {
           e.preventDefault();
           statsOpen.value = false;
+          boardOpen.value = false;
           focused.value = target;
+          markRead(target);
         }
       } else if (e.key === 'Escape') {
         if (sideOpen.value && !document.querySelector('.modal-back')) sideOpen.value = false;
@@ -94,20 +108,22 @@ export function App() {
       {sideOpen.value && <div class="scrim" onClick={() => (sideOpen.value = false)} />}
       <div class="main">
         <TabBar />
-        {/* Hidden, not removed: what was typed in a pane survives a visit to the statistics. */}
+        {/* Hidden, not removed: what was typed in a pane survives a visit to the statistics or board. */}
         <main ref={panesRef}
           class={`panes n${panes.value.length} mode-${mode}${hasMax ? ' has-max' : ''}`}
           style={hasSplit ? ({ '--split': `${(ratio * 100).toFixed(2)}%` } as any) : undefined}
-          aria-label="Sessões" hidden={statsOpen.value}>
+          aria-label="Sessões" hidden={statsOpen.value || boardOpen.value}>
           {panes.value.map((k) => <Pane key={k} k={k} />)}
           {hasSplit && (
             <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar painéis"
               onPointerDown={startResize} />
           )}
         </main>
+        {boardOpen.value && <Board />}
         {statsOpen.value && <Stats />}
       </div>
       <ProjectPicker />
+      <CommandPalette />
       <DialogHost />
     </div>
   );

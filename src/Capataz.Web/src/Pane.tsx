@@ -5,9 +5,9 @@ import { JobBlock } from './Job';
 import { statusOf } from './derive';
 import { baseName, clip, plural, usd4 } from './fmt';
 import {
-  activeProject, cancelJob, closePane, dialog, discardJob, drafts, ensureProject, escalatedFrom, focused, isDiscarded,
-  isDraft, isMerged, jobData, jobsLoaded, layoutMode, liveSummary, maximizedPane, mergeJob, newSession, panes, planChoice,
-  projectInfo, promotePane, resumeJob, sendPrompt, setPlan, threadOfKey, toggleMaximize, CMDS,
+  activeProject, attentionMap, cancelJob, closePane, dialog, diffRequest, discardJob, drafts, ensureProject, escalatedFrom, focused,
+  isDiscarded, isDraft, isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, panes,
+  planChoice, projectInfo, promotePane, resumeJob, sendPrompt, setPlan, threadOfKey, toggleMaximize, unread, CMDS,
 } from './store';
 import { announce } from './store';
 import { mergeText } from './derive';
@@ -39,6 +39,10 @@ export function Pane({ k }: { k: string }) {
   const projectPath = thread ? thread.last.repoPath : draft?.projectPath ?? activeProject.value;
 
   useEffect(() => { if (projectPath) ensureProject(projectPath); }, [projectPath]);
+  useEffect(() => {
+    const req = diffRequest.value;
+    if (req && req.key === k) { setDiffFor(req.id); diffRequest.value = null; }
+  }, [diffRequest.value, k]);
 
   // Follow the conversation while the reader is at the bottom; leave the scroll alone otherwise.
   const sig = thread ? thread.jobs.map((s) => {
@@ -113,10 +117,13 @@ export function Pane({ k }: { k: string }) {
   const title = thread ? clip(thread.jobs[0].prompt, 80) : 'Nova sessão';
   const costAll = thread ? thread.jobs.reduce((a, s) => a + (liveSummary(s).estimatedCostUsd || 0), 0) : 0;
   const disabledHint = live ? 'Há um pedido rodando nesta sessão. Só /cancelar por enquanto.' : null;
+  const unreadTone = unread.value[k];
+  const att = thread ? attentionMap.value[thread.rootId] : 'idle';
+  const ringTone = !isFocus ? (unreadTone ?? (att === 'needs_attention' ? 'warn' : att === 'ready_merge' ? 'ok' : null)) : null;
 
   return (
-    <section class={`pane${isFocus && multi ? ' focus' : ''}${isMax ? ' maximized' : ''}${hiddenByMax ? ' hidden-by-max' : ''}${isSpotlightMain ? ' spotlight-main' : ''}`}
-      aria-label={`Sessão: ${title}`} onMouseDown={() => { if (!isFocus) focused.value = k; }}>
+    <section class={`pane${isFocus && multi ? ' focus' : ''}${ringTone ? ` pane-ring-${ringTone}` : ''}${isMax ? ' maximized' : ''}${hiddenByMax ? ' hidden-by-max' : ''}${isSpotlightMain ? ' spotlight-main' : ''}`}
+      aria-label={`Sessão: ${title}`} onMouseDown={() => { markRead(k); if (!isFocus) focused.value = k; }}>
       <header class="pane-head" onDblClick={(e) => {
         if ((e.target as HTMLElement).closest('button')) return;
         if (isSpotlightSub) promotePane(k);

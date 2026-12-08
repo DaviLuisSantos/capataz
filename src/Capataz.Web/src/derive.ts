@@ -1,5 +1,5 @@
 import { clip, dur, plural, stepLimited, workerShort } from './fmt';
-import type { DiffFile, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
+import type { AttentionKind, DiffFile, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
 
 /** A thread is a root job plus its continuations (continuesFrom) and its replanned jobs (escalatedTo). */
 export function buildThreads(list: JobSummary[]): { threads: Thread[]; escalatedFrom: Record<string, string> } {
@@ -57,6 +57,22 @@ export function reasonShort(kind?: string | null, reason?: string | null): strin
 export interface StatusInfo {
   text: string;
   tone: Tone;
+}
+
+/** Classifies a thread's latest job for the attention inbox and board. */
+export function attentionOf(
+  last: JobSummary,
+  isMergedFn: (id: string) => boolean,
+  isDiscardedFn: (id: string) => boolean,
+): AttentionKind {
+  if (!last.isTerminal) return 'running';
+  if ((last.status === 'failed' && !last.escalatedTo) || !!last.partial || stepLimited(last.warning)) {
+    return 'needs_attention';
+  }
+  if (last.status === 'completed' && !!last.integrationBranch && !isMergedFn(last.id) && !isDiscardedFn(last.id)) {
+    return 'ready_merge';
+  }
+  return 'idle';
 }
 
 /** The status shown for a job in the sidebar and in the pane header. */
