@@ -1,3 +1,4 @@
+using Capataz.Core.Git;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
@@ -21,7 +22,7 @@ public sealed record ScheduleResult(
 /// </summary>
 public sealed class JobScheduler(
     ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null,
-    IWorkerCatalog? catalog = null, IWorkerHealth? health = null)
+    IWorkerCatalog? catalog = null, IWorkerHealth? health = null, WorktreeManager? worktrees = null)
 {
     private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, budget: budget);
 
@@ -239,6 +240,11 @@ public sealed class JobScheduler(
                 var fallback = await TryPickFallbackAsync(request, job, tried, largerThan, ct).ConfigureAwait(false);
                 if (fallback is null)
                     break;
+
+                // The failed attempt left its branch behind (only its worktree is removed): the next worker starts
+                // from the base again, and `git worktree add -b` refuses a branch that already exists.
+                if (worktrees is not null)
+                    await worktrees.DeleteBranchAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
 
                 request = request with
                 {
