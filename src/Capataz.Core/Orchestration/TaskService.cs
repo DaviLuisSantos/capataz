@@ -166,8 +166,14 @@ public sealed class CapatazInitializer(
 {
     public const string InterruptedReason = "interrupted";
 
+    private readonly List<string> _interruptedJobIds = [];
+
+    /// <summary>Job ids marked as interrupted during <see cref="InitializeAsync"/>.</summary>
+    public IReadOnlyList<string> InterruptedJobIds => _interruptedJobIds;
+
     public async Task InitializeAsync(CancellationToken ct = default)
     {
+        _interruptedJobIds.Clear();
         await using (var db = await dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
         {
             await db.Database.MigrateAsync(ct).ConfigureAwait(false);
@@ -216,6 +222,7 @@ public sealed class CapatazInitializer(
             var completed = job.Subtasks.Where(s => s.Status == SubtaskStatus.Succeeded).Select(s => s.Id).ToList();
             await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(InterruptedReason, completed),
                 new EventScope(jobId, null), ct).ConfigureAwait(false);
+            _interruptedJobIds.Add(jobId);
             logger.LogInformation("Job {JobId} was in progress at startup and is now failed (interrupted)", jobId);
         }
     }

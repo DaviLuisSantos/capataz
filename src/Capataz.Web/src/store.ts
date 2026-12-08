@@ -3,7 +3,7 @@ import { api, getJson, postJson, sendJson } from './api';
 import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import type {
-  AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, ThemeName, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
+  AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, ThemeName, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
   RemoteBehind, ProjectGroup,
 } from './types';
 
@@ -255,7 +255,7 @@ export async function loadExtra(id: string): Promise<void> {
 // ---------------------------------------------------------------- per-job live data (state + SSE)
 const TYPES = [
   'job.created', 'job.resumed', 'plan.requested', 'plan.created', 'plan.rejected', 'subtask.scheduled', 'subtask.skipped',
-  'integration.started', 'integration.merged', 'integration.conflict', 'job.verify.started', 'job.verify.finished',
+  'integration.started', 'integration.merged', 'integration.conflict', 'job.synced', 'job.verify.started', 'job.verify.finished',
   'repair.started', 'repair.finished', 'escalation.started', 'budget.warning', 'budget.blocked',
   'job.completed', 'job.failed', 'job.cancelled',
   'worker.started', 'worker.finished', 'changes.committed', 'verify.started', 'verify.finished',
@@ -810,6 +810,7 @@ export const CMDS = [
   { name: 'sem-plano', desc: 'Execução direta, sem plano (ou /sem-plano texto)', arg: true },
   { name: 'pergunta', desc: 'Só perguntar, sem alterar arquivos (ou /pergunta texto: envia já)', arg: true },
   { name: 'diff', desc: 'Ver as alterações do último pedido' },
+  { name: 'sincronizar', desc: 'Atualizar a branch de integração com o HEAD atual (sync-base)' },
   { name: 'merge', desc: 'Juntar o último pedido na sua branch' },
   { name: 'descartar', desc: 'Apagar as branches do último pedido' },
   { name: 'retomar', desc: 'Retomar o pedido que o servidor interrompeu' },
@@ -892,6 +893,19 @@ export async function mergeJob(id: string): Promise<MergeResponse> {
     ? body
     : { status: r.status === 404 ? 'not_found' : 'error', message: body?.detail || body?.title || text || `HTTP ${r.status}` };
   if (res.status === 'merged') mark('merged', id);
+  return res;
+}
+
+export async function syncJobBase(id: string): Promise<JobBaseSyncResult> {
+  const r = await fetch('/jobs/' + encodeURIComponent(id) + '/sync-base', { method: 'POST' });
+  const text = await r.text();
+  let body: any = null;
+  try { body = JSON.parse(text); } catch { /* plain text */ }
+  const res: JobBaseSyncResult = body?.status
+    ? body
+    : { status: r.status === 404 ? 'not_found' : 'failed', repaired: false, reason: body?.detail || body?.title || text || `HTTP ${r.status}` };
+  await refreshJob(id);
+  refreshJobs();
   return res;
 }
 

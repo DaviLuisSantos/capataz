@@ -213,6 +213,14 @@ export interface MergeResponse {
   message?: string | null;
 }
 
+export interface JobBaseSyncResult {
+  status: string;
+  baseCommit?: string | null;
+  integrationCommit?: string | null;
+  repaired: boolean;
+  reason?: string | null;
+}
+
 /** A durable job event as received over SSE. */
 export interface JobEvent {
   id: number;

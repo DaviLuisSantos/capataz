@@ -137,6 +137,7 @@ public static class JobProjection
         }
 
         string? integrationBranch = null, integrationCommit = null, failureKind = null;
+        var baseCommit = created.BaseCommit;
         IReadOnlyList<string> lastTestOutput = [];
         var repairCost = 0m;
         var escalationCost = 0m;
@@ -235,6 +236,14 @@ public static class JobProjection
                 var im = e.GetPayload<IntegrationMerged>();
                 integrationBranch = im.Branch;
                 integrationCommit = im.Commit;
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.JobSynced)
+            {
+                var js = e.GetPayload<JobSynced>();
+                baseCommit = js.BaseCommit;
+                integrationCommit = js.IntegrationCommit;
                 continue;
             }
 
@@ -345,7 +354,7 @@ public static class JobProjection
             BuildCommand = created.BuildCommand,
             AllowedWorkers = created.AllowedWorkers,
             BaseRef = created.BaseRef,
-            BaseCommit = created.BaseCommit,
+            BaseCommit = baseCommit,
             PlanOnly = created.PlanOnly,
             ForceClaude = created.ForceClaude,
             SkipPlan = created.SkipPlan,

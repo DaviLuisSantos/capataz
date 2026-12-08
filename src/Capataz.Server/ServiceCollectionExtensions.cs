@@ -191,6 +191,7 @@ public static class ServiceCollectionExtensions
             sp.GetService<IBudgetGuard>(), sp.GetService<IRouteSignals>(), sp.GetRequiredService<IModelPolicy>()));
         services.AddSingleton<JobService>();
         services.AddSingleton<JobMerger>();
+        services.AddSingleton<JobBaseSyncer>();
 
         // Hosted services start in order, and before the server accepts requests; they stop in reverse order,
         // so running jobs are interrupted (and their tasks cancelled) while the task runner is still alive.
@@ -243,9 +244,31 @@ internal sealed class UsageWarmUpHostedService(ClaudeUsageReader claude, CodexUs
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
-internal sealed class JobRunnerHostedService(JobRunnerHost host) : IHostedService
+internal sealed class JobRunnerHostedService(
+    JobRunnerHost host,
+    CapatazInitializer initializer,
+    JobService jobService,
+    IOptions<CapatazOptions> options,
+    ILogger<JobRunnerHostedService> logger) : IHostedService
 {
-    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (!options.Value.AutoResumeInterrupted || initializer.InterruptedJobIds.Count == 0)
+            return;
+
+        foreach (var jobId in initializer.InterruptedJobIds)
+        {
+            try
+            {
+                var resumed = await jobService.ResumeAsync(jobId, cancellationToken).ConfigureAwait(false);
+                logger.LogInformation("Auto-resumed interrupted job {JobId}: {Status}", jobId, resumed.Status);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Could not auto-resume interrupted job {JobId}", jobId);
+            }
+        }
+    }
 
     public Task StopAsync(CancellationToken cancellationToken) => host.StopAsync(cancellationToken);
 }
