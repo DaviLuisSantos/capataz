@@ -1,6 +1,6 @@
 # Capataz: plano e estado
 
-> Atualizado em 26/11/2026, 14h. Cópia do plano mantido no vault Obsidian
+> Atualizado em 08/12/2026. Cópia do plano mantido no vault Obsidian
 > (`03 - Carreira & Tech/Projetos/Roteador de IAs.md`). Em caso de divergência, vale o vault.
 > Marcadores: ✅ medido ou decidido · 💭 hipótese ou proposta · ❓ não definido ou sem prova.
 
@@ -69,16 +69,21 @@ Detalhes de API e eventos: `README.md`.
 | M2a Jobs: lead, subtarefas, agendador com dependências, worker DSH | ✅ 24/11 | `docs/M2a-acceptance.md` |
 | M2b Integração, testes do job, reparo e escalonamento | ✅ 24/11 | `docs/M2b-acceptance.md` |
 | M3 CLI, Web UI, estatísticas, orçamento, binário | ✅ 24/11 (CLI provada em uso real) | `docs/M3-acceptance.md`, `docs/M3-ui-acceptance.md` |
-| M4 Comparação com o Claude Code e medição do Pro | ✅ Parte 1 (24/11) · 🔄 Parte 2 sem registro em 25 e 26/11 | `docs/M4-parte1/relatorio.md`, seção 6 |
+| M4 Comparação com o Claude Code e medição do Pro | ✅ Parte 1 (24/11) · ❓ Parte 2 sem registro de cota até 08/12 | `docs/M4-parte1/relatorio.md`, seção 6 |
 | M5 Só DSH como worker, velocidade e custo do lead | ✅ 25–26/11 | `docs/M5-dsh/` |
 | Decisão do downgrade Max → Pro | ❓ até 09/12/2026 | Seção 6 |
 | M6 Decisor autônomo (camadas da arquitetura de 23/11) | ✅ itens 1, 2, 4 e 5 (26/11) · 🔄 item 3 em sombra | Seção 7F |
+
+**Entregue depois de 26/11** (pelos commits): lead DeepSeek via DSH, telemetria completada e tela Estatísticas,
+pull e push pelo servidor, worker Antigravity, grid de sessões e inbox na Web UI, failover entre workers, revisor
+opcional de diff, `AcpWorker`, servidor MCP, webhooks, planejar e executar (`/planejar`, `/executar`) e merge
+automático por projeto. Detalhes no README.
 
 ## 5. Números medidos
 
 | O quê | Valor | Fonte |
 |---|---|---|
-| Testes automatizados | 270 passam, 3 pulados (os reais) | `docs/M3-ui-acceptance.md` |
+| Testes automatizados | 896 passam, 7 pulados (os reais) | `dotnet test`, 08/12 |
 | RAM do servidor parado | ~80 a 88 MB | M1, M3 |
 | Pico de RAM da árvore durante um job | 710 MB | M3 |
 | RAM por worker | Codex 962 MB, DSH 1.266 MB | M0 |
@@ -125,15 +130,17 @@ Falta: T3 no Claude Code, a T4, e a escolha de qual diff da T1 seria usado de ve
 
 | Dia | % da semana no fim do dia | Bateu no limite de 5 h? | Jobs no Capataz | O que mais gastou |
 |---|---|---|---|---|
-| 25/11 | | | | |
-| 26/11 | | | | |
-| 27/11 | | | | |
-| 28/11 | | | | |
-| 29/11 | | | | |
-| 30/11 | | | | |
-| 01/12 | | | | |
+| 25/11 | | | 15 | |
+| 26/11 | | | 4 | |
+| 27/11 | | | 1 | |
+| 28/11 | | | 0 | |
+| 29/11 | | | 0 | |
+| 30/11 | | | 0 | |
+| 01/12 | | | 13 | |
 
-26/11/2026: 25/11 e 26/11 passaram sem registro.
+08/12/2026: a semana passou sem registro de cota. A coluna de jobs vem de `capataz stats` (dias em UTC); as demais
+dependem do histórico em claude.ai › Usage. De 25/11 a 08/12: 39 jobs, 31 aprovados (79%), US$ 1,67 em dinheiro.
+Esses números não medem a cota do Max gasta fora do Capataz.
 
 ### Regra de decisão 💭
 
@@ -177,7 +184,7 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 
 - [x] Repetir T2 e T3 no Capataz depois de B1 e B2. ✅ 24/11: as duas entregaram (US$ 0,54 no total).
 - [x] Rodar T3 no Claude Code e a T4 nos dois braços. ✅ 24/11, US$ 4,58; o Capataz falhou na T4 (B5).
-- [ ] Preencher a Parte 2 e aplicar a regra de decisão até 08/12.
+- [ ] Preencher a Parte 2 e aplicar a regra de decisão. ❓ Prazo: 09/12 (cobrança em 10/12) (issue #1).
 
 ### C. Interface
 
@@ -199,7 +206,9 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 - [ ] Guarda de orçamento com worker de verdade (só testada com workers falsos).
 - [ ] `--include-uncommitted` e o `serve` em segundo plano no Windows.
 - [ ] Rodar no Linux (compila, nunca foi executado).
-- [ ] Dois testes de fluxo sensíveis à carga da máquina (é a T3 do M4).
+- [x] Testes de fluxo sensíveis à carga da máquina (é a T3 do M4). ✅ 08/12 (#7): prazo único de 5 min nas esperas
+  (`TestTimeouts.Flow`), limite do `RemoteChecker` folgado nos testes e o teste do índice temporário deixa de contar
+  arquivos de outras execuções. Três suítes em paralelo passam.
 
 ### E. Depois do MVP
 
@@ -252,9 +261,12 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   ❓ Copilot continua sem teste: 01/12, o Copilot CLI 1.0.118 não libera nenhum modelo para a conta (plano individual por
   cota educacional); o erro é "Model ... is not available" também no terminal do usuário. Aguarda um plano com modelos
   liberados ou uma conta de organização.
-- [ ] Tarefa só de leitura (hoje o Capataz exige alteração de arquivo). → vira o item 2 da seção F.
-- [ ] Fila persistente (tarefas na fila se perdem num restart).
-- [ ] Enviar tarefa de uma máquina para outra; MCP; cliente desktop.
+- [x] Tarefa só de leitura. ✅ (#9): modo pergunta e resposta direta na API, na CLI e na Web UI (README, "Question
+  mode" e "Direct answer").
+- [x] Fila persistente. ✅ 27/11 (#10): tarefa de `/tasks` ainda na fila volta a ela no restart. Um job em execução
+  continua falhando como `interrupted`, e `POST /jobs/{id}/resume` o retoma.
+- [x] Servidor MCP. ✅ 08/12: `capataz mcp` (`222ab70`).
+- [ ] Enviar tarefa de uma máquina para outra; cliente desktop.
 - [ ] Conferir se o nome Capataz está livre no NuGet antes de publicar como `dotnet tool`.
 
 ### F. Decisor autônomo (M6, implementado em 26/11/2026)
@@ -281,6 +293,8 @@ Em ordem (plano de implementação: `.claude/plans/2026-11-26-m6-decisor.md`):
   🔄 26/11 (`509af87`): assessor em sombra e `capataz stats --advisor`, com testes. Falta o uso: ligar `on` só com
   20 decisões ou mais, 80% de concordância e nenhum `claude` sugerido onde foi escolhido um worker barato
   (o relatório usa o mês atual; acumular com `--from`).
+  08/12: 20 decisões, concordância 5/20 (25%): não liga. 💭 Das 15 divergências, 12 são de 01/12, todas com
+  `antigravity` no lugar de `dsh`; se foram escolhas forçadas de teste, não deveriam contar.
 - [x] **4. Telemetria de rota planejada × efetiva, com o motivo.** Sem isso não dá para avaliar o item 3.
   ✅ 26/11 (`7120b0a`): rota em eventos existentes, no `status` e no `stats`, com testes.
 - [x] **5. Um dono só** para a escolha de modelo e os retries de cada chamada.

@@ -8,7 +8,7 @@ namespace Capataz.Tests;
 /// <summary>What a task delivers when the worker hits its step limit, and how a read-only (question) task ends.</summary>
 public class StepLimitDeliveryTests
 {
-    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan TestTimeout = TestTimeouts.Flow;
 
     private static FakeWorkerOptions Worker(bool stepLimit = false, bool makeChanges = true, int exitCode = 0, string? message = null) =>
         new()

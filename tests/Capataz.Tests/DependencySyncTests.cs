@@ -59,7 +59,7 @@ public class DependencySyncTests
         job = job with { BaseCommit = head };
         var plan = new Plan([new Subtask("A", "Add a dependency", "Add it", ["deps.txt"], [], "done", "fake-deps")]);
 
-        var result = await h.Scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(90));
+        var result = await h.Scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
         Assert.True(result.Succeeded, result.FailureReason);
 
         var events = await h.SubtaskEventsAsync(jobId, "A");

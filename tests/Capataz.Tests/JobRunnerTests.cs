@@ -18,7 +18,7 @@ namespace Capataz.Tests;
 /// <summary>Job runner flow with a real git repo and event store, a fake subtask runner and a scripted repair engine.</summary>
 public sealed class JobRunnerTests : IAsyncLifetime
 {
-    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan TestTimeout = TestTimeouts.Flow;
 
     private readonly TempDir _data = new("capataz-runner");
     private TempGitRepo _repo = null!;

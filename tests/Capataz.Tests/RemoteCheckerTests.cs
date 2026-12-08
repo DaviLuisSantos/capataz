@@ -114,7 +114,7 @@ public class RemoteCheckerTests
         private RemoteEnv(TempGitRepo local)
         {
             Local = local;
-            Checker = new RemoteChecker(Time);
+            Checker = new RemoteChecker(Time, limit: TestTimeouts.Flow);
         }
 
         public TempGitRepo Local { get; }

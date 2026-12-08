@@ -7,7 +7,7 @@ namespace Capataz.Tests;
 
 public class DiffCriticTests
 {
-    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan TestTimeout = TestTimeouts.Flow;
 
     [Fact]
     public void ChooseProvider_swaps_to_fallback_when_primary_matches_executed_worker()
