@@ -206,6 +206,42 @@ public class DshWorkerTests
         Assert.StartsWith("dsh: AUTH_FAILED:", result.FinalMessage);
     }
 
+    [Fact]
+    public async Task Final_with_error_reason_extracts_error_message_and_populates_FinalMessage_and_ErrorTail()
+    {
+        var acc = new DshRunAccumulator();
+        acc.Add("""{"type":"status","phase":"turn_end","turn":1,"reason":{"kind":"error","error":{"message":"Insufficient Balance (request_id: req-1)","code":"QUOTA","status":402}}}""", OffPeak);
+        acc.Add("""{"type":"final","sessionId":"s1","reason":{"kind":"error","error":{"message":"Insufficient Balance (request_id: req-1)","code":"QUOTA","status":402}},"text":""}""", OffPeak);
+
+        Assert.True(acc.FinalSeen);
+        Assert.False(acc.Completed);
+        Assert.Equal("QUOTA (402): Insufficient Balance (request_id: req-1)", acc.Error);
+
+        using var dir = new TempDir("capataz-dsh-quota");
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "quota.jsonl"),
+            "{\"type\":\"final\",\"reason\":{\"kind\":\"error\",\"error\":{\"message\":\"Insufficient Balance\",\"code\":\"QUOTA\",\"status\":402}},\"text\":\"\"}\n");
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "fake-dsh-quota.cmd");
+            await File.WriteAllTextAsync(exe, "@echo off\r\nmore > nul\r\ntype \"%~dp0quota.jsonl\"\r\nexit /b 1\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "fake-dsh-quota.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\ncat >/dev/null\ncat \"$(dirname \"$0\")/quota.jsonl\"\nexit 1\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+        var worker = new DshWorker(new DshOptions { Executable = exe });
+        var result = await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal("QUOTA (402): Insufficient Balance", result.FinalMessage);
+        Assert.Equal("QUOTA (402): Insufficient Balance", result.ErrorTail);
+    }
+
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;

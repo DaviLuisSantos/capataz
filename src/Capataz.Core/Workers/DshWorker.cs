@@ -14,6 +14,7 @@ public sealed class DshRunAccumulator(ModelPrice? price = null)
     public bool FinalSeen { get; private set; }
     public bool Completed { get; private set; }
     public string? FinalReason { get; private set; }
+    public string? Error { get; private set; }
 
     /// <summary>Feeds one stdout line, stamped with the time it was seen. Non-JSON lines are ignored.</summary>
     public void Add(string line, DateTimeOffset at)
@@ -58,6 +59,13 @@ public sealed class DshRunAccumulator(ModelPrice? price = null)
                                 + PriceCalculator.Cost(price, cacheRead, fresh, output, at);
                     }
                     break;
+                case "status" when GetString(root, "phase") == "turn_end":
+                    if (root.TryGetProperty("reason", out var tr) && tr.ValueKind == JsonValueKind.Object
+                        && GetString(tr, "kind") == "error")
+                    {
+                        Error ??= FormatReasonError(tr);
+                    }
+                    break;
                 case "final":
                     FinalSeen = true;
                     // The final event's text, when present, is the answer; otherwise the last text event stands.
@@ -66,7 +74,11 @@ public sealed class DshRunAccumulator(ModelPrice? price = null)
                     FinalReason = GetString(root, "reason");
                     var reasonIsObject = root.TryGetProperty("reason", out var rs) && rs.ValueKind == JsonValueKind.Object;
                     if (reasonIsObject)
+                    {
                         FinalReason = GetString(rs, "kind");
+                        if (FinalReason == "error")
+                            Error = FormatReasonError(rs) ?? Error;
+                    }
                     Completed = reasonIsObject
                         ? FinalReason == "completed"
                         : root.TryGetProperty("completed", out var c) && (c.ValueKind is JsonValueKind.True or JsonValueKind.False)
@@ -77,6 +89,21 @@ public sealed class DshRunAccumulator(ModelPrice? price = null)
                     break;
             }
         }
+    }
+
+    private static string? FormatReasonError(JsonElement reasonObj)
+    {
+        if (!reasonObj.TryGetProperty("error", out var err) || err.ValueKind != JsonValueKind.Object)
+            return null;
+        var message = GetString(err, "message");
+        var code = GetString(err, "code");
+        var status = GetLong(err, "status");
+        if (string.IsNullOrWhiteSpace(message) && string.IsNullOrWhiteSpace(code))
+            return null;
+        var prefix = !string.IsNullOrWhiteSpace(code)
+            ? status > 0 ? $"{code} ({status})" : code
+            : status > 0 ? $"HTTP {status}" : null;
+        return prefix is null ? message : string.IsNullOrWhiteSpace(message) ? prefix : $"{prefix}: {message}";
     }
 
     private static string? GetString(JsonElement el, string name) =>
@@ -156,6 +183,7 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : I
         var cancelled = result.Cancelled && !stepLimitHit || cancellationToken.IsCancellationRequested;
         var stepLimit = stepLimitHit && !cancellationToken.IsCancellationRequested;
         string? message = acc.FinalMessage;
+        var errorText = acc.Error ?? lastError;
         if (stepLimit)
         {
             cancelled = false;
@@ -163,9 +191,9 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : I
             if (!readOnly)
                 message = $"step limit {options.MaxSteps} reached";
         }
-        else if (!acc.FinalSeen && result.ExitCode != 0 && lastError is not null)
+        else if (result.ExitCode != 0 && string.IsNullOrWhiteSpace(message) && errorText is not null)
         {
-            message = lastError;
+            message = errorText;
         }
 
         return new WorkerResult(
@@ -176,6 +204,7 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : I
             cancelled,
             result.Duration,
             acc.EstimatedCostUsd,
-            stepLimit);
+            stepLimit,
+            ErrorTail: !stepLimit && result.ExitCode != 0 ? errorText : null);
     }
 }

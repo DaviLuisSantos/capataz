@@ -20,7 +20,8 @@ public sealed record ScheduleResult(
 /// Does not write the job's terminal events.
 /// </summary>
 public sealed class JobScheduler(
-    ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null)
+    ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null,
+    IWorkerCatalog? catalog = null)
 {
     private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, budget: budget);
 
@@ -155,6 +156,24 @@ public sealed class JobScheduler(
             || reason.StartsWith(WorkerFailures.Denied, StringComparison.Ordinal)
             || reason.Contains(NoChangesMarker, StringComparison.Ordinal));
 
+    private const int MaxFailovers = 2;
+
+    private static bool ShouldFailover(SubtaskOutcome outcome, JobCreated job)
+    {
+        if (outcome.Reason is not { } reason)
+            return false;
+        if (WorkerHealthTracker.IsImmediateFailure(reason))
+            return true;
+        if (!job.Question && IsRepairable(outcome))
+            return false;
+        var timedOut = reason.Contains("timed out", StringComparison.OrdinalIgnoreCase);
+        if (WorkerHealthTracker.IsHealthFailure(reason, timedOut))
+            return true;
+        return job.Question
+            && (reason.StartsWith("Worker exited with code ", StringComparison.Ordinal)
+                || reason.StartsWith("Worker finished without an answer", StringComparison.Ordinal));
+    }
+
     private async Task<Attempt> StartAsync(SubtaskRunRequest request, JobCreated job, CancellationToken ct)
     {
         try
@@ -178,7 +197,41 @@ public sealed class JobScheduler(
                 Route = choice.Route,
             };
 
-            var outcome = await runner.RunAsync(request, ct).ConfigureAwait(false);
+            var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (await IsCircuitOpenAsync(request.Subtask.Worker, job.ForceClaude, ct).ConfigureAwait(false)
+                && await TryPickFallbackAsync(request, job, tried, ct).ConfigureAwait(false) is { } preSwap)
+            {
+                tried.Add(request.Subtask.Worker);
+                request = request with
+                {
+                    Subtask = request.Subtask with { Worker = preSwap.Route.Worker },
+                    Model = preSwap.Route.Model,
+                    Effort = preSwap.Route.Effort,
+                    Route = preSwap.Route,
+                };
+            }
+
+            SubtaskOutcome outcome;
+            while (true)
+            {
+                outcome = await runner.RunAsync(request, ct).ConfigureAwait(false);
+                if (outcome.Succeeded || ct.IsCancellationRequested || !ShouldFailover(outcome, job) || tried.Count >= MaxFailovers)
+                    break;
+
+                tried.Add(request.Subtask.Worker);
+                var fallback = await TryPickFallbackAsync(request, job, tried, ct).ConfigureAwait(false);
+                if (fallback is null)
+                    break;
+
+                request = request with
+                {
+                    Subtask = request.Subtask with { Worker = fallback.Route.Worker },
+                    Model = fallback.Route.Model,
+                    Effort = fallback.Route.Effort,
+                    Route = fallback.Route,
+                };
+            }
+
             if (outcome.Succeeded || job.Question || !IsRepairable(outcome) || ct.IsCancellationRequested)
                 return new Attempt(outcome, null);
             return new Attempt(await RepairAsync(request, outcome, ct).ConfigureAwait(false), null);
@@ -191,6 +244,74 @@ public sealed class JobScheduler(
         {
             return new Attempt(null, ex.Message);
         }
+    }
+
+    private async Task<bool> IsCircuitOpenAsync(string worker, bool forceClaude, CancellationToken ct)
+    {
+        if (catalog is null)
+            return false;
+        try
+        {
+            var eligibility = await catalog.EligibleAsync([worker], forceClaude, ct).ConfigureAwait(false);
+            return eligibility.Excluded.Any(x =>
+                string.Equals(x.Name, worker, StringComparison.OrdinalIgnoreCase) && x.Reason == WorkerExclusions.CircuitOpen);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    private async Task<PolicyChoice?> TryPickFallbackAsync(
+        SubtaskRunRequest request, JobCreated job, HashSet<string> tried, CancellationToken ct)
+    {
+        if (catalog is null)
+            return null;
+
+        var rawPool = (job.Decision?.AutoWorkers == true
+                ? catalog.All.Select(e => e.Name)
+                : job.AllowedWorkers)
+            .Where(w => !string.Equals(w, request.Subtask.Worker, StringComparison.OrdinalIgnoreCase) && !tried.Contains(w))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (rawPool.Count == 0)
+            return null;
+
+        Eligibility eligibility;
+        try
+        {
+            eligibility = await catalog.EligibleAsync(rawPool, job.ForceClaude, ct).ConfigureAwait(false);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        var hardExcluded = new HashSet<string>(
+            eligibility.Excluded
+                .Where(x => x.Reason is WorkerExclusions.NotRegistered or WorkerExclusions.NoExecutable or WorkerExclusions.CircuitOpen)
+                .Select(x => x.Name),
+            StringComparer.OrdinalIgnoreCase);
+
+        var preferNonDirect = !job.Question && !job.SkipPlan;
+        var ordered = eligibility.Eligible
+            .Where(e => !hardExcluded.Contains(e.Name) && !tried.Contains(e.Name))
+            .OrderBy(e => preferNonDirect && e.Direct ? 1 : 0)
+            .ThenBy(e => e.CostRank)
+            .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var candidate in ordered)
+        {
+            var choice = await _policy.ChooseAsync(
+                new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id, tried.Count + 1, 0,
+                    candidate.Name, null, null, [candidate.Name], job.ForceClaude, RouteReasons.WorkerFallback),
+                ct).ConfigureAwait(false);
+            if (choice.Proceed && !tried.Contains(choice.Route.Worker))
+                return choice;
+        }
+
+        return null;
     }
 
     private async Task<SubtaskOutcome> RepairAsync(SubtaskRunRequest request, SubtaskOutcome failed, CancellationToken ct)

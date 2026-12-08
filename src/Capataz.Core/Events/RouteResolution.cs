@@ -13,5 +13,6 @@ public static class RouteReasons
 {
     public const string Request = "request", Router = "router", Rules = "rules", Advisor = "advisor",
         Plan = "plan", BudgetSwap = "budget_swap", Quota = "quota", Repair = "repair", LeadFallback = "lead_fallback",
-        EscalationModel = "escalation_model", CrossModelRepair = "cross_model_repair", RouterFallback = "router_fallback";
+        EscalationModel = "escalation_model", CrossModelRepair = "cross_model_repair", RouterFallback = "router_fallback",
+        WorkerFallback = "worker_fallback";
 }
