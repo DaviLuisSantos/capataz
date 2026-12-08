@@ -3,7 +3,7 @@ import { api, getJson, postJson, sendJson } from './api';
 import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import type {
-  AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice,
+  AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
   RemoteBehind, ProjectGroup,
 } from './types';
 
@@ -48,6 +48,19 @@ export const jobsLoaded = signal(false);
 export const extra = signal<Record<string, JobSummary>>({});
 export const folders = signal<FolderMemory>({ last: null, recent: [] });
 export const projectInfos = signal<Record<string, ProjectInfo>>({});
+
+const DEFAULT_WORKERS: WorkerInfo[] = [
+  { name: 'dsh', description: 'DeepSeek (pago por uso)', billing: 'money', costRank: 10, direct: false, needsPlan: true, answersInPlace: false },
+  { name: 'codex', description: 'Codex CLI (assinatura)', billing: 'subscription', costRank: 20, direct: false, needsPlan: false, answersInPlace: true },
+  { name: 'claude', description: 'Claude (assinatura)', billing: 'subscription', costRank: 90, direct: true, needsPlan: false, answersInPlace: false },
+];
+export const workers = signal<WorkerInfo[]>(DEFAULT_WORKERS);
+export async function loadWorkers() {
+  try {
+    const list = await getJson<WorkerInfo[]>('/ui/workers');
+    if (Array.isArray(list) && list.length > 0) workers.value = list;
+  } catch { /* keep defaults */ }
+}
 
 export interface JobData {
   j: JobState | null;
@@ -133,6 +146,19 @@ function noteTransition(j: JobSummary) {
       const n = new Notification(title, { body: clip(j.prompt, 90) });
       n.onclick = () => { window.focus(); openSession(rootId); n.close(); };
     } catch { /* ignore */ }
+  }
+  const queued = queuedPrompts.value[rootId];
+  if (queued) {
+    clearQueuedPrompt(rootId);
+    if (j.status === 'completed' && canContinue(j)) {
+      sendPrompt(rootId, queued.text, queued.mode, queued.planOverride, queued.workerOverride).catch((e) => {
+        setDraftText(rootId, queued.text);
+        announce((e as Error).message);
+      });
+    } else {
+      setDraftText(rootId, queued.text);
+      announce('A mensagem na fila voltou para o rascunho porque o pedido anterior não foi concluído.');
+    }
   }
 }
 
@@ -655,6 +681,18 @@ function replaceKey(from: string, to: string) {
   panes.value = swap(panes.value);
   if (focused.value === from) focused.value = to;
   if (maximizedPane.value === from) maximizedPane.value = to;
+  if (panePrefs.value[from]) {
+    const { [from]: moving, ...rest } = panePrefs.value;
+    panePrefs.value = { ...rest, [to]: moving };
+  }
+  if (draftTexts.value[from] !== undefined) {
+    const { [from]: txt, ...rest } = draftTexts.value;
+    draftTexts.value = { ...rest, [to]: txt };
+  }
+  if (queuedPrompts.value[from]) {
+    const { [from]: q, ...rest } = queuedPrompts.value;
+    queuedPrompts.value = { ...rest, [to]: q };
+  }
   if (isDraft(from)) { const { [from]: _, ...rest } = drafts.value; drafts.value = rest; }
 }
 
@@ -697,12 +735,45 @@ export async function restoreLayout() {
   }
 }
 
-// ---------------------------------------------------------------- composer preferences
+// ---------------------------------------------------------------- composer preferences (per-pane + defaults)
 const stored = <T extends string>(key: string, valid: readonly T[]): T | 'auto' => valid.find((v) => v === lsGet(key)) ?? 'auto';
 export const planChoice = signal<PlanChoice>(stored('capataz.planChoice', ['plan', 'direct']));
 export function setPlan(v: PlanChoice) { planChoice.value = v; lsSet('capataz.planChoice', v); }
-export const workerChoice = signal<WorkerChoice>(stored('capataz.worker', ['dsh', 'codex', 'claude']));
+export const workerChoice = signal<WorkerChoice>(lsGet('capataz.worker') || 'auto');
 export function setWorker(v: WorkerChoice) { workerChoice.value = v; lsSet('capataz.worker', v); }
+
+export interface PanePref { mode?: ModeChoice; plan?: PlanChoice; worker?: WorkerChoice }
+export const panePrefs = signal<Record<string, PanePref>>({});
+export const getPaneMode = (k: string): ModeChoice => panePrefs.value[k]?.mode ?? 'auto';
+export const setPaneMode = (k: string, mode: ModeChoice) => {
+  panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], mode } };
+};
+export const getPanePlan = (k: string): PlanChoice => panePrefs.value[k]?.plan ?? planChoice.value;
+export const setPanePlan = (k: string, plan: PlanChoice) => {
+  panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], plan } };
+};
+export const getPaneWorker = (k: string): WorkerChoice => panePrefs.value[k]?.worker ?? workerChoice.value;
+export const setPaneWorker = (k: string, worker: WorkerChoice) => {
+  panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], worker } };
+};
+
+export const draftTexts = signal<Record<string, string>>({});
+export const getDraftText = (k: string) => draftTexts.value[k] ?? '';
+export const setDraftText = (k: string, text: string) => {
+  if (!text && draftTexts.value[k] === undefined) return;
+  draftTexts.value = { ...draftTexts.value, [k]: text };
+};
+
+export interface QueuedPrompt { text: string; mode: ModeChoice; planOverride?: PlanChoice; workerOverride?: WorkerChoice }
+export const queuedPrompts = signal<Record<string, QueuedPrompt>>({});
+export function queuePrompt(k: string, item: QueuedPrompt) {
+  queuedPrompts.value = { ...queuedPrompts.value, [k]: item };
+}
+export function clearQueuedPrompt(k: string) {
+  if (!queuedPrompts.value[k]) return;
+  const { [k]: _, ...rest } = queuedPrompts.value;
+  queuedPrompts.value = rest;
+}
 
 export const CMDS = [
   { name: 'planejar', desc: 'Ligar o plano com o Claude (ou /planejar texto: envia já com plano)', arg: true },
@@ -713,26 +784,33 @@ export const CMDS = [
   { name: 'descartar', desc: 'Apagar as branches do último pedido' },
   { name: 'retomar', desc: 'Retomar o pedido que o servidor interrompeu' },
   { name: 'cancelar', desc: 'Cancelar o pedido em andamento' },
-  { name: 'novo', desc: 'Nova sessão (Ctrl+K)' },
+  { name: 'novo', desc: 'Nova sessão (Alt+N)' },
 ] as const;
 
 // ---------------------------------------------------------------- actions on jobs
 export interface Dialog { text: string; okLabel: string; danger?: boolean; onOk: () => void }
 export const dialog = signal<Dialog | null>(null);
 
-export async function sendPrompt(key: string, text: string, mode: ModeChoice = 'auto', planOverride?: PlanChoice): Promise<void> {
+export async function sendPrompt(
+  key: string,
+  text: string,
+  mode: ModeChoice = 'auto',
+  planOverride?: PlanChoice,
+  workerOverride?: WorkerChoice,
+): Promise<void> {
   const thread = threadOfKey(key);
   const last = thread ? liveSummary(thread.last) : null;
   if (last && !last.isTerminal) throw new Error('Há um pedido rodando nesta sessão. Use /cancelar para interromper.');
 
   // Only explicit choices go in the body; whatever is missing the server decides.
   const read = mode === 'read';
-  const plan = planOverride ?? planChoice.value;
+  const plan = planOverride ?? getPanePlan(key);
+  const worker = workerOverride ?? getPaneWorker(key);
   const body: Record<string, unknown> = { prompt: text };
   if (mode !== 'auto') body.question = read;
   if (!read && plan !== 'auto') body.skipPlan = plan === 'direct';
   if (!read && plan === 'direct') body.escalateOnFailure = true;
-  if (workerChoice.value !== 'auto') body.allowedWorkers = [workerChoice.value];
+  if (worker !== 'auto') body.allowedWorkers = [worker];
   if (last && canContinue(last)) {
     body.continuesFrom = last.id;
   } else {
@@ -748,6 +826,7 @@ export async function sendPrompt(key: string, text: string, mode: ModeChoice = '
   const s = await postJson<JobState>('/jobs', body);
   extra.value = { ...extra.value, [s.id]: summaryOf(s) };
   patchJob(s.id, (d) => ({ ...d, j: s }));
+  setDraftText(key, '');
   await refreshJobs();
   const root = threadOfJob.value.get(s.id)?.rootId ?? s.id;
   replaceKey(key, root);
@@ -794,6 +873,7 @@ export async function fetchDiff(id: string): Promise<string> {
 export async function start() {
   refreshHeader();
   loadGroups();
+  loadWorkers();
   await loadFolders();
   await refreshJobs();
   if (!activeProject.value && folders.value.last) activeProject.value = folders.value.last;

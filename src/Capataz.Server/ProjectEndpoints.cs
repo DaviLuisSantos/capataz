@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Serialization;
 using Capataz.Core.Git;
 using Capataz.Core.Projects;
+using Capataz.Core.Workers;
 
 namespace Capataz.Server;
 
@@ -12,6 +13,9 @@ public sealed record SaveProjectRequest(string? Path, string? TestCommand, strin
 public sealed record PickFolderRequest(string? InitialPath);
 
 public sealed record SaveGroupsRequest(IReadOnlyList<ProjectGroup?>? Groups);
+
+public sealed record WorkerUiInfo(
+    string Name, string Description, string Billing, int CostRank, bool Direct, bool NeedsPlan, bool AnswersInPlace);
 
 /// <param name="Behind">Always written, also as null.</param>
 public sealed record RemoteResponse([property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] RemoteBehind? Behind);
@@ -32,8 +36,19 @@ public static class ProjectEndpoints
         ui.MapGet("/browse", Browse);
         ui.MapGet("/repos", GetRepositoriesAsync);
         ui.MapGet("/remote", GetRemoteAsync);
+        ui.MapGet("/workers", GetWorkers);
         return app;
     }
+
+    private static IResult GetWorkers(IWorkerCatalog catalog) => Results.Ok(
+        catalog.All.Select(w => new WorkerUiInfo(
+            w.Name,
+            w.Description,
+            w.Billing.ToString().ToLowerInvariant(),
+            w.CostRank,
+            w.Direct,
+            w.NeedsPlan,
+            w.AnswersInPlace)).ToList());
 
     private static async Task<IResult> GetFoldersAsync(ProjectStore store) => Results.Ok(await store.GetFoldersAsync());
 

@@ -5,9 +5,11 @@ import { JobBlock } from './Job';
 import { statusOf } from './derive';
 import { baseName, clip, plural, usd4 } from './fmt';
 import {
-  activeProject, attentionMap, cancelJob, closePane, dialog, diffRequest, discardJob, drafts, ensureProject, escalatedFrom, focused,
-  isDiscarded, isDraft, isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, panes,
-  planChoice, projectInfo, promotePane, resumeJob, sendPrompt, setPlan, threadOfKey, toggleMaximize, unread, CMDS,
+  activeProject, attentionMap, cancelJob, clearQueuedPrompt, closePane, dialog, diffRequest, discardJob, drafts,
+  ensureProject, escalatedFrom, focused, getDraftText, getPaneMode, getPanePlan, getPaneWorker, isDiscarded, isDraft,
+  isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, panes,
+  projectInfo, promotePane, queuePrompt, queuedPrompts, resumeJob, sendPrompt, setDraftText, setPaneMode, setPanePlan,
+  setPaneWorker, threadOfKey, toggleMaximize, unread, CMDS,
 } from './store';
 import { announce } from './store';
 import { mergeText } from './derive';
@@ -17,12 +19,15 @@ import { Chip, Dot, Elapsed, Icon } from './ui';
 export function Pane({ k }: { k: string }) {
   const draft = isDraft(k) ? drafts.value[k] : null;
   const thread = threadOfKey(k);
-  const [text, setText] = useState('');
+  const text = getDraftText(k);
+  const setText = (v: string) => setDraftText(k, v);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
-  // Read/change choice for the next prompt only; it goes back to "auto" once sent.
-  const [modeChoice, setModeChoice] = useState<ModeChoice>('auto');
+  const modeChoice = getPaneMode(k);
+  const plan = getPanePlan(k);
+  const worker = getPaneWorker(k);
+  const queued = queuedPrompts.value[k] ?? null;
   const [diffFor, setDiffFor] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const near = useRef(true);
@@ -67,7 +72,7 @@ export function Pane({ k }: { k: string }) {
 
   const send = async (t: string, asMode: ModeChoice, planOverride?: PlanChoice) => {
     setSending(true); setError(''); setNote('');
-    try { await sendPrompt(k, t, asMode, planOverride); setText(''); setModeChoice('auto'); } catch (e) { fail(e); } finally { setSending(false); }
+    try { await sendPrompt(k, t, asMode, planOverride, worker); setText(''); setPaneMode(k, 'auto'); } catch (e) { fail(e); } finally { setSending(false); }
   };
 
   const mergeNow = (id: string) => {
@@ -83,9 +88,9 @@ export function Pane({ k }: { k: string }) {
     const noRun = () => setError('Não há pedido rodando nesta sessão.');
     const delivered = last && last.status === 'completed' && last.integrationBranch && !isDiscarded(last.id);
     switch (name) {
-      case 'planejar': if (arg) { send(arg, mode, 'plan'); return; } setPlan('plan'); reset(); setNote('Planejar ligado: o próximo pedido passa pelo Claude.'); return;
-      case 'sem-plano': if (arg) { send(arg, mode, 'direct'); return; } setPlan('direct'); reset(); setNote('Planejar desligado: execução direta.'); return;
-      case 'pergunta': if (arg) { send(arg, 'read'); return; } setModeChoice('read'); reset(); setNote('Pergunta ligada: o próximo pedido só responde, sem alterar arquivos.'); return;
+      case 'planejar': if (arg) { send(arg, mode, 'plan'); return; } setPanePlan(k, 'plan'); reset(); setNote('Planejar ligado: o próximo pedido passa pelo Claude.'); return;
+      case 'sem-plano': if (arg) { send(arg, mode, 'direct'); return; } setPanePlan(k, 'direct'); reset(); setNote('Planejar desligado: execução direta.'); return;
+      case 'pergunta': if (arg) { send(arg, 'read'); return; } setPaneMode(k, 'read'); reset(); setNote('Pergunta ligada: o próximo pedido só responde, sem alterar arquivos.'); return;
       case 'novo': reset(); newSession(projectPath); return;
       case 'cancelar': if (!live || !last) { noRun(); return; } reset(); cancelJob(last.id).catch(fail); return;
       case 'retomar':
@@ -108,7 +113,18 @@ export function Pane({ k }: { k: string }) {
     setError(''); setNote('');
     const m = /^\/([^\s]*)(?:\s+([\s\S]*))?$/.exec(t);
     if (m) { run(m[1].toLowerCase(), (m[2] || '').trim()); return; }
-    if (live) { setError('Há um pedido rodando nesta sessão. Use /cancelar para interromper.'); return; }
+    if (live) {
+      queuePrompt(k, {
+        text: t,
+        mode,
+        planOverride: plan === 'auto' ? undefined : plan,
+        workerOverride: worker === 'auto' ? undefined : worker,
+      });
+      setText('');
+      setPaneMode(k, 'auto');
+      setNote('Mensagem na fila: será enviada assim que o pedido atual concluir.');
+      return;
+    }
     send(t, mode);
   };
 
@@ -116,7 +132,6 @@ export function Pane({ k }: { k: string }) {
   const st = last ? statusOf(last, !!escalatedFrom.value[last.id]) : null;
   const title = thread ? clip(thread.jobs[0].prompt, 80) : 'Nova sessão';
   const costAll = thread ? thread.jobs.reduce((a, s) => a + (liveSummary(s).estimatedCostUsd || 0), 0) : 0;
-  const disabledHint = live ? 'Há um pedido rodando nesta sessão. Só /cancelar por enquanto.' : null;
   const unreadTone = unread.value[k];
   const att = thread ? attentionMap.value[thread.rootId] : 'idle';
   const ringTone = !isFocus ? (unreadTone ?? (att === 'needs_attention' ? 'warn' : att === 'ready_merge' ? 'ok' : null)) : null;
@@ -153,15 +168,24 @@ export function Pane({ k }: { k: string }) {
         onScroll={(e) => { const n = e.currentTarget; near.current = n.scrollHeight - n.scrollTop - n.clientHeight < 90; }}>
         <div class="pane-inner">
           {thread
-            ? thread.jobs.map((s) => <JobBlock key={s.id} sum={s} onDiff={setDiffFor} onError={setError} />)
+            ? thread.jobs.map((s) => (
+              <JobBlock key={s.id} sum={s} onDiff={setDiffFor} onError={setError}
+                onRetryWithPlan={live ? undefined : (p) => send(p, 'change', 'plan')}
+                onEditPrompt={(p) => setText(p)} />
+            ))
             : <Empty k={k} loading={!draft && !jobsLoaded.value} missing={!draft && jobsLoaded.value} />}
         </div>
       </div>
 
       {(error || note) && <p class={`pane-msg ${error ? 't-bad' : 't-ok'}`} role={error ? 'alert' : 'status'}>{error || note}</p>}
 
-      <Composer k={k} thread={thread} value={text} onValue={setText} onSubmit={submit} sending={sending} disabledHint={disabledHint}
-        mode={mode} onMode={setModeChoice}
+      <Composer k={k} thread={thread} value={text} onValue={setText} onSubmit={submit} sending={sending} live={live}
+        mode={mode} onMode={(m) => setPaneMode(k, m)}
+        plan={plan} onPlan={(p) => setPanePlan(k, p)}
+        worker={worker} onWorker={(w) => setPaneWorker(k, w)}
+        queued={queued}
+        onEditQueued={queued ? () => { setText(queued.text); clearQueuedPrompt(k); } : undefined}
+        onClearQueued={queued ? () => clearQueuedPrompt(k) : undefined}
         onPickProject={(p) => { if (isDraft(k)) { drafts.value = { ...drafts.value, [k]: { projectPath: p } }; activeProject.value = p; ensureProject(p); } }} />
 
       {diffFor && <DiffView id={diffFor} onClose={() => setDiffFor(null)} />}
@@ -174,6 +198,7 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
   if (missing) return <div class="empty"><h1>Sessão não encontrada</h1><p>Ela pode ter sido apagada. Use + Nova sessão para começar outra.</p></div>;
   const path = drafts.value[k]?.projectPath ?? activeProject.value;
   const info = projectInfo(path);
+  const plan = getPanePlan(k);
   return (
     <div class="empty">
       <h1>O que você quer que seja feito?</h1>
@@ -186,7 +211,7 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
         </>
       )}
       <p>Digite <code>/</code> para ver os comandos: /planejar, /sem-plano, /pergunta, /diff, /merge, /descartar, /retomar, /cancelar, /novo.</p>
-      <p class="muted">{planChoice.value === 'plan' ? 'O lead monta um plano antes de executar.' : planChoice.value === 'direct' ? 'Execução direta, sem plano (mais barato).' : 'O Capataz decide o modo, o executor e se há plano.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+      <p class="muted">{plan === 'plan' ? 'O lead monta um plano antes de executar.' : plan === 'direct' ? 'Execução direta, sem plano (mais barato).' : 'O Capataz decide o modo, o executor e se há plano.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
     </div>
   );
 }

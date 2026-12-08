@@ -5,7 +5,7 @@ import {
   announce, cancelJob, dialog, discardJob, escalatedFrom, isDiscarded, isMerged, jobData, mergeJob, resumeJob,
 } from './store';
 import type { JobState, JobSummary, MergeResponse, SubtaskState, Tone } from './types';
-import { Dot, Elapsed } from './ui';
+import { Dot, Elapsed, Icon } from './ui';
 import { hms } from './derive';
 import { markdownHtml } from './markdown';
 
@@ -24,16 +24,26 @@ function subtaskMeta(s: SubtaskState): string {
   return parts.join(' · ');
 }
 
-function SubtaskCard({ s, note, activity }: { s: SubtaskState; note: string; activity: string }) {
+function SubtaskCard({
+  s, note, activity, selected, onSelect,
+}: {
+  s: SubtaskState; note: string; activity: string; selected: boolean; onSelect: () => void;
+}) {
   const [label, tone] = SUB_STATE[s.status] ?? [s.status, 'muted' as Tone];
   return (
-    <div class={`card b-${tone}`} role="group" aria-label={`Subtarefa ${s.id}: ${label}`}>
+    <button type="button" class={`card card-btn b-${tone}${selected ? ' selected' : ''}`}
+      aria-pressed={selected} aria-label={`Subtarefa ${s.id}: ${label}`} onClick={onSelect}>
       <div class="card-top"><span class="mono accent">{s.id} · {workerShort(s.worker)}</span><span class={`state t-${tone}`}><Dot tone={tone} /> {label}</span></div>
       <div class="card-title">{s.title}</div>
       {activity && <div class="card-activity" title={activity}>{activity}</div>}
       <div class="card-meta mono">{subtaskMeta(s)}</div>
       {note && <div class="card-meta t-info">{note}</div>}
-    </div>
+      {selected && s.files.length > 0 && (
+        <ul class="sub-files mono" aria-label="Arquivos da subtarefa">
+          {s.files.map((f) => <li key={f}>{f}</li>)}
+        </ul>
+      )}
+    </button>
   );
 }
 
@@ -46,47 +56,94 @@ function SimpleCard({ title, text, line, tone, mono }: { title: string; text: st
   );
 }
 
-function LiveLog({ id, running }: { id: string; running: boolean }) {
+function LiveLog({
+  id, running, succeeded, open, onToggle, subtaskFilter, onClearFilter,
+}: {
+  id: string;
+  running: boolean;
+  succeeded: boolean;
+  open: boolean;
+  onToggle: (v: boolean) => void;
+  subtaskFilter: string | null;
+  onClearFilter: () => void;
+}) {
   const log = jobData.value[id]?.log ?? [];
-  const [open, setOpen] = useState(running);
   const box = useRef<HTMLDivElement>(null);
   const near = useRef(true);
-  useEffect(() => { if (running) setOpen(true); }, [running]);
+  const wasRunning = useRef(running);
+
+  useEffect(() => {
+    if (!wasRunning.current && running) onToggle(true);
+    else if (wasRunning.current && !running && succeeded) onToggle(false);
+    wasRunning.current = running;
+  }, [running, succeeded]);
+
+  const lines = subtaskFilter ? log.filter((l) => l.subtaskId === subtaskFilter) : log;
+
   useEffect(() => {
     const n = box.current;
     if (n && near.current) n.scrollTop = n.scrollHeight;
-  }, [log.length, open]);
+  }, [lines.length, open]);
+
   if (!log.length) return null;
   return (
     <div class="logwrap">
-      <button type="button" class="link-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'Esconder o log' : `Ver o log (${log.length})`}
-      </button>
+      <div class="log-bar">
+        <button type="button" class="link-btn" aria-expanded={open} onClick={() => onToggle(!open)}>
+          {open ? 'Esconder o log' : `Ver o log (${log.length})`}
+        </button>
+        {subtaskFilter && (
+          <button type="button" class="filter-pill" title="Remover filtro de subtarefa" onClick={onClearFilter}>
+            <span>{subtaskFilter}</span>
+            <Icon name="close" size={11} />
+          </button>
+        )}
+      </div>
       {open && (
         <div class="log" ref={box} tabIndex={0} aria-label="Log do pedido"
           onScroll={(e) => { const n = e.currentTarget; near.current = n.scrollHeight - n.scrollTop - n.clientHeight < 40; }}>
-          {log.map((l) => (
-            <div class="log-line" key={l.key}>
-              <b>{hms(l.at)}</b>
-              <span><span class={`log-tag t-${l.tone}`}>{l.tag}</span> {l.subtaskId && l.tag === 'saída' ? <span class="log-sub">{l.subtaskId} </span> : null}{l.text}</span>
-            </div>
-          ))}
+          {lines.length === 0
+            ? <div class="muted">Nenhuma linha registrada para {subtaskFilter}.</div>
+            : lines.map((l) => (
+              <div class="log-line" key={l.key}>
+                <b>{hms(l.at)}</b>
+                <span><span class={`log-tag t-${l.tone}`}>{l.tag}</span> {l.subtaskId && l.tag === 'saída' ? <span class="log-sub">{l.subtaskId} </span> : null}{l.text}</span>
+              </div>
+            ))}
         </div>
       )}
     </div>
   );
 }
 
-function Pipeline({ j }: { j: JobState }) {
-  const steps = pipeline(j, jobData.value[j.id]?.events ?? []);
+type DetailKind = 'plan' | 'integration' | 'tests';
+
+function Pipeline({ j, detail, onToggle }: { j: JobState; detail: DetailKind | null; onToggle: (k: DetailKind) => void }) {
+  const evs = jobData.value[j.id]?.events ?? [];
+  const steps = pipeline(j, evs);
+  const keyOf = (label: string): DetailKind | null => {
+    if (label === 'plano' && !j.skipPlan) return 'plan';
+    if (label === 'integração' && integrationInfo(j, evs)) return 'integration';
+    if (label === 'verificação' && testInfo(j, evs)) return 'tests';
+    return null;
+  };
   return (
     <ol class="pipeline" aria-label="Etapas do pedido">
-      {steps.map((s, i) => (
-        <li key={s.label} class={`step s-${s.state}`}>
-          <span>{s.state === 'done' ? `${s.label} ✓` : s.label}</span>
-          {i < steps.length - 1 && <i aria-hidden="true" />}
-        </li>
-      ))}
+      {steps.map((s, i) => {
+        const dk = keyOf(s.label);
+        const text = s.state === 'done' ? `${s.label} ✓` : s.label;
+        return (
+          <li key={s.label} class={`step s-${s.state}`}>
+            {dk ? (
+              <button type="button" class={`step-btn${detail === dk ? ' active' : ''}`} aria-pressed={detail === dk}
+                title="Mostrar ou esconder detalhes desta etapa" onClick={() => onToggle(dk)}>
+                {text}
+              </button>
+            ) : <span>{text}</span>}
+            {i < steps.length - 1 && <i aria-hidden="true" />}
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -109,12 +166,17 @@ interface JobBlockProps {
   sum: JobSummary;
   onDiff: (id: string) => void;
   onError: (msg: string) => void;
+  onRetryWithPlan?: (prompt: string) => void;
+  onEditPrompt?: (prompt: string) => void;
 }
 
-export function JobBlock({ sum, onDiff, onError }: JobBlockProps) {
+export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }: JobBlockProps) {
   const d = jobData.value[sum.id];
   const j = d?.j ?? null;
   const [planOpen, setPlanOpen] = useState(false);
+  const [detail, setDetail] = useState<DetailKind | null>(null);
+  const [selectedSub, setSelectedSub] = useState<string | null>(null);
+  const [logOpen, setLogOpen] = useState<boolean>(() => !sum.isTerminal);
   const [merge, setMerge] = useState<{ busy?: boolean; res?: MergeResponse } | null>(null);
   const [discardErr, setDiscardErr] = useState('');
   const replanned = !!escalatedFrom.value[sum.id];
@@ -136,6 +198,22 @@ export function JobBlock({ sum, onDiff, onError }: JobBlockProps) {
     } catch (e) { setMerge({ res: { status: 'error', message: (e as Error).message } }); }
   };
 
+  const toggleDetail = (k: DetailKind) => setDetail((cur) => (cur === k ? null : k));
+  const selectSub = (id: string) => {
+    setSelectedSub((cur) => {
+      const next = cur === id ? null : id;
+      if (next && (d?.log.length ?? 0) > 0) setLogOpen(true);
+      return next;
+    });
+  };
+
+  const collapseCompleted = j?.status === 'completed';
+  const ig = j && !j.question && !j.noChanges ? integrationInfo(j, d?.events ?? []) : null;
+  const ts = j && !j.question && !j.noChanges ? testInfo(j, d?.events ?? []) : null;
+  const showPlan = j && !j.question && (!collapseCompleted || detail === 'plan');
+  const showIg = ig && (!collapseCompleted || ig.tone === 'bad' || detail === 'integration');
+  const showTs = ts && (!collapseCompleted || ts.tone === 'bad' || detail === 'tests');
+
   return (
     <section class="msg" id={`job-${sum.id}`} aria-label={`Pedido: ${clip(sum.prompt, 60)}`}>
       {replanned ? (
@@ -151,14 +229,21 @@ export function JobBlock({ sum, onDiff, onError }: JobBlockProps) {
           {j.decision && <div class="card-meta mono" title={j.decision.reason}>{decisionLine(j.decision)}</div>}
           {j.behind && <div class="warn-band">Quando este pedido foi criado, o repositório estava atrás de {upstreamLabel(j.behind)}.</div>}
           {j.contextCut && <div class="warn-band">A conversa anterior era grande demais: o trecho mais antigo foi cortado.</div>}
-          <Pipeline j={j} />
-          {!j.question && <PlanCard j={j} open={planOpen} onToggle={() => setPlanOpen(!planOpen)} />}
+          <Pipeline j={j} detail={detail} onToggle={toggleDetail} />
+          {showPlan && <PlanCard j={j} open={planOpen || detail === 'plan'} onToggle={() => setPlanOpen(!planOpen)} />}
           {j.subtasks.length > 0 && (
-            <div class="grid-cards">{j.subtasks.map((s) => <SubtaskCard key={s.id} s={s} note={repairNote(j, s.id)} activity={activityOf(s)} />)}</div>
+            <div class="grid-cards">
+              {j.subtasks.map((s) => (
+                <SubtaskCard key={s.id} s={s} note={repairNote(j, s.id)} activity={activityOf(s)}
+                  selected={selectedSub === s.id} onSelect={() => selectSub(s.id)} />
+              ))}
+            </div>
           )}
-          <LiveLog id={j.id} running={!j.isTerminal} />
-          {!j.question && !j.noChanges && (() => { const ig = integrationInfo(j, d?.events ?? []); return ig && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />; })()}
-          {!j.question && !j.noChanges && (() => { const ts = testInfo(j, d?.events ?? []); return ts && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />; })()}
+          <LiveLog id={j.id} running={!j.isTerminal} succeeded={j.status === 'completed'}
+            open={logOpen} onToggle={setLogOpen}
+            subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} />
+          {showIg && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />}
+          {showTs && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />}
           <FinalCard j={j} merge={merge} discardErr={discardErr}
             onDiff={() => onDiff(j.id)}
             onMerge={() => dialog.value = {
@@ -171,6 +256,8 @@ export function JobBlock({ sum, onDiff, onError }: JobBlockProps) {
             }}
             onCancel={() => cancelJob(j.id).catch(fail)}
             onResume={() => resumeJob(j.id).catch(fail)}
+            onRetryWithPlan={onRetryWithPlan ? () => onRetryWithPlan(j.prompt) : undefined}
+            onEditPrompt={onEditPrompt ? () => onEditPrompt(j.prompt) : undefined}
           />
         </>
       )}
@@ -234,9 +321,12 @@ interface FinalProps {
   onDiscard: () => void;
   onCancel: () => void;
   onResume: () => void;
+  onRetryWithPlan?: () => void;
+  onEditPrompt?: () => void;
 }
 
-function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel, onResume }: FinalProps) {
+function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel, onResume, onRetryWithPlan, onEditPrompt }: FinalProps) {
+  const [branchCopied, setBranchCopied] = useState(false);
   const cost = usd4(j.estimatedCostUsd);
   const time = dur(j.durationMs);
 
@@ -294,7 +384,20 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
         {partialNote}
         {stepWarning}
         {j.unverified && <div class="card-meta t-warn">Nada foi testado: este projeto não tem comando de teste. Confira o diff antes de juntar.</div>}
-        <code class="branch">{j.integrationBranch}</code>
+        <div class="branch-row">
+          <code class="branch">{j.integrationBranch}</code>
+          <button type="button" class="btn btn-sm" title="Copiar nome da branch"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(j.integrationBranch!);
+                setBranchCopied(true);
+                announce('Nome da branch copiado');
+                setTimeout(() => setBranchCopied(false), 1800);
+              } catch { /* ignore */ }
+            }}>
+            {branchCopied ? 'Copiada' : 'Copiar branch'}
+          </button>
+        </div>
         <div class="card-meta">{merged ? 'Sua branch recebeu este pedido.' : 'Sua branch não foi tocada. O merge junta com git merge --no-ff.'}</div>
         <div class="row-btns">
           <button type="button" class="btn" onClick={onDiff}>Ver diff</button>
@@ -353,7 +456,7 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
           </>
         )}
         {out.length > 0 && <pre class="fail-out" tabIndex={0} aria-label="Final da saída dos testes">{out.join('\n')}</pre>}
-        {interrupted && (
+        {interrupted ? (
           <>
             <div class="card-meta">
               {total
@@ -362,6 +465,11 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
             </div>
             <div class="row-btns"><button type="button" class="btn btn-green" onClick={onResume}>Retomar</button></div>
           </>
+        ) : !j.escalatedTo && (onRetryWithPlan || onEditPrompt) && (
+          <div class="row-btns">
+            {onRetryWithPlan && !j.question && <button type="button" class="btn btn-primary btn-sm" onClick={onRetryWithPlan}>Tentar com plano</button>}
+            {onEditPrompt && <button type="button" class="btn btn-sm" onClick={onEditPrompt}>Editar e reenviar</button>}
+          </div>
         )}
       </div>
     );

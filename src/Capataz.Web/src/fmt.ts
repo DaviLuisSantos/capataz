@@ -47,7 +47,9 @@ export function tokensLabel(n: number): string {
   return n >= 1000 ? Math.round(n / 1000) + ' mil tokens' : n + ' tokens';
 }
 
-const WORKERS: Record<string, string> = { dsh: 'DeepSeek', codex: 'Codex', claude: 'Claude' };
+const WORKERS: Record<string, string> = {
+  dsh: 'DeepSeek', codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity', copilot: 'Copilot',
+};
 export const workerShort = (w: string) => WORKERS[w] || w;
 export const workerFull = (w: string) => (WORKERS[w] ? `${WORKERS[w]} (${w})` : w);
 
