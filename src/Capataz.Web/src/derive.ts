@@ -51,6 +51,7 @@ export const summaryOf = (j: JobState): JobSummary => ({
 export function reasonShort(kind?: string | null, reason?: string | null): string {
   if (kind === 'needs_human') return 'precisa de você';
   if (kind === 'budget_exceeded') return 'orçamento';
+  if (kind === 'worker_out_of_credit') return 'sem saldo';
   return clip(reason || kind || '', 48);
 }
 

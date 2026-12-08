@@ -736,7 +736,8 @@ function FinalCard({ j, merge, sync, executing, discardErr, onDiff, onSync, onEx
     const kept = j.completedSubtasks.length;
     const total = j.subtasks.length;
     const title = interrupted ? 'Interrompido'
-      : 'Falhou' + (j.failureKind === 'needs_human' ? ' · precisa de você' : j.failureKind === 'budget_exceeded' ? ' · orçamento' : '');
+      : 'Falhou' + (j.failureKind === 'needs_human' ? ' · precisa de você' : j.failureKind === 'budget_exceeded' ? ' · orçamento'
+        : j.failureKind === 'worker_out_of_credit' ? ' · worker sem saldo' : '');
     const out = (j.lastTestOutput || []).slice(-12);
     return (
       <div class={`card final ${interrupted ? 'b-warn' : 'b-bad'}`} role="group" aria-label="Motivo da falha">

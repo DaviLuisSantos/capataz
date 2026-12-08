@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Capataz.Core.Processes;
 
 namespace Capataz.Core.Workers;
@@ -52,6 +53,19 @@ public static class WorkerFailures
 
     /// <summary>Warning of a task delivered although the worker hit its step limit.</summary>
     public const string StepLimitWarning = "step limit reached: partial work delivered";
+
+    /// <summary>
+    /// Failure kind of a job stopped because a worker's provider account had no balance left and no other worker could
+    /// take over: a repair or a planned retry would be refused the same way until the account is topped up.
+    /// </summary>
+    public const string OutOfCredit = "worker_out_of_credit";
+
+    private static readonly Regex OutOfCreditPattern = new(
+        @"insufficient[ _-]?(balance|quota|credits?|funds)|credit balance is too low|exceeded your current quota|billing hard limit",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>Whether a failure reason (which carries the worker's stderr tail) says the provider account is empty.</summary>
+    public static bool SaysOutOfCredit(string? reason) => reason is not null && OutOfCreditPattern.IsMatch(reason);
 }
 
 public static class WorkerPrompts
