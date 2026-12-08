@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
@@ -9,6 +10,7 @@ using Capataz.Core.Tasks;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Orchestration;
 
@@ -28,7 +30,8 @@ public sealed class TaskOrchestrator(
     ILogger<TaskOrchestrator> logger,
     DependencySync? dependencySync = null,
     SharedWorktreePool? sharedWorktrees = null,
-    IWorkerHealth? health = null)
+    IWorkerHealth? health = null,
+    IOptions<CapatazOptions>? options = null)
 {
     public async Task RunAsync(string taskId, CancellationToken cancellationToken, CancellationToken shutdownToken)
     {
@@ -106,9 +109,35 @@ public sealed class TaskOrchestrator(
         await AppendAsync(taskId, EventTypes.WorktreeCreated,
             new WorktreeCreated(worktreePath, branch, state.BaseCommit, headCommit, mergedBranches)).ConfigureAwait(false);
 
+        if (shared is null && !WorkerPrompts.IsReadOnly(state.Prompt))
+        {
+            RepoConfig? repoConfig = null;
+            try { repoConfig = RepoConfig.Load(state.RepoPath); } catch (InvalidDataException ex) { return Failed(ex.Message); }
+            if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
+            {
+                var setup = await WorktreeSetup.RunAsync(
+                    state.RepoPath, worktreePath, repoConfig!.CopyFiles, repoConfig.SetupCommand,
+                    repoConfig.SetupTimeoutSeconds, time, cancellationToken).ConfigureAwait(false);
+                await AppendAsync(taskId, EventTypes.WorktreeSetup,
+                    new WorktreeSetupFinished(setup.CopiedFiles, setup.Command, setup.Succeeded, setup.DurationMs, setup.Error)).ConfigureAwait(false);
+                if (!setup.Succeeded)
+                    return Failed($"worktree setup failed: {setup.Error}");
+            }
+        }
+
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name)).ConfigureAwait(false);
         WorkerResult result;
         var activities = new WorkerActivityParser();
+        var stuckOptions = options?.Value.StuckDetection ?? new StuckDetectionOptions();
+        var detector = stuckOptions.Enabled ? new StuckDetector(stuckOptions, time) : null;
+        using var stuckCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var idleTimer = detector is not null && stuckOptions.MaxIdleSeconds > 0
+            ? new Timer(_ =>
+            {
+                if (detector.CheckIdle() is not null)
+                    try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
+            }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1))
+            : null;
         await using (var log = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
         {
             try
@@ -121,11 +150,25 @@ public sealed class TaskOrchestrator(
                     {
                         await log.WriteAsync(line).ConfigureAwait(false);
                         PublishOutput(state, EventTypes.WorkerOutput, line);
+                        string? tripped = null;
                         if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
+                        {
                             PublishActivity(state, activity);
+                            tripped = detector?.FeedActivity(activity);
+                        }
+                        else if (line.Stream == OutputStream.StdErr || !line.Text.TrimStart().StartsWith('{'))
+                        {
+                            tripped = detector?.FeedLine(line.Text);
+                        }
+                        if (tripped is not null)
+                            try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
                     },
-                    cancellationToken,
+                    stuckCts.Token,
                     state.Model is null && state.Effort is null ? null : new WorkerSettings(state.Model, state.Effort)).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && detector?.TriggeredReason is not null)
+            {
+                result = new WorkerResult(-1, null, null, TimedOut: false, Cancelled: true, TimeSpan.Zero);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -134,7 +177,10 @@ public sealed class TaskOrchestrator(
             }
         }
 
-        if (result.TimedOut)
+        var stuckReason = !cancellationToken.IsCancellationRequested ? detector?.TriggeredReason : null;
+        if (stuckReason is not null)
+            health?.RecordFailure(worker.Name, WorkerFailures.Stuck);
+        else if (result.TimedOut)
             health?.RecordFailure(worker.Name, "worker timed out");
         else if (result.FailureReason is not null)
             health?.RecordFailure(worker.Name, result.FailureReason);
@@ -152,6 +198,8 @@ public sealed class TaskOrchestrator(
             result.StepLimitHit)).ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (stuckReason is not null)
+            return Failed($"{WorkerFailures.Stuck}: {stuckReason}");
         if (result.TimedOut)
             return Failed($"Worker timed out after {state.TimeoutSeconds}s; process tree killed.");
         // The CLI ended its session on a denied permission: whatever it changed is not a result, and silence is not success.

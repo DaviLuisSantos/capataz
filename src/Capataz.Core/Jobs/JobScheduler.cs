@@ -151,6 +151,7 @@ public sealed class JobScheduler(
         outcome.Reason is { } reason
         && (reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal)
             || reason.StartsWith(WorkerFailures.MaxSteps, StringComparison.Ordinal)
+            || reason.StartsWith(WorkerFailures.Stuck, StringComparison.Ordinal)
             || reason.StartsWith(WorkerFailures.Denied, StringComparison.Ordinal)
             || reason.Contains(NoChangesMarker, StringComparison.Ordinal));
 
@@ -200,7 +201,8 @@ public sealed class JobScheduler(
             ? reason[BuildFailedPrefix.Length..].Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             : Array.Empty<string>();
         var kind = isBuild ? RepairKind.SubtaskBuild
-            : reason.StartsWith(WorkerFailures.MaxSteps, StringComparison.Ordinal) ? RepairKind.SubtaskMaxSteps
+            : reason.StartsWith(WorkerFailures.MaxSteps, StringComparison.Ordinal) || reason.StartsWith(WorkerFailures.Stuck, StringComparison.Ordinal)
+                ? RepairKind.SubtaskMaxSteps
             : RepairKind.SubtaskNoChanges;
         var repairRequest = new RepairRequest(
             request.JobId,

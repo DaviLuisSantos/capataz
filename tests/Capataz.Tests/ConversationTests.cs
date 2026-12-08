@@ -197,4 +197,29 @@ public class ConversationTests
         Assert.DoesNotContain("the second part", text);
         Assert.DoesNotContain("status: complete", text);
     }
+
+    [Fact]
+    public async Task Long_multi_turn_thread_condenses_middle_turns_keeping_root_and_latest()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+
+        var t1 = await EarlierAsync(h, repo, "Root objective: refactor billing module", [("main", new string('a', 300))], question: false);
+        await h.Store.AppendAsync($"{t1}-main", EventTypes.ChangesCommitted, new ChangesCommitted("abc123", ["src/Billing.cs"]), new EventScope(t1, "main"));
+
+        var t2 = await EarlierAsync(h, repo, "Second middle turn", [("main", new string('b', 300))], t1, question: false);
+        await h.Store.AppendAsync($"{t2}-main", EventTypes.ChangesCommitted, new ChangesCommitted("def456", ["src/Invoice.cs"]), new EventScope(t2, "main"));
+
+        var t3 = await EarlierAsync(h, repo, "Latest urgent question", [("main", "Latest answer kept verbatim")], t2, question: true);
+
+        var whole = (await BuildAsync(h, t3))!;
+        var condensed = (await BuildAsync(h, t3, whole.Text.Length - 100))!;
+
+        Assert.True(condensed.Cut);
+        Assert.Contains("Root objective: refactor billing module", condensed.Text);
+        Assert.Contains("[Earlier turns condensed]", condensed.Text);
+        Assert.Contains("src/Invoice.cs", condensed.Text);
+        Assert.Contains("Latest urgent question", condensed.Text);
+        Assert.Contains("Latest answer kept verbatim", condensed.Text);
+    }
 }

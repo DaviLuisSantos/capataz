@@ -3,7 +3,14 @@ using System.Text.Json;
 namespace Capataz.Core.Config;
 
 /// <summary>Per-repository defaults read from <c>.capataz.json</c> at the repo root.</summary>
-public sealed record RepoConfig(string? TestCommand, string? BuildCommand, IReadOnlyList<string>? Workers)
+public sealed record RepoConfig(
+    string? TestCommand,
+    string? BuildCommand,
+    IReadOnlyList<string>? Workers,
+    IReadOnlyList<string>? CopyFiles = null,
+    string? SetupCommand = null,
+    string? BeforeVerifyCommand = null,
+    int? SetupTimeoutSeconds = null)
 {
     public const string FileName = ".capataz.json";
 

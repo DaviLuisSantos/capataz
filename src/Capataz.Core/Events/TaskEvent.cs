@@ -15,6 +15,7 @@ public static class EventTypes
 {
     public const string TaskCreated = "task.created";
     public const string WorktreeCreated = "worktree.created";
+    public const string WorktreeSetup = "worktree.setup";
     public const string WorkerStarted = "worker.started";
     public const string WorkerFinished = "worker.finished";
     public const string ChangesCommitted = "changes.committed";
@@ -55,6 +56,13 @@ public sealed record WorktreeCreated(
     string BaseCommit,
     string? HeadCommit = null,
     IReadOnlyList<string>? MergedBranches = null);
+
+public sealed record WorktreeSetupFinished(
+    IReadOnlyList<string> CopiedFiles,
+    string? SetupCommand,
+    bool Succeeded,
+    long DurationMs,
+    string? Error = null);
 
 public sealed record WorkerStarted(string Worker);
 
