@@ -3,7 +3,7 @@ import { api, getJson, postJson, sendJson } from './api';
 import { buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, norm, unique, stepLimited } from './fmt';
 import type {
-  BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LogLine, MergeResponse, ProjectInfo, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice,
+  BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice,
   RemoteBehind, ProjectGroup,
 } from './types';
 
@@ -386,22 +386,60 @@ export const projectList = computed<ProjectEntry[]>(() => {
   return entries.sort((a, b) => b.lastActivity - a.lastActivity);
 });
 
-// ---------------------------------------------------------------- layout: tabs, panes, focus
+// ---------------------------------------------------------------- layout: tabs, panes, focus, modes
 export interface Draft { projectPath: string | null }
 export const drafts = signal<Record<string, Draft>>({});
 export const tabs = signal<string[]>([]);
 export const panes = signal<string[]>([]);
 export const focused = signal<string>('');
-export const MAX_PANES = 3;
+export const MAX_PANES = 6;
 let draftCounter = 0;
+
+const VALID_MODES: readonly LayoutMode[] = ['single', 'split', 'spotlight', 'grid'];
+function readSavedLayout(): { tabs?: string[]; panes?: string[]; focused?: string; mode?: LayoutMode } {
+  try { return JSON.parse(lsGet('capataz.layout') || '{}'); } catch { return {}; }
+}
+const initialMode = (() => {
+  const m = readSavedLayout().mode;
+  return m && VALID_MODES.includes(m) ? m : 'single';
+})();
+
+export const layoutMode = signal<LayoutMode>(initialMode);
+export const maximizedPane = signal<string | null>(null);
+const initialRatios = (() => {
+  try {
+    const parsed = JSON.parse(lsGet('capataz.splitRatio') || '{}');
+    const ok = (v: unknown, fb: number) => typeof v === 'number' && Number.isFinite(v) && v >= 0.3 && v <= 0.78 ? v : fb;
+    return { split: ok(parsed.split, 0.5), spotlight: ok(parsed.spotlight, 0.62) };
+  } catch { return { split: 0.5, spotlight: 0.62 }; }
+})();
+export const splitRatios = signal<{ split: number; spotlight: number }>(initialRatios);
+export const sidebarCollapsed = signal<boolean>(lsGet('capataz.sideCollapsed') === '1');
+
+export function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value;
+  lsSet('capataz.sideCollapsed', sidebarCollapsed.value ? '1' : '0');
+}
+
+export function setSplitRatio(mode: 'split' | 'spotlight', r: number) {
+  const clamped = Math.min(0.78, Math.max(0.3, r));
+  const next = { ...splitRatios.value, [mode]: Number(clamped.toFixed(3)) };
+  splitRatios.value = next;
+  lsSet('capataz.splitRatio', JSON.stringify(next));
+}
 
 export const isDraft = (k: string) => k.startsWith('draft:');
 
 function saveLayout() {
   const real = (a: string[]) => a.filter((k) => !isDraft(k));
-  lsSet('capataz.layout', JSON.stringify({ tabs: real(tabs.value), panes: real(panes.value), focused: isDraft(focused.value) ? '' : focused.value }));
+  lsSet('capataz.layout', JSON.stringify({
+    tabs: real(tabs.value),
+    panes: real(panes.value),
+    focused: isDraft(focused.value) ? '' : focused.value,
+    mode: layoutMode.value,
+  }));
 }
-effect(() => { tabs.value; panes.value; focused.value; saveLayout(); });
+effect(() => { tabs.value; panes.value; focused.value; layoutMode.value; saveLayout(); });
 
 export function newSession(projectPath?: string | null) {
   const key = `draft:${++draftCounter}`;
@@ -411,16 +449,68 @@ export function newSession(projectPath?: string | null) {
   if (path) ensureProject(path);
 }
 
-/** Shows a session: focuses it when visible, otherwise puts it in the focused pane (or beside it with `side`). */
+export function setLayoutMode(mode: LayoutMode) {
+  statsOpen.value = false;
+  maximizedPane.value = null;
+  const cur = (focused.value && panes.value.includes(focused.value) ? focused.value : panes.value[0]) ?? '';
+  if (mode === 'single') {
+    if (cur) { panes.value = [cur]; focused.value = cur; }
+    layoutMode.value = 'single';
+    return;
+  }
+  const limit = mode === 'split' ? 2 : mode === 'spotlight' ? 4 : MAX_PANES;
+  // Keep focused first for Spotlight so it sits in the main slot; otherwise keep order with focused included.
+  const base = cur ? [cur, ...panes.value.filter((k) => k !== cur)] : [...panes.value];
+  let next = unique(base).slice(0, limit);
+  if (next.length < 2) {
+    const fillTarget = mode === 'split' ? 2 : Math.min(limit, 4);
+    for (const t of tabs.value) {
+      if (next.length >= fillTarget) break;
+      if (!next.includes(t)) next = [...next, t];
+    }
+  }
+  panes.value = next;
+  if (cur && next.includes(cur)) focused.value = cur;
+  else if (next[0]) focused.value = next[0];
+  layoutMode.value = mode;
+}
+
+export function promotePane(key: string) {
+  if (!panes.value.includes(key)) return;
+  panes.value = [key, ...panes.value.filter((k) => k !== key)];
+  focused.value = key;
+  maximizedPane.value = null;
+}
+
+export function toggleMaximize(key: string) {
+  if (!panes.value.includes(key)) return;
+  focused.value = key;
+  maximizedPane.value = maximizedPane.value === key ? null : key;
+}
+
+export function addToGrid(key: string) {
+  openSession(key, true);
+  if (panes.value.length >= 2 && layoutMode.value === 'single') {
+    layoutMode.value = panes.value.length === 2 ? 'split' : 'grid';
+  }
+}
+
+/** Shows a session: focuses it when visible, otherwise puts it in the focused pane (or adds it with `side`). */
 export function openSession(key: string, side = false) {
   statsOpen.value = false;
+  if (maximizedPane.value && maximizedPane.value !== key) maximizedPane.value = null;
   if (!tabs.value.includes(key)) tabs.value = [...tabs.value, key];
   const repo = threadOfKey(key)?.last.repoPath ?? drafts.value[key]?.projectPath;
   if (repo) activeProject.value = repo;
   if (panes.value.includes(key)) { focused.value = key; return; }
   if (!panes.value.length) panes.value = [key];
-  else if (side && panes.value.length < MAX_PANES) panes.value = [...panes.value, key];
-  else {
+  else if (side && panes.value.length < MAX_PANES) {
+    const next = [...panes.value, key];
+    panes.value = next;
+    if (layoutMode.value === 'single') layoutMode.value = next.length === 2 ? 'split' : 'grid';
+    else if (layoutMode.value === 'split' && next.length > 2) layoutMode.value = 'grid';
+    else if (layoutMode.value === 'spotlight' && next.length > 4) layoutMode.value = 'grid';
+  } else {
     const i = Math.max(0, panes.value.indexOf(focused.value));
     const old = panes.value[i];
     panes.value = panes.value.map((k, n) => (n === i ? key : k));
@@ -437,21 +527,27 @@ export function openSession(key: string, side = false) {
 export function closePane(key: string) {
   if (panes.value.length < 2) return;
   const i = panes.value.indexOf(key);
-  panes.value = panes.value.filter((k) => k !== key);
-  if (focused.value === key) focused.value = panes.value[Math.min(i, panes.value.length - 1)];
+  const next = panes.value.filter((k) => k !== key);
+  panes.value = next;
+  if (maximizedPane.value === key) maximizedPane.value = null;
+  if (focused.value === key) focused.value = next[Math.min(i, next.length - 1)];
+  if (next.length <= 1) layoutMode.value = 'single';
 }
 
 export function closeTab(key: string) {
   const i = tabs.value.indexOf(key);
   tabs.value = tabs.value.filter((k) => k !== key);
   if (isDraft(key)) { const { [key]: _, ...rest } = drafts.value; drafts.value = rest; }
+  if (maximizedPane.value === key) maximizedPane.value = null;
   if (panes.value.includes(key)) {
     const at = panes.value.indexOf(key);
     const rest = panes.value.filter((k) => k !== key);
     if (rest.length) {
       panes.value = rest;
       if (focused.value === key) focused.value = rest[Math.min(at, rest.length - 1)];
+      if (rest.length <= 1) layoutMode.value = 'single';
     } else {
+      layoutMode.value = 'single';
       const next = tabs.value[Math.min(i, tabs.value.length - 1)];
       if (next) { panes.value = [next]; focused.value = next; } else newSession();
     }
@@ -464,6 +560,7 @@ function replaceKey(from: string, to: string) {
   tabs.value = swap(tabs.value);
   panes.value = swap(panes.value);
   if (focused.value === from) focused.value = to;
+  if (maximizedPane.value === from) maximizedPane.value = to;
   if (isDraft(from)) { const { [from]: _, ...rest } = drafts.value; drafts.value = rest; }
 }
 
@@ -473,8 +570,7 @@ export function threadOfKey(key: string): Thread | null {
 }
 
 export async function restoreLayout() {
-  let saved: { tabs?: string[]; panes?: string[]; focused?: string } = {};
-  try { saved = JSON.parse(lsGet('capataz.layout') || '{}'); } catch { /* corrupt */ }
+  const saved = readSavedLayout();
   const hash = /^#\/(?:fio|job)\/(.+)$/.exec(location.hash);
   const wanted = unique([...(saved.tabs ?? []), ...(hash ? [decodeURIComponent(hash[1])] : [])]);
   const valid: string[] = [];
@@ -492,7 +588,12 @@ export async function restoreLayout() {
   if (pane.length) {
     panes.value = pane;
     focused.value = target ?? (saved.focused && pane.includes(saved.focused) ? saved.focused : pane[0]);
+    const savedMode = saved.mode && VALID_MODES.includes(saved.mode) ? saved.mode : null;
+    if (pane.length <= 1) layoutMode.value = 'single';
+    else if (savedMode && savedMode !== 'single') layoutMode.value = savedMode;
+    else layoutMode.value = pane.length === 2 ? 'split' : 'grid';
   } else {
+    layoutMode.value = 'single';
     // The empty session made at startup must not leave the screen the address asked for.
     const stats = statsOpen.value;
     newSession();

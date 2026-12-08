@@ -7,6 +7,7 @@ export type SubtaskStatus = 'pending' | 'queued' | 'running' | 'verifying' | 'su
 export type ModeChoice = 'auto' | 'read' | 'change';
 export type PlanChoice = 'auto' | 'plan' | 'direct';
 export type WorkerChoice = 'auto' | 'dsh' | 'codex' | 'claude';
+export type LayoutMode = 'single' | 'split' | 'spotlight' | 'grid';
 
 /** How the server routed a prompt. */
 export interface RouteDecision {
