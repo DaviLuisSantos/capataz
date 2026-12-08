@@ -81,6 +81,8 @@ public sealed class CapatazOptions
     public bool GitSync { get; set; } = true;
 
     public CircuitBreakerOptions CircuitBreaker { get; set; } = new();
+
+    public StuckDetectionOptions StuckDetection { get; set; } = new();
 }
 
 public sealed class CircuitBreakerOptions
@@ -88,6 +90,14 @@ public sealed class CircuitBreakerOptions
     public bool Enabled { get; set; } = true;
     public int FailureThreshold { get; set; } = 3;
     public int CooldownSeconds { get; set; } = 300;
+}
+
+public sealed class StuckDetectionOptions
+{
+    public bool Enabled { get; set; } = true;
+    public int RepeatToolThreshold { get; set; } = 4;
+    public int RepeatOutputThreshold { get; set; } = 3;
+    public int MaxIdleSeconds { get; set; } = 0;
 }
 
 /// <summary>Everything null = the catalog default.</summary>

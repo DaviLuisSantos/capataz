@@ -12,43 +12,84 @@ public static partial class ConversationBuilder
     internal const string CutMarker = "[... earlier text cut]";
     private const string Separator = "\n\n";
 
+    private sealed record Turn(string Entry, string Prompt, bool Question, IReadOnlyList<string> Files);
+
     /// <summary>
-    /// Follows ContinuesFrom from <paramref name="continuesFrom"/> back to the first job and writes, oldest first, each
-    /// job's request and the final message of each of its subtasks. Above <paramref name="maxChars"/> the oldest text is
-    /// cut. Null when there is no earlier job.
+    /// Follows ContinuesFrom from <paramref name="continuesFrom"/> back to the root job and writes, oldest first, each
+    /// job's request and the final message of each of its subtasks. Above <paramref name="maxChars"/>, threads with
+    /// 3+ turns condense middle turns while preserving the original root request and full latest turn; shorter threads
+    /// keep the tail cut with <see cref="CutMarker"/>. Null when there is no earlier job.
     /// </summary>
     public static async Task<Conversation?> BuildAsync(IEventStore store, string? continuesFrom, int maxChars, CancellationToken ct)
     {
-        var entries = new List<string>(); // newest first
+        var turns = new List<Turn>(); // newest first
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var length = -Separator.Length;
         var id = continuesFrom;
-        // Once the newer jobs pass the limit, the older ones would be cut anyway.
-        while (!string.IsNullOrWhiteSpace(id) && length <= maxChars && seen.Add(id))
+        while (!string.IsNullOrWhiteSpace(id) && turns.Count < 50 && seen.Add(id))
         {
             var events = await store.ReadJobAsync(id, 0, ct).ConfigureAwait(false);
             if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
                 break;
             var created = events[0].GetPayload<JobCreated>();
             var entry = Entry(created, events);
-            entries.Add(entry);
-            length += Separator.Length + entry.Length;
+            var files = events
+                .Where(e => e.Type == EventTypes.ChangesCommitted)
+                .SelectMany(e => e.GetPayload<ChangesCommitted>().Files)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            turns.Add(new Turn(entry, Sanitize(created.Prompt), created.Question, files));
             id = created.ContinuesFrom;
         }
 
-        if (entries.Count == 0)
+        if (turns.Count == 0)
             return null;
 
-        entries.Reverse();
-        var text = string.Join(Separator, entries);
+        turns.Reverse();
+        var text = string.Join(Separator, turns.Select(t => t.Entry));
         if (text.Length <= maxChars)
             return new Conversation(text, false);
+
+        if (turns.Count >= 3)
+        {
+            var condensed = Condense(turns);
+            if (condensed.Length <= maxChars)
+                return new Conversation(condensed, true);
+            text = condensed;
+        }
 
         // The end is the most recent part, so it is what stays.
         var start = text.Length - Math.Max(0, maxChars - CutMarker.Length - 1);
         if (start < text.Length && char.IsLowSurrogate(text[start]))
             start++;
         return new Conversation($"{CutMarker}\n{text[start..]}", true);
+    }
+
+    private static string Condense(IReadOnlyList<Turn> turns)
+    {
+        var parts = new List<string>();
+        var root = turns[0];
+        var rootText = $"### Earlier request (root)\n{ClipLine(root.Prompt, 240)}";
+        if (root.Files.Count > 0)
+            rootText += $"\nFiles: {string.Join(", ", root.Files.Take(10))}";
+        parts.Add(rootText);
+
+        var middleLines = new List<string> { "[Earlier turns condensed]" };
+        for (var i = 1; i < turns.Count - 1; i++)
+        {
+            var t = turns[i];
+            var kind = t.Question ? "Q" : "Change";
+            var files = t.Files.Count > 0 ? $" (files: {string.Join(", ", t.Files.Take(6))})" : "";
+            middleLines.Add($"- {kind}: {ClipLine(t.Prompt, 140)}{files}");
+        }
+        parts.Add(string.Join('\n', middleLines));
+        parts.Add(turns[^1].Entry);
+        return string.Join(Separator, parts);
+    }
+
+    private static string ClipLine(string text, int max)
+    {
+        var single = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return single.Length <= max ? single : single[..max] + "...";
     }
 
     private static string Entry(JobCreated created, IReadOnlyList<TaskEvent> events)
