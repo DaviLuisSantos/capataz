@@ -8,7 +8,7 @@ import {
   ensureProject, escalatedFrom, focused, getDraftText, getPaneMode, getPanePlan, getPaneWorker, isDiscarded, isDraft,
   isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, panes,
   projectInfo, promotePane, queuePrompt, queuedPrompts, resumeJob, sendPrompt, setDraftText, setPaneMode, setPanePlan,
-  setPaneWorker, threadOfKey, toggleMaximize, unread, CMDS,
+  setPaneWorker, syncJobBase, threadOfKey, toggleMaximize, unread, CMDS,
 } from './store';
 import { announce } from './store';
 import { mergeText } from './derive';
@@ -91,6 +91,18 @@ export function Pane({ k }: { k: string }) {
         if (!last || !/^interrupted/.test(last.reason || '') || last.status !== 'failed') { setError('O último pedido desta sessão não foi interrompido pelo servidor.'); return; }
         reset(); resumeJob(last.id).catch(fail); return;
       case 'diff': if (!delivered || !last) { setError('O último pedido desta sessão não tem alterações para mostrar.'); return; } reset(); openDiff(k, last.id); return;
+      case 'sincronizar':
+        if (!delivered || !last) { setError('O último pedido desta sessão não tem branch para sincronizar.'); return; }
+        reset();
+        syncJobBase(last.id)
+          .then((res) => {
+            const ok = res.status === 'ok' || res.status === 'already_up_to_date';
+            const msg = res.reason || (ok ? 'Sincronizado com o HEAD atual.' : 'Falha ao sincronizar com a base.');
+            announce(msg);
+            ok ? setNote(msg) : setError(msg);
+          })
+          .catch(fail);
+        return;
       case 'merge':
         if (!delivered || !last) { setError('O último pedido desta sessão não tem branch para juntar.'); return; }
         if (isMerged(last.id)) { setError('O último pedido já foi juntado.'); return; }

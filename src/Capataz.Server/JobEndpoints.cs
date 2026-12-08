@@ -27,6 +27,7 @@ public static class JobEndpoints
         jobs.MapGet("/{id}/diff", DiffAsync);
         jobs.MapPost("/{id}/discard", DiscardAsync);
         jobs.MapPost("/{id}/merge", MergeAsync);
+        jobs.MapPost("/{id}/sync-base", SyncBaseAsync);
         return app;
     }
 
@@ -78,6 +79,17 @@ public static class JobEndpoints
         {
             MergeStatuses.Merged => Results.Ok(result),
             MergeStatuses.NotFound => Results.Json(result, statusCode: 404),
+            _ => Results.Json(result, statusCode: 409),
+        };
+    }
+
+    private static async Task<IResult> SyncBaseAsync(string id, JobBaseSyncer syncer, CancellationToken ct)
+    {
+        var result = await syncer.SyncAsync(id, ct);
+        return result.Status switch
+        {
+            SyncStatuses.Ok or SyncStatuses.AlreadyUpToDate => Results.Ok(result),
+            SyncStatuses.NotFound => Results.Json(result, statusCode: 404),
             _ => Results.Json(result, statusCode: 409),
         };
     }

@@ -136,6 +136,31 @@ public sealed class CapatazClient : IDisposable
         throw new ApiException(response.StatusCode, DescribeProblem(response.StatusCode, text));
     }
 
+    /// <summary>POST /jobs/{id}/sync-base: merges repository HEAD into the job's integration branch and re-verifies.</summary>
+    public async Task<JobBaseSyncResult> SyncBaseAsync(string id, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(CallTimeout);
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/sync-base");
+        using var response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
+        var text = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+        if (response.IsSuccessStatusCode || response.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.NotFound)
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<JobBaseSyncResult>(text, CapatazJson.Options);
+                if (parsed is not null && !string.IsNullOrEmpty(parsed.Status))
+                    return parsed;
+            }
+            catch (JsonException)
+            {
+            }
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return new JobBaseSyncResult(SyncStatuses.NotFound, null, null, false, DescribeProblem(response.StatusCode, text));
+        }
+        throw new ApiException(response.StatusCode, DescribeProblem(response.StatusCode, text));
+    }
+
     /// <summary>POST /jobs/{id}/discard: deletes the job's branches; returns the names that were deleted.</summary>
     public async Task<IReadOnlyList<string>> DiscardAsync(string id, CancellationToken ct)
     {

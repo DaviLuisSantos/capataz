@@ -82,6 +82,9 @@ public sealed class CapatazOptions
 
     public CircuitBreakerOptions CircuitBreaker { get; set; } = new();
 
+    /// <summary>Automatically resumes interrupted jobs after a server restart.</summary>
+    public bool AutoResumeInterrupted { get; set; } = false;
+
     public StuckDetectionOptions StuckDetection { get; set; } = new();
 }
 

@@ -75,6 +75,7 @@ public sealed class CliRunner(
                 "diff" => await DiffAsync(parsed, client, ct).ConfigureAwait(false),
                 "cancel" => await CancelAsync(parsed, client, ct).ConfigureAwait(false),
                 "resume" => await ResumeAsync(parsed, client, ct).ConfigureAwait(false),
+                "sync" => await SyncAsync(parsed, client, ct).ConfigureAwait(false),
                 "stats" => await StatsAsync(parsed, client, ct).ConfigureAwait(false),
                 "budget" => await BudgetAsync(client, ct).ConfigureAwait(false),
                 _ => Usage($"Unknown command '{parsed.Command}'."),
@@ -466,6 +467,14 @@ public sealed class CliRunner(
         var state = await client.ResumeJobAsync(args.Positionals[0], ct).ConfigureAwait(false);
         stdout.WriteLine($"Job {state.Id}: resumed ({state.CompletedSubtasks.Count} of {state.Subtasks.Count} subtasks kept).");
         return await FollowJobAsync(client, state.Id, ct, state.LastEventId).ConfigureAwait(false);
+    }
+
+    private async Task<int> SyncAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 1) return Usage("sync needs a job id.");
+        var result = await client.SyncBaseAsync(args.Positionals[0], ct).ConfigureAwait(false);
+        stdout.WriteLine($"Sync ({result.Status}){(result.Repaired ? " [repaired]" : "")}: {result.Reason ?? ""}".TrimEnd());
+        return result.Status is SyncStatuses.Ok or SyncStatuses.AlreadyUpToDate ? 0 : 1;
     }
 
     private async Task<int> CancelAsync(CliArgs args, CapatazClient client, CancellationToken ct)

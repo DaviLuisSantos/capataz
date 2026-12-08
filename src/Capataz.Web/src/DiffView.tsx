@@ -4,7 +4,7 @@ import { clip, plural } from './fmt';
 import { fileExt, highlightLine } from './highlight';
 import {
   activeDiff, announce, closeDiff, dialog, discardJob, fetchDiff, getDraftText, isDiscarded, isMerged,
-  jobData, liveSummary, mergeJob, openSession, setDraftText, threadOfJob,
+  jobData, liveSummary, mergeJob, openSession, setDraftText, syncJobBase, threadOfJob,
 } from './store';
 import type { DiffFile, DiffLine } from './types';
 import { Icon } from './ui';
@@ -37,6 +37,8 @@ function DiffModal({ paneKey, id }: { paneKey: string; id: string }) {
   const [sel, setSel] = useState(0);
   const [filter, setFilter] = useState('');
   const [copied, setCopied] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncNote, setSyncNote] = useState('');
   const [mode, setMode] = useState<ViewMode>(() => {
     try { return localStorage.getItem('capataz.diffMode') === 'split' ? 'split' : 'unified'; } catch { return 'unified'; }
   });
@@ -121,6 +123,25 @@ function DiffModal({ paneKey, id }: { paneKey: string; id: string }) {
       okLabel: 'Fazer merge',
       onOk: async () => { const res = await mergeJob(id); announce(mergeText(res).text); },
     };
+  };
+
+  const askSync = async () => {
+    setSyncBusy(true);
+    setSyncNote('');
+    try {
+      const res = await syncJobBase(id);
+      const msg = res.reason || res.status;
+      setSyncNote(msg);
+      announce(msg);
+      if (res.status === 'ok') {
+        const raw = await fetchDiff(id);
+        setLoad({ state: 'ready', raw, files: parseDiff(raw) });
+      }
+    } catch (e) {
+      setSyncNote((e as Error).message);
+    } finally {
+      setSyncBusy(false);
+    }
   };
 
   const askDiscard = () => {
@@ -271,7 +292,14 @@ function DiffModal({ paneKey, id }: { paneKey: string; id: string }) {
           {delivered && (
             <>
               <button type="button" class="btn btn-sm" onClick={askFollowUp}>Pedir ajuste</button>
-              {!merged && <button type="button" class="btn btn-green btn-sm" onClick={askMerge}>Merge</button>}
+              {!merged && (
+                <>
+                  <button type="button" class="btn btn-sm" disabled={syncBusy} onClick={askSync} title={syncNote || 'Sincronizar com HEAD atual'}>
+                    {syncBusy ? 'Sincronizando…' : 'Atualizar base'}
+                  </button>
+                  <button type="button" class="btn btn-green btn-sm" onClick={askMerge}>Merge</button>
+                </>
+              )}
               <button type="button" class="btn btn-sm" onClick={askDiscard}>Descartar</button>
             </>
           )}
