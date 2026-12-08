@@ -179,6 +179,30 @@ public class GitSyncTests : IClassFixture<GitSyncTests.Host>
         Assert.Equal(theirs, await GitAsync(remote.Path, "rev-parse", "main"));
     }
 
+    /// <summary>The branch was merged and deleted on the remote; the local one still points to it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_branch_whose_remote_branch_was_deleted_fails_with_the_reason(bool alreadyPruned)
+    {
+        var (repo, remote) = await TrackedAsync();
+        using var _ = repo;
+        using var __ = remote;
+        await GitAsync(repo.Path, "switch", "-q", "-c", "feature");
+        await GitAsync(repo.Path, "push", "-q", "-u", "origin", "feature");
+        await GitAsync(remote.Path, "branch", "-q", "-D", "feature");
+        if (alreadyPruned)
+            await GitAsync(repo.Path, "fetch", "-q", "--prune");
+        var head = await GitAsync(repo.Path, "rev-parse", "HEAD");
+
+        var job = await RunAsync(repo, "faça pull");
+
+        Assert.Equal(JobStatus.Failed, job.Status);
+        Assert.Contains("não existe mais", job.Reason);
+        Assert.DoesNotContain("internal error", job.Reason);
+        Assert.Equal(head, await GitAsync(repo.Path, "rev-parse", "HEAD"));
+    }
+
     [Fact]
     public async Task A_repository_without_upstream_fails_with_the_reason()
     {
