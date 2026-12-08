@@ -295,6 +295,9 @@ Em ordem (plano de implementação: `.claude/plans/2026-11-26-m6-decisor.md`):
   (o relatório usa o mês atual; acumular com `--from`).
   08/12: 20 decisões, concordância 5/20 (25%): não liga. 💭 Das 15 divergências, 12 são de 01/12, todas com
   `antigravity` no lugar de `dsh`; se foram escolhas forçadas de teste, não deveriam contar.
+  🔄 08/12: modo `Capataz:Router:Advisor = "bandit"` (Thompson sampling; desligado, o padrão segue `shadow`, que só
+  grava o rastro) e circuit breaker novo (chaves de execução e de cota, meio-aberto, aberturas de auth/cobrança
+  persistidas em `health.json`). Falta uso real.
 - [x] **4. Telemetria de rota planejada × efetiva, com o motivo.** Sem isso não dá para avaliar o item 3.
   ✅ 26/11 (`7120b0a`): rota em eventos existentes, no `status` e no `stats`, com testes.
 - [x] **5. Um dono só** para a escolha de modelo e os retries de cada chamada.

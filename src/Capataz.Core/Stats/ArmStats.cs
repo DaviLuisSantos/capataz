@@ -1,0 +1,114 @@
+namespace Capataz.Core.Stats;
+
+/// <summary>An arm is a worker, or a worker with one of its models.</summary>
+public static class ArmIds
+{
+    /// <summary>"dsh", "antigravity:gemini-4" (lower case).</summary>
+    public static string Of(string worker, string? model) =>
+        (string.IsNullOrWhiteSpace(model) ? worker : $"{worker}:{model}").ToLowerInvariant();
+
+    /// <summary>Splits at the first ':', so a model may contain one.</summary>
+    public static (string Worker, string? Model) Parse(string armId)
+    {
+        var at = armId.IndexOf(':');
+        if (at < 0)
+            return (armId, null);
+        var model = armId[(at + 1)..];
+        return (armId[..at], model.Length == 0 ? null : model);
+    }
+}
+
+/// <summary>One past run of an arm. TaskKind: "question" | "change".</summary>
+public sealed record ArmObservation(string ArmId, string Worker, string? Model, string TaskKind, string RepoKey,
+    bool Success, decimal? CostUsd, long DurationMs, DateTimeOffset At);
+
+public interface IArmStatsSource
+{
+    Task<IReadOnlyList<ArmObservation>> ObservationsAsync(DateTimeOffset since, CancellationToken ct);
+}
+
+/// <summary>
+/// Successes and failures per arm, weighted by age (2^(-days/H)), in the scopes "global", "kind:{k}" and
+/// "repo:{r}|kind:{k}".
+/// </summary>
+public sealed class ScopedArmStats
+{
+    private sealed class Totals
+    {
+        public double CostWeight, Cost, DurationWeight, DurationSec;
+    }
+
+    private readonly Dictionary<(string Arm, string Scope), (double S, double F)> _counts = [];
+    private readonly Dictionary<string, Totals> _totals = new(StringComparer.Ordinal);
+
+    private ScopedArmStats() { }
+
+    public static ScopedArmStats Build(IEnumerable<ArmObservation> obs, DateTimeOffset now, double halfLifeDays)
+    {
+        var stats = new ScopedArmStats();
+        foreach (var o in obs)
+        {
+            var weight = ArmStatistics.Decay(now - o.At, halfLifeDays);
+            var arm = Normalize(o.ArmId);
+            string[] scopes = ["global", $"kind:{o.TaskKind}", $"repo:{o.RepoKey}|kind:{o.TaskKind}"];
+            foreach (var scope in scopes)
+            {
+                var key = (arm, Normalize(scope));
+                var (s, f) = stats._counts.GetValueOrDefault(key);
+                stats._counts[key] = o.Success ? (s + weight, f) : (s, f + weight);
+            }
+
+            if (!stats._totals.TryGetValue(arm, out var totals))
+                stats._totals[arm] = totals = new Totals();
+            totals.DurationWeight += weight;
+            totals.DurationSec += weight * o.DurationMs / 1000.0;
+            if (o.CostUsd is { } cost)
+            {
+                totals.CostWeight += weight;
+                totals.Cost += weight * (double)cost;
+            }
+        }
+
+        return stats;
+    }
+
+    /// <summary>(0, 0) for an arm or scope never observed.</summary>
+    public (double S, double F) Get(string armId, string scope) =>
+        _counts.GetValueOrDefault((Normalize(armId), Normalize(scope)));
+
+    /// <summary>Weighted mean over the runs that report a cost; 0 without any.</summary>
+    public double MeanCostUsd(string armId) =>
+        _totals.TryGetValue(Normalize(armId), out var t) && t.CostWeight > 0 ? t.Cost / t.CostWeight : 0;
+
+    public double MeanDurationSec(string armId) =>
+        _totals.TryGetValue(Normalize(armId), out var t) && t.DurationWeight > 0 ? t.DurationSec / t.DurationWeight : 0;
+
+    private static string Normalize(string value) => value.ToLowerInvariant();
+}
+
+public static class ArmStatistics
+{
+    /// <summary>Weight of an observation of this age; a future one weighs 1, and a half-life of 0 or less means no decay.</summary>
+    public static double Decay(TimeSpan age, double halfLifeDays) =>
+        halfLifeDays <= 0 ? 1 : Math.Pow(2, -Math.Max(0, age.TotalDays) / halfLifeDays);
+
+    /// <summary>Wilson score interval; (0, 1) without observations. Accepts weighted (fractional) counts.</summary>
+    public static (double Low, double High) Wilson(double successes, double n, double z = 1.96)
+    {
+        if (n <= 0)
+            return (0, 1);
+
+        var p = Math.Clamp(successes / n, 0, 1);
+        var z2 = z * z;
+        var denominator = 1 + z2 / n;
+        var center = (p + z2 / (2 * n)) / denominator;
+        var half = z * Math.Sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / denominator;
+        return (Math.Clamp(center - half, 0, 1), Math.Clamp(center + half, 0, 1));
+    }
+
+    /// <summary>Full path, lower case, without a trailing separator.</summary>
+    public static string RepoKey(string repoPath) =>
+        string.IsNullOrWhiteSpace(repoPath)
+            ? ""
+            : Path.TrimEndingDirectorySeparator(Path.GetFullPath(repoPath)).ToLowerInvariant();
+}

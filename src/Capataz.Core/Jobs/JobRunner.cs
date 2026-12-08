@@ -557,7 +557,8 @@ public sealed class JobRunner(
             return (commit, null);
         }
 
-        var provider = DiffCritic.ChooseProvider(defaultWorker, o.Critic);
+        var provider = DiffCritic.ChooseProvider(defaultWorker, o.Critic,
+            w => ModelFamilies.Of(catalog?.Get(w) ?? WorkerDefaults.Resolve(w, o), null));
         await AppendAsync(jobId, JobEventTypes.CriticStarted, new CriticStarted(provider, o.Critic.Model)).ConfigureAwait(false);
         var review = await critic.ReviewAsync(new CriticRequest(job.RepoPath, originalPrompt, diff, defaultWorker, branch), ct).ConfigureAwait(false);
         if (review is null)

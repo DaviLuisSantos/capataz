@@ -10,7 +10,8 @@ public enum WorkerBilling { Money, Subscription }
 /// <summary>Direct: never part of a plan. CheapRepair: may be rung 1. AnswersInPlace: answers in the repository folder.</summary>
 public sealed record WorkerEntry(string Name, string Description, WorkerBilling Billing, bool Shell, bool Network,
     IReadOnlyList<string> Models, IReadOnlyList<string> Efforts, int CostRank, string? QuotaSource,
-    bool NeedsPlan, bool Direct, bool CheapRepair, bool AnswersInPlace, string? QuotaScope = null);
+    bool NeedsPlan, bool Direct, bool CheapRepair, bool AnswersInPlace, string? QuotaScope = null,
+    string? ModelFamily = null, int? MaxContextTokens = null);
 
 public sealed record WorkerExclusion(string Name, string Reason);
 
@@ -51,13 +52,13 @@ public static class WorkerDefaults
     [
         new("dsh", "cheap (pay per use). Default for questions and ordinary changes. Has a shell.",
             WorkerBilling.Money, Shell: true, Network: false, Models: [], Efforts: [], CostRank: 10, QuotaSource: null,
-            NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: false),
+            NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: false, ModelFamily: "deepseek"),
         new("codex", "flat subscription. For harder changes. Has no network access.",
             WorkerBilling.Subscription, Shell: false, Network: false, Models: [], Efforts: Efforts, CostRank: 20, QuotaSource: "codex",
-            NeedsPlan: false, Direct: false, CheapRepair: true, AnswersInPlace: true),
+            NeedsPlan: false, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "openai"),
         new("claude", "expensive. Only for difficult or risky work. Has no shell and no network access.",
             WorkerBilling.Subscription, Shell: false, Network: false, Models: ["sonnet", "opus"], Efforts: Efforts, CostRank: 90, QuotaSource: "claude",
-            NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: false),
+            NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: false, ModelFamily: "anthropic"),
     ];
 
     public static WorkerEntry Resolve(string name, CapatazOptions options)
@@ -94,6 +95,8 @@ public static class WorkerDefaults
             Direct = o.Direct ?? entry.Direct,
             CheapRepair = o.CheapRepair ?? entry.CheapRepair,
             AnswersInPlace = o.AnswersInPlace ?? entry.AnswersInPlace,
+            ModelFamily = o.ModelFamily ?? entry.ModelFamily,
+            MaxContextTokens = o.MaxContextTokens ?? entry.MaxContextTokens,
         };
     }
 

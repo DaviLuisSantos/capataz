@@ -34,6 +34,42 @@ public class StuckDetectorTests
     }
 
     [Fact]
+    public void Strict_alternation_between_two_calls_triggers_ping_pong_when_window_fills()
+    {
+        var detector = new StuckDetector(new StuckDetectionOptions { PingPongWindow = 6 });
+        var read = new WorkerActivity(1, "Read", "a.cs", null, null);
+        var edit = new WorkerActivity(2, "Edit", "b.cs", null, null);
+
+        for (var i = 0; i < 5; i++)
+            Assert.Null(detector.FeedActivity(i % 2 == 0 ? read : edit));
+        var reason = detector.FeedActivity(edit);
+
+        Assert.Equal("ping-pong: Read 'a.cs' <-> Edit 'b.cs'", reason);
+        Assert.Equal(reason, detector.TriggeredReason);
+    }
+
+    [Fact]
+    public void Cycle_of_three_calls_does_not_trigger_ping_pong()
+    {
+        var detector = new StuckDetector(new StuckDetectionOptions { PingPongWindow = 6 });
+        string[] tools = ["Read", "Edit", "Bash"];
+
+        for (var i = 0; i < 12; i++)
+            Assert.Null(detector.FeedActivity(new WorkerActivity(i, tools[i % 3], "a.cs", null, null)));
+        Assert.Null(detector.TriggeredReason);
+    }
+
+    [Fact]
+    public void Zero_ping_pong_window_disables_detection()
+    {
+        var detector = new StuckDetector(new StuckDetectionOptions { PingPongWindow = 0 });
+
+        for (var i = 0; i < 12; i++)
+            Assert.Null(detector.FeedActivity(new WorkerActivity(i, i % 2 == 0 ? "Read" : "Edit", "a.cs", null, null)));
+        Assert.Null(detector.TriggeredReason);
+    }
+
+    [Fact]
     public void Triggers_on_repeated_identical_error_lines_ignoring_whitespace()
     {
         var detector = new StuckDetector(new StuckDetectionOptions { RepeatOutputThreshold = 3 });

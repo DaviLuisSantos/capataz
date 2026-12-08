@@ -1,0 +1,100 @@
+using Capataz.Core;
+using Capataz.Core.Workers;
+
+namespace Capataz.Tests;
+
+public sealed class FailureClassifierTests
+{
+    [Theory]
+    [InlineData("verification failed: 401 tests passed, 1 failed")]
+    [InlineData("test output: 429 assertions, 503 ms")]
+    [InlineData("build failed: error at line 402, column 403")]
+    [InlineData("build failed: CS1002")]
+    public void Loose_numbers_in_user_output_do_not_punish_the_provider(string reason)
+    {
+        var failure = FailureClassifier.Classify(reason);
+
+        Assert.Equal(FailureClass.UserCodeFailure, failure.Class);
+        Assert.False(FailureClassifier.PunishesHealth(failure.Class));
+    }
+
+    [Theory]
+    [InlineData("HTTP 401", FailureClass.ProviderAuthOrBilling)]
+    [InlineData("HTTP/1.1 403 Forbidden", FailureClass.ProviderAuthOrBilling)]
+    [InlineData("request failed with status: 402", FailureClass.ProviderAuthOrBilling)]
+    [InlineData("Insufficient Balance", FailureClass.ProviderAuthOrBilling)]
+    [InlineData("429 insufficient_quota", FailureClass.ProviderAuthOrBilling)]
+    [InlineData("codex was not found on PATH", FailureClass.ProviderAuthOrBilling)]
+    [InlineData("QUOTA (429): try later", FailureClass.RateLimited)]
+    [InlineData("worker error: 429 rate limit", FailureClass.RateLimited)]
+    [InlineData("error code: 503", FailureClass.TransientInfra)]
+    [InlineData("the model is overloaded", FailureClass.TransientInfra)]
+    [InlineData("connect ECONNREFUSED 127.0.0.1", FailureClass.TransientInfra)]
+    [InlineData("worker timed out after 900s", FailureClass.TransientInfra)]
+    [InlineData("worker error: process exited", FailureClass.TransientInfra)]
+    [InlineData("context_length_exceeded", FailureClass.ContextOverflow)]
+    [InlineData("Prompt is too long", FailureClass.ContextOverflow)]
+    [InlineData("stuck_loop: repeated read", FailureClass.StuckOrMaxSteps)]
+    [InlineData("max_steps: step limit reached", FailureClass.StuckOrMaxSteps)]
+    [InlineData("worker_denied: unauthorized command", FailureClass.PermissionDenied)]
+    [InlineData(WorkerFailures.NoChangesWarning, FailureClass.NoChanges)]
+    [InlineData(null, FailureClass.None)]
+    [InlineData("  ", FailureClass.None)]
+    public void Classifies_the_reason(string? reason, FailureClass expected) =>
+        Assert.Equal(expected, FailureClassifier.Classify(reason).Class);
+
+    [Fact]
+    public void A_timeout_is_transient_even_without_a_reason()
+    {
+        Assert.Equal(FailureClass.TransientInfra, FailureClassifier.Classify(null, timedOut: true).Class);
+        Assert.Equal(FailureClass.TransientInfra, FailureClassifier.Classify("anything", timedOut: true).Class);
+    }
+
+    [Fact]
+    public void Only_provider_failures_punish_health()
+    {
+        var punished = Enum.GetValues<FailureClass>().Where(FailureClassifier.PunishesHealth);
+
+        Assert.Equal([FailureClass.RateLimited, FailureClass.TransientInfra, FailureClass.ProviderAuthOrBilling], punished);
+    }
+
+    [Fact]
+    public void Reads_retry_after()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(30), FailureClassifier.ParseRetryAfter("Retry-After: 30"));
+        Assert.Equal(TimeSpan.FromMilliseconds(1500), FailureClassifier.ParseRetryAfter("retry-after-ms: 1500"));
+        Assert.Null(FailureClassifier.ParseRetryAfter("rate limit, retry later"));
+        Assert.Null(FailureClassifier.ParseRetryAfter("Retry-After: 99999999999999999999"));
+
+        var date = DateTimeOffset.UtcNow.AddHours(1).ToString("r", System.Globalization.CultureInfo.InvariantCulture);
+        var wait = FailureClassifier.ParseRetryAfter($"Retry-After: {date}");
+        Assert.InRange(wait!.Value, TimeSpan.FromMinutes(55), TimeSpan.FromMinutes(61));
+
+        Assert.Equal(TimeSpan.FromSeconds(7), FailureClassifier.Classify("HTTP 429; Retry-After: 7").RetryAfter);
+    }
+
+    [Fact]
+    public void Model_family_comes_from_the_model_then_the_entry()
+    {
+        var options = new CapatazOptions();
+        var codex = WorkerDefaults.Resolve("codex", options);
+        var other = WorkerDefaults.Resolve("Antigravity", options);
+
+        Assert.Equal("openai", ModelFamilies.Of(codex, null));
+        Assert.Equal("anthropic", ModelFamilies.Of(codex, "Opus"));
+        Assert.Equal("google", ModelFamilies.Of(other, "gemini-4"));
+        Assert.Equal("antigravity", ModelFamilies.Of(other, "unknown-model"));
+    }
+
+    [Fact]
+    public void Configured_family_and_context_override_the_default()
+    {
+        var options = new CapatazOptions();
+        options.Workers["dsh"] = new WorkerEntryOptions { ModelFamily = "qwen", MaxContextTokens = 1000 };
+
+        var entry = WorkerDefaults.Resolve("dsh", options);
+
+        Assert.Equal("qwen", entry.ModelFamily);
+        Assert.Equal(1000, entry.MaxContextTokens);
+    }
+}

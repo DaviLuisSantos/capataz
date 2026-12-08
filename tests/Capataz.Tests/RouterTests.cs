@@ -303,7 +303,7 @@ public class RouterTests
         var reset = new DateTimeOffset(2026, 12, 1, 14, 30, 0, TimeSpan.Zero);
         var signals = new RouteSignals(
             [new("codex", 77.5, "30 dias", reset), new("claude", 20, "week", null)],
-            [new("dsh", false, true, 4, 3, 42_000), new("codex", true, false, 10, 9, 185_000)]);
+            [new("dsh", false, true, 4, 3, 42_000, 0.301, 0.954), new("codex", true, false, 10, 9, 185_000, 0.596, 0.982)]);
 
         var prompt = Prompt(Request("repo"), signals, warnAtPercent: 75);
 
@@ -311,8 +311,8 @@ public class RouterTests
         Assert.Contains("codex is close to its limit: prefer another worker.", prompt);
         Assert.Contains("- claude: 20% used (window: week)", prompt);
         Assert.DoesNotContain("claude is close", prompt);
-        Assert.Contains("- dsh, changes, this repository: 3/4 ok, median 42s", prompt);
-        Assert.Contains("- codex, questions, all repositories: 9/10 ok, median 3m 5s", prompt);
+        Assert.Contains("- dsh, changes, this repository: 3/4 ok (Wilson 30–95%), median 42s", prompt);
+        Assert.Contains("- codex, questions, all repositories: 9/10 ok (Wilson 60–98%), median 3m 5s", prompt);
         Assert.Contains("cite the quota or history signal", prompt);
     }
 

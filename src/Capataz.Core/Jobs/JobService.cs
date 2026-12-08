@@ -2,6 +2,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
+using Capataz.Core.Stats;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
@@ -46,11 +47,13 @@ public sealed class JobService(
     RemoteChecker? remote = null,
     IssueReader? issueReader = null,
     IRouteSignals? signals = null,
-    ProjectStore? projects = null)
+    ProjectStore? projects = null,
+    BanditAdvisor? bandit = null)
 {
     private const string AdvisorShadow = "shadow";
     private const string AdvisorHybrid = "hybrid";
     private const string AdvisorOn = "on";
+    private const string AdvisorBandit = "bandit";
 
     /// <summary>The reason of a decision made only of what the request asked for.</summary>
     internal const string ExplicitRequestReason = "explicit request";
@@ -183,9 +186,11 @@ public sealed class JobService(
         var issues = issueReader is null ? null : await issueReader.ReadAsync(repoRoot!, cited, ct).ConfigureAwait(false);
 
         // The rule advisor costs no call. In shadow it is only recorded; in hybrid it decides high-confidence prompts; when on, it takes the router's place.
+        // "bandit" decides question and plan as hybrid does, and then the bandit picks worker and model.
         var advisorMode = settings.Router.Advisor?.Trim();
         var advisorOn = string.Equals(advisorMode, AdvisorOn, StringComparison.OrdinalIgnoreCase);
-        var advisorHybrid = string.Equals(advisorMode, AdvisorHybrid, StringComparison.OrdinalIgnoreCase);
+        var advisorBandit = string.Equals(advisorMode, AdvisorBandit, StringComparison.OrdinalIgnoreCase);
+        var advisorHybrid = advisorBandit || string.Equals(advisorMode, AdvisorHybrid, StringComparison.OrdinalIgnoreCase);
         // Carrying out an earlier plan has several steps: unless the request says otherwise, the lead splits it. A request
         // that names only direct workers cannot be planned.
         var executesPlan = !planOnly && request.SkipPlan is null && request.Question != true && previous is not null
@@ -298,6 +303,21 @@ public sealed class JobService(
                 AutoWorkers: false, Exit: ClaudeRouter.ExitOf(question, !skipPlan));
         }
 
+        // Every advising mode records what the bandit would pick; only "bandit" uses it, and only when Capataz chose
+        // the workers. A model named by the request is never replaced.
+        if (advising && decision is not null)
+        {
+            var forceClaude = request.ForceClaude ?? false;
+            var apply = advisorBandit && decision.AutoWorkers && model is null && !forceClaude
+                && !catalog.Get(decision.Worker).Direct;
+            decision = await WithBanditAsync(
+                decision, given is null ? DefaultWorkers : allowed, read, repoRoot!, request.Prompt!.Length, apply,
+                forceClaude, ct).ConfigureAwait(false);
+            // A direct job runs on its only allowed worker.
+            if (skipPlan && decision.Bandit is { Applied: true })
+                allowed = [decision.Worker];
+        }
+
         var testCommand = string.IsNullOrWhiteSpace(request.TestCommand) ? previous?.TestCommand : request.TestCommand.Trim();
         var buildCommand = string.IsNullOrWhiteSpace(request.BuildCommand) ? previous?.BuildCommand : request.BuildCommand.Trim();
         // A thread that started with a question has no commands to inherit: a change in it takes the project's.
@@ -329,6 +349,45 @@ public sealed class JobService(
             Advice: advice,
             Review: request.Review == true);
         return await CreateFromAsync(job, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <paramref name="decision"/> with the bandit's trace and, when <paramref name="apply"/>, with the worker and model
+    /// of its arm. A failure of the bandit never stops the job: the decision stays as it was.
+    /// </summary>
+    private async Task<RouteDecision> WithBanditAsync(
+        RouteDecision decision, IReadOnlyList<string> names, RouteSignals read, string repoPath, int promptChars,
+        bool apply, bool forceClaude, CancellationToken ct)
+    {
+        if (bandit is null)
+            return decision;
+        try
+        {
+            var (eligible, _) = await catalog.EligibleAsync(names, forceClaude, ct).ConfigureAwait(false);
+            var trace = await bandit.SuggestAsync(
+                eligible, read, ArmStatistics.RepoKey(repoPath), decision.Question ? "question" : "change", promptChars,
+                apply, Random.Shared, ct).ConfigureAwait(false);
+            if (trace is null || !apply)
+                return decision with { Bandit = trace };
+
+            // Arm ids are lower case: the names come back as the catalog writes them.
+            var (name, model) = ArmIds.Parse(trace.SuggestedArm);
+            var entry = eligible.First(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
+            var same = string.Equals(entry.Name, decision.Worker, StringComparison.OrdinalIgnoreCase);
+            return decision with
+            {
+                Worker = entry.Name,
+                Model = entry.Models.FirstOrDefault(m => string.Equals(m, model, StringComparison.OrdinalIgnoreCase)),
+                // Another worker keeps the effort only if it has it.
+                Effort = same ? decision.Effort
+                    : entry.Efforts.FirstOrDefault(e => string.Equals(e, decision.Effort, StringComparison.OrdinalIgnoreCase)),
+                Bandit = trace,
+            };
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return decision;
+        }
     }
 
     /// <summary>The signals only help the advice: failing to read them never stops the job.</summary>

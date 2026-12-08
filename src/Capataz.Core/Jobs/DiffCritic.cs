@@ -60,7 +60,8 @@ public sealed class DiffCritic(IOptions<CapatazOptions> options, ILogger<DiffCri
     {
         var o = options.Value;
         var critic = o.Critic;
-        var provider = ChooseProvider(request.ExecutedWorker, critic);
+        var provider = ChooseProvider(request.ExecutedWorker, critic,
+            w => ModelFamilies.Of(WorkerDefaults.Resolve(w, o), null));
         if (string.IsNullOrWhiteSpace(request.Diff))
             return new CriticReview(true, "Nenhuma alteração para revisar.", [], provider, 0);
 
@@ -118,6 +119,26 @@ public sealed class DiffCritic(IOptions<CapatazOptions> options, ILogger<DiffCri
             return fallback;
 
         return primary;
+    }
+
+    /// <summary>
+    /// Prefers the fallback when the primary is of the executed worker's family and the fallback is not; otherwise the
+    /// rule by name applies.
+    /// </summary>
+    public static string ChooseProvider(string executedWorker, CriticOptions critic, Func<string, string> familyOf)
+    {
+        var primary = critic.Provider?.Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(primary)) primary = "codex";
+        var fallback = critic.FallbackProvider?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(fallback))
+        {
+            var executed = familyOf(executedWorker);
+            if (string.Equals(familyOf(primary), executed, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(familyOf(fallback), executed, StringComparison.OrdinalIgnoreCase))
+                return fallback;
+        }
+
+        return ChooseProvider(executedWorker, critic);
     }
 
     internal static string BuildPrompt(CriticRequest request, int maxDiffChars)
