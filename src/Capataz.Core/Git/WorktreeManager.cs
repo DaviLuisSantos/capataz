@@ -127,6 +127,12 @@ public sealed class WorktreeManager(GitClient git)
         return r.Success;
     }
 
+    public async Task<bool> IsAncestorAsync(string repo, string ancestor, string descendant, CancellationToken ct = default)
+    {
+        var r = await git.RunAsync(repo, ["merge-base", "--is-ancestor", ancestor, descendant], ct).ConfigureAwait(false);
+        return r.Success;
+    }
+
     /// <summary>Force-deletes a local branch (<c>git branch -D</c>); does nothing when the branch does not exist.</summary>
     public async Task DeleteBranchAsync(string repo, string branch, CancellationToken ct = default)
     {

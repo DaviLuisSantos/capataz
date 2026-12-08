@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { integrationInfo, mergeText, pipeline, testInfo } from './derive';
 import { activityText, clip, decisionLine, dur, plural, secs, stepLimited, tokensLabel, unique, upstreamLabel, usd4, whenLong, workerFull, workerShort } from './fmt';
 import {
-  announce, cancelJob, dialog, discardJob, escalatedFrom, isDiscarded, isMerged, jobData, mergeJob, resumeJob,
+  announce, cancelJob, dialog, discardJob, escalatedFrom, isDiscarded, isMerged, jobData, mergeJob, resumeJob, syncJobBase,
 } from './store';
-import type { JobState, JobSummary, MergeResponse, SubtaskState, Tone } from './types';
+import type { JobBaseSyncResult, JobState, JobSummary, MergeResponse, SubtaskState, Tone } from './types';
 import { Dot, Elapsed, Icon } from './ui';
 import { hms } from './derive';
 import { markdownHtml } from './markdown';
@@ -178,6 +178,7 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
   const [selectedSub, setSelectedSub] = useState<string | null>(null);
   const [logOpen, setLogOpen] = useState<boolean>(() => !sum.isTerminal);
   const [merge, setMerge] = useState<{ busy?: boolean; res?: MergeResponse } | null>(null);
+  const [sync, setSync] = useState<{ busy?: boolean; res?: JobBaseSyncResult } | null>(null);
   const [discardErr, setDiscardErr] = useState('');
   const replanned = !!escalatedFrom.value[sum.id];
 
@@ -196,6 +197,15 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
       setMerge({ res });
       announce(mergeText(res).text);
     } catch (e) { setMerge({ res: { status: 'error', message: (e as Error).message } }); }
+  };
+
+  const doSync = async () => {
+    setSync({ busy: true });
+    try {
+      const res = await syncJobBase(sum.id);
+      setSync({ res });
+      announce(res.reason || 'Base sincronizada.');
+    } catch (e) { setSync({ res: { status: 'failed', repaired: false, reason: (e as Error).message } }); }
   };
 
   const toggleDetail = (k: DetailKind) => setDetail((cur) => (cur === k ? null : k));
@@ -244,8 +254,9 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onEditPrompt }
             subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} />
           {showIg && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />}
           {showTs && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />}
-          <FinalCard j={j} merge={merge} discardErr={discardErr}
+          <FinalCard j={j} merge={merge} sync={sync} discardErr={discardErr}
             onDiff={() => onDiff(j.id)}
+            onSync={doSync}
             onMerge={() => dialog.value = {
               text: `Juntar ${j.integrationBranch ?? 'a branch de integração'} na branch atual do seu repositório com git merge --no-ff? É a única ação do Capataz que altera a sua branch.`,
               okLabel: 'Fazer merge', onOk: doMerge,
@@ -315,8 +326,10 @@ function Answer({ text }: { text: string }) {
 interface FinalProps {
   j: JobState;
   merge: { busy?: boolean; res?: MergeResponse } | null;
+  sync: { busy?: boolean; res?: JobBaseSyncResult } | null;
   discardErr: string;
   onDiff: () => void;
+  onSync: () => void;
   onMerge: () => void;
   onDiscard: () => void;
   onCancel: () => void;
@@ -325,7 +338,7 @@ interface FinalProps {
   onEditPrompt?: () => void;
 }
 
-function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel, onResume, onRetryWithPlan, onEditPrompt }: FinalProps) {
+function FinalCard({ j, merge, sync, discardErr, onDiff, onSync, onMerge, onDiscard, onCancel, onResume, onRetryWithPlan, onEditPrompt }: FinalProps) {
   const [branchCopied, setBranchCopied] = useState(false);
   const cost = usd4(j.estimatedCostUsd);
   const time = dur(j.durationMs);
@@ -401,9 +414,19 @@ function FinalCard({ j, merge, discardErr, onDiff, onMerge, onDiscard, onCancel,
         <div class="card-meta">{merged ? 'Sua branch recebeu este pedido.' : 'Sua branch não foi tocada. O merge junta com git merge --no-ff.'}</div>
         <div class="row-btns">
           <button type="button" class="btn" onClick={onDiff}>Ver diff</button>
-          {!merged && <button type="button" class="btn btn-green" disabled={!!merge?.busy} onClick={onMerge}>{merge?.busy ? 'Juntando…' : 'Merge'}</button>}
+          {!merged && (
+            <>
+              <button type="button" class="btn" disabled={!!sync?.busy} onClick={onSync}>{sync?.busy ? 'Sincronizando…' : 'Atualizar base'}</button>
+              <button type="button" class="btn btn-green" disabled={!!merge?.busy} onClick={onMerge}>{merge?.busy ? 'Juntando…' : 'Merge'}</button>
+            </>
+          )}
           <button type="button" class="btn" onClick={onDiscard}>Descartar</button>
         </div>
+        {sync?.res && (
+          <p class={`msg-res ${sync.res.status === 'ok' || sync.res.status === 'already_up_to_date' ? 't-ok' : 't-bad'}`} role="status">
+            {sync.res.reason || sync.res.status}
+          </p>
+        )}
         {mt && <p class={`msg-res ${mt.ok ? 't-ok' : 't-bad'}`} role="status">{mt.text}</p>}
         {!mt && merged && <p class="msg-res t-ok">Merge feito.</p>}
         {discardErr && <p class="msg-res t-bad" role="alert">{discardErr}</p>}

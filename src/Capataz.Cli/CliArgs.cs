@@ -32,7 +32,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "resume", "stats", "budget", "doctor", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "resume", "sync", "stats", "budget", "doctor", "help"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -170,6 +170,7 @@ public sealed class CliArgs
           diff <id>                  Print the integration diff of a job
           cancel <id>                Cancel a job
           resume <id>                Resume a job the server interrupted, keeping finished subtasks
+          sync <id>                  Sync a completed job's integration branch with current HEAD
           stats [--from D] [--to D]  Usage and cost report (default: this month, UTC)
           stats --advisor            How often the rule advisor agreed with the choices made (same period options)
           budget                     Show the monthly budget and Claude call limits
