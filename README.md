@@ -43,6 +43,10 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 | `Capataz:DirectAnswer` | `true` | Answer questions in the repository folder when the worker allows it (see "Direct answer") |
 | `Capataz:Workers` | built-in | Worker catalog (see "Workers") |
 | `Capataz:TestGuard` | `true` | Protects verification from tampered tests: existing tests a worker modified or deleted are restored from the base commit before the build/tests run, and added `skip`s or removed asserts are flagged (`tests.guarded` event) |
+| `Capataz:ProtectedFiles:Ci` | `true` | A diff that changes CI configuration (`.github/workflows/**`, `.gitlab-ci.yml`, `.gitlab-ci/**`, `azure-pipelines*.yml`, `.circleci/**`, `Jenkinsfile`) is flagged like a tampered test (`ci-changed` in `tests.guarded`; the subtask fails, the integration or repair attempt goes to repair, a race contestant is out with status `tampered`), unless the request mentions CI, workflows or pipelines |
+| `Capataz:ProtectedFiles:Lockfiles` | `true` | Same for a lockfile (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `packages.lock.json`, `poetry.lock`, `Cargo.lock`, `go.sum`) changed when no manifest of its ecosystem (`package.json`, `*.csproj`/`Directory.Packages.props`, `pyproject.toml`, `Cargo.toml`, `go.mod`...) changed in the same diff (`lockfile-orphan`). Lockfiles written by the lockfile sync are never flagged |
+| `Capataz:ValidateCommands` | `true` | Before the lead runs, checks that the first program of the job's test and build commands can be found (on `PATH`/`PATHEXT` or in the repository root; shell builtins, variables and paths are not judged). If not, the job fails at once with failure kind `test_command_not_found`. Nothing is executed |
+| `Capataz:VerifyEachWave` | `false` | After each wave of the plan (subtasks at the same dependency depth) that has `verifyAlone: false` subtasks, merges their branches on the base in a throwaway worktree and runs the build command (the test command without one) once; the next wave waits for it. A failure stops the job with failure kind `wave_verify_failed`; a merge conflict skips the check (the integration resolves it). The last wave is left to the integration. Event: `wave.verified`. Not used in races or questions |
 | `Capataz:InterruptGraceSeconds` | `5` | On cancel or timeout a process is interrupted (Ctrl+C / SIGINT) and given this long to exit by itself before its tree is killed (`0` = kill at once) |
 | `Capataz:CircuitBreaker:QuotaExhaustedMaxSeconds` | `18000` | Upper bound of the circuit opening after a quota exhaustion (the cooldown is the reset time the provider reported, never longer than this) |
 | `Capataz:Budget:SubscriptionWindowThreshold` | `0.95` | Fraction of a subscription window (5 h / weekly) above which the budget guard stops routing to that worker |
@@ -120,7 +124,9 @@ Derived status: `queued → running → verifying →` one of `approved` ("verif
 Lifecycle: create branch `capataz/{id}` + worktree at the base commit → run the worker → commit
 everything → if nothing changed, finish as described in "No file changed" → otherwise create a clean detached worktree at the commit, run the
 test command there with a timeout, remove it → remove the task worktree (the branch is kept) →
-terminal event. On timeout or cancel the whole process tree is killed. Tasks are queued in memory;
+terminal event. On timeout or cancel the whole process tree is killed; a job's subtask cancelled by request also loses
+its branch (it holds no finished work), so a cancelled job leaves no worktree and no `capataz/*` branch of an unfinished
+subtask (branches of subtasks that already succeeded stay for `resume`; a standalone task keeps its branch). Tasks are queued in memory;
 on startup a task created through `/tasks` that is still `queued` is enqueued again from the event log, so it
 survives the restart. A task that was already running (or verifying), and any unfinished subtask of a job,
 becomes `task.failed` with reason `interrupted`.
