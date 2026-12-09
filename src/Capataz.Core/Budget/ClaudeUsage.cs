@@ -11,7 +11,13 @@ namespace Capataz.Core.Budget;
 /// <param name="Kind">"session" (5 hours) or "week".</param>
 /// <param name="Scope">Model the weekly limit is restricted to; null for the limit shared by all models.</param>
 /// <param name="ResetsAt">Null when <paramref name="ResetsText"/> could not be read as a date.</param>
-public sealed record ClaudeUsageWindow(string Kind, string? Scope, double UsedPercent, DateTimeOffset? ResetsAt, string? ResetsText);
+public sealed record ClaudeUsageWindow(string Kind, string? Scope, double UsedPercent, DateTimeOffset? ResetsAt, string? ResetsText,
+    TimeSpan? Duration = null)
+{
+    /// <summary>The length of a "session" (5 hours) or "week" window; null for any other kind.</summary>
+    public static TimeSpan? DurationOf(string kind) =>
+        kind == "session" ? TimeSpan.FromHours(5) : kind == "week" ? TimeSpan.FromDays(7) : null;
+}
 
 public sealed record ClaudeUsageStatus(IReadOnlyList<ClaudeUsageWindow> Windows, DateTimeOffset FetchedAt, string? Error = null);
 
@@ -199,7 +205,8 @@ public sealed partial class ClaudeUsageReader(
                 session || scope.Length == 0 || scope.Equals("all models", StringComparison.OrdinalIgnoreCase) ? null : scope,
                 double.Parse(m.Groups["used"].Value, CultureInfo.InvariantCulture),
                 ParseReset(resets, now),
-                resets));
+                resets,
+                ClaudeUsageWindow.DurationOf(session ? "session" : "week")));
         }
         return windows.Count > 0
             ? (windows, null, false)

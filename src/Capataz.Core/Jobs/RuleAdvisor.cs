@@ -4,7 +4,7 @@ using Capataz.Core.Workers;
 namespace Capataz.Core.Jobs;
 
 public sealed record AdvisorInput(string Prompt, string? Conversation, IReadOnlyList<WorkerEntry> Eligible, RouteSignals Signals,
-    string? PreviousWorker = null, DateTimeOffset? At = null, ModelPrice? Price = null);
+    string? PreviousWorker = null, DateTimeOffset? At = null, ModelPrice? Price = null, bool PreferIdle = false);
 
 public sealed record AdvisorSuggestion(string Exit, string Worker, string? Effort, string Rule, string Confidence = "medium");
 
@@ -98,7 +98,9 @@ public static partial class RuleAdvisor
         var peak = input.At is { } at && input.Price is { } price ? (double)PriceCalculator.PeakMultiplier(price, at) : 1;
         var all = input.Eligible
             .Where(w => !w.Direct)
-            .OrderBy(w => w.Billing == WorkerBilling.Money ? w.CostRank * peak : w.CostRank)
+            // Quota that would be lost at the reset costs nothing to use.
+            .OrderBy(w => input.PreferIdle && IdleQuota(w, input.Signals.Quotas) ? 0 : 1)
+            .ThenBy(w => w.Billing == WorkerBilling.Money ? w.CostRank * peak : w.CostRank)
             .ThenBy(w => w.Billing == WorkerBilling.Money ? 1 : 0)
             .ThenBy(w => w.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -125,9 +127,19 @@ public static partial class RuleAdvisor
         return passed.Count > 0 ? passed : workers;
     }
 
+    private static bool IdleQuota(WorkerEntry worker, IReadOnlyList<QuotaSignal> quotas)
+    {
+        if (worker.Billing != WorkerBilling.Subscription || worker.QuotaSource is not { } source)
+            return false;
+        var own = quotas.Where(q => Is(q.Worker, worker.Name)).ToList();
+        if (own.Count == 0)
+            own = quotas.Where(q => Is(q.Worker, source)).ToList();
+        return own.Count > 0 && own.All(q => q.UnderPace);
+    }
+
     private static bool NearQuota(WorkerEntry worker, IReadOnlyList<QuotaSignal> quotas, double warnAtPercent) =>
         worker.QuotaSource is { } source
-        && quotas.Any(q => (Is(q.Worker, worker.Name) || Is(q.Worker, source)) && q.UsedPercent >= warnAtPercent);
+        && quotas.Any(q => (Is(q.Worker, worker.Name) || Is(q.Worker, source)) && q.PacedPercent >= warnAtPercent);
 
     /// <summary>
     /// Under half of success in runs of the same kind in this repository, even at the top of the Wilson interval, so a

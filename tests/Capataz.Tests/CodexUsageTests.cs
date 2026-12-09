@@ -20,7 +20,7 @@ public class CodexUsageTests
         Assert.Null(error);
         var window = Assert.Single(windows);
         Assert.Equal(
-            new ClaudeUsageWindow("primary", null, 77, DateTimeOffset.FromUnixTimeSeconds(1798761600), "30 dias"), window);
+            new ClaudeUsageWindow("primary", null, 77, DateTimeOffset.FromUnixTimeSeconds(1798761600), "30 dias", TimeSpan.FromDays(30)), window);
     }
 
     [Fact]

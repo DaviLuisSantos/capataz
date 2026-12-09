@@ -129,8 +129,10 @@ public sealed class CodexUsageReader(Func<CancellationToken, Task<string>> fetch
                     DateTimeOffset? resetsAt = Number(window, "resetsAt") is { } seconds
                         ? DateTimeOffset.FromUnixTimeSeconds((long)seconds)
                         : null;
-                    var duration = Number(window, "windowDurationMins") is { } minutes ? Duration((long)minutes) : null;
-                    windows.Add(new ClaudeUsageWindow(kind, null, used, resetsAt, duration));
+                    var minutes = Number(window, "windowDurationMins");
+                    var duration = minutes is { } m ? Duration((long)m) : null;
+                    windows.Add(new ClaudeUsageWindow(kind, null, used, resetsAt, duration,
+                        minutes is > 0 ? TimeSpan.FromMinutes(minutes.Value) : null));
                 }
             }
 

@@ -75,7 +75,7 @@ public sealed class AntigravityUsageReader(Func<CancellationToken, Task<string?>
                         System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal,
                         out var reset) && reset > DateTimeOffset.UnixEpoch ? reset : null;
                     var used = Math.Clamp((1 - remaining.GetDouble()) * 100, 0, 100);
-                    windows.Add(new ClaudeUsageWindow(kind, scope, used, resetsAt, null));
+                    windows.Add(new ClaudeUsageWindow(kind, scope, used, resetsAt, null, ClaudeUsageWindow.DurationOf(kind)));
                 }
             }
 
