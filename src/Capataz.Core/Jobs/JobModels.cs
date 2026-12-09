@@ -31,6 +31,9 @@ public sealed record PlanValidationResult(
 /// <summary>What a resumed job keeps: its saved plan and the subtasks whose branches are still good.</summary>
 public sealed record JobResume(Plan? Plan, IReadOnlyList<string> Succeeded);
 
+/// <summary>Marks a job as one run of a paired set: the task it is and the arm it runs in.</summary>
+public sealed record PairedRun(string Set, string Task, string Arm);
+
 public sealed record CreateJobRequest(
     string? RepoPath,
     string? Prompt,
@@ -51,4 +54,6 @@ public sealed record CreateJobRequest(
     bool? ReproTest = null,
     bool? Scout = null,
     /// <summary>The job may wait: it runs when no other job is running and a subscription has quota going unused.</summary>
-    bool? Deferrable = null);
+    bool? Deferrable = null,
+    /// <summary>A run of a paired set: never merged on its own and left out of the advisor report.</summary>
+    PairedRun? Paired = null);

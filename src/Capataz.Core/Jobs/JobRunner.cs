@@ -885,7 +885,8 @@ public sealed class JobRunner(
     private async Task AutoMergeAsync(
         string jobId, JobCreated job, string branch, IReadOnlyList<string> completed, string? held, CancellationToken ct)
     {
-        if (merger is null || projects is null)
+        // A run of a paired set is a measurement: its branch is never merged on its own.
+        if (merger is null || projects is null || job.Paired is not null)
             return;
 
         JobAutoMerged outcome;

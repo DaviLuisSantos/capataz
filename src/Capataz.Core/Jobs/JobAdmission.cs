@@ -12,7 +12,8 @@ public sealed record AdmissionDecision(bool Admit, string Reason);
 /// </summary>
 public sealed class JobAdmission(IRouteSignals signals, IOptions<CapatazOptions> options, TimeProvider? time = null)
 {
-    public const string Busy = "busy", NoIdleQuota = "no_idle_quota", IdleQuota = "idle_quota", MaxWait = "max_wait";
+    public const string Busy = "busy", NoIdleQuota = "no_idle_quota", IdleQuota = "idle_quota", MaxWait = "max_wait",
+        NoQuota = "no_quota";
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly object _gate = new();
@@ -35,6 +36,9 @@ public sealed class JobAdmission(IRouteSignals signals, IOptions<CapatazOptions>
             && (allowed.Count == 0 || allowed.Contains(q.Worker, StringComparer.OrdinalIgnoreCase)));
         if (idle is not null)
             return new(true, $"{IdleQuota}: {idle.Worker}");
+        // Named workers with no subscription window at all (pay-per-use): there is no quota to wait for.
+        if (allowed.Count > 0 && !quotas.Any(q => allowed.Contains(q.Worker, StringComparer.OrdinalIgnoreCase)))
+            return new(true, NoQuota);
         return options.MaxWaitHours > 0 && waited >= TimeSpan.FromHours(options.MaxWaitHours)
             ? new(true, MaxWait)
             : new(false, NoIdleQuota);
