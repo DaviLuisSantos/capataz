@@ -159,6 +159,62 @@ public sealed class RepairStatsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Rung_1_is_skipped_when_escalating_at_once_is_worth_more()
+    {
+        // Too few runs for dsh to be judged as credibly failing; Claude repairs this almost always.
+        await RepairsAsync("dsh", "build_failed", ok: 0, failed: 3, cost: 0.01m);
+        await RepairsAsync("claude", "build_failed", ok: 5, failed: 0, cost: 0.05m, rung: 2);
+        _options.Repair.HandCostUsd = 10;
+        _options.Repair.DelayCostUsd = 0.5;
+        _options.Repair.CrossModelRung1 = false;
+
+        var choice = await Policy().ChooseAsync(Repair(1, "dsh", RepairKind.SubtaskBuild), CancellationToken.None);
+
+        Assert.False(choice.Proceed);
+        Assert.Contains("escalating is worth", choice.StopReason);
+        var value = Assert.IsType<RepairValue>(choice.Value);
+        Assert.True(value.SkipRung1);
+        Assert.Equal(("dsh", 10d, 0.5), (value.Worker, value.ValueUsd, value.DelayUsd));
+        // p1 = (0 + 2·(1/5)) / 5; p2 = (5 + 2·(6/7)) / 7.
+        Assert.Equal(0.08, value.P1, 4);
+        Assert.Equal(0.9592, value.P2, 4);
+        Assert.Equal((0.01, 0.05), (value.C1, value.C2));
+        Assert.Equal(value.P2 * 10 - 0.05, value.Escalate, 3);
+        Assert.Equal(0.08 * 10 - 0.01 + 0.92 * (value.Escalate - 0.5), value.TryRung1, 3);
+        Assert.True(value.Escalate > value.TryRung1);
+        // When a wasted attempt costs little, trying the cheap worker first is worth more again.
+        _options.Repair.DelayCostUsd = 0.02;
+        Assert.True((await Policy().ChooseAsync(Repair(1, "dsh", RepairKind.SubtaskBuild), CancellationToken.None)).Proceed);
+    }
+
+    [Fact]
+    public async Task A_cheap_attempt_worth_trying_goes_ahead_with_its_reckoning()
+    {
+        await RepairsAsync("dsh", "build_failed", ok: 3, failed: 1, cost: 0.01m);
+        await RepairsAsync("claude", "build_failed", ok: 5, failed: 0, cost: 0.05m, rung: 2);
+        _options.Repair.HandCostUsd = 10;
+
+        var choice = await Policy().ChooseAsync(Repair(1, "dsh", RepairKind.SubtaskBuild), CancellationToken.None);
+
+        Assert.True(choice.Proceed);
+        Assert.Equal("dsh", choice.Route.Worker);
+        Assert.False(Assert.IsType<RepairValue>(choice.Value).SkipRung1);
+    }
+
+    [Fact]
+    public async Task Without_a_value_for_a_fixed_task_there_is_no_reckoning()
+    {
+        await RepairsAsync("dsh", "build_failed", ok: 0, failed: 3, cost: 0.01m);
+        await RepairsAsync("claude", "build_failed", ok: 5, failed: 0, cost: 0.05m, rung: 2);
+        _options.Repair.DelayCostUsd = 0.5;
+
+        var choice = await Policy().ChooseAsync(Repair(1, "dsh", RepairKind.SubtaskBuild), CancellationToken.None);
+
+        Assert.True(choice.Proceed);
+        Assert.Null(choice.Value);
+    }
+
+    [Fact]
     public async Task Switched_off_the_history_changes_nothing()
     {
         await RepairsAsync("claude", "test_failed", ok: 0, failed: 6, rung: 2);

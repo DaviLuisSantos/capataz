@@ -328,6 +328,14 @@ public sealed class WorktreeManager(GitClient git)
         return r.Success;
     }
 
+    /// <summary>Creates a local branch at <paramref name="commit"/>, or moves an existing one there (<c>git branch -f</c>).</summary>
+    public Task CreateBranchAsync(string repo, string branch, string commit, CancellationToken ct = default) =>
+        git.RunCheckedAsync(repo, ["branch", "-f", branch, commit], ct);
+
+    /// <summary>Points a local branch at <paramref name="commit"/> (<c>git update-ref</c>); it may be checked out nowhere.</summary>
+    public Task MoveBranchAsync(string repo, string branch, string commit, CancellationToken ct = default) =>
+        git.RunCheckedAsync(repo, ["update-ref", $"refs/heads/{branch}", commit], ct);
+
     /// <summary>Force-deletes a local branch (<c>git branch -D</c>); does nothing when the branch does not exist.</summary>
     public async Task DeleteBranchAsync(string repo, string branch, CancellationToken ct = default)
     {

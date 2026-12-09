@@ -90,8 +90,8 @@ internal static class UsageCollector
                 case JobEventTypes.RepairFinished:
                 {
                     var p = e.GetPayload<RepairFinished>();
-                    var role = p.Rung >= 2 ? UsageRole.Escalation : UsageRole.Worker;
-                    records.Add(Make(role, p.Worker, p.Tokens, p.CostUsd, p.DurationMs, e.OccurredAt, p.Rung >= 2, options));
+                    var role = p.Rung == 2 ? UsageRole.Escalation : UsageRole.Worker;
+                    records.Add(Make(role, p.Worker, p.Tokens, p.CostUsd, p.DurationMs, e.OccurredAt, p.Rung == 2, options));
                     break;
                 }
             }

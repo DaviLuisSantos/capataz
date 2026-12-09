@@ -145,8 +145,23 @@ public sealed record JobVerifyStarted(string Command, string Commit);
 
 public sealed record JobVerifyFinished(bool Passed, int ExitCode, bool TimedOut, IReadOnlyList<string> OutputTail, bool Reused = false);
 
-/// <summary>Target is "subtask:{id}" or "integration"; Trigger is build_failed, no_changes, merge_conflict or test_failed.</summary>
-public sealed record RepairStarted(string Target, int Rung, int Attempt, string Worker, string Trigger, RouteResolution? Route = null);
+/// <summary>
+/// Target is "subtask:{id}" or "integration"; Trigger is build_failed, no_changes, merge_conflict or test_failed.
+/// Rung 0 is the fix command, 1 the cheap worker, 2 the escalation, 3 the race after a failed escalation.
+/// <paramref name="Value"/> is the expected-value reckoning behind a rung-1 attempt, when there was one.
+/// </summary>
+public sealed record RepairStarted(string Target, int Rung, int Attempt, string Worker, string Trigger, RouteResolution? Route = null,
+    RepairValue? Value = null);
+
+/// <summary>
+/// The expected-value reckoning of a rung-1 repair (all in US$): <paramref name="ValueUsd"/> is what a fixed task is
+/// worth (<c>Repair.HandCostUsd</c>); P1 and C1 the chance and cost of the cheap attempt by <paramref name="Worker"/>,
+/// P2 and C2 those of the escalation; <paramref name="DelayUsd"/> the cost of a wasted attempt.
+/// <c>TryRung1 = P1·V − C1 + (1 − P1)·(Escalate − Delay)</c> and <c>Escalate = P2·V − C2</c> (0 without an escalation);
+/// rung 1 is skipped when Escalate is the larger.
+/// </summary>
+public sealed record RepairValue(string Worker, double ValueUsd, double P1, double C1, double P2, double C2, double DelayUsd,
+    double TryRung1, double Escalate, bool SkipRung1);
 
 public sealed record RepairFinished(
     string Target,
@@ -159,7 +174,8 @@ public sealed record RepairFinished(
     long DurationMs,
     string? Reason);
 
-public sealed record EscalationStarted(string Target, int FromRung, int ToRung, string Worker);
+/// <summary><paramref name="Value"/>: the expected-value reckoning that skipped rung 1, when that is why.</summary>
+public sealed record EscalationStarted(string Target, int FromRung, int ToRung, string Worker, RepairValue? Value = null);
 
 /// <summary>Kind is money, claude_day or claude_week.</summary>
 public sealed record BudgetWarning(string Kind, decimal Used, decimal Limit, double Fraction);
