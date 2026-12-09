@@ -2,6 +2,8 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Capataz.Cli;
+using Capataz.Core;
+using Capataz.Core.Jobs;
 
 namespace Capataz.Tests;
 
@@ -34,8 +36,8 @@ public class McpServerTests
         var exit = await server.RunAsync();
         Assert.Equal(0, exit);
 
-        var lines = output.ToString().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(4, lines.Length); // notification skipped
+        // Lines are handled concurrently, so they are matched by id, not by position.
+        var lines = ResponsesById(output.ToString(), 4);
 
         using var initDoc = JsonDocument.Parse(lines[0]);
         Assert.Equal("capataz", initDoc.RootElement.GetProperty("result").GetProperty("serverInfo").GetProperty("name").GetString());
@@ -53,8 +55,217 @@ public class McpServerTests
         Assert.Contains("already_up_to_date", syncDoc.RootElement.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
     }
 
-    private static HttpResponseMessage JsonResponse(string json) =>
-        new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+    /// <summary>The response lines ordered by their request id (1..count); the count also proves notifications got no answer.</summary>
+    private static string[] ResponsesById(string output, int count)
+    {
+        var lines = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(count, lines.Length);
+        return lines.OrderBy(l =>
+        {
+            using var d = JsonDocument.Parse(l);
+            return d.RootElement.GetProperty("id").GetInt32();
+        }).ToArray();
+    }
+
+    private static async Task<JsonElement> CallAsync(McpServer server, string tool, object arguments)
+    {
+        var request = JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0", id = 7, method = "tools/call", @params = new { name = tool, arguments },
+        });
+        var response = await server.HandleLineAsync(request, CancellationToken.None);
+        using var doc = JsonDocument.Parse(response!);
+        return doc.RootElement.Clone();
+    }
+
+    private static string TextOf(JsonElement response) =>
+        response.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!;
+
+    [Fact]
+    public async Task Lists_the_job_lifecycle_tools()
+    {
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound)));
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        var response = await server.HandleLineAsync("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", CancellationToken.None);
+
+        using var doc = JsonDocument.Parse(response!);
+        var tools = doc.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().ToList();
+        var names = tools.Select(t => t.GetProperty("name").GetString()).ToList();
+        foreach (var expected in new[] { "capataz_wait_job", "capataz_cancel_job", "capataz_resume_job", "capataz_discard_job", "capataz_execute_plan" })
+            Assert.Contains(expected, names);
+
+        var create = tools.Single(t => t.GetProperty("name").GetString() == "capataz_create_job")
+            .GetProperty("inputSchema").GetProperty("properties");
+        foreach (var field in new[] { "continuesFrom", "race", "reproTest", "model", "effort", "forceClaude" })
+            Assert.True(create.TryGetProperty(field, out _), field);
+    }
+
+    [Fact]
+    public async Task Create_job_forwards_the_new_options()
+    {
+        string? body = null;
+        var handler = new StubHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/jobs")
+            {
+                body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return JsonResponse(JobJson("job-2", "preparing", terminal: false), HttpStatusCode.Accepted);
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), handler);
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        var response = await CallAsync(server, "capataz_create_job", new
+        {
+            repoPath = "r", prompt = "p", continuesFrom = "job-1", race = 2, reproTest = true, model = "opus", effort = "high", forceClaude = true,
+        });
+
+        Assert.False(response.GetProperty("result").GetProperty("isError").GetBoolean());
+        using var sent = JsonDocument.Parse(body!);
+        var root = sent.RootElement;
+        Assert.Equal("job-1", root.GetProperty("continuesFrom").GetString());
+        Assert.Equal(2, root.GetProperty("race").GetInt32());
+        Assert.True(root.GetProperty("reproTest").GetBoolean());
+        Assert.Equal("opus", root.GetProperty("model").GetString());
+        Assert.Equal("high", root.GetProperty("effort").GetString());
+        Assert.True(root.GetProperty("forceClaude").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Execute_plan_sends_the_worker_overrides()
+    {
+        string? body = null;
+        var handler = new StubHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/jobs/job-1/execute")
+            {
+                body = req.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+                return JsonResponse(JobJson("job-1", "running", terminal: false), HttpStatusCode.Accepted);
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), handler);
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        var response = await CallAsync(server, "capataz_execute_plan", new { jobId = "job-1", workers = new { s1 = "codex", s2 = "dsh" } });
+
+        Assert.False(response.GetProperty("result").GetProperty("isError").GetBoolean());
+        using var sent = JsonDocument.Parse(body!);
+        var workers = sent.RootElement.GetProperty("workers");
+        Assert.Equal("codex", workers.GetProperty("s1").GetString());
+        Assert.Equal("dsh", workers.GetProperty("s2").GetString());
+    }
+
+    [Fact]
+    public async Task Cancel_resume_and_discard_call_the_job_endpoints()
+    {
+        var calls = new List<string>();
+        var handler = new StubHandler(req =>
+        {
+            calls.Add($"{req.Method.Method} {req.RequestUri!.AbsolutePath}");
+            return req.RequestUri.AbsolutePath switch
+            {
+                "/jobs/job-1/cancel" => JsonResponse("""{"id":"job-1","status":"cancelling"}""", HttpStatusCode.Accepted),
+                "/jobs/job-1/resume" => JsonResponse(JobJson("job-1", "running", terminal: false), HttpStatusCode.Accepted),
+                "/jobs/job-1/discard" => JsonResponse("""{"deleted":["capataz/job-1"]}"""),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+        });
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), handler);
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        Assert.Contains("cancelling", TextOf(await CallAsync(server, "capataz_cancel_job", new { jobId = "job-1" })));
+        Assert.Contains("job-1", TextOf(await CallAsync(server, "capataz_resume_job", new { jobId = "job-1" })));
+        Assert.Contains("capataz/job-1", TextOf(await CallAsync(server, "capataz_discard_job", new { jobId = "job-1" })));
+        Assert.Equal(["POST /jobs/job-1/cancel", "POST /jobs/job-1/resume", "POST /jobs/job-1/discard"], calls);
+    }
+
+    [Fact]
+    public async Task Wait_job_returns_the_terminal_state_once_the_stream_ends()
+    {
+        var gets = 0;
+        var handler = new StubHandler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/jobs/job-1" && req.Method == HttpMethod.Get)
+                return JsonResponse(++gets == 1 ? JobJson("job-1", "running", terminal: false) : JobJson("job-1", "completed", terminal: true));
+            if (path == "/jobs/job-1/events")
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("id: 1\nevent: job.completed\ndata: {\"type\":\"job.completed\"}\n\n", Encoding.UTF8, "text/event-stream"),
+                };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), handler);
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        var response = await CallAsync(server, "capataz_wait_job", new { jobId = "job-1", timeoutSeconds = 30 });
+
+        using var state = JsonDocument.Parse(TextOf(response));
+        Assert.True(state.RootElement.GetProperty("isTerminal").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Merge_sends_the_mcp_client_header()
+    {
+        string? header = null;
+        var handler = new StubHandler(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/jobs/job-1/merge")
+            {
+                header = req.Headers.TryGetValues("X-Capataz-Client", out var v) ? v.Single() : null;
+                return JsonResponse("""{"status":"merged","commit":"abc","reason":null}""");
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), handler);
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        await CallAsync(server, "capataz_merge_job", new { jobId = "job-1" });
+
+        Assert.Equal("mcp", header);
+    }
+
+    [Fact]
+    public async Task The_mcp_command_starts_the_server_first_when_it_is_down()
+    {
+        var healthy = false;
+        var handler = new StubHandler(req =>
+            req.RequestUri!.AbsolutePath == "/health" && healthy
+                ? JsonResponse("""{"status":"ok","version":"1","pid":1,"workingSetBytes":1}""")
+                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        var launched = 0;
+        var stdout = new StringWriter();
+        var runner = new CliRunner(stdout, new StringWriter(), handler, _ =>
+        {
+            launched++;
+            healthy = true;
+            return Task.FromResult(true);
+        })
+        {
+            Input = new StringReader("""{"jsonrpc":"2.0","id":1,"method":"ping"}"""),
+            ServerStartTimeout = TimeSpan.FromSeconds(10),
+        };
+
+        var code = await runner.RunAsync(["mcp"], CancellationToken.None);
+
+        Assert.Equal(0, code);
+        Assert.Equal(1, launched);
+        Assert.Contains("\"id\":1", stdout.ToString());
+    }
+
+    private static string JobJson(string id, string status, bool terminal) =>
+        JsonSerializer.Serialize(FakeCapatazHandler.Job(id, status switch
+        {
+            "completed" => JobStatus.Completed,
+            "preparing" => JobStatus.Preparing,
+            _ => JobStatus.Running,
+        }, terminal), CapatazJson.Options);
+
+    private static HttpResponseMessage JsonResponse(string json, HttpStatusCode status = HttpStatusCode.OK) =>
+        new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> fn) : HttpMessageHandler
     {

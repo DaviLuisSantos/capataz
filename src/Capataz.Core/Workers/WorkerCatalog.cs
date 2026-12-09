@@ -51,21 +51,31 @@ public static class WorkerDefaults
     private static readonly WorkerEntry[] Defaults =
     [
         new("dsh", "cheap (pay per use). Default for questions and ordinary changes. Has a shell.",
-            WorkerBilling.Money, Shell: true, Network: false, Models: [], Efforts: [], CostRank: 10, QuotaSource: null,
-            NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: false, ModelFamily: "deepseek", MaxContextTokens: 1_000_000),
+            WorkerBilling.Money, Shell: true, Network: false, Models: ["deepseek-flash", "deepseek-v4-pro"], Efforts: [], CostRank: 10, QuotaSource: null,
+            NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "deepseek", MaxContextTokens: 1_000_000),
         new("codex", "flat subscription. For harder changes. Has no network access.",
             WorkerBilling.Subscription, Shell: false, Network: false, Models: [], Efforts: Efforts, CostRank: 20, QuotaSource: "codex",
             NeedsPlan: false, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "openai", MaxContextTokens: 272_000),
         new("claude", "expensive. Only for difficult or risky work. Has no shell and no network access.",
             WorkerBilling.Subscription, Shell: false, Network: false, Models: ["sonnet", "opus"], Efforts: Efforts, CostRank: 90, QuotaSource: "claude",
-            NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: false, ModelFamily: "anthropic", MaxContextTokens: 1_000_000),
+            NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: true, ModelFamily: "anthropic", MaxContextTokens: 1_000_000),
     ];
 
     public static WorkerEntry Resolve(string name, CapatazOptions options)
     {
         var acp = options.AcpWorkers.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
+        var profile = options.Antigravity.Profiles
+            .FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
         var entry = Defaults.FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase))
-            ?? (acp is not null
+            ?? (profile is not null
+                ? new WorkerEntry(name, profile.Description ?? "Antigravity profile.", WorkerBilling.Subscription,
+                    Shell: true, Network: false, Models: [], Efforts: profile.Effort is null ? [] : [profile.Effort],
+                    CostRank: profile.CostRank ?? 50, QuotaSource: "antigravity", NeedsPlan: false, Direct: false,
+                    CheapRepair: profile.CheapRepair ?? false, AnswersInPlace: profile.AnswersInPlace ?? false,
+                    QuotaScope: profile.QuotaScope,
+                    ModelFamily: profile.ModelFamily ?? ModelFamilies.FromModel(profile.Model),
+                    MaxContextTokens: profile.MaxContextTokens)
+                : acp is not null
                 ? new WorkerEntry(name, acp.Description ?? "ACP worker.", WorkerBilling.Subscription, Shell: true, Network: true,
                     Models: [], Efforts: [], CostRank: acp.CostRank, QuotaSource: null, NeedsPlan: false, Direct: false,
                     CheapRepair: acp.CheapRepair, AnswersInPlace: false)
@@ -95,7 +105,9 @@ public static class WorkerDefaults
             Direct = o.Direct ?? entry.Direct,
             CheapRepair = o.CheapRepair ?? entry.CheapRepair,
             AnswersInPlace = o.AnswersInPlace ?? entry.AnswersInPlace,
-            ModelFamily = o.ModelFamily ?? entry.ModelFamily,
+            ModelFamily = o.ModelFamily
+                ?? (string.IsNullOrWhiteSpace(o.Command?.Model) ? null : ModelFamilies.FromModel(o.Command.Model))
+                ?? entry.ModelFamily,
             MaxContextTokens = o.MaxContextTokens ?? entry.MaxContextTokens,
         };
     }
@@ -105,6 +117,7 @@ public static class WorkerDefaults
         Defaults.Select(d => d.Name)
             .Concat(options.AcpWorkers.Keys)
             .Concat(options.Workers.Keys)
+            .Concat(options.Antigravity.Profiles.Keys)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 }

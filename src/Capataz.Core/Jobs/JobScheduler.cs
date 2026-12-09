@@ -24,20 +24,25 @@ public sealed record ScheduleResult(
 public sealed class JobScheduler(
     ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null,
     IWorkerCatalog? catalog = null, IWorkerHealth? health = null, WorktreeManager? worktrees = null,
-    IOptions<CapatazOptions>? options = null)
+    IOptions<CapatazOptions>? options = null, IQuotaReservations? reservations = null)
 {
     private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, budget: budget);
+    private readonly CapatazOptions _options = options?.Value ?? new CapatazOptions();
     private readonly ContextRoutingOptions _context = options?.Value.ContextRouting ?? new ContextRoutingOptions();
 
     /// <param name="alreadySucceeded">Subtasks of a resumed job that finished before the interruption; they are not run again.</param>
     /// <param name="context">The earlier conversation of the thread, given to every subtask; null for a first job.</param>
+    /// <param name="memory">The repository memory block (already formatted) given to every subtask; null when there is none.</param>
     public async Task<ScheduleResult> RunAsync(
         string jobId, Plan plan, JobCreated job, int timeoutSeconds, CancellationToken ct,
-        IReadOnlyCollection<string>? alreadySucceeded = null, string? repoMap = null, string? context = null)
+        IReadOnlyCollection<string>? alreadySucceeded = null, string? repoMap = null, string? context = null,
+        string? memory = null)
     {
         var order = plan.Subtasks.Select(s => s.Id).ToList();
         var byId = plan.Subtasks.ToDictionary(s => s.Id);
         var topo = TopologicalOrder(plan);
+        // Ready subtasks start along the critical path: the ones that unblock the most work go first.
+        var priority = PriorityOrder(plan);
         var branchOf = plan.Subtasks.ToDictionary(s => s.Id, s => BranchName(jobId, s.Id));
 
         var pending = new HashSet<string>(order);
@@ -76,7 +81,7 @@ public sealed class JobScheduler(
 
             if (firstFailed is null && !cancelled)
             {
-                foreach (var id in order.Where(pending.Contains).ToList())
+                foreach (var id in priority.Where(pending.Contains).ToList())
                 {
                     var s = byId[id];
                     if (!s.DependsOn.All(succeeded.Contains))
@@ -93,7 +98,8 @@ public sealed class JobScheduler(
                         repoMap,
                         Context: context,
                         WholeJob: plan.Subtasks.Count == 1,
-                        ReproTest: job.ReproTest);
+                        ReproTest: job.ReproTest,
+                        Memory: memory);
                     running[StartAsync(request, job, ct)] = id;
                 }
             }
@@ -178,7 +184,7 @@ public sealed class JobScheduler(
         var timedOut = reason.Contains("timed out", StringComparison.OrdinalIgnoreCase);
         var failure = FailureClassifier.Classify(reason, timedOut).Class;
         // The provider refused the call: a repair on the same worker would be refused again.
-        if (failure is FailureClass.ProviderAuthOrBilling or FailureClass.RateLimited or FailureClass.ContextOverflow)
+        if (failure is FailureClass.ProviderAuthOrBilling or FailureClass.RateLimited or FailureClass.QuotaExhausted or FailureClass.ContextOverflow)
             return true;
         if (!job.Question && IsRepairable(outcome))
             return false;
@@ -240,7 +246,7 @@ public sealed class JobScheduler(
             SubtaskOutcome outcome;
             while (true)
             {
-                outcome = await runner.RunAsync(request, ct).ConfigureAwait(false);
+                outcome = await RunReservedAsync(request, ct).ConfigureAwait(false);
                 if (outcome.Succeeded || race || ct.IsCancellationRequested || !ShouldFailover(outcome, job) || tried.Count >= MaxFailovers)
                     break;
 
@@ -272,7 +278,7 @@ public sealed class JobScheduler(
                 return new Attempt(outcome, null, WorkerFailures.OutOfCredit);
             if (outcome.Succeeded || race || job.Question || !IsRepairable(outcome) || ct.IsCancellationRequested)
                 return new Attempt(outcome, null);
-            return new Attempt(await RepairAsync(request, outcome, ct).ConfigureAwait(false), null);
+            return new Attempt(await RepairAsync(request, job, outcome, ct).ConfigureAwait(false), null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -281,6 +287,41 @@ public sealed class JobScheduler(
         catch (Exception ex)
         {
             return new Attempt(null, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Runs the subtask holding a quota reservation for its estimated cost, so that parallel runs see each other's
+    /// headroom; the reservation is always released, whatever the run does.
+    /// </summary>
+    private async Task<SubtaskOutcome> RunReservedAsync(SubtaskRunRequest request, CancellationToken ct)
+    {
+        QuotaReservation? held = null;
+        try
+        {
+            if (reservations is not null)
+            {
+                var worker = request.Subtask.Worker;
+                var estimate = 0m;
+                if (budget is not null)
+                {
+                    try
+                    {
+                        estimate = await budget.EstimateCostAsync(worker, ct).ConfigureAwait(false);
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        // An estimate that cannot be read must not stop the run.
+                    }
+                }
+                held = reservations.Reserve(QuotaScopes.For(_options, worker), worker, estimate);
+            }
+            return await runner.RunAsync(request, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (held is not null)
+                reservations!.Release(held);
         }
     }
 
@@ -351,7 +392,7 @@ public sealed class JobScheduler(
         return null;
     }
 
-    private async Task<SubtaskOutcome> RepairAsync(SubtaskRunRequest request, SubtaskOutcome failed, CancellationToken ct)
+    private async Task<SubtaskOutcome> RepairAsync(SubtaskRunRequest request, JobCreated job, SubtaskOutcome failed, CancellationToken ct)
     {
         var reason = failed.Reason ?? "";
         var isBuild = reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal);
@@ -374,7 +415,12 @@ public sealed class JobScheduler(
             [],
             tail,
             [],
-            null);
+            null,
+            request.Model,
+            request.Effort,
+            job.AllowedWorkers,
+            job.ForceClaude,
+            job.BaseCommit);
         var repaired = await repair.RepairAsync(repairRequest, null, ct).ConfigureAwait(false);
         return repaired.Succeeded
             ? new SubtaskOutcome(failed.SubtaskId, failed.TaskId, true, null, repaired.Commit ?? failed.Commit)
@@ -412,6 +458,57 @@ public sealed class JobScheduler(
                 stack.Push(d);
         }
         return result;
+    }
+
+    /// <summary>
+    /// The plan's subtasks by scheduling priority: those with the longest chain of subtasks still waiting on them (the
+    /// critical path of the DAG) first, then those with the most dependents, direct and transitive; ties keep the plan's order.
+    /// A subtask nothing depends on goes last, so it never delays the ones that unblock others.
+    /// </summary>
+    public static IReadOnlyList<string> PriorityOrder(Plan plan)
+    {
+        var ids = plan.Subtasks.Select(s => s.Id).ToList();
+        var dependents = ids.ToDictionary(id => id, _ => new List<string>());
+        foreach (var s in plan.Subtasks)
+        {
+            foreach (var dep in s.DependsOn)
+            {
+                if (dependents.TryGetValue(dep, out var list) && !list.Contains(s.Id))
+                    list.Add(s.Id);
+            }
+        }
+
+        var depth = new Dictionary<string, int>();
+        int Depth(string id, HashSet<string> visiting)
+        {
+            if (depth.TryGetValue(id, out var known))
+                return known;
+            // A cycle is rejected where the order is built; here it only must not loop.
+            if (!visiting.Add(id))
+                return 0;
+            var below = dependents[id].Count == 0 ? 0 : dependents[id].Max(d => Depth(d, visiting));
+            visiting.Remove(id);
+            return depth[id] = 1 + below;
+        }
+
+        int Weight(string id)
+        {
+            var seen = new HashSet<string>();
+            var stack = new Stack<string>(dependents[id]);
+            while (stack.Count > 0)
+            {
+                var next = stack.Pop();
+                if (!seen.Add(next))
+                    continue;
+                foreach (var d in dependents[next])
+                    stack.Push(d);
+            }
+            seen.Remove(id);
+            return seen.Count;
+        }
+
+        var rank = ids.Select((id, index) => (Id: id, Index: index, Depth: Depth(id, []), Weight: Weight(id))).ToList();
+        return [.. rank.OrderByDescending(r => r.Depth).ThenByDescending(r => r.Weight).ThenBy(r => r.Index).Select(r => r.Id)];
     }
 
     /// <summary>Kahn's algorithm; ties follow the plan's order.</summary>

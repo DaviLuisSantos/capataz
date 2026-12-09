@@ -189,4 +189,26 @@ public class ReproCheckerTests : IAsyncLifetime
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CheckAsync(final, AlwaysFails, ct: cts.Token));
     }
+
+    [Theory]
+    [InlineData("dotnet test --no-restore", true)]
+    [InlineData("cargo test", true)]
+    [InlineData("go test ./...", true)]
+    [InlineData("mvn -q test", true)]
+    [InlineData("./gradlew test", true)]
+    [InlineData("npm test", false)]
+    [InlineData("pytest", false)]
+    public void TestCommandCompiles_recognizes_commands_that_build(string command, bool expected) =>
+        Assert.Equal(expected, ReproChecker.TestCommandCompiles(command));
+
+    [Fact]
+    public async Task Build_command_is_skipped_when_the_test_command_already_compiles()
+    {
+        var final = await CommitFixWithTestsAsync();
+
+        // The build would fail, but "dotnet test" compiles on its own, so the separate build never runs.
+        var result = await CheckAsync(final, "echo dotnet test", buildCommand: AlwaysFails);
+
+        Assert.Equal(ReproOutcomes.NotReproduced, result.Outcome);
+    }
 }

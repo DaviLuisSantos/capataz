@@ -6,7 +6,7 @@ using Capataz.Core.Api;
 
 namespace Capataz.Core.Jobs;
 
-public enum JobStatus { Planning, Planned, Running, Completed, Failed, Cancelled }
+public enum JobStatus { Planning, Planned, Running, Completed, Failed, Cancelled, Preparing }
 
 public enum SubtaskStatus { Pending, Queued, Running, Verifying, Succeeded, Failed, Skipped, Cancelled }
 
@@ -88,7 +88,16 @@ public sealed record JobState
     public string? SuggestedMergeCommand { get; init; }
     /// <summary>Set when the project has the automatic merge on and the job reached its end with a branch.</summary>
     public JobAutoMerged? AutoMerge { get; init; }
-    public bool Merged => AutoMerge?.Status == MergeStatuses.Merged;
+    /// <summary>The branch was merged, by the automatic merge or by a job.merged event.</summary>
+    public bool Merged { get; init; }
+    /// <summary>The job.discarded event was recorded: the job branches were deleted.</summary>
+    public bool Discarded { get; init; }
+    /// <summary>A base sync started and has not finished yet.</summary>
+    public bool Syncing { get; init; }
+    /// <summary>The last base sync that finished.</summary>
+    public JobSynced? LastSync { get; init; }
+    /// <summary>Why the critic did not review (it did not run or failed); null when it reviewed.</summary>
+    public string? ReviewSkipped { get; init; }
     public IReadOnlyList<string> LastTestOutput { get; init; } = [];
     public string? FailureKind { get; init; }
     public long DurationMs { get; init; }
@@ -130,13 +139,26 @@ public static class JobProjection
     public static JobState Fold(IEnumerable<TaskEvent> jobEvents, DateTimeOffset now)
     {
         var events = jobEvents.ToList();
-        if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
+        if (events.Count == 0 || events[0].Type is not (JobEventTypes.JobCreated or JobEventTypes.JobAccepted))
             throw new InvalidOperationException("A job stream must start with job.created.");
 
         var first = events[0];
-        var created = first.GetPayload<JobCreated>();
+        // A job accepted first is Preparing until its job.created arrives; the request stands in for it meanwhile.
+        var createdEvent = first.Type == JobEventTypes.JobCreated
+            ? first : events.FirstOrDefault(x => x.Type == JobEventTypes.JobCreated);
+        JobCreated created;
+        if (createdEvent is not null) created = createdEvent.GetPayload<JobCreated>();
+        else
+        {
+            var req = first.GetPayload<JobAccepted>().Request;
+            created = new JobCreated(req.RepoPath ?? "", req.Prompt ?? "", req.TestCommand, req.BuildCommand,
+                req.AllowedWorkers ?? [], req.BaseRef ?? "HEAD", "", req.PlanOnly ?? false,
+                req.ForceClaude ?? false, req.SkipPlan ?? false, req.EscalateOnFailure ?? false,
+                ContinuesFrom: req.ContinuesFrom, Question: req.Question ?? false, Review: req.Review ?? false,
+                Race: req.Race, ReproTest: req.ReproTest ?? false);
+        }
 
-        var status = JobStatus.Planning;
+        var status = createdEvent is null ? JobStatus.Preparing : JobStatus.Planning;
         var planOnly = created.PlanOnly;
         Plan? plan = null;
         IReadOnlyList<AddedDependency> added = [];
@@ -171,6 +193,11 @@ public static class JobProjection
         RaceFinished? race = null;
         int? raceSize = created.Race;
         ReproChecked? repro = null;
+        var mergedByEvent = false;
+        var discarded = false;
+        var syncing = false;
+        JobSynced? lastSync = null;
+        string? reviewSkipped = null;
 
         // Events written before routes were recorded carry none.
         void AddRoute(string target, RouteResolution? route)
@@ -276,8 +303,28 @@ public static class JobProjection
             if (e.Type == JobEventTypes.JobSynced)
             {
                 var js = e.GetPayload<JobSynced>();
+                syncing = false;
+                lastSync = js;
                 baseCommit = js.BaseCommit;
                 integrationCommit = js.IntegrationCommit;
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.JobMerged)
+            {
+                mergedByEvent = true;
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.JobDiscarded)
+            {
+                discarded = true;
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.JobSyncStarted)
+            {
+                syncing = true;
                 continue;
             }
 
@@ -307,7 +354,9 @@ public static class JobProjection
 
             if (e.Type == JobEventTypes.CriticFinished)
             {
-                reviewResult = e.GetPayload<CriticFinished>().Review;
+                var cf = e.GetPayload<CriticFinished>();
+                reviewResult = cf.Review;
+                reviewSkipped = cf.Skipped;
                 continue;
             }
 
@@ -457,8 +506,13 @@ public static class JobProjection
             IntegrationBranch = integrationBranch,
             IntegrationCommit = integrationCommit,
             AutoMerge = autoMerge,
+            Merged = autoMerge?.Status == MergeStatuses.Merged || mergedByEvent,
+            Discarded = discarded,
+            Syncing = syncing,
+            LastSync = lastSync,
+            ReviewSkipped = reviewSkipped,
             SuggestedMergeCommand = status == JobStatus.Completed && integrationBranch is not null
-                && autoMerge?.Status != MergeStatuses.Merged
+                && autoMerge?.Status != MergeStatuses.Merged && !mergedByEvent
                 ? $"git merge {integrationBranch}" : null,
             LastTestOutput = lastTestOutput,
             FailureKind = failureKind,

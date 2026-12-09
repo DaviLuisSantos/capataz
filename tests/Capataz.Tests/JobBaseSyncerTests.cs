@@ -24,6 +24,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
     private SqliteEventStore _store = null!;
     private DataPaths _paths = null!;
     private PooledDbContextFactory<CapatazDbContext> _dbFactory = null!;
+    private TaskEventHub _hub = null!;
 
     public async Task InitializeAsync()
     {
@@ -35,7 +36,8 @@ public class JobBaseSyncerTests : IAsyncLifetime
         _dbFactory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await _dbFactory.CreateDbContextAsync())
             await db.Database.MigrateAsync();
-        _store = new SqliteEventStore(_dbFactory, new TaskEventHub(), TimeProvider.System);
+        _hub = new TaskEventHub();
+        _store = new SqliteEventStore(_dbFactory, _hub, TimeProvider.System);
     }
 
     public Task DisposeAsync()
@@ -45,10 +47,15 @@ public class JobBaseSyncerTests : IAsyncLifetime
         return Task.CompletedTask;
     }
 
-    private async Task<string> SeedCompletedJobAsync(string branch, string file, string content, string? testCommand = null)
+    private async Task<string> SeedCompletedJobAsync(
+        string branch, string file, string content, string? testCommand = null, bool accepted = false)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var scope = new EventScope(jobId, null);
+        if (accepted)
+            await _store.AppendAsync(jobId, JobEventTypes.JobAccepted,
+                new JobAccepted(new CreateJobRequest(_repo.Path, "Add feature", testCommand, null, ["dsh", "claude"], "HEAD", false)),
+                scope);
         await _store.AppendAsync(jobId, JobEventTypes.JobCreated,
             new JobCreated(_repo.Path, "Add feature", testCommand, null, ["dsh", "claude"], "HEAD", _repo.InitialCommit, false),
             scope);
@@ -64,7 +71,28 @@ public class JobBaseSyncerTests : IAsyncLifetime
         return jobId;
     }
 
-    private JobBaseSyncer CreateSyncer(IWorker? rung1 = null)
+    private async Task AdvanceHeadAsync()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_repo.Path, "upstream.txt"), "new upstream\n");
+        await _repo.Git.RunCheckedAsync(_repo.Path, ["add", "-A"]);
+        await _repo.Git.RunCheckedAsync(_repo.Path,
+            ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "upstream commit"]);
+    }
+
+    private async Task<IReadOnlyList<TaskEvent>> WaitForEventAsync(string jobId, string type)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+        while (DateTime.UtcNow < deadline)
+        {
+            var events = await _store.ReadJobAsync(jobId);
+            if (events.Any(e => e.Type == type))
+                return events;
+            await Task.Delay(50);
+        }
+        throw new TimeoutException($"No {type} for job {jobId}.");
+    }
+
+    private JobBaseSyncer CreateSyncer(IWorker? rung1 = null, bool streaming = false)
     {
         var options = Options.Create(new CapatazOptions());
         var registry = new WorkerRegistry(rung1 is null ? [] : [rung1]);
@@ -78,7 +106,99 @@ public class JobBaseSyncerTests : IAsyncLifetime
             _store,
             _paths,
             options);
-        return new JobBaseSyncer(_store, _worktrees, jobVerifier, repair, _paths, options);
+        return streaming
+            ? new JobBaseSyncer(_store, _worktrees, jobVerifier, repair, _paths, options, verifier, _hub)
+            : new JobBaseSyncer(_store, _worktrees, jobVerifier, repair, _paths, options);
+    }
+
+    [Fact]
+    public async Task Start_answers_not_found_for_an_unknown_job()
+    {
+        var start = await CreateSyncer().StartAsync("nope");
+
+        Assert.Equal(JobBaseSyncStartStatus.NotFound, start.Status);
+    }
+
+    [Fact]
+    public async Task Start_answers_running_while_the_job_has_not_finished()
+    {
+        var jobId = Guid.CreateVersion7().ToString("N");
+        await _store.AppendAsync(jobId, JobEventTypes.JobAccepted,
+            new JobAccepted(new CreateJobRequest(_repo.Path, "Still preparing", null, null, null, null, null)),
+            new EventScope(jobId, null));
+
+        var start = await CreateSyncer().StartAsync(jobId);
+
+        Assert.Equal(JobBaseSyncStartStatus.Running, start.Status);
+        Assert.DoesNotContain(await _store.ReadJobAsync(jobId), e => e.Type == JobEventTypes.JobSyncStarted);
+    }
+
+    [Fact]
+    public async Task Start_syncs_in_the_background_between_sync_started_and_job_synced()
+    {
+        var jobId = await SeedCompletedJobAsync("capataz/integ-start", "feature.txt", "ok\n");
+        await AdvanceHeadAsync();
+        var newHead = (await _worktrees.ResolveCommitAsync(_repo.Path, "HEAD"))!;
+
+        var start = await CreateSyncer().StartAsync(jobId);
+
+        Assert.Equal(JobBaseSyncStartStatus.Started, start.Status);
+        // job.sync.started is written before StartAsync returns: the job already shows as syncing.
+        var types = (await _store.ReadJobAsync(jobId)).Select(e => e.Type).ToList();
+        Assert.Contains(JobEventTypes.JobSyncStarted, types);
+
+        var events = await WaitForEventAsync(jobId, JobEventTypes.JobSynced);
+        Assert.True(events.Select(e => e.Type).ToList().IndexOf(JobEventTypes.JobSyncStarted)
+            < events.Select(e => e.Type).ToList().IndexOf(JobEventTypes.JobSynced));
+        var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
+        Assert.False(state.Syncing);
+        Assert.Equal(newHead, state.BaseCommit);
+        Assert.NotNull(state.LastSync);
+    }
+
+    [Fact]
+    public async Task Start_ends_the_syncing_state_when_the_job_is_already_up_to_date()
+    {
+        var jobId = await SeedCompletedJobAsync("capataz/integ-start-uptodate", "feature.txt", "ok\n");
+
+        var start = await CreateSyncer().StartAsync(jobId);
+
+        Assert.Equal(JobBaseSyncStartStatus.Started, start.Status);
+        var state = JobProjection.Fold(await WaitForEventAsync(jobId, JobEventTypes.JobSynced), DateTimeOffset.UtcNow);
+        Assert.False(state.Syncing);
+        Assert.Equal(SyncStatuses.AlreadyUpToDate, state.LastSync!.Reason);
+        Assert.Equal(_repo.InitialCommit, state.BaseCommit);
+    }
+
+    [Fact]
+    public async Task Syncs_a_job_whose_log_starts_with_job_accepted()
+    {
+        var jobId = await SeedCompletedJobAsync("capataz/integ-accepted", "feature.txt", "ok\n", accepted: true);
+        await AdvanceHeadAsync();
+
+        var result = await CreateSyncer().SyncAsync(jobId);
+
+        Assert.Equal(SyncStatuses.Ok, result.Status);
+    }
+
+    [Fact]
+    public async Task Streams_the_verification_output_live_when_it_has_the_hub()
+    {
+        var jobId = await SeedCompletedJobAsync("capataz/integ-stream", "feature.txt", "ok\n", testCommand: "echo capataz-sync-output");
+        await AdvanceHeadAsync();
+        using var subscription = _hub.SubscribeAll();
+
+        var result = await CreateSyncer(streaming: true).SyncAsync(jobId);
+
+        Assert.Equal(SyncStatuses.Ok, result.Status);
+        var lines = new List<string>();
+        while (subscription.Reader.TryRead(out var e))
+            if (e.Type == EventTypes.VerifyOutput && e.JobId == jobId)
+                lines.Add(e.Data.GetProperty("line").GetString() ?? "");
+        Assert.Contains(lines, l => l.Contains("capataz-sync-output"));
+        var types = (await _store.ReadJobAsync(jobId)).Select(e => e.Type).ToList();
+        Assert.Contains(JobEventTypes.JobVerifyStarted, types);
+        Assert.Contains(JobEventTypes.JobVerifyFinished, types);
     }
 
     [Fact]

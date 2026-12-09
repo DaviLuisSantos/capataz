@@ -82,7 +82,7 @@ public class RaceFlowTests
     }
 
     [Fact]
-    public async Task Without_an_approved_contestant_the_job_fails_without_escalating_and_keeps_the_branches()
+    public async Task Without_an_approved_contestant_the_job_fails_without_escalating_and_deletes_the_branches()
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await HarnessAsync();
@@ -106,9 +106,10 @@ public class RaceFlowTests
 
         Assert.Null(state.Race?.Winner);
         Assert.All(state.Race!.Entries, e => Assert.Equal(RaceStatuses.FailedTests, e.Status));
-        Assert.Empty(state.Race.DiscardedBranches);
+        Assert.Equal(
+            [Branch(jobId, 1), Branch(jobId, 2), Branch(jobId, 3)], state.Race.DiscardedBranches.OrderBy(b => b, StringComparer.Ordinal));
         for (var i = 1; i <= 3; i++)
-            Assert.True(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, i)));
+            Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, i)));
     }
 
     [Fact]

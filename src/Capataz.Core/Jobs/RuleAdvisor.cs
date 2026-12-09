@@ -4,7 +4,7 @@ using Capataz.Core.Workers;
 namespace Capataz.Core.Jobs;
 
 public sealed record AdvisorInput(string Prompt, string? Conversation, IReadOnlyList<WorkerEntry> Eligible, RouteSignals Signals,
-    string? PreviousWorker = null);
+    string? PreviousWorker = null, DateTimeOffset? At = null, ModelPrice? Price = null);
 
 public sealed record AdvisorSuggestion(string Exit, string Worker, string? Effort, string Rule, string Confidence = "medium");
 
@@ -94,9 +94,12 @@ public static partial class RuleAdvisor
     /// <summary>The cheapest worker (or matching thread worker affinity), after leaving out those near quota and then failing ones.</summary>
     private static (string Worker, string? Rule) PickWorker(AdvisorInput input, bool question, double warnAtPercent)
     {
+        // Inside a peak window a pay-per-use worker costs more (its price's multiplier), so a subscription one is preferred.
+        var peak = input.At is { } at && input.Price is { } price ? (double)PriceCalculator.PeakMultiplier(price, at) : 1;
         var all = input.Eligible
             .Where(w => !w.Direct)
-            .OrderBy(w => w.CostRank)
+            .OrderBy(w => w.Billing == WorkerBilling.Money ? w.CostRank * peak : w.CostRank)
+            .ThenBy(w => w.Billing == WorkerBilling.Money ? 1 : 0)
             .ThenBy(w => w.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
         if (all.Count == 0)

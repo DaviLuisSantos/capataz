@@ -35,6 +35,10 @@ public static class JobEventTypes
     public const string RaceStarted = "race.started";
     public const string RaceFinished = "race.finished";
     public const string JobRepro = "job.repro";
+    public const string JobAccepted = "job.accepted";
+    public const string JobMerged = "job.merged";
+    public const string JobDiscarded = "job.discarded";
+    public const string JobSyncStarted = "job.sync.started";
 
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
@@ -111,7 +115,7 @@ public sealed record JobEscalated(string NewJobId, string Reason);
 public sealed record JobResumed(IReadOnlyList<string> ReusedSubtasks);
 
 /// <summary>Written after a job.completed (PlanOnly) when the user approves executing the saved plan.</summary>
-public sealed record PlanApproved();
+public sealed record PlanApproved(IReadOnlyDictionary<string, string>? Workers = null);
 
 public sealed record JobSynced(
     string BaseRef,
@@ -129,7 +133,7 @@ public sealed record IntegrationConflict(string ConflictBranch, IReadOnlyList<st
 
 public sealed record JobVerifyStarted(string Command, string Commit);
 
-public sealed record JobVerifyFinished(bool Passed, int ExitCode, bool TimedOut, IReadOnlyList<string> OutputTail);
+public sealed record JobVerifyFinished(bool Passed, int ExitCode, bool TimedOut, IReadOnlyList<string> OutputTail, bool Reused = false);
 
 /// <summary>Target is "subtask:{id}" or "integration"; Trigger is build_failed, no_changes, merge_conflict or test_failed.</summary>
 public sealed record RepairStarted(string Target, int Rung, int Attempt, string Worker, string Trigger, RouteResolution? Route = null);
@@ -160,11 +164,14 @@ public sealed record CriticReview(
     string Summary,
     IReadOnlyList<CriticFinding> Findings,
     string Provider,
-    long DurationMs);
+    long DurationMs,
+    TokenUsage? Tokens = null,
+    decimal? CostUsd = null);
 
 public sealed record CriticStarted(string Provider, string? Model);
 
-public sealed record CriticFinished(CriticReview Review);
+/// <summary>When the critic does not run or fails, Review is approved and empty and Skipped says why.</summary>
+public sealed record CriticFinished(CriticReview Review, string? Skipped = null);
 
 public sealed record RaceContestant(string SubtaskId, string Worker, string Family);
 
@@ -192,3 +199,13 @@ public sealed record ReproChecked(string Outcome, IReadOnlyList<string> TestFile
 
 /// <summary>What the automatic merge did, written before job.completed. Status is one of the merge statuses.</summary>
 public sealed record JobAutoMerged(string Status, string Branch, string? Commit, string? Message);
+
+/// <summary>Written first, before job.created, when the job is accepted and its preparation runs in the background.</summary>
+public sealed record JobAccepted(CreateJobRequest Request);
+
+/// <summary>Source is "ui", "cli", "mcp" or "auto".</summary>
+public sealed record JobMerged(string? Commit, string Source);
+
+public sealed record JobDiscarded(IReadOnlyList<string> Deleted);
+
+public sealed record JobSyncStarted();

@@ -120,6 +120,40 @@ public class UiAndApiTests : IClassFixture<UiAndApiTests.Host>
     }
 
     [Fact]
+    public async Task Post_jobs_answers_202_with_the_job_still_preparing()
+    {
+        using var factory = new CapatazFactory();
+        using var client = factory.CreateClient();
+        using var repo = await TempGitRepo.CreateAsync();
+
+        var response = await client.PostAsJsonAsync("/jobs", new { repoPath = repo.Path, prompt = "Do it", testCommand = "exit 0" });
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var state = await response.Content.ReadFromJsonAsync<JobState>(CapatazJson.Options);
+        Assert.NotNull(state);
+        Assert.Equal(JobStatus.Preparing, state.Status);
+        Assert.Equal($"/jobs/{state.Id}", response.Headers.Location?.OriginalString);
+
+        // The job is in the log from the first moment, so it can be read and followed while it prepares.
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/jobs/{state.Id}")).StatusCode);
+        await client.PostAsync($"/jobs/{state.Id}/cancel", null);
+        await client.WaitForJobTerminalAsync(state.Id);
+    }
+
+    [Fact]
+    public async Task Execute_accepts_an_optional_body_with_the_workers_and_sync_base_answers_404_for_an_unknown_job()
+    {
+        var withBody = await _client.PostAsJsonAsync("/jobs/nope/execute", new { workers = new Dictionary<string, string> { ["s1"] = "dsh" } });
+        Assert.Equal(HttpStatusCode.NotFound, withBody.StatusCode);
+
+        var withoutBody = await _client.PostAsync("/jobs/nope/execute", null);
+        Assert.Equal(HttpStatusCode.NotFound, withoutBody.StatusCode);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/jobs/nope/sync-base", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/jobs/nope/sync-base?wait=true", null)).StatusCode);
+    }
+
+    [Fact]
     public async Task Stats_aggregates_seeded_events_for_the_current_month()
     {
         using var factory = new CapatazFactory();

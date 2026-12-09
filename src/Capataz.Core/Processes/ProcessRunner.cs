@@ -25,13 +25,16 @@ public sealed class ProcessSpec
 public sealed record ProcessResult(int ExitCode, bool TimedOut, bool Cancelled, TimeSpan Duration);
 
 /// <summary>
-/// Runs a child process, streams its output line by line, and kills the whole
-/// process tree on timeout or cancellation.
+/// Runs a child process, streams its output line by line and, on timeout or cancellation,
+/// interrupts it and kills the whole process tree if it does not exit within <see cref="InterruptGrace"/>.
 /// </summary>
 public static class ProcessRunner
 {
     /// <summary>How long to wait for the output pipes to close after the process exits.</summary>
     public static TimeSpan DrainTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long a child process gets to exit after an interrupt before it is killed; zero = kill right away.</summary>
+    public static TimeSpan InterruptGrace { get; set; } = TimeSpan.FromSeconds(5);
 
     public static async Task<ProcessResult> RunAsync(
         ProcessSpec spec,
@@ -89,8 +92,7 @@ public static class ProcessRunner
         catch (OperationCanceledException)
         {
             killed = true;
-            KillTree(process);
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            await StopAsync(process).ConfigureAwait(false);
         }
 
         // A surviving grandchild could keep the pipes open forever; never wait unbounded.
@@ -100,6 +102,31 @@ public static class ProcessRunner
         var cancelled = killed && cancellationToken.IsCancellationRequested;
         var timedOut = killed && !cancelled;
         return new ProcessResult(killed ? -1 : process.ExitCode, timedOut, cancelled, stopwatch.Elapsed);
+    }
+
+    /// <summary>
+    /// Interrupts the process (Ctrl+C / SIGINT) and gives it <see cref="InterruptGrace"/> to exit by itself; kills
+    /// the whole tree when it does not, or right away when the grace is zero or the interrupt could not be sent.
+    /// </summary>
+    private static async Task StopAsync(Process process)
+    {
+        var grace = InterruptGrace;
+        if (grace > TimeSpan.Zero && ProcessInterrupt.TryInterrupt(process))
+        {
+            using var graceCts = new CancellationTokenSource(grace);
+            try
+            {
+                await process.WaitForExitAsync(graceCts.Token).ConfigureAwait(false);
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                // Did not stop in time.
+            }
+        }
+
+        KillTree(process);
+        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     public static void KillTree(Process process)

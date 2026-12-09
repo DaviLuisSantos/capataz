@@ -1,6 +1,6 @@
 // Shapes returned by the Capataz server (camelCase JSON). Only the fields the UI reads are listed.
 
-export type JobStatus = 'planning' | 'planned' | 'running' | 'completed' | 'failed' | 'cancelled';
+export type JobStatus = 'preparing' | 'planning' | 'planned' | 'running' | 'completed' | 'failed' | 'cancelled';
 export type SubtaskStatus = 'pending' | 'queued' | 'running' | 'verifying' | 'succeeded' | 'failed' | 'skipped' | 'cancelled';
 
 // Composer choices: "auto" sends nothing and the server decides.
@@ -8,6 +8,16 @@ export type ModeChoice = 'auto' | 'read' | 'change';
 export type PlanChoice = 'auto' | 'plan-only' | 'plan' | 'direct';
 export type WorkerChoice = string;
 export type LayoutMode = 'single' | 'split' | 'spotlight' | 'grid';
+
+/** Extra options of a request (composer pills). Only what is set goes in the body. */
+export interface RequestOptions {
+  /** Contestants of a race between model families (2 or 3); 0 or absent = no race. */
+  race?: number;
+  /** Ask for a test that reproduces the bug before the fix. */
+  reproTest?: boolean;
+  model?: string;
+  effort?: string;
+}
 
 export interface WorkerInfo {
   name: string;
@@ -93,6 +103,8 @@ export interface JobSummary {
   contextCut?: boolean;
   /** The checkout was behind its upstream when the job was created. */
   behind?: RemoteBehind | null;
+  /** The job.discarded event was recorded: the branches were deleted. */
+  discarded?: boolean;
 }
 
 export interface TokenUsage {
@@ -138,6 +150,43 @@ export interface CriticReview {
   findings: CriticFinding[];
   provider: string;
   durationMs: number;
+  tokens?: TokenUsage | null;
+  costUsd?: number | null;
+}
+
+export interface RaceEntry {
+  subtaskId: string;
+  worker: string;
+  branch: string;
+  status: string;
+  detail?: string | null;
+  review?: CriticReview | null;
+  outputTail?: string[] | null;
+}
+
+export interface RaceFinished {
+  winner?: string | null;
+  reason: string;
+  entries: RaceEntry[];
+  discardedBranches: string[];
+}
+
+export interface ReproChecked {
+  outcome: string;
+  testFiles: string[];
+  syntheticCommit?: string | null;
+  outputTail: string[];
+  message: string;
+}
+
+/** The last base sync that finished. */
+export interface JobSynced {
+  baseRef: string;
+  baseCommit: string;
+  integrationCommit: string;
+  repaired: boolean;
+  verified: boolean;
+  reason?: string | null;
 }
 
 export interface JobState extends JobSummary {
@@ -156,6 +205,15 @@ export interface JobState extends JobSummary {
   lastEventId: number;
   review?: boolean;
   reviewResult?: CriticReview | null;
+  /** Why the critic did not review (it did not run or failed); absent when it reviewed. */
+  reviewSkipped?: string | null;
+  /** A base sync started and has not finished. */
+  syncing?: boolean;
+  lastSync?: JobSynced | null;
+  race?: RaceFinished | null;
+  raceSize?: number | null;
+  repro?: ReproChecked | null;
+  reproTest?: boolean;
   routes?: JobRoute[];
   advice?: AdvisorSuggestion | null;
 }
@@ -194,8 +252,8 @@ export interface BudgetStatus {
 
 /** A subscription limit window; `/claude/usage` and `/codex/usage` share this shape. */
 export interface ClaudeUsageWindow {
-  /** Claude: session or week. Codex: primary or secondary, with the window length in `resetsText`. */
-  kind: 'session' | 'week' | 'primary' | 'secondary';
+  /** Claude: session or week. Codex: primary or secondary, with the window length in `resetsText`. Money: the monthly budget of the pay-per-use worker (`resetsText` says spent of limit). */
+  kind: 'session' | 'week' | 'primary' | 'secondary' | 'money';
   scope?: string | null;
   usedPercent: number;
   resetsAt?: string | null;
@@ -274,6 +332,7 @@ export interface MergeResponse {
   message?: string | null;
 }
 
+/** The answer of POST /jobs/{id}/sync-base: the sync runs in the background (status "started"). */
 export interface JobBaseSyncResult {
   status: string;
   baseCommit?: string | null;
@@ -298,6 +357,12 @@ export interface WorkerActivity {
   target?: string | null;
   scope?: string | null;
   description?: string | null;
+}
+
+/** A piece of the answer of a question as it is written (`answer.delta`, live only). `reset` discards the draft. */
+export interface AnswerDelta {
+  text: string;
+  reset?: boolean;
 }
 
 /** One line of the live log: a durable event or a line of live worker output. */

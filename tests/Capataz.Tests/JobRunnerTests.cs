@@ -226,6 +226,8 @@ public sealed class JobRunnerTests : IAsyncLifetime
 
         var finished = events.Where(e => e.Type == JobEventTypes.JobVerifyFinished).Select(e => e.GetPayload<JobVerifyFinished>()).ToList();
         Assert.Equal([false, true], finished.Select(f => f.Passed));
+        // The repair engine already ran the tests on its commit: the second result is reused, not run again.
+        Assert.Equal([false, true], finished.Select(f => f.Reused));
 
         var completed = Payload<JobCompleted>(events, JobEventTypes.JobCompleted);
         Assert.Equal(await GitAsync("rev-parse", JobIntegrator.BranchName(jobId)), completed.IntegrationCommit);
@@ -264,21 +266,22 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_repair_that_does_not_fix_the_test_fails_as_needs_human()
+    public async Task A_successful_repair_is_trusted_as_tested_and_not_run_again()
     {
+        // A repair outcome that succeeded is one whose commit passed the test command in the repair engine.
         _repair.Handler = async (request, _) =>
         {
             var commit = await RepairOnBranchAsync(request, path => File.WriteAllTextAsync(Path.Combine(path, "other.txt"), "x\n"));
             return ScriptedRepairEngine.Succeeded(commit);
         };
 
-        var (_, events) = await RunJobAsync(
+        var (jobId, events) = await RunJobAsync(
             ["A"], Files(("A", "a.txt", "a\n")), string.Format(FileExists, "never.txt"));
 
-        var failed = Payload<JobFailed>(events, JobEventTypes.JobFailed);
-        Assert.Equal("needs_human", failed.FailureKind);
-        Assert.NotNull(failed.LastTestOutput);
-        Assert.Equal(2, events.Count(e => e.Type == JobEventTypes.JobVerifyFinished));
+        var finished = events.Where(e => e.Type == JobEventTypes.JobVerifyFinished).Select(e => e.GetPayload<JobVerifyFinished>()).ToList();
+        Assert.Equal([false, true], finished.Select(f => f.Reused));
+        var completed = Payload<JobCompleted>(events, JobEventTypes.JobCompleted);
+        Assert.Equal(await GitAsync("rev-parse", JobIntegrator.BranchName(jobId)), completed.IntegrationCommit);
     }
 
     private sealed class RecordingEscalator(string? newJobId = "next-job") : IJobEscalator

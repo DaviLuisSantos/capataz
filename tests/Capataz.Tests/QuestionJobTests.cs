@@ -82,14 +82,16 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
             skipPlan = false,
         });
         Assert.True(created.Question);
-        Assert.True(created.SkipPlan);
-        Assert.False(created.EscalateOnFailure);
-        Assert.Null(created.TestCommand);
-        Assert.Null(created.BuildCommand);
 
         var frames = await _client.ReadJobEventsAsync(created.Id);
         var job = await _client.GetJobAsync(created.Id);
 
+        // What a question forces is settled by job.created, after the 202 answer.
+        Assert.True(job.Question);
+        Assert.True(job.SkipPlan);
+        Assert.False(job.EscalateOnFailure);
+        Assert.Null(job.TestCommand);
+        Assert.Null(job.BuildCommand);
         Assert.Equal(JobStatus.Completed, job.Status);
         Assert.Equal("Wrote a.txt.", job.Answer);
         Assert.False(job.Unverified);
@@ -180,25 +182,26 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
         var (_, first) = await ChangeAsync(repo.Path, "Add the first file");
         Assert.Equal(JobStatus.Completed, first.Status);
 
-        var (asked, question) = await AskAsync("What did that add?", first.Id);
-        Assert.Equal(first.RepoPath, asked.RepoPath);
-        Assert.Equal(first.IntegrationBranch, asked.BaseRef);
-        Assert.Equal(first.IntegrationCommit, asked.BaseCommit);
-        Assert.Null(asked.TestCommand);
-        Assert.Null(asked.BuildCommand);
+        // The base and the commands are settled by job.created, so they are read from the finished job.
+        var (_, question) = await AskAsync("What did that add?", first.Id);
+        Assert.Equal(first.RepoPath, question.RepoPath);
+        Assert.Equal(first.IntegrationBranch, question.BaseRef);
+        Assert.Equal(first.IntegrationCommit, question.BaseCommit);
+        Assert.Null(question.TestCommand);
+        Assert.Null(question.BuildCommand);
         Assert.Equal(JobStatus.Completed, question.Status);
         Assert.Contains("already applied on this base)\nAdd the first file", await WorkerPromptAsync(question.Id));
 
-        var (askedAgain, again) = await AskAsync("Are you sure?", question.Id);
-        Assert.Equal(first.IntegrationBranch, askedAgain.BaseRef);
-        Assert.Equal(first.IntegrationCommit, askedAgain.BaseCommit);
+        var (_, again) = await AskAsync("Are you sure?", question.Id);
+        Assert.Equal(first.IntegrationBranch, again.BaseRef);
+        Assert.Equal(first.IntegrationCommit, again.BaseCommit);
         Assert.Equal(JobStatus.Completed, again.Status);
         var prompt = await WorkerPromptAsync(again.Id);
         Assert.Contains("Add the first file", prompt);
         Assert.Contains("### Earlier question\nWhat did that add?", prompt);
         Assert.Contains("Nothing to do.", prompt);
 
-        var (changed, second) = await RunAsync(new
+        var (_, second) = await RunAsync(new
         {
             prompt = "Now add the second file",
             continuesFrom = again.Id,
@@ -206,11 +209,11 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
             allowedWorkers = new[] { "fake-b" },
             skipPlan = true,
         });
-        Assert.False(changed.Question);
-        Assert.Equal(first.IntegrationBranch, changed.BaseRef);
-        Assert.Equal(first.IntegrationCommit, changed.BaseCommit);
-        Assert.Equal(PassingBuild, changed.TestCommand);
-        Assert.Null(changed.BuildCommand);
+        Assert.False(second.Question);
+        Assert.Equal(first.IntegrationBranch, second.BaseRef);
+        Assert.Equal(first.IntegrationCommit, second.BaseCommit);
+        Assert.Equal(PassingBuild, second.TestCommand);
+        Assert.Null(second.BuildCommand);
         Assert.Equal(JobStatus.Completed, second.Status);
         var diff = await _client.GetJobDiffAsync(second.Id);
         Assert.Contains("b.txt", diff);
@@ -235,7 +238,7 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
         await GitAsync(repo, "commit", "-q", "-m", "later");
         var head = (await GitAsync(repo, "rev-parse", "HEAD")).Trim();
 
-        var (changed, job) = await RunAsync(new
+        var (_, job) = await RunAsync(new
         {
             prompt = "Add it",
             continuesFrom = question.Id,
@@ -244,11 +247,11 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
             allowedWorkers = new[] { "fake-a" },
             skipPlan = true,
         });
-        Assert.Equal(question.RepoPath, changed.RepoPath);
-        Assert.Equal("HEAD", changed.BaseRef);
-        Assert.Equal(head, changed.BaseCommit);
-        Assert.Equal(PassingBuild, changed.TestCommand);
-        Assert.Equal(PassingBuild, changed.BuildCommand);
+        Assert.Equal(question.RepoPath, job.RepoPath);
+        Assert.Equal("HEAD", job.BaseRef);
+        Assert.Equal(head, job.BaseCommit);
+        Assert.Equal(PassingBuild, job.TestCommand);
+        Assert.Equal(PassingBuild, job.BuildCommand);
         Assert.Equal(JobStatus.Completed, job.Status);
         Assert.NotNull(job.IntegrationBranch);
         var prompt = await WorkerPromptAsync(job.Id);
@@ -257,7 +260,7 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
         Assert.DoesNotContain("already applied", prompt);
         Assert.False(WorkerPrompts.IsReadOnly(prompt));
 
-        var (pinned, _) = await RunAsync(new
+        var (_, pinned) = await RunAsync(new
         {
             prompt = "And before that?",
             continuesFrom = question.Id,

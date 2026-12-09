@@ -1,3 +1,4 @@
+using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
@@ -28,7 +29,10 @@ public sealed class DirectAnswerer(
     IOptions<CapatazOptions> options,
     TimeProvider time,
     ILogger<DirectAnswerer> logger,
-    IWorkerHealth? health = null)
+    IWorkerHealth? health = null,
+    IBudgetGuard? budget = null,
+    SharedWorktreePool? pool = null,
+    ProcessSlots? slots = null)
 {
     /// <summary>The subtask id of the run in the job's events.</summary>
     public const string SubtaskId = "answer";
@@ -54,7 +58,7 @@ public sealed class DirectAnswerer(
     {
         if (job.Decision is not { } decision
             || !job.AllowedWorkers.Contains(decision.Worker, StringComparer.OrdinalIgnoreCase)
-            || !await CanAnswerAsync(decision.Worker, job.ForceClaude, job.PromptTokens, ct).ConfigureAwait(false))
+            || !await CanAnswerAsync(jobId, decision.Worker, job, acquire: false, ct).ConfigureAwait(false))
             return null;
 
         var head = await _git.RunAsync(job.RepoPath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
@@ -70,7 +74,7 @@ public sealed class DirectAnswerer(
 
         // A budget swap may pick a worker that needs a checkout of its own.
         var route = choice.Route;
-        if (!await CanAnswerAsync(route.Worker, job.ForceClaude, job.PromptTokens, ct).ConfigureAwait(false)
+        if (!await CanAnswerAsync(jobId, route.Worker, job, acquire: true, ct).ConfigureAwait(false)
             || workers.Find(route.Worker) is not { } worker)
             return null;
 
@@ -91,33 +95,34 @@ public sealed class DirectAnswerer(
                 Title: subtask.Title, Model: route.Model, Effort: route.Effort),
             new EventScope(jobId, SubtaskId), CancellationToken.None).ConfigureAwait(false);
 
-        string? answer = null, partial = null, failure;
-        var timedOut = false;
-        var exitNonZero = false;
-        try
+        async Task<(string? Answer, string? Partial, string? Failure, bool TimedOut, bool ExitNonZero)> RunOnceAsync(
+            string dir, string runTaskId)
         {
-            var result = await RunWorkerAsync(jobId, taskId, worker, job.RepoPath, prompt, timeout, route, ct)
-                .ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-            timedOut = result.TimedOut;
-            exitNonZero = result.ExitCode != 0;
-            var report = WorkerStatus.Parse(result.FinalMessage);
-            (answer, partial) = (report.Message, report.Partial);
-            failure = FailureOf(result, report.Message, timeout);
+            try
+            {
+                var result = await RunWorkerAsync(jobId, runTaskId, worker, dir, prompt, timeout, route, ct)
+                    .ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                var report = WorkerStatus.Parse(result.FinalMessage);
+                return (report.Message, report.Partial, FailureOf(result, report.Message, timeout),
+                    result.TimedOut, result.ExitCode != 0);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                if (shutdown.IsCancellationRequested)
+                    await AppendAsync(runTaskId, EventTypes.TaskFailed, new TaskFailed(JobRunner.ShutdownReason)).ConfigureAwait(false);
+                else
+                    await AppendAsync(runTaskId, EventTypes.TaskCancelled, new TaskCancelled("Cancelled by request.")).ConfigureAwait(false);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Job {JobId}: the direct answer failed", jobId);
+                return (null, null, $"Unexpected error: {ex.Message}", false, false);
+            }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            if (shutdown.IsCancellationRequested)
-                await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(JobRunner.ShutdownReason)).ConfigureAwait(false);
-            else
-                await AppendAsync(taskId, EventTypes.TaskCancelled, new TaskCancelled("Cancelled by request.")).ConfigureAwait(false);
-            throw;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Job {JobId}: the direct answer failed", jobId);
-            failure = $"Unexpected error: {ex.Message}";
-        }
+
+        var (answer, partial, failure, timedOut, exitNonZero) = await RunOnceAsync(job.RepoPath, taskId).ConfigureAwait(false);
 
         // Checked after a failed run too: a change in the user's folder matters more than why the worker failed.
         try
@@ -131,6 +136,38 @@ public sealed class DirectAnswerer(
             failure = $"could not check the repository after the answer: {ex.Message}";
         }
 
+        // The folder changed (the user kept working, or the worker wrote): the question is answered again, at the base
+        // commit, in the shared worktree. The folder itself is never touched.
+        if (failure == RepoChangedReason && pool is not null)
+        {
+            SharedWorktreeLease? lease = null;
+            try
+            {
+                lease = await pool.TryAcquireAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Job {JobId}: the shared worktree is not available for a second answer", jobId);
+            }
+
+            if (lease is not null)
+            {
+                await using (lease.ConfigureAwait(false))
+                {
+                    await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(RepoChangedReason)).ConfigureAwait(false);
+                    taskId = Guid.CreateVersion7().ToString("N");
+                    await store.AppendAsync(taskId, EventTypes.TaskCreated,
+                        new TaskCreated(lease.Path, prompt, worker.Name, null, timeout, job.BaseRef, job.BaseCommit,
+                            Title: subtask.Title, Model: route.Model, Effort: route.Effort),
+                        new EventScope(jobId, SubtaskId), CancellationToken.None).ConfigureAwait(false);
+                    // The draft of the first attempt is discarded: the question is answered again.
+                    hub.Publish(StreamEvent.Transient(taskId, EventTypes.AnswerDelta, time.GetUtcNow(),
+                        new AnswerDelta("", Reset: true), jobId, SubtaskId));
+                    (answer, partial, failure, timedOut, exitNonZero) = await RunOnceAsync(lease.Path, taskId).ConfigureAwait(false);
+                }
+            }
+        }
+
         if (failure is null)
         {
             health?.RecordSuccess(worker.Name, route.Model);
@@ -140,7 +177,8 @@ public sealed class DirectAnswerer(
 
         var failureClass = FailureClassifier.Classify(failure, timedOut).Class;
         var canHealthRecord = FailureClassifier.PunishesHealth(failureClass);
-        if (canHealthRecord)
+        // A quota exhaustion does not punish the health score, but the worker's circuit still has to open.
+        if (canHealthRecord || failureClass == FailureClass.QuotaExhausted)
             health?.RecordFailure(worker.Name, failure, route.Model);
 
         await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(failure)).ConfigureAwait(false);
@@ -185,20 +223,38 @@ public sealed class DirectAnswerer(
         }
     }
 
-    /// <summary>Quota and budget never remove the only candidate, so this is about being able to run at all.</summary>
-    private async Task<bool> CanAnswerAsync(string worker, bool forceClaude, int? promptTokens, CancellationToken ct)
+    /// <summary>
+    /// The worker is registered with an executable, answers in place, fits the prompt, has no open circuit and its budget
+    /// is not refused. These are asked directly: the catalog never leaves its choice empty, so asking it about a single
+    /// worker would say yes to one whose circuit is open. <paramref name="acquire"/> takes the half-open probe, only for
+    /// the worker that will run.
+    /// </summary>
+    private async Task<bool> CanAnswerAsync(string jobId, string worker, JobCreated job, bool acquire, CancellationToken ct)
     {
         var entry = catalog.Get(worker);
-        if (!entry.AnswersInPlace || !ContextFit.Fits(entry, promptTokens, options.Value.ContextRouting))
+        if (!entry.AnswersInPlace || !ContextFit.Fits(entry, job.PromptTokens, options.Value.ContextRouting))
             return false;
         try
         {
-            var eligibility = await catalog.EligibleAsync([worker], forceClaude, ct, promptTokens).ConfigureAwait(false);
-            return eligibility.Eligible.Any(e => string.Equals(e.Name, worker, StringComparison.OrdinalIgnoreCase));
+            if (workers.Find(worker) is not { } registered
+                || (registered is IExecutableWorker cli && ExecutableResolver.Resolve(cli.Executable) is null))
+                return false;
+
+            if (health is not null && !(acquire ? health.TryAcquire(worker) : health.IsAvailable(worker)))
+                return false;
+
+            if (budget is not null)
+            {
+                var decision = await budget.CheckWorkerAsync(worker, [worker], jobId, SubtaskId, job.ForceClaude, ct)
+                    .ConfigureAwait(false);
+                if (decision.Action == BudgetAction.Refuse)
+                    return false;
+            }
+            return true;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "Could not check whether {Worker} is eligible", worker);
+            logger.LogWarning(ex, "Could not check whether {Worker} can answer", worker);
             return false;
         }
     }
@@ -217,6 +273,7 @@ public sealed class DirectAnswerer(
         string jobId, string taskId, IWorker worker, string repo, string prompt, int timeoutSeconds,
         RouteResolution route, CancellationToken ct)
     {
+        using var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name)).ConfigureAwait(false);
 
         void Publish(string type, object payload) =>
@@ -224,6 +281,7 @@ public sealed class DirectAnswerer(
 
         WorkerResult result;
         var activities = new WorkerActivityParser();
+        var deltas = new AnswerDeltaParser();
         await using (var log = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
         {
             result = await worker.RunAsync(
@@ -241,6 +299,8 @@ public sealed class DirectAnswerer(
                     if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
                         Publish(EventTypes.WorkerActivity,
                             System.Text.Json.JsonSerializer.SerializeToElement(activity, System.Text.Json.JsonSerializerOptions.Web));
+                    if (line.Stream == OutputStream.StdOut && deltas.Feed(line.Text) is { } delta)
+                        Publish(EventTypes.AnswerDelta, new AnswerDelta(delta));
                 },
                 ct,
                 route.Model is null && route.Effort is null ? null : new WorkerSettings(route.Model, route.Effort)).ConfigureAwait(false);

@@ -109,9 +109,9 @@ public sealed class TaskOrchestrator(
         await AppendAsync(taskId, EventTypes.WorktreeCreated,
             new WorktreeCreated(worktreePath, branch, state.BaseCommit, headCommit, mergedBranches)).ConfigureAwait(false);
 
+        RepoConfig? repoConfig = null;
         if (shared is null && !WorkerPrompts.IsReadOnly(state.Prompt))
         {
-            RepoConfig? repoConfig = null;
             try { repoConfig = RepoConfig.Load(state.RepoPath); } catch (InvalidDataException ex) { return Failed(ex.Message); }
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {
@@ -150,6 +150,9 @@ public sealed class TaskOrchestrator(
                     {
                         await log.WriteAsync(line).ConfigureAwait(false);
                         PublishOutput(state, EventTypes.WorkerOutput, line);
+                        // Live quota/rate-limit signals (Claude api_retry, Codex rate limits) open the circuit before the run ends.
+                        if (QuotaSignalParser.TryParse(line.Text) is { } quotaSignal)
+                            health?.RecordQuotaSignal(worker.Name, quotaSignal, state.Model);
                         string? tripped = null;
                         if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
                         {
@@ -187,7 +190,9 @@ public sealed class TaskOrchestrator(
         else if (!result.Cancelled && result.ExitCode != 0)
         {
             var detail = result.ErrorTail ?? result.FinalMessage;
-            if (FailureClassifier.PunishesHealth(FailureClassifier.Classify(detail).Class))
+            var failureClass = FailureClassifier.Classify(detail).Class;
+            // Quota exhaustion belongs to the account, not the model, but it must still open the quota circuit.
+            if (FailureClassifier.PunishesHealth(failureClass) || failureClass == FailureClass.QuotaExhausted)
                 health?.RecordFailure(worker.Name, detail!, state.Model);
         }
         else if (!result.Cancelled && result.ExitCode == 0)
@@ -215,7 +220,7 @@ public sealed class TaskOrchestrator(
         if (WorkerPrompts.IsReadOnly(state.Prompt))
             return ReadOnlyOutcome(result);
 
-        var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Title, state.Prompt), cancellationToken).ConfigureAwait(false);
+        var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
         if (commit is not null && dependencySync is not null)
         {
             // The worker cannot run the package manager; regenerate lockfiles for changed manifests before verifying.
@@ -251,7 +256,38 @@ public sealed class TaskOrchestrator(
         if (string.IsNullOrWhiteSpace(state.TestCommand))
             return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, Partial: report.Partial));
 
-        var passed = await VerifyAsync(state, state.TestCommand, commit.Commit, timeout, cancellationToken).ConfigureAwait(false);
+        // Test guard: a worker must not pass by editing, deleting or skipping the tests that already existed.
+        // What the worker started from is the merged head when dependencies were merged, else the base commit.
+        TestOverlay? overlay = null;
+        IReadOnlyList<string> modifiedTests = [];
+        if (options?.Value.TestGuard ?? true)
+        {
+            var guardBase = headCommit ?? state.BaseCommit;
+            var guard = await TestGuard.InspectAsync(
+                worktrees, state.RepoPath, guardBase, commit.Commit,
+                Jobs.TestFilePatterns.Matcher(repoConfig?.TestFilePatterns), cancellationToken).ConfigureAwait(false);
+            overlay = guard.Overlay(guardBase);
+            modifiedTests = [.. guard.ModifiedTests, .. guard.DeletedTests];
+            if (overlay is not null || guard.Tampered)
+            {
+                await AppendAsync(taskId, EventTypes.TestsGuarded, new TestsGuarded(
+                    overlay?.RestorePaths ?? Array.Empty<string>(),
+                    guard.Findings.Select(f => $"{f.File}: {f.Kind}: {f.Line}").ToList())).ConfigureAwait(false);
+            }
+            // No tests run: the failure goes straight to the repair.
+            if (guard.Tampered)
+                return Failed(TestGuard.Describe(guard));
+        }
+
+        // Fast gate: only this subtask's tests run here; integration and repairs run the complete command.
+        // Existing tests the worker touched are restored from the base, so they do not narrow the gate.
+        IReadOnlyList<string> gateFiles = modifiedTests.Count == 0
+            ? commit.Files
+            : commit.Files.Where(f => !modifiedTests.Contains(f, StringComparer.Ordinal)).ToList();
+        var gateCommand = options?.Value.FastGate == true
+            ? TestImpact.Narrow(state.TestCommand, gateFiles) ?? state.TestCommand
+            : state.TestCommand;
+        var passed = await VerifyAsync(state, gateCommand, commit.Commit, timeout, overlay, cancellationToken).ConfigureAwait(false);
         // A rejected partial work stays on the branch, so a repair can continue from it.
         if (!passed && result.StepLimitHit)
             return StepLimitFailure(report.Message);
@@ -312,7 +348,7 @@ public sealed class TaskOrchestrator(
 
     /// <summary>Verifies the commit in a clean worktree, recording the start and the result.</summary>
     private async Task<bool> VerifyAsync(
-        TaskState state, string command, string commit, TimeSpan timeout, CancellationToken cancellationToken)
+        TaskState state, string command, string commit, TimeSpan timeout, TestOverlay? overlay, CancellationToken cancellationToken)
     {
         var taskId = state.Id;
         await AppendAsync(taskId, EventTypes.VerifyStarted, new VerifyStarted(command, commit)).ConfigureAwait(false);
@@ -327,7 +363,8 @@ public sealed class TaskOrchestrator(
                 PublishOutput(state, EventTypes.VerifyOutput, line);
                 return ValueTask.CompletedTask;
             },
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            overlay).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
         await AppendAsync(taskId, EventTypes.VerifyFinished, new VerifyFinished(
@@ -361,12 +398,13 @@ public sealed class TaskOrchestrator(
     /// The subject is the task's title (a subtask's title) when it has one, else the prompt's first line. The prompt
     /// itself stays out: it carries the earlier conversation of the thread, and commits get pushed.
     /// </summary>
-    internal static string CommitMessage(string taskId, string? title, string prompt)
+    internal static string CommitMessage(string taskId, string? title, string prompt, string? subtaskId = null)
     {
         var subject = (string.IsNullOrWhiteSpace(title) ? prompt : title).Split('\n', 2)[0].Trim();
         if (subject.Length > 60)
             subject = subject[..60] + "…";
-        return $"capataz: {subject}\n\nTask {taskId}\n";
+        // The trailers tie the commit to its task and subtask, so a resume can recognise work already done.
+        return CommitTrailers.Append($"capataz: {subject}\n\nTask {taskId}\n", taskId, subtaskId);
     }
 }
 

@@ -1,0 +1,362 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Capataz.Core.Processes;
+
+namespace Capataz.Core.Workers;
+
+/// <summary>
+/// Keeps ACP agent processes alive between runs. A lease owns one process exclusively: the caller runs its own
+/// <c>session/new</c> on it and, on release, a healthy process goes back to the idle list of its worker name and is
+/// killed after <see cref="AcpWorkerOptions.IdleSeconds"/> without use. A concurrent run of the same worker starts
+/// another process instead of waiting; a failed run discards its process, so the next lease starts a fresh one.
+/// </summary>
+public sealed class AcpProcessPool(TimeProvider? time = null) : IAsyncDisposable
+{
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, List<AcpConnection>> _idle = new(StringComparer.Ordinal);
+    private int _started;
+    private bool _disposed;
+
+    /// <summary>How many agent processes this pool has started so far (a reused process is not counted again).</summary>
+    public int ProcessesStarted => Volatile.Read(ref _started);
+
+    /// <summary>Takes an idle process of the worker, or starts one. The process is exclusive until the lease is disposed.</summary>
+    public Task<AcpLease> AcquireAsync(string name, AcpWorkerOptions o, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        AcpConnection? connection = null;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_idle.TryGetValue(name, out var list))
+            {
+                while (list.Count > 0 && connection is null)
+                {
+                    var candidate = list[^1];
+                    list.RemoveAt(list.Count - 1);
+                    candidate.CancelIdleTimer();
+                    if (candidate.IsAlive)
+                        connection = candidate;
+                    else
+                        candidate.Dispose();
+                }
+            }
+        }
+
+        if (connection is not null)
+            return Task.FromResult(new AcpLease(this, name, o, connection, reused: true));
+
+        var exe = ExecutableResolver.Resolve(o.Executable)
+            ?? throw new InvalidOperationException($"ACP executable '{o.Executable}' was not found on PATH.");
+        // Neutral directory: the agent gets each run's worktree through session/new, and a process parked in a
+        // worktree would keep that directory locked on Windows after the job is discarded.
+        var started = AcpConnection.Start(exe, o, Path.GetTempPath());
+        Interlocked.Increment(ref _started);
+        return Task.FromResult(new AcpLease(this, name, o, started, reused: false));
+    }
+
+    internal void Release(string name, AcpWorkerOptions o, AcpConnection connection, bool healthy)
+    {
+        if (!healthy || !connection.IsAlive)
+        {
+            connection.Dispose();
+            return;
+        }
+
+        connection.ClearStderrSink();
+        lock (_gate)
+        {
+            if (!_disposed)
+            {
+                if (!_idle.TryGetValue(name, out var list))
+                    _idle[name] = list = [];
+                list.Add(connection);
+                if (o.IdleSeconds > 0)
+                {
+                    var cts = new CancellationTokenSource();
+                    connection.SetIdleTimer(cts);
+                    _ = ExpireAsync(list, connection, TimeSpan.FromSeconds(o.IdleSeconds), cts);
+                }
+                return;
+            }
+        }
+
+        connection.Dispose();
+    }
+
+    private async Task ExpireAsync(List<AcpConnection> list, AcpConnection connection, TimeSpan idle, CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(idle, _time, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            cts.Dispose();
+        }
+
+        bool removed;
+        lock (_gate)
+            removed = list.Remove(connection);
+        if (removed)
+            connection.Dispose();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        List<AcpConnection> all = [];
+        lock (_gate)
+        {
+            if (_disposed)
+                return ValueTask.CompletedTask;
+            _disposed = true;
+            foreach (var list in _idle.Values)
+            {
+                all.AddRange(list);
+                list.Clear();
+            }
+            _idle.Clear();
+        }
+
+        foreach (var c in all)
+        {
+            c.CancelIdleTimer();
+            c.Dispose();
+        }
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>Exclusive hold on a pooled ACP process. Disposing it returns the process to the pool unless it was invalidated.</summary>
+public sealed class AcpLease : IAsyncDisposable
+{
+    private readonly AcpProcessPool _pool;
+    private readonly string _name;
+    private readonly AcpWorkerOptions _options;
+    private int _released;
+    private volatile bool _invalid;
+
+    internal AcpLease(AcpProcessPool pool, string name, AcpWorkerOptions options, AcpConnection connection, bool reused)
+    {
+        _pool = pool;
+        _name = name;
+        _options = options;
+        Connection = connection;
+        Reused = reused;
+    }
+
+    internal AcpConnection Connection { get; }
+
+    /// <summary>True when the process served an earlier run (its <c>initialize</c> handshake is already done).</summary>
+    public bool Reused { get; }
+
+    /// <summary>Marks the process as unusable (failed, timed out, cancelled): it is killed on release instead of pooled.</summary>
+    public void Invalidate() => _invalid = true;
+
+    public ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _released, 1) == 0)
+            _pool.Release(_name, _options, Connection, healthy: !_invalid);
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>Raised when the agent process closed its output (or its input) before answering a request.</summary>
+internal sealed class AcpConnectionLostException(string message) : InvalidOperationException(message);
+
+/// <summary>One ACP agent process with its stdio pipes and a rolling tail of its stderr.</summary>
+internal sealed class AcpConnection
+{
+    private readonly Process _process;
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly Queue<string> _errTail = new();
+    private readonly Task _stderrPump;
+    private Func<OutputLine, ValueTask>? _stderrSink;
+    private CancellationTokenSource? _idleTimer;
+    private Task<string?>? _pendingRead;
+    private int _nextId;
+
+    private AcpConnection(Process process)
+    {
+        _process = process;
+        _stderrPump = Task.Run(PumpStderrAsync, CancellationToken.None);
+    }
+
+    /// <summary>Set once the <c>initialize</c> handshake succeeded; a reused process skips it.</summary>
+    public bool Initialized { get; set; }
+
+    public bool IsAlive
+    {
+        get
+        {
+            try { return !_process.HasExited; }
+            catch { return false; }
+        }
+    }
+
+    public int ExitCode
+    {
+        get
+        {
+            try { return _process.HasExited ? _process.ExitCode : -1; }
+            catch { return -1; }
+        }
+    }
+
+    public static AcpConnection Start(string exe, AcpWorkerOptions options, string workingDirectory)
+    {
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        var psi = new ProcessStartInfo(exe)
+        {
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = utf8,
+            StandardOutputEncoding = utf8,
+            StandardErrorEncoding = utf8,
+        };
+        foreach (var arg in options.Arguments)
+            psi.ArgumentList.Add(arg);
+        foreach (var (k, v) in options.Environment)
+            psi.Environment[k] = v;
+
+        var process = new Process { StartInfo = psi };
+        process.Start();
+        return new AcpConnection(process);
+    }
+
+    public int NextId() => Interlocked.Increment(ref _nextId);
+
+    /// <summary>Starts a run on this process: drops the previous run's stderr tail and routes new stderr lines to the sink.</summary>
+    public void BeginRun(Func<OutputLine, ValueTask> stderrSink)
+    {
+        lock (_errTail)
+            _errTail.Clear();
+        _stderrSink = stderrSink;
+    }
+
+    public void ClearStderrSink() => _stderrSink = null;
+
+    public string? ErrorTail()
+    {
+        lock (_errTail)
+            return _errTail.Count > 0 ? string.Join('\n', _errTail) : null;
+    }
+
+    /// <summary>
+    /// A write was cancelled half way: the agent's input may hold a partial line, so nothing more can be said to it
+    /// (no <c>session/cancel</c>, no reuse).
+    /// </summary>
+    public bool WriteTorn { get; private set; }
+
+    public async Task SendAsync(object payload, CancellationToken ct)
+    {
+        var line = JsonSerializer.Serialize(payload, CapatazJson.Options);
+        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await _process.StandardInput.WriteLineAsync(line.AsMemory(), ct).ConfigureAwait(false);
+            await _process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            WriteTorn = true;
+            throw;
+        }
+        catch (IOException ex)
+        {
+            throw new AcpConnectionLostException($"ACP agent closed its input: {ex.Message}");
+        }
+        catch (ObjectDisposedException ex)
+        {
+            throw new AcpConnectionLostException($"ACP agent closed its input: {ex.Message}");
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Reads the agent's next line. The read itself is never cancelled: a cancelled wait leaves it pending for the
+    /// next call, so a line is not lost or cut in half and the conversation can go on (for <c>session/cancel</c>, or
+    /// the next run on a pooled process).
+    /// </summary>
+    public async ValueTask<string?> ReadLineAsync(CancellationToken ct)
+    {
+        var read = _pendingRead ??= _process.StandardOutput.ReadLineAsync(CancellationToken.None).AsTask();
+        var line = await read.WaitAsync(ct).ConfigureAwait(false);
+        _pendingRead = null;
+        return line;
+    }
+
+    public void SetIdleTimer(CancellationTokenSource timer) => _idleTimer = timer;
+
+    public void CancelIdleTimer()
+    {
+        var timer = Interlocked.Exchange(ref _idleTimer, null);
+        try { timer?.Cancel(); } catch (ObjectDisposedException) { /* already expired */ }
+    }
+
+    /// <summary>Closes stdin and gives the agent a moment to exit by itself before killing it.</summary>
+    public async Task CloseGracefullyAsync(TimeSpan grace)
+    {
+        try { _process.StandardInput.Close(); } catch { /* ignore */ }
+        using var cts = new CancellationTokenSource(grace);
+        try { await _process.WaitForExitAsync(cts.Token).ConfigureAwait(false); }
+        catch { Kill(); }
+        await FinishAsync().ConfigureAwait(false);
+    }
+
+    public void Kill()
+    {
+        CancelIdleTimer();
+        try
+        {
+            if (!_process.HasExited)
+                _process.Kill(entireProcessTree: true);
+        }
+        catch { /* ignore */ }
+    }
+
+    /// <summary>Waits briefly for the stderr pump to drain after the process ended.</summary>
+    public async Task FinishAsync()
+    {
+        try { await _stderrPump.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+        catch { /* ignore */ }
+    }
+
+    public void Dispose()
+    {
+        Kill();
+        try { _process.Dispose(); } catch { /* ignore */ }
+    }
+
+    private async Task PumpStderrAsync()
+    {
+        try
+        {
+            while (await _process.StandardError.ReadLineAsync(CancellationToken.None).ConfigureAwait(false) is { } line)
+            {
+                lock (_errTail)
+                {
+                    _errTail.Enqueue(line);
+                    while (_errTail.Count > 20) _errTail.Dequeue();
+                }
+                if (_stderrSink is { } sink)
+                    await sink(new OutputLine(OutputStream.StdErr, line)).ConfigureAwait(false);
+            }
+        }
+        catch { /* process gone */ }
+    }
+}

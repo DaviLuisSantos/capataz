@@ -89,6 +89,8 @@ public sealed class RoutingFlowTests : IAsyncLifetime
             {
                 o.Router.Enabled = true;
                 o.Router.Executable = "capataz-no-such-claude";
+                // These flows exercise the router decision; the advisor has its own tests.
+                o.Router.Advisor = "shadow";
             });
             if (fakeRouter)
                 services.AddSingleton<IRouter>(_router);
@@ -132,7 +134,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
     public async Task Routed_question_neither_plans_nor_escalates()
     {
         _router.Handler = _ => Route("dsh", question: true);
-        var client = Start();
+        var client = Start(extraWorkers: Fake("dsh", changes: false));
 
         var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "What is pending?", testCommand = "exit 1" });
 

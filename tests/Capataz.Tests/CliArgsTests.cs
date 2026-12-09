@@ -179,4 +179,59 @@ public class CliArgsTests
         var both = RunSettings.Resolve(CliArgs.Parse(["run", "x", "--plan", "--skip-plan"]), null);
         Assert.True(both.ForcePlan && both.SkipPlan);
     }
+
+    [Fact]
+    public async Task Run_continue_builds_on_the_given_job_and_inherits_the_rest()
+    {
+        var dir = Directory.CreateTempSubdirectory("capataz-continue-");
+        try
+        {
+            var server = new FakeCapatazHandler();
+            server.Routes["GET health"] = _ => FakeCapatazHandler.Json(new { status = "ok", version = "1", pid = 1, workingSetBytes = 1 });
+            server.Routes["POST jobs"] = _ => FakeCapatazHandler.Json(
+                FakeCapatazHandler.Job("job-2", Capataz.Core.Jobs.JobStatus.Planning, terminal: false), System.Net.HttpStatusCode.Accepted);
+            server.Routes["GET jobs/job-2"] = _ => FakeCapatazHandler.Json(FakeCapatazHandler.Job("job-2", Capataz.Core.Jobs.JobStatus.Completed));
+            server.Routes["GET jobs/job-2/events"] = _ => FakeCapatazHandler.Sse(("1", "job.completed", new { planOnly = false }));
+            var stdout = new StringWriter();
+            var runner = new CliRunner(stdout, new StringWriter(), server)
+            {
+                WorkingDirectory = dir.FullName,
+                ReconnectDelay = TimeSpan.FromMilliseconds(10),
+            };
+
+            var code = await runner.RunAsync(["run", "now", "also", "--continue", "job-1", "--model=opus"], CancellationToken.None);
+
+            Assert.Equal(0, code);
+            Assert.Contains("continues job-1", stdout.ToString());
+            using var body = System.Text.Json.JsonDocument.Parse(server.BodyOf("POST", "jobs")!);
+            Assert.Equal("job-1", body.RootElement.GetProperty("continuesFrom").GetString());
+            Assert.Equal("now also", body.RootElement.GetProperty("prompt").GetString());
+            Assert.Equal("opus", body.RootElement.GetProperty("model").GetString());
+            // Null fields are not written, so the repository is simply not in the body: the server takes it from the job.
+            Assert.False(body.RootElement.TryGetProperty("repoPath", out var repoPath) && repoPath.ValueKind != System.Text.Json.JsonValueKind.Null);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("run x --continue")]
+    [InlineData("run x --continue=")]
+    [InlineData("run x --continue job-1 --worker dsh")]
+    [InlineData("run x --continue job-1 --base main")]
+    [InlineData("run x --continue job-1 --include-uncommitted")]
+    public async Task Run_continue_usage_errors_exit_with_2(string commandLine)
+    {
+        var stderr = new StringWriter();
+        var runner = new CliRunner(new StringWriter(), stderr);
+
+        Assert.Equal(2, await runner.RunAsync(commandLine.Split(' '), CancellationToken.None));
+        Assert.Contains("--", stderr.ToString());
+    }
+
+    [Fact]
+    public void Continue_is_not_an_option_of_other_commands() =>
+        Assert.NotNull(CliArgs.Parse(["list", "--continue", "job-1"]).Error);
 }
