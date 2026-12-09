@@ -444,7 +444,7 @@ public sealed class RepairEngine(
             run.LastOutput = result.Output;
 
         await AppendAsync(request, JobEventTypes.RepairFinished,
-            new RepairFinished(target, rung, attempt, result.Commit is not null, workerName, result.Tokens, result.CostUsd, elapsedMs, result.Reason)).ConfigureAwait(false);
+            new RepairFinished(target, rung, attempt, result.Commit is not null, workerName, result.Tokens, result.CostUsd, elapsedMs, result.Reason, result.Quota)).ConfigureAwait(false);
         log?.LogInformation("Repair of {Target} rung {Rung} attempt {Attempt} with {Worker}: {Outcome}",
             target, rung, attempt, workerName, result.Commit is not null ? "succeeded" : result.Reason);
         // Only now that the partial usage is in the log may the cancellation go up.
@@ -466,6 +466,7 @@ public sealed class RepairEngine(
         var verifyPath = paths.VerifyWorktree(taskId);
         TokenUsage? tokens = null;
         decimal? cost = null;
+        QuotaDelta? quota = null;
         IDisposable? lease = null;
         var started = false;
         try
@@ -572,29 +573,30 @@ public sealed class RepairEngine(
                     // A worker that breaks is a failed attempt, so the ladder goes on.
                     log?.LogWarning(e, "Repair worker {Worker} failed on {Branch}.", workerName, request.Branch);
                     health?.RecordFailure(workerName, $"worker error: {e.Message}", route.Model);
-                    return new AttemptResult(null, tokens, cost, [], $"worker error: {e.Message}");
+                    return new AttemptResult(null, tokens, cost, quota, [], $"worker error: {e.Message}");
                 }
             }
             tokens = work.Tokens;
             cost = work.EstimatedCostUsd;
+            quota = work.Quota;
             ct.ThrowIfCancellationRequested();
             // A worker that loops is stopped; the attempt fails and the ladder goes on.
             if (detector?.TriggeredReason is { } stuckReason)
             {
                 health?.RecordFailure(workerName, WorkerFailures.Stuck, route.Model);
-                return new AttemptResult(null, tokens, cost, [], $"{WorkerFailures.Stuck}: {stuckReason}");
+                return new AttemptResult(null, tokens, cost, quota, [], $"{WorkerFailures.Stuck}: {stuckReason}");
             }
             if (work.Cancelled)
                 throw new OperationCanceledException(ct);
             if (work.TimedOut)
             {
                 health?.RecordFailure(workerName, "worker timed out", route.Model);
-                return new AttemptResult(null, tokens, cost, [], "worker timed out");
+                return new AttemptResult(null, tokens, cost, quota, [], "worker timed out");
             }
             if (work.FailureReason is not null)
             {
                 health?.RecordFailure(workerName, work.FailureReason, route.Model);
-                return new AttemptResult(null, tokens, cost, [], $"{WorkerFailures.Denied}: {work.FailureReason}");
+                return new AttemptResult(null, tokens, cost, quota, [], $"{WorkerFailures.Denied}: {work.FailureReason}");
             }
             if (work.ExitCode == 0)
                 health?.RecordSuccess(workerName, route.Model);
@@ -607,14 +609,14 @@ public sealed class RepairEngine(
             {
                 var left = await FilesWithMarkersAsync(worktree, conflicts, ct).ConfigureAwait(false);
                 if (left.Count > 0)
-                    return new AttemptResult(null, tokens, cost, [$"conflict markers remain in: {string.Join(", ", left)}"], "conflict markers remain");
+                    return new AttemptResult(null, tokens, cost, quota, [$"conflict markers remain in: {string.Join(", ", left)}"], "conflict markers remain");
                 commit = await worktrees.CommitMergeAsync(worktree, $"capataz: resolve merge of {request.MergeBranch}", ct).ConfigureAwait(false);
             }
             else
             {
                 var committed = await worktrees.CommitAllAsync(worktree, $"capataz: repair {request.Branch}", ct).ConfigureAwait(false);
                 if (committed is null)
-                    return new AttemptResult(null, tokens, cost, [], work.StepLimitHit ? WorkerFailures.MaxSteps : "no changes");
+                    return new AttemptResult(null, tokens, cost, quota, [], work.StepLimitHit ? WorkerFailures.MaxSteps : "no changes");
                 if (dependencySync is not null)
                 {
                     var sync = await dependencySync.SyncAndCommitAsync(
@@ -631,7 +633,7 @@ public sealed class RepairEngine(
             }
 
             if (string.IsNullOrWhiteSpace(request.VerifyCommand))
-                return new AttemptResult(commit, tokens, cost, [], null);
+                return new AttemptResult(commit, tokens, cost, quota, [], null);
 
             // The worker must not pass by editing or switching off the tests: a skip or a removed assertion fails the
             // attempt, and an existing test it changed goes back to its base version for the verification.
@@ -648,7 +650,7 @@ public sealed class RepairEngine(
                 if (report.Tampered)
                 {
                     var described = TestGuard.Describe(report);
-                    return new AttemptResult(null, tokens, cost, [described], described);
+                    return new AttemptResult(null, tokens, cost, quota, [described], described);
                 }
                 overlay = report.Overlay(guardBase);
             }
@@ -662,18 +664,18 @@ public sealed class RepairEngine(
                 throw new OperationCanceledException(ct);
             var output = verification.OutputTail.TakeLast(Math.Max(1, o.Repair.OutputTailLines)).ToArray();
             return verification.Passed
-                ? new AttemptResult(commit, tokens, cost, output, null)
-                : new AttemptResult(null, tokens, cost, output, verification.TimedOut ? "verification timed out" : $"verification failed (exit {verification.ExitCode})");
+                ? new AttemptResult(commit, tokens, cost, quota, output, null)
+                : new AttemptResult(null, tokens, cost, quota, output, verification.TimedOut ? "verification timed out" : $"verification failed (exit {verification.ExitCode})");
         }
         // Once the job is cancelled, whatever breaks (a killed git or worker process included) is the cancellation.
         catch (Exception e) when (e is OperationCanceledException || ct.IsCancellationRequested)
         {
-            return new AttemptResult(null, tokens, cost, [], CancelledReason, Cancelled: true);
+            return new AttemptResult(null, tokens, cost, quota, [], CancelledReason, Cancelled: true);
         }
         catch (GitException e)
         {
             log?.LogWarning(e, "Repair attempt for {Branch} failed in git.", request.Branch);
-            return new AttemptResult(null, tokens, cost, [], $"git error: {e.Message}");
+            return new AttemptResult(null, tokens, cost, quota, [], $"git error: {e.Message}");
         }
         finally
         {
@@ -741,9 +743,10 @@ public sealed class RepairEngine(
         store.AppendAsync(request.JobId, type, payload, new EventScope(request.JobId, request.SubtaskId), CancellationToken.None);
 
     private sealed record AttemptResult(
-        string? Commit, TokenUsage? Tokens, decimal? CostUsd, IReadOnlyList<string> Output, string? Reason, bool Cancelled = false)
+        string? Commit, TokenUsage? Tokens, decimal? CostUsd, QuotaDelta? Quota, IReadOnlyList<string> Output, string? Reason,
+        bool Cancelled = false)
     {
-        public static AttemptResult Fail(string reason) => new(null, null, null, [], reason);
+        public static AttemptResult Fail(string reason) => new(null, null, null, null, [], reason);
     }
 
     private sealed class RunState(IReadOnlyList<string> initialOutput)

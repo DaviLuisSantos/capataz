@@ -143,7 +143,7 @@ public sealed class JobRunner(
                 await DeleteSubtaskBranchesAsync(jobId, job.RepoPath, plan).ConfigureAwait(false);
 
             if (result.Cancelled)
-                await AppendCancelledAsync(jobId, completed, shutdown).ConfigureAwait(false);
+                await AppendCancelledAsync(jobId, job.RepoPath, completed, shutdown).ConfigureAwait(false);
             else if (job.Race is > 1 && !job.Question)
                 await FinishRaceAsync(jobId, job, plan, result, context, ct, shutdown).ConfigureAwait(false);
             else if (result.Succeeded && job.Question)
@@ -162,7 +162,7 @@ public sealed class JobRunner(
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            await AppendCancelledAsync(jobId, completed, shutdown).ConfigureAwait(false);
+            await AppendCancelledAsync(jobId, job.RepoPath, completed, shutdown).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -729,7 +729,7 @@ public sealed class JobRunner(
             new IntegrationRequest(jobId, job.RepoPath, job.BaseRef, job.BaseCommit, ordered), ct).ConfigureAwait(false);
         if (outcome.Status == IntegrationStatus.Cancelled)
         {
-            await AppendCancelledAsync(jobId, result.Completed, shutdown).ConfigureAwait(false);
+            await AppendCancelledAsync(jobId, job.RepoPath, result.Completed, shutdown).ConfigureAwait(false);
             return;
         }
 
@@ -781,7 +781,7 @@ public sealed class JobRunner(
             }
             if (verification?.Cancelled == true || ct.IsCancellationRequested)
             {
-                await AppendCancelledAsync(jobId, result.Completed, shutdown).ConfigureAwait(false);
+                await AppendCancelledAsync(jobId, job.RepoPath, result.Completed, shutdown).ConfigureAwait(false);
                 return;
             }
 
@@ -818,7 +818,7 @@ public sealed class JobRunner(
             await reproTask.ConfigureAwait(false);
             if (ct.IsCancellationRequested)
             {
-                await AppendCancelledAsync(jobId, result.Completed, shutdown).ConfigureAwait(false);
+                await AppendCancelledAsync(jobId, job.RepoPath, result.Completed, shutdown).ConfigureAwait(false);
                 return;
             }
         }
@@ -829,7 +829,7 @@ public sealed class JobRunner(
         await Task.WhenAll(reproTask, criticTask).ConfigureAwait(false);
         if (ct.IsCancellationRequested)
         {
-            await AppendCancelledAsync(jobId, result.Completed, shutdown).ConfigureAwait(false);
+            await AppendCancelledAsync(jobId, job.RepoPath, result.Completed, shutdown).ConfigureAwait(false);
             return;
         }
         var reproHeld = reproTask.Result;
@@ -1192,10 +1192,36 @@ public sealed class JobRunner(
         return result;
     }
 
-    private Task AppendCancelledAsync(string jobId, IReadOnlyList<string> completed, CancellationToken shutdown) =>
-        shutdown.IsCancellationRequested
-            ? AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(ShutdownReason, completed))
-            : AppendAsync(jobId, JobEventTypes.JobCancelled, new JobCancelled(CancelledReason, completed));
+    /// <summary>
+    /// A job the user cancelled leaves no integration branch behind (a cancelled job may never be resumed); the completed
+    /// subtask branches stay for a resume. A job stopped by the shutdown keeps it: the resume deletes it.
+    /// </summary>
+    private async Task AppendCancelledAsync(string jobId, string repo, IReadOnlyList<string> completed, CancellationToken shutdown)
+    {
+        if (shutdown.IsCancellationRequested)
+        {
+            await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(ShutdownReason, completed)).ConfigureAwait(false);
+            return;
+        }
+
+        await DeleteIntegrationBranchAsync(jobId, repo).ConfigureAwait(false);
+        await AppendAsync(jobId, JobEventTypes.JobCancelled, new JobCancelled(CancelledReason, completed)).ConfigureAwait(false);
+    }
+
+    /// <summary>A failed cleanup is logged and does not change the job's result.</summary>
+    private async Task DeleteIntegrationBranchAsync(string jobId, string repo)
+    {
+        var branch = JobIntegrator.BranchName(jobId);
+        try
+        {
+            if (await worktrees.BranchExistsAsync(repo, branch, CancellationToken.None).ConfigureAwait(false))
+                await worktrees.DeleteBranchAsync(repo, branch, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Job {JobId} could not delete the branch {Branch}", jobId, branch);
+        }
+    }
 
     // Job events are written even when the job is being cancelled.
     private Task AppendAsync<T>(string jobId, string type, T payload) =>

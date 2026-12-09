@@ -248,6 +248,34 @@ public class ClaudeLeadTests
     }
 
     [Fact]
+    public async Task The_lead_usage_carries_the_quota_delta_of_its_call()
+    {
+        using var dir = new TempDir("capataz-lead");
+        var stream = string.Join('\n', RateLimitLine(0.30, 0.05), RateLimitLine(0.33, 0.06), Envelope("\"structured_output\":" + PlanJson)) + "\n";
+        var exe = await WriteFake(dir, stream);
+        var telemetry = new Capataz.Core.Budget.RateLimitTelemetry();
+        var before = DateTimeOffset.UtcNow.AddMinutes(-2);
+        telemetry.Report(new Capataz.Core.Budget.RateLimitSnapshot("claude", 0.28, 0.04, null, null, before));
+        var lead = new ClaudeLead(new LeadOptions { Executable = exe, TimeoutSeconds = 30 }, telemetry);
+
+        var result = await lead.PlanAsync(Request(dir.Path), CancellationToken.None);
+
+        Assert.Null(result.Error);
+        var q = Assert.IsType<Capataz.Core.Budget.QuotaDelta>(result.Usage.Quota);
+        Assert.Equal(("claude", 0.28, 0.33, 0.04, 0.06, before), (q.Source, q.FiveHourBefore, q.FiveHourAfter, q.SevenDayBefore, q.SevenDayAfter, q.BeforeAt));
+        Assert.Equal(0.33, telemetry.Latest("claude")?.FiveHourUtilization);
+
+        // A stream without a reading leaves no delta.
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "out.json"), Envelope("\"structured_output\":" + PlanJson) + "\n");
+        Assert.Null((await lead.PlanAsync(Request(dir.Path), CancellationToken.None)).Usage.Quota);
+    }
+
+    private static string RateLimitLine(double five, double seven) =>
+        "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"allowed\",\"unifiedWindows\":{\"five_hour\":{\"utilization\":"
+        + five.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"resetsAt\":1796789400},\"seven_day\":{\"utilization\":"
+        + seven.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"resetsAt\":1797343200}}}}";
+
+    [Fact]
     public async Task Parses_fenced_result_string()
     {
         using var dir = new TempDir("capataz-lead");
