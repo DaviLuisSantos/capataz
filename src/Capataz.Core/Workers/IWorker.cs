@@ -47,7 +47,8 @@ public sealed record WorkerResult(
     decimal? EstimatedCostUsd = null,
     bool StepLimitHit = false,
     string? ErrorTail = null,
-    string? FailureReason = null);
+    string? FailureReason = null,
+    Capataz.Core.Budget.QuotaDelta? Quota = null);
 
 /// <summary>Failure reasons that other components match on.</summary>
 public static class WorkerFailures

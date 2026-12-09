@@ -7,6 +7,20 @@ namespace Capataz.Cli;
 /// <summary>Turns the durable events of a job (or single task) into one readable terminal line each.</summary>
 public sealed class EventRenderer(TextWriter output)
 {
+    /// <summary>
+    /// Event types the terminal deliberately shows nothing for: streamed output (too noisy, or handled by
+    /// <see cref="LiveRenderer"/>) and the quota readings of the "quota" stream. Every other type has its own line in
+    /// <see cref="Describe"/>; a test fails when a new type gets neither.
+    /// </summary>
+    public static readonly IReadOnlySet<string> Silent = new HashSet<string>(StringComparer.Ordinal)
+    {
+        EventTypes.QuotaRead,
+        EventTypes.WorkerOutput,
+        EventTypes.VerifyOutput,
+        EventTypes.WorkerActivity,
+        EventTypes.AnswerDelta,
+    };
+
     /// <summary>Writes one line (or a few, for a plan) per durable frame; live worker output is skipped.</summary>
     public void Render(SseFrame frame)
     {
@@ -23,10 +37,31 @@ public sealed class EventRenderer(TextWriter output)
             output.WriteLine($"{prefix}{l}");
     }
 
-    private static string? Describe(string type, JsonElement p)
+    /// <summary>The line(s) for one event; null for a <see cref="Silent"/> type; the raw type for one this CLI does not know.</summary>
+    public static string? Describe(string type, JsonElement p)
     {
+        if (Silent.Contains(type))
+            return null;
         switch (type)
         {
+            case EventTypes.TaskCreated:
+                return $"task created on {Str(p, "worker")}"
+                    + (Str(p, "title") is { Length: > 0 } taskTitle ? $": {taskTitle.ReplaceLineEndings(" ")}" : "");
+            case EventTypes.WorktreeCreated:
+                return $"worktree ready on {Str(p, "branch")}"
+                    + (Count(p, "mergedBranches") > 0 ? $" (merged {string.Join(", ", Strings(p, "mergedBranches"))})" : "");
+            case EventTypes.WorktreeSetup:
+                return Bool(p, "succeeded")
+                    ? $"worktree setup done ({Count(p, "copiedFiles")} file(s) copied, {Duration(Long(p, "durationMs"))})"
+                    : $"worktree setup failed: {Str(p, "error").ReplaceLineEndings(" ")}";
+            case EventTypes.DependenciesSynced:
+                return Bool(p, "succeeded")
+                    ? $"dependencies synced in {Str(p, "directory")} ({Str(p, "command")})"
+                    : $"dependency sync failed in {Str(p, "directory")} (exit {Int(p, "exitCode")}{(Bool(p, "timedOut") ? ", timed out" : "")})";
+            case EventTypes.TestsGuarded:
+                return Count(p, "findings") > 0
+                    ? $"test guard: {string.Join("; ", Strings(p, "findings"))}"
+                    : $"test guard: restored {string.Join(", ", Strings(p, "restored"))}";
             case JobEventTypes.JobCreated:
                 return $"job created (base {Str(p, "baseRef")})"
                     + (Decision(p) is { } decision ? $"\n{decision}" : "");
@@ -43,7 +78,10 @@ public sealed class EventRenderer(TextWriter output)
             case EventTypes.WorkerStarted:
                 return $"{Str(p, "worker")} started";
             case EventTypes.WorkerFinished:
-                return $"worker finished (exit {Int(p, "exitCode")}{Cost(p, "estimatedCostUsd")}, {Duration(Long(p, "durationMs"))}{(Bool(p, "timedOut") ? ", timed out" : "")})";
+                return $"worker finished (exit {Int(p, "exitCode")}{Cost(p, "estimatedCostUsd")}, {Duration(Long(p, "durationMs"))}"
+                    + (Bool(p, "timedOut") ? ", timed out" : "")
+                    + (Bool(p, "stepLimitHit") ? ", step limit" : "")
+                    + QuotaMove(p) + ")";
             case EventTypes.ChangesCommitted:
                 return $"{Count(p, "files")} file(s) changed";
             case EventTypes.VerifyStarted:
@@ -70,9 +108,10 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.RepairStarted:
                 return $"repair rung {Int(p, "rung")} attempt {Int(p, "attempt")} on {Str(p, "target")} with {Str(p, "worker")} ({Str(p, "trigger")})";
             case JobEventTypes.RepairFinished:
-                return $"repair rung {Int(p, "rung")} {(Bool(p, "succeeded") ? "succeeded" : "failed")}{Cost(p, "costUsd")}";
+                return $"repair rung {Int(p, "rung")} {(Bool(p, "succeeded") ? "succeeded" : "failed")}{Cost(p, "costUsd")}"
+                    + (!Bool(p, "succeeded") && Str(p, "reason") is { Length: > 0 } repairWhy ? $": {Clip(repairWhy)}" : "");
             case JobEventTypes.EscalationStarted:
-                return $"escalating {Str(p, "target")} to rung {Int(p, "toRung")} ({Str(p, "worker")})";
+                return $"escalating {Str(p, "target")} from rung {Int(p, "fromRung")} to rung {Int(p, "toRung")} ({Str(p, "worker")})";
             case JobEventTypes.BudgetWarning:
                 return $"budget warning ({Str(p, "kind")}): {Dec(p, "used")} of {Dec(p, "limit")} ({Frac(p)}%)";
             case JobEventTypes.BudgetBlocked:
@@ -100,9 +139,14 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.JobAccepted:
                 return "job accepted: preparing";
             case JobEventTypes.JobDeferred:
-                return $"job deferred: waiting for idle quota ({Str(p, "reason")})";
+                return Str(p, "reason") switch
+                {
+                    "busy" => "job deferred: waiting for the running work to finish",
+                    "no_idle_quota" => "job deferred: waiting for idle quota",
+                    var other => $"job deferred ({other})",
+                };
             case JobEventTypes.JobAdmitted:
-                return $"job admitted after {Int(p, "waitedSeconds")} s ({Str(p, "reason")})";
+                return $"job admitted after {Duration(Long(p, "waitedSeconds") * 1000)} ({Str(p, "reason")})";
             case JobEventTypes.JobEscalated:
                 return $"job escalated to {Str(p, "newJobId")}: {Str(p, "reason")}";
             case JobEventTypes.JobResumed:
@@ -193,6 +237,27 @@ public sealed class EventRenderer(TextWriter output)
         foreach (var f in findings)
             line += $"\n  [{Str(f, "severity")}] {Str(f, "file")}: {Str(f, "message").ReplaceLineEndings(" ")}";
         return line;
+    }
+
+    /// <summary>", 5h 41%->43%" from a worker's quota delta; empty without one.</summary>
+    private static string QuotaMove(JsonElement p)
+    {
+        if (!p.TryGetProperty("quota", out var q) || q.ValueKind != JsonValueKind.Object
+            || !q.TryGetProperty("fiveHourAfter", out var after) || after.ValueKind != JsonValueKind.Number)
+            return "";
+        var before = q.TryGetProperty("fiveHourBefore", out var b) && b.ValueKind == JsonValueKind.Number
+            ? Percent(b.GetDouble()) + "->" : "";
+        return $", 5h {before}{Percent(after.GetDouble())}";
+    }
+
+    /// <summary>Utilization as a percentage; the provider reports a fraction (0..1).</summary>
+    private static string Percent(double fraction) =>
+        (fraction * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
+
+    private static string Clip(string text)
+    {
+        text = text.ReplaceLineEndings(" ");
+        return text.Length <= 160 ? text : text[..157] + "...";
     }
 
     private static string Short(string sha) => sha.Length > 10 ? sha[..10] : sha;

@@ -514,6 +514,24 @@ public class RouterTests
     }
 
     [Fact]
+    public async Task Dsh_fallback_costs_the_call_with_the_configured_price_only()
+    {
+        using var dir = new TempDir("capataz-router-fbp");
+        var step = "{\"type\":\"status\",\"phase\":\"step_end\",\"usage\":{\"inputTokens\":500000,\"cacheReadTokens\":0,\"outputTokens\":0}}";
+        var text = "{\"type\":\"text\",\"text\":" + JsonSerializer.Serialize(Answer(worker: "codex", plan: false)) + "}";
+        var fbExe = await WriteFake(dir, step + "\n" + text + "\n");
+        var options = new RouterOptions { Executable = "missing-claude-executable-xyz", Fallback = "dsh", FallbackExecutable = fbExe };
+        var price = new ModelPrice { InputPerMillion = 2m, CachedInputPerMillion = 0m, OutputPerMillion = 0m, PeakMultiplier = 1m };
+
+        var priced = await new ClaudeRouter(options, Catalog(), dshPrice: price).DecideAsync(Request(dir.Path), CancellationToken.None);
+        var unpriced = await new ClaudeRouter(options, Catalog()).DecideAsync(Request(dir.Path), CancellationToken.None);
+
+        Assert.Equal(("dsh", 1.0m), (priced.Source, priced.Usage!.CostUsd));
+        // Without a price the cost is not estimated: no made-up default.
+        Assert.Equal(("dsh", 0m), (unpriced.Source, unpriced.Usage!.CostUsd));
+    }
+
+    [Fact]
     public async Task Antigravity_fallback_decides_with_the_agy_stream_and_a_profile_name_is_accepted()
     {
         using var dir = new TempDir("capataz-router-agy");
