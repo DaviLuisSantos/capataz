@@ -25,8 +25,9 @@ public sealed class JobScheduler(
     ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null,
     IWorkerCatalog? catalog = null, IWorkerHealth? health = null, WorktreeManager? worktrees = null,
     IOptions<CapatazOptions>? options = null, IQuotaReservations? reservations = null,
-    IScout? scout = null, IDiffCritic? waveCritic = null)
+    IScout? scout = null, IDiffCritic? waveCritic = null, WaveVerifier? waveVerifier = null)
 {
+    private readonly WaveVerifier? _waveVerifier = waveVerifier;
     private readonly IScout? _scout = scout;
     private readonly IDiffCritic? _waveCritic = waveCritic;
     private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, budget: budget);
@@ -60,6 +61,19 @@ public sealed class JobScheduler(
         string? firstFailed = null;
         string? failureKind = null;
 
+        // Wave checks (VerifyEachWave): a wave holding verifyAlone=false subtasks, other than the last one (the
+        // integration checks that), is verified once all of its subtasks succeeded; later waves wait for that check.
+        var levels = WaveVerifier.Levels(plan);
+        var lastLevel = levels.Count == 0 ? 0 : levels.Values.Max();
+        var waveCommand = string.IsNullOrWhiteSpace(job.BuildCommand) ? job.TestCommand : job.BuildCommand;
+        var checkWaves = _options.VerifyEachWave && _waveVerifier is not null && !job.Question && job.Race is not > 1
+            && !string.IsNullOrWhiteSpace(waveCommand);
+        var pendingChecks = checkWaves
+            ? plan.Subtasks.Where(s => !s.VerifyAlone && levels[s.Id] < lastLevel).Select(s => levels[s.Id]).ToHashSet()
+            : [];
+        // A subtask may start only when every earlier wave that needs a check passed it.
+        bool WavesCleared(string id) => !pendingChecks.Any(w => w < levels[id]);
+
         async Task SkipAsync(string subtaskId, string reason)
         {
             pending.Remove(subtaskId);
@@ -82,12 +96,40 @@ public sealed class JobScheduler(
                     await SkipAsync(id, "job cancelled").ConfigureAwait(false);
             }
 
+            // A wave whose subtasks all succeeded gets its check before anything after it starts.
+            if (firstFailed is null && !cancelled && pendingChecks.Count > 0)
+            {
+                foreach (var wave in pendingChecks.Order().ToList())
+                {
+                    var members = plan.Subtasks.Where(s => levels[s.Id] == wave).ToList();
+                    if (!members.All(s => succeeded.Contains(s.Id)))
+                        continue;
+                    pendingChecks.Remove(wave);
+                    var checkedIds = members.Where(s => !s.VerifyAlone).Select(s => s.Id).ToList();
+                    var waveFailure = await CheckWaveAsync(
+                        jobId, job, wave, checkedIds.Select(id => branchOf[id]).ToList(), checkedIds, waveCommand!, ct).ConfigureAwait(false);
+                    if (ct.IsCancellationRequested)
+                        break;
+                    if (waveFailure is null)
+                        continue;
+                    firstFailed = $"wave {wave + 1}";
+                    failureReason = waveFailure;
+                    failureKind = WaveVerifyFailed;
+                    foreach (var id in topo.Where(pending.Contains).ToList())
+                        await SkipAsync(id, $"wave {wave + 1} failed its check").ConfigureAwait(false);
+                    break;
+                }
+                // Cancelled during a check: the top of the loop skips what is pending.
+                if (ct.IsCancellationRequested)
+                    continue;
+            }
+
             if (firstFailed is null && !cancelled)
             {
                 foreach (var id in priority.Where(pending.Contains).ToList())
                 {
                     var s = byId[id];
-                    if (!s.DependsOn.All(succeeded.Contains))
+                    if (!s.DependsOn.All(succeeded.Contains) || !WavesCleared(id))
                         continue;
                     pending.Remove(id);
                     var request = new SubtaskRunRequest(
@@ -155,6 +197,47 @@ public sealed class JobScheduler(
 
     public const string NeedsHuman = "needs_human";
     public const string BudgetExceeded = "budget_exceeded";
+
+    /// <summary>Failure kind of a job stopped because the merged result of a wave failed its check (see <see cref="CapatazOptions.VerifyEachWave"/>).</summary>
+    public const string WaveVerifyFailed = "wave_verify_failed";
+
+    private const int WaveFailureTailLines = 20;
+
+    /// <summary>
+    /// Runs the check of one wave and writes wave.verified; returns the failure reason, or null when the wave passed, was
+    /// skipped (a merge conflict or an error, left to the integration) or the job was cancelled.
+    /// </summary>
+    private async Task<string?> CheckWaveAsync(
+        string jobId, JobCreated job, int wave, IReadOnlyList<string> branches, IReadOnlyList<string> subtaskIds, string command,
+        CancellationToken ct)
+    {
+        WaveVerified verified;
+        try
+        {
+            var check = await _waveVerifier!.VerifyAsync(jobId, job.RepoPath, job.BaseCommit, wave, branches, command, ct).ConfigureAwait(false);
+            if (check.Result is { Cancelled: true } || ct.IsCancellationRequested)
+                return null;
+            verified = check.Result is { } r
+                ? new WaveVerified(wave + 1, subtaskIds, command, check.Commit, r.Passed, r.ExitCode, r.TimedOut, r.OutputTail)
+                : new WaveVerified(wave + 1, subtaskIds, command, check.Commit, true, 0, false, [], check.Skipped);
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            verified = new WaveVerified(wave + 1, subtaskIds, command, null, true, 0, false, [], $"the check could not run: {ex.Message}");
+        }
+
+        await store.AppendAsync(jobId, JobEventTypes.WaveVerified, verified, new EventScope(jobId, null), CancellationToken.None)
+            .ConfigureAwait(false);
+        if (verified.Passed)
+            return null;
+        var what = verified.TimedOut ? "timed out" : $"failed with exit code {verified.ExitCode}";
+        var tail = string.Join('\n', verified.OutputTail.TakeLast(WaveFailureTailLines));
+        return $"wave {wave + 1} check ({string.Join(", ", subtaskIds)}) {what}: {command}" + (tail.Length > 0 ? $"\n{tail}" : "");
+    }
     private const string BuildFailedPrefix = "build failed:";
     private const string NoChangesMarker = "without changing any file";
 

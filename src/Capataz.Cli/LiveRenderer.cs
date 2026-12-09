@@ -159,6 +159,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
             case JobEventTypes.CriticFinished:
             case JobEventTypes.ScoutFinished:
             case JobEventTypes.WaveReviewed:
+            case JobEventTypes.WaveVerified:
             case JobEventTypes.RaceFinished:
                 var buffer = new StringWriter();
                 new EventRenderer(buffer).Render(frame);

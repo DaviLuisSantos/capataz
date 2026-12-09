@@ -6,8 +6,35 @@ namespace Capataz.Core.Verification;
 /// <summary>Existing tests, modified or deleted by the worker, to restore from <paramref name="BaseCommit"/> before verifying.</summary>
 public sealed record TestOverlay(string BaseCommit, IReadOnlyList<string> RestorePaths);
 
-/// <summary>Kind is <c>skip-added</c> or <c>assert-removed</c>.</summary>
+/// <summary>
+/// Kind is <c>skip-added</c> or <c>assert-removed</c> (a test), <c>ci-changed</c> (CI configuration) or
+/// <c>lockfile-orphan</c> (a lockfile changed without any manifest of its ecosystem); for the last two, Line is the git
+/// status letter.
+/// </summary>
 public sealed record TestTamperFinding(string File, string Kind, string Line);
+
+/// <summary>
+/// The files besides tests a worker must not touch on its own (see <see cref="ProtectedFilesOptions"/>).
+/// <paramref name="Ci"/>: flag changes to CI configuration. <paramref name="Lockfiles"/>: flag a lockfile changed when no
+/// manifest of its ecosystem changed. <paramref name="Exempt"/>: paths never flagged (the lockfiles Capataz's own
+/// dependency sync wrote).
+/// </summary>
+public sealed record ProtectedFiles(bool Ci, bool Lockfiles, IReadOnlyCollection<string>? Exempt = null)
+{
+    public bool Any => Ci || Lockfiles;
+
+    /// <summary>
+    /// The policy for a job: CI files may change when <paramref name="prompt"/> explicitly talks about CI, workflows or
+    /// pipelines. Null when nothing is protected.
+    /// </summary>
+    public static ProtectedFiles? For(ProtectedFilesOptions? options, string? prompt, IReadOnlyCollection<string>? exempt = null)
+    {
+        if (options is null)
+            return null;
+        var policy = new ProtectedFiles(options.Ci && !TestGuard.MentionsCi(prompt), options.Lockfiles, exempt);
+        return policy.Any ? policy : null;
+    }
+}
 
 public sealed record TestGuardReport(
     IReadOnlyList<string> AddedTests,
@@ -35,7 +62,8 @@ public static partial class TestGuard
     /// Reads <c>git diff --name-status -M</c> and the unified diff, looking only at files where <paramref name="isTest"/> is true.
     /// A renamed existing test counts as modified (reported under its old path, the one that exists in the base).
     /// </summary>
-    public static TestGuardReport Analyze(string nameStatus, string unifiedDiff, Func<string, bool> isTest)
+    /// <param name="protect">Other files the worker must not change on its own; their findings join the report's.</param>
+    public static TestGuardReport Analyze(string nameStatus, string unifiedDiff, Func<string, bool> isTest, ProtectedFiles? protect = null)
     {
         var added = new List<string>();
         var modified = new List<string>();
@@ -87,6 +115,8 @@ public static partial class TestGuard
         }
 
         var findings = new List<TestTamperFinding>();
+        if (protect is not null)
+            findings.AddRange(ProtectedFindings(nameStatus ?? "", protect));
         foreach (var file in ParseDiff(unifiedDiff ?? ""))
         {
             if (file.Deleted || deletedPaths.Contains(file.Path) || !isTest(file.Path))
@@ -99,11 +129,92 @@ public static partial class TestGuard
     }
 
     public static async Task<TestGuardReport> InspectAsync(
-        WorktreeManager worktrees, string repo, string baseCommit, string head, Func<string, bool> isTest, CancellationToken ct)
+        WorktreeManager worktrees, string repo, string baseCommit, string head, Func<string, bool> isTest, CancellationToken ct,
+        ProtectedFiles? protect = null)
     {
         var nameStatus = await worktrees.DiffNameStatusAsync(repo, baseCommit, head, ct).ConfigureAwait(false);
         var diff = await worktrees.DiffAsync(repo, baseCommit, head, ct).ConfigureAwait(false);
-        return Analyze(nameStatus, diff, isTest);
+        return Analyze(nameStatus, diff, isTest, protect);
+    }
+
+    /// <summary>Whether the request explicitly talks about CI, workflows or pipelines (then CI files may change).</summary>
+    public static bool MentionsCi(string? prompt) => !string.IsNullOrWhiteSpace(prompt) && CiMentionRegex().IsMatch(prompt);
+
+    /// <summary>Whether <paramref name="path"/> (repository-relative) is CI configuration.</summary>
+    public static bool IsCiFile(string path)
+    {
+        var p = path.Replace('\\', '/').TrimStart('/');
+        var name = p[(p.LastIndexOf('/') + 1)..];
+        return p.StartsWith(".github/workflows/", StringComparison.OrdinalIgnoreCase)
+            || p.StartsWith(".gitlab-ci/", StringComparison.OrdinalIgnoreCase)
+            || p.StartsWith(".circleci/", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(p, ".gitlab-ci.yml", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "Jenkinsfile", StringComparison.OrdinalIgnoreCase)
+            || AzurePipelinesRegex().IsMatch(name);
+    }
+
+    // Lockfile name and what counts as a manifest of its ecosystem. The manifest may be anywhere in the diff: a workspace's
+    // root lockfile changes with a member's manifest.
+    private static readonly (string Lockfile, Func<string, bool> IsManifest)[] LockfileRules =
+    [
+        ("package-lock.json", IsNodeManifest),
+        ("pnpm-lock.yaml", IsNodeManifest),
+        ("yarn.lock", IsNodeManifest),
+        ("packages.lock.json", IsNuGetManifest),
+        ("poetry.lock", n => n.Equals("pyproject.toml", StringComparison.OrdinalIgnoreCase)),
+        ("Cargo.lock", n => n.Equals("Cargo.toml", StringComparison.OrdinalIgnoreCase)),
+        ("go.sum", n => n.Equals("go.mod", StringComparison.OrdinalIgnoreCase)),
+    ];
+
+    private static bool IsNodeManifest(string name) =>
+        name.Equals("package.json", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("pnpm-workspace.yaml", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsNuGetManifest(string name) =>
+        name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("Directory.Packages.props", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("Directory.Build.props", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("packages.config", StringComparison.OrdinalIgnoreCase);
+
+    private static string FileName(string path) => path[(path.LastIndexOf('/') + 1)..];
+
+    /// <summary>CI files and orphan lockfiles in a <c>git diff --name-status</c> listing.</summary>
+    private static List<TestTamperFinding> ProtectedFindings(string nameStatus, ProtectedFiles protect)
+    {
+        var changed = new List<(string Status, string Path)>();
+        foreach (var raw in nameStatus.Split('\n'))
+        {
+            var parts = raw.TrimEnd('\r').Split('\t');
+            if (parts.Length < 2 || parts[0].Length == 0)
+                continue;
+            // A rename or copy touches both of its paths.
+            foreach (var path in parts.Skip(1))
+                changed.Add((parts[0][..1], path.Replace('\\', '/')));
+        }
+
+        var exempt = new HashSet<string>((protect.Exempt ?? []).Select(p => p.Replace('\\', '/')), StringComparer.OrdinalIgnoreCase);
+        var names = changed.Select(c => FileName(c.Path)).ToList();
+        var findings = new List<TestTamperFinding>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (status, path) in changed)
+        {
+            if (exempt.Contains(path) || !seen.Add(path))
+                continue;
+            if (protect.Ci && IsCiFile(path))
+            {
+                findings.Add(new TestTamperFinding(path, "ci-changed", status));
+                continue;
+            }
+            if (!protect.Lockfiles)
+                continue;
+            var name = FileName(path);
+            var rule = LockfileRules.FirstOrDefault(l => l.Lockfile.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (rule.IsManifest is not null && !names.Any(rule.IsManifest))
+                findings.Add(new TestTamperFinding(path, "lockfile-orphan", status));
+        }
+        return findings;
     }
 
     /// <summary>The readable reason; starts with <c>test tamper:</c>.</summary>
@@ -118,6 +229,8 @@ public static partial class TestGuard
             {
                 "skip-added" => "skip added",
                 "assert-removed" => "assertion removed",
+                "ci-changed" => "CI configuration changed without being asked",
+                "lockfile-orphan" => "lockfile changed without any manifest of its ecosystem",
                 _ => f.Kind,
             };
             var line = f.Line.Length > 120 ? f.Line[..120] + "…" : f.Line;
@@ -228,6 +341,14 @@ public static partial class TestGuard
     private static bool IsSkipLine(string text) => SkipRegex().IsMatch(text);
 
     private static bool IsAssertLine(string text) => AssertRegex().IsMatch(text);
+
+    [GeneratedRegex(
+        @"\b(?:ci|ci/cd|cicd|continuous integration|integra(?:ç|c)(?:ã|a)o cont(?:í|i)nua|workflows?|pipelines?|github actions|gitlab[- ]ci|jenkins(?:file)?|circleci|azure[- ]pipelines)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CiMentionRegex();
+
+    [GeneratedRegex(@"^azure-pipelines.*\.ya?ml$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AzurePipelinesRegex();
 
     [GeneratedRegex(@"^diff --git a/.+ b/(.+)$")]
     private static partial Regex DiffHeaderRegex();
