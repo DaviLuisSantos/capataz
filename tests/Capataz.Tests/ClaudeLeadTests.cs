@@ -79,7 +79,7 @@ public class ClaudeLeadTests
         Assert.Contains("--effort low", args);
         Assert.Contains("--max-turns 15", args);
         Assert.Contains("--exclude-dynamic-system-prompt-sections", args);
-        Assert.DoesNotContain("--max-budget-usd", args);
+        Assert.Contains("--max-budget-usd 2.00", args);
 
         var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
         Assert.Contains("Add a Slug.Truncate method", stdin);
@@ -104,6 +104,74 @@ public class ClaudeLeadTests
         Assert.DoesNotContain("--effort", args);
     }
 
+    [Theory]
+    [InlineData("0.5", "--max-budget-usd 0.5")]
+    [InlineData("0", null)]
+    [InlineData(null, null)]
+    public async Task The_budget_cap_is_passed_only_when_positive(string? budget, string? expected)
+    {
+        using var dir = new TempDir("capataz-lead");
+        var exe = await WriteFake(dir, Envelope("\"structured_output\":" + PlanJson));
+        var options = new LeadOptions
+        {
+            Executable = exe, TimeoutSeconds = 30,
+            MaxBudgetUsd = budget is null ? null : decimal.Parse(budget, System.Globalization.CultureInfo.InvariantCulture),
+        };
+        await new ClaudeLead(options).PlanAsync(Request(dir.Path), CancellationToken.None);
+
+        var args = File.ReadAllText(Path.Combine(dir.Path, "args.txt"));
+        if (expected is null) Assert.DoesNotContain("--max-budget-usd", args);
+        else Assert.Contains(expected, args);
+    }
+
+    [Fact]
+    public void The_default_budget_cap_is_above_any_normal_plan()
+    {
+        // Plans cost US$ 0.05 to 0.50 on Sonnet (docs/PLANO.md) and about twice that on the escalation model.
+        Assert.True(new LeadOptions().MaxBudgetUsd >= 1.00m);
+    }
+
+    [Fact]
+    public void Hitting_the_budget_cap_is_a_clear_error()
+    {
+        var r = ClaudeLead.Parse(Envelope("\"subtype\":\"error_max_budget_usd\",\"is_error\":true"), 0, "", 10, false);
+        Assert.Null(r.Plan);
+        Assert.Contains("MaxBudgetUsd", r.Error);
+        Assert.False(r.HitMaxTurns);
+    }
+
+    [Fact]
+    public async Task A_full_model_id_is_passed_as_is()
+    {
+        using var dir = new TempDir("capataz-lead");
+        var exe = await WriteFake(dir, Envelope("\"structured_output\":" + PlanJson));
+        var lead = new ClaudeLead(new LeadOptions { Executable = exe, Model = "claude-sonnet-5-5", TimeoutSeconds = 30 });
+        var result = await lead.PlanAsync(Request(dir.Path), CancellationToken.None);
+
+        Assert.Null(result.Error);
+        Assert.Contains("--model claude-sonnet-5-5", File.ReadAllText(Path.Combine(dir.Path, "args.txt")));
+        Assert.Equal("anthropic", Core.Workers.ModelFamilies.FromModel("claude-sonnet-5-5"));
+        Assert.Equal("anthropic", Core.Workers.ModelFamilies.FromModel("fable"));
+    }
+
+    [Fact]
+    public void The_out_of_turns_prompt_ends_with_the_instruction_to_answer_now()
+    {
+        var p = LeadPrompt.Build(Request("r", "should not matter") with { OutOfTurns = true });
+        Assert.EndsWith(LeadPrompt.OutOfTurnsInstruction, p.TrimEnd());
+        Assert.DoesNotContain(LeadPrompt.OutOfTurnsInstruction, LeadPrompt.Build(Request("r")));
+    }
+
+    [Fact]
+    public void Parses_the_cache_write_split()
+    {
+        var output = "{\"type\":\"result\",\"is_error\":false,\"structured_output\":" + PlanJson + "," +
+            "\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":300,\"cache_read_input_tokens\":1000,\"output_tokens\":50," +
+            "\"cache_creation\":{\"ephemeral_5m_input_tokens\":100,\"ephemeral_1h_input_tokens\":200}}}";
+        var r = ClaudeLead.Parse(output, 0, "", 10, false);
+        Assert.Equal(new Core.Workers.TokenUsage(1310, 1000, 300, 50, 0, 100, 200), r.Usage.Tokens);
+    }
+
     [Fact]
     public void Parses_num_turns_and_provider()
     {
@@ -119,6 +187,7 @@ public class ClaudeLeadTests
         var r = ClaudeLead.Parse(Envelope("\"subtype\":\"error_max_turns\",\"num_turns\":30"), 0, "", 10, false);
         Assert.Null(r.Plan);
         Assert.Contains("max turns", r.Error);
+        Assert.True(r.HitMaxTurns);
         Assert.Equal(30, r.Usage.Turns);
     }
 
@@ -224,6 +293,11 @@ public class ClaudeLeadTests
         var r = ClaudeLead.Parse(File.ReadAllText(path), 0, "", 1, false);
         Assert.Equal(0.4947286m, r.Usage.CostUsd);
         Assert.Equal("claude-opus-5-5", r.Usage.Model);
-        Assert.Equal(new Core.Workers.TokenUsage(6 + 54658 + 103003, 103003, 54658, 1842, 0), r.Usage.Tokens);
+        var tokens = r.Usage.Tokens!;
+        Assert.Equal(new Core.Workers.TokenUsage(6 + 54658 + 103003, 103003, 54658, 1842, 0),
+            tokens with { CacheWrite5mInputTokens = null, CacheWrite1hInputTokens = null });
+        // The real output carries the 5m/1h split of the cache write; the two parts add up to it.
+        if (tokens.CacheWrite5mInputTokens is { } w5 && tokens.CacheWrite1hInputTokens is { } w1)
+            Assert.Equal(54658, w5 + w1);
     }
 }

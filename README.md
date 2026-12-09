@@ -134,6 +134,11 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
 
 1. `plan.requested` / `plan.created`: the lead gets up to **two attempts**; the second one receives the error
    of the first (unreadable answer or validation errors). Two failures give `plan.rejected` + `job.failed`.
+   When an attempt runs out of turns (`Lead:MaxTurns`), Capataz writes `plan.replan` and asks once more (once per job,
+   adding an attempt when it was the last one, on the escalation model) to answer from what it already read, without
+   exploring. A request identical to an earlier one (same normalized prompt, repository, base commit, plan schema, allowed workers
+   and lead model) reuses that job's plan instead of calling the lead: `plan.created` then has `reusedFrom` (the job
+   id) and no lead attempts, so the stats count no lead call. A plan whose job failed is not reused.
    The validator checks ids, dependencies, cycles and allowed workers, and **adds a dependency** between two
    subtasks that declare the same file (reported in `addedDependencies`).
 2. `planOnly: true` stops there (`job.completed` with `planOnly`, job status `planned`).
@@ -163,7 +168,7 @@ The job state has `status` (`planning`, `planned`, `running`, `completed`, `fail
 and `behind` (see "Conversation context", "Partial delivery" and "Remote behind warning"; the items of `GET /jobs` have
 the last three too).
 
-**Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.created`, `plan.rejected`,
+**Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.replan`, `plan.created`, `plan.rejected`,
 `subtask.scheduled`, `subtask.skipped` and one terminal `job.completed` / `job.failed` / `job.cancelled`.
 Each subtask also writes the usual task events (`task.created` ... `task.completed`) in its own stream, tagged
 with `jobId` and `subtaskId`. `worker.finished` carries `estimatedCostUsd` (DSH, from the price table).
@@ -183,11 +188,14 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Dsh:Price:PeakMultiplier` | `2` | Applied inside `PeakWindowsUtc` (`["01:00-04:00","06:00-10:00"]`) on `PeakDays` (Mon-Fri), UTC |
 | `Capataz:Lead:Executable` | `claude` | The planner CLI (uses your Claude login, not an API key) |
 | `Capataz:Lead:Lean` | `true` | Adds `--safe-mode` (smaller context, cheaper); set `false` if your login fails in safe mode |
-| `Capataz:Lead:Model` | `sonnet` | Passed as `--model` on the first planning attempt |
+| `Capataz:Lead:Model` | `sonnet` | Passed as `--model` on the first planning attempt; an alias (`sonnet`) or a full model id (`claude-sonnet-5-5`) |
 | `Capataz:Lead:Effort` | `low` | Passed as `--effort` when set |
 | `Capataz:Lead:EscalationModel` | `opus` | Model used from the 2nd planning attempt on |
 | `Capataz:Lead:MaxTurns` | `15` | `--max-turns` (0 = no limit); hitting it is a clear error ("lead hit max turns") |
-| `Capataz:Lead:MaxBudgetUsd` | unset | `--max-budget-usd` when set |
+| `Capataz:Lead:ReplanOnMaxTurns` | `true` | After an attempt hits `MaxTurns`, one more attempt per job is told to answer without exploring (`plan.replan`) |
+| `Capataz:Lead:MaxBudgetUsd` | `2.00` | `--max-budget-usd` of one planning call (null or 0 = no cap). Plans cost US$ 0.05 to 0.50 on Sonnet, so it only stops a runaway call |
+| `Capataz:Lead:ReusePlans` | `true` | Reuses the plan of an earlier job with the same request, repository, base commit, schema version, allowed workers and lead model (`plan.created` with `reusedFrom`) |
+| `Capataz:Lead:ReusePlanDays` | `7` | How far back a plan can be reused from |
 | `Capataz:Lead:Provider` | `claude` | `claude` or `codex` (the lead can be Codex CLI, read-only, strict output schema) |
 | `Capataz:Lead:Fallback` | `codex` | Lead used when the budget refuses the Claude call; unset = no fallback |
 | `Capataz:Lead:CodexModel` | unset | Passed as `-m` to the Codex lead |
@@ -291,7 +299,7 @@ real DSH subtask left no live child process and no worktree. Peak RAM was not me
 | `list`, `status [id]`, `diff <id>`, `cancel <id>` | Inspect and control jobs |
 | `stats [--from --to]`, `budget` | Cost by role and worker, approval rate, routes; this month's budget |
 | `stats --advisor [--from --to]` | Agreement of the rule advisor with the choices made (see "Rule advisor") |
-| `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists) |
+| `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists; for claude, `claude auth status` when the CLI has it: logged in or not, method and plan, never the account) |
 | `stop` | `POST /admin/stop` |
 
 `--include-uncommitted` snapshots tracked and untracked (not ignored) files into a temporary commit built with a
@@ -730,7 +738,8 @@ calls and tokens, tables by role, worker and day, cache and calls without usage 
 budget and quotas block always shows the current state, whatever the month.
 
 **Cache and calls without usage.** Each `/stats` total carries `cachedInputTokens` (input read from the cache),
-`cacheWriteInputTokens` (input written to the cache) and `callsWithoutUsage` (calls that did not record tokens: they
+`cacheWriteInputTokens` (input written to the cache; Claude events also keep the split in `tokens.cacheWrite5mInputTokens`
+and `tokens.cacheWrite1hInputTokens` when the CLI reports it) and `callsWithoutUsage` (calls that did not record tokens: they
 count in `calls` but add zero tokens, so the totals may be underestimated). In `capataz stats` they appear as
 `cache read X, write Y` and, when there are any, `N without usage data`.
 
