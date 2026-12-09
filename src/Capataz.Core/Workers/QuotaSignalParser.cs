@@ -8,6 +8,18 @@ namespace Capataz.Core.Workers;
 /// </summary>
 public static class QuotaSignalParser
 {
+    /// <summary>
+    /// Feeds a live quota notice found in <paramref name="line"/> to <paramref name="health"/>, so the circuit opens while
+    /// the process still runs. Every path that streams a worker's output calls this; false when the line carries none.
+    /// </summary>
+    public static bool Report(IWorkerHealth? health, string worker, string? model, string line)
+    {
+        if (health is null || TryParse(line) is not { } signal)
+            return false;
+        health.RecordQuotaSignal(worker, signal, model);
+        return true;
+    }
+
     public static QuotaFailureSignal? TryParse(string line)
     {
         if (string.IsNullOrWhiteSpace(line))

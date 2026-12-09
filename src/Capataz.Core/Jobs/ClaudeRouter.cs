@@ -222,7 +222,8 @@ public sealed class ClaudeRouter(
             StandardInput = sb.ToString(),
         };
 
-        var acc = new DshRunAccumulator(dshPrice ?? new ModelPrice());
+        // The server passes Capataz:Dsh:Price; without one the cost is not estimated rather than guessed.
+        var acc = new DshRunAccumulator(dshPrice);
         var result = await ProcessRunner.RunAsync(
             spec,
             line => { if (line.Stream == OutputStream.StdOut) acc.Add(line.Text, DateTimeOffset.UtcNow); return ValueTask.CompletedTask; },

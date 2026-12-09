@@ -138,4 +138,78 @@ public class LiveRendererTests
     [Fact]
     public void Worker_output_is_ignored() =>
         Assert.Empty(Render(EventTypes.WorkerOutput, """{"stream":"stdout","line":"x"}"""));
+
+    /// <summary>Every event type the server declares (EventTypes and JobEventTypes constants).</summary>
+    public static TheoryData<string> AllEventTypes()
+    {
+        var data = new TheoryData<string>();
+        foreach (var holder in new[] { typeof(EventTypes), typeof(JobEventTypes) })
+            foreach (var f in holder.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
+                if (f is { IsLiteral: true } && f.FieldType == typeof(string))
+                    data.Add((string)f.GetRawConstantValue()!);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(AllEventTypes))]
+    public void Every_event_type_has_a_cli_rendering_decision(string type)
+    {
+        using var doc = JsonDocument.Parse("{}");
+        var line = EventRenderer.Describe(type, doc.RootElement);
+
+        // Either deliberately silent, or a line of its own (the raw type is the fallback for an unknown event).
+        if (EventRenderer.Silent.Contains(type))
+            Assert.Null(line);
+        else
+            Assert.True(line is not null && line != type, $"'{type}' has no line in EventRenderer.Describe and is not in EventRenderer.Silent");
+
+        var decisions = new[] { LiveRenderer.Milestones.Contains(type), LiveRenderer.StatusOnly.Contains(type), EventRenderer.Silent.Contains(type) };
+        Assert.True(decisions.Count(d => d) == 1,
+            $"'{type}' must be in exactly one of LiveRenderer.Milestones, LiveRenderer.StatusOnly or EventRenderer.Silent");
+    }
+
+    [Theory]
+    [InlineData(JobEventTypes.JobDeferred, """{"reason":"no_idle_quota"}""", "job deferred: waiting for idle quota")]
+    [InlineData(JobEventTypes.JobDeferred, """{"reason":"busy"}""", "job deferred: waiting for the running work to finish")]
+    [InlineData(JobEventTypes.JobAdmitted, """{"reason":"max_wait","waitedSeconds":95}""", "job admitted after 1m35s (max_wait)")]
+    [InlineData(JobEventTypes.RaceStarted, """{"contestants":[{"subtaskId":"s1","worker":"codex","family":"openai"},{"subtaskId":"s2","worker":"dsh","family":"deepseek"}]}""",
+        "race started: codex (openai), dsh (deepseek)")]
+    [InlineData(JobEventTypes.RepairFinished, """{"target":"s1","rung":2,"attempt":1,"succeeded":false,"worker":"claude","costUsd":0.5,"durationMs":10,"reason":"tests\nstill fail"}""",
+        "repair rung 2 failed, $0.5000: tests still fail")]
+    [InlineData(JobEventTypes.EscalationStarted, """{"target":"s1","fromRung":1,"toRung":2,"worker":"claude"}""", "escalating s1 from rung 1 to rung 2 (claude)")]
+    [InlineData(JobEventTypes.BudgetWarning, """{"kind":"money","used":8,"limit":10,"fraction":0.8}""", "budget warning (money): 8 of 10 (80%)")]
+    [InlineData(EventTypes.DependenciesSynced, """{"directory":"web","command":"npm install","succeeded":false,"exitCode":1,"timedOut":false,"durationMs":5,"outputTail":[]}""",
+        "dependency sync failed in web (exit 1)")]
+    public void Newer_events_are_live_milestones(string type, string payload, string expected)
+    {
+        using var doc = JsonDocument.Parse($$"""{"type":"{{type}}","payload":{{payload}}}""");
+        var output = new StringWriter();
+
+        new LiveRenderer(output, live: false).Render(new SseFrame("1", type, doc.RootElement.Clone()));
+
+        Assert.Equal(expected, output.ToString().ReplaceLineEndings("\n").TrimEnd());
+    }
+
+    [Fact]
+    public void Quota_readings_and_status_only_events_print_nothing_live()
+    {
+        foreach (var type in new[] { EventTypes.QuotaRead, EventTypes.WorkerStarted, JobEventTypes.CriticStarted })
+        {
+            using var doc = JsonDocument.Parse("""{"type":"x","payload":{"source":"claude","worker":"codex","provider":"codex"}}""");
+            var output = new StringWriter();
+            new LiveRenderer(output, live: false).Render(new SseFrame("1", type, doc.RootElement.Clone()));
+            Assert.Empty(output.ToString());
+        }
+    }
+
+    [Fact]
+    public void Worker_finished_shows_the_step_limit_and_the_quota_move()
+    {
+        using var doc = JsonDocument.Parse("""{"type":"worker.finished","payload":{"exitCode":1,"durationMs":2000,"timedOut":false,"cancelled":false,"estimatedCostUsd":0.25,"stepLimitHit":true,"quota":{"source":"claude","fiveHourBefore":0.41,"fiveHourAfter":0.43}}}""");
+        var output = new StringWriter();
+
+        new EventRenderer(output).Render(new SseFrame("1", EventTypes.WorkerFinished, doc.RootElement.Clone()));
+
+        Assert.Equal("worker finished (exit 1, $0.2500, 2s, step limit, 5h 41%->43%)", output.ToString().TrimEnd());
+    }
 }

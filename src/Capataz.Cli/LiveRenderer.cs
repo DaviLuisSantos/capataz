@@ -14,6 +14,38 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     private const int MaxActivity = 80;
     private static readonly string[] Spinner = ["|", "/", "-", "\\"];
 
+    /// <summary>Durable events printed as a permanent line (through <see cref="EventRenderer"/>).</summary>
+    public static readonly IReadOnlySet<string> Milestones = new HashSet<string>(StringComparer.Ordinal)
+    {
+        JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.PlanApproved,
+        EventTypes.TaskCompleted, EventTypes.TaskFailed, EventTypes.TaskCancelled,
+        JobEventTypes.IntegrationMerged, JobEventTypes.IntegrationConflict, JobEventTypes.JobVerifyFinished,
+        JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled,
+        JobEventTypes.BudgetWarning, JobEventTypes.BudgetBlocked,
+        JobEventTypes.JobAccepted, JobEventTypes.JobDeferred, JobEventTypes.JobAdmitted, JobEventTypes.JobResumed,
+        JobEventTypes.JobSyncStarted, JobEventTypes.JobSynced, JobEventTypes.JobAutoMerge, JobEventTypes.JobMerged,
+        JobEventTypes.JobDiscarded, JobEventTypes.JobRepro,
+        JobEventTypes.CriticFinished, JobEventTypes.ScoutFinished, JobEventTypes.WaveReviewed,
+        JobEventTypes.RaceStarted, JobEventTypes.RaceFinished,
+        JobEventTypes.RepairFinished, JobEventTypes.EscalationStarted,
+        EventTypes.WorktreeSetup, EventTypes.DependenciesSynced, EventTypes.TestsGuarded,
+    };
+
+    /// <summary>
+    /// Durable events that only update the status line (or the cost), or that a milestone already covers. Together with
+    /// <see cref="Milestones"/>, the two special cases in <see cref="Milestone"/> and <see cref="EventRenderer.Silent"/>,
+    /// every event type has a decision here; a test fails when a new one has none.
+    /// </summary>
+    public static readonly IReadOnlySet<string> StatusOnly = new HashSet<string>(StringComparer.Ordinal)
+    {
+        JobEventTypes.JobCreated, JobEventTypes.JobEscalated, // special lines in Milestone
+        JobEventTypes.PlanRequested, JobEventTypes.SubtaskScheduled, JobEventTypes.SubtaskSkipped,
+        EventTypes.TaskCreated, EventTypes.WorktreeCreated, EventTypes.WorkerStarted, EventTypes.WorkerFinished,
+        EventTypes.ChangesCommitted, EventTypes.VerifyStarted, EventTypes.VerifyFinished,
+        JobEventTypes.IntegrationStarted, JobEventTypes.JobVerifyStarted,
+        JobEventTypes.RepairStarted, JobEventTypes.CriticStarted,
+    };
+
     private readonly object _gate = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private string _status = "aguardando";
@@ -136,30 +168,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
                 return EventRenderer.Decision(p);
             case JobEventTypes.JobEscalated:
                 return $"replanejado: segue o job {Str(p, "newJobId")} ({Str(p, "reason")})";
-            case JobEventTypes.PlanCreated:
-            case JobEventTypes.PlanRejected:
-            case EventTypes.TaskCompleted:
-            case EventTypes.TaskFailed:
-            case EventTypes.TaskCancelled:
-            case JobEventTypes.IntegrationMerged:
-            case JobEventTypes.IntegrationConflict:
-            case JobEventTypes.JobVerifyFinished:
-            case JobEventTypes.JobCompleted:
-            case JobEventTypes.JobFailed:
-            case JobEventTypes.JobCancelled:
-            case JobEventTypes.BudgetBlocked:
-            case JobEventTypes.JobAccepted:
-            case JobEventTypes.JobResumed:
-            case JobEventTypes.JobSyncStarted:
-            case JobEventTypes.JobSynced:
-            case JobEventTypes.JobAutoMerge:
-            case JobEventTypes.JobMerged:
-            case JobEventTypes.JobDiscarded:
-            case JobEventTypes.PlanApproved:
-            case JobEventTypes.CriticFinished:
-            case JobEventTypes.ScoutFinished:
-            case JobEventTypes.WaveReviewed:
-            case JobEventTypes.RaceFinished:
+            case var type when Milestones.Contains(type):
                 var buffer = new StringWriter();
                 new EventRenderer(buffer).Render(frame);
                 var text = buffer.ToString().TrimEnd('\r', '\n');
@@ -215,6 +224,18 @@ public sealed class LiveRenderer(TextWriter output, bool live)
                 break;
             case JobEventTypes.JobSyncStarted:
                 _status = "sincronizando com a base";
+                break;
+            case JobEventTypes.JobDeferred:
+                _status = "aguardando cota ociosa";
+                break;
+            case JobEventTypes.JobAdmitted:
+                _status = "job liberado";
+                break;
+            case JobEventTypes.RaceStarted:
+                _status = "corrida entre workers";
+                break;
+            case JobEventTypes.EscalationStarted:
+                _status = $"escalando {Str(p, "target")} ({Str(p, "worker")})";
                 break;
             case JobEventTypes.ScoutFinished:
                 _cost += Dec(p, "costUsd");
