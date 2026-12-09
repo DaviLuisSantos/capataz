@@ -12,6 +12,7 @@ namespace Capataz.Cli;
 public static class Doctor
 {
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan AuthTimeout = TimeSpan.FromSeconds(10);
 
     public static string ConfigPath(string? dataDirectory = null) =>
         Path.Combine(dataDirectory
@@ -70,7 +71,8 @@ public static class Doctor
         ok &= await CheckAsync(stdout, "dsh", dshName, ["--version"], [], null, ct);
         // ANTHROPIC_API_KEY does not count as a login: Capataz removes it from every claude process.
         ok &= await CheckAsync(stdout, "claude", claudeName, ["--version"], ["--help"], ["--output-format", "--print", "--model", "--effort", "--tools"], ct,
-            login: () => EnvSet(ClaudeEnvironment.OAuthToken) || FileInHome(".claude", ".credentials.json") || FileInHome(".claude.json"));
+            login: () => EnvSet(ClaudeEnvironment.OAuthToken) || FileInHome(".claude", ".credentials.json") || FileInHome(".claude.json"),
+            auth: ClaudeAuthAsync);
         await CheckMergirafAsync(stdout, ReadConfigString(configPath, "Capataz", "Mergiraf"), ct);
         var stripped = ClaudeEnvironment.PresentInEnvironment();
         if (stripped.Count > 0)
@@ -102,7 +104,8 @@ public static class Doctor
         IReadOnlyList<string> helpArgs,
         string[]? expectedFlags,
         CancellationToken ct,
-        Func<bool>? login = null)
+        Func<bool>? login = null,
+        Func<string, CancellationToken, Task<string?>>? auth = null)
     {
         var path = ExecutableResolver.Resolve(executable);
         if (path is null)
@@ -121,10 +124,65 @@ public static class Doctor
             line += missing.Count == 0 ? "; flags ok" : $"; flags NOT FOUND in --help: {string.Join(", ", missing)}";
         }
 
-        if (login is not null)
+        // The CLI's own account status, when it has one; otherwise only whether a login file or key is present.
+        if (auth is not null && await auth(path, ct) is { } status)
+            line += $"; auth: {status}";
+        else if (login is not null)
             line += login() ? "; login/key: yes" : "; login/key: no";
         stdout.WriteLine(line);
         return true;
+    }
+
+    /// <summary>
+    /// `claude auth status --json`, run with the environment Capataz gives claude (no API key), as "logged in (method,
+    /// plan)" or "not logged in"; null when the CLI has no such command or its answer cannot be read.
+    /// </summary>
+    private static async Task<string?> ClaudeAuthAsync(string path, CancellationToken ct)
+    {
+        try
+        {
+            var r = await Proc.RunAsync(
+                path, ["auth", "status", "--json"], Environment.CurrentDirectory, ClaudeEnvironment.Overrides(), AuthTimeout, ct);
+            return r.TimedOut ? null : DescribeClaudeAuth(r.StdOut);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Reads the JSON of `claude auth status`. Only <c>loggedIn</c>, <c>authMethod</c> and <c>subscriptionType</c> are
+    /// used: the account's e-mail and organization are never printed. Null when the output is not that JSON.
+    /// </summary>
+    public static string? DescribeClaudeAuth(string output)
+    {
+        var start = output.IndexOf('{');
+        var end = output.LastIndexOf('}');
+        if (start < 0 || end <= start) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(output[start..(end + 1)]);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("loggedIn", out var logged)
+                || logged.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                return null;
+            if (logged.ValueKind == JsonValueKind.False)
+                return "not logged in";
+            var details = new[] { Text(root, "authMethod"), Text(root, "subscriptionType") }
+                .Where(d => d is not null).ToList();
+            return details.Count == 0 ? "logged in" : $"logged in ({string.Join(", ", details)})";
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        static string? Text(JsonElement el, string name) =>
+            el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString())
+                ? v.GetString()!.Trim()
+                : null;
     }
 
     private static async Task<string?> FirstLineAsync(string path, IReadOnlyList<string> args, CancellationToken ct) =>

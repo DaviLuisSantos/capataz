@@ -409,4 +409,129 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Equal(JobRunner.CancelledReason, cancelled.Reason);
         Assert.DoesNotContain(events, e => e.Type is JobEventTypes.JobCompleted or JobEventTypes.JobFailed);
     }
+
+    [Fact]
+    public async Task Running_out_of_turns_replans_once_without_exploring_on_the_escalation_model()
+    {
+        var lead = new FakeLead().EnqueueMaxTurns().Enqueue(new Plan([S("A")]));
+
+        var (_, events) = await RunJobAsync([], Files(("A", "a.txt", "a\n")), null, leadOverride: lead);
+
+        Assert.Equal(2, lead.Calls);
+        var retry = lead.Requests[1];
+        Assert.True(retry.OutOfTurns);
+        Assert.Null(retry.PreviousError);
+        Assert.Equal("opus", retry.Model);
+        Assert.False(lead.Requests[0].OutOfTurns);
+        var replan = Payload<PlanReplan>(events, JobEventTypes.PlanReplan);
+        Assert.Equal(1, replan.Attempt);
+        Assert.Contains("max turns", replan.Reason);
+        Assert.Equal(2, Payload<PlanCreated>(events, JobEventTypes.PlanCreated).Attempts.Count);
+        Assert.Equal(JobEventTypes.JobCompleted, events[^1].Type);
+    }
+
+    [Fact]
+    public async Task Running_out_of_turns_on_the_last_attempt_adds_one_attempt()
+    {
+        var lead = new FakeLead().EnqueueError("not json").EnqueueMaxTurns().Enqueue(new Plan([S("A")]));
+
+        var (_, events) = await RunJobAsync([], Files(("A", "a.txt", "a\n")), null, leadOverride: lead);
+
+        Assert.Equal(3, lead.Calls);
+        Assert.Equal([false, false, true], lead.Requests.Select(r => r.OutOfTurns));
+        Assert.Equal(2, Payload<PlanReplan>(events, JobEventTypes.PlanReplan).Attempt);
+        Assert.Equal(3, Payload<PlanCreated>(events, JobEventTypes.PlanCreated).Attempt);
+        Assert.Equal(JobEventTypes.JobCompleted, events[^1].Type);
+    }
+
+    [Fact]
+    public async Task The_replan_happens_only_once_per_job()
+    {
+        var lead = new FakeLead().EnqueueMaxTurns().EnqueueMaxTurns().Enqueue(new Plan([S("A")]));
+
+        var (_, events) = await RunJobAsync([], Files(("A", "a.txt", "a\n")), null, leadOverride: lead);
+
+        Assert.Equal(2, lead.Calls);
+        Assert.Single(events, e => e.Type == JobEventTypes.PlanReplan);
+        Assert.Contains("max turns", Payload<PlanRejected>(events, JobEventTypes.PlanRejected).Reason);
+        Assert.Equal(JobEventTypes.JobFailed, events[^1].Type);
+    }
+
+    [Fact]
+    public async Task Without_ReplanOnMaxTurns_running_out_of_turns_is_an_ordinary_retry()
+    {
+        var lead = new FakeLead().EnqueueMaxTurns().Enqueue(new Plan([S("A")]));
+        var capataz = new CapatazOptions { Lead = new LeadOptions { ReplanOnMaxTurns = false } };
+
+        var (_, events) = await RunJobAsync([], Files(("A", "a.txt", "a\n")), null, leadOverride: lead, capatazOptions: capataz);
+
+        Assert.Equal(2, lead.Calls);
+        Assert.False(lead.Requests[1].OutOfTurns);
+        Assert.Contains("max turns", lead.Requests[1].PreviousError);
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.PlanReplan);
+    }
+
+    [Fact]
+    public async Task An_identical_request_on_the_same_commit_reuses_the_plan_without_calling_the_lead()
+    {
+        var first = new FakeLead().Enqueue(new Plan([S("A")], "the summary"));
+        var (firstId, firstEvents) = await RunJobAsync(
+            [], Files(("A", "a.txt", "a\n")), null, leadOverride: first, configureJob: j => j with { PlanOnly = true });
+        Assert.NotNull(Payload<PlanCreated>(firstEvents, JobEventTypes.PlanCreated).CacheKey);
+
+        var second = new FakeLead();
+        var (_, events) = await RunJobAsync(
+            [], Files(("A", "a.txt", "a\n")), null, leadOverride: second,
+            configureJob: j => j with { PlanOnly = true, Prompt = "  Build   the thing \r\n" });
+
+        Assert.Equal(0, second.Calls);
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.PlanRequested);
+        var created = Payload<PlanCreated>(events, JobEventTypes.PlanCreated);
+        Assert.Equal(firstId, created.ReusedFrom);
+        Assert.Empty(created.Attempts);
+        Assert.Equal("the summary", created.Plan.Summary);
+        Assert.Equal("A", Assert.Single(created.Plan.Subtasks).Id);
+        Assert.Equal(JobEventTypes.JobCompleted, events[^1].Type);
+    }
+
+    [Fact]
+    public async Task A_different_request_or_workers_or_disabled_reuse_calls_the_lead()
+    {
+        await RunJobAsync(
+            [], Files(("A", "a.txt", "a\n")), null, leadOverride: new FakeLead().Enqueue(new Plan([S("A")])),
+            configureJob: j => j with { PlanOnly = true });
+
+        var other = new FakeLead().Enqueue(new Plan([S("A")]));
+        await RunJobAsync([], Files(("A", "a.txt", "a\n")), null, leadOverride: other,
+            configureJob: j => j with { PlanOnly = true, Prompt = "Build another thing" });
+        Assert.Equal(1, other.Calls);
+
+        var workers = new FakeLead().Enqueue(new Plan([S("A")]));
+        await RunJobAsync([], Files(("A", "a.txt", "a\n")), null, leadOverride: workers,
+            configureJob: j => j with { PlanOnly = true, AllowedWorkers = ["fake", "dsh"] });
+        Assert.Equal(1, workers.Calls);
+
+        var off = new FakeLead().Enqueue(new Plan([S("A")]));
+        var (_, events) = await RunJobAsync([], Files(("A", "a.txt", "a\n")), null, leadOverride: off,
+            configureJob: j => j with { PlanOnly = true },
+            capatazOptions: new CapatazOptions { Lead = new LeadOptions { ReusePlans = false } });
+        Assert.Equal(1, off.Calls);
+        Assert.Null(Payload<PlanCreated>(events, JobEventTypes.PlanCreated).ReusedFrom);
+    }
+
+    [Fact]
+    public async Task The_plan_of_a_failed_job_is_not_reused()
+    {
+        var (_, failed) = await RunJobAsync(
+            [], Files(("A", "a.txt", "a\n")), string.Format(FileExists, "never.txt"),
+            leadOverride: new FakeLead().Enqueue(new Plan([S("A")])));
+        Assert.Equal(JobEventTypes.JobFailed, failed[^1].Type);
+
+        var again = new FakeLead().Enqueue(new Plan([S("A")]));
+        var (_, events) = await RunJobAsync(
+            [], Files(("A", "a.txt", "a\n")), string.Format(FileExists, "never.txt"), leadOverride: again);
+
+        Assert.Equal(1, again.Calls);
+        Assert.Null(Payload<PlanCreated>(events, JobEventTypes.PlanCreated).ReusedFrom);
+    }
 }

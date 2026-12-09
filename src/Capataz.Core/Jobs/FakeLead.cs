@@ -40,6 +40,13 @@ public sealed class FakeLead(string name = "fake-lead") : ILead
         return this;
     }
 
+    /// <summary>Queues an answer cut by the turn limit.</summary>
+    public FakeLead EnqueueMaxTurns()
+    {
+        lock (_gate) _responses.Enqueue(new LeadResult(null, ClaudeLead.MaxTurnsError, Usage(), HitMaxTurns: true));
+        return this;
+    }
+
     public void Reset()
     {
         lock (_gate)

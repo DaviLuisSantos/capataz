@@ -138,10 +138,7 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
             TokenUsage? tokens = null;
             if (root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
             {
-                var input = Long(u, "input_tokens");
-                var create = Long(u, "cache_creation_input_tokens");
-                var read = Long(u, "cache_read_input_tokens");
-                tokens = new TokenUsage(input + create + read, read, create, Long(u, "output_tokens"), 0);
+                tokens = Tokens(u);
             }
 
             decimal? cost = null;
@@ -150,6 +147,24 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
 
             return new ClaudeWorkerOutput(isError, message, tokens, cost);
         }
+    }
+
+    /// <summary>
+    /// The tokens of a Claude <c>usage</c> object. The cache write is split into 5-minute and 1-hour writes when the
+    /// object carries <c>cache_creation</c> (the two are priced differently); otherwise the split stays null.
+    /// </summary>
+    public static TokenUsage Tokens(JsonElement usage)
+    {
+        var input = Long(usage, "input_tokens");
+        var create = Long(usage, "cache_creation_input_tokens");
+        var read = Long(usage, "cache_read_input_tokens");
+        long? write5m = null, write1h = null;
+        if (usage.TryGetProperty("cache_creation", out var cc) && cc.ValueKind == JsonValueKind.Object)
+        {
+            write5m = Long(cc, "ephemeral_5m_input_tokens");
+            write1h = Long(cc, "ephemeral_1h_input_tokens");
+        }
+        return new TokenUsage(input + create + read, read, create, Long(usage, "output_tokens"), 0, write5m, write1h);
     }
 
     private static long Long(JsonElement el, string name) =>

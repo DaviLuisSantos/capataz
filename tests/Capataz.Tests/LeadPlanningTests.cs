@@ -1,0 +1,121 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Capataz.Cli;
+using Capataz.Core;
+using Capataz.Core.Events;
+using Capataz.Core.Jobs;
+using Capataz.Core.Workers;
+
+namespace Capataz.Tests;
+
+/// <summary>Plan cache key, plan schema limits, the cache write split and the claude auth status of the doctor.</summary>
+public class LeadPlanningTests
+{
+    private static string Key(string prompt, string commit = "abc123", string[]? workers = null, string model = "sonnet") =>
+        PlanCache.Key(prompt, commit, workers ?? ["dsh", "codex"], "claude", model, "dotnet build");
+
+    [Fact]
+    public void The_plan_key_ignores_whitespace_and_worker_order_but_not_the_request_commit_workers_or_model()
+    {
+        var key = Key("Add a Slug.Truncate method");
+        Assert.StartsWith("plan-", key);
+        Assert.Equal(key, Key("  Add a  Slug.Truncate\tmethod \r\n\r\n"));
+        Assert.Equal(key, Key("Add a Slug.Truncate method", workers: ["codex", "DSH"]));
+
+        Assert.NotEqual(key, Key("Add a Slug.Pad method"));
+        Assert.NotEqual(key, Key("add a slug.truncate method"));
+        Assert.NotEqual(key, Key("Add a Slug.Truncate method", commit: "def456"));
+        Assert.NotEqual(key, PlanCache.Key("Add a Slug.Truncate method", "abc123", ["dsh", "codex"], "claude", "sonnet", "dotnet build", repo: "c:/other"));
+        Assert.NotEqual(key, Key("Add a Slug.Truncate method", workers: ["dsh"]));
+        Assert.NotEqual(key, Key("Add a Slug.Truncate method", model: "claude-sonnet-5-5"));
+        Assert.NotEqual(key, PlanCache.Key("Add a Slug.Truncate method", "abc123", ["dsh", "codex"], "claude", "sonnet", "dotnet build", reproTest: true));
+    }
+
+    [Fact]
+    public void The_lead_schema_caps_sizes_above_the_largest_real_plans()
+    {
+        var schema = JsonNode.Parse(PlanSchema.For(["dsh", "codex"]))!;
+        var subtasks = schema["properties"]!["subtasks"]!;
+        Assert.Equal(PlanSchema.MaxSubtasks, (int)subtasks["maxItems"]!);
+        var props = subtasks["items"]!["properties"]!;
+        Assert.Equal(PlanSchema.MaxDescriptionChars, (int)props["description"]!["maxLength"]!);
+        Assert.Equal(PlanSchema.MaxFiles, (int)props["files"]!["maxItems"]!);
+        Assert.Equal(PlanSchema.MaxSummaryChars, (int)schema["properties"]!["summary"]!["maxLength"]!);
+
+        // The largest real plans: 16 subtasks, descriptions of 4.3k characters, 25 files in one subtask.
+        Assert.True(PlanSchema.MaxSubtasks >= 16);
+        Assert.True(PlanSchema.MaxDescriptionChars >= 4400);
+        Assert.True(PlanSchema.MaxFiles >= 25);
+    }
+
+    [Fact]
+    public void The_strict_schema_has_no_size_keywords()
+    {
+        var strict = PlanSchema.ForStrict(["dsh"]);
+        Assert.DoesNotContain("maxLength", strict);
+        Assert.DoesNotContain("maxItems", strict);
+    }
+
+    [Fact]
+    public void The_parser_accepts_a_plan_larger_than_the_schema_caps()
+    {
+        var subtasks = Enumerable.Range(1, PlanSchema.MaxSubtasks + 5).Select(i => new
+        {
+            id = $"T{i}", title = "t", description = new string('d', PlanSchema.MaxDescriptionChars + 100),
+            files = Enumerable.Range(0, PlanSchema.MaxFiles + 1).Select(f => $"f{i}-{f}.cs").ToArray(),
+            dependsOn = Array.Empty<string>(), acceptance = "ok", worker = "dsh",
+        }).ToArray();
+        var json = JsonSerializer.Serialize(new { summary = "s", subtasks });
+
+        var result = LeadPlanParser.FromJson(json, new LeadUsage(null, null, 0, null, false));
+
+        Assert.Null(result.Error);
+        Assert.Equal(PlanSchema.MaxSubtasks + 5, result.Plan!.Subtasks.Count);
+        Assert.True(PlanValidator.Validate(result.Plan, ["dsh"]).IsValid);
+    }
+
+    [Fact]
+    public void The_worker_parses_the_cache_write_split()
+    {
+        var output = "{\"type\":\"result\",\"is_error\":false,\"result\":\"ok\",\"usage\":{\"input_tokens\":1," +
+            "\"cache_creation_input_tokens\":30,\"cache_read_input_tokens\":5,\"output_tokens\":2," +
+            "\"cache_creation\":{\"ephemeral_5m_input_tokens\":10,\"ephemeral_1h_input_tokens\":20}}}";
+        var parsed = ClaudeWorker.Parse(output);
+        Assert.Equal(new TokenUsage(36, 5, 30, 2, 0, 10, 20), parsed.Tokens);
+    }
+
+    [Fact]
+    public void The_cache_write_split_is_optional_in_persisted_json()
+    {
+        var old = JsonSerializer.Deserialize<TokenUsage>(
+            "{\"inputTokens\":3,\"cachedInputTokens\":1,\"cacheWriteInputTokens\":2,\"outputTokens\":4,\"reasoningOutputTokens\":0}",
+            CapatazJson.Options)!;
+        Assert.Null(old.CacheWrite5mInputTokens);
+        Assert.Null(old.CacheWrite1hInputTokens);
+        Assert.DoesNotContain("cacheWrite1h", JsonSerializer.Serialize(old, CapatazJson.Options));
+
+        var split = new TokenUsage(3, 1, 2, 4, 0, 0, 2);
+        var json = JsonSerializer.Serialize(split, CapatazJson.Options);
+        Assert.Contains("\"cacheWrite1hInputTokens\":2", json);
+        Assert.Equal(split, JsonSerializer.Deserialize<TokenUsage>(json, CapatazJson.Options));
+
+        Assert.Equal(new TokenUsage(6, 2, 4, 8, 0, 0, 2), old.Add(split));
+        Assert.Null(old.Add(old).CacheWrite1hInputTokens);
+    }
+
+    [Fact]
+    public void Doctor_describes_the_claude_login_without_the_account()
+    {
+        var json = "{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\"," +
+            "\"email\":\"someone@example.com\",\"orgId\":\"org-1\",\"orgName\":\"Acme\",\"subscriptionType\":\"max\"}";
+        var text = Doctor.DescribeClaudeAuth(json);
+        Assert.Equal("logged in (claude.ai, max)", text);
+        Assert.DoesNotContain("example.com", text);
+
+        Assert.Equal("not logged in", Doctor.DescribeClaudeAuth("{\"loggedIn\":false}"));
+        Assert.Equal("logged in", Doctor.DescribeClaudeAuth("{\"loggedIn\":true}"));
+        Assert.Null(Doctor.DescribeClaudeAuth("error: unknown command 'auth'"));
+        Assert.Null(Doctor.DescribeClaudeAuth("{\"something\":1}"));
+        Assert.Null(Doctor.DescribeClaudeAuth(""));
+    }
+}
