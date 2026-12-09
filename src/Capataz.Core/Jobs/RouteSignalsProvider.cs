@@ -9,7 +9,7 @@ namespace Capataz.Core.Jobs;
 /// </summary>
 public sealed class RouteSignalsProvider(
     IReadOnlyDictionary<string, IUsageSource> sources, IWorkerHistory history, CapatazOptions options,
-    QuotaLog? quotaLog = null) : IRouteSignals
+    QuotaLog? quotaLog = null, TimeProvider? time = null) : IRouteSignals
 {
     private const string ClaudeSource = "claude";
 
@@ -54,27 +54,39 @@ public sealed class RouteSignalsProvider(
     }
 
     /// <summary>Adds the most used window matching <paramref name="scope"/>, or unscoped when omitted.</summary>
-    private static void Add(
+    private void Add(
         List<QuotaSignal> quotas, string worker, string? scope, IUsageSource source, Func<ClaudeUsageWindow, string> name)
     {
+        var router = options.Router;
+        var now = (time ?? TimeProvider.System).GetUtcNow();
+        double Paced(ClaudeUsageWindow w) => router.QuotaPacing
+            ? QuotaPace.PacedPercent(w, now, router.AvoidAtPercent, router.PaceCeilingPercent)
+            : w.UsedPercent;
+
         try
         {
             var all = source.Peek()?.Windows;
             if (all is null || all.Count == 0)
                 return;
-            ClaudeUsageWindow? window = null;
+            List<ClaudeUsageWindow> set = [];
             if (!string.IsNullOrWhiteSpace(scope))
             {
                 var wanted = scope.Trim();
-                window = all.Where(w => w.Scope is { } s
+                set = all.Where(w => w.Scope is { } s
                     && (string.Equals(s, wanted, StringComparison.OrdinalIgnoreCase)
                         || s.Contains(wanted, StringComparison.OrdinalIgnoreCase)))
-                    .MaxBy(w => w.UsedPercent);
+                    .ToList();
             }
-            window ??= all.Where(w => w.Scope is null).MaxBy(w => w.UsedPercent)
-                ?? (string.IsNullOrWhiteSpace(scope) ? all.MaxBy(w => w.UsedPercent) : null);
-            if (window is not null)
-                quotas.Add(new QuotaSignal(worker, window.UsedPercent, name(window), window.ResetsAt));
+            if (set.Count == 0)
+                set = all.Where(w => w.Scope is null).ToList();
+            if (set.Count == 0 && string.IsNullOrWhiteSpace(scope))
+                set = [.. all];
+            // The window that presses most for its pace, not the fullest one: a week nearly over at 80% presses less
+            // than a session just started at 70%.
+            if (set.OrderByDescending(Paced).ThenByDescending(w => w.UsedPercent).FirstOrDefault() is { } window)
+                quotas.Add(new QuotaSignal(worker, window.UsedPercent, name(window), window.ResetsAt,
+                    Paced(window) is var paced && paced != window.UsedPercent ? paced : null,
+                    router.QuotaPacing && set.All(w => QuotaPace.UnderPace(w, now))));
         }
         catch (Exception)
         {
