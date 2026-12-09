@@ -37,6 +37,7 @@ public static class JobEventTypes
     public const string JobRepro = "job.repro";
     public const string ScoutFinished = "scout.finished";
     public const string WaveReviewed = "wave.reviewed";
+    public const string WaveVerified = "wave.verified";
     public const string JobAccepted = "job.accepted";
     public const string JobDeferred = "job.deferred";
     public const string JobAdmitted = "job.admitted";
@@ -80,6 +81,15 @@ public sealed record JobCreated(
 public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
 
 public sealed record WaveReviewed(string SubtaskId, string? Critic, int Blocking, bool Repaired, string? Reason);
+
+/// <summary>
+/// One check of a wave (see CapatazOptions.VerifyEachWave): <paramref name="Wave"/> counts from 1, <paramref name="Subtasks"/>
+/// are its verifyAlone=false subtasks whose merged branches ran <paramref name="Command"/>. <paramref name="Skipped"/> says why
+/// nothing ran (then <paramref name="Passed"/> is true: the integration takes over).
+/// </summary>
+public sealed record WaveVerified(
+    int Wave, IReadOnlyList<string> Subtasks, string Command, string? Commit, bool Passed, int ExitCode, bool TimedOut,
+    IReadOnlyList<string> OutputTail, string? Skipped = null);
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError, RouteResolution? Route = null);
 
@@ -195,7 +205,9 @@ public sealed record RaceFinished(string? Winner, string Reason, IReadOnlyList<R
 public static class RaceStatuses
 {
     public const string Passed = "passed", FailedBuild = "failed_build", FailedTests = "failed_tests",
-        NoChanges = "no_changes", NotRun = "not_run", NoWinner = "race_no_winner";
+        NoChanges = "no_changes", NotRun = "not_run", NoWinner = "race_no_winner",
+        // Changed CI configuration or a lockfile on its own (see ProtectedFilesOptions).
+        Tampered = "tampered";
 }
 
 public static class ReproOutcomes

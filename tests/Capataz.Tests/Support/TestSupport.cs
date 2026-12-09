@@ -219,6 +219,8 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-delayed", Delay = TimeSpan.FromSeconds(2) }));
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-slow", Delay = TimeSpan.FromMinutes(5) }));
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-noop", MakeChanges = false }));
+            // Writes CI configuration (a root Jenkinsfile): the protected-files guard flags it unless the request asks for CI.
+            services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-ci", FileName = "Jenkinsfile" }));
             // Changes nothing and gives no answer, which is a failure ("fake-noop" answers, so it succeeds).
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "fake-silent", MakeChanges = false, FinalMessage = "" }));
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions

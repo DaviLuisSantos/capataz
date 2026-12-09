@@ -468,6 +468,7 @@ public sealed class RepairEngine(
             // and if not, the next attempt continues from it (or, after a cross-family reset, only reads its diff).
 
             string commit;
+            IReadOnlyList<string>? syncedFiles = null;
             if (conflicts.Count > 0)
             {
                 var left = await FilesWithMarkersAsync(worktree, conflicts, ct).ConfigureAwait(false);
@@ -490,6 +491,7 @@ public sealed class RepairEngine(
                     if (failedSync is not null)
                         log?.LogWarning("Lockfile sync `{Command}` in '{Dir}' failed (exit {Exit}).", failedSync.Command, failedSync.Directory, failedSync.ExitCode);
                     committed = sync.Commit;
+                    syncedFiles = sync.SyncedFiles;
                 }
                 commit = committed.Commit;
             }
@@ -502,10 +504,13 @@ public sealed class RepairEngine(
             TestOverlay? overlay = null;
             // A conflict repair is a merge of other branches' work: without the job's base there is nothing to compare with.
             var guardBase = request.BaseCommit ?? (request.Kind == RepairKind.IntegrationConflict ? null : before);
-            if (o.TestGuard && guardBase is not null)
+            // CI files and orphan lockfiles count as tampering too, unless the request asked for CI work.
+            var protect = ProtectedFiles.For(o.ProtectedFiles, request.OriginalPrompt, syncedFiles);
+            if ((o.TestGuard || protect is not null) && guardBase is not null)
             {
                 var report = await TestGuard.InspectAsync(
-                    worktrees, request.RepoPath, guardBase, commit, TestFilePatterns.Matcher(repoConfig?.TestFilePatterns), ct).ConfigureAwait(false);
+                    worktrees, request.RepoPath, guardBase, commit,
+                    o.TestGuard ? TestFilePatterns.Matcher(repoConfig?.TestFilePatterns) : _ => false, ct, protect).ConfigureAwait(false);
                 if (report.Tampered)
                 {
                     var described = TestGuard.Describe(report);

@@ -237,6 +237,85 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
+    public async Task Cancelling_a_running_job_leaves_no_worktree_and_no_capataz_branch()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        Lead.Enqueue(P(S("A", "fake-slow"), S("B", "fake", "A")));
+
+        var created = await CreateJobAsync(repo.Path, ["fake", "fake-slow"]);
+        await _client.WaitForJobAsync(created.Id, j => j.Subtasks.Any(s => s.Status == SubtaskStatus.Running));
+        Assert.Equal(HttpStatusCode.Accepted, (await _client.PostAsync($"/jobs/{created.Id}/cancel", null)).StatusCode);
+        var job = await _client.WaitForJobTerminalAsync(created.Id);
+        Assert.Equal(JobStatus.Cancelled, job.Status);
+
+        // The cancelled task cleans up before its terminal event, which may land after the job's; wait a little for it.
+        // The pooled read-only and verification worktrees are detached and outlive every job by design: only worktrees
+        // on a branch, or under the task worktree folder, would be leaks.
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        List<string> leakedWorktrees;
+        string branches;
+        while (true)
+        {
+            var worktreeList = await repo.Git.RunCheckedAsync(repo.Path, ["worktree", "list", "--porcelain"]);
+            leakedWorktrees = worktreeList.Replace("\r", "").Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
+                .Where(block => !block.Contains("branch refs/heads/main") && !block.Contains("\ndetached"))
+                .ToList();
+            branches = (await repo.Git.RunCheckedAsync(repo.Path, ["branch", "--list", "capataz/*"])).Trim();
+            if ((leakedWorktrees.Count == 0 && branches.Length == 0) || DateTime.UtcNow > deadline)
+                break;
+            await Task.Delay(200);
+        }
+
+        Assert.Empty(leakedWorktrees);
+        Assert.Equal("", branches);
+        Assert.False(Directory.Exists(_factory.Paths.TaskWorktree(job.Subtasks.Single(s => s.Id == "A").TaskId!)));
+    }
+
+    [Fact]
+    public async Task A_test_command_whose_program_is_missing_fails_before_the_lead()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        Lead.Enqueue(P(S("A", "fake")));
+
+        var created = await CreateJobAsync(repo.Path, ["fake"], testCommand: "capataz-no-such-tool-xyz test");
+        var job = await _client.WaitForJobTerminalAsync(created.Id);
+
+        Assert.Equal(JobStatus.Failed, job.Status);
+        Assert.Equal(JobRunner.CommandNotFound, job.FailureKind);
+        Assert.Contains("capataz-no-such-tool-xyz", job.Reason);
+        Assert.Equal(0, Lead.Calls);
+        Assert.Null(job.Plan);
+    }
+
+    [Fact]
+    public async Task A_worker_that_changes_ci_configuration_unasked_is_rejected()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        Lead.Enqueue(P(S("A", "fake-ci")));
+
+        var created = await CreateJobAsync(repo.Path, ["fake-ci"], PassingBuild);
+        var job = await _client.WaitForJobTerminalAsync(created.Id);
+
+        Assert.Equal(JobStatus.Failed, job.Status);
+        Assert.Contains("test tamper:", job.Reason);
+        Assert.Contains("Jenkinsfile", job.Reason);
+        var events = await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(created.Id);
+        Assert.Contains(events, e => e.Type == EventTypes.TestsGuarded);
+    }
+
+    [Fact]
+    public async Task A_request_about_ci_may_change_ci_configuration()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        Lead.Enqueue(P(S("A", "fake-ci")));
+
+        var created = await CreateJobAsync(repo.Path, ["fake-ci"], PassingBuild, prompt: "Add a Jenkinsfile for the CI pipeline");
+        var job = await _client.WaitForJobTerminalAsync(created.Id);
+
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+    }
+
+    [Fact]
     public async Task Cancelling_during_planning_cancels_the_job()
     {
         using var repo = await TempGitRepo.CreateAsync();
