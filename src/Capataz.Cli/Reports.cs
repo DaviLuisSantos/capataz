@@ -104,9 +104,10 @@ public static class Reports
     }
 
     /// <summary>Answer (question and no-change jobs), branch, merge command, cost by role and duration (shared by <c>run</c> and <c>status</c>).</summary>
-    public static void WriteJobFooter(TextWriter w, JobState s)
+    public static void WriteJobFooter(TextWriter w, JobState s, bool answerShown = false)
     {
-        if ((s.Question || s.NoChanges) && s.Answer is not null)
+        // answerShown: the live renderer already streamed the whole answer, so it is not printed again.
+        if (!answerShown && (s.Question || s.NoChanges) && s.Answer is not null)
         {
             w.WriteLine();
             w.WriteLine(s.Answer.TrimEnd());

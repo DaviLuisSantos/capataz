@@ -39,6 +39,16 @@ public class AntigravityStreamTests
     }
 
     [Theory]
+    [InlineData("cache_write_tokens")]
+    [InlineData("cache_creation_tokens")]
+    public void Parse_ReadsCacheWriteTokens(string property)
+    {
+        var line = "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"x\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1,\""
+            + property + "\":7}}}";
+        Assert.Equal(7, AntigravityStream.Parse([line]).Tokens!.CacheWriteInputTokens);
+    }
+
+    [Theory]
     [InlineData("{\"event\":\"result\",\"result\":{}}", true)]
     [InlineData("{\"event\": \"init\", \"init\": {}}", true)]
     [InlineData("{\"type\":\"result\"}", false)]

@@ -57,6 +57,28 @@ public class ActivityFormatsTests
     }
 
     [Fact]
+    public void Agy_repeated_active_updates_of_one_step_give_one_activity()
+    {
+        var parser = new WorkerActivityParser();
+        const string line = """{"event":"step_update","step_update":{"step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"parameters":{"Path":"a.txt"}}}}""";
+        Assert.NotNull(parser.Feed(line));
+        Assert.Null(parser.Feed(line));
+        Assert.Null(parser.Feed(line));
+        Assert.Null(parser.Feed(line));
+        Assert.NotNull(parser.Feed(line.Replace("\"step_index\":3", "\"step_index\":4")));
+    }
+
+    [Fact]
+    public void Agy_without_step_index_dedups_by_tool_and_target()
+    {
+        var parser = new WorkerActivityParser();
+        const string line = """{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"parameters":{"Path":"a.txt"}}}}""";
+        Assert.NotNull(parser.Feed(line));
+        Assert.Null(parser.Feed(line));
+        Assert.NotNull(parser.Feed(line.Replace("a.txt", "b.txt")));
+    }
+
+    [Fact]
     public void Codex_app_server_reports_command_and_file_change_items()
     {
         var parser = new WorkerActivityParser();

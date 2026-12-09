@@ -91,8 +91,12 @@ public sealed class TaskQueue
     }
 }
 
-/// <summary>Consumes the queue with a bounded number of concurrent tasks.</summary>
-public sealed class TaskRunner(TaskQueue queue, TaskOrchestrator orchestrator, int maxConcurrency, ILogger<TaskRunner> logger)
+/// <summary>
+/// Consumes the queue with a bounded number of concurrent tasks. With <paramref name="slots"/>, each loop holds one slot
+/// of the shared pool while its task runs, so tasks and auxiliary processes (repair, direct answer, critic) count together.
+/// </summary>
+public sealed class TaskRunner(
+    TaskQueue queue, TaskOrchestrator orchestrator, int maxConcurrency, ILogger<TaskRunner> logger, ProcessSlots? slots = null)
 {
     public Task RunAsync(CancellationToken stoppingToken)
     {
@@ -109,6 +113,8 @@ public sealed class TaskRunner(TaskQueue queue, TaskOrchestrator orchestrator, i
                 // Buffered ids are still read after a stop is requested: leave them unstarted, so their log stays queued.
                 if (stoppingToken.IsCancellationRequested)
                     break;
+                // The slot is taken before the task starts: a task waiting for it is still queued and can be cancelled.
+                using var lease = slots is null ? null : await slots.AcquireAsync(stoppingToken).ConfigureAwait(false);
                 if (!queue.TryBeginRun(taskId, out var taskToken))
                     continue;
                 try

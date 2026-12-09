@@ -95,6 +95,56 @@ public sealed class Verifier(WorktreeManager worktrees)
         }
     }
 
+    /// <summary>
+    /// Gets a pool slot ready for <paramref name="commit"/> ahead of the verification: the checkout is reset and the
+    /// dependencies are installed, so the real run only builds and tests. Best effort: it does nothing without
+    /// <see cref="WarmPool"/>, never holds a slot when <see cref="MaxConcurrentRuns"/> is 1 (a real run would wait
+    /// for it), skips when every slot is busy, and never fails the caller.
+    /// </summary>
+    public async Task PrewarmAsync(
+        string repo, string commit, string verifyPath, string? command, CancellationToken ct)
+    {
+        if (!WarmPool || MaxConcurrentRuns == 1)
+            return;
+
+        var repoHash = RepoHash(repo);
+        var slots = _pools.GetOrAdd(repoHash, _ => new SlotSet(MaxConcurrentRuns));
+        var slot = slots.TryAcquire();
+        if (slot is null)
+            return;
+        try
+        {
+            var root = PoolRoot ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(verifyPath))!, "verify-pool");
+            var slotPath = Path.Combine(root, repoHash, slot.Value.ToString(CultureInfo.InvariantCulture));
+            await PrepareSlotAsync(repo, slotPath, commit, ct).ConfigureAwait(false);
+
+            if (string.IsNullOrWhiteSpace(command))
+                return;
+            foreach (var step in DependencyInstall.PlanSteps(slotPath, command, InstallRules))
+            {
+                if (DependencyInstall.IsUpToDate(slotPath, step))
+                    continue;
+                DependencyInstall.ClearStamp(slotPath, step);
+                var installed = await ProcessRunner.RunAsync(
+                    Shell.Command(step.Command, Path.Combine(slotPath, step.Directory), Environment),
+                    _ => ValueTask.CompletedTask,
+                    TimeSpan.FromMinutes(10),
+                    ct).ConfigureAwait(false);
+                if (installed.TimedOut || installed.Cancelled || installed.ExitCode != 0)
+                    return;
+                DependencyInstall.WriteStamp(slotPath, step);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Warming is an optimization: the real run prepares the slot itself.
+        }
+        finally
+        {
+            slots.Release(slot.Value);
+        }
+    }
+
     private async Task<VerificationResult> VerifyCoreAsync(
         string repo,
         string commit,
@@ -301,6 +351,24 @@ public sealed class Verifier(WorktreeManager worktrees)
         {
             if (_available is not null)
                 await _available.WaitAsync(ct).ConfigureAwait(false);
+            lock (_lock)
+            {
+                var free = _busy.IndexOf(false);
+                if (free >= 0)
+                {
+                    _busy[free] = true;
+                    return free;
+                }
+                _busy.Add(true);
+                return _busy.Count - 1;
+            }
+        }
+
+        /// <summary>A free slot right now, or null when every one is busy (never waits).</summary>
+        public int? TryAcquire()
+        {
+            if (_available is not null && !_available.Wait(0))
+                return null;
             lock (_lock)
             {
                 var free = _busy.IndexOf(false);

@@ -9,6 +9,7 @@ using Capataz.Tests.Support;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
@@ -82,5 +83,20 @@ public sealed class DiConfigTests : IDisposable
         Assert.True(options.Repair.CleanCrossFamilyReset);
         Assert.True(options.WarmPool);
         Assert.True(sp.GetRequiredService<Verifier>().WarmPool);
+        Assert.True(options.FastGate);
+        Assert.True(options.PrewarmOnPlan);
+        Assert.True(options.Memory.Enabled);
+        Assert.Equal("auto", options.Mergiraf);
+    }
+
+    [Fact]
+    public void The_repo_memory_services_resolve()
+    {
+        var sp = Start();
+
+        Assert.NotNull(sp.GetRequiredService<Capataz.Core.Memory.IRepoMemoryStore>());
+        Assert.NotNull(sp.GetRequiredService<Capataz.Core.Memory.RepoMemoryConsolidator>());
+        Assert.NotNull(sp.GetRequiredService<Capataz.Core.Git.WorktreeManager>());
+        Assert.Contains(sp.GetServices<IHostedService>(), s => s is RepoMemoryService);
     }
 }

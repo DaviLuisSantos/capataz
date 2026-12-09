@@ -21,6 +21,17 @@ public sealed class CapatazOptions
     /// <summary>Keeps prepared verification worktrees ready to reuse.</summary>
     public bool WarmPool { get; set; } = true;
 
+    /// <summary>Runs a fast verification gate before the full one.</summary>
+    public bool FastGate { get; set; } = true;
+
+    /// <summary>Prepares the verification worktree while the plan is still being made.</summary>
+    public bool PrewarmOnPlan { get; set; } = true;
+
+    /// <summary>Merge driver: null/"" = off; "auto" = look for mergiraf on PATH; otherwise the executable path.</summary>
+    public string? Mergiraf { get; set; } = "auto";
+
+    public RepoMemoryOptions Memory { get; set; } = new();
+
     /// <summary>Limits MaxConcurrency at startup to what the free RAM supports.</summary>
     public bool AutoConcurrency { get; set; } = true;
 
@@ -393,6 +404,18 @@ public sealed class AntigravityProfileOptions
     public string? Description { get; set; }
     public int? CostRank { get; set; }
     public string? Effort { get; set; }
+    public bool? CheapRepair { get; set; }
+    public bool? AnswersInPlace { get; set; }
+
+    /// <summary>null = the catalog default.</summary>
+    public int? MaxContextTokens { get; set; }
+}
+
+public sealed class RepoMemoryOptions
+{
+    public bool Enabled { get; set; } = true;
+    public int MaxItems { get; set; } = 5;
+    public int TtlDays { get; set; } = 60;
 }
 
 public sealed class AntigravityLeadOptions
@@ -459,6 +482,9 @@ public sealed class LeadOptions
 
     public bool EscalateSkipPlanFailures { get; set; } = true;
     public int TimeoutSeconds { get; set; } = 300;
+
+    /// <summary>Keeps the start of the lead prompt stable between runs so the provider cache is reused.</summary>
+    public bool StablePrefix { get; set; } = true;
 }
 
 /// <summary>Layout of the data directory, which always lives outside the target repository.</summary>

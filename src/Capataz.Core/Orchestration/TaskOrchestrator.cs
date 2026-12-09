@@ -251,7 +251,11 @@ public sealed class TaskOrchestrator(
         if (string.IsNullOrWhiteSpace(state.TestCommand))
             return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, Partial: report.Partial));
 
-        var passed = await VerifyAsync(state, state.TestCommand, commit.Commit, timeout, cancellationToken).ConfigureAwait(false);
+        // Fast gate: only this subtask's tests run here; integration and repairs run the complete command.
+        var gateCommand = options?.Value.FastGate == true
+            ? TestImpact.Narrow(state.TestCommand, commit.Files) ?? state.TestCommand
+            : state.TestCommand;
+        var passed = await VerifyAsync(state, gateCommand, commit.Commit, timeout, cancellationToken).ConfigureAwait(false);
         // A rejected partial work stays on the branch, so a repair can continue from it.
         if (!passed && result.StepLimitHit)
             return StepLimitFailure(report.Message);

@@ -340,6 +340,7 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
           {j.behind && <div class="warn-band">Quando este pedido foi criado, o repositório estava atrás de {upstreamLabel(j.behind)}.</div>}
           {j.contextCut && <div class="warn-band">A conversa anterior era grande demais: o trecho mais antigo foi cortado.</div>}
           <Pipeline j={j} detail={detail} onToggle={toggleDetail} />
+          {j.question && !j.isTerminal && !j.answer && !!d?.draft && <Answer text={d?.draft ?? ''} />}
           {showPlan && <PlanCard j={j} open={j.status === 'planned' || planOpen || detail === 'plan'} onToggle={() => setPlanOpen(!planOpen)} />}
           {j.subtasks.length > 0 && j.status !== 'planned' && (
             <div class="grid-cards">

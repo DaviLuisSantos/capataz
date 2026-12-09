@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Capataz.Core.Events;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
@@ -6,8 +7,10 @@ using Capataz.Core.Workers;
 namespace Capataz.Core.Jobs;
 
 /// <summary>Plans with `agy --mode=plan`, which reads the repository and never edits it.</summary>
-public sealed class AntigravityLead(AntigravityLeadOptions options) : ILead
+public sealed class AntigravityLead(AntigravityLeadOptions options, AntigravityOptions? shared = null) : ILead
 {
+    private const int ReasonChars = 300;
+
     public string Name => "antigravity";
 
     public async Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
@@ -21,20 +24,39 @@ public sealed class AntigravityLead(AntigravityLeadOptions options) : ILead
         var spec = new ProcessSpec
         {
             FileName = exe,
-            Arguments = BuildArguments(request, model),
+            Arguments = BuildArguments(request, model, shared),
             WorkingDirectory = repo,
-            StandardInput = LeadPrompt.Build(request),
+            StandardInput = Prefix(shared) + LeadPrompt.Build(request),
         };
+
+        Regex? failOn = null;
+        if (!string.IsNullOrWhiteSpace(shared?.FailOnOutput))
+        {
+            try
+            {
+                failOn = new Regex(shared.FailOnOutput, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            }
+            catch (ArgumentException e)
+            {
+                return Fail($"Lead FailOnOutput is not a valid regular expression: {e.Message}", 0, model);
+            }
+        }
 
         var stdout = new List<string>();
         var stderr = new StringBuilder();
+        string? failure = null;
         var result = await ProcessRunner.RunAsync(
             spec,
-            line =>
+            async line =>
             {
-                if (line.Stream == OutputStream.StdOut) stdout.Add(line.Text);
+                if (failOn is not null && failure is null && MatchReason(failOn, line.Text) is { } matched)
+                    failure = matched;
+                if (line.Stream == OutputStream.StdOut)
+                {
+                    stdout.Add(line.Text);
+                    if (request.OnLine is { } onLine) await onLine(line.Text).ConfigureAwait(false);
+                }
                 else stderr.AppendLine(line.Text);
-                return ValueTask.CompletedTask;
             },
             TimeSpan.FromSeconds(options.TimeoutSeconds),
             ct).ConfigureAwait(false);
@@ -42,17 +64,39 @@ public sealed class AntigravityLead(AntigravityLeadOptions options) : ILead
         var ms = (long)result.Duration.TotalMilliseconds;
         if (result.Cancelled) return Fail("Lead was cancelled.", ms, model);
         if (result.TimedOut) return Fail($"Lead timed out after {options.TimeoutSeconds}s.", ms, model);
+        if (failure is not null) return Fail($"Lead failed: {failure}", ms, model);
 
         return Parse(stdout, result.ExitCode, stderr.ToString(), ms, model);
     }
 
     /// <summary>The argument list of the lead. The prompt is sent on stdin.</summary>
-    public static IReadOnlyList<string> BuildArguments(LeadRequest request, string? model)
+    public static IReadOnlyList<string> BuildArguments(LeadRequest request, string? model, AntigravityOptions? shared = null)
     {
         var args = new List<string> { "--mode=plan" };
         if (!string.IsNullOrWhiteSpace(model)) args.Add($"--model={model.Trim()}");
         args.AddRange(["--output-format", "stream-json", "--json-schema", PlanSchema.For(request.AllowedWorkers)]);
+        if (!string.IsNullOrWhiteSpace(shared?.PermissionsJson))
+            args.AddRange(["--settings", shared.PermissionsJson]);
         return args;
+    }
+
+    private static string Prefix(AntigravityOptions? shared) =>
+        string.IsNullOrWhiteSpace(shared?.Instructions) ? "" : shared.Instructions.Trim() + "\n\n";
+
+    private static string? MatchReason(Regex pattern, string text)
+    {
+        try
+        {
+            var match = pattern.Match(text);
+            if (!match.Success) return null;
+            var group = match.Groups["reason"];
+            var found = group.Success ? group.Value : match.Value;
+            return found.Length <= ReasonChars ? found : found[..ReasonChars] + "…";
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Parses the stream-json of `agy`: the plan is the JSON in <c>result.response</c>.</summary>

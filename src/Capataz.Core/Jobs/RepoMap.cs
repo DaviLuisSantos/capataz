@@ -22,20 +22,56 @@ public static class RepoMap
 
     private const int MaxCachedMaps = 32;
     private const int MaxSymbolsPerFile = 12;
+    private const int MaxParallelGreps = 3;
+    private const int MaxRankedSymbols = 300;
+    private const int RankChunk = 100;
+    private const int FocusFileBoost = 1000;
+    private const int FocusSymbolBoost = 500;
 
     private readonly record struct MapKey(string Repo, string Commit, int MaxChars, bool Symbols);
 
+    /// <summary>Raw data of one (repo, commit, maxChars, symbols): no ranking by <c>focus</c> is baked into it.</summary>
+    private sealed class RawMap
+    {
+        public required List<(string Dir, List<string> Files)> Dirs { get; init; }
+        public required int Total { get; init; }
+        public required SortedDictionary<string, List<string>> Symbols { get; init; }
+        public required Dictionary<string, int> Refs { get; init; }
+        public string? Default { get; set; }
+    }
+
     // A commit never changes, so the map of (repo, commit) is built once and reused by later jobs.
-    private static readonly ConcurrentDictionary<MapKey, string> Cache = new();
+    private static readonly ConcurrentDictionary<MapKey, RawMap> Cache = new();
 
     /// <param name="symbols">Adds an outline of public symbols (see <c>RepoMapSymbols</c>) when the file list fits in <paramref name="maxChars"/>.</param>
+    /// <param name="focus">Text of the request: files and symbols it names go first. Only reorders; it is not part of the cache key.</param>
     public static async Task<string?> BuildAsync(
-        GitClient git, string repo, string commit, int maxChars, CancellationToken ct, bool symbols = true)
+        GitClient git, string repo, string commit, int maxChars, CancellationToken ct, bool symbols = true, string? focus = null)
     {
         var key = new MapKey(repo, commit, maxChars, symbols);
-        if (Cache.TryGetValue(key, out var cached))
-            return cached;
+        if (!Cache.TryGetValue(key, out var raw))
+        {
+            raw = await CollectAsync(git, repo, commit, maxChars, symbols, ct).ConfigureAwait(false);
+            if (raw is null)
+                return null;
+            Remember(key, raw);
+        }
 
+        if (string.IsNullOrWhiteSpace(focus))
+            return raw.Default ??= Render(raw, maxChars, symbols, null);
+        return Render(raw, maxChars, symbols, focus);
+    }
+
+    /// <summary>Names of the supported languages that have at least one of the given files.</summary>
+    public static IReadOnlyList<string> PresentLanguages(IEnumerable<string> paths)
+    {
+        var extensions = paths.Select(p => Path.GetExtension(p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return Languages.Where(l => l.Extensions.Any(extensions.Contains)).Select(l => l.Name).ToList();
+    }
+
+    private static async Task<RawMap?> CollectAsync(
+        GitClient git, string repo, string commit, int maxChars, bool symbols, CancellationToken ct)
+    {
         string output;
         try
         {
@@ -71,102 +107,327 @@ public static class RepoMap
         if (total == 0)
             return null;
 
-        var sb = new StringBuilder();
-        var shown = 0;
-        foreach (var (dir, files) in groups)
+        var dirs = groups.Select(g => (g.Key, g.Value)).ToList();
+        var perFile = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+        var refs = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        // The outline only exists when every file line fits, which does not depend on the order of the lines.
+        var listingLength = groups.Sum(g => g.Key.Length + 2 + string.Join(", ", g.Value).Length + 1);
+        if (symbols && listingLength < maxChars)
         {
-            var line = $"{dir}: {string.Join(", ", files)}";
-            if (sb.Length + line.Length + 1 > maxChars)
-                break;
-            sb.Append(line).Append('\n');
-            shown += files.Count;
+            var present = PresentLanguages(groups.SelectMany(g => g.Value));
+            await CollectSymbolsAsync(perFile, refs, git, repo, commit, present, ct).ConfigureAwait(false);
         }
 
-        if (shown < total)
-            sb.Append($"... (+{total - shown} arquivos)\n");
-        else if (symbols && sb.Length < maxChars)
-            await AppendSymbolsAsync(sb, git, repo, commit, maxChars, ct).ConfigureAwait(false);
-        var map = sb.ToString().TrimEnd('\n');
-        Remember(key, map);
-        return map;
+        return new RawMap { Dirs = dirs, Total = total, Symbols = perFile, Refs = refs };
     }
 
-    private static void Remember(MapKey key, string map)
+    private static void Remember(MapKey key, RawMap map)
     {
         if (Cache.Count >= MaxCachedMaps)
             Cache.Clear();
         Cache[key] = map;
     }
 
-    private static async Task AppendSymbolsAsync(
-        StringBuilder sb, GitClient git, string repo, string commit, int maxChars, CancellationToken ct)
+    private static async Task<T[]> RunLimitedAsync<T>(IReadOnlyList<Func<Task<T>>> jobs, int max, CancellationToken ct)
     {
-        var perFile = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var lang in Languages)
+        using var gate = new SemaphoreSlim(max);
+        var tasks = jobs.Select(async job =>
         {
-            GitResult result;
+            await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                var args = new List<string> { "-c", "core.quotepath=false", "grep", "-I", "-n", "--no-color", "-E", lang.GitPattern, commit, "--" };
-                args.AddRange(lang.Extensions.Select(e => "*" + e));
-                result = await git.RunAsync(repo, args, ct).ConfigureAwait(false);
+                return await job().ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            finally
             {
-                throw;
+                gate.Release();
             }
-            catch (Exception)
-            {
+        }).ToList();
+        return await Task.WhenAll(tasks).ConfigureAwait(false);
+    }
+
+    private static async Task CollectSymbolsAsync(
+        SortedDictionary<string, List<string>> perFile, Dictionary<string, int> refs,
+        GitClient git, string repo, string commit, IReadOnlyList<string> present, CancellationToken ct)
+    {
+        var languages = Languages.Where(l => present.Contains(l.Name)).ToList();
+        var results = await RunLimitedAsync(
+            languages.Select(lang => (Func<Task<Dictionary<string, List<string>>>>)(() => GrepLanguageAsync(git, repo, commit, lang, ct))).ToList(),
+            MaxParallelGreps, ct).ConfigureAwait(false);
+
+        foreach (var found in results)
+            foreach (var (path, list) in found)
+                perFile[path] = list;
+
+        await RankByReferencesAsync(perFile, refs, git, repo, commit, languages, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<Dictionary<string, List<string>>> GrepLanguageAsync(
+        GitClient git, string repo, string commit, Language lang, CancellationToken ct)
+    {
+        var found = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        GitResult result;
+        try
+        {
+            var args = new List<string> { "-c", "core.quotepath=false", "grep", "-I", "-n", "--no-color", "-E", lang.GitPattern, commit, "--" };
+            args.AddRange(lang.Extensions.Select(e => "*" + e));
+            result = await git.RunAsync(repo, args, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return found;
+        }
+
+        // Exit code 1 only means "no match".
+        if (result.ExitCode != 0)
+            return found;
+
+        var prefix = commit + ":";
+        foreach (var raw in result.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var row = raw.TrimEnd('\r');
+            if (!row.StartsWith(prefix, StringComparison.Ordinal))
                 continue;
+            row = row[prefix.Length..];
+            var first = row.IndexOf(':');
+            var second = first < 0 ? -1 : row.IndexOf(':', first + 1);
+            if (second < 0)
+                continue;
+            var path = row[..first].Replace('\\', '/');
+            if (path.Split('/').SkipLast(1).Any(IgnoredDirs.Contains))
+                continue;
+            var symbol = lang.Extract(row[(second + 1)..]);
+            if (symbol is null)
+                continue;
+            if (!found.TryGetValue(path, out var list))
+                found[path] = list = [];
+            if (list.Count < MaxSymbolsPerFile && !list.Contains(symbol))
+                list.Add(symbol);
+        }
+
+        return found;
+    }
+
+    /// <summary>The identifier of a declaration symbol such as "class Svc"; null for endpoints and names too short to search for.</summary>
+    private static string? Identifier(string symbol)
+    {
+        var name = symbol[(symbol.LastIndexOf(' ') + 1)..];
+        return name.Length >= 3 && name.All(c => char.IsLetterOrDigit(c) || c == '_') ? name : null;
+    }
+
+    /// <summary>
+    /// Simplified cross-reference rank: a few batched <c>git grep -F</c> calls list where the public identifiers are named;
+    /// the score of a file is how many other files cite its symbols.
+    /// </summary>
+    private static async Task RankByReferencesAsync(
+        SortedDictionary<string, List<string>> perFile, Dictionary<string, int> refs,
+        GitClient git, string repo, string commit, IReadOnlyList<Language> languages, CancellationToken ct)
+    {
+        var owners = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var (path, list) in perFile)
+            foreach (var symbol in list)
+            {
+                var id = Identifier(symbol);
+                if (id is null)
+                    continue;
+                if (!owners.TryGetValue(id, out var files))
+                {
+                    if (owners.Count >= MaxRankedSymbols)
+                        continue;
+                    owners[id] = files = [];
+                }
+
+                files.Add(path);
             }
 
-            // Exit code 1 only means "no match".
-            if (result.ExitCode != 0)
-                continue;
+        if (owners.Count == 0)
+            return;
 
-            var prefix = commit + ":";
+        var pathspec = languages.SelectMany(l => l.Extensions).Select(e => "*" + e).ToList();
+        var chunks = owners.Keys.Chunk(RankChunk).ToList();
+        var results = await RunLimitedAsync(
+            chunks.Select(chunk => (Func<Task<GitResult?>>)(async () =>
+            {
+                try
+                {
+                    var args = new List<string> { "-c", "core.quotepath=false", "grep", "-I", "-o", "-w", "-F", "--no-color" };
+                    foreach (var id in chunk)
+                    {
+                        args.Add("-e");
+                        args.Add(id);
+                    }
+
+                    args.Add(commit);
+                    args.Add("--");
+                    args.AddRange(pathspec);
+                    return await git.RunAsync(repo, args, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    return null;
+                }
+            })).ToList(),
+            MaxParallelGreps, ct).ConfigureAwait(false);
+
+        var citers = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var prefix = commit + ":";
+        foreach (var result in results)
+        {
+            if (result is null || result.ExitCode != 0)
+                continue;
             foreach (var raw in result.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
                 var row = raw.TrimEnd('\r');
                 if (!row.StartsWith(prefix, StringComparison.Ordinal))
                     continue;
                 row = row[prefix.Length..];
-                var first = row.IndexOf(':');
-                var second = first < 0 ? -1 : row.IndexOf(':', first + 1);
-                if (second < 0)
+                var sep = row.LastIndexOf(':');
+                if (sep <= 0)
                     continue;
-                var path = row[..first].Replace('\\', '/');
-                if (path.Split('/').SkipLast(1).Any(IgnoredDirs.Contains))
+                var path = row[..sep].Replace('\\', '/');
+                var id = row[(sep + 1)..];
+                if (!owners.TryGetValue(id, out var declaring) || declaring.Contains(path))
                     continue;
-                var symbol = lang.Extract(row[(second + 1)..]);
-                if (symbol is null)
-                    continue;
-                if (!perFile.TryGetValue(path, out var list))
-                    perFile[path] = list = [];
-                if (list.Count < MaxSymbolsPerFile && !list.Contains(symbol))
-                    list.Add(symbol);
+                if (!citers.TryGetValue(id, out var set))
+                    citers[id] = set = new HashSet<string>(StringComparer.Ordinal);
+                set.Add(path);
             }
         }
 
-        var first2 = true;
-        foreach (var (path, symbolsOfFile) in perFile)
+        foreach (var (id, files) in owners)
         {
-            if (symbolsOfFile.Count == 0)
+            if (!citers.TryGetValue(id, out var set))
                 continue;
+            foreach (var file in files)
+                refs[file] = refs.GetValueOrDefault(file) + set.Count;
+        }
+    }
+
+    private static bool IsTestSegment(string segment) =>
+        segment.Equals("test", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("__tests__", StringComparison.OrdinalIgnoreCase)
+        || segment.Contains("tests", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsTestDir(string dir) => dir != "." && dir.Split('/').Any(IsTestSegment);
+
+    private static bool IsTestPath(string path)
+    {
+        var parts = path.Split('/');
+        if (parts.SkipLast(1).Any(IsTestSegment))
+            return true;
+        var name = parts[^1];
+        return name.Contains("Tests.", StringComparison.OrdinalIgnoreCase)
+               || name.Contains(".test.", StringComparison.OrdinalIgnoreCase)
+               || name.Contains(".spec.", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed record FocusTerms(string Text, HashSet<string> Words)
+    {
+        public bool IsEmpty => Words.Count == 0;
+    }
+
+    private static FocusTerms? ParseFocus(string? focus)
+    {
+        if (string.IsNullOrWhiteSpace(focus))
+            return null;
+        var words = Regex.Matches(focus, @"[A-Za-z0-9_]+").Select(m => m.Value.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
+        return new FocusTerms(focus.Replace('\\', '/').ToLowerInvariant(), words);
+    }
+
+    private static int FileBoost(FocusTerms? focus, string dir, string name)
+    {
+        if (focus is null)
+            return 0;
+        var path = dir == "." ? name : dir + "/" + name;
+        if (path.Contains('/') && focus.Text.Contains(path.ToLowerInvariant(), StringComparison.Ordinal))
+            return FocusFileBoost;
+        if (focus.Words.Contains(name.ToLowerInvariant()) || focus.Text.Contains(name.ToLowerInvariant(), StringComparison.Ordinal))
+            return FocusFileBoost;
+        var stem = Path.GetFileNameWithoutExtension(name).ToLowerInvariant();
+        return stem.Length >= 3 && focus.Words.Contains(stem) ? FocusFileBoost : 0;
+    }
+
+    private static int SymbolBoost(FocusTerms? focus, string symbol)
+    {
+        if (focus is null)
+            return 0;
+        var id = Identifier(symbol);
+        return id is not null && focus.Words.Contains(id.ToLowerInvariant()) ? FocusSymbolBoost : 0;
+    }
+
+    private static string Render(RawMap raw, int maxChars, bool symbols, string? focusText)
+    {
+        var focus = ParseFocus(focusText);
+        var ordered = raw.Dirs
+            .Select(d => (d.Dir, d.Files,
+                Test: IsTestDir(d.Dir),
+                Boost: d.Files.Count == 0 ? 0 : d.Files.Max(f => FileBoost(focus, d.Dir, f))))
+            .OrderBy(d => d.Test)
+            .ThenByDescending(d => d.Boost)
+            .ToList();
+
+        var sb = new StringBuilder();
+        var shown = 0;
+        foreach (var (dir, files, _, _) in ordered)
+        {
+            var names = focus is null ? files : files.OrderByDescending(f => FileBoost(focus, dir, f)).ToList();
+            var line = $"{dir}: {string.Join(", ", names)}";
+            if (sb.Length + line.Length + 1 > maxChars)
+                break;
+            sb.Append(line).Append('\n');
+            shown += files.Count;
+        }
+
+        if (shown < raw.Total)
+            sb.Append($"... (+{raw.Total - shown} arquivos)\n");
+        else if (symbols && sb.Length < maxChars)
+            AppendSymbols(sb, raw, maxChars, focus);
+        return sb.ToString().TrimEnd('\n');
+    }
+
+    private static void AppendSymbols(StringBuilder sb, RawMap raw, int maxChars, FocusTerms? focus)
+    {
+        var entries = raw.Symbols
+            .Where(kv => kv.Value.Count > 0)
+            .Select(kv => (Path: kv.Key,
+                Symbols: focus is null ? kv.Value : kv.Value.OrderByDescending(s => SymbolBoost(focus, s)).ToList(),
+                Test: IsTestPath(kv.Key),
+                Boost: Math.Max(
+                    FileBoost(focus, kv.Key.Contains('/') ? kv.Key[..kv.Key.LastIndexOf('/')] : ".", kv.Key[(kv.Key.LastIndexOf('/') + 1)..]),
+                    kv.Value.Count == 0 ? 0 : kv.Value.Max(s => SymbolBoost(focus, s))),
+                Refs: raw.Refs.GetValueOrDefault(kv.Key)))
+            .OrderBy(e => e.Test)
+            .ThenByDescending(e => e.Boost)
+            .ThenByDescending(e => e.Refs)
+            .ToList();
+
+        var first = true;
+        foreach (var (path, symbolsOfFile, _, _, _) in entries)
+        {
             var line = $"{path}: {string.Join(", ", symbolsOfFile)}";
-            var header = first2 ? "Public symbols:\n".Length : 0;
+            var header = first ? "Public symbols:\n".Length : 0;
             if (sb.Length + header + line.Length + 1 > maxChars)
                 break;
-            if (first2)
+            if (first)
             {
                 sb.Append("Public symbols:\n");
-                first2 = false;
+                first = false;
             }
+
             sb.Append(line).Append('\n');
         }
     }
 
-    private sealed record Language(string[] Extensions, string GitPattern, Func<string, string?> Extract);
+    private sealed record Language(string Name, string[] Extensions, string GitPattern, Func<string, string?> Extract);
 
     private static Func<string, string?> FirstMatch(params Regex[] patterns) => text =>
     {
@@ -195,15 +456,15 @@ public static class RepoMap
 
     private static readonly Language[] Languages =
     [
-        new([".cs"], @"^[[:space:]]*(public|internal)[[:space:]]|\.Map(Get|Post|Put|Delete|Patch)\(",
+        new("cs", [".cs"], @"^[[:space:]]*(public|internal)[[:space:]]|\.Map(Get|Post|Put|Delete|Patch)\(",
             text => CsharpEndpoint(text) ?? CsDeclaration(text)),
-        new([".ts", ".tsx", ".js", ".jsx"], @"^export[[:space:]]",
+        new("ts", [".ts", ".tsx", ".js", ".jsx"], @"^export[[:space:]]",
             FirstMatch(Rx(@"^export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(class|interface|enum|type|function\*?|const)\s+(\w+)"))),
-        new([".py"], @"^(class|def|async def)[[:space:]]",
+        new("py", [".py"], @"^(class|def|async def)[[:space:]]",
             FirstMatch(Rx(@"^(class|def|async\s+def)\s+([A-Za-z]\w*)"))),
-        new([".go"], @"^(func|type)[[:space:]]",
+        new("go", [".go"], @"^(func|type)[[:space:]]",
             FirstMatch(Rx(@"^(func|type)\s+(?:\([^)]*\)\s*)?([A-Z]\w*)"))),
-        new([".rs"], @"^[[:space:]]*pub[[:space:]]",
+        new("rs", [".rs"], @"^[[:space:]]*pub[[:space:]]",
             FirstMatch(Rx(@"^\s*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:unsafe\s+)?(fn|struct|enum|trait|type|mod)\s+(\w+)"))),
     ];
 }

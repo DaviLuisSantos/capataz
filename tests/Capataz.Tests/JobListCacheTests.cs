@@ -118,8 +118,32 @@ public class JobListCacheTests : IAsyncLifetime
         Assert.Equal([running, old], after.Select(j => j.Id));
         Assert.False(after.Single(j => j.Id == running).IsTerminal);
         Assert.True(after.Single(j => j.Id == old).Discarded);
-        Assert.Equal(reads, _store.Reads);
+        // Only the finished job that got a new event reads its stream again (its events were released); nothing else does.
+        Assert.Equal(reads + 1, _store.Reads);
         Assert.Equal(lists, _store.Lists);
+    }
+
+    [Fact]
+    public async Task A_finished_job_releases_its_events_and_a_later_event_reloads_and_updates_the_summary()
+    {
+        var id = await SeedJobAsync("C:/work/a", "merge me");
+        using var cache = new JobSummaryCache(_store, _hub);
+
+        Assert.False(Assert.Single(await cache.ListAsync(10, null)).Merged);
+        var afterWarmUp = _store.Reads;
+        // Listed again: the summary is served from the cache, the stream is not read.
+        Assert.False(Assert.Single(await cache.ListAsync(10, null)).Merged);
+        Assert.Equal(afterWarmUp, _store.Reads);
+
+        await _store.AppendAsync(id, JobEventTypes.JobMerged, new JobMerged("abc123", "ui"), new EventScope(id, null));
+
+        // The events were let go, so the stream is read once more to fold the new event with the old ones.
+        Assert.True(Assert.Single(await cache.ListAsync(10, null)).Merged);
+        Assert.Equal(afterWarmUp + 1, _store.Reads);
+
+        // The merged job is finished again: kept, not read again.
+        Assert.True(Assert.Single(await cache.ListAsync(10, "c:/work/a")).Merged);
+        Assert.Equal(afterWarmUp + 1, _store.Reads);
     }
 
     [Fact]

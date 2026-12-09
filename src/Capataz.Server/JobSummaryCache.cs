@@ -16,7 +16,10 @@ public sealed class JobSummaryCache : IDisposable
 {
     private sealed class Entry
     {
+        /// <summary>The events of the job; after <see cref="Released"/> only the ones that arrived since.</summary>
         public List<TaskEvent> Events { get; set; } = [];
+        /// <summary>The summary of a finished job is kept and its events were let go; a new event brings the stream back.</summary>
+        public bool Released { get; set; }
         public long LastId { get; set; }
         public string? RepoKey { get; set; }
         public bool HasCreated { get; set; }
@@ -49,7 +52,7 @@ public sealed class JobSummaryCache : IDisposable
         var wanted = string.IsNullOrWhiteSpace(repo) ? null : JobEndpoints.NormalizePath(repo);
         var now = _time.GetUtcNow();
 
-        var picked = new List<(string Id, Entry Entry, List<TaskEvent> Events, long LastId)>();
+        var picked = new List<(string Id, Entry Entry, JobSummary? Kept, TaskEvent[]? Events, long LastId)>();
         lock (_gate)
         {
             Drain();
@@ -58,29 +61,58 @@ public sealed class JobSummaryCache : IDisposable
                 if (picked.Count >= limit)
                     break;
                 var entry = _jobs[id];
-                if (entry.Events.Count == 0 || entry.Events[0].Type is not (JobEventTypes.JobCreated or JobEventTypes.JobAccepted))
-                    continue;
                 if (wanted is not null && entry.RepoKey != wanted)
                     continue;
-                picked.Add((id, entry, entry.Events, entry.LastId));
+                if (entry.Summary is { IsTerminal: true } kept && entry.SummaryAtId == entry.LastId)
+                {
+                    picked.Add((id, entry, kept, null, entry.LastId));
+                    continue;
+                }
+                if (entry.Released)
+                {
+                    // A finished job got a new event: its stream is read again, outside the lock.
+                    picked.Add((id, entry, null, null, entry.LastId));
+                    continue;
+                }
+                if (entry.Events.Count == 0 || entry.Events[0].Type is not (JobEventTypes.JobCreated or JobEventTypes.JobAccepted))
+                    continue;
+                // A copy: the list of an entry grows under the lock, and the fold below runs outside it.
+                picked.Add((id, entry, null, entry.Events.ToArray(), entry.LastId));
             }
         }
 
         var list = new List<JobSummary>(picked.Count);
-        foreach (var (id, entry, events, lastId) in picked)
+        foreach (var (id, entry, kept, snapshot, pickedId) in picked)
         {
-            JobSummary summary;
-            lock (_gate)
+            if (kept is not null)
             {
-                if (entry.Summary is { IsTerminal: true } kept && entry.SummaryAtId == lastId)
-                {
-                    list.Add(kept);
+                list.Add(kept);
+                continue;
+            }
+
+            var events = snapshot;
+            var lastId = pickedId;
+            if (events is null)
+            {
+                var read = await _store.ReadJobAsync(id, 0, ct).ConfigureAwait(false);
+                if (read.Count == 0)
                     continue;
+                lock (_gate)
+                {
+                    // What arrived while the stream was being read is already in the entry: keep what is after what was read.
+                    var lastRead = read[^1].Id;
+                    var merged = new List<TaskEvent>(read);
+                    merged.AddRange(entry.Events.Where(e => e.Id > lastRead));
+                    entry.Events = merged;
+                    entry.Released = false;
+                    lastId = entry.LastId;
+                    events = merged.ToArray();
                 }
             }
+
+            JobSummary summary;
             try
             {
-                // The list of an entry is replaced, never changed, so this snapshot is safe to fold outside the lock.
                 summary = ToSummary(JobProjection.Fold(events, now));
             }
             catch (Exception e) when (e is not OperationCanceledException)
@@ -92,6 +124,12 @@ public sealed class JobSummaryCache : IDisposable
             {
                 entry.Summary = summary;
                 entry.SummaryAtId = lastId;
+                if (summary.IsTerminal && entry.LastId == lastId)
+                {
+                    // Nothing more is expected of a finished job: the events go, the summary and the last id stay.
+                    entry.Events = [];
+                    entry.Released = true;
+                }
             }
             list.Add(summary);
         }
@@ -176,8 +214,9 @@ public sealed class JobSummaryCache : IDisposable
             _jobs[e.JobId!] = entry = new Entry();
         if (e.Id <= entry.LastId)
             return;
-        // A new list each time: a listing folds the one it took without holding the lock.
-        entry.Events = [.. entry.Events, e];
+        // A listing folds a copy it took under the lock, so the list can simply grow. After a release it holds only the
+        // events since, which tells the listing that the stream has to be read again.
+        entry.Events.Add(e);
         entry.LastId = e.Id;
         Track(entry, e);
     }

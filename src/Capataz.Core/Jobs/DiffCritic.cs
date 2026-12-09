@@ -32,7 +32,8 @@ public sealed class DiffCritic(
     TimeProvider? time = null,
     IWorkerHealth? health = null,
     IBudgetGuard? budget = null,
-    ProcessSlots? slots = null) : IDiffCritic
+    ProcessSlots? slots = null,
+    CodexAppServerClient? appServer = null) : IDiffCritic
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -94,8 +95,9 @@ public sealed class DiffCritic(
                 _ => provider,
             };
 
+        var viaAppServer = appServer is not null && provider.Equals("codex", StringComparison.OrdinalIgnoreCase);
         var exe = ExecutableResolver.Resolve(exeName);
-        if (exe is null)
+        if (exe is null && !viaAppServer)
         {
             logger?.LogInformation("DiffCritic skipped: executable '{Exe}' for provider '{Provider}' not found.", exeName, provider);
             return null;
@@ -113,13 +115,22 @@ public sealed class DiffCritic(
             switch (provider.ToLowerInvariant())
             {
                 case "codex":
-                    rawJson = await RunCodexAsync(exe, request.RepoPath, prompt, critic.Model, timeout, ct).ConfigureAwait(false);
+                    (rawJson, tokens) = viaAppServer
+                        ? await RunCodexAppServerAsync(appServer!, request.RepoPath, prompt, critic.Model, timeout, ct).ConfigureAwait(false)
+                        : await RunCodexAsync(exe!, request.RepoPath, prompt, critic.Model, timeout, ct).ConfigureAwait(false);
+                    if (tokens is not null && o.CodexPrice is { } price)
+                        cost = PriceCalculator.Cost(
+                            price,
+                            tokens.CachedInputTokens,
+                            Math.Max(0, tokens.InputTokens - tokens.CachedInputTokens),
+                            tokens.OutputTokens,
+                            _time.GetUtcNow());
                     break;
                 case "claude":
-                    rawJson = await RunClaudeAsync(exe, request.RepoPath, prompt, critic.Model ?? o.Lead.Model, timeout, ct).ConfigureAwait(false);
+                    (rawJson, tokens, cost) = await RunClaudeAsync(exe!, request.RepoPath, prompt, critic.Model ?? o.Lead.Model, timeout, ct).ConfigureAwait(false);
                     break;
                 case "dsh":
-                    (rawJson, tokens, cost) = await RunDshAsync(exe, request.RepoPath, prompt, o.Dsh.Price, timeout, ct).ConfigureAwait(false);
+                    (rawJson, tokens, cost) = await RunDshAsync(exe!, request.RepoPath, prompt, o.Dsh.Price, timeout, ct).ConfigureAwait(false);
                     break;
                 default:
                     rawJson = null;
@@ -379,7 +390,19 @@ public sealed class DiffCritic(
         return new CriticReview(approved, summary, findings, provider, durationMs);
     }
 
-    private static async Task<string?> RunCodexAsync(
+    private static async Task<(string? Raw, TokenUsage? Tokens)> RunCodexAppServerAsync(
+        CodexAppServerClient client, string repoPath, string prompt, string? model, TimeSpan timeout, CancellationToken ct)
+    {
+        var sb = new StringBuilder(prompt);
+        sb.AppendLine().AppendLine("Respond ONLY with a single JSON object matching this schema:").AppendLine(ReviewSchema);
+        var settings = string.IsNullOrWhiteSpace(model) ? null : new WorkerSettings(model);
+        var turn = await client.RunTurnAsync(
+            RealPath.Resolve(repoPath), sb.ToString(), readOnly: true, settings,
+            _ => ValueTask.CompletedTask, timeout, ct).ConfigureAwait(false);
+        return turn.Completed && !turn.TimedOut && !turn.Cancelled ? (turn.FinalMessage, turn.Tokens) : (null, turn.Tokens);
+    }
+
+    private static async Task<(string? Raw, TokenUsage? Tokens)> RunCodexAsync(
         string exe, string repoPath, string prompt, string? model, TimeSpan timeout, CancellationToken ct)
     {
         var id = Guid.NewGuid().ToString("N");
@@ -404,10 +427,10 @@ public sealed class DiffCritic(
                 timeout, ct).ConfigureAwait(false);
 
             if (result.TimedOut || result.Cancelled || result.ExitCode != 0)
-                return null;
-            return File.Exists(outputPath)
+                return (null, acc.Usage);
+            return (File.Exists(outputPath)
                 ? await File.ReadAllTextAsync(outputPath, ct).ConfigureAwait(false)
-                : acc.FinalMessage;
+                : acc.FinalMessage, acc.Usage);
         }
         finally
         {
@@ -416,7 +439,7 @@ public sealed class DiffCritic(
         }
     }
 
-    private static async Task<string?> RunClaudeAsync(
+    private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunClaudeAsync(
         string exe, string repoPath, string prompt, string? model, TimeSpan timeout, CancellationToken ct)
     {
         var args = new List<string> { "-p", "--output-format", "json", "--json-schema", ReviewSchema, "--tools", "", "--safe-mode", "--no-session-persistence" };
@@ -430,12 +453,16 @@ public sealed class DiffCritic(
                 Arguments = args,
                 WorkingDirectory = RealPath.Resolve(repoPath),
                 StandardInput = prompt,
-                Environment = ClaudeEnvironment.Overrides(),
+                Environment = ClaudeEnvironment.Overrides(stablePrefix: true),
             },
             line => { if (line.Stream == OutputStream.StdOut) stdout.AppendLine(line.Text); return ValueTask.CompletedTask; },
             timeout, ct).ConfigureAwait(false);
 
-        return result.TimedOut || result.Cancelled || result.ExitCode != 0 ? null : stdout.ToString();
+        if (result.TimedOut || result.Cancelled || result.ExitCode != 0)
+            return (null, null, null);
+        var raw = stdout.ToString();
+        var parsed = ClaudeWorker.Parse(raw);
+        return (raw, parsed.Tokens, parsed.CostUsd);
     }
 
     private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunDshAsync(

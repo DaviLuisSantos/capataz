@@ -599,7 +599,12 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
             else if (update.TryGetProperty("text", out var ut))
                 chunk = ut.GetString();
             if (!string.IsNullOrEmpty(chunk))
+            {
                 finalMessage.Append(chunk);
+                // The text of the answer as it is written; AnswerDeltaParser reads this line.
+                var chunkJson = JsonSerializer.Serialize(new { type = "agent_message_chunk", text = chunk });
+                await onProgress(new OutputLine(OutputStream.StdOut, chunkJson)).ConfigureAwait(false);
+            }
         }
         else if (kind is "tool_call" or "tool_call_update")
         {

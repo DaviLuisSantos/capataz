@@ -3,7 +3,7 @@ import { api, getJson, postJson, sendJson } from './api';
 import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import type {
-  AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, ThemeName, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
+  AnswerDelta, AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, ThemeName, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
   RemoteBehind, ProjectGroup, RequestOptions,
 } from './types';
 
@@ -98,6 +98,8 @@ export interface JobData {
   log: LogLine[];
   /** Latest live activity of each running subtask. */
   activity: Record<string, WorkerActivity>;
+  /** Answer of a question as it is written (`answer.delta`, live only); the final answer replaces it. */
+  draft: string;
 }
 export const jobData = signal<Record<string, JobData>>({});
 
@@ -280,7 +282,7 @@ const TYPES = [
   'job.completed', 'job.failed', 'job.cancelled',
   'worker.started', 'worker.finished', 'changes.committed', 'verify.started', 'verify.finished',
   'task.completed', 'task.failed', 'task.cancelled',
-  'worker.output', 'verify.output', 'worker.activity',
+  'worker.output', 'verify.output', 'worker.activity', 'answer.delta',
   'job.accepted', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro',
   'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started',
 ];
@@ -293,7 +295,7 @@ interface Stream { es: EventSource | null; seen: Set<number>; timer: number | nu
 const streams = new Map<string, Stream>();
 
 function patchJob(id: string, f: (d: JobData) => JobData) {
-  const cur = jobData.value[id] ?? { j: null, events: [], log: [], activity: {} };
+  const cur = jobData.value[id] ?? { j: null, events: [], log: [], activity: {}, draft: '' };
   jobData.value = { ...jobData.value, [id]: f(cur) };
 }
 
@@ -301,7 +303,8 @@ export async function refreshJob(id: string) {
   try {
     const j = await getJson<JobState>('/jobs/' + encodeURIComponent(id));
     const was = jobData.value[id]?.j;
-    patchJob(id, (d) => ({ ...d, j }));
+    // Once the job ended, the final answer (in `j`) replaces the draft.
+    patchJob(id, (d) => ({ ...d, j, draft: j.isTerminal ? '' : d.draft }));
     noteTransition(summaryOf(j));
     if (was && !was.isTerminal && j.isTerminal) { refreshJobs(); refreshHeader(); }
     if (j.status === 'completed' && was && was.status !== 'completed') announce(
@@ -342,6 +345,12 @@ function onFrame(id: string, type: string, e: MessageEvent) {
       const sub: string | undefined = f.subtaskId;
       const a = f.data as WorkerActivity | undefined;
       if (sub && a?.tool) patchJob(id, (d) => ({ ...d, activity: { ...d.activity, [sub]: a } }));
+      return;
+    }
+    if (type === 'answer.delta') {
+      const delta = f.data as AnswerDelta | undefined;
+      if (!delta) return;
+      patchJob(id, (d) => ({ ...d, draft: delta.reset ? '' : d.draft + (delta.text ?? '') }));
       return;
     }
     // Worker and test output goes to the log only.
