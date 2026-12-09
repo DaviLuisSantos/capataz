@@ -112,6 +112,21 @@ public sealed class CoreHarness : IAsyncDisposable
         new FakeWorkerOptions { Name = "fake-slow", FileName = "slow.txt", Delay = TimeSpan.FromMinutes(5) },
     ];
 
+    /// <summary>Three workers for a race: fake-a, fake-b and fake-c write a.txt, b.txt and c.txt.</summary>
+    public static FakeWorkerOptions[] RaceWorkers() =>
+    [
+        new FakeWorkerOptions { Name = "fake-a", FileName = "a.txt" },
+        new FakeWorkerOptions { Name = "fake-b", FileName = "b.txt" },
+        new FakeWorkerOptions { Name = "fake-c", FileName = "c.txt" },
+    ];
+
+    /// <summary>Gives each worker its own model family, <c>family-&lt;name&gt;</c>, in <see cref="Options"/>.</summary>
+    public void SetModelFamilies(params string[] workers)
+    {
+        foreach (var worker in workers)
+            Options.Workers[worker] = new WorkerEntryOptions { ModelFamily = $"family-{worker}" };
+    }
+
     public static async Task<CoreHarness> CreateAsync(int maxConcurrency = 2, params FakeWorkerOptions[] extraWorkers)
     {
         var harness = new CoreHarness([.. DefaultWorkers(), .. extraWorkers], maxConcurrency);

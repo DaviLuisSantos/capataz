@@ -77,9 +77,29 @@ public sealed class JobService(
             Error("prompt", "A prompt is required.");
         // The test command is optional: without one the job skips the final verification and ends "completed, unverified".
 
+        var settings = options?.Value ?? new CapatazOptions();
         var planOnly = request.PlanOnly ?? false;
         if (planOnly && request.Question == true)
             Error("question", "A question cannot be plan-only.");
+
+        // A race runs the whole request on several model families at once: it only makes sense for a change that is
+        // planned by nobody and has no model chosen.
+        var race = request.Race;
+        if (race is { } contestants)
+        {
+            var max = settings.Race.MaxContestants;
+            if (contestants < 2 || contestants > max)
+                Error("race", $"race must be between 2 and {max}.");
+            else if (planOnly)
+                Error("race", "A race cannot be plan-only.");
+            else if (request.Question == true)
+                Error("race", "A race cannot be a question.");
+            else if (request.SkipPlan == false)
+                Error("race", "A race does not plan: it cannot be combined with a plan.");
+            else if (!string.IsNullOrWhiteSpace(request.Model))
+                Error("race", "A race chooses its own models: it cannot be combined with a model.");
+        }
+        var racing = race is not null;
 
         // A continuation starts from the integration branch of a finished job and inherits its repo, commands and workers.
         // A finished question, or a job that changed no file, has no integration branch: only its repo (and the base it
@@ -150,7 +170,6 @@ public sealed class JobService(
         if (errors.Count > 0)
             throw new JobValidationException(errors);
 
-        var settings = options?.Value ?? new CapatazOptions();
         // Pull and push are done by the server itself: no router, lead or worker. Like a question, such a job leaves
         // nothing to build on; the commands are kept to verify what gets pushed.
         if (settings.GitSync && !planOnly && request.Question != true
@@ -185,6 +204,30 @@ public sealed class JobService(
             cited = IssueReader.References(previous?.Prompt);
         var issues = issueReader is null ? null : await issueReader.ReadAsync(repoRoot!, cited, ct).ConfigureAwait(false);
 
+        // How big the first prompt is: a worker whose context window cannot hold it is not offered, unless the request
+        // named the workers.
+        var promptTokens = TokenEstimator.ForJob(
+            request.Prompt!, conversation?.Text, issues, request.Question == true ? settings.Lead.RepoMapMaxChars : 0,
+            settings.ContextRouting);
+        int? routingTokens = given is null ? promptTokens : null;
+
+        // The contestants: one worker per model family, the cheapest families first. Only workers named by the request
+        // limit the pool (a continuation does not inherit them). No router, advisor or bandit has a say.
+        if (race is { } size)
+        {
+            IReadOnlyList<string> pool = request.AllowedWorkers is { Count: > 0 } ? allowed : [.. catalog.All.Select(e => e.Name)];
+            var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude ?? false, ct, promptTokens)
+                .ConfigureAwait(false);
+            var picks = RaceRoster.Pick(eligible, size);
+            if (picks is null)
+            {
+                var listed = eligible.Count == 0 ? "nenhum" : string.Join(", ", eligible.Select(e => e.Name));
+                Error("race", $"--race {size} precisa de {size} workers de famílias diferentes; elegíveis: {listed}.");
+                throw new JobValidationException(errors);
+            }
+            allowed = [.. picks.Select(e => e.Name)];
+        }
+
         // The rule advisor costs no call. In shadow it is only recorded; in hybrid it decides high-confidence prompts; when on, it takes the router's place.
         // "bandit" decides question and plan as hybrid does, and then the bandit picks worker and model.
         var advisorMode = settings.Router.Advisor?.Trim();
@@ -193,11 +236,11 @@ public sealed class JobService(
         var advisorHybrid = advisorBandit || string.Equals(advisorMode, AdvisorHybrid, StringComparison.OrdinalIgnoreCase);
         // Carrying out an earlier plan has several steps: unless the request says otherwise, the lead splits it. A request
         // that names only direct workers cannot be planned.
-        var executesPlan = !planOnly && request.SkipPlan is null && request.Question != true && previous is not null
+        var executesPlan = !planOnly && !racing && request.SkipPlan is null && request.Question != true && previous is not null
             && (given is null || allowed.Any(name => !catalog.Get(name).Direct))
             && PlanExecutionRequest.Matches(request.Prompt!, previous.Prompt);
         var askedSkipPlan = executesPlan ? false : request.SkipPlan;
-        var advising = !planOnly
+        var advising = !planOnly && !racing
             && (advisorOn || advisorHybrid || string.Equals(advisorMode, AdvisorShadow, StringComparison.OrdinalIgnoreCase));
         var previousWorker = PreviousWorkerOf(previous);
         var read = advising ? await ReadSignalsAsync(repoRoot!, ct).ConfigureAwait(false) : RouteSignals.Empty;
@@ -205,7 +248,7 @@ public sealed class JobService(
             IReadOnlyList<string> names, bool autoWorkers) =>
             SuggestAsync(
                 new AdvisorInput(request.Prompt!, conversation?.Text, [], read, previousWorker), names, autoWorkers,
-                request.ForceClaude ?? false, settings.Router.WarnAtPercent, ct);
+                request.ForceClaude ?? false, settings.Router.WarnAtPercent, routingTokens, ct);
 
         // Recorded over every worker, even when the request names some: it is compared with what was chosen.
         var advice = advising
@@ -221,12 +264,15 @@ public sealed class JobService(
 
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
         RouteDecision? route = null;
-        if (router is not null && settings.Router.Enabled && !planOnly
+        if (router is not null && settings.Router.Enabled && !planOnly && !racing
             && (request.Question is null || askedSkipPlan is null || request.AllowedWorkers is not { Count: > 0 }))
         {
             // A direct worker (`claude`) is never part of a plan, so it is not offered when the request asks for one.
+            // Workers named by the request are never dropped for their window; the others are, when the prompt is too big.
             IReadOnlyList<string> candidates = given is not null ? allowed
-                : [.. catalog.All.Where(e => askedSkipPlan != false || !e.Direct).Select(e => e.Name)];
+                : [.. ContextFit.Filter(
+                        [.. catalog.All.Where(e => askedSkipPlan != false || !e.Direct)], routingTokens, settings.ContextRouting)
+                    .Fit.Select(e => e.Name)];
             if (advisorOn)
             {
                 var (suggestion, usable) = await Advise(candidates, autoWorkers: given is null).ConfigureAwait(false);
@@ -251,27 +297,30 @@ public sealed class JobService(
         }
 
         // A question only reads the repository: it never plans, verifies or escalates. Asking for a plan means a change.
-        var question = request.Question ?? (askedSkipPlan != false && route?.Question == true);
+        var question = !racing && (request.Question ?? (askedSkipPlan != false && route?.Question == true));
 
         // Without a router, the classifier skips planning for small single-action requests (and then also retries them
         // through the lead if they fail). A plan-only job exists to produce a plan, so it is never skipped.
         var autoSkipped = route is null
+            && !racing
             && !question
             && askedSkipPlan is null
             && !planOnly
             && (options?.Value.Lead.AutoSkipPlan ?? false)
             && PlanHeuristic.ShouldSkipPlan(request.Prompt!, out _);
         // A direct worker chosen by the router always runs directly.
-        var skipPlan = question
+        // A race has one subtask per contestant and no plan; a loser is not retried through the lead.
+        var skipPlan = racing || question
             || (askedSkipPlan
                 ?? (route is null ? autoSkipped : !route.Plan || (given is null && catalog.Get(route.Worker).Direct)));
         // A routed change that runs directly is retried through the lead if it fails.
-        var escalateOnFailure = !question && (request.EscalateOnFailure
+        var escalateOnFailure = !racing && !question && (request.EscalateOnFailure
             ?? (route is null ? autoSkipped : skipPlan && (given is null || request.SkipPlan is null)));
 
-        if (given is null)
+        if (given is null && !racing)
         {
-            IReadOnlyList<string> chosen = !skipPlan ? DefaultWorkers : [route?.Worker ?? "dsh"];
+            // The default workers that cannot hold the prompt are left out.
+            IReadOnlyList<string> chosen = !skipPlan ? FitNames(DefaultWorkers, routingTokens, settings) : [route?.Worker ?? "dsh"];
             allowed = ResolveWorkers(chosen, Error);
             if (errors.Count > 0)
                 throw new JobValidationException(errors);
@@ -296,7 +345,7 @@ public sealed class JobService(
                 Exit = ClaudeRouter.ExitOf(question, !skipPlan),
             };
         }
-        else if (model is not null || effort is not null)
+        else if (!racing && (model is not null || effort is not null))
         {
             // The decision is what carries model and effort to the worker.
             decision = new RouteDecision(question, allowed[0], model, effort, !skipPlan, ExplicitRequestReason, RuleRouter.Source,
@@ -311,8 +360,8 @@ public sealed class JobService(
             var apply = advisorBandit && decision.AutoWorkers && model is null && !forceClaude
                 && !catalog.Get(decision.Worker).Direct;
             decision = await WithBanditAsync(
-                decision, given is null ? DefaultWorkers : allowed, read, repoRoot!, request.Prompt!.Length, apply,
-                forceClaude, ct).ConfigureAwait(false);
+                decision, given is null ? FitNames(DefaultWorkers, routingTokens, settings) : allowed, read, repoRoot!,
+                request.Prompt!.Length, apply, forceClaude, routingTokens, ct).ConfigureAwait(false);
             // A direct job runs on its only allowed worker.
             if (skipPlan && decision.Bandit is { Applied: true })
                 allowed = [decision.Worker];
@@ -327,6 +376,12 @@ public sealed class JobService(
             testCommand ??= test;
             buildCommand ??= build;
         }
+
+        // A bug fix must come with a test that fails on the base commit; the check never fails the job.
+        var reproTest = !planOnly && !question && testCommand is not null
+            && (request.ReproTest
+                ?? (string.Equals(settings.Repro.Mode?.Trim(), "auto", StringComparison.OrdinalIgnoreCase)
+                    && BugFixDetector.IsBugFix(request.Prompt!, issues)));
 
         var job = new JobCreated(
             repoRoot!,
@@ -347,9 +402,19 @@ public sealed class JobService(
             Behind: behind,
             Issues: issues,
             Advice: advice,
-            Review: request.Review == true);
+            Review: request.Review == true,
+            Race: race,
+            PromptTokens: promptTokens,
+            ReproTest: reproTest);
         return await CreateFromAsync(job, ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The names of <paramref name="names"/> whose context window holds the prompt. Never empty when
+    /// <paramref name="names"/> is not: with none that fits, the one with the largest window stays.
+    /// </summary>
+    private IReadOnlyList<string> FitNames(IReadOnlyList<string> names, int? promptTokens, CapatazOptions settings) =>
+        [.. ContextFit.Filter([.. names.Select(catalog.Get)], promptTokens, settings.ContextRouting).Fit.Select(e => e.Name)];
 
     /// <summary>
     /// <paramref name="decision"/> with the bandit's trace and, when <paramref name="apply"/>, with the worker and model
@@ -357,13 +422,13 @@ public sealed class JobService(
     /// </summary>
     private async Task<RouteDecision> WithBanditAsync(
         RouteDecision decision, IReadOnlyList<string> names, RouteSignals read, string repoPath, int promptChars,
-        bool apply, bool forceClaude, CancellationToken ct)
+        bool apply, bool forceClaude, int? promptTokens, CancellationToken ct)
     {
         if (bandit is null)
             return decision;
         try
         {
-            var (eligible, _) = await catalog.EligibleAsync(names, forceClaude, ct).ConfigureAwait(false);
+            var (eligible, _) = await catalog.EligibleAsync(names, forceClaude, ct, promptTokens).ConfigureAwait(false);
             var trace = await bandit.SuggestAsync(
                 eligible, read, ArmStatistics.RepoKey(repoPath), decision.Question ? "question" : "change", promptChars,
                 apply, Random.Shared, ct).ConfigureAwait(false);
@@ -411,12 +476,12 @@ public sealed class JobService(
     /// </summary>
     private async Task<(AdvisorSuggestion Suggestion, IReadOnlyList<WorkerEntry> Usable)> SuggestAsync(
         AdvisorInput input, IReadOnlyList<string> names, bool autoWorkers, bool forceClaude, double warnAtPercent,
-        CancellationToken ct)
+        int? promptTokens, CancellationToken ct)
     {
         IReadOnlyList<WorkerEntry> usable;
         try
         {
-            var (eligible, excluded) = await catalog.EligibleAsync(names, forceClaude, ct).ConfigureAwait(false);
+            var (eligible, excluded) = await catalog.EligibleAsync(names, forceClaude, ct, promptTokens).ConfigureAwait(false);
             usable = autoWorkers
                 ? eligible
                 : names.Where(name => !excluded.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)

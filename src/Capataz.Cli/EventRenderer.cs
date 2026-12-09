@@ -78,6 +78,16 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.BudgetBlocked:
                 return $"budget blocked ({Str(p, "kind")}): {Str(p, "action")}"
                     + (Str(p, "fromWorker") is { Length: > 0 } source ? $" {source} -> {Str(p, "toWorker")}" : "");
+            case JobEventTypes.RaceStarted:
+                return $"race started: {string.Join(", ", Items(p, "contestants").Select(c => $"{Str(c, "worker")} ({Str(c, "family")})"))}";
+            case JobEventTypes.RaceFinished:
+                return (Str(p, "winner") is { Length: > 0 } winner
+                    ? $"race finished: winner {winner}"
+                    : "race finished: no winner")
+                    + (Str(p, "reason") is { Length: > 0 } why ? $" ({why})" : "");
+            case JobEventTypes.JobRepro:
+                return $"repro check: {Str(p, "outcome")}"
+                    + (Str(p, "message") is { Length: > 0 } msg ? $" - {msg.ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.JobCompleted:
                 return Bool(p, "planOnly") ? "plan ready" : "job completed";
             case JobEventTypes.JobFailed:
@@ -151,6 +161,15 @@ public sealed class EventRenderer(TextWriter output)
 
     private static int Count(JsonElement p, string name) =>
         p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array ? v.GetArrayLength() : 0;
+
+    private static List<JsonElement> Items(JsonElement p, string name)
+    {
+        var list = new List<JsonElement>();
+        if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array)
+            foreach (var item in v.EnumerateArray())
+                if (item.ValueKind == JsonValueKind.Object) list.Add(item);
+        return list;
+    }
 
     private static List<string> Strings(JsonElement p, string name)
     {

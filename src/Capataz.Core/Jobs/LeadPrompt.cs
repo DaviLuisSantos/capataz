@@ -37,6 +37,8 @@ public static class LeadPrompt
         sb.AppendLine("- When a behaviour changes or gains an option, search for every public entry point that has it (overloads, single-item and batch variants, interfaces) and every document that describes it, and include them: each caller must be able to reach both the new and the previous behaviour.");
         sb.AppendLine("- Code that calls user-supplied code (hook, observer, callback) while someone waits for an answer needs a stated time limit and what happens when it throws or exceeds it.");
         sb.AppendLine($"- Pick \"worker\" only from this list: {string.Join(", ", request.AllowedWorkers)}. The list is ordered from the cheapest to the most expensive worker; prefer the cheapest one that can do the subtask.");
+        if (request.ReproTest)
+            sb.AppendLine("- This job is a bug fix: the test that reproduces the bug stays in the SAME subtask as the fix, never in a separate one.");
         if (!string.IsNullOrWhiteSpace(request.Signals))
             sb.AppendLine(request.Signals.TrimEnd());
         sb.AppendLine("- Workers only edit files. They do not run tests, builds or any command that compiles or executes the project; verification happens afterwards.");

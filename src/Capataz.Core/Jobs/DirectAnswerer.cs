@@ -54,7 +54,7 @@ public sealed class DirectAnswerer(
     {
         if (job.Decision is not { } decision
             || !job.AllowedWorkers.Contains(decision.Worker, StringComparer.OrdinalIgnoreCase)
-            || !await CanAnswerAsync(decision.Worker, job.ForceClaude, ct).ConfigureAwait(false))
+            || !await CanAnswerAsync(decision.Worker, job.ForceClaude, job.PromptTokens, ct).ConfigureAwait(false))
             return null;
 
         var head = await _git.RunAsync(job.RepoPath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
@@ -70,7 +70,7 @@ public sealed class DirectAnswerer(
 
         // A budget swap may pick a worker that needs a checkout of its own.
         var route = choice.Route;
-        if (!await CanAnswerAsync(route.Worker, job.ForceClaude, ct).ConfigureAwait(false)
+        if (!await CanAnswerAsync(route.Worker, job.ForceClaude, job.PromptTokens, ct).ConfigureAwait(false)
             || workers.Find(route.Worker) is not { } worker)
             return null;
 
@@ -172,10 +172,12 @@ public sealed class DirectAnswerer(
 
         try
         {
-            var eligibility = await catalog.EligibleAsync(pool, job.ForceClaude, ct).ConfigureAwait(false);
-            return eligibility.Eligible.Any(e => !string.Equals(e.Name, failedWorker, StringComparison.OrdinalIgnoreCase))
+            var eligibility = await catalog.EligibleAsync(pool, job.ForceClaude, ct, job.PromptTokens).ConfigureAwait(false);
+            return eligibility.Eligible.Any(e => !string.Equals(e.Name, failedWorker, StringComparison.OrdinalIgnoreCase)
+                    && ContextFit.Fits(e, job.PromptTokens, options.Value.ContextRouting))
                 || eligibility.Excluded.Any(x => !string.Equals(x.Name, failedWorker, StringComparison.OrdinalIgnoreCase)
-                    && x.Reason is not WorkerExclusions.NotRegistered and not WorkerExclusions.NoExecutable and not WorkerExclusions.CircuitOpen);
+                    && x.Reason is not WorkerExclusions.NotRegistered and not WorkerExclusions.NoExecutable
+                        and not WorkerExclusions.CircuitOpen and not WorkerExclusions.ContextTooSmall);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
@@ -184,13 +186,14 @@ public sealed class DirectAnswerer(
     }
 
     /// <summary>Quota and budget never remove the only candidate, so this is about being able to run at all.</summary>
-    private async Task<bool> CanAnswerAsync(string worker, bool forceClaude, CancellationToken ct)
+    private async Task<bool> CanAnswerAsync(string worker, bool forceClaude, int? promptTokens, CancellationToken ct)
     {
-        if (!catalog.Get(worker).AnswersInPlace)
+        var entry = catalog.Get(worker);
+        if (!entry.AnswersInPlace || !ContextFit.Fits(entry, promptTokens, options.Value.ContextRouting))
             return false;
         try
         {
-            var eligibility = await catalog.EligibleAsync([worker], forceClaude, ct).ConfigureAwait(false);
+            var eligibility = await catalog.EligibleAsync([worker], forceClaude, ct, promptTokens).ConfigureAwait(false);
             return eligibility.Eligible.Any(e => string.Equals(e.Name, worker, StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

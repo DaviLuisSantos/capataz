@@ -3,6 +3,7 @@ using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workers;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
@@ -22,9 +23,11 @@ public sealed record ScheduleResult(
 /// </summary>
 public sealed class JobScheduler(
     ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null,
-    IWorkerCatalog? catalog = null, IWorkerHealth? health = null, WorktreeManager? worktrees = null)
+    IWorkerCatalog? catalog = null, IWorkerHealth? health = null, WorktreeManager? worktrees = null,
+    IOptions<CapatazOptions>? options = null)
 {
     private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, budget: budget);
+    private readonly ContextRoutingOptions _context = options?.Value.ContextRouting ?? new ContextRoutingOptions();
 
     /// <param name="alreadySucceeded">Subtasks of a resumed job that finished before the interruption; they are not run again.</param>
     /// <param name="context">The earlier conversation of the thread, given to every subtask; null for a first job.</param>
@@ -89,7 +92,8 @@ public sealed class JobScheduler(
                         job.Question,
                         repoMap,
                         Context: context,
-                        WholeJob: plan.Subtasks.Count == 1);
+                        WholeJob: plan.Subtasks.Count == 1,
+                        ReproTest: job.ReproTest);
                     running[StartAsync(request, job, ct)] = id;
                 }
             }
@@ -211,9 +215,17 @@ public sealed class JobScheduler(
                 Route = choice.Route,
             };
 
+            // Contestants of a race each run once, on the worker they were given: no swap, no failover, no repair.
+            var race = job.Race is > 1;
+            var tokens = Math.Max(job.PromptTokens ?? 0, TokenEstimator.Estimate(SubtaskPrompt.Build(request), _context.CharsPerToken));
+
             var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (IsCircuitOpen(request.Subtask.Worker, request.Model)
-                && await TryPickFallbackAsync(request, job, tried, null, ct).ConfigureAwait(false) is { } preSwap)
+            // The size is tested first: IsCircuitOpen reserves the probe of a half-open circuit.
+            var tooSmall = !race && job.Decision?.AutoWorkers == true && WorkerTooSmall(request.Subtask.Worker, tokens);
+            var current = tooSmall ? catalog!.Get(request.Subtask.Worker).MaxContextTokens : null;
+            if (!race
+                && (tooSmall || IsCircuitOpen(request.Subtask.Worker, request.Model))
+                && await TryPickFallbackAsync(request, job, tried, current, tokens, ct).ConfigureAwait(false) is { } preSwap)
             {
                 tried.Add(request.Subtask.Worker);
                 request = request with
@@ -229,7 +241,7 @@ public sealed class JobScheduler(
             while (true)
             {
                 outcome = await runner.RunAsync(request, ct).ConfigureAwait(false);
-                if (outcome.Succeeded || ct.IsCancellationRequested || !ShouldFailover(outcome, job) || tried.Count >= MaxFailovers)
+                if (outcome.Succeeded || race || ct.IsCancellationRequested || !ShouldFailover(outcome, job) || tried.Count >= MaxFailovers)
                     break;
 
                 // After a context overflow only a worker with a larger window is worth trying.
@@ -237,7 +249,7 @@ public sealed class JobScheduler(
                     ? catalog?.Get(request.Subtask.Worker).MaxContextTokens
                     : null;
                 tried.Add(request.Subtask.Worker);
-                var fallback = await TryPickFallbackAsync(request, job, tried, largerThan, ct).ConfigureAwait(false);
+                var fallback = await TryPickFallbackAsync(request, job, tried, largerThan, tokens, ct).ConfigureAwait(false);
                 if (fallback is null)
                     break;
 
@@ -258,7 +270,7 @@ public sealed class JobScheduler(
             // No other worker took over an empty account: a repair would only reach Claude for a subtask that never ran.
             if (!outcome.Succeeded && !ct.IsCancellationRequested && IsOutOfCredit(outcome))
                 return new Attempt(outcome, null, WorkerFailures.OutOfCredit);
-            if (outcome.Succeeded || job.Question || !IsRepairable(outcome) || ct.IsCancellationRequested)
+            if (outcome.Succeeded || race || job.Question || !IsRepairable(outcome) || ct.IsCancellationRequested)
                 return new Attempt(outcome, null);
             return new Attempt(await RepairAsync(request, outcome, ct).ConfigureAwait(false), null);
         }
@@ -278,9 +290,14 @@ public sealed class JobScheduler(
     /// </summary>
     private bool IsCircuitOpen(string worker, string? model) => health is not null && !health.TryAcquire(worker, model);
 
+    /// <summary>True when the worker declares a context window that cannot hold the prompt.</summary>
+    private bool WorkerTooSmall(string worker, int tokens) =>
+        catalog is not null && !ContextFit.Fits(catalog.Get(worker), tokens, _context);
+
     /// <param name="largerThan">Context window the candidate must exceed; a candidate of unknown size is accepted.</param>
+    /// <param name="promptTokens">Estimated size of the prompt; candidates whose window cannot hold it are left out.</param>
     private async Task<PolicyChoice?> TryPickFallbackAsync(
-        SubtaskRunRequest request, JobCreated job, HashSet<string> tried, int? largerThan, CancellationToken ct)
+        SubtaskRunRequest request, JobCreated job, HashSet<string> tried, int? largerThan, int? promptTokens, CancellationToken ct)
     {
         if (catalog is null)
             return null;
@@ -297,7 +314,7 @@ public sealed class JobScheduler(
         Eligibility eligibility;
         try
         {
-            eligibility = await catalog.EligibleAsync(rawPool, job.ForceClaude, ct).ConfigureAwait(false);
+            eligibility = await catalog.EligibleAsync(rawPool, job.ForceClaude, ct, promptTokens).ConfigureAwait(false);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
