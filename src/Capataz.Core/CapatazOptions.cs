@@ -89,6 +89,12 @@ public sealed class CapatazOptions
 
     public CriticOptions Critic { get; set; } = new();
 
+    public RaceOptions Race { get; set; } = new();
+
+    public ContextRoutingOptions ContextRouting { get; set; } = new();
+
+    public ReproOptions Repro { get; set; } = new();
+
     public Dictionary<string, AcpWorkerOptions> AcpWorkers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public List<WebhookNotifierOptions> Notifiers { get; set; } = [];
@@ -133,6 +139,28 @@ public sealed class CriticOptions
     public bool AutoRepairBlocking { get; set; } = false;
     public int TimeoutSeconds { get; set; } = 120;
     public int MaxDiffChars { get; set; } = 24000;
+}
+
+public sealed class RaceOptions
+{
+    public int MaxContestants { get; set; } = 3;
+    public bool UseCritic { get; set; } = true;
+}
+
+public sealed class ContextRoutingOptions
+{
+    public bool Enabled { get; set; } = true;
+    public double CharsPerToken { get; set; } = 3.5;
+    public double SafetyFactor { get; set; } = 1.25;
+    public int ReserveTokens { get; set; } = 24000;
+    public int PromptOverheadChars { get; set; } = 4000;
+}
+
+public sealed class ReproOptions
+{
+    /// <summary>auto or off.</summary>
+    public string Mode { get; set; } = "auto";
+    public bool HoldOnCompileError { get; set; } = false;
 }
 
 public sealed class AcpWorkerOptions

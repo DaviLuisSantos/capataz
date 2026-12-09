@@ -29,4 +29,19 @@ public sealed class JobVerifier(Verifier verifier, IEventStore store, IOptions<C
             .ConfigureAwait(false);
         return result;
     }
+
+    /// <summary>Same as <see cref="VerifyAsync"/>, in the worktree <c>job-{id8}-{slot}</c>, writing no event.</summary>
+    public async Task<VerificationResult> VerifyQuietAsync(string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct)
+    {
+        var repair = options.Value.Repair;
+        var verifyPath = paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}-{slot}");
+        var result = await verifier.VerifyAsync(
+            repoPath, commit, verifyPath, command,
+            TimeSpan.FromSeconds(repair.JobVerifyTimeoutSeconds),
+            _ => ValueTask.CompletedTask,
+            ct).ConfigureAwait(false);
+
+        var tail = repair.OutputTailLines > 0 ? result.OutputTail.TakeLast(repair.OutputTailLines).ToArray() : [];
+        return result with { OutputTail = tail };
+    }
 }

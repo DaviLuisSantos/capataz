@@ -237,9 +237,11 @@ public sealed class ModelPolicy(
         if (pool.Count == 0)
             return null;
 
-        var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude, ct).ConfigureAwait(false);
+        var promptTokens = await JobPromptTokensAsync(request.JobId).ConfigureAwait(false);
+        var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude, ct, promptTokens).ConfigureAwait(false);
         var failed = Family(catalog.Get(request.PlannedWorker));
         return eligible
+            .Where(e => ContextFit.Fits(e, promptTokens, Current.ContextRouting))
             .Where(e => !e.Direct && !Is(e.Name, ClaudeName) && e.CheapRepair && !skip.Contains(e.Name))
             .Where(e => !otherFamilyOnly || !Is(Family(e), failed))
             .OrderBy(e => Is(Family(e), failed))
@@ -306,6 +308,17 @@ public sealed class ModelPolicy(
         var events = await store.ReadAsync(jobId, 0, CancellationToken.None).ConfigureAwait(false);
         return events.Count > 0 && events[0].Type == JobEventTypes.JobCreated
             ? events[0].GetPayload<JobCreated>().Decision
+            : null;
+    }
+
+    /// <summary>The prompt size estimated when the job was created; null without one.</summary>
+    private async Task<int?> JobPromptTokensAsync(string jobId)
+    {
+        if (store is null)
+            return null;
+        var events = await store.ReadAsync(jobId, 0, CancellationToken.None).ConfigureAwait(false);
+        return events.Count > 0 && events[0].Type == JobEventTypes.JobCreated
+            ? events[0].GetPayload<JobCreated>().PromptTokens
             : null;
     }
 

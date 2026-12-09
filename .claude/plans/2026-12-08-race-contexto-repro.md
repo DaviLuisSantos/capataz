@@ -57,7 +57,7 @@ public sealed record ReproChecked(string Outcome, IReadOnlyList<string> TestFile
   - `ContextRoutingOptions { bool Enabled = true; double CharsPerToken = 3.5; double SafetyFactor = 1.25; int ReserveTokens = 24000; int PromptOverheadChars = 4000; }`
   - `ReproOptions { string Mode = "auto" /* auto|off */; bool HoldOnCompileError = false; }`
 - `Config/RepoConfig.cs`: `IReadOnlyList<string>? TestFilePatterns = null`.
-- `Jobs/JobVerifier.cs` (já implementado): `Task<VerificationResult> VerifyQuietAsync(string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct)`: worktree `job-{id8}-{slot}`, timeout `Repair.JobVerifyTimeoutSeconds`, saída cortada como no `VerifyAsync`, nenhum evento.
+- `Jobs/JobVerifier.cs` (criado na T1; o plano dizia que já existia): `Task<VerificationResult> VerifyQuietAsync(string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct)`: worktree `job-{id8}-{slot}`, timeout `Repair.JobVerifyTimeoutSeconds`, saída cortada como no `VerifyAsync`, nenhum evento.
 
 **APIs criadas na Onda 1** (consumidas depois):
 ```csharp
@@ -87,11 +87,11 @@ public sealed class RaceArbiter(JobVerifier verifier, WorktreeManager worktrees,
 ```
 
 ## Ondas
-- [ ] Onda 0: T1 | verificação: `dotnet build Capataz.sln && dotnet test Capataz.sln --no-build` | correções: 0
-- [ ] Onda 1: T2, T3, T4, T5, T6 | verificação: `dotnet build Capataz.sln && dotnet test Capataz.sln --no-build` | correções: 0
-- [ ] Onda 2: T7, T8, T9, T10, T11 | verificação: `dotnet build Capataz.sln && dotnet test Capataz.sln --no-build` | correções: 0
-- [ ] Onda 3: T12, T13 | verificação: `dotnet build Capataz.sln && dotnet test Capataz.sln --no-build` | correções: 0
-- [ ] Onda 4: T14 | verificação: `dotnet build Capataz.sln && dotnet test Capataz.sln --no-build` | correções: 0
+- [x] Onda 0: T1 ✓ | verificação: `dotnet build Capataz.sln && dotnet test Capataz.sln --no-build` | correções: 0
+- [x] Onda 1: T2 ✓, T3 ✓, T4 ✓, T5 ✓, T6 ✓ | verificação: `dotnet build Capataz.sln && dotnet test Capataz.sln --no-build` | correções: 1
+- [x] Onda 2: T7 ✓, T8 ✓, T9 ✓, T10 ✓, T11 ✓ | verificação: `dotnet build Capataz.sln && dotnet test Capataz.sln --no-build` | correções: 0
+- [x] Onda 3: T12 ✓, T13 ✓ | verificação: `dotnet build Capataz.sln && dotnet test Capataz.sln --no-build` | correções: 0
+- [x] Onda 4: T14 ✓ | verificação: `dotnet build Capataz.sln && dotnet test Capataz.sln --no-build` | correções: 0
 
 ## T1
 - O que: criar os Contratos da Onda 0. Sem mudar comportamento, exceto os defaults de `MaxContextTokens`. Testes: `JobCreated` antigo (sem os campos novos) desserializa; `VerifyQuietAsync` com dois slots em paralelo.
@@ -227,3 +227,11 @@ public sealed class RaceArbiter(JobVerifier verifier, WorktreeManager worktrees,
 
 ## Bloqueios
 (vazio)
+
+## Resultado
+Status: concluído
+Turnos: 18 de 35
+Correções por onda: Onda 0: 0, Onda 1: 1, Onda 2: 0, Onda 3: 0, Onda 4: 0
+Tarefas que precisaram de correção: T3 (sonnet/medium): literais C# sem escape ('\' e quebra de linha real em string) e teste com caminho que casa `**/*Test.cs`; T5 (sonnet/high): falha "sem alteração" classificada como not_run e teste sem plan.created; T6 (sonnet/medium): teste lia `allowedWorkers` omitido quando null
+Tarefas bloqueadas: nenhuma
+Observações: `JobVerifier.VerifyQuietAsync` não existia (o plano dizia que sim) e foi criado na T1. `**/*Test.cs` sem diferenciar maiúsculas também casa `latest.cs`/`contest.cs` (falso positivo possível na reprodução).

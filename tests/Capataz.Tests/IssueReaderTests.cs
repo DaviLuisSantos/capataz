@@ -23,6 +23,19 @@ public sealed class IssueReaderTests
     }
 
     [Fact]
+    public void Writes_labels_only_when_there_are_some()
+    {
+        var withLabels = IssueReader.Format(
+            """{"number":5,"title":"T","state":"OPEN","body":"b","comments":[],"labels":[{"name":"bug"},{"name":"ui"}]}""");
+        var without = IssueReader.Format("""{"number":5,"title":"T","state":"OPEN","body":"b","comments":[],"labels":[]}""");
+        var absent = IssueReader.Format("""{"number":5,"title":"T","state":"OPEN","body":"b","comments":[]}""");
+
+        Assert.Equal("### #5 T (OPEN)\nLabels: bug, ui\nb".Replace("\n", Environment.NewLine), withLabels);
+        Assert.Equal("### #5 T (OPEN)\nb".Replace("\n", Environment.NewLine), without);
+        Assert.Equal(without, absent);
+    }
+
+    [Fact]
     public async Task A_missing_cli_is_reported_instead_of_failing()
     {
         var reader = new IssueReader("capataz-no-such-gh");

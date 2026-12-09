@@ -191,6 +191,8 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
         // on where it needs it), and a budget refusal must never reach the real Codex as a reserve lead.
         builder.UseSetting("Capataz:Lead:AutoSkipPlan", "false");
         builder.UseSetting("Capataz:Lead:Fallback", "");
+        // The repro check would change the flow of the tests that fix a "bug"; ReproDetectionTests turns it on.
+        builder.UseSetting("Capataz:Repro:Mode", "off");
         foreach (var (key, value) in Settings)
             builder.UseSetting(key, value);
         builder.ConfigureServices(services =>

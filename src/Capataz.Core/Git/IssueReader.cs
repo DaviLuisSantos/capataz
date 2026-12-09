@@ -52,7 +52,7 @@ public sealed partial class IssueReader(string executable = "gh")
             var spec = new ProcessSpec
             {
                 FileName = exe,
-                Arguments = ["issue", "view", number.ToString(), "--json", "number,title,state,body,comments"],
+                Arguments = ["issue", "view", number.ToString(), "--json", "number,title,state,body,comments,labels"],
                 WorkingDirectory = repo,
                 Environment = new Dictionary<string, string?> { ["GH_PROMPT_DISABLED"] = "1" },
             };
@@ -87,6 +87,12 @@ public sealed partial class IssueReader(string executable = "gh")
         var issue = doc.RootElement;
         var text = new StringBuilder();
         text.AppendLine($"### #{issue.GetProperty("number").GetInt32()} {Text(issue, "title")} ({Text(issue, "state")})");
+        if (issue.TryGetProperty("labels", out var labels) && labels.ValueKind == JsonValueKind.Array)
+        {
+            var names = labels.EnumerateArray().Select(l => Text(l, "name")).Where(n => n.Length > 0).ToList();
+            if (names.Count > 0)
+                text.AppendLine($"Labels: {string.Join(", ", names)}");
+        }
         text.AppendLine(Text(issue, "body"));
         if (issue.TryGetProperty("comments", out var comments) && comments.ValueKind == JsonValueKind.Array)
         {

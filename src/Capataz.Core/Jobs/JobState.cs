@@ -111,6 +111,15 @@ public sealed record JobState
     public AdvisorSuggestion? Advice { get; init; }
     public bool Review { get; init; }
     public CriticReview? ReviewResult { get; init; }
+    /// <summary>The result of the race between workers, when the job ran one.</summary>
+    public RaceFinished? Race { get; init; }
+    /// <summary>How many contestants the race had.</summary>
+    public int? RaceSize { get; init; }
+    /// <summary>The check that the reproduction test fails before the fix.</summary>
+    public ReproChecked? Repro { get; init; }
+    /// <summary>The estimated size of the prompt, used to route by context window.</summary>
+    public int? PromptTokens { get; init; }
+    public bool ReproTest { get; init; }
 }
 
 public static class JobProjection
@@ -159,6 +168,9 @@ public static class JobProjection
         var directCost = 0m;
         string? directPartial = null;
         JobAutoMerged? autoMerge = null;
+        RaceFinished? race = null;
+        int? raceSize = created.Race;
+        ReproChecked? repro = null;
 
         // Events written before routes were recorded carry none.
         void AddRoute(string target, RouteResolution? route)
@@ -275,6 +287,24 @@ public static class JobProjection
                 continue;
             }
 
+            if (e.Type == JobEventTypes.RaceStarted)
+            {
+                raceSize = e.GetPayload<RaceStarted>().Contestants.Count;
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.RaceFinished)
+            {
+                race = e.GetPayload<RaceFinished>();
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.JobRepro)
+            {
+                repro = e.GetPayload<ReproChecked>();
+                continue;
+            }
+
             if (e.Type == JobEventTypes.CriticFinished)
             {
                 reviewResult = e.GetPayload<CriticFinished>().Review;
@@ -366,10 +396,12 @@ public static class JobProjection
         var routing = created.Decision?.Usage;
         if (routing?.Tokens is not null) tokens = tokens.Add(routing.Tokens);
 
-        var noChanges = !created.Question && status == JobStatus.Completed && subtasks.Count > 0 && subtasks.All(s => s.NoChanges);
+        // With a race winner only the winning subtask counts.
+        var counted = race?.Winner is { } winnerId ? subtasks.Where(s => s.Id == winnerId).ToList() : subtasks;
+        var noChanges = !created.Question && status == JobStatus.Completed && counted.Count > 0 && counted.All(s => s.NoChanges);
         // With several subtasks each reason names its own.
-        var partials = subtasks.Where(s => s.Partial is not null)
-            .Select(s => subtasks.Count > 1 ? $"{s.Id}: {s.Partial}" : s.Partial)
+        var partials = counted.Where(s => s.Partial is not null)
+            .Select(s => counted.Count > 1 ? $"{s.Id}: {s.Partial}" : s.Partial)
             .ToList();
         if (directPartial is not null)
             partials.Add(directPartial);
@@ -409,6 +441,11 @@ public static class JobProjection
             Plan = plan,
             Review = created.Review,
             ReviewResult = reviewResult,
+            Race = race,
+            RaceSize = raceSize,
+            Repro = repro,
+            PromptTokens = created.PromptTokens,
+            ReproTest = created.ReproTest,
             AddedDependencies = added,
             PlanAttempts = attempts,
             Subtasks = subtasks,
