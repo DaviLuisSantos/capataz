@@ -84,7 +84,16 @@ public sealed class EventRenderer(TextWriter output)
                 return (Str(p, "winner") is { Length: > 0 } winner
                     ? $"race finished: winner {winner}"
                     : "race finished: no winner")
-                    + (Str(p, "reason") is { Length: > 0 } why ? $" ({why})" : "");
+                    + (Str(p, "reason") is { Length: > 0 } why ? $" ({why})" : "")
+                    + (Str(p, "layer") is { Length: > 0 } layer ? $" [layer: {layer}]" : "");
+            case JobEventTypes.ScoutFinished:
+                return Bool(p, "ok")
+                    ? $"scout {Str(p, "worker")}: {Int(p, "files")} file(s){Cost(p, "costUsd")}, {Duration(Long(p, "durationMs"))}"
+                    : $"scout {Str(p, "worker")} failed{(Str(p, "reason") is { Length: > 0 } scoutWhy ? $": {scoutWhy.ReplaceLineEndings(" ")}" : "")}";
+            case JobEventTypes.WaveReviewed:
+                return $"wave review{(Str(p, "critic") is { Length: > 0 } waveCritic ? $" ({waveCritic})" : "")}: {Int(p, "blocking")} blocking"
+                    + (Bool(p, "repaired") ? ", repaired" : "")
+                    + (Str(p, "reason") is { Length: > 0 } waveWhy ? $" - {waveWhy.ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.JobRepro:
                 return $"repro check: {Str(p, "outcome")}"
                     + (Str(p, "message") is { Length: > 0 } msg ? $" - {msg.ReplaceLineEndings(" ")}" : "");

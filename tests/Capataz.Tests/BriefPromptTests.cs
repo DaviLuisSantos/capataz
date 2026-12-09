@@ -1,0 +1,57 @@
+using Capataz.Core.Jobs;
+
+namespace Capataz.Tests;
+
+public sealed class BriefPromptTests
+{
+    private static SubtaskRunRequest Req(Subtask s, string? build = "dotnet build", int timeout = 600, string? handoff = null, bool question = false) =>
+        new("job", s, "repo", "do the job", "main", "abc", "br", [], build, timeout, Question: question, Handoff: handoff);
+
+    private static Subtask Sub(IReadOnlyList<string>? decisions = null, IReadOnlyList<string>? files = null) =>
+        new("A", "Title", "Desc", files ?? ["src/a.cs"], [], "it works", "dsh", Decisions: decisions);
+
+    [Fact]
+    public void Full_brief_has_every_section()
+    {
+        var p = SubtaskPrompt.Build(Req(Sub(["use Foo"]), handoff: "## Scout handoff\nfiles: x"));
+        Assert.Contains("## Decisions already made", p);
+        Assert.Contains("- use Foo", p);
+        Assert.Contains("Edit ONLY these files; if another file is needed, stop and say which", p);
+        Assert.Contains("dotnet build", p);
+        Assert.Contains("finish criterion", p);
+        Assert.Contains("10 minutes", p);
+        Assert.Contains("at most 5 lines", p);
+        Assert.Contains("## Scout handoff", p);
+    }
+
+    [Fact]
+    public void Optional_sections_are_absent_when_not_in_the_request()
+    {
+        var p = SubtaskPrompt.Build(Req(Sub(), build: null, timeout: 0));
+        Assert.DoesNotContain("Decisions already made", p);
+        Assert.DoesNotContain("Verification command", p);
+        Assert.DoesNotContain("Time limit", p);
+        Assert.DoesNotContain("Scout handoff", p);
+    }
+
+    [Fact]
+    public void Question_prompt_has_no_write_brief()
+    {
+        var p = SubtaskPrompt.Build(Req(Sub(["x"]), handoff: "H", question: true));
+        Assert.DoesNotContain("Decisions already made", p);
+        Assert.DoesNotContain("Edit ONLY", p);
+        Assert.DoesNotContain("at most 5 lines", p);
+    }
+
+    [Fact]
+    public void Lead_prefix_carries_the_effort_rules_before_the_dynamic_header()
+    {
+        var p = LeadPrompt.Build(new LeadRequest("r", "do it", ["dsh"], null, null));
+        var header = p.IndexOf(LeadPrompt.DynamicSectionHeader, StringComparison.Ordinal);
+        foreach (var rule in new[] { "\"decisions\"", "closed list", "ONE subtask", "Effort rules" })
+        {
+            var i = p.IndexOf(rule, StringComparison.Ordinal);
+            Assert.True(i >= 0 && i < header, rule);
+        }
+    }
+}

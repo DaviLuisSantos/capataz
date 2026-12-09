@@ -271,6 +271,10 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 - [x] Fila persistente. ✅ 27/11 (#10): tarefa de `/tasks` ainda na fila volta a ela no restart. Um job em execução
   continua falhando como `interrupted`, e `POST /jobs/{id}/resume` o retoma.
 - [x] Servidor MCP. ✅ 08/12: `capataz mcp` (`222ab70`).
+- [x] P1 do orquestrador. ✅ 09/12: seletor da corrida em camadas (teste de reprodução, testes adicionados, tamanho do diff
+  com `Race:TieTolerance`, juiz de empate de outra família), scout opcional por subtarefa (`Scout`, `--scout`), revisor de
+  onda (`WaveReview`), brief completo (`decisions`, arquivos fechados, regras de esforço) e sobreposição de pastas no
+  validador de plano. Contagem de testes: 1673 (1666 passam, 7 ignorados).
 - [ ] Enviar tarefa de uma máquina para outra; cliente desktop.
 - [ ] Conferir se o nome Capataz está livre no NuGet antes de publicar como `dotnet tool`.
 

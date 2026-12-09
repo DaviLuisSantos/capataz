@@ -31,7 +31,7 @@ public sealed record SubtaskState
 }
 
 /// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2).</summary>
-public sealed record CostByRole(decimal Lead, decimal Workers, decimal Escalation, decimal Repair);
+public sealed record CostByRole(decimal Lead, decimal Workers, decimal Escalation, decimal Repair, decimal Scout = 0m);
 
 public sealed record JobRoute(string Target, RouteResolution Route);
 
@@ -129,6 +129,12 @@ public sealed record JobState
     /// <summary>The estimated size of the prompt, used to route by context window.</summary>
     public int? PromptTokens { get; init; }
     public bool ReproTest { get; init; }
+    /// <summary>The job ran a read-only scout before its subtasks.</summary>
+    public bool Scout { get; init; }
+    /// <summary>What each scout run reported.</summary>
+    public IReadOnlyList<ScoutFinished> Scouts { get; init; } = [];
+    /// <summary>What the wave reviews of the subtasks found.</summary>
+    public IReadOnlyList<WaveReviewed> WaveReviews { get; init; } = [];
 }
 
 public static class JobProjection
@@ -155,7 +161,7 @@ public static class JobProjection
                 req.AllowedWorkers ?? [], req.BaseRef ?? "HEAD", "", req.PlanOnly ?? false,
                 req.ForceClaude ?? false, req.SkipPlan ?? false, req.EscalateOnFailure ?? false,
                 ContinuesFrom: req.ContinuesFrom, Question: req.Question ?? false, Review: req.Review ?? false,
-                Race: req.Race, ReproTest: req.ReproTest ?? false);
+                Race: req.Race, ReproTest: req.ReproTest ?? false, Scout: req.Scout ?? false);
         }
 
         var status = createdEvent is null ? JobStatus.Preparing : JobStatus.Planning;
@@ -180,6 +186,9 @@ public static class JobProjection
         IReadOnlyList<string> lastTestOutput = [];
         var repairCost = 0m;
         var escalationCost = 0m;
+        var scoutCost = 0m;
+        var scouts = new List<ScoutFinished>();
+        var waveReviews = new List<WaveReviewed>();
         var repairTokens = ZeroTokens;
         string? escalatedTo = null;
         string? answer = null;
@@ -230,6 +239,20 @@ public static class JobProjection
                 if (rf.Rung >= 2) escalationCost += rf.CostUsd ?? 0m;
                 else repairCost += rf.CostUsd ?? 0m;
                 if (rf.Tokens is not null) repairTokens = repairTokens.Add(rf.Tokens);
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.ScoutFinished)
+            {
+                var sf = e.GetPayload<ScoutFinished>();
+                scoutCost += sf.CostUsd;
+                scouts.Add(sf);
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.WaveReviewed)
+            {
+                waveReviews.Add(e.GetPayload<WaveReviewed>());
                 continue;
             }
 
@@ -495,14 +518,17 @@ public static class JobProjection
             Repro = repro,
             PromptTokens = created.PromptTokens,
             ReproTest = created.ReproTest,
+            Scout = created.Scout,
+            Scouts = scouts,
+            WaveReviews = waveReviews,
             AddedDependencies = added,
             PlanAttempts = attempts,
             Subtasks = subtasks,
             Tokens = tokens,
             LeadCostUsd = leadCost,
             WorkerCostUsd = workerCost,
-            EstimatedCostUsd = leadCost + workerCost + repairCost + escalationCost,
-            CostByRole = new CostByRole(leadCost, workerCost, escalationCost, repairCost),
+            EstimatedCostUsd = leadCost + workerCost + repairCost + escalationCost + scoutCost,
+            CostByRole = new CostByRole(leadCost, workerCost, escalationCost, repairCost, scoutCost),
             IntegrationBranch = integrationBranch,
             IntegrationCommit = integrationCommit,
             AutoMerge = autoMerge,

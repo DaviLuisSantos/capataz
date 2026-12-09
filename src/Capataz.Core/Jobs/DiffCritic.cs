@@ -117,8 +117,8 @@ public sealed class DiffCritic(
             {
                 case "codex":
                     (rawJson, tokens) = viaAppServer
-                        ? await RunCodexAppServerAsync(appServer!, request.RepoPath, prompt, critic.Model, timeout, ct).ConfigureAwait(false)
-                        : await RunCodexAsync(exe!, request.RepoPath, prompt, critic.Model, timeout, ct).ConfigureAwait(false);
+                        ? await RunCodexAppServerAsync(appServer!, request.RepoPath, prompt, ReviewSchema, critic.Model, timeout, ct).ConfigureAwait(false)
+                        : await RunCodexAsync(exe!, request.RepoPath, prompt, ReviewSchema, critic.Model, timeout, ct).ConfigureAwait(false);
                     if (tokens is not null && o.CodexPrice is { } price)
                         cost = PriceCalculator.Cost(
                             price,
@@ -128,10 +128,10 @@ public sealed class DiffCritic(
                             _time.GetUtcNow());
                     break;
                 case "claude":
-                    (rawJson, tokens, cost) = await RunClaudeAsync(exe!, request.RepoPath, prompt, critic.Model ?? o.Lead.Model, timeout, ct).ConfigureAwait(false);
+                    (rawJson, tokens, cost) = await RunClaudeAsync(exe!, request.RepoPath, prompt, ReviewSchema, critic.Model ?? o.Lead.Model, timeout, ct).ConfigureAwait(false);
                     break;
                 case "dsh":
-                    (rawJson, tokens, cost) = await RunDshAsync(exe!, request.RepoPath, prompt, o.Dsh.Price, timeout, ct).ConfigureAwait(false);
+                    (rawJson, tokens, cost) = await RunDshAsync(exe!, request.RepoPath, prompt, ReviewSchema, o.Dsh.Price, timeout, ct).ConfigureAwait(false);
                     break;
                 default:
                     rawJson = null;
@@ -223,7 +223,65 @@ public sealed class DiffCritic(
         }
     }
 
-    private static readonly string[] GeneratedFileNames = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"];
+    /// <summary>
+    /// Runs <paramref name="prompt"/> read-only on one specific provider ("codex", "claude" or "dsh") and returns the
+    /// raw answer asked to match <paramref name="schema"/>. Null when the provider cannot run (circuit open, budget
+    /// spent, executable missing), timed out or failed: it never throws.
+    /// </summary>
+    internal async Task<string?> RunReadOnlyAsync(
+        string provider, string repoPath, string prompt, string schema, CancellationToken ct)
+    {
+        var o = options.Value;
+        var critic = o.Critic;
+        provider = provider.Trim().ToLowerInvariant();
+        try
+        {
+            if (!await CanRunAsync(provider, ct).ConfigureAwait(false))
+                return null;
+
+            var isCriticProvider = string.Equals(provider, critic.Provider?.Trim(), StringComparison.OrdinalIgnoreCase);
+            var model = isCriticProvider ? critic.Model : null;
+            var exeName = isCriticProvider && !string.IsNullOrWhiteSpace(critic.Executable)
+                ? critic.Executable!
+                : provider switch
+                {
+                    "codex" => o.CodexExecutable,
+                    "claude" => o.Lead.Executable,
+                    "dsh" => o.Dsh.Executable,
+                    _ => provider,
+                };
+            var viaAppServer = appServer is not null && provider == "codex";
+            var exe = ExecutableResolver.Resolve(exeName);
+            if (exe is null && !viaAppServer)
+            {
+                logger?.LogInformation("Read-only run skipped: executable '{Exe}' for provider '{Provider}' not found.", exeName, provider);
+                return null;
+            }
+
+            var timeout = TimeSpan.FromSeconds(Math.Max(5, critic.TimeoutSeconds));
+            using var lease = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
+            switch (provider)
+            {
+                case "codex":
+                    return viaAppServer
+                        ? (await RunCodexAppServerAsync(appServer!, repoPath, prompt, schema, model, timeout, ct).ConfigureAwait(false)).Raw
+                        : (await RunCodexAsync(exe!, repoPath, prompt, schema, model, timeout, ct).ConfigureAwait(false)).Raw;
+                case "claude":
+                    return (await RunClaudeAsync(exe!, repoPath, prompt, schema, model ?? o.Lead.Model, timeout, ct).ConfigureAwait(false)).Raw;
+                case "dsh":
+                    return (await RunDshAsync(exe!, repoPath, prompt, schema, o.Dsh.Price, timeout, ct).ConfigureAwait(false)).Raw;
+                default:
+                    return null;
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger?.LogWarning(ex, "Read-only run ({Provider}) failed.", provider);
+            return null;
+        }
+    }
+
+    private static readonly string[] GeneratedFileNames =["package-lock.json", "pnpm-lock.yaml", "yarn.lock"];
 
     /// <summary>
     /// The diff without lockfiles and generated files (build output, minified or bundled assets, hunks that say
@@ -401,10 +459,10 @@ public sealed class DiffCritic(
     }
 
     private static async Task<(string? Raw, TokenUsage? Tokens)> RunCodexAppServerAsync(
-        CodexAppServerClient client, string repoPath, string prompt, string? model, TimeSpan timeout, CancellationToken ct)
+        CodexAppServerClient client, string repoPath, string prompt, string schema, string? model, TimeSpan timeout, CancellationToken ct)
     {
         var sb = new StringBuilder(prompt);
-        sb.AppendLine().AppendLine("Respond ONLY with a single JSON object matching this schema:").AppendLine(ReviewSchema);
+        sb.AppendLine().AppendLine("Respond ONLY with a single JSON object matching this schema:").AppendLine(schema);
         var settings = string.IsNullOrWhiteSpace(model) ? null : new WorkerSettings(model);
         var turn = await client.RunTurnAsync(
             RealPath.Resolve(repoPath), sb.ToString(), readOnly: true, settings,
@@ -413,14 +471,14 @@ public sealed class DiffCritic(
     }
 
     private static async Task<(string? Raw, TokenUsage? Tokens)> RunCodexAsync(
-        string exe, string repoPath, string prompt, string? model, TimeSpan timeout, CancellationToken ct)
+        string exe, string repoPath, string prompt, string schema, string? model, TimeSpan timeout, CancellationToken ct)
     {
         var id = Guid.NewGuid().ToString("N");
         var schemaPath = Path.Combine(Path.GetTempPath(), $"capataz-critic-schema-{id}.json");
         var outputPath = Path.Combine(Path.GetTempPath(), $"capataz-critic-out-{id}.json");
         try
         {
-            await File.WriteAllTextAsync(schemaPath, ReviewSchema, ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(schemaPath, schema, ct).ConfigureAwait(false);
             var repo = RealPath.Resolve(repoPath);
             var args = new List<string>
             {
@@ -450,9 +508,9 @@ public sealed class DiffCritic(
     }
 
     private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunClaudeAsync(
-        string exe, string repoPath, string prompt, string? model, TimeSpan timeout, CancellationToken ct)
+        string exe, string repoPath, string prompt, string schema, string? model, TimeSpan timeout, CancellationToken ct)
     {
-        var args = new List<string> { "-p", "--output-format", "json", "--json-schema", ReviewSchema, "--tools", "", "--safe-mode", "--no-session-persistence" };
+        var args = new List<string> { "-p", "--output-format", "json", "--json-schema", schema, "--tools", "", "--safe-mode", "--no-session-persistence" };
         if (!string.IsNullOrWhiteSpace(model)) { args.Add("--model"); args.Add(model); }
 
         var stdout = new StringBuilder();
@@ -476,10 +534,10 @@ public sealed class DiffCritic(
     }
 
     private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunDshAsync(
-        string exe, string repoPath, string prompt, ModelPrice price, TimeSpan timeout, CancellationToken ct)
+        string exe, string repoPath, string prompt, string schema, ModelPrice price, TimeSpan timeout, CancellationToken ct)
     {
         var sb = new StringBuilder(prompt);
-        sb.AppendLine().AppendLine("Respond ONLY with a single JSON object matching this schema:").AppendLine(ReviewSchema);
+        sb.AppendLine().AppendLine("Respond ONLY with a single JSON object matching this schema:").AppendLine(schema);
         var acc = new DshRunAccumulator(price);
         var result = await ProcessRunner.RunAsync(
             new ProcessSpec

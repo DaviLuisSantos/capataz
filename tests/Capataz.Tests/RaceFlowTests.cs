@@ -40,9 +40,7 @@ public class RaceFlowTests
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await HarnessAsync();
         var (jobId, job) = await CreateRaceAsync(h, repo);
-        var critic = new FakeCritic(request => request.Branch == Branch(jobId, 2)
-            ? new CriticReview(true, "good", [], "codex", 1)
-            : new CriticReview(false, "bad", [new CriticFinding("blocking", "x.txt", "wrong")], "codex", 1));
+        var critic = new FakeCritic(_ => new CriticReview(true, "good", [], "codex", 1));
         var lead = new FakeLead();
 
         await h.CreateJobRunner(lead, critic: critic)
@@ -52,7 +50,10 @@ public class RaceFlowTests
         Assert.Equal(JobStatus.Completed, state.Status);
         Assert.Equal(0, lead.Calls);
         Assert.Equal(3, state.RaceSize);
-        Assert.Equal("race-2", state.Race?.Winner);
+        // The three diffs tie in size and the runner passes no tie judge: the first of the plan wins.
+        Assert.Equal("race-1", state.Race?.Winner);
+        Assert.Equal(RaceArbiter.ReasonRankedBySize, state.Race?.Reason);
+        Assert.Equal(RaceArbiter.LayerSize, state.Race?.Layer);
 
         var events = await h.JobStreamEventsAsync(jobId);
         var plan = events.Single(e => e.Type == JobEventTypes.PlanCreated).GetPayload<PlanCreated>().Plan;
@@ -61,24 +62,23 @@ public class RaceFlowTests
         var started = events.Single(e => e.Type == JobEventTypes.RaceStarted).GetPayload<RaceStarted>();
         Assert.Equal(["family-fake-a", "family-fake-b", "family-fake-c"], started.Contestants.Select(c => c.Family));
 
-        // The critic reviewed each contestant once; the winner's review is reused, not asked for again.
-        Assert.Equal(3, critic.Calls.Count);
-        Assert.True(state.ReviewResult?.Approved);
-        Assert.Single(events, e => e.Type == JobEventTypes.CriticFinished);
+        // The critic no longer reviews each contestant before the ranking.
+        Assert.Empty(critic.Calls);
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.CriticFinished);
 
         var completed = events.Single(e => e.Type == JobEventTypes.JobCompleted).GetPayload<JobCompleted>();
-        Assert.Equal(["race-2"], completed.CompletedSubtasks);
-        Assert.Equal([Branch(jobId, 2)], completed.Branches);
+        Assert.Equal(["race-1"], completed.CompletedSubtasks);
+        Assert.Equal([Branch(jobId, 1)], completed.Branches);
         Assert.NotNull(state.IntegrationCommit);
         var diff = await h.Worktrees.DiffAsync(repo.Path, repo.InitialCommit, state.IntegrationCommit!);
-        Assert.Contains("b.txt", diff);
-        Assert.DoesNotContain("a.txt", diff);
+        Assert.Contains("a.txt", diff);
+        Assert.DoesNotContain("b.txt", diff);
         Assert.DoesNotContain("c.txt", diff);
 
-        Assert.True(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 2)));
-        Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 1)));
+        Assert.True(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 1)));
+        Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 2)));
         Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 3)));
-        Assert.Equal([Branch(jobId, 1), Branch(jobId, 3)], state.Race!.DiscardedBranches.OrderBy(b => b, StringComparer.Ordinal));
+        Assert.Equal([Branch(jobId, 2), Branch(jobId, 3)], state.Race!.DiscardedBranches.OrderBy(b => b, StringComparer.Ordinal));
     }
 
     [Fact]
@@ -135,7 +135,7 @@ public class RaceFlowTests
         var first = state.Race.Entries.Single(e => e.SubtaskId == "race-1");
         Assert.NotEqual(RaceStatuses.Passed, first.Status);
         Assert.NotNull(first.Detail);
-        Assert.Equal(2, critic.Calls.Count);
+        Assert.Empty(critic.Calls);
         Assert.NotNull(state.IntegrationCommit);
         var diff = await h.Worktrees.DiffAsync(repo.Path, repo.InitialCommit, state.IntegrationCommit!);
         Assert.Contains("b.txt", diff);
@@ -154,12 +154,9 @@ public class RaceFlowTests
         var before = await h.Scheduler.RunAsync(jobId, plan with { Subtasks = [plan.Subtasks[0]] }, job, 60, CancellationToken.None)
             .WaitAsync(TestTimeout);
         Assert.True(before.Succeeded);
-        var critic = new FakeCritic(request => request.Branch == Branch(jobId, 1)
-            ? new CriticReview(true, "good", [], "codex", 1)
-            : new CriticReview(false, "bad", [new CriticFinding("blocking", "x.txt", "wrong")], "codex", 1));
         var lead = new FakeLead();
 
-        await h.CreateJobRunner(lead, critic: critic)
+        await h.CreateJobRunner(lead)
             .RunAsync(jobId, job, CancellationToken.None, CancellationToken.None, new JobResume(plan, ["race-1"]))
             .WaitAsync(TestTimeout);
 

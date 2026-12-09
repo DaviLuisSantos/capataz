@@ -111,6 +111,10 @@ public sealed class CapatazOptions
 
     public RaceOptions Race { get; set; } = new();
 
+    public ScoutOptions Scout { get; set; } = new();
+
+    public WaveReviewOptions WaveReview { get; set; } = new();
+
     public ContextRoutingOptions ContextRouting { get; set; } = new();
 
     public ReproOptions Repro { get; set; } = new();
@@ -176,6 +180,28 @@ public sealed class RaceOptions
 {
     public int MaxContestants { get; set; } = 3;
     public bool UseCritic { get; set; } = true;
+
+    /// <summary>Diffs whose size differs by up to this fraction count as a tie.</summary>
+    public double TieTolerance { get; set; } = 0.2;
+
+    public bool ReproPerCandidate { get; set; } = true;
+}
+
+public sealed class ScoutOptions
+{
+    public bool Enabled { get; set; } = false;
+
+    /// <summary>Null = the cheapest read-only worker of the policy.</summary>
+    public string? Worker { get; set; } = null;
+
+    public int TimeoutSeconds { get; set; } = 180;
+    public int MaxHandoffChars { get; set; } = 4000;
+}
+
+public sealed class WaveReviewOptions
+{
+    public bool Enabled { get; set; } = false;
+    public int MinSubtasks { get; set; } = 2;
 }
 
 public sealed class ContextRoutingOptions

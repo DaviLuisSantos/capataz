@@ -35,6 +35,8 @@ public static class JobEventTypes
     public const string RaceStarted = "race.started";
     public const string RaceFinished = "race.finished";
     public const string JobRepro = "job.repro";
+    public const string ScoutFinished = "scout.finished";
+    public const string WaveReviewed = "wave.reviewed";
     public const string JobAccepted = "job.accepted";
     public const string JobMerged = "job.merged";
     public const string JobDiscarded = "job.discarded";
@@ -69,7 +71,12 @@ public sealed record JobCreated(
     bool Review = false,
     int? Race = null,
     int? PromptTokens = null,
-    bool ReproTest = false);
+    bool ReproTest = false,
+    bool Scout = false);
+
+public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
+
+public sealed record WaveReviewed(string SubtaskId, string? Critic, int Blocking, bool Repaired, string? Reason);
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError, RouteResolution? Route = null);
 
@@ -180,7 +187,7 @@ public sealed record RaceStarted(IReadOnlyList<RaceContestant> Contestants);
 public sealed record RaceEntry(string SubtaskId, string Worker, string Branch, string Status, string? Detail,
     CriticReview? Review = null, IReadOnlyList<string>? OutputTail = null);
 
-public sealed record RaceFinished(string? Winner, string Reason, IReadOnlyList<RaceEntry> Entries, IReadOnlyList<string> DiscardedBranches);
+public sealed record RaceFinished(string? Winner, string Reason, IReadOnlyList<RaceEntry> Entries, IReadOnlyList<string> DiscardedBranches, string? Layer = null);
 
 public static class RaceStatuses
 {

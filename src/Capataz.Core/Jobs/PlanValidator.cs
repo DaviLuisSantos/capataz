@@ -66,7 +66,7 @@ public static class PlanValidator
             {
                 var a = subtasks[i];
                 var b = subtasks[j];
-                var shared = Normalize(a.Files).Intersect(Normalize(b.Files), StringComparer.Ordinal).FirstOrDefault();
+                var shared = Normalize(a.Files).FirstOrDefault(fa => Normalize(b.Files).Any(fb => Overlaps(fa, fb)));
                 if (shared is null) continue;
                 if (Reaches(deps, a.Id, b.Id) || Reaches(deps, b.Id, a.Id)) continue;
                 deps[b.Id].Add(a.Id);
@@ -90,6 +90,17 @@ public static class PlanValidator
 
     private static IEnumerable<string> Normalize(IReadOnlyList<string> files) =>
         files.Select(NormalizePath).Where(f => f.Length > 0);
+
+    /// <summary>True when the paths are equal, or one is a folder (ends with "/") that contains the other.</summary>
+    public static bool Overlaps(string a, string b)
+    {
+        var x = NormalizePath(a);
+        var y = NormalizePath(b);
+        if (x.Length == 0 || y.Length == 0) return false;
+        if (x == y) return true;
+        return (x.EndsWith('/') && y.StartsWith(x, StringComparison.Ordinal))
+            || (y.EndsWith('/') && x.StartsWith(y, StringComparison.Ordinal));
+    }
 
     private static string NormalizePath(string path)
     {

@@ -157,6 +157,9 @@ public sealed class LiveRenderer(TextWriter output, bool live)
             case JobEventTypes.JobDiscarded:
             case JobEventTypes.PlanApproved:
             case JobEventTypes.CriticFinished:
+            case JobEventTypes.ScoutFinished:
+            case JobEventTypes.WaveReviewed:
+            case JobEventTypes.RaceFinished:
                 var buffer = new StringWriter();
                 new EventRenderer(buffer).Render(frame);
                 var text = buffer.ToString().TrimEnd('\r', '\n');
@@ -212,6 +215,9 @@ public sealed class LiveRenderer(TextWriter output, bool live)
                 break;
             case JobEventTypes.JobSyncStarted:
                 _status = "sincronizando com a base";
+                break;
+            case JobEventTypes.ScoutFinished:
+                _cost += Dec(p, "costUsd");
                 break;
             case JobEventTypes.CriticStarted:
                 _status = "critico revisando o diff";

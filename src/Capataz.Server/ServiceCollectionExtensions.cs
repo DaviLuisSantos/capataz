@@ -227,7 +227,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IJobEscalator, JobEscalator>();
         services.AddSingleton<DirectAnswerer>();
         services.AddSingleton<GitSyncer>();
-        services.AddSingleton<IDiffCritic>(sp => new DiffCritic(
+        services.AddSingleton(sp => new DiffCritic(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
             sp.GetService<ILogger<DiffCritic>>(),
             sp.GetService<TimeProvider>(),
@@ -235,6 +235,21 @@ public static class ServiceCollectionExtensions
             sp.GetService<IBudgetGuard>(),
             sp.GetService<ProcessSlots>(),
             sp.GetService<CodexAppServerClient>()));
+        services.AddSingleton<IDiffCritic>(sp => sp.GetRequiredService<DiffCritic>());
+        services.AddSingleton<IRaceTieJudge>(sp => new RaceTieJudge(
+            sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            sp.GetRequiredService<DiffCritic>(),
+            sp.GetService<ILogger<RaceTieJudge>>()));
+        services.AddSingleton<IScout>(sp => new Scout(
+            sp.GetRequiredService<IEventStore>(),
+            sp.GetRequiredService<WorkerRegistry>(),
+            sp.GetRequiredService<IWorkerCatalog>(),
+            sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<ILogger<Scout>>(),
+            sp.GetService<IWorkerHealth>(),
+            sp.GetService<IBudgetGuard>(),
+            sp.GetService<ProcessSlots>()));
         services.AddSingleton(sp =>
         {
             var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
@@ -269,7 +284,8 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<ProjectStore>(),
                 sp.GetService<SharedWorktreePool>(),
                 sp.GetRequiredService<TaskEventHub>(),
-                sp.GetRequiredService<IRepoMemoryStore>());
+                sp.GetRequiredService<IRepoMemoryStore>(),
+                sp.GetService<IRaceTieJudge>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
