@@ -3,6 +3,7 @@ using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
 using Capataz.Core.Tasks;
+using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
 
@@ -25,10 +26,11 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
             new SubtaskScheduled(subtask.Id, taskId, subtask.Worker, request.Branch, request.MergeBranches, request.Route),
             new EventScope(request.JobId, null), CancellationToken.None).ConfigureAwait(false);
 
+        var prompt = SubtaskPrompt.Build(request);
         await store.AppendAsync(taskId, EventTypes.TaskCreated,
             new TaskCreated(
                 request.RepoPath,
-                SubtaskPrompt.Build(request),
+                prompt,
                 subtask.Worker,
                 string.IsNullOrWhiteSpace(request.BuildCommand) ? null : request.BuildCommand,
                 request.TimeoutSeconds,
@@ -40,7 +42,8 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
                 request.Model,
                 request.Effort),
             new EventScope(request.JobId, subtask.Id), CancellationToken.None).ConfigureAwait(false);
-        queue.Enqueue(taskId);
+        // A question answers someone waiting at the screen: it goes ahead of batch work.
+        queue.Enqueue(taskId, WorkerPrompts.IsReadOnly(prompt) ? TaskPriority.Interactive : TaskPriority.Batch);
 
         await WaitForTerminalAsync(taskId, subscription.Reader, ct).ConfigureAwait(false);
 

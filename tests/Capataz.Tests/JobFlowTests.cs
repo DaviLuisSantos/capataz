@@ -61,12 +61,13 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         Lead.Enqueue(P(S("A", "fake")));
 
         var created = await CreateJobAsync(repo.Path, ["fake"], planOnly: true);
-        Assert.Equal(JobStatus.Planning, created.Status);
+        // POST /jobs answers while the job is still preparing; job.accepted comes before job.created.
+        Assert.Equal(JobStatus.Preparing, created.Status);
         Assert.True(created.PlanOnly);
 
         var frames = await _client.ReadJobEventsAsync(created.Id);
         Assert.Equal(
-            [JobEventTypes.JobCreated, JobEventTypes.PlanRequested, JobEventTypes.PlanCreated, JobEventTypes.JobCompleted],
+            [JobEventTypes.JobAccepted, JobEventTypes.JobCreated, JobEventTypes.PlanRequested, JobEventTypes.PlanCreated, JobEventTypes.JobCompleted],
             frames.DurableTypes());
 
         var job = await _client.WaitForJobTerminalAsync(created.Id);
@@ -150,7 +151,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
 
         Assert.Equal(
         [
-            JobEventTypes.JobCreated, JobEventTypes.PlanRequested, JobEventTypes.PlanRequested,
+            JobEventTypes.JobAccepted, JobEventTypes.JobCreated, JobEventTypes.PlanRequested, JobEventTypes.PlanRequested,
             JobEventTypes.PlanRejected, JobEventTypes.JobFailed,
         ], frames.DurableTypes());
         Assert.Equal(2, Lead.Calls);

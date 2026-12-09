@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.Text;
 using Capataz.Core.Budget;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
+using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -43,7 +45,8 @@ public sealed class JobRunner(
     IssueReader? issueReader = null,
     IDiffCritic? critic = null,
     BranchMerger? merger = null,
-    ProjectStore? projects = null)
+    ProjectStore? projects = null,
+    SharedWorktreePool? sharedWorktrees = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -58,7 +61,12 @@ public sealed class JobRunner(
     /// <param name="ct">Cancelled by a user cancel or by the shutdown.</param>
     /// <param name="shutdown">Tells a shutdown apart from a user cancel.</param>
     /// <param name="resume">Set when an interrupted job runs again: its saved plan is reused and finished subtasks are kept.</param>
-    public async Task RunAsync(string jobId, JobCreated job, CancellationToken ct, CancellationToken shutdown, JobResume? resume = null)
+    /// <param name="conversation">
+    /// The earlier jobs of the thread when whoever prepared the job already built them; null = built here.
+    /// </param>
+    public async Task RunAsync(
+        string jobId, JobCreated job, CancellationToken ct, CancellationToken shutdown, JobResume? resume = null,
+        Conversation? conversation = null)
     {
         IReadOnlyList<string> completed = resume?.Succeeded ?? [];
         try
@@ -69,9 +77,11 @@ public sealed class JobRunner(
                 return;
             }
 
-            // The earlier jobs of the thread: every worker of this job gets them.
-            var context = (await ConversationBuilder
-                .BuildAsync(store, job.ContinuesFrom, options.Value.ContextMaxChars, ct).ConfigureAwait(false))?.Text;
+            // The earlier jobs of the thread: every worker of this job gets them. Built once; not again when given.
+            conversation ??= string.IsNullOrWhiteSpace(job.ContinuesFrom)
+                ? null
+                : await ConversationBuilder.BuildAsync(store, job.ContinuesFrom, options.Value.ContextMaxChars, ct).ConfigureAwait(false);
+            var context = conversation?.Text;
             // What the lead and the workers read also carries the cited issues; escalation keeps the original request.
             var work = WithIssues(job);
 
@@ -158,8 +168,7 @@ public sealed class JobRunner(
             var race = RaceRoster.Plan(job.Prompt, job.AllowedWorkers);
             await AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, race, [], [])).ConfigureAwait(false);
             var contestants = race.Subtasks
-                .Select(s => new RaceContestant(s.Id, s.Worker,
-                    ModelFamilies.Of(catalog?.Get(s.Worker) ?? WorkerDefaults.Resolve(s.Worker, options.Value), null)))
+                .Select(s => new RaceContestant(s.Id, s.Worker, FamilyOf(s.Worker, options.Value)))
                 .ToList();
             await AppendAsync(jobId, JobEventTypes.RaceStarted, new RaceStarted(contestants)).ConfigureAwait(false);
             return race;
@@ -177,10 +186,24 @@ public sealed class JobRunner(
         string? previousError = null;
 
         var leadPrompt = WithConversation(job.Prompt, context);
-        var repoMap = await RepoMapAsync(job, ct).ConfigureAwait(false);
-        var (workers, workerSignals) = await LeadWorkersAsync(job, ct).ConfigureAwait(false);
+        // The map, the workers and the checkout do not depend on each other.
+        var mapTask = RepoMapAsync(job, ct);
+        var workersTask = LeadWorkersAsync(job, ct);
         // The lead explores the commit the job starts from, which may differ from what the repository has checked out.
-        await using var checkout = await LeadCheckoutAsync(jobId, job, ct).ConfigureAwait(false);
+        var checkoutTask = LeadCheckoutAsync(jobId, job, ct);
+        try
+        {
+            await Task.WhenAll(mapTask, workersTask, checkoutTask).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (checkoutTask.IsCompletedSuccessfully)
+                await checkoutTask.Result.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+        var repoMap = mapTask.Result;
+        var (workers, workerSignals) = workersTask.Result;
+        await using var checkout = checkoutTask.Result;
 
         for (var attempt = 1; attempt <= MaxPlanAttempts; attempt++)
         {
@@ -244,9 +267,27 @@ public sealed class JobRunner(
     {
         var leadOptions = options.Value.Lead;
         return leadOptions.RepoMap
-            ? await RepoMap.BuildAsync(_git, job.RepoPath, job.BaseCommit, leadOptions.RepoMapMaxChars, ct).ConfigureAwait(false)
+            ? await RepoMap.BuildAsync(_git, job.RepoPath, job.BaseCommit, leadOptions.RepoMapMaxChars, ct, leadOptions.RepoMapSymbols)
+                .ConfigureAwait(false)
             : null;
     }
+
+    /// <summary>
+    /// The model family of a worker: the one its options name, else by the model it is configured to run, else its entry's.
+    /// </summary>
+    private string FamilyOf(string worker, CapatazOptions o) =>
+        o.Workers.GetValueOrDefault(worker)?.ModelFamily is { Length: > 0 } family
+            ? family
+            : ModelFamilies.Of(catalog?.Get(worker) ?? WorkerDefaults.Resolve(worker, o), ConfiguredModel(worker, o));
+
+    /// <summary>The model the options set for <paramref name="worker"/>; null when they set none.</summary>
+    private static string? ConfiguredModel(string worker, CapatazOptions o) =>
+        o.Workers.GetValueOrDefault(worker)?.Command?.Model
+        ?? o.Antigravity.Profiles.GetValueOrDefault(worker)?.Model
+        ?? o.AcpWorkers.GetValueOrDefault(worker)?.Model
+        ?? (string.Equals(worker, "dsh", StringComparison.OrdinalIgnoreCase) ? o.Dsh.Model
+            : string.Equals(worker, "claude", StringComparison.OrdinalIgnoreCase) ? o.ClaudeWorker.Model
+            : null);
 
     /// <summary>
     /// The workers offered to the lead, with their quota and history. One that cannot run is left out. When Capataz chose
@@ -307,9 +348,25 @@ public sealed class JobRunner(
         }
     }
 
-    /// <summary>A throwaway checkout of the base commit for the lead; the repository itself when it cannot be made.</summary>
+    /// <summary>
+    /// The base commit checked out for the lead, which only reads it: the repository's shared read-only worktree when it
+    /// is free, else a throwaway checkout, else the repository itself.
+    /// </summary>
     private async Task<LeadCheckout> LeadCheckoutAsync(string jobId, JobCreated job, CancellationToken ct)
     {
+        if (sharedWorktrees is not null)
+        {
+            try
+            {
+                if (await sharedWorktrees.TryAcquireAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false) is { } lease)
+                    return new LeadCheckout(lease.Path, () => lease.DisposeAsync().AsTask());
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Job {JobId}: the shared worktree could not be used; the lead gets its own checkout", jobId);
+            }
+        }
+
         var path = Path.Combine(paths.WorktreesDirectory, $"lead-{jobId[^Math.Min(8, jobId.Length)..]}");
         try
         {
@@ -420,9 +477,16 @@ public sealed class JobRunner(
 
         var winner = plan.Subtasks.First(s => s.Id == winnerId);
         var won = new ScheduleResult(true, false, [winnerId], [JobScheduler.BranchName(jobId, winnerId)], null);
+        var verified = outcome is { WinnerVerification: { } v, WinnerCommit: { Length: > 0 } c } ? new VerifiedCommit(c, v) : null;
         await IntegrateAndFinishAsync(
-            jobId, job, plan with { Subtasks = [winner] }, won, context, ct, shutdown, outcome.WinnerReview).ConfigureAwait(false);
+            jobId, job, plan with { Subtasks = [winner] }, won, context, ct, shutdown, outcome.WinnerReview, verified).ConfigureAwait(false);
     }
+
+    /// <summary>A test run of the job's test command already made on <paramref name="Commit"/>.</summary>
+    private sealed record VerifiedCommit(string Commit, VerificationResult Result);
+
+    /// <summary>What the critic said, or why it said nothing (<paramref name="Skipped"/>; the review is then an empty approval).</summary>
+    private sealed record CriticPass(CriticReview Review, string? Skipped);
 
     /// <summary>A question leaves nothing behind. A failed cleanup is logged and does not change the job's result.</summary>
     private async Task DeleteSubtaskBranchesAsync(string jobId, string repo, Plan plan)
@@ -460,9 +524,12 @@ public sealed class JobRunner(
     /// once) and writes the terminal event. Branches are never deleted.
     /// </summary>
     /// <param name="priorReview">A review the critic already made of the same diff (a race winner's); it is reused.</param>
+    /// <param name="priorVerification">
+    /// A run of the test command already made (a race winner's); reused when the integration commit is that same commit.
+    /// </param>
     private async Task IntegrateAndFinishAsync(
         string jobId, JobCreated job, Plan plan, ScheduleResult result, string? context, CancellationToken ct, CancellationToken shutdown,
-        CriticReview? priorReview = null)
+        CriticReview? priorReview = null, VerifiedCommit? priorVerification = null)
     {
         var originalPrompt = WithConversation(WithIssues(job).Prompt, context);
         var ordered = TopologicalBranches(jobId, plan, result.Completed);
@@ -510,7 +577,11 @@ public sealed class JobRunner(
         if (!string.IsNullOrWhiteSpace(job.TestCommand))
         {
             var testCommand = job.TestCommand!;
-            var verification = await verifier.VerifyAsync(jobId, job.RepoPath, commit, testCommand, ct).ConfigureAwait(false);
+            // The race winner's tip, integrated as is, was already tested with this command.
+            var verification = priorVerification is { Result.Passed: true } prior
+                && string.Equals(prior.Commit, commit, StringComparison.OrdinalIgnoreCase)
+                    ? await verifier.ReuseAsync(jobId, commit, testCommand, prior.Result).ConfigureAwait(false)
+                    : await verifier.VerifyAsync(jobId, job.RepoPath, commit, testCommand, ct).ConfigureAwait(false);
             if (verification.Cancelled || ct.IsCancellationRequested)
             {
                 await AppendCancelledAsync(jobId, result.Completed, shutdown).ConfigureAwait(false);
@@ -532,55 +603,90 @@ public sealed class JobRunner(
 
                 await EnsureBranchAtAsync(job.RepoPath, branch, repair.Commit, ct).ConfigureAwait(false);
                 commit = repair.Commit;
-                verification = await verifier.VerifyAsync(jobId, job.RepoPath, commit, testCommand, ct).ConfigureAwait(false);
-                if (verification.Cancelled || ct.IsCancellationRequested)
-                {
-                    await AppendCancelledAsync(jobId, result.Completed, shutdown).ConfigureAwait(false);
-                    return;
-                }
-                if (!verification.Passed)
-                {
-                    await FailNeedsHumanAsync(jobId, job, result.Completed, "integration tests still fail after the repair", verification.OutputTail).ConfigureAwait(false);
-                    return;
-                }
+                // A successful repair is one whose commit passed this same command in the repair engine: not run again.
+                await verifier.ReuseAsync(jobId, commit, testCommand, Passed(repair.LastOutput)).ConfigureAwait(false);
             }
         }
 
+        var o = options.Value;
+        var reviewOn = priorReview is not null || (critic is not null && (job.Review || o.Critic.Enabled));
         // A bug fix is expected to bring a test that fails without the fix. It only holds the auto-merge, never fails the job.
-        string? reproHeld = null;
-        if (job.ReproTest && !string.IsNullOrWhiteSpace(job.TestCommand))
+        var reproTask = job.ReproTest && !string.IsNullOrWhiteSpace(job.TestCommand)
+            ? ReproAsync(jobId, job, commit, ct)
+            : Task.FromResult<string?>(null);
+        if (o.Critic.AutoRepairBlocking)
         {
-            var repro = await CheckReproAsync(jobId, job, commit, ct).ConfigureAwait(false);
+            // The critic may change the commit with a repair: the repro check runs first, on the tested commit.
+            await reproTask.ConfigureAwait(false);
             if (ct.IsCancellationRequested)
             {
                 await AppendCancelledAsync(jobId, result.Completed, shutdown).ConfigureAwait(false);
                 return;
             }
-            await AppendAsync(jobId, JobEventTypes.JobRepro, repro).ConfigureAwait(false);
-            reproHeld = repro.Outcome switch
+        }
+        // Otherwise both only read the integrated commit and run at once.
+        var criticTask = reviewOn
+            ? ReviewAsync(jobId, job, branch, originalPrompt, defaultWorker, ct, priorReview)
+            : Task.FromResult<CriticPass?>(null);
+        await Task.WhenAll(reproTask, criticTask).ConfigureAwait(false);
+        if (ct.IsCancellationRequested)
+        {
+            await AppendCancelledAsync(jobId, result.Completed, shutdown).ConfigureAwait(false);
+            return;
+        }
+        var reproHeld = reproTask.Result;
+        var pass = criticTask.Result;
+
+        var reviewHeld = pass is { Skipped: null, Review.Approved: false };
+        if (reviewHeld && o.Critic.AutoRepairBlocking)
+        {
+            var criticRepair = await RepairForCriticAsync(jobId, job, branch, originalPrompt, defaultWorker, pass!.Review, ct).ConfigureAwait(false);
+            if (criticRepair is not null)
             {
-                ReproOutcomes.NotReproduced => "os testes novos passam sem a correção",
-                ReproOutcomes.NoTests => "nenhum teste de reprodução foi escrito",
-                ReproOutcomes.Error => "a checagem de reprodução não rodou",
-                ReproOutcomes.CompileError when options.Value.Repro.HoldOnCompileError => "os testes novos não compilam sem a correção",
-                _ => null,
-            };
+                commit = criticRepair.Commit!;
+                // The repair engine ran the test command on its commit; the critic then looks once more. Both passing
+                // releases the auto-merge.
+                if (!string.IsNullOrWhiteSpace(job.TestCommand))
+                    await verifier.ReuseAsync(jobId, commit, job.TestCommand!, Passed(criticRepair.LastOutput)).ConfigureAwait(false);
+                var second = await ReviewAsync(jobId, job, branch, originalPrompt, defaultWorker, ct).ConfigureAwait(false);
+                reviewHeld = second is not { Skipped: null, Review.Approved: true };
+            }
         }
 
-        var (finalCommit, review) = await RunCriticAsync(
-            jobId, job, branch, commit, originalPrompt, defaultWorker, ct, priorReview).ConfigureAwait(false);
-        // A fix made for the critic comes after the tests ran, so it still needs them.
         var reasons = new[]
         {
-            review is { Approved: false } || finalCommit != commit ? "the review found problems" : null,
+            reviewHeld ? "the review found problems" : null,
             reproHeld,
         }.Where(r => r is not null).ToList();
         var held = reasons.Count == 0 ? null : string.Join("; ", reasons);
-        commit = finalCommit;
         await AutoMergeAsync(jobId, job, branch, result.Completed, held, ct).ConfigureAwait(false);
 
         await AppendAsync(jobId, JobEventTypes.JobCompleted,
             new JobCompleted(false, result.Completed, result.Branches, branch, commit)).ConfigureAwait(false);
+    }
+
+    /// <summary>A passed run of the test command made elsewhere (by the repair engine), with its last output.</summary>
+    private static VerificationResult Passed(IReadOnlyList<string> outputTail) =>
+        new(true, 0, false, false, TimeSpan.Zero, outputTail);
+
+    /// <summary>
+    /// Checks the repro and writes job.repro; returns why it holds the auto-merge, or null. Writes nothing once the job is
+    /// cancelled (the caller ends it).
+    /// </summary>
+    private async Task<string?> ReproAsync(string jobId, JobCreated job, string commit, CancellationToken ct)
+    {
+        var repro = await CheckReproAsync(jobId, job, commit, ct).ConfigureAwait(false);
+        if (ct.IsCancellationRequested)
+            return null;
+        await AppendAsync(jobId, JobEventTypes.JobRepro, repro).ConfigureAwait(false);
+        return repro.Outcome switch
+        {
+            ReproOutcomes.NotReproduced => "os testes novos passam sem a correção",
+            ReproOutcomes.NoTests => "nenhum teste de reprodução foi escrito",
+            ReproOutcomes.Error => "a checagem de reprodução não rodou",
+            ReproOutcomes.CompileError when options.Value.Repro.HoldOnCompileError => "os testes novos não compilam sem a correção",
+            _ => null,
+        };
     }
 
     /// <summary>
@@ -649,61 +755,80 @@ public sealed class JobRunner(
         await AppendAsync(jobId, JobEventTypes.JobAutoMerge, outcome).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Asks the critic for a review of the branch's diff and writes critic.started and critic.finished. critic.finished is
+    /// always written once started: when the critic gives no review or fails, with an empty approval and the reason in
+    /// Skipped. Null without a critic.
+    /// </summary>
     /// <param name="priorReview">
     /// A review already made of the same diff: it is recorded and acted on without asking the critic again.
     /// </param>
-    private async Task<(string Commit, CriticReview? Review)> RunCriticAsync(
-        string jobId, JobCreated job, string branch, string commit, string originalPrompt, string defaultWorker, CancellationToken ct,
+    private async Task<CriticPass?> ReviewAsync(
+        string jobId, JobCreated job, string branch, string originalPrompt, string defaultWorker, CancellationToken ct,
         CriticReview? priorReview = null)
     {
+        if (priorReview is not null)
+        {
+            await AppendAsync(jobId, JobEventTypes.CriticFinished, new CriticFinished(priorReview)).ConfigureAwait(false);
+            return new CriticPass(priorReview, null);
+        }
+        if (critic is null)
+            return null;
+
         var o = options.Value;
-        var review = priorReview;
-        if (review is null)
+        var provider = DiffCritic.ChooseProvider(defaultWorker, o.Critic, w => FamilyOf(w, o));
+        await AppendAsync(jobId, JobEventTypes.CriticStarted, new CriticStarted(provider, o.Critic.Model)).ConfigureAwait(false);
+        var watch = Stopwatch.StartNew();
+        CriticReview? review;
+        string? skipped;
+        try
         {
-            if (critic is null || (!job.Review && !o.Critic.Enabled))
-                return (commit, null);
-
-            string diff;
-            try
-            {
-                diff = await worktrees.DiffAsync(job.RepoPath, job.BaseCommit, branch, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                logger.LogWarning(ex, "Job {JobId}: could not compute diff for DiffCritic", jobId);
-                return (commit, null);
-            }
-
-            var provider = DiffCritic.ChooseProvider(defaultWorker, o.Critic,
-                w => ModelFamilies.Of(catalog?.Get(w) ?? WorkerDefaults.Resolve(w, o), null));
-            await AppendAsync(jobId, JobEventTypes.CriticStarted, new CriticStarted(provider, o.Critic.Model)).ConfigureAwait(false);
-            review = await critic.ReviewAsync(new CriticRequest(job.RepoPath, originalPrompt, diff, defaultWorker, branch), ct).ConfigureAwait(false);
-            if (review is null)
-                return (commit, null);
+            var diff = await worktrees.DiffAsync(job.RepoPath, job.BaseCommit, branch, ct).ConfigureAwait(false);
+            review = await critic.ReviewAsync(new CriticRequest(job.RepoPath, originalPrompt, diff, defaultWorker, branch), ct)
+                .ConfigureAwait(false);
+            skipped = review is null ? "the critic gave no review" : null;
+        }
+        catch (Exception ex)
+        {
+            var cancelled = ct.IsCancellationRequested;
+            if (!cancelled)
+                logger.LogWarning(ex, "Job {JobId}: the critic could not review the diff", jobId);
+            var empty = new CriticReview(true, "", [], provider, watch.ElapsedMilliseconds);
+            var reason = cancelled ? "cancelled" : $"the critic failed: {ex.Message}";
+            await AppendAsync(jobId, JobEventTypes.CriticFinished, new CriticFinished(empty, reason)).ConfigureAwait(false);
+            if (cancelled)
+                throw;
+            return new CriticPass(empty, reason);
         }
 
-        await AppendAsync(jobId, JobEventTypes.CriticFinished, new CriticFinished(review)).ConfigureAwait(false);
-        if (!review.Approved && o.Critic.AutoRepairBlocking)
-        {
-            var blocking = review.Findings
-                .Where(f => string.Equals(f.Severity, "blocking", StringComparison.OrdinalIgnoreCase))
-                .Select(f => $"[{f.Severity}] {(string.IsNullOrEmpty(f.File) ? "" : f.File + ": ")}{f.Message}")
-                .ToList();
-            if (blocking.Count == 0)
-                blocking.Add(review.Summary);
+        review ??= new CriticReview(true, "", [], provider, watch.ElapsedMilliseconds);
+        await AppendAsync(jobId, JobEventTypes.CriticFinished, new CriticFinished(review, skipped)).ConfigureAwait(false);
+        return new CriticPass(review, skipped);
+    }
 
-            var repair = await repairEngine.RepairAsync(
-                new RepairRequest(
-                    jobId, null, RepairKind.CriticFeedback, job.RepoPath, branch, originalPrompt, defaultWorker,
-                    job.TestCommand ?? "", [], blocking, [], null),
-                logger, ct).ConfigureAwait(false);
-            if (repair.Succeeded && repair.Commit is not null)
-            {
-                await EnsureBranchAtAsync(job.RepoPath, branch, repair.Commit, ct).ConfigureAwait(false);
-                commit = repair.Commit;
-            }
-        }
-        return (commit, review);
+    /// <summary>
+    /// Asks the repair engine to fix the critic's blocking findings on the branch. Returns the successful outcome (its commit
+    /// is the branch's new tip, already tested with the job's test command by the engine), or null.
+    /// </summary>
+    private async Task<RepairOutcome?> RepairForCriticAsync(
+        string jobId, JobCreated job, string branch, string originalPrompt, string defaultWorker, CriticReview review, CancellationToken ct)
+    {
+        var blocking = review.Findings
+            .Where(f => string.Equals(f.Severity, "blocking", StringComparison.OrdinalIgnoreCase))
+            .Select(f => $"[{f.Severity}] {(string.IsNullOrEmpty(f.File) ? "" : f.File + ": ")}{f.Message}")
+            .ToList();
+        if (blocking.Count == 0)
+            blocking.Add(review.Summary);
+
+        var repair = await repairEngine.RepairAsync(
+            new RepairRequest(
+                jobId, null, RepairKind.CriticFeedback, job.RepoPath, branch, originalPrompt, defaultWorker,
+                job.TestCommand ?? "", [], blocking, [], null),
+            logger, ct).ConfigureAwait(false);
+        if (!repair.Succeeded || repair.Commit is null)
+            return null;
+        await EnsureBranchAtAsync(job.RepoPath, branch, repair.Commit, ct).ConfigureAwait(false);
+        return repair;
     }
 
     /// <summary>The repair engine commits on the integration branch itself; this guards the contract.</summary>

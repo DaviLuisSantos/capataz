@@ -38,6 +38,8 @@ public sealed class JobScheduler(
         var order = plan.Subtasks.Select(s => s.Id).ToList();
         var byId = plan.Subtasks.ToDictionary(s => s.Id);
         var topo = TopologicalOrder(plan);
+        // Ready subtasks start along the critical path: the ones that unblock the most work go first.
+        var priority = PriorityOrder(plan);
         var branchOf = plan.Subtasks.ToDictionary(s => s.Id, s => BranchName(jobId, s.Id));
 
         var pending = new HashSet<string>(order);
@@ -76,7 +78,7 @@ public sealed class JobScheduler(
 
             if (firstFailed is null && !cancelled)
             {
-                foreach (var id in order.Where(pending.Contains).ToList())
+                foreach (var id in priority.Where(pending.Contains).ToList())
                 {
                     var s = byId[id];
                     if (!s.DependsOn.All(succeeded.Contains))
@@ -272,7 +274,7 @@ public sealed class JobScheduler(
                 return new Attempt(outcome, null, WorkerFailures.OutOfCredit);
             if (outcome.Succeeded || race || job.Question || !IsRepairable(outcome) || ct.IsCancellationRequested)
                 return new Attempt(outcome, null);
-            return new Attempt(await RepairAsync(request, outcome, ct).ConfigureAwait(false), null);
+            return new Attempt(await RepairAsync(request, job, outcome, ct).ConfigureAwait(false), null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -351,7 +353,7 @@ public sealed class JobScheduler(
         return null;
     }
 
-    private async Task<SubtaskOutcome> RepairAsync(SubtaskRunRequest request, SubtaskOutcome failed, CancellationToken ct)
+    private async Task<SubtaskOutcome> RepairAsync(SubtaskRunRequest request, JobCreated job, SubtaskOutcome failed, CancellationToken ct)
     {
         var reason = failed.Reason ?? "";
         var isBuild = reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal);
@@ -374,7 +376,11 @@ public sealed class JobScheduler(
             [],
             tail,
             [],
-            null);
+            null,
+            request.Model,
+            request.Effort,
+            job.AllowedWorkers,
+            job.ForceClaude);
         var repaired = await repair.RepairAsync(repairRequest, null, ct).ConfigureAwait(false);
         return repaired.Succeeded
             ? new SubtaskOutcome(failed.SubtaskId, failed.TaskId, true, null, repaired.Commit ?? failed.Commit)
@@ -412,6 +418,57 @@ public sealed class JobScheduler(
                 stack.Push(d);
         }
         return result;
+    }
+
+    /// <summary>
+    /// The plan's subtasks by scheduling priority: those with the longest chain of subtasks still waiting on them (the
+    /// critical path of the DAG) first, then those with the most dependents, direct and transitive; ties keep the plan's order.
+    /// A subtask nothing depends on goes last, so it never delays the ones that unblock others.
+    /// </summary>
+    public static IReadOnlyList<string> PriorityOrder(Plan plan)
+    {
+        var ids = plan.Subtasks.Select(s => s.Id).ToList();
+        var dependents = ids.ToDictionary(id => id, _ => new List<string>());
+        foreach (var s in plan.Subtasks)
+        {
+            foreach (var dep in s.DependsOn)
+            {
+                if (dependents.TryGetValue(dep, out var list) && !list.Contains(s.Id))
+                    list.Add(s.Id);
+            }
+        }
+
+        var depth = new Dictionary<string, int>();
+        int Depth(string id, HashSet<string> visiting)
+        {
+            if (depth.TryGetValue(id, out var known))
+                return known;
+            // A cycle is rejected where the order is built; here it only must not loop.
+            if (!visiting.Add(id))
+                return 0;
+            var below = dependents[id].Count == 0 ? 0 : dependents[id].Max(d => Depth(d, visiting));
+            visiting.Remove(id);
+            return depth[id] = 1 + below;
+        }
+
+        int Weight(string id)
+        {
+            var seen = new HashSet<string>();
+            var stack = new Stack<string>(dependents[id]);
+            while (stack.Count > 0)
+            {
+                var next = stack.Pop();
+                if (!seen.Add(next))
+                    continue;
+                foreach (var d in dependents[next])
+                    stack.Push(d);
+            }
+            seen.Remove(id);
+            return seen.Count;
+        }
+
+        var rank = ids.Select((id, index) => (Id: id, Index: index, Depth: Depth(id, []), Weight: Weight(id))).ToList();
+        return [.. rank.OrderByDescending(r => r.Depth).ThenByDescending(r => r.Weight).ThenBy(r => r.Index).Select(r => r.Id)];
     }
 
     /// <summary>Kahn's algorithm; ties follow the plan's order.</summary>

@@ -102,6 +102,9 @@ public class RaceArbiterTests
         Assert.Equal("race-2", outcome.WinnerId);
         Assert.Equal([RaceStatuses.FailedTests, RaceStatuses.Passed], outcome.Finished.Entries.Select(e => e.Status));
         Assert.NotNull(outcome.Finished.Entries[0].OutputTail);
+        // The winner's test run and the commit it ran on, for the integration to reuse.
+        Assert.True(outcome.WinnerVerification?.Passed);
+        Assert.Equal(await h.Worktrees.ResolveCommitAsync(repo.Path, Branch(jobId, 2)), outcome.WinnerCommit);
         Assert.Equal([Branch(jobId, 1)], outcome.Finished.DiscardedBranches);
         Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 1)));
         Assert.True(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 2)));
@@ -140,7 +143,9 @@ public class RaceArbiterTests
         Assert.Equal(RaceArbiter.ReasonRankedByCritic, outcome.Finished.Reason);
         Assert.True(outcome.WinnerReview?.Approved);
         Assert.Equal(2, critic.Calls.Count);
-        Assert.All(critic.Calls, c => Assert.Equal("race", c.ExecutedWorker));
+        // Each review names the contestant's own worker, so the critic can pick another model family.
+        Assert.Contains(critic.Calls, c => c.Branch == Branch(jobId, 1) && c.ExecutedWorker == "fake-a");
+        Assert.Contains(critic.Calls, c => c.Branch == Branch(jobId, 2) && c.ExecutedWorker == "fake-b");
         Assert.Contains(critic.Calls, c => c.Branch == Branch(jobId, 1) && c.Diff.Contains("a.txt"));
         Assert.Contains(critic.Calls, c => c.Branch == Branch(jobId, 2) && c.Diff.Contains("b.txt"));
         Assert.False(outcome.Finished.Entries[0].Review?.Approved);
@@ -165,6 +170,8 @@ public class RaceArbiterTests
         Assert.Equal("race-1", outcome.WinnerId);
         Assert.Equal(RaceArbiter.ReasonRankedBySize, outcome.Finished.Reason);
         Assert.Equal([Branch(jobId, 2)], outcome.Finished.DiscardedBranches);
+        // Without a test command nothing was run on the winner.
+        Assert.Null(outcome.WinnerVerification);
     }
 
     private sealed class FakeCritic(Func<CriticRequest, CriticReview?> answer) : IDiffCritic

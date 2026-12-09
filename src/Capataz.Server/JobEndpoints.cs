@@ -8,6 +8,7 @@ using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Capataz.Server;
 
@@ -32,10 +33,17 @@ public static class JobEndpoints
         return app;
     }
 
-    /// <summary>Newest jobs first (job ids are time-ordered UUIDv7); only the requested page is folded.</summary>
-    private static async Task<IResult> ListAsync(int? limit, string? repo, IEventStore store, TimeProvider time, CancellationToken ct)
+    /// <summary>
+    /// Newest jobs first (job ids are time-ordered UUIDv7), from <see cref="JobSummaryCache"/>; only the requested page
+    /// is folded. Without the cache registered the streams are read, as before the cache existed.
+    /// </summary>
+    private static async Task<IResult> ListAsync(
+        int? limit, string? repo, IEventStore store, TimeProvider time, [FromServices] JobSummaryCache? cache, CancellationToken ct)
     {
         var take = Math.Clamp(limit ?? 50, 1, 500);
+        if (cache is not null)
+            return Results.Ok(await cache.ListAsync(take, repo, ct));
+
         var ordered = (await store.ListJobIdsAsync(ct)).OrderByDescending(i => i, StringComparer.Ordinal);
         var wanted = string.IsNullOrWhiteSpace(repo) ? null : NormalizePath(repo);
         var now = time.GetUtcNow();
@@ -45,15 +53,12 @@ public static class JobEndpoints
             if (list.Count >= take)
                 break;
             var events = await store.ReadJobAsync(id, 0, ct);
-            if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
+            if (events.Count == 0 || events[0].Type is not (JobEventTypes.JobCreated or JobEventTypes.JobAccepted))
                 continue;
             var s = JobProjection.Fold(events, now);
             if (wanted is not null && NormalizePath(s.RepoPath) != wanted)
                 continue;
-            list.Add(new JobSummary(s.Id, s.Status, s.RepoPath, s.Prompt, s.EstimatedCostUsd, s.DurationMs, s.CreatedAt, s.IsTerminal,
-                s.Reason, s.FailureKind, s.SkipPlan, s.Unverified, s.EscalatedTo,
-                s.ContinuesFrom, s.IntegrationBranch, s.Question, s.Warning, s.Decision, s.NoChanges,
-                s.Partial, s.ContextCut, s.Behind, s.Merged));
+            list.Add(JobSummaryCache.ToSummary(s));
         }
         return Results.Ok(list.OrderByDescending(j => j.CreatedAt));
     }
@@ -73,9 +78,20 @@ public static class JobEndpoints
         };
     }
 
-    private static async Task<IResult> MergeAsync(string id, JobMerger merger, CancellationToken ct)
+    /// <summary>The header that says who asked for a merge; the value goes into job.merged.</summary>
+    internal const string ClientHeader = "X-Capataz-Client";
+
+    private static string MergeSource(HttpRequest request) =>
+        request.Headers[ClientHeader].FirstOrDefault()?.Trim().ToLowerInvariant() switch
+        {
+            "cli" => "cli",
+            "mcp" => "mcp",
+            _ => "ui",
+        };
+
+    private static async Task<IResult> MergeAsync(string id, HttpRequest request, JobMerger merger, CancellationToken ct)
     {
-        var result = await merger.MergeAsync(id, ct);
+        var result = await merger.MergeAsync(id, ct, MergeSource(request));
         return result.Status switch
         {
             MergeStatuses.Merged => Results.Ok(result),
@@ -84,8 +100,24 @@ public static class JobEndpoints
         };
     }
 
-    private static async Task<IResult> SyncBaseAsync(string id, JobBaseSyncer syncer, CancellationToken ct)
+    /// <summary>
+    /// 202 <c>{status:"started"}</c> at once while the sync runs in the background (job.sync.started, job.synced);
+    /// <c>?wait=true</c> answers when it ends, with the sync result.
+    /// </summary>
+    private static async Task<IResult> SyncBaseAsync(string id, bool? wait, JobBaseSyncer syncer, CancellationToken ct)
     {
+        if (wait != true)
+        {
+            var start = await syncer.StartAsync(id, ct);
+            return start.Status switch
+            {
+                JobBaseSyncStartStatus.NotFound => JobNotFound(id),
+                JobBaseSyncStartStatus.Running => Results.Problem(statusCode: 409, title: "Job still running.", detail: $"Job '{id}' is still running."),
+                JobBaseSyncStartStatus.AlreadySyncing => Results.Problem(statusCode: 409, title: "Already syncing.", detail: $"Job '{id}' is already syncing with base."),
+                _ => Results.Accepted($"/jobs/{id}", new { status = "started" }),
+            };
+        }
+
         var result = await syncer.SyncAsync(id, ct);
         return result.Status switch
         {
@@ -113,7 +145,8 @@ public static class JobEndpoints
             return Results.Problem(statusCode: 400, title: "A JSON body is required.");
         try
         {
-            var state = await service.CreateAsync(request, ct);
+            // Answers at once with the job still preparing; the rest of the preparation goes on in the background.
+            var state = await service.AcceptAsync(request, ct);
             return Results.Accepted($"/jobs/{state.Id}", state);
         }
         catch (JobValidationException ex)
@@ -137,9 +170,12 @@ public static class JobEndpoints
         };
     }
 
-    private static async Task<IResult> ExecutePlanAsync(string id, JobService service, CancellationToken ct)
+    /// <summary>The optional body of <c>POST /jobs/{id}/execute</c>: the worker to use instead, per subtask id.</summary>
+    public sealed record ExecutePlanRequest(Dictionary<string, string>? Workers = null);
+
+    private static async Task<IResult> ExecutePlanAsync(string id, [FromBody] ExecutePlanRequest? body, JobService service, CancellationToken ct)
     {
-        var result = await service.ExecutePlanAsync(id, ct);
+        var result = await service.ExecutePlanAsync(id, body?.Workers, ct);
         return result.Status switch
         {
             JobExecutePlanStatus.NotFound => JobNotFound(id),
@@ -170,7 +206,8 @@ public static class JobEndpoints
         // Subscribe before reading history so nothing falls in between; duplicates are dropped by id.
         using var subscription = hub.SubscribeJob(id);
         var history = await store.ReadJobAsync(id, 0, ct);
-        if (history.Count == 0 || history[0].Type != JobEventTypes.JobCreated)
+        // A job still preparing starts with job.accepted.
+        if (history.Count == 0 || history[0].Type is not (JobEventTypes.JobCreated or JobEventTypes.JobAccepted))
         {
             await JobNotFound(id).ExecuteAsync(context);
             return;

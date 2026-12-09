@@ -30,6 +30,24 @@ public sealed class JobVerifier(Verifier verifier, IEventStore store, IOptions<C
         return result;
     }
 
+    /// <summary>
+    /// Records a verification already made of <paramref name="commit"/> with the same command (by the repair engine or
+    /// the race arbiter) without running it again: job.verify.started and job.verify.finished with <c>Reused</c>.
+    /// </summary>
+    public async Task<VerificationResult> ReuseAsync(string jobId, string commit, string testCommand, VerificationResult verified)
+    {
+        var repair = options.Value.Repair;
+        var scope = new EventScope(jobId, null);
+        await store.AppendAsync(jobId, JobEventTypes.JobVerifyStarted, new JobVerifyStarted(testCommand, commit), scope, CancellationToken.None)
+            .ConfigureAwait(false);
+
+        var tail = repair.OutputTailLines > 0 ? verified.OutputTail.TakeLast(repair.OutputTailLines).ToArray() : [];
+        await store.AppendAsync(jobId, JobEventTypes.JobVerifyFinished,
+            new JobVerifyFinished(verified.Passed, verified.ExitCode, verified.TimedOut, tail, Reused: true), scope, CancellationToken.None)
+            .ConfigureAwait(false);
+        return verified with { OutputTail = tail };
+    }
+
     /// <summary>Same as <see cref="VerifyAsync"/>, in the worktree <c>job-{id8}-{slot}</c>, writing no event.</summary>
     public async Task<VerificationResult> VerifyQuietAsync(string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct)
     {

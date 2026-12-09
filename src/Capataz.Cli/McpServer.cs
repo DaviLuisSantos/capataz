@@ -10,24 +10,61 @@ namespace Capataz.Cli;
 /// </summary>
 public sealed class McpServer(CapatazClient client, TextReader input, TextWriter output)
 {
+    /// <summary>
+    /// Reads requests until the input ends. Every line is handled on its own task so a slow tool (a job wait, a sync)
+    /// never blocks <c>ping</c> or the other tools; responses go out one at a time, in the order they finish.
+    /// </summary>
     public async Task<int> RunAsync(CancellationToken ct = default)
     {
-        while (!ct.IsCancellationRequested)
+        var writeLock = new SemaphoreSlim(1, 1);
+        var pending = new List<Task>();
+        try
         {
-            var line = await input.ReadLineAsync(ct).ConfigureAwait(false);
-            if (line is null)
-                break;
-            if (string.IsNullOrWhiteSpace(line))
-                continue;
+            while (!ct.IsCancellationRequested)
+            {
+                var line = await input.ReadLineAsync(ct).ConfigureAwait(false);
+                if (line is null)
+                    break;
+                if (string.IsNullOrWhiteSpace(line))
+                    continue;
 
+                pending.RemoveAll(t => t.IsCompleted);
+                pending.Add(Task.Run(() => DispatchAsync(line, writeLock, ct), CancellationToken.None));
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        await Task.WhenAll(pending).ConfigureAwait(false);
+        return 0;
+    }
+
+    private async Task DispatchAsync(string line, SemaphoreSlim writeLock, CancellationToken ct)
+    {
+        try
+        {
             string? response = await HandleLineAsync(line, ct).ConfigureAwait(false);
-            if (response is not null)
+            if (response is null)
+                return;
+
+            await writeLock.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
                 await output.WriteLineAsync(response.AsMemory(), ct).ConfigureAwait(false);
                 await output.FlushAsync(ct).ConfigureAwait(false);
             }
+            finally
+            {
+                writeLock.Release();
+            }
         }
-        return 0;
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (IOException)
+        {
+            // The client closed its end: nothing left to answer to.
+        }
     }
 
     public async Task<string?> HandleLineAsync(string line, CancellationToken ct)
@@ -117,7 +154,16 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
                 await client.ListJobsAsync(OptionalInt(args, "limit") ?? 20, ct).ConfigureAwait(false), CapatazJson.Options),
             "capataz_diff_job" => await client.GetJobDiffAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false),
             "capataz_merge_job" => JsonSerializer.Serialize(
-                await client.MergeAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), CapatazJson.Options),
+                await client.MergeAsync(RequiredString(args, "jobId"), ct, "mcp").ConfigureAwait(false), CapatazJson.Options),
+            "capataz_wait_job" => await ToolWaitJobAsync(args, ct).ConfigureAwait(false),
+            "capataz_cancel_job" => (await client.CancelJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false)).GetRawText(),
+            "capataz_resume_job" => JsonSerializer.Serialize(
+                await client.ResumeJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), CapatazJson.Options),
+            "capataz_discard_job" => JsonSerializer.Serialize(
+                new { deleted = await client.DiscardAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false) }, CapatazJson.Options),
+            "capataz_execute_plan" => JsonSerializer.Serialize(
+                await client.ExecutePlanAsync(RequiredString(args, "jobId"), OptionalStringMap(args, "workers"), ct).ConfigureAwait(false),
+                CapatazJson.Options),
             "capataz_sync_base" => JsonSerializer.Serialize(
                 await client.SyncBaseAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), CapatazJson.Options),
             "capataz_workers" => (await client.GetWorkersAsync(ct).ConfigureAwait(false)).GetRawText(),
@@ -143,8 +189,24 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
             PlanOnly: OptionalBool(args, "planOnly"),
             SkipPlan: OptionalBool(args, "skipPlan"),
             Question: OptionalBool(args, "question"),
-            Review: OptionalBool(args, "review"));
+            Review: OptionalBool(args, "review"),
+            ContinuesFrom: OptionalString(args, "continuesFrom"),
+            Race: OptionalInt(args, "race"),
+            ReproTest: OptionalBool(args, "reproTest"),
+            Model: OptionalString(args, "model"),
+            Effort: OptionalString(args, "effort"),
+            ForceClaude: OptionalBool(args, "forceClaude"));
         var job = await client.CreateJobAsync(req, ct).ConfigureAwait(false);
+        return JsonSerializer.Serialize(job, CapatazJson.Options);
+    }
+
+    private const int DefaultWaitSeconds = 300;
+    private const int MaxWaitSeconds = 3600;
+
+    private async Task<string> ToolWaitJobAsync(JsonElement args, CancellationToken ct)
+    {
+        var seconds = Math.Clamp(OptionalInt(args, "timeoutSeconds") ?? DefaultWaitSeconds, 1, MaxWaitSeconds);
+        var job = await client.WaitJobAsync(RequiredString(args, "jobId"), TimeSpan.FromSeconds(seconds), ct).ConfigureAwait(false);
         return JsonSerializer.Serialize(job, CapatazJson.Options);
     }
 
@@ -169,6 +231,12 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
                     ["skipPlan"] = new { type = "boolean" },
                     ["question"] = new { type = "boolean" },
                     ["review"] = new { type = "boolean" },
+                    ["continuesFrom"] = new { type = "string", description = "Id of an earlier job whose integration branch this one builds on (repo, commands and workers are inherited)." },
+                    ["race"] = new { type = "integer", description = "Run the request with 2 or 3 workers from different model families and keep the best result." },
+                    ["reproTest"] = new { type = "boolean", description = "Write a failing reproduction test first (true) or never (false); omit to let the router decide." },
+                    ["model"] = new { type = "string" },
+                    ["effort"] = new { type = "string", description = "low, medium or high." },
+                    ["forceClaude"] = new { type = "boolean", description = "Ignore the Claude call limits for this job." },
                 },
                 required = new[] { "repoPath", "prompt" },
             },
@@ -229,6 +297,69 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
         },
         new
         {
+            name = "capataz_wait_job",
+            description = "Wait for a Capataz job to finish (or for the timeout) and return its state; check isTerminal to tell which.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new Dictionary<string, object>
+                {
+                    ["jobId"] = new { type = "string" },
+                    ["timeoutSeconds"] = new { type = "integer", description = $"Default {DefaultWaitSeconds}, at most {MaxWaitSeconds}." },
+                },
+                required = new[] { "jobId" },
+            },
+        },
+        new
+        {
+            name = "capataz_cancel_job",
+            description = "Cancel a running Capataz job.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new Dictionary<string, object> { ["jobId"] = new { type = "string" } },
+                required = new[] { "jobId" },
+            },
+        },
+        new
+        {
+            name = "capataz_resume_job",
+            description = "Resume a job the server interrupted, keeping its finished subtasks.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new Dictionary<string, object> { ["jobId"] = new { type = "string" } },
+                required = new[] { "jobId" },
+            },
+        },
+        new
+        {
+            name = "capataz_discard_job",
+            description = "Discard a job: delete its branches. Returns the names deleted.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new Dictionary<string, object> { ["jobId"] = new { type = "string" } },
+                required = new[] { "jobId" },
+            },
+        },
+        new
+        {
+            name = "capataz_execute_plan",
+            description = "Run the plan of a job created with planOnly. workers maps a subtask id to the worker that should run it instead.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new Dictionary<string, object>
+                {
+                    ["jobId"] = new { type = "string" },
+                    ["workers"] = new { type = "object", additionalProperties = new { type = "string" } },
+                },
+                required = new[] { "jobId" },
+            },
+        },
+        new
+        {
             name = "capataz_workers",
             description = "List registered Capataz workers and circuit-breaker health.",
             inputSchema = new { type = "object", properties = new Dictionary<string, object>() },
@@ -258,6 +389,17 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
         if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Array)
             return null;
         return v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList();
+    }
+
+    private static IReadOnlyDictionary<string, string>? OptionalStringMap(JsonElement args, string name)
+    {
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Object)
+            return null;
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var p in v.EnumerateObject())
+            if (p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() is { Length: > 0 } worker)
+                map[p.Name] = worker;
+        return map.Count == 0 ? null : map;
     }
 
     private static string SerializeError(JsonElement? id, int code, string message) =>
