@@ -51,6 +51,9 @@ public sealed class RepairHistory(IReadOnlyList<RepairArm> arms, int minRuns)
         return ((arm?.Successes ?? 0) + 2 * overall) / ((arm?.Attempts ?? 0) + 2);
     }
 
+    /// <summary>The mean cost the worker reported per repair attempt, over every trigger; 0 without one.</summary>
+    public double MeanCost(string worker) => Worker(worker).Cost;
+
     /// <summary>
     /// Expected cost of one working repair: the cost of an attempt over its chance of working. The cost is the mean the
     /// worker reported in its repairs, else <paramref name="nominalCostUsd"/> (a subscription reports none).

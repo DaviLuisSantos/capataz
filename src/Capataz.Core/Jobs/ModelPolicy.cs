@@ -12,7 +12,8 @@ public sealed record PolicyRequest(CallRole Role, string JobId, string? SubtaskI
     string PlannedWorker, string? PlannedModel, string? PlannedEffort, IReadOnlyList<string> AllowedWorkers,
     bool ForceClaude, string PlannedReason, IReadOnlyList<string>? ExcludedWorkers = null, RepairKind? Kind = null);
 
-public sealed record PolicyChoice(bool Proceed, RouteResolution Route, string? StopReason = null);
+/// <param name="Value">The expected-value reckoning behind a rung-1 repair choice, when one was made.</param>
+public sealed record PolicyChoice(bool Proceed, RouteResolution Route, string? StopReason = null, RepairValue? Value = null);
 
 public interface IModelPolicy
 {
@@ -203,6 +204,22 @@ public sealed class ModelPolicy(
                 : Stop(request, notWorth);
         }
 
+        // Going straight to the escalation is worth more than trying this worker first: another cheap worker that is
+        // worth trying takes the attempt, else the rung is skipped. The numbers go with the choice, for the log.
+        var value = ExpectedValue(history, worker, TriggerOf(request.Kind));
+        if (value is { SkipRung1: true })
+        {
+            var skip = new HashSet<string>(excluded ?? [], StringComparer.OrdinalIgnoreCase) { worker };
+            var alt = repair.CrossModelRung1 && catalog is not null
+                ? await PickCrossModelAsync(request, skip, ct).ConfigureAwait(false)
+                : null;
+            var altValue = alt is null ? null : ExpectedValue(history, alt, TriggerOf(request.Kind));
+            return alt is not null && altValue is not { SkipRung1: true }
+                ? await CheckAndGoAsync(request, alt, RouteReasons.CrossModelRepair, ct, pool: [alt], value: altValue).ConfigureAwait(false)
+                : Stop(request, string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"escalating is worth US$ {value.Escalate:0.00}, more than the US$ {value.TryRung1:0.00} of trying {worker} first"), value);
+        }
+
         if (excluded is not null && excluded.Contains(worker) && repair.CrossModelRung1 && catalog is not null)
         {
             var skip = new HashSet<string>(excluded, StringComparer.OrdinalIgnoreCase) { worker };
@@ -211,11 +228,12 @@ public sealed class ModelPolicy(
                 return await CheckAndGoAsync(request, alt, RouteReasons.CrossModelRepair, ct, pool: [alt]).ConfigureAwait(false);
         }
 
-        return await CheckAndGoAsync(request, worker, reason, ct).ConfigureAwait(false);
+        return await CheckAndGoAsync(request, worker, reason, ct, value: value).ConfigureAwait(false);
     }
 
     private async Task<PolicyChoice> CheckAndGoAsync(
-        PolicyRequest request, string worker, string reason, CancellationToken ct, IReadOnlyList<string>? pool = null)
+        PolicyRequest request, string worker, string reason, CancellationToken ct, IReadOnlyList<string>? pool = null,
+        RepairValue? value = null)
     {
         if (budget is not null)
         {
@@ -231,7 +249,7 @@ public sealed class ModelPolicy(
         }
 
         // Claude is never the cheap worker: it only repairs on rung 2, under the Claude call limits.
-        return Is(worker, ClaudeName) ? Stop(request, null) : Go(request, worker, null, null, reason);
+        return Is(worker, ClaudeName) ? Stop(request, null) : Go(request, worker, null, null, reason) with { Value = value };
     }
 
     /// <summary>
@@ -311,7 +329,7 @@ public sealed class ModelPolicy(
             if (store is not null)
             {
                 var events = await store.ReadAsync(jobId, 0, ct).ConfigureAwait(false);
-                logged = events.Count(e => e.Type == JobEventTypes.RepairStarted && e.GetPayload<RepairStarted>().Rung >= 2);
+                logged = events.Count(e => e.Type == JobEventTypes.RepairStarted && e.GetPayload<RepairStarted>().Rung == 2);
             }
 
             var used = Math.Max(logged, _claudeCalls.GetValueOrDefault(jobId));
@@ -394,11 +412,42 @@ public sealed class ModelPolicy(
         return null;
     }
 
+    /// <summary>
+    /// The expected value of trying <paramref name="worker"/> on rung 1 against escalating at once; null without a value
+    /// for a fixed task (<c>Repair.HandCostUsd</c>) or without a repair history, when rung 1 is decided as before.
+    /// The chances are the history's (pulled to a prior when it has few runs); the costs its means per attempt, else the
+    /// nominal cost of the worker's rank. Without an escalation rung, escalating is worth nothing.
+    /// </summary>
+    private RepairValue? ExpectedValue(Capataz.Core.Stats.RepairHistory history, string worker, string trigger)
+    {
+        var repair = Current.Repair;
+        var v = repair.HandCostUsd;
+        if (v <= 0 || history.Arms.Count == 0)
+            return null;
+
+        var p1 = history.Probability(worker, trigger);
+        var c1 = history.MeanCost(worker) is > 0 and var own ? own : NominalCost(worker);
+        double p2 = 0, c2 = 0, escalate = 0;
+        if (repair.Rung2Attempts > 0 && repair.MaxClaudeCalls > 0)
+        {
+            p2 = history.Probability(ClaudeName, trigger);
+            c2 = history.MeanCost(ClaudeName) is > 0 and var claude ? claude : NominalCost(ClaudeName);
+            escalate = p2 * v - c2;
+        }
+        var delay = Math.Max(0, repair.DelayCostUsd);
+        // A failed cheap attempt still leaves the escalation, only later.
+        var tryRung1 = p1 * v - c1 + (1 - p1) * (escalate - delay);
+        return new RepairValue(worker, v, Round(p1), Round(c1), Round(p2), Round(c2), delay, Round(tryRung1), Round(escalate),
+            escalate > tryRung1);
+    }
+
+    private static double Round(double value) => Math.Round(value, 4);
+
     private static PolicyChoice Go(PolicyRequest request, string worker, string? model, string? effort, string reason) =>
         new(true, Resolution(request, worker, model, effort, reason));
 
-    private static PolicyChoice Stop(PolicyRequest request, string? why) =>
-        new(false, Resolution(request, request.PlannedWorker, request.PlannedModel, request.PlannedEffort, request.PlannedReason), why);
+    private static PolicyChoice Stop(PolicyRequest request, string? why, RepairValue? value = null) =>
+        new(false, Resolution(request, request.PlannedWorker, request.PlannedModel, request.PlannedEffort, request.PlannedReason), why, value);
 
     private static RouteResolution Resolution(
         PolicyRequest request, string worker, string? model, string? effort, string reason) =>

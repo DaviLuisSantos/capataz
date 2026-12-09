@@ -139,8 +139,12 @@ public sealed class HierarchicalBanditSelector(
     }
 }
 
-/// <summary>Builds the arms of the eligible workers, with their past runs and quota, and asks the selector.</summary>
-public sealed class BanditAdvisor(IArmStatsSource source, IOptions<CapatazOptions> options, TimeProvider time)
+/// <summary>
+/// Builds the arms of the eligible workers, with their past runs and quota, and asks the selector. The cost weight is
+/// the paced one when <paramref name="pacer"/> paces it (<c>Router.Bandit.Pacing</c>).
+/// </summary>
+public sealed class BanditAdvisor(
+    IArmStatsSource source, IOptions<CapatazOptions> options, TimeProvider time, Capataz.Core.Budget.ILambdaPacer? pacer = null)
 {
     /// <summary>Null when no worker can be an arm. Workers with Direct are never one.</summary>
     public async Task<BanditTrace?> SuggestAsync(IReadOnlyList<WorkerEntry> eligible, RouteSignals signals, string repoKey,
@@ -167,7 +171,8 @@ public sealed class BanditAdvisor(IArmStatsSource source, IOptions<CapatazOption
         }).ToList();
 
         var bandit = router.Bandit;
-        var selector = new HierarchicalBanditSelector(bandit.PriorKappa, bandit.LambdaPerUsd, bandit.MuPerSec,
+        var lambda = (pacer is null ? null : await pacer.PacedAsync(ct).ConfigureAwait(false)) ?? bandit.LambdaPerUsd;
+        var selector = new HierarchicalBanditSelector(bandit.PriorKappa, lambda, bandit.MuPerSec,
             bandit.QuotaPenalty, bandit.ExploreFloor, bandit.Samples);
         var selection = selector.Select(candidates, stats.Get, repoKey, taskKind, rng);
 
