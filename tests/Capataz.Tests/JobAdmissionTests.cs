@@ -76,6 +76,21 @@ public sealed class JobAdmissionTests : IAsyncLifetime
         Assert.False(JobAdmission.Decide(quotas, [], false, TimeSpan.FromDays(30), new AdmissionOptions { MaxWaitHours = 0 }).Admit);
     }
 
+    [Fact]
+    public void The_longest_wait_never_spends_a_named_subscription_near_its_limit()
+    {
+        IReadOnlyList<QuotaSignal> quotas = [new("codex", 70, "week", null), new("claude", 20, "week", null)];
+        var late = TimeSpan.FromHours(30);
+
+        Assert.Equal(new AdmissionDecision(false, JobAdmission.NearLimit), JobAdmission.Decide(quotas, ["codex"], false, late, Options, 60));
+        // Another named worker still has room, or any worker may be used: the router keeps away from the full one.
+        Assert.Equal(new AdmissionDecision(true, JobAdmission.MaxWait), JobAdmission.Decide(quotas, ["codex", "claude"], false, late, Options, 60));
+        Assert.Equal(new AdmissionDecision(true, JobAdmission.MaxWait), JobAdmission.Decide(quotas, [], false, late, Options, 60));
+        // Its pace gives it room again.
+        IReadOnlyList<QuotaSignal> paced = [new("codex", 70, "week", null, Paced: 55)];
+        Assert.Equal(new AdmissionDecision(true, JobAdmission.MaxWait), JobAdmission.Decide(paced, ["codex"], false, late, Options, 60));
+    }
+
     private JobService Start()
     {
         _host = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>

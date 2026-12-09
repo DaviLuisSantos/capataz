@@ -17,7 +17,7 @@ public sealed class JobAdmission(
     public const string WorkerUnavailable = "worker_unavailable";
 
     public const string Busy = "busy", NoIdleQuota = "no_idle_quota", IdleQuota = "idle_quota", MaxWait = "max_wait",
-        NoQuota = "no_quota";
+        NoQuota = "no_quota", NearLimit = "quota_near_limit";
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly object _gate = new();
@@ -31,7 +31,8 @@ public sealed class JobAdmission(
     /// <param name="allowed">The workers the request names; empty when any may be used.</param>
     /// <param name="busy">Another job is preparing or running.</param>
     public static AdmissionDecision Decide(
-        IReadOnlyList<QuotaSignal> quotas, IReadOnlyList<string> allowed, bool busy, TimeSpan waited, AdmissionOptions options)
+        IReadOnlyList<QuotaSignal> quotas, IReadOnlyList<string> allowed, bool busy, TimeSpan waited, AdmissionOptions options,
+        double warnAtPercent = 100)
     {
         // Never beside another job: an interactive one is not slowed down, and deferred ones go one at a time.
         if (busy)
@@ -43,9 +44,14 @@ public sealed class JobAdmission(
         // Named workers with no subscription window at all (pay-per-use): there is no quota to wait for.
         if (allowed.Count > 0 && !quotas.Any(q => allowed.Contains(q.Worker, StringComparer.OrdinalIgnoreCase)))
             return new(true, NoQuota);
-        return options.MaxWaitHours > 0 && waited >= TimeSpan.FromHours(options.MaxWaitHours)
-            ? new(true, MaxWait)
-            : new(false, NoIdleQuota);
+        if (!(options.MaxWaitHours > 0 && waited >= TimeSpan.FromHours(options.MaxWaitHours)))
+            return new(false, NoIdleQuota);
+        // The longest wait never spends a subscription that is already near its limit for its pace: with every named
+        // worker there, the job goes on waiting for the window to advance or renew.
+        var named = quotas.Where(q => allowed.Contains(q.Worker, StringComparer.OrdinalIgnoreCase)).ToList();
+        return allowed.Count > 0 && named.Count > 0 && named.All(q => q.PacedPercent >= warnAtPercent)
+            ? new(false, NearLimit)
+            : new(true, MaxWait);
     }
 
     /// <summary>
@@ -81,7 +87,8 @@ public sealed class JobAdmission(
                     // job goes on waiting for one of them, whatever the time it already waited.
                     decision = allowed.Count > 0 && health is not null && !allowed.Any(w => health.IsAvailable(w))
                         ? new AdmissionDecision(false, WorkerUnavailable)
-                        : Decide(quotas, allowed, running() - _waiting.Count > 0, _time.GetUtcNow() - since, settings);
+                        : Decide(quotas, allowed, running() - _waiting.Count > 0, _time.GetUtcNow() - since, settings,
+                            options.Value.Router.EffectiveWarnAtPercent);
                     // Leaves the waiting set inside the lock: the next one to look already sees this job as running.
                     if (decision.Admit)
                         _waiting.Remove(jobId);
