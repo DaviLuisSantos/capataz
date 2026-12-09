@@ -269,4 +269,97 @@ public class CodexAppServerClientTests
         Assert.True(result.TimedOut);
         Assert.NotEqual(0, result.ExitCode);
     }
+
+    [Fact]
+    public async Task Runs_of_one_session_in_the_same_folder_continue_one_thread()
+    {
+        using var dir = new TempDir("capataz-appsrv");
+        var exe = await WriteFakeAsync(dir);
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        var job = new WorkerSettings(Session: "job-1");
+
+        var first = await RunAsync(client, dir.Path, settings: job);
+        var second = await RunAsync(client, dir.Path, settings: job);
+
+        Assert.True(first.Completed);
+        Assert.True(second.Completed);
+        Assert.Equal(FinalText, second.FinalMessage);
+        Assert.Single(Lines(dir, "threads.txt"));
+        Assert.Equal(2, Lines(dir, "turns.txt").Length);
+        Assert.Equal(1, client.SessionThreads("job-1"));
+    }
+
+    [Fact]
+    public async Task Another_folder_another_session_or_no_session_starts_a_new_thread()
+    {
+        using var dir = new TempDir("capataz-appsrv");
+        var exe = await WriteFakeAsync(dir);
+        var other = Directory.CreateDirectory(Path.Combine(dir.Path, "other")).FullName;
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+
+        await RunAsync(client, dir.Path, settings: new WorkerSettings(Session: "job-1"));
+        await RunAsync(client, other, settings: new WorkerSettings(Session: "job-1"));
+        await RunAsync(client, dir.Path, settings: new WorkerSettings(Session: "job-2"));
+        await RunAsync(client, dir.Path, readOnly: true, settings: new WorkerSettings(Session: "job-1"));
+        await RunAsync(client, dir.Path, settings: new WorkerSettings("other-model", Session: "job-1"));
+        await RunAsync(client, dir.Path);
+
+        Assert.Equal(6, Lines(dir, "threads.txt").Length);
+    }
+
+    [Fact]
+    public async Task A_forgotten_session_starts_a_new_thread()
+    {
+        using var dir = new TempDir("capataz-appsrv");
+        var exe = await WriteFakeAsync(dir);
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        var job = new WorkerSettings(Session: "job-1");
+
+        await RunAsync(client, dir.Path, settings: job);
+        client.ForgetSession("job-1");
+        await RunAsync(client, dir.Path, settings: job);
+
+        Assert.Equal(2, Lines(dir, "threads.txt").Length);
+    }
+
+    [Fact]
+    public async Task A_thread_whose_turn_timed_out_is_not_continued()
+    {
+        using var dir = new TempDir("capataz-appsrv");
+        var exe = await WriteFakeAsync(dir);
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        var job = new WorkerSettings(Session: "job-1");
+        var hang = Path.Combine(dir.Path, "hang.flag");
+        await File.WriteAllTextAsync(hang, "");
+
+        var timedOut = await RunAsync(client, dir.Path, settings: job, limit: TimeSpan.FromMilliseconds(1500));
+        File.Delete(hang);
+        var next = await RunAsync(client, dir.Path, settings: job);
+
+        Assert.True(timedOut.TimedOut);
+        Assert.True(next.Completed);
+        Assert.Equal(2, Lines(dir, "threads.txt").Length);
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public async Task CodexWorker_reuses_the_job_thread_only_when_configured(bool reuse, int threads)
+    {
+        using var dir = new TempDir("capataz-appsrv");
+        var exe = await WriteFakeAsync(dir);
+        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        var worker = new CodexWorker(
+            new CodexWorkerOptions { Executable = "does-not-exist", UseAppServer = true, ReuseThreads = reuse }, appServer: client);
+        var job = new WorkerSettings(Session: "job-1");
+
+        await worker.RunAsync(workDir, "Fix the slug", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None, job);
+        await worker.RunAsync(workDir, "Fix it again", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None, job);
+        worker.EndSession("job-1");
+
+        Assert.Equal(reuse, worker.ReusesThreads);
+        Assert.Equal(threads, Lines(dir, "threads.txt").Length);
+        Assert.Equal(0, client.SessionThreads("job-1"));
+    }
 }
