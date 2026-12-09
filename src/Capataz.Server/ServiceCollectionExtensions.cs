@@ -155,8 +155,11 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<TimeProvider>(),
                 sp.GetService<CodexAppServerClient>());
         });
+        services.AddSingleton<IWorkerBalance>(sp =>
+            new DeepSeekBalance(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, time: sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IWorker>(sp =>
-            new DshWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, sp.GetRequiredService<TimeProvider>()));
+            new DshWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, sp.GetRequiredService<TimeProvider>(),
+                sp.GetRequiredService<IWorkerBalance>()));
         if (configuration.GetValue<bool>($"{CapatazOptions.Section}:{nameof(CapatazOptions.EnableFakeWorker)}"))
             services.AddSingleton<IWorker>(new FakeWorker());
         // Claude as a subtask worker: only a routed or explicit choice puts it in a job's allowed workers.

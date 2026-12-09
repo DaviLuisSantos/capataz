@@ -304,6 +304,13 @@ public sealed class RouterOptions
     public string Model { get; set; } = "haiku";
 
     /// <summary>
+    /// The worker comes from the rule advisor (cheapest eligible, quota, history, thread affinity); the router model only
+    /// classifies the request (question, plan, confidence, model and effort of that worker). false = the model also
+    /// picks the worker.
+    /// </summary>
+    public bool WorkerByRules { get; set; } = true;
+
+    /// <summary>
     /// Changes routed to a worker in <see cref="PlanForWorkers"/> always get a plan from the lead (small jobs stay one
     /// subtask). false = the router's own choice.
     /// </summary>
@@ -493,6 +500,19 @@ public sealed class DshOptions
     public ModelPrice Price { get; set; } = new();
     public string? Model { get; set; }
     public Dictionary<string, ModelPrice> ModelPrices { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Reads the DeepSeek balance before offering or starting dsh; an empty account keeps it out.</summary>
+    public bool CheckBalance { get; set; } = true;
+
+    public string BalanceUrl { get; set; } = "https://api.deepseek.com/user/balance";
+
+    /// <summary>Environment variable that holds the key dsh uses; without it the balance is not read.</summary>
+    public string ApiKeyVariable { get; set; } = "DEEPSEEK_API_KEY";
+
+    /// <summary>At or below this total the account counts as empty.</summary>
+    public decimal MinBalance { get; set; }
+
+    public int BalanceCacheSeconds { get; set; } = 120;
 }
 
 public sealed class AntigravityOptions

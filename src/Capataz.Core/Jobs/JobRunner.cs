@@ -430,7 +430,7 @@ public sealed class JobRunner(
             var usable = job.AllowedWorkers.Where(w => auto
                 ? eligible.Any(e => string.Equals(e.Name, w, StringComparison.OrdinalIgnoreCase))
                 : !excluded.Any(x => string.Equals(x.Name, w, StringComparison.OrdinalIgnoreCase)
-                    && x.Reason is WorkerExclusions.NotRegistered or WorkerExclusions.NoExecutable)).ToList();
+                    && WorkerExclusions.CannotRun(x.Reason))).ToList();
             return usable.Count > 0 ? usable : job.AllowedWorkers;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

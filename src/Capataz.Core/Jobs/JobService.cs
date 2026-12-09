@@ -388,7 +388,7 @@ public sealed class JobService(
         var conversationTask = ConversationBuilder.BuildAsync(store, previous?.Id, settings.ContextMaxChars, ct);
         var behindTask = remote is null ? Task.FromResult<RemoteBehind?>(null) : remote.CheckAsync(repoRoot, ct);
         var issuesTask = issueReader is null ? Task.FromResult<string?>(null) : issueReader.ReadAsync(repoRoot, cited, ct);
-        var signalsTask = advising ? ReadSignalsAsync(repoRoot, ct) : Task.FromResult(RouteSignals.Empty);
+        var signalsTask = advising || settings.Router.WorkerByRules ? ReadSignalsAsync(repoRoot, ct) : Task.FromResult(RouteSignals.Empty);
         await Task.WhenAll(conversationTask, behindTask, issuesTask, signalsTask).ConfigureAwait(false);
         var conversation = await conversationTask.ConfigureAwait(false);
         var behind = await behindTask.ConfigureAwait(false);
@@ -468,21 +468,22 @@ public sealed class JobService(
                 var (suggestion, usable) = await Advise(candidates, autoWorkers: given is null).ConfigureAwait(false);
                 route = AdvisedRoute(suggestion, usable, candidates, given is null, settings.Router);
             }
-            else if (advisorHybrid)
+            else
             {
-                var (suggestion, usable) = await Advise(candidates, autoWorkers: given is null).ConfigureAwait(false);
-                if (string.Equals(suggestion.Confidence, "high", StringComparison.OrdinalIgnoreCase) && suggestion.Worker.Length > 0)
-                    route = AdvisedRoute(suggestion, usable, candidates, given is null, settings.Router);
+                // The router model only classifies when the worker is chosen by rule (Router:WorkerByRules).
+                (AdvisorSuggestion Suggestion, IReadOnlyList<WorkerEntry> Usable)? advised =
+                    advisorHybrid || settings.Router.WorkerByRules
+                        ? await Advise(candidates, autoWorkers: given is null).ConfigureAwait(false)
+                        : null;
+                if (advisorHybrid && advised is { } a
+                    && string.Equals(a.Suggestion.Confidence, "high", StringComparison.OrdinalIgnoreCase) && a.Suggestion.Worker.Length > 0)
+                    route = AdvisedRoute(a.Suggestion, a.Usable, candidates, given is null, settings.Router);
                 else
                     route = await router.DecideAsync(new RouteRequest(
                         request.Prompt!, repoRoot, candidates, forceClaude, previous?.Prompt,
-                        AutoWorkers: given is null, Conversation: conversation?.Text, PreviousWorker: previousWorker), ct).ConfigureAwait(false);
-            }
-            else
-            {
-                route = await router.DecideAsync(new RouteRequest(
-                    request.Prompt!, repoRoot, candidates, forceClaude, previous?.Prompt,
-                    AutoWorkers: given is null, Conversation: conversation?.Text, PreviousWorker: previousWorker), ct).ConfigureAwait(false);
+                        AutoWorkers: given is null, Conversation: conversation?.Text, PreviousWorker: previousWorker,
+                        RuleWorker: settings.Router.WorkerByRules && advised?.Suggestion.Worker is { Length: > 0 } w ? w : null),
+                        ct).ConfigureAwait(false);
             }
         }
 
@@ -727,7 +728,7 @@ public sealed class JobService(
             usable = autoWorkers
                 ? eligible
                 : names.Where(name => !excluded.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)
-                        && x.Reason is WorkerExclusions.NotRegistered or WorkerExclusions.NoExecutable))
+                        && WorkerExclusions.CannotRun(x.Reason)))
                     .Select(catalog.Get).ToList();
         }
         catch (Exception) when (!ct.IsCancellationRequested)

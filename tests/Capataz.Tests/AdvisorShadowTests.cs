@@ -41,8 +41,11 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
 
         public int Calls => _calls;
 
+        public RouteRequest? Last { get; private set; }
+
         public Task<RouteDecision> DecideAsync(RouteRequest request, CancellationToken ct)
         {
+            Last = request;
             Interlocked.Increment(ref _calls);
             return Task.FromResult(new RouteDecision(true, "codex", null, "high", false, "reason", "haiku"));
         }
@@ -105,6 +108,19 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
     {
         var created = await client.CreateJobAsync(body);
         return await client.WaitForJobTerminalAsync(created.Id);
+    }
+
+    [Theory]
+    [InlineData(true, "dsh")]
+    [InlineData(false, null)]
+    public async Task The_router_gets_the_worker_chosen_by_rule(bool workerByRules, string? expected)
+    {
+        var client = Start("off", services => services.Configure<CapatazOptions>(o => o.Router.WorkerByRules = workerByRules));
+
+        await RunAsync(client, new { repoPath = _repo.Path, prompt = "Rename Foo to Bar in Slug.cs" });
+
+        Assert.Equal(1, _router.Calls);
+        Assert.Equal(expected, _router.Last!.RuleWorker);
     }
 
     [Fact]
