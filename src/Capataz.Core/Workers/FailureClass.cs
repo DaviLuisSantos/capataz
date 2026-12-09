@@ -29,6 +29,13 @@ public static partial class FailureClassifier
         "insufficient balance", "sem saldo", WorkerFailures.OutOfCredit,
     ];
 
+    /// <summary>
+    /// A run stopped by its own cost cap (<c>--max-budget-usd</c>): a limit Capataz set on that run, like a step limit,
+    /// not the account's billing or quota. Checked before <see cref="Quota"/> and <see cref="AuthOrBilling"/>.
+    /// </summary>
+    private static readonly string[] PerRunCap =
+        ["error_max_budget_usd", "reached maximum budget", "exceeded usd budget", "per-run budget cap"];
+
     private static readonly string[] Overflow = ["context_length_exceeded", "context window", "prompt is too long"];
 
     private static readonly string[] Transient = ["overloaded", "service unavailable", "econnrefused", "connection refused"];
@@ -101,6 +108,8 @@ public static partial class FailureClassifier
             return FailureClass.PermissionDenied;
         if (Starts(reason, WorkerFailures.NoChangesWarning))
             return FailureClass.NoChanges;
+        if (Has(reason, PerRunCap))
+            return FailureClass.StuckOrMaxSteps;
 
         if (Has(reason, Overflow))
             return FailureClass.ContextOverflow;

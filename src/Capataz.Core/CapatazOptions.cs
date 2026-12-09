@@ -489,6 +489,12 @@ public sealed class ClaudeWorkerOptions
     public string? FallbackModel { get; set; }
     public int? MaxTurns { get; set; }
 
+    /// <summary>
+    /// Per-run cost cap passed as <c>--max-budget-usd</c>; null = no cap. A run that reaches it ends like a step limit
+    /// (partial work delivered, verification decides), not as an account billing failure.
+    /// </summary>
+    public decimal? MaxBudgetUsd { get; set; }
+
     /// <summary>Keeps the start of the prompt stable between runs so the provider cache is reused.</summary>
     public bool StablePrefix { get; set; } = true;
 }

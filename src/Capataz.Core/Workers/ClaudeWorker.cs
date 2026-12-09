@@ -10,7 +10,8 @@ public sealed record ClaudeWorkerOutput(
     bool IsError,
     string? Message,
     TokenUsage? Tokens,
-    decimal? CostUsd);
+    decimal? CostUsd,
+    bool BudgetHit = false);
 
 /// <summary>
 /// Worker that runs `claude -p` inside the worktree, editing only (or just reading, for a question). It is the escalation
@@ -63,6 +64,8 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
         if (options.MaxTurns is > 0)
             args.AddRange(["--max-turns", options.MaxTurns.Value.ToString(CultureInfo.InvariantCulture)]);
         if (!string.IsNullOrWhiteSpace(settings?.Effort)) args.AddRange(["--effort", settings.Effort]);
+        if (options.MaxBudgetUsd is > 0)
+            args.AddRange(["--max-budget-usd", options.MaxBudgetUsd.Value.ToString(CultureInfo.InvariantCulture)]);
         return args;
     }
 
@@ -90,25 +93,34 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
 
         var stdout = new System.Text.StringBuilder();
         var stderr = new System.Text.StringBuilder();
+        using var call = telemetry?.BeginCall(Source);
         var result = await ProcessRunner.RunAsync(
             spec,
             line =>
             {
                 (line.Stream == OutputStream.StdOut ? stdout : stderr).AppendLine(line.Text);
-                if (line.Stream == OutputStream.StdOut) ReportRateLimit(telemetry, line.Text);
+                if (line.Stream == OutputStream.StdOut) ReportRateLimit(call, line.Text);
                 return onProgress(line);
             },
             timeLimit,
             cancellationToken).ConfigureAwait(false);
 
         if (result.TimedOut || result.Cancelled)
-            return new WorkerResult(result.ExitCode, null, null, result.TimedOut, result.Cancelled, result.Duration);
+            return new WorkerResult(result.ExitCode, null, null, result.TimedOut, result.Cancelled, result.Duration, Quota: call?.Delta);
 
         var parsed = Parse(stdout.ToString(), stderr.ToString());
         var exitCode = result.ExitCode;
         if (parsed.IsError && exitCode == 0) exitCode = 1;
-        return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, result.Duration, parsed.CostUsd);
+        // The per-run cost cap ends the run like a step limit: what it changed is kept and verification decides.
+        return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, result.Duration, parsed.CostUsd,
+            StepLimitHit: parsed.BudgetHit, Quota: call?.Delta);
     }
+
+    /// <summary>Result subtype of a run stopped by <c>--max-budget-usd</c>.</summary>
+    internal const string BudgetSubtype = "error_max_budget_usd";
+
+    /// <summary>Message of a run stopped by its per-run cost cap; <see cref="FailureClassifier"/> reads it as a step limit.</summary>
+    public const string BudgetCapMessage = "claude per-run budget cap reached (--max-budget-usd)";
 
     /// <summary>Parses the result line of `claude -p --output-format stream-json` or the single JSON of `json`. Never throws.</summary>
     public static ClaudeWorkerOutput Parse(string output, string? stderr = null)
@@ -134,6 +146,16 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
 
             var isError = root.TryGetProperty("is_error", out var ie) && ie.ValueKind == JsonValueKind.True;
             var message = root.TryGetProperty("result", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
+            var budgetHit = root.TryGetProperty("subtype", out var st) && st.ValueKind == JsonValueKind.String
+                && st.GetString() == BudgetSubtype;
+            if (budgetHit)
+            {
+                isError = true;
+                var detail = root.TryGetProperty("errors", out var errs) && errs.ValueKind == JsonValueKind.Array
+                    ? string.Join("; ", errs.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()))
+                    : "";
+                message = detail.Length > 0 ? $"{BudgetCapMessage}: {Clip(detail)}" : BudgetCapMessage;
+            }
 
             TokenUsage? tokens = null;
             if (root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
@@ -148,7 +170,7 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
             if (root.TryGetProperty("total_cost_usd", out var c) && c.ValueKind == JsonValueKind.Number)
                 cost = c.GetDecimal();
 
-            return new ClaudeWorkerOutput(isError, message, tokens, cost);
+            return new ClaudeWorkerOutput(isError, message, tokens, cost, budgetHit);
         }
     }
 
@@ -189,6 +211,14 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
         if (telemetry is null) return;
         var snapshot = ParseRateLimit(line, telemetry.Latest(Source));
         if (snapshot is not null) telemetry.Report(snapshot);
+    }
+
+    /// <summary>As <see cref="ReportRateLimit(RateLimitTelemetry?, string)"/>, also keeping the reading on the call for its quota delta.</summary>
+    public static void ReportRateLimit(RateLimitCall? call, string line)
+    {
+        if (call is null) return;
+        var snapshot = ParseRateLimit(line, call.Previous);
+        if (snapshot is not null) call.Report(snapshot);
     }
 
     internal const string Source = "claude";
