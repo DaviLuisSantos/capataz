@@ -27,6 +27,12 @@ public sealed class Verifier(WorktreeManager worktrees)
     public int TailLines { get; init; } = 40;
 
     /// <summary>
+    /// Lines that say what failed, kept from the whole output of a failed run and put before the tail
+    /// (<see cref="FailureDigest"/>); 0 = only the tail.
+    /// </summary>
+    public int FailureLines { get; init; } = 18;
+
+    /// <summary>
     /// Verifications (build/test commands) running at once across every task, repair and integration; 0 = no limit.
     /// Builds are the heaviest part of a task, so workers can outnumber them. Waiting for a slot does not count
     /// against the command's timeout.
@@ -247,6 +253,9 @@ public sealed class Verifier(WorktreeManager worktrees)
         CancellationToken cancellationToken)
     {
         var tail = new Queue<string>();
+        // Failure lines that have already left the tail, each once, the first ones.
+        var failures = new List<string>();
+        var seenFailures = new HashSet<string>(StringComparer.Ordinal);
 
         void Keep(string text)
         {
@@ -254,8 +263,18 @@ public sealed class Verifier(WorktreeManager worktrees)
             {
                 tail.Enqueue(text);
                 while (tail.Count > TailLines)
-                    tail.Dequeue();
+                {
+                    var left = tail.Dequeue();
+                    if (failures.Count < FailureLines && FailureDigest.IsFailure(left) && seenFailures.Add(left.Trim()))
+                        failures.Add(left);
+                }
             }
+        }
+
+        string[] Output(bool passed)
+        {
+            lock (tail)
+                return passed ? tail.ToArray() : [.. FailureDigest.Compose(failures, tail.ToArray(), FailureLines)];
         }
 
         Task<ProcessResult> RunAsync(string shellCommand, string directory) => ProcessRunner.RunAsync(
@@ -343,7 +362,7 @@ public sealed class Verifier(WorktreeManager worktrees)
             if (installed is null || (!installed.TimedOut && !installed.Cancelled && installed.ExitCode == 0))
                 continue;
             Keep($"Dependency install failed: `{step.Command}` in '{(step.Directory.Length == 0 ? "." : step.Directory)}'; the tests did not run.");
-            return new VerificationResult(false, installed.ExitCode, installed.TimedOut, installed.Cancelled, installTime, tail.ToArray());
+            return new VerificationResult(false, installed.ExitCode, installed.TimedOut, installed.Cancelled, installTime, Output(false));
         }
 
         // Installs that ran side by side: the tail reports the test command only.
@@ -356,7 +375,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         var result = await RunAsync(command, workdir).ConfigureAwait(false);
 
         var passed = !result.TimedOut && !result.Cancelled && result.ExitCode == 0;
-        return new VerificationResult(passed, result.ExitCode, result.TimedOut, result.Cancelled, installTime + result.Duration, tail.ToArray());
+        return new VerificationResult(passed, result.ExitCode, result.TimedOut, result.Cancelled, installTime + result.Duration, Output(passed));
     }
 
     /// <summary>The slots of one repository: at most <c>max</c> at once, or as many as asked when <c>max</c> is 0.</summary>
