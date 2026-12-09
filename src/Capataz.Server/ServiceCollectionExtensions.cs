@@ -234,6 +234,7 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IWorkerCatalog>()));
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>();
+        services.AddSingleton<WaveVerifier>();
         services.AddSingleton<JobScheduler>();
         // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));
