@@ -82,14 +82,28 @@ public sealed class CodexWorkerOptions
 
     /// <summary>Price used to estimate the cost of a run; null = no estimate.</summary>
     public ModelPrice? Price { get; set; }
+
+    /// <summary>Runs through a warm `codex app-server` process instead of spawning `codex exec` per execution.</summary>
+    public bool UseAppServer { get; set; }
+
+    /// <summary>Seconds the app-server process stays alive without use.</summary>
+    public int AppServerIdleSeconds { get; set; } = 600;
 }
 
 /// <summary>
 /// Runs `codex exec --json --sandbox workspace-write -C &lt;dir&gt; -` with the prompt on stdin; a read-only prompt
-/// uses the read-only sandbox.
+/// uses the read-only sandbox. With <see cref="CodexWorkerOptions.UseAppServer"/> and a client, each execution is an
+/// ephemeral thread on the shared app-server process.
 /// </summary>
-public sealed class CodexWorker(CodexWorkerOptions options, TimeProvider? timeProvider = null) : IWorker, IExecutableWorker
+public sealed class CodexWorker(
+    CodexWorkerOptions options,
+    TimeProvider? timeProvider = null,
+    CodexAppServerClient? appServer = null) : IWorker, IExecutableWorker
 {
+    private const int ErrorTailLines = 5;
+    private const int ErrorTailChars = 600;
+    private const string StdinNotice = "Reading additional input from stdin";
+
     public string Name => "codex";
 
     public string Executable => options.Executable;
@@ -100,7 +114,7 @@ public sealed class CodexWorker(CodexWorkerOptions options, TimeProvider? timePr
     {
         var args = new List<string>
         {
-            "exec", "--json",
+            "exec", "--json", "--ephemeral",
             "--sandbox", readOnly ? "read-only" : "workspace-write",
             "-C", workingDirectory,
         };
@@ -118,9 +132,13 @@ public sealed class CodexWorker(CodexWorkerOptions options, TimeProvider? timePr
         CancellationToken cancellationToken,
         WorkerSettings? settings = null)
     {
+        // The Codex sandbox refuses a working directory that resolves to a different real path.
+        if (options.UseAppServer && appServer is not null)
+            return await RunViaAppServerAsync(
+                RealPath.Resolve(workingDirectory), prompt, timeLimit, onProgress, cancellationToken, settings).ConfigureAwait(false);
+
         var exe = ExecutableResolver.Resolve(options.Executable)
             ?? throw new InvalidOperationException($"Codex executable '{options.Executable}' was not found on PATH.");
-        // The Codex sandbox refuses a working directory that resolves to a different real path.
         workingDirectory = RealPath.Resolve(workingDirectory);
 
         var spec = new ProcessSpec
@@ -132,12 +150,20 @@ public sealed class CodexWorker(CodexWorkerOptions options, TimeProvider? timePr
         };
 
         var acc = new CodexRunAccumulator();
+        var errors = new Queue<string>();
         var result = await ProcessRunner.RunAsync(
             spec,
             line =>
             {
                 if (line.Stream == OutputStream.StdOut)
                     acc.Add(line.Text);
+                else if (!string.IsNullOrWhiteSpace(line.Text)
+                         && !line.Text.Contains(StdinNotice, StringComparison.Ordinal))
+                {
+                    errors.Enqueue(line.Text.Trim());
+                    if (errors.Count > ErrorTailLines) errors.Dequeue();
+                }
+
                 return onProgress(line);
             },
             timeLimit,
@@ -150,8 +176,41 @@ public sealed class CodexWorker(CodexWorkerOptions options, TimeProvider? timePr
             result.TimedOut,
             result.Cancelled,
             result.Duration,
-            EstimatedCostUsd: EstimateCost(acc.Usage));
+            EstimatedCostUsd: EstimateCost(acc.Usage),
+            ErrorTail: errors.Count > 0 ? Truncate(string.Join(' ', errors)) : null);
     }
+
+    private async Task<WorkerResult> RunViaAppServerAsync(
+        string workingDirectory,
+        string prompt,
+        TimeSpan timeLimit,
+        Func<OutputLine, ValueTask> onProgress,
+        CancellationToken cancellationToken,
+        WorkerSettings? settings)
+    {
+        var turn = await appServer!.RunTurnAsync(
+            workingDirectory,
+            prompt,
+            WorkerPrompts.IsReadOnly(prompt),
+            settings,
+            line => onProgress(new OutputLine(OutputStream.StdOut, line)),
+            timeLimit,
+            cancellationToken).ConfigureAwait(false);
+
+        var exitCode = turn.TimedOut || turn.Cancelled ? -1 : turn.Completed ? 0 : 1;
+        return new WorkerResult(
+            exitCode,
+            turn.Tokens,
+            turn.FinalMessage ?? turn.Error,
+            turn.TimedOut,
+            turn.Cancelled,
+            turn.Duration,
+            EstimatedCostUsd: EstimateCost(turn.Tokens),
+            ErrorTail: turn.Completed || turn.Error is null ? null : Truncate(turn.Error));
+    }
+
+    private static string Truncate(string text) =>
+        text.Length <= ErrorTailChars ? text : text[..ErrorTailChars] + "…";
 
     private decimal? EstimateCost(TokenUsage? usage)
     {

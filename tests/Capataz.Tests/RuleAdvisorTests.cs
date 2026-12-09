@@ -136,6 +136,21 @@ public class RuleAdvisorTests
     }
 
     [Fact]
+    public void Peak_hours_prefer_the_subscription_worker_over_the_paid_one()
+    {
+        var workers = Workers("codex", "dsh");
+        var price = new ModelPrice();
+        var off = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+        var peak = new DateTimeOffset(2026, 12, 8, 2, 0, 0, TimeSpan.Zero);
+
+        var offPeak = RuleAdvisor.Suggest(new AdvisorInput("fix the typo", null, workers, RouteSignals.Empty, At: off, Price: price));
+        var atPeak = RuleAdvisor.Suggest(new AdvisorInput("fix the typo", null, workers, RouteSignals.Empty, At: peak, Price: price));
+
+        Assert.Equal("dsh", offPeak.Worker);
+        Assert.Equal("codex", atPeak.Worker);
+    }
+
+    [Fact]
     public void A_direct_worker_is_never_suggested()
     {
         var suggestion = RuleAdvisor.Suggest(new AdvisorInput("fix the typo", null, Workers("claude"), RouteSignals.Empty));

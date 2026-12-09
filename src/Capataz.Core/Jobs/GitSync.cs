@@ -184,6 +184,17 @@ public sealed class GitSyncer(
 
         if (push)
         {
+            // A repeated push (a retry after a lost answer) must not push again when the remote is already there.
+            var remoteHead = await _git.RunAsync(repo, ["ls-remote", remote, remoteRef], ct).ConfigureAwait(false);
+            if (remoteHead.Success && remoteHead.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(l => l.Split('\t')[0].Trim())
+                    .Any(sha => string.Equals(sha, target, StringComparison.OrdinalIgnoreCase)))
+            {
+                logger.LogInformation("Job {JobId}: remote {Remote} is already at {Commit}; push skipped", jobId, remote, Short(target));
+                steps.Add($"Já estava enviado: `{upstream}` já está em `{Short(target)}`.");
+                return Done(steps);
+            }
+
             var pushed = await _git.RunAsync(repo, ["push", "--quiet", remote, $"{target}:{remoteRef}"], ct).ConfigureAwait(false);
             if (!pushed.Success)
             {

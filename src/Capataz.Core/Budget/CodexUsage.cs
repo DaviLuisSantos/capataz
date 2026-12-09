@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Processes;
+using Capataz.Core.Workers;
 
 namespace Capataz.Core.Budget;
 
@@ -26,9 +27,16 @@ public sealed class CodexUsageReader(Func<CancellationToken, Task<string>> fetch
 
     public ClaudeUsageStatus? Peek() => _cache.Peek();
 
-    /// <summary>Runs the real app server and returns the line that answers the rate limits request.</summary>
-    public static async Task<string> RunCodexAsync(string executable, string workingDirectory, CancellationToken ct)
+    /// <summary>
+    /// Runs the real app server and returns the line that answers the rate limits request. With a warm
+    /// <paramref name="client"/> it asks that process instead of starting a new one.
+    /// </summary>
+    public static async Task<string> RunCodexAsync(
+        string executable, string workingDirectory, CancellationToken ct, CodexAppServerClient? client = null)
     {
+        if (client is not null)
+            return await client.ReadRateLimitsAsync(ct).ConfigureAwait(false);
+
         var exe = ExecutableResolver.Resolve(executable)
             ?? throw new InvalidOperationException($"Executável '{executable}' não encontrado no PATH.");
         Directory.CreateDirectory(workingDirectory);

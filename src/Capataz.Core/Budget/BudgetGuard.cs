@@ -2,48 +2,131 @@ using System.Collections.Concurrent;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 using Capataz.Core.Stats;
+using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Budget;
 
-public sealed class BudgetGuard(IEventStore store, IOptions<CapatazOptions> options, TimeProvider time) : IBudgetGuard
+public sealed class BudgetGuard(
+    IEventStore store, IOptions<CapatazOptions> options, TimeProvider time,
+    IQuotaReservations? reservations = null, RateLimitTelemetry? telemetry = null) : IBudgetGuard
 {
     private const string ExceededReason = "budget_exceeded";
+    private const string WindowReason = "janela de assinatura";
+    private static readonly TimeSpan EstimateHistory = TimeSpan.FromDays(30);
+    private static readonly TimeSpan EstimateCacheFor = TimeSpan.FromSeconds(60);
 
     // (kind, period key) pairs for which a warning has already been emitted.
     private readonly ConcurrentDictionary<(string Kind, string Period), bool> _warned = new();
+    private readonly ConcurrentDictionary<string, (decimal Value, DateTimeOffset ExpiresAt)> _estimates =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public async Task<BudgetDecision> CheckWorkerAsync(
         string worker, IReadOnlyList<string> allowedWorkers, string? jobId, string? subtaskId, bool force, CancellationToken ct)
     {
         var budget = options.Value.Budget;
-        // Subscription workers are never gated here, and the money limit is never lifted by `force`.
-        if (budget.MonthlyMoneyUsd is not { } limit || !UsageCollector.IsMoneyWorker(options.Value, worker))
+        if (!UsageCollector.IsMoneyWorker(options.Value, worker))
+            return await CheckSubscriptionWindowAsync(worker, allowedWorkers, jobId, subtaskId, ct).ConfigureAwait(false);
+
+        // The money limit is never lifted by `force`.
+        if (budget.MonthlyMoneyUsd is not { } limit)
             return new BudgetDecision(BudgetAction.Allow, worker, null);
 
         var now = time.GetUtcNow();
         var usage = await LoadAsync(now, ct).ConfigureAwait(false);
         var spent = MonthSpent(usage, now).Money;
 
-        if (spent >= limit)
+        // Runs already in flight and this one are not in the event log yet: they count against the same headroom.
+        var pending = 0m;
+        if (reservations is not null)
         {
-            var alt = allowedWorkers.FirstOrDefault(w =>
-                !string.Equals(w, worker, StringComparison.OrdinalIgnoreCase)
-                && !UsageCollector.IsMoneyWorker(options.Value, w));
+            pending = reservations.Outstanding(QuotaScopes.Money)
+                      + await EstimateCostAsync(worker, ct).ConfigureAwait(false);
+        }
+        var projected = spent + pending;
+
+        if (projected >= limit)
+        {
+            var alt = AlternativeSubscriptionWorker(worker, allowedWorkers);
             if (alt is not null)
             {
                 await EmitAsync(jobId, subtaskId, JobEventTypes.BudgetBlocked,
-                    new BudgetBlocked("money", spent, limit, "swapped", worker, alt, ExceededReason), ct).ConfigureAwait(false);
+                    new BudgetBlocked("money", projected, limit, "swapped", worker, alt, ExceededReason), ct).ConfigureAwait(false);
                 return new BudgetDecision(BudgetAction.Swap, alt, ExceededReason);
             }
             await EmitAsync(jobId, subtaskId, JobEventTypes.BudgetBlocked,
-                new BudgetBlocked("money", spent, limit, "refused", worker, null, ExceededReason), ct).ConfigureAwait(false);
+                new BudgetBlocked("money", projected, limit, "refused", worker, null, ExceededReason), ct).ConfigureAwait(false);
+            var detail = pending > 0 ? $"{spent} USD spent, {pending} USD reserved" : $"{spent} USD spent";
             return new BudgetDecision(BudgetAction.Refuse, worker,
-                $"{ExceededReason}: monthly money limit of {limit} USD reached ({spent} USD spent)");
+                $"{ExceededReason}: monthly money limit of {limit} USD reached ({detail})");
         }
 
         await WarnIfNeededAsync("money", now.UtcDateTime.ToString("yyyy-MM"), spent, limit, budget.WarnFraction, jobId, subtaskId, ct).ConfigureAwait(false);
         return new BudgetDecision(BudgetAction.Allow, worker, null);
+    }
+
+    private string? AlternativeSubscriptionWorker(string worker, IReadOnlyList<string> allowedWorkers) =>
+        allowedWorkers.FirstOrDefault(w =>
+            !string.Equals(w, worker, StringComparison.OrdinalIgnoreCase)
+            && !UsageCollector.IsMoneyWorker(options.Value, w));
+
+    /// <summary>
+    /// A subscription worker whose provider reports a 5h or 7d window at or above the threshold is treated as exhausted.
+    /// Without telemetry, or for a source that reports nothing, the worker is allowed.
+    /// </summary>
+    private async Task<BudgetDecision> CheckSubscriptionWindowAsync(
+        string worker, IReadOnlyList<string> allowedWorkers, string? jobId, string? subtaskId, CancellationToken ct)
+    {
+        var allow = new BudgetDecision(BudgetAction.Allow, worker, null);
+        var source = telemetry is null ? null : WorkerDefaults.Resolve(worker, options.Value).QuotaSource;
+        if (source is null || telemetry!.Latest(source) is not { } snapshot)
+            return allow;
+
+        var now = time.GetUtcNow();
+        var threshold = options.Value.Budget.SubscriptionWindowThreshold;
+        var utilization = Math.Max(
+            LiveUtilization(snapshot.FiveHourUtilization, snapshot.FiveHourResetsAt, now),
+            LiveUtilization(snapshot.SevenDayUtilization, snapshot.SevenDayResetsAt, now));
+        if (utilization < threshold)
+            return allow;
+
+        var used = (decimal)utilization;
+        var limit = (decimal)threshold;
+        var alt = AlternativeSubscriptionWorker(worker, allowedWorkers);
+        if (alt is not null)
+        {
+            await EmitAsync(jobId, subtaskId, JobEventTypes.BudgetBlocked,
+                new BudgetBlocked("subscription_window", used, limit, "swapped", worker, alt, WindowReason), ct).ConfigureAwait(false);
+            return new BudgetDecision(BudgetAction.Swap, alt, WindowReason);
+        }
+        await EmitAsync(jobId, subtaskId, JobEventTypes.BudgetBlocked,
+            new BudgetBlocked("subscription_window", used, limit, "refused", worker, null, WindowReason), ct).ConfigureAwait(false);
+        return new BudgetDecision(BudgetAction.Refuse, worker,
+            $"{WindowReason}: {source} window at {utilization:P0} (limit {threshold:P0})");
+    }
+
+    /// <summary>A reading whose window has already reset is stale and counts as empty.</summary>
+    private static double LiveUtilization(double? utilization, DateTimeOffset? resetsAt, DateTimeOffset now) =>
+        utilization is { } u && (resetsAt is null || resetsAt > now) ? u : 0;
+
+    /// <summary>Average <c>EstimatedCostUsd</c> of the worker's finished runs over the last 30 days; 0 without history.</summary>
+    public async Task<decimal> EstimateCostAsync(string worker, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        if (_estimates.TryGetValue(worker, out var cached) && cached.ExpiresAt > now)
+            return cached.Value;
+
+        var from = now - EstimateHistory;
+        var finished = await store.ReadByTypesAsync([EventTypes.WorkerFinished], from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+        var started = await store.ReadByTypesAsync([EventTypes.WorkerStarted], from.AddDays(-2), DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+        var costs = UsageCollector.Collect(finished, started, options.Value)
+            .Where(u => u.Role == UsageRole.Worker && string.Equals(u.Worker, worker, StringComparison.OrdinalIgnoreCase))
+            .Select(u => u.CostUsd)
+            .ToList();
+        var estimate = costs.Count == 0 ? 0m : costs.Average();
+
+        _estimates[worker] = (estimate, now + EstimateCacheFor);
+        return estimate;
     }
 
     public async Task<BudgetDecision> CheckClaudeCallAsync(string? jobId, bool force, CancellationToken ct)

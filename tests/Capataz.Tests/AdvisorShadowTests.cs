@@ -49,17 +49,21 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// Past runs that leave the bandit a single choice: <see cref="BanditPick"/> always succeeded for free, and every
-    /// other worker failed at a cost no sampled success rate makes up for.
+    /// Past runs that leave the bandit a single choice: <see cref="BanditPick"/> always succeeded, and every other worker
+    /// always failed. Subscription workers cost nothing per call, so the cost cannot rule them out: the repeated runs
+    /// make the sampled success rates far enough apart that the failing ones practically never win a draw.
     /// </summary>
     private sealed class FakeArmStats(Func<IReadOnlyList<WorkerEntry>> workers) : IArmStatsSource
     {
+        private const int RunsPerArm = 60;
+
         public Task<IReadOnlyList<ArmObservation>> ObservationsAsync(DateTimeOffset since, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<ArmObservation>>(workers()
                 .SelectMany(w => w.Models.DefaultIfEmpty<string?>(null).Select(m => (w.Name, Model: m)))
-                .Select(a => new ArmObservation(ArmIds.Of(a.Name, a.Model), a.Name, a.Model, "question", "",
+                .SelectMany(a => Enumerable.Range(0, RunsPerArm).Select(_ => new ArmObservation(
+                    ArmIds.Of(a.Name, a.Model), a.Name, a.Model, "question", "",
                     Success: a.Name == BanditPick, CostUsd: a.Name == BanditPick ? 0m : 100m, DurationMs: 1000,
-                    At: DateTimeOffset.UtcNow))
+                    At: DateTimeOffset.UtcNow)))
                 .ToList());
     }
 
@@ -85,6 +89,8 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
                 o.Router.Enabled = true;
                 o.Router.Executable = "capataz-no-such-claude";
                 o.Router.Advisor = mode;
+                // The rule advisor doubles dsh's cost at peak hours; keep the advice independent of the clock.
+                o.Dsh.Price.PeakMultiplier = 1m;
             });
             services.AddSingleton<IRouter>(_router);
             foreach (var name in new[] { "dsh", "codex" })

@@ -6,7 +6,12 @@ namespace Capataz.Core.Jobs;
 /// <summary>SubtaskMaxSteps: the worker hit its step limit; its partial work (if any) is already on the branch.</summary>
 public enum RepairKind { SubtaskBuild, SubtaskNoChanges, IntegrationConflict, IntegrationTest, SubtaskMaxSteps, CriticFeedback }
 
-/// <summary>Branch is where the repair is committed (subtask or integration branch). For IntegrationConflict, MergeBranch is the branch whose merge conflicted.</summary>
+/// <summary>
+/// Branch is where the repair is committed (subtask or integration branch). For IntegrationConflict, MergeBranch is the branch whose merge conflicted.
+/// <paramref name="Model"/> and <paramref name="Effort"/> are the settings the repaired worker ran with (the policy's planned
+/// model and effort of the first attempt); <paramref name="AllowedWorkers"/> and <paramref name="ForceClaude"/> are the job's own
+/// budget context, so the engine does not have to infer them from the job's events (null = read from the job's created event).
+/// </summary>
 public sealed record RepairRequest(
     string JobId,
     string? SubtaskId,
@@ -19,7 +24,12 @@ public sealed record RepairRequest(
     IReadOnlyList<string> ChangedFiles,
     IReadOnlyList<string> FailureOutputTail,
     IReadOnlyList<string> ConflictFiles,
-    string? MergeBranch);
+    string? MergeBranch,
+    string? Model = null,
+    string? Effort = null,
+    IReadOnlyList<string>? AllowedWorkers = null,
+    bool? ForceClaude = null,
+    string? BaseCommit = null);
 
 /// <summary>Reason is "needs_human" when the repair failed.</summary>
 public sealed record RepairOutcome(

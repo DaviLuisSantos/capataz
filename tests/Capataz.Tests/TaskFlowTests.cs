@@ -227,7 +227,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
 
         Assert.Equal("approved", task.Status);
         var message = await repo.Git.RunCheckedAsync(repo.Path, ["log", "-1", "--format=%B", task.Branch]);
-        Assert.Equal($"capataz: Change it\n\nTask {created.Id}", message.Replace("\r\n", "\n").Trim());
+        Assert.Equal($"capataz: Change it\n\nTask {created.Id}\n\nCapataz-Task: {created.Id}", message.Replace("\r\n", "\n").Trim());
     }
 
     [Fact]

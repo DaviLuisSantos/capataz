@@ -3,6 +3,7 @@ using Capataz.Core.Budget;
 using Capataz.Core.Stats;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Projects;
@@ -22,6 +23,9 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddCapataz(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<CapatazOptions>().Bind(configuration.GetSection(CapatazOptions.Section));
+        // The interrupt grace is process-wide: applied as soon as the options are first resolved.
+        services.PostConfigure<CapatazOptions>(o =>
+            Capataz.Core.Processes.ProcessRunner.InterruptGrace = TimeSpan.FromSeconds(Math.Max(0, o.InterruptGraceSeconds)));
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(sp =>
             new DataPaths(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DataDirectory ?? DataPaths.DefaultRoot()));
@@ -29,29 +33,64 @@ public static class ServiceCollectionExtensions
             o.UseSqlite($"Data Source={sp.GetRequiredService<DataPaths>().DatabasePath}"));
 
         services.AddSingleton<TaskEventHub>();
+        services.AddSingleton<RateLimitTelemetry>();
+        // One warm `codex app-server` for the workers and the quota reading; absent unless configured.
+        services.AddSingleton<CodexAppServerClient>(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            return o.CodexUseAppServer
+                ? new CodexAppServerClient(
+                    o.CodexExecutable, TimeSpan.FromSeconds(Math.Max(1, o.CodexAppServerIdleSeconds)),
+                    sp.GetRequiredService<ILoggerFactory>().CreateLogger<CodexAppServerClient>())
+                : null!;
+        });
+        services.AddSingleton(sp => new AcpProcessPool(sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<StartupConcurrency>(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            var available = ConcurrencyPlanner.AvailableMemoryBytes();
+            var concurrency = ConcurrencyPlanner.Decide(
+                o.MaxConcurrency, o.AutoConcurrency, available, o.ConcurrencyReserveMb, o.ConcurrencyPerWorkerMb);
+            sp.GetRequiredService<ILogger<TaskRunner>>().LogInformation(
+                "Concurrency: {Concurrency} (configured {Configured}, auto {Auto}, free RAM {FreeMb} MB)",
+                concurrency, o.MaxConcurrency, o.AutoConcurrency, available is null ? "unknown" : (available.Value / 1048576).ToString());
+            return new StartupConcurrency(concurrency);
+        });
+        // The same limit as the task runner: repairs, direct answers and critics run processes outside the queue.
+        services.AddSingleton(sp => new ProcessSlots(sp.GetRequiredService<StartupConcurrency>().Value));
+        services.AddSingleton<JobSummaryCache>();
         services.AddSingleton<IEventStore, SqliteEventStore>();
+        services.AddSingleton<IQuotaReservations, QuotaReservations>();
         services.AddSingleton<IBudgetGuard>(sp => new BudgetGuard(
-            sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(), TimeProvider.System));
+            sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(), TimeProvider.System,
+            sp.GetRequiredService<IQuotaReservations>(), sp.GetRequiredService<RateLimitTelemetry>()));
         services.AddSingleton<IStatsService, StatsService>();
         services.AddSingleton<IAdvisorReportService, AdvisorReportService>();
         services.AddSingleton(sp =>
         {
             var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Lead.Executable;
             var directory = sp.GetRequiredService<DataPaths>().Root;
-            return new ClaudeUsageReader(ct => ClaudeUsageReader.RunClaudeAsync(executable, directory, ct), TimeProvider.System);
+            return new ClaudeUsageReader(
+                ct => ClaudeUsageReader.RunClaudeAsync(executable, directory, ct), TimeProvider.System,
+                sp.GetRequiredService<RateLimitTelemetry>());
         });
         services.AddSingleton(sp =>
         {
             var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CodexExecutable;
             var directory = sp.GetRequiredService<DataPaths>().Root;
-            return new CodexUsageReader(ct => CodexUsageReader.RunCodexAsync(executable, directory, ct), TimeProvider.System);
+            var client = sp.GetService<CodexAppServerClient>();
+            return new CodexUsageReader(ct => CodexUsageReader.RunCodexAsync(executable, directory, ct, client), TimeProvider.System);
         });
         services.AddSingleton(sp =>
         {
-            // The quota is read from whichever configured command worker runs `agy`, under any name.
-            var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Workers.Values
-                .Select(w => w.Command?.Executable)
-                .FirstOrDefault(e => string.Equals(Path.GetFileNameWithoutExtension(e), "agy", StringComparison.OrdinalIgnoreCase));
+            // With agy profiles the quota comes from the profiles' executable; otherwise from whichever configured
+            // command worker runs `agy`, under any name.
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            var executable = o.Antigravity.Profiles.Count > 0
+                ? o.Antigravity.Executable
+                : o.Workers.Values
+                    .Select(w => w.Command?.Executable)
+                    .FirstOrDefault(e => string.Equals(Path.GetFileNameWithoutExtension(e), "agy", StringComparison.OrdinalIgnoreCase));
             var directory = sp.GetRequiredService<DataPaths>().Root;
             return new AntigravityUsageReader(
                 async ct => executable is null ? null : await AntigravityUsageReader.RunAgyAsync(executable, directory, ct),
@@ -78,9 +117,15 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IWorkerHealth>(sp => new WorkerHealthTracker(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
             sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<IHealthStore>()));
+            sp.GetRequiredService<IHealthStore>(),
+            sp.GetRequiredService<RateLimitTelemetry>()));
         services.AddSingleton(new GitClient());
-        services.AddSingleton<WorktreeManager>();
+        services.AddSingleton(sp => new WorktreeManager(sp.GetRequiredService<GitClient>())
+        {
+            Mergiraf = WorktreeManager.ResolveMergiraf(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Mergiraf),
+        });
+        services.AddSingleton<IRepoMemoryStore, SqliteRepoMemoryStore>();
+        services.AddSingleton<RepoMemoryConsolidator>();
         services.AddSingleton(new IssueReader());
         services.AddSingleton(sp => new RemoteChecker(sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ProjectStore>();
@@ -90,10 +135,23 @@ public static class ServiceCollectionExtensions
         {
             TailLines = Math.Max(40, sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Repair.OutputTailLines),
             MaxConcurrentRuns = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.MaxConcurrentVerifications,
+            WarmPool = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.WarmPool,
         });
 
         services.AddSingleton<IWorker>(sp =>
-            new CodexWorker(new CodexWorkerOptions { Executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CodexExecutable, Price = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CodexPrice }, sp.GetRequiredService<TimeProvider>()));
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            return new CodexWorker(
+                new CodexWorkerOptions
+                {
+                    Executable = o.CodexExecutable,
+                    Price = o.CodexPrice,
+                    UseAppServer = o.CodexUseAppServer,
+                    AppServerIdleSeconds = o.CodexAppServerIdleSeconds,
+                },
+                sp.GetRequiredService<TimeProvider>(),
+                sp.GetService<CodexAppServerClient>());
+        });
         services.AddSingleton<IWorker>(sp =>
             new DshWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, sp.GetRequiredService<TimeProvider>()));
         if (configuration.GetValue<bool>($"{CapatazOptions.Section}:{nameof(CapatazOptions.EnableFakeWorker)}"))
@@ -109,7 +167,10 @@ public static class ServiceCollectionExtensions
                 .Select(w => new CommandWorker(w.Key, w.Value.Command!)),
             .. sp.GetRequiredService<IOptions<CapatazOptions>>().Value.AcpWorkers
                 .Where(w => !string.IsNullOrWhiteSpace(w.Value.Executable))
-                .Select(w => new AcpWorker(w.Key, w.Value, sp.GetRequiredService<TimeProvider>())),
+                .Select(w => new AcpWorker(w.Key, w.Value, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>())),
+            // One Antigravity worker per configured profile (agy-sonnet, agy-gemini...).
+            .. sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Antigravity.Profiles
+                .Select(w => new AntigravityWorker(w.Key, sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Antigravity, w.Value)),
         ]));
         services.AddSingleton<IWorkerCatalog, WorkerCatalog>();
         // One instance: it holds the Claude call reservations of the running repairs.
@@ -124,28 +185,24 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<CapatazInitializer>();
         services.AddSingleton(sp =>
         {
-            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
-            var available = ConcurrencyPlanner.AvailableMemoryBytes();
-            var concurrency = ConcurrencyPlanner.Decide(
-                o.MaxConcurrency, o.AutoConcurrency, available, o.ConcurrencyReserveMb, o.ConcurrencyPerWorkerMb);
-            sp.GetRequiredService<ILogger<TaskRunner>>().LogInformation(
-                "Concurrency: {Concurrency} (configured {Configured}, auto {Auto}, free RAM {FreeMb} MB)",
-                concurrency, o.MaxConcurrency, o.AutoConcurrency, available is null ? "unknown" : (available.Value / 1048576).ToString());
             return new TaskRunner(
                 sp.GetRequiredService<TaskQueue>(),
                 sp.GetRequiredService<TaskOrchestrator>(),
-                concurrency,
-                sp.GetRequiredService<ILogger<TaskRunner>>());
+                sp.GetRequiredService<StartupConcurrency>().Value,
+                sp.GetRequiredService<ILogger<TaskRunner>>(),
+                sp.GetRequiredService<ProcessSlots>());
         });
 
         services.AddSingleton<ILead>(sp =>
         {
             var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
-            return CreateLead(o, o.Lead.Provider) ?? CreateLead(o, "claude")!;
+            var telemetry = sp.GetRequiredService<RateLimitTelemetry>();
+            return CreateLead(o, o.Lead.Provider, telemetry) ?? CreateLead(o, "claude", telemetry)!;
         });
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
         // The escalation worker is the registry's "claude" under its own key, so it can be replaced separately.
-        services.AddSingleton(sp => new ClaudeWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.ClaudeWorker));
+        services.AddSingleton(sp => new ClaudeWorker(
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.ClaudeWorker, sp.GetRequiredService<RateLimitTelemetry>()));
         services.AddKeyedSingleton<IWorker>(EscalationWorkerKey, (sp, _) => sp.GetRequiredService<ClaudeWorker>());
         services.AddSingleton<IRepairEngine>(sp => new RepairEngine(
             sp.GetRequiredService<WorkerRegistry>(),
@@ -159,7 +216,9 @@ public static class ServiceCollectionExtensions
             sp.GetService<IBudgetGuard>(),
             sp.GetRequiredService<DependencySync>(),
             sp.GetRequiredService<IModelPolicy>(),
-            sp.GetRequiredService<IWorkerHealth>()));
+            sp.GetRequiredService<IWorkerHealth>(),
+            sp.GetRequiredService<ProcessSlots>(),
+            sp.GetRequiredService<TaskEventHub>()));
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>();
         services.AddSingleton<JobScheduler>();
@@ -168,7 +227,14 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IJobEscalator, JobEscalator>();
         services.AddSingleton<DirectAnswerer>();
         services.AddSingleton<GitSyncer>();
-        services.AddSingleton<IDiffCritic, DiffCritic>();
+        services.AddSingleton<IDiffCritic>(sp => new DiffCritic(
+            sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            sp.GetService<ILogger<DiffCritic>>(),
+            sp.GetService<TimeProvider>(),
+            sp.GetService<IWorkerHealth>(),
+            sp.GetService<IBudgetGuard>(),
+            sp.GetService<ProcessSlots>(),
+            sp.GetService<CodexAppServerClient>()));
         services.AddSingleton(sp =>
         {
             var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
@@ -176,7 +242,7 @@ public static class ServiceCollectionExtensions
             // The fallback must be the other provider: a Claude lead falls back to Codex and the reverse.
             var fallback = o.Lead.Fallback is { } name && !string.IsNullOrWhiteSpace(name)
                 && !string.Equals(name.Trim(), lead.Name, StringComparison.OrdinalIgnoreCase)
-                    ? CreateLead(o, name.Trim())
+                    ? CreateLead(o, name.Trim(), sp.GetRequiredService<RateLimitTelemetry>())
                     : null;
             return new JobRunner(
                 lead,
@@ -200,12 +266,17 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<IssueReader>(),
                 sp.GetService<IDiffCritic>(),
                 sp.GetRequiredService<BranchMerger>(),
-                sp.GetRequiredService<ProjectStore>());
+                sp.GetRequiredService<ProjectStore>(),
+                sp.GetService<SharedWorktreePool>(),
+                sp.GetRequiredService<TaskEventHub>(),
+                sp.GetRequiredService<IRepoMemoryStore>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, sp.GetRequiredService<IWorkerCatalog>(),
-            sp.GetService<IBudgetGuard>(), sp.GetService<IRouteSignals>(), sp.GetRequiredService<IModelPolicy>()));
+            sp.GetService<IBudgetGuard>(), sp.GetService<IRouteSignals>(), sp.GetRequiredService<IModelPolicy>(),
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Antigravity,
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh.Price));
         services.AddSingleton<JobService>();
         services.AddSingleton<BranchMerger>();
         services.AddSingleton<JobMerger>();
@@ -218,13 +289,16 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<TaskRunnerHostedService>();
         services.AddHostedService<JobRunnerHostedService>();
         services.AddHostedService<WebhookNotifierService>();
+        services.AddHostedService<JobSummaryCacheHostedService>();
+        services.AddHostedService<RepoMemoryService>();
         return services;
     }
 
-    /// <summary>The lead for a provider name ("claude", "codex" or "dsh"); null for an unknown name.</summary>
-    private static ILead? CreateLead(CapatazOptions o, string? provider) => provider?.Trim().ToLowerInvariant() switch
+    /// <summary>The lead for a provider name ("claude", "codex", "dsh" or "antigravity"); null for an unknown name.</summary>
+    private static ILead? CreateLead(CapatazOptions o, string? provider, RateLimitTelemetry? telemetry = null) => provider?.Trim().ToLowerInvariant() switch
     {
-        "claude" => new ClaudeLead(o.Lead),
+        "claude" => new ClaudeLead(o.Lead, telemetry),
+        "antigravity" => new AntigravityLead(o.Lead.Antigravity, o.Antigravity),
         "codex" => new CodexLead(new CodexLeadOptions
         {
             Executable = o.CodexExecutable,
@@ -245,6 +319,19 @@ public static class ServiceCollectionExtensions
 internal sealed class InitializerHostedService(CapatazInitializer initializer) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken) => initializer.InitializeAsync(cancellationToken);
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>The task concurrency decided at startup, shared by the task runner and the process slots.</summary>
+internal sealed record StartupConcurrency(int Value);
+
+/// <summary>Creates the job list cache at startup, so it follows the events from the first one.</summary>
+internal sealed class JobSummaryCacheHostedService : IHostedService
+{
+    public JobSummaryCacheHostedService(JobSummaryCache cache) => ArgumentNullException.ThrowIfNull(cache);
+
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

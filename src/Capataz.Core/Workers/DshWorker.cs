@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Capataz.Core.Jobs;
 using Capataz.Core.Processes;
 
 namespace Capataz.Core.Workers;
@@ -137,23 +138,57 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : I
         var readOnly = WorkerPrompts.IsReadOnly(prompt);
         string[] writableDir = readOnly ? [] : ["--add-dir", workingDirectory];
 
-        // The API key is inherited from the process environment; it is never logged or passed explicitly.
-        var spec = new ProcessSpec
-        {
-            FileName = exe,
-            Arguments =
-            [
-                "--profile", "headless", "--json",
-                "--permission-mode", readOnly ? "read-only" : "workspace-write",
-                "--approval-policy", "never",
-                .. writableDir,
-                "-",
-            ],
-            WorkingDirectory = workingDirectory,
-            StandardInput = WorkerPrompts.EnsureEditOnly(prompt),
-        };
+        // A deepseek model is selected through a patch file; any other name means nothing to dsh. Effort is not supported.
+        var model = settings?.Model ?? options.Model;
+        var usePatch = model is not null && model.StartsWith("deepseek", StringComparison.OrdinalIgnoreCase);
+        var patchPath = usePatch ? Path.Combine(Path.GetTempPath(), $"capataz-worker-dsh-{Guid.NewGuid():N}.yml") : null;
+        var price = model is not null && options.ModelPrices.TryGetValue(model, out var modelPrice) ? modelPrice : options.Price;
 
-        var acc = new DshRunAccumulator(options.Price);
+        try
+        {
+            string[] patchArgs = [];
+            if (patchPath is not null)
+            {
+                await File.WriteAllTextAsync(patchPath, DshLead.PatchYaml(model!), cancellationToken).ConfigureAwait(false);
+                patchArgs = ["--patch", patchPath];
+            }
+
+            // The API key is inherited from the process environment; it is never logged or passed explicitly.
+            var spec = new ProcessSpec
+            {
+                FileName = exe,
+                Arguments =
+                [
+                    "--profile", "headless", .. patchArgs, "--json",
+                    "--permission-mode", readOnly ? "read-only" : "workspace-write",
+                    "--approval-policy", "never",
+                    .. writableDir,
+                    "-",
+                ],
+                WorkingDirectory = workingDirectory,
+                StandardInput = WorkerPrompts.EnsureEditOnly(prompt),
+            };
+
+            return await RunCoreAsync(spec, price, readOnly, timeLimit, onProgress, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (patchPath is not null)
+            {
+                try { File.Delete(patchPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    private async Task<WorkerResult> RunCoreAsync(
+        ProcessSpec spec,
+        ModelPrice price,
+        bool readOnly,
+        TimeSpan timeLimit,
+        Func<OutputLine, ValueTask> onProgress,
+        CancellationToken cancellationToken)
+    {
+        var acc = new DshRunAccumulator(price);
         string? lastError = null;
         var stepLimitHit = false;
         using var stepCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

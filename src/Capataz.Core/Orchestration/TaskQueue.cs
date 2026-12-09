@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using System.Threading.Channels;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 
 namespace Capataz.Core.Orchestration;
@@ -11,19 +11,24 @@ public enum QueueCancelResult
     CancellationRequested,
 }
 
-/// <summary>In-memory FIFO of task ids with per-task cancellation.</summary>
+/// <summary>In-memory two-level FIFO of task ids (Interactive before Batch) with per-task cancellation.</summary>
 public sealed class TaskQueue
 {
     private const int Queued = 0, Running = 1, CancelledInQueue = 2;
 
-    private readonly Channel<string> _channel = Channel.CreateUnbounded<string>();
+    private readonly Queue<string> _interactive = new();
+    private readonly Queue<string> _batch = new();
+    private readonly object _gate = new();
+    private readonly SemaphoreSlim _available = new(0);
     private readonly ConcurrentDictionary<string, Slot> _slots = new();
 
-    public void Enqueue(string taskId)
+    public void Enqueue(string taskId, TaskPriority priority = TaskPriority.Batch)
     {
         if (!_slots.TryAdd(taskId, new Slot()))
             throw new InvalidOperationException($"Task {taskId} is already queued.");
-        _channel.Writer.TryWrite(taskId);
+        lock (_gate)
+            (priority == TaskPriority.Interactive ? _interactive : _batch).Enqueue(taskId);
+        _available.Release();
     }
 
     public QueueCancelResult TryCancel(string taskId)
@@ -38,7 +43,26 @@ public sealed class TaskQueue
         return QueueCancelResult.CancellationRequested;
     }
 
-    internal ChannelReader<string> Reader => _channel.Reader;
+    /// <summary>Yields queued ids, always draining Interactive before Batch; ends when cancelled.</summary>
+    public async IAsyncEnumerable<string> ReadAllAsync([EnumeratorCancellation] CancellationToken ct)
+    {
+        while (true)
+        {
+            try
+            {
+                await _available.WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                yield break;
+            }
+            string? next;
+            lock (_gate)
+                next = _interactive.Count > 0 ? _interactive.Dequeue() : _batch.Count > 0 ? _batch.Dequeue() : null;
+            if (next is not null)
+                yield return next;
+        }
+    }
 
     internal bool TryBeginRun(string taskId, out CancellationToken token)
     {
@@ -67,8 +91,12 @@ public sealed class TaskQueue
     }
 }
 
-/// <summary>Consumes the queue with a bounded number of concurrent tasks.</summary>
-public sealed class TaskRunner(TaskQueue queue, TaskOrchestrator orchestrator, int maxConcurrency, ILogger<TaskRunner> logger)
+/// <summary>
+/// Consumes the queue with a bounded number of concurrent tasks. With <paramref name="slots"/>, each loop holds one slot
+/// of the shared pool while its task runs, so tasks and auxiliary processes (repair, direct answer, critic) count together.
+/// </summary>
+public sealed class TaskRunner(
+    TaskQueue queue, TaskOrchestrator orchestrator, int maxConcurrency, ILogger<TaskRunner> logger, ProcessSlots? slots = null)
 {
     public Task RunAsync(CancellationToken stoppingToken)
     {
@@ -80,11 +108,13 @@ public sealed class TaskRunner(TaskQueue queue, TaskOrchestrator orchestrator, i
     {
         try
         {
-            await foreach (var taskId in queue.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+            await foreach (var taskId in queue.ReadAllAsync(stoppingToken).ConfigureAwait(false))
             {
                 // Buffered ids are still read after a stop is requested: leave them unstarted, so their log stays queued.
                 if (stoppingToken.IsCancellationRequested)
                     break;
+                // The slot is taken before the task starts: a task waiting for it is still queued and can be cancelled.
+                using var lease = slots is null ? null : await slots.AcquireAsync(stoppingToken).ConfigureAwait(false);
                 if (!queue.TryBeginRun(taskId, out var taskToken))
                     continue;
                 try

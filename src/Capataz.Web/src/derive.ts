@@ -46,6 +46,7 @@ export const summaryOf = (j: JobState): JobSummary => ({
   skipPlan: j.skipPlan, unverified: j.unverified, escalatedTo: j.escalatedTo, continuesFrom: j.continuesFrom,
   integrationBranch: j.integrationBranch, question: j.question, warning: j.warning,
   decision: j.decision, noChanges: j.noChanges, partial: j.partial, contextCut: j.contextCut, behind: j.behind, merged: j.merged,
+  discarded: j.discarded,
 });
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {
@@ -92,6 +93,8 @@ export function statusOf(j: JobSummary, replanned = false): StatusInfo {
       return { text: 'cancelado', tone: 'muted' };
     case 'planned':
       return { text: 'plano pronto', tone: 'info' };
+    case 'preparing':
+      return { text: 'preparando', tone: 'run' };
     case 'planning':
       return { text: replanned ? 'replanejando' : 'planejando', tone: 'run' };
     default:
@@ -162,7 +165,9 @@ export function pipeline(j: JobState, evs: JobEvent[]): Step[] {
   };
   const steps: Step[] = [plan, subs, integ, ver];
   const revStart = evs.some((e) => e.type === 'critic.started');
-  if (j.review || revStart || j.reviewResult) {
+  if (j.reviewSkipped) {
+    steps.push({ label: 'revisão ignorada', state: 'skip' });
+  } else if (j.review || revStart || j.reviewResult) {
     steps.push({
       label: 'revisão',
       state: j.reviewResult ? (j.reviewResult.approved ? 'done' : 'bad') : revStart ? 'run' : 'wait',
@@ -292,6 +297,7 @@ export function describeEvent(e: JobEvent): LogLine | null {
   });
   const sub = e.subtaskId ? ' ' + e.subtaskId : '';
   switch (e.type) {
+    case 'job.accepted': return mk('job', 'info', 'pedido aceito, preparando o repositório');
     case 'job.created': return mk('job', 'info', 'pedido criado');
     case 'job.resumed': return mk('retomada', 'info', `retomado, ${plural((p.reusedSubtasks || []).length, 'subtarefa mantida', 'subtarefas mantidas')}`);
     case 'plan.requested': return mk('plano', 'run', `o lead está planejando (tentativa ${p.attempt ?? 1})`);
@@ -313,9 +319,19 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'integration.conflict': return mk('integração', 'bad', 'conflito em ' + (p.conflictFiles || []).join(', '));
     case 'job.verify.started': return mk('testes', 'run', clip(p.command, 100));
     case 'job.verify.finished': return mk('testes', p.passed ? 'ok' : 'bad', p.passed ? 'passaram' : 'falharam');
+    case 'job.sync.started': return mk('sync', 'run', 'atualizando a base');
     case 'job.synced': return mk('sync', 'ok', p.repaired ? 'sincronizado com reparo' : 'sincronizado com HEAD');
+    case 'job.merged': return mk('merge', 'ok', `branch juntada${p.commit ? ' · ' + String(p.commit).slice(0, 8) : ''}${p.source ? ' (' + p.source + ')' : ''}`);
+    case 'job.discarded': return mk('descarte', 'muted', plural((p.deleted || []).length, 'branch apagada', 'branches apagadas'));
+    case 'job.escalated': return mk('escalonado', 'warn', 'novo pedido com o lead: ' + clip(p.reason, 100));
+    case 'race.started': return mk('corrida', 'run', (p.contestants || []).map((c: any) => workerShort(c.worker)).join(' × '));
+    case 'race.finished': return mk('corrida', p.winner ? 'ok' : 'bad', p.winner ? `vencedor: ${workerShort(p.winner)}` : clip(p.reason, 100));
+    case 'job.repro': return mk('reprodução', p.outcome === 'reproduced' ? 'ok' : 'warn', clip(p.message, 120));
+    case 'worktree.setup': return mk('preparo', p.succeeded ? 'ok' : 'warn', `${sub} ${p.succeeded ? 'ambiente pronto' : 'preparo falhou: ' + clip(p.error, 80)}`.trim());
+    case 'dependencies.synced': return mk('dependências', p.succeeded ? 'ok' : 'warn', `${sub} ${p.succeeded ? 'instaladas' : 'falhou'}: ${clip(p.command, 60)}`.trim());
     case 'critic.started': return mk('revisão', 'run', `revisando com ${workerShort(p.provider || '')}`);
     case 'critic.finished': {
+      if (p.skipped) return mk('revisão', 'muted', 'ignorada: ' + clip(p.skipped, 100));
       const r = p.review || {};
       return mk('revisão', r.approved ? 'ok' : 'warn', r.approved ? 'aprovado' : `${(r.findings || []).length} achado(s)`);
     }

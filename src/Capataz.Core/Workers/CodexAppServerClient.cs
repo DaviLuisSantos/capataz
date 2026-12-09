@@ -1,0 +1,624 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Capataz.Core.Processes;
+using Microsoft.Extensions.Logging;
+
+namespace Capataz.Core.Workers;
+
+/// <summary>Outcome of one turn run through <see cref="CodexAppServerClient"/>.</summary>
+public sealed record CodexTurnResult(
+    bool Completed,
+    string? FinalMessage,
+    TokenUsage? Tokens,
+    string? Error,
+    bool TimedOut,
+    bool Cancelled,
+    TimeSpan Duration);
+
+/// <summary>
+/// Keeps one `codex app-server` process warm (JSON-RPC, one message per line) and runs each execution as an
+/// ephemeral thread with a single turn on it. Concurrent executions share the process and are multiplexed by
+/// thread id. The process restarts when it dies and quits after <c>idle</c> without any use (zero or less quits
+/// right after each use).
+/// </summary>
+public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogger? log = null) : IAsyncDisposable
+{
+    private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan InterruptTimeout = TimeSpan.FromSeconds(2);
+
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private Connection? _conn;
+    private int _active;
+    private CancellationTokenSource? _idleCts;
+    private bool _disposed;
+    private long _nextId;
+
+    /// <summary>Runs one prompt as a fresh ephemeral thread and waits for its turn to finish.</summary>
+    public async Task<CodexTurnResult> RunTurnAsync(
+        string cwd,
+        string prompt,
+        bool readOnly,
+        WorkerSettings? settings,
+        Func<string, ValueTask> onLine,
+        TimeSpan limit,
+        CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        var state = new TurnState(readOnly, onLine);
+        Connection? conn = null;
+        string? threadId = null;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            conn = await AcquireAsync(ct).ConfigureAwait(false);
+
+            using var limited = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limited.CancelAfter(limit);
+            try
+            {
+                var thread = new JsonObject
+                {
+                    ["cwd"] = cwd,
+                    ["sandbox"] = readOnly ? "read-only" : "workspace-write",
+                    ["approvalPolicy"] = "never",
+                    ["ephemeral"] = true,
+                };
+                if (!string.IsNullOrWhiteSpace(settings?.Model)) thread["model"] = settings.Model;
+
+                using (var reply = ParseReply(await RequestAsync(conn, "thread/start", thread, limited.Token).ConfigureAwait(false), "thread/start"))
+                {
+                    threadId = reply.RootElement.GetProperty("result").GetProperty("thread").GetProperty("id").GetString()
+                        ?? throw new InvalidOperationException("codex thread/start: resposta sem id da thread.");
+                }
+
+                conn.Turns[threadId] = state;
+
+                var turn = new JsonObject
+                {
+                    ["threadId"] = threadId,
+                    ["input"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = prompt }),
+                };
+                if (!string.IsNullOrWhiteSpace(settings?.Effort)) turn["effort"] = settings.Effort;
+                if (!string.IsNullOrWhiteSpace(settings?.Model)) turn["model"] = settings.Model;
+
+                using (var reply = ParseReply(await RequestAsync(conn, "turn/start", turn, limited.Token).ConfigureAwait(false), "turn/start"))
+                {
+                    if (reply.RootElement.TryGetProperty("result", out var result)
+                        && result.TryGetProperty("turn", out var turnEl)
+                        && turnEl.TryGetProperty("id", out var id)
+                        && id.ValueKind == JsonValueKind.String)
+                        state.TurnId ??= id.GetString();
+                }
+
+                await state.Done.Task.WaitAsync(limited.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                await InterruptAsync(conn, threadId, state.TurnId).ConfigureAwait(false);
+                var cancelled = ct.IsCancellationRequested;
+                return new CodexTurnResult(false, Final(state), state.Usage, state.Error, !cancelled, cancelled, clock.Elapsed);
+            }
+
+            return new CodexTurnResult(state.Completed, Final(state), state.Usage, state.Error, false, false, clock.Elapsed);
+        }
+        catch (OperationCanceledException)
+        {
+            return new CodexTurnResult(false, null, null, null, false, true, clock.Elapsed);
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or KeyNotFoundException
+                                      or System.ComponentModel.Win32Exception)
+        {
+            log?.LogWarning(e, "codex app-server turn failed");
+            return new CodexTurnResult(false, Final(state), state.Usage, state.Error ?? e.Message, false, false, clock.Elapsed);
+        }
+        finally
+        {
+            if (conn is not null)
+            {
+                if (threadId is not null) conn.Turns.TryRemove(threadId, out _);
+                await ReleaseAsync(conn).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Asks the shared process for the subscription limits (no model call). Returns the raw reply line, the format
+    /// <see cref="Budget.CodexUsageReader.Parse"/> reads.
+    /// </summary>
+    public async Task<string> ReadRateLimitsAsync(CancellationToken ct)
+    {
+        var conn = await AcquireAsync(ct).ConfigureAwait(false);
+        try
+        {
+            using var limited = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limited.CancelAfter(HandshakeTimeout);
+            try
+            {
+                return await RequestAsync(conn, "account/rateLimits/read", null, limited.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new InvalidOperationException("O codex demorou demais para responder o uso.");
+            }
+        }
+        finally
+        {
+            await ReleaseAsync(conn).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Connection? conn;
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            _disposed = true;
+            _idleCts?.Cancel();
+            conn = _conn;
+            _conn = null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        if (conn is not null) Die(conn, "codex app-server closed");
+    }
+
+    // ---- connection lifecycle -------------------------------------------------------------------------------
+
+    private async Task<Connection> AcquireAsync(CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _idleCts?.Cancel();
+            var conn = _conn is { Dead: false } alive ? alive : await StartAsync(ct).ConfigureAwait(false);
+            _conn = conn;
+            _active++;
+            return conn;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task ReleaseAsync(Connection conn)
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            _active--;
+            if (_active > 0 || _disposed || !ReferenceEquals(_conn, conn) || conn.Dead)
+                return;
+            _idleCts?.Cancel();
+            var cts = _idleCts = new CancellationTokenSource();
+            _ = ExpireAsync(conn, cts);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task ExpireAsync(Connection conn, CancellationTokenSource cts)
+    {
+        try
+        {
+            if (idle > TimeSpan.Zero)
+                await Task.Delay(idle, cts.Token).ConfigureAwait(false);
+            await _gate.WaitAsync(cts.Token).ConfigureAwait(false);
+            try
+            {
+                if (cts.IsCancellationRequested || _active > 0 || !ReferenceEquals(_conn, conn))
+                    return;
+                _conn = null;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+
+            Die(conn, "codex app-server idle");
+        }
+        catch (OperationCanceledException)
+        {
+            // A new use arrived before the idle time ran out.
+        }
+        finally
+        {
+            // The token source is dropped from the field under the gate (every Cancel() happens under it), and only then
+            // disposed, so nobody can cancel a disposed source and the token is no longer in use here.
+            await _gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (ReferenceEquals(_idleCts, cts))
+                    _idleCts = null;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private async Task<Connection> StartAsync(CancellationToken ct)
+    {
+        var exe = ExecutableResolver.Resolve(executable)
+            ?? throw new InvalidOperationException($"Executável '{executable}' não encontrado no PATH.");
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        var psi = new ProcessStartInfo(exe)
+        {
+            WorkingDirectory = Path.GetTempPath(),
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = utf8,
+            StandardOutputEncoding = utf8,
+            StandardErrorEncoding = utf8,
+        };
+        psi.ArgumentList.Add("app-server");
+
+        var process = new Process { StartInfo = psi };
+        process.Start();
+        // Drained and discarded, so that a full pipe cannot stall the server.
+        process.BeginErrorReadLine();
+        var conn = new Connection(process);
+        _ = Task.Run(() => ReadLoopAsync(conn), CancellationToken.None);
+
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(HandshakeTimeout);
+            var init = new JsonObject
+            {
+                ["clientInfo"] = new JsonObject { ["name"] = "capataz", ["version"] = "1.0" },
+            };
+            using (ParseReply(await RequestAsync(conn, "initialize", init, limit.Token).ConfigureAwait(false), "initialize"))
+            {
+            }
+
+            await SendAsync(conn, """{"method":"initialized"}""", limit.Token).ConfigureAwait(false);
+            return conn;
+        }
+        catch (Exception e)
+        {
+            Die(conn, "codex app-server handshake failed");
+            if (e is OperationCanceledException && !ct.IsCancellationRequested)
+                throw new InvalidOperationException("O codex app-server demorou demais para iniciar.");
+            throw;
+        }
+    }
+
+    private void Die(Connection conn, string reason)
+    {
+        conn.MarkDead();
+        ProcessRunner.KillTree(conn.Process);
+        foreach (var (id, pending) in conn.Pending)
+            if (pending.TrySetException(new InvalidOperationException(reason)))
+                conn.Pending.TryRemove(id, out _);
+        foreach (var state in conn.Turns.Values)
+        {
+            state.Error ??= reason;
+            state.Done.TrySetResult(true);
+        }
+    }
+
+    // ---- wire -----------------------------------------------------------------------------------------------
+
+    private async Task<string> RequestAsync(Connection conn, string method, JsonObject? parameters, CancellationToken ct)
+    {
+        var id = Interlocked.Increment(ref _nextId);
+        var pending = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        conn.Pending[id] = pending;
+        try
+        {
+            if (conn.Dead)
+                throw new InvalidOperationException("codex app-server encerrado.");
+            var message = new JsonObject { ["id"] = id, ["method"] = method };
+            if (parameters is not null) message["params"] = parameters;
+            await SendAsync(conn, message.ToJsonString(), ct).ConfigureAwait(false);
+            return await pending.Task.WaitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            conn.Pending.TryRemove(id, out _);
+        }
+    }
+
+    private static async Task SendAsync(Connection conn, string line, CancellationToken ct)
+    {
+        await conn.WriteLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            // WaitAsync: writing to a process pipe does not honour cancellation on every platform.
+            await conn.Process.StandardInput.WriteAsync(line + "\n").WaitAsync(ct).ConfigureAwait(false);
+            await conn.Process.StandardInput.FlushAsync().WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (IOException e)
+        {
+            throw new InvalidOperationException("codex app-server encerrado.", e);
+        }
+        finally
+        {
+            conn.WriteLock.Release();
+        }
+    }
+
+    private async Task InterruptAsync(Connection conn, string? threadId, string? turnId)
+    {
+        if (threadId is null || turnId is null || conn.Dead)
+            return;
+        try
+        {
+            using var limit = new CancellationTokenSource(InterruptTimeout);
+            await RequestAsync(conn, "turn/interrupt", new JsonObject { ["threadId"] = threadId, ["turnId"] = turnId }, limit.Token)
+                .ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is OperationCanceledException or InvalidOperationException)
+        {
+            // Best effort: the turn may already be over.
+        }
+    }
+
+    private async Task ReadLoopAsync(Connection conn)
+    {
+        try
+        {
+            while (await conn.Process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                    continue;
+                try
+                {
+                    await HandleLineAsync(conn, line).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    log?.LogDebug(e, "codex app-server: line ignored");
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            log?.LogDebug(e, "codex app-server: read loop ended");
+        }
+        finally
+        {
+            Die(conn, "codex app-server encerrou.");
+            try
+            {
+                conn.Process.Dispose();
+            }
+            catch (InvalidOperationException)
+            {
+                // Already disposed.
+            }
+        }
+    }
+
+    private async Task HandleLineAsync(Connection conn, string line)
+    {
+        using var doc = JsonDocument.Parse(line);
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            return;
+
+        var method = root.TryGetProperty("method", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
+        var hasId = root.TryGetProperty("id", out var idEl) && idEl.ValueKind != JsonValueKind.Null;
+
+        if (method is not null && hasId)
+        {
+            await AnswerServerRequestAsync(conn, root, idEl, method).ConfigureAwait(false);
+            return;
+        }
+
+        if (hasId)
+        {
+            if (idEl.ValueKind == JsonValueKind.Number && idEl.TryGetInt64(out var id)
+                && conn.Pending.TryRemove(id, out var pending))
+                pending.TrySetResult(line);
+            return;
+        }
+
+        if (method is null || !root.TryGetProperty("params", out var p) || p.ValueKind != JsonValueKind.Object)
+            return;
+
+        var threadId = ThreadIdOf(method, p);
+        if (threadId is null && method.StartsWith("account/", StringComparison.Ordinal))
+        {
+            // Account-level notices (rate limits) carry no thread: hand them to every active turn.
+            foreach (var active in conn.Turns.Values)
+            {
+                try
+                {
+                    await active.OnLine(line).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    log?.LogDebug(e, "codex app-server: account callback failed");
+                }
+            }
+            return;
+        }
+
+        if (threadId is null || !conn.Turns.TryGetValue(threadId, out var state))
+            return;
+
+        var finished = state.Apply(method, p);
+        try
+        {
+            await state.OnLine(line).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            log?.LogDebug(e, "codex app-server: progress callback failed");
+        }
+
+        if (finished)
+            state.Done.TrySetResult(true);
+    }
+
+    private static string? ThreadIdOf(string method, JsonElement p)
+    {
+        if (p.TryGetProperty("threadId", out var t) && t.ValueKind == JsonValueKind.String)
+            return t.GetString();
+        if (method == "thread/started" && p.TryGetProperty("thread", out var thread) && thread.ValueKind == JsonValueKind.Object
+            && thread.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
+            return id.GetString();
+        return null;
+    }
+
+    /// <summary>Approval requests: accept in workspace-write, decline in read-only. Anything else is refused.</summary>
+    private async Task AnswerServerRequestAsync(Connection conn, JsonElement root, JsonElement idEl, string method)
+    {
+        var readOnly = true;
+        if (root.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object
+            && ThreadIdOf(method, p) is { } threadId && conn.Turns.TryGetValue(threadId, out var state))
+            readOnly = state.ReadOnly;
+
+        var id = idEl.GetRawText();
+        string accept = readOnly ? "decline" : "accept";
+        if (method.EndsWith("/requestApproval", StringComparison.Ordinal))
+        {
+            await SendAsync(conn, "{\"id\":" + id + ",\"result\":{\"decision\":\"" + accept + "\"}}", CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        else if (method is "execCommandApproval" or "applyPatchApproval")
+        {
+            var legacy = readOnly ? "denied" : "approved";
+            await SendAsync(conn, "{\"id\":" + id + ",\"result\":{\"decision\":\"" + legacy + "\"}}", CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            await SendAsync(conn, "{\"id\":" + id + ",\"error\":{\"code\":-32601,\"message\":\"unsupported\"}}", CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Parses a reply line and throws with the server's message when it carries an error.</summary>
+    private static JsonDocument ParseReply(string line, string what)
+    {
+        var doc = JsonDocument.Parse(line);
+        if (doc.RootElement.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+        {
+            var message = error.ValueKind == JsonValueKind.Object && error.TryGetProperty("message", out var m)
+                ? m.ToString()
+                : error.ToString();
+            doc.Dispose();
+            throw new InvalidOperationException($"codex {what}: {message}");
+        }
+
+        return doc;
+    }
+
+    private static string? Final(TurnState state) => state.FinalAnswer ?? state.LastMessage;
+
+    // ---- state ----------------------------------------------------------------------------------------------
+
+    private sealed class Connection(Process process)
+    {
+        private int _dead;
+
+        public Process Process { get; } = process;
+        public SemaphoreSlim WriteLock { get; } = new(1, 1);
+        public ConcurrentDictionary<long, TaskCompletionSource<string>> Pending { get; } = new();
+        public ConcurrentDictionary<string, TurnState> Turns { get; } = new();
+        public bool Dead => Volatile.Read(ref _dead) == 1;
+
+        public void MarkDead() => Interlocked.Exchange(ref _dead, 1);
+    }
+
+    private sealed class TurnState(bool readOnly, Func<string, ValueTask> onLine)
+    {
+        public bool ReadOnly { get; } = readOnly;
+        public Func<string, ValueTask> OnLine { get; } = onLine;
+        public TaskCompletionSource<bool> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string? TurnId { get; set; }
+        public TokenUsage? Usage { get; private set; }
+        public string? FinalAnswer { get; private set; }
+        public string? LastMessage { get; private set; }
+        public string? Error { get; set; }
+        public bool Completed { get; private set; }
+
+        /// <summary>Folds one notification into the state; true when the turn is over.</summary>
+        public bool Apply(string method, JsonElement p)
+        {
+            switch (method)
+            {
+                case "turn/started":
+                    if (p.TryGetProperty("turn", out var started) && Str(started, "id") is { } turnId)
+                        TurnId ??= turnId;
+                    return false;
+
+                case "item/completed":
+                    if (p.TryGetProperty("item", out var item) && Str(item, "type") == "agentMessage" && Str(item, "text") is { } text)
+                    {
+                        LastMessage = text;
+                        if (Str(item, "phase") == "final_answer")
+                            FinalAnswer = text;
+                    }
+
+                    return false;
+
+                case "thread/tokenUsage/updated":
+                    if (p.TryGetProperty("tokenUsage", out var tu) && tu.TryGetProperty("last", out var last)
+                        && last.ValueKind == JsonValueKind.Object)
+                    {
+                        var u = new TokenUsage(
+                            Num(last, "inputTokens"),
+                            Num(last, "cachedInputTokens"),
+                            Num(last, "cacheWriteInputTokens"),
+                            Num(last, "outputTokens"),
+                            Num(last, "reasoningOutputTokens"));
+                        Usage = Usage is null ? u : Usage.Add(u);
+                    }
+
+                    return false;
+
+                case "error":
+                    if (p.TryGetProperty("willRetry", out var retry) && retry.ValueKind == JsonValueKind.True)
+                        return false;
+                    Error = p.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.Object
+                        ? Str(err, "message") ?? err.ToString()
+                        : Str(p, "message") ?? "error";
+                    return false;
+
+                case "turn/completed":
+                    if (p.TryGetProperty("turn", out var turn) && turn.ValueKind == JsonValueKind.Object)
+                    {
+                        Completed = Str(turn, "status") == "completed";
+                        if (!Completed
+                            && turn.TryGetProperty("error", out var turnError) && turnError.ValueKind == JsonValueKind.Object)
+                            Error = Str(turnError, "message") ?? turnError.ToString();
+                        if (!Completed)
+                            Error ??= $"turn {Str(turn, "status") ?? "failed"}";
+                    }
+
+                    return true;
+
+                default:
+                    return false;
+            }
+        }
+
+        private static string? Str(JsonElement el, string name) =>
+            el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString()
+                : null;
+
+        private static long Num(JsonElement el, string name) =>
+            el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
+    }
+}

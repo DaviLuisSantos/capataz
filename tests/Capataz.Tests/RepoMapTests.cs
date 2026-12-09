@@ -55,6 +55,79 @@ public sealed class RepoMapTests
         Assert.True(map!.Split('\n')[0].Length <= 40);
     }
 
+    private static async Task<string> CommitContentAsync(TempGitRepo repo, params (string Path, string Content)[] files)
+    {
+        foreach (var (path, content) in files)
+        {
+            var full = Path.Combine(repo.Path, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            await File.WriteAllTextAsync(full, content);
+        }
+
+        await repo.Git.RunCheckedAsync(repo.Path, ["add", "-A", "-f"]);
+        await repo.Git.RunCheckedAsync(repo.Path,
+            ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "symbols"]);
+        return (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
+    }
+
+    [Fact]
+    public async Task Outlines_public_symbols_per_extension()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var commit = await CommitContentAsync(repo,
+            ("src/Svc.cs", "namespace N;\npublic sealed class Svc {}\npublic interface IThing {}\ninternal record Point(int X);\npublic enum Kind { A }\nclass Hidden {}\n"),
+            ("src/Api.cs", "app.MapGet(\"/jobs\", () => 1);\napp.MapPost(\"/jobs/{id}/sync-base\", () => 1);\n"),
+            ("web/app.ts", "export interface Job {}\nexport function load() {}\nexport const x = 1;\nfunction hidden() {}\n"),
+            ("tools/run.py", "class Runner:\n    pass\ndef main():\n    pass\ndef _private():\n    pass\n"),
+            ("cmd/main.go", "package main\nfunc Serve() {}\nfunc helper() {}\ntype Server struct{}\n"),
+            ("lib/lib.rs", "pub struct Foo;\npub fn bar() {}\nfn baz() {}\n"));
+
+        var map = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None);
+
+        Assert.NotNull(map);
+        Assert.Contains("Public symbols:", map);
+        Assert.Contains("src/Svc.cs: class Svc, interface IThing, record Point, enum Kind", map);
+        Assert.DoesNotContain("Hidden", map);
+        Assert.Contains("src/Api.cs: GET /jobs, POST /jobs/{id}/sync-base", map);
+        Assert.Contains("web/app.ts: interface Job, function load, const x", map);
+        Assert.DoesNotContain("hidden", map);
+        Assert.Contains("tools/run.py: class Runner, def main", map);
+        Assert.DoesNotContain("_private", map);
+        Assert.Contains("cmd/main.go: func Serve, type Server", map);
+        Assert.DoesNotContain("helper", map);
+        Assert.Contains("lib/lib.rs: struct Foo, fn bar", map);
+        Assert.DoesNotContain("baz", map);
+    }
+
+    [Fact]
+    public async Task Symbols_respect_max_chars_and_can_be_turned_off()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var commit = await CommitContentAsync(repo, ("src/Svc.cs", "public class Svc {}\n"));
+
+        var without = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None, symbols: false);
+        var tight = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, without!.Length + 5, CancellationToken.None);
+        var roomy = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None);
+
+        Assert.DoesNotContain("Public symbols", without);
+        Assert.DoesNotContain("Public symbols", tight);
+        Assert.True(tight!.Length <= without.Length + 5);
+        Assert.Contains("src/Svc.cs: class Svc", roomy);
+    }
+
+    [Fact]
+    public async Task The_map_of_a_commit_is_built_once()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var commit = await CommitContentAsync(repo, ("src/Svc.cs", "public class Svc {}\n"));
+
+        var first = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None);
+        File.Delete(Path.Combine(repo.Path, "src", "Svc.cs"));
+        var second = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None);
+
+        Assert.Same(first, second);
+    }
+
     [Fact]
     public async Task Returns_null_when_git_fails()
     {

@@ -23,6 +23,8 @@ public static class EventTypes
     public const string DependenciesSynced = "dependencies.synced";
     public const string VerifyStarted = "verify.started";
     public const string VerifyFinished = "verify.finished";
+    /// <summary>Existing tests the worker changed were restored from the base before verifying, or tampering was found.</summary>
+    public const string TestsGuarded = "tests.guarded";
     public const string TaskCompleted = "task.completed";
     public const string TaskFailed = "task.failed";
     public const string TaskCancelled = "task.cancelled";
@@ -31,6 +33,7 @@ public static class EventTypes
     public const string WorkerOutput = "worker.output";
     public const string VerifyOutput = "verify.output";
     public const string WorkerActivity = "worker.activity";
+    public const string AnswerDelta = "answer.delta";
 
     public static bool IsTerminal(string type) =>
         type is TaskCompleted or TaskFailed or TaskCancelled;
@@ -66,6 +69,9 @@ public sealed record WorktreeSetupFinished(
 
 public sealed record WorkerStarted(string Worker);
 
+/// <summary>Ephemeral partial answer text. Reset = true discards the draft (a new attempt starts).</summary>
+public sealed record AnswerDelta(string Text, bool Reset = false);
+
 public sealed record WorkerFinished(
     int ExitCode,
     TokenUsage? Tokens,
@@ -95,6 +101,8 @@ public sealed record VerifyFinished(
     bool TimedOut,
     long DurationMs,
     IReadOnlyList<string> OutputTail);
+
+public sealed record TestsGuarded(IReadOnlyList<string> Restored, IReadOnlyList<string> Findings);
 
 public sealed record TaskCompleted(bool Approved, bool Verified = true, string? Warning = null, bool NoChanges = false, string? Partial = null);
 

@@ -99,7 +99,8 @@ internal sealed class UsageCache(
 /// Reads the subscription limits with `claude -p "/usage"`, a local command that makes no model call. The answer is
 /// cached; a failure keeps the last windows read (<see cref="ClaudeUsageStatus.FetchedAt"/> tells their age).
 /// </summary>
-public sealed partial class ClaudeUsageReader(Func<CancellationToken, Task<string>> fetch, TimeProvider time) : IUsageSource
+public sealed partial class ClaudeUsageReader(
+    Func<CancellationToken, Task<string>> fetch, TimeProvider time, RateLimitTelemetry? telemetry = null) : IUsageSource
 {
     public static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(1);
 
@@ -110,7 +111,36 @@ public sealed partial class ClaudeUsageReader(Func<CancellationToken, Task<strin
 
     public Task<ClaudeUsageStatus> GetAsync(CancellationToken ct) => _cache.GetAsync(ct);
 
-    public ClaudeUsageStatus? Peek() => _cache.Peek();
+    public ClaudeUsageStatus? Peek() => Overlay(_cache.Peek());
+
+    /// <summary>
+    /// The 5h/7d readings the running claude reports are fresher than the last poll: while a snapshot is newer than the
+    /// poll, its utilization (a fraction) replaces the percentage of the session and of the week shared by all models.
+    /// The reset times stay those of the poll.
+    /// </summary>
+    private ClaudeUsageStatus? Overlay(ClaudeUsageStatus? status)
+    {
+        if (status is null || telemetry?.Latest("claude") is not { } snapshot || snapshot.At <= status.FetchedAt)
+            return status;
+
+        var changed = false;
+        var windows = new List<ClaudeUsageWindow>(status.Windows.Count);
+        foreach (var window in status.Windows)
+        {
+            double? fraction = window.Scope is not null ? null
+                : window.Kind == "session" ? snapshot.FiveHourUtilization
+                : window.Kind == "week" ? snapshot.SevenDayUtilization
+                : null;
+            if (fraction is null)
+            {
+                windows.Add(window);
+                continue;
+            }
+            changed = true;
+            windows.Add(window with { UsedPercent = fraction.Value * 100 });
+        }
+        return changed ? status with { Windows = windows } : status;
+    }
 
     /// <summary>Runs the real command and returns its JSON output.</summary>
     public static async Task<string> RunClaudeAsync(string executable, string workingDirectory, CancellationToken ct)

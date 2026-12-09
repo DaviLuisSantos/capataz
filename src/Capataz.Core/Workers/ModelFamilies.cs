@@ -12,6 +12,20 @@ public static class ModelFamilies
         ("qwen", "qwen"),
     ];
 
+    /// <summary>The family of the model by its prefix; null when no prefix matches.</summary>
+    public static string? FromModel(string? model)
+    {
+        var name = model?.Trim();
+        if (string.IsNullOrEmpty(name)) return null;
+        foreach (var (prefix, family) in Prefixes)
+        {
+            if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return family;
+        }
+
+        return null;
+    }
+
     /// <summary>By the model's prefix; without a match, the entry's family or else its name (lower case).</summary>
     public static string Of(WorkerEntry entry, string? model)
     {

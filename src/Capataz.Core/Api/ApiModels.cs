@@ -26,7 +26,8 @@ public sealed record JobSummary(
     string? Partial = null,
     bool ContextCut = false,
     RemoteBehind? Behind = null,
-    bool Merged = false);
+    bool Merged = false,
+    bool Discarded = false);
 
 public sealed record MergeResponse(string Status, string? Branch, string? Commit, string? Message);
 

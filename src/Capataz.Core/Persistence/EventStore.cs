@@ -46,12 +46,37 @@ public sealed class EventRecord
     public string? SubtaskId { get; set; }
 }
 
+/// <summary>One lesson learned about a repository (table repo_memories). FilesJson is a JSON array of paths.</summary>
+public sealed class RepoMemoryRecord
+{
+    public long Id { get; set; }
+    public required string RepoKey { get; set; }
+    public required string Polarity { get; set; }
+    public required string Text { get; set; }
+    public required string FilesJson { get; set; }
+    public required string SourceJobId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+}
+
 public sealed class CapatazDbContext(DbContextOptions<CapatazDbContext> options) : DbContext(options)
 {
     public DbSet<EventRecord> Events => Set<EventRecord>();
+    public DbSet<RepoMemoryRecord> RepoMemories => Set<RepoMemoryRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        var m = modelBuilder.Entity<RepoMemoryRecord>();
+        m.ToTable("repo_memories");
+        m.HasKey(x => x.Id);
+        m.Property(x => x.Id).ValueGeneratedOnAdd();
+        m.Property(x => x.RepoKey).IsRequired();
+        m.Property(x => x.Polarity).IsRequired();
+        m.Property(x => x.Text).IsRequired();
+        m.Property(x => x.FilesJson).IsRequired();
+        m.Property(x => x.SourceJobId).IsRequired();
+        m.HasIndex(x => new { x.RepoKey, x.ExpiresAt });
+
         var e = modelBuilder.Entity<EventRecord>();
         e.ToTable("events");
         e.HasKey(x => x.Id);

@@ -132,4 +132,229 @@ public class AcpWorkerTests
         Assert.Equal("WriteFile", seenActivities[0].Tool);
         Assert.Equal("hello.txt", seenActivities[0].Target);
     }
+
+    private static Task<WorkerResult> RunAgentAsync(string exe, string dir, string prompt, AcpWorkerOptions? options = null, WorkerSettings? settings = null)
+    {
+        var worker = new AcpWorker("fake", options ?? new AcpWorkerOptions { Executable = exe });
+        return worker.RunAsync(dir, prompt, TimeSpan.FromSeconds(20), _ => ValueTask.CompletedTask, CancellationToken.None, settings);
+    }
+
+    [Fact]
+    public async Task Fs_handlers_read_and_write_inside_the_worktree_and_reject_paths_outside_it()
+    {
+        using var dir = new TempDir("capataz-acp-fs");
+        var exe = await FakeAcpAgent.CreateAsync(dir.Path);
+        var work = Path.Combine(RealPath.Resolve(dir.Path), "work");
+        Directory.CreateDirectory(work);
+        await File.WriteAllTextAsync(Path.Combine(work, "hello.txt"), "a\nb\nc");
+        var escape = Path.Combine(dir.Path, "escape.txt");
+
+        var prompt = FakeAcpAgent.Command(
+        [
+            FakeAcpAgent.Step("fs/read_text_file", new { path = Path.Combine(work, "hello.txt") }),
+            FakeAcpAgent.Step("fs/read_text_file", new { path = "hello.txt", line = 2, limit = 1 }),
+            FakeAcpAgent.Step("fs/write_text_file", new { path = "out/new.txt", content = "written" }),
+            FakeAcpAgent.Step("fs/read_text_file", new { path = "../escape.txt" }),
+            FakeAcpAgent.Step("fs/write_text_file", new { path = escape, content = "nope" }),
+            FakeAcpAgent.Step("fs/read_text_file", new { path = "missing.txt" }),
+        ]);
+        var result = await RunAgentAsync(exe, work, prompt);
+
+        var results = FakeAcpAgent.Report(result).GetProperty("results");
+        Assert.Equal("a\nb\nc", results[0].GetProperty("content").GetString());
+        Assert.Equal("b", results[1].GetProperty("content").GetString());
+        Assert.Equal(JsonValueKind.Object, results[2].ValueKind);
+        Assert.Equal("written", await File.ReadAllTextAsync(Path.Combine(work, "out", "new.txt")));
+        Assert.Contains("outside the worktree", results[3].GetProperty("error").GetString());
+        Assert.Contains("outside the worktree", results[4].GetProperty("error").GetString());
+        Assert.False(File.Exists(escape));
+        Assert.Equal(-32002, results[5].GetProperty("code").GetInt32());
+    }
+
+    [Fact]
+    public async Task Fs_write_is_denied_in_a_read_only_task_but_reading_still_works()
+    {
+        using var dir = new TempDir("capataz-acp-fs");
+        var exe = await FakeAcpAgent.CreateAsync(dir.Path);
+        var work = Path.Combine(RealPath.Resolve(dir.Path), "work");
+        Directory.CreateDirectory(work);
+        await File.WriteAllTextAsync(Path.Combine(work, "hello.txt"), "hi");
+
+        var prompt = FakeAcpAgent.Command(
+        [
+            FakeAcpAgent.Step("fs/read_text_file", new { path = "hello.txt" }),
+            FakeAcpAgent.Step("fs/write_text_file", new { path = "hello.txt", content = "changed" }),
+        ]) + "\n" + WorkerPrompts.ReadOnly;
+        var result = await RunAgentAsync(exe, work, prompt);
+
+        var results = FakeAcpAgent.Report(result).GetProperty("results");
+        Assert.Equal("hi", results[0].GetProperty("content").GetString());
+        Assert.Contains("read-only", results[1].GetProperty("error").GetString());
+        Assert.Equal("hi", await File.ReadAllTextAsync(Path.Combine(work, "hello.txt")));
+    }
+
+    [Fact]
+    public async Task Sends_the_run_model_or_the_configured_one_to_the_agent()
+    {
+        using var dir = new TempDir("capataz-acp-model");
+        var exe = await FakeAcpAgent.CreateAsync(dir.Path);
+
+        var viaOptions = await RunAgentAsync(exe, dir.Path, FakeAcpAgent.Command(),
+            new AcpWorkerOptions { Executable = exe, Model = "cfg-model" });
+        var viaSettings = await RunAgentAsync(exe, dir.Path, FakeAcpAgent.Command(),
+            new AcpWorkerOptions { Executable = exe, Model = "cfg-model" }, new WorkerSettings(Model: "run-model"));
+        var none = await RunAgentAsync(exe, dir.Path, FakeAcpAgent.Command());
+
+        Assert.Equal("cfg-model", FakeAcpAgent.Report(viaOptions).GetProperty("model").GetString());
+        Assert.Equal("run-model", FakeAcpAgent.Report(viaSettings).GetProperty("model").GetString());
+        Assert.Equal(JsonValueKind.Null, FakeAcpAgent.Report(none).GetProperty("model").ValueKind);
+        Assert.Equal(7, viaOptions.Tokens?.CachedInputTokens);
+        Assert.Equal(10, viaOptions.Tokens?.InputTokens);
+    }
+
+    [Fact]
+    public void ResolvePathInside_accepts_paths_in_the_worktree_and_rejects_traversal()
+    {
+        using var dir = new TempDir("capataz-acp-resolve");
+        var work = RealPath.Resolve(dir.Path);
+
+        Assert.Equal(Path.Combine(work, "src", "a.cs"), AcpWorker.ResolvePathInside("src/a.cs", work));
+        Assert.Equal(Path.Combine(work, "b.txt"), AcpWorker.ResolvePathInside(Path.Combine(work, "b.txt"), work));
+        Assert.Null(AcpWorker.ResolvePathInside("../b.txt", work));
+        Assert.Null(AcpWorker.ResolvePathInside("src/../../b.txt", work));
+        Assert.Null(AcpWorker.ResolvePathInside(Path.Combine(Path.GetDirectoryName(work)!, "other.txt"), work));
+        Assert.Null(AcpWorker.ResolvePathInside("", work));
+    }
+}
+
+/// <summary>Interrupting an ACP run: <c>session/cancel</c> within <see cref="ProcessRunner.InterruptGrace"/>, else a kill.</summary>
+[Collection(InterruptGraceCollection.Name)]
+public class AcpCancelTests : IDisposable
+{
+    private readonly TimeSpan _previousGrace = ProcessRunner.InterruptGrace;
+
+    // The grace is a static that the server sets from its options: pin the default for these tests.
+    public AcpCancelTests() => ProcessRunner.InterruptGrace = TimeSpan.FromSeconds(5);
+
+    public void Dispose() => ProcessRunner.InterruptGrace = _previousGrace;
+
+    /// <summary>
+    /// Agent that never answers a prompt starting with "hang" (it only streams "working"), and on session/cancel
+    /// appends the session to a marker file and answers the pending prompt with stopReason "cancelled".
+    /// </summary>
+    private static async Task<(string Exe, string Marker)> CreateAgentAsync(string dir)
+    {
+        var marker = Path.Combine(dir, "cancelled.txt");
+        var script = """
+            import readline from 'node:readline';
+            import fs from 'node:fs';
+            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+            const out = (o) => console.log(JSON.stringify(o));
+            const chunk = (text) => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: session, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
+            let sessions = 0, session = null, promptId = null;
+            rl.on('close', () => process.exit(0));
+            rl.on('line', (line) => {
+              if (!line.trim()) return;
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') {
+                out({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
+              } else if (msg.method === 'session/new') {
+                session = 'sess-' + (++sessions);
+                out({ jsonrpc: '2.0', id: msg.id, result: { sessionId: session } });
+              } else if (msg.method === 'session/prompt') {
+                promptId = msg.id;
+                if (msg.params.prompt[0].text.startsWith('hang')) { chunk('working'); return; }
+                chunk(JSON.stringify({ pid: process.pid, session }));
+                out({ jsonrpc: '2.0', id: promptId, result: { stopReason: 'end_turn' } });
+              } else if (msg.method === 'session/cancel') {
+                fs.appendFileSync(MARKER, msg.params.sessionId + '\n');
+                out({ jsonrpc: '2.0', id: promptId, result: { stopReason: 'cancelled' } });
+              }
+            });
+            """.Replace("MARKER", JsonSerializer.Serialize(marker));
+        await File.WriteAllTextAsync(Path.Combine(dir, "cancel-agent.mjs"), script);
+
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir, "cancel-agent.cmd");
+            await File.WriteAllTextAsync(exe, "@echo off\r\nnode \"%~dp0cancel-agent.mjs\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir, "cancel-agent.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\nexec node \"$(dirname \"$0\")/cancel-agent.mjs\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return (exe, marker);
+    }
+
+    /// <summary>Runs a prompt that hangs and cancels the run as soon as the agent starts working on it.</summary>
+    private static async Task<WorkerResult> RunAndCancelAsync(AcpWorker worker, string dir)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        return await worker.RunAsync(dir, "hang", TimeSpan.FromSeconds(60), line =>
+        {
+            if (line.Stream == OutputStream.StdOut && line.Text.Contains("\"working\""))
+                cts.Cancel();
+            return ValueTask.CompletedTask;
+        }, cts.Token);
+    }
+
+    private static Task<WorkerResult> RunAsync(AcpWorker worker, string dir, string prompt) =>
+        worker.RunAsync(dir, prompt, TimeSpan.FromSeconds(20), _ => ValueTask.CompletedTask, CancellationToken.None);
+
+    [Fact]
+    public async Task Cancelled_run_sends_session_cancel_and_keeps_the_pooled_process()
+    {
+        using var dir = new TempDir("capataz-acp-cancel");
+        var (exe, marker) = await CreateAgentAsync(dir.Path);
+        await using var pool = new AcpProcessPool();
+        var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
+
+        var cancelled = await RunAndCancelAsync(worker, dir.Path);
+        Assert.True(cancelled.Cancelled);
+        Assert.False(cancelled.TimedOut);
+        Assert.Equal("sess-1", (await File.ReadAllTextAsync(marker)).Trim());
+
+        // The agent answered the cancelled prompt, so its process went back to the pool.
+        var next = await RunAsync(worker, dir.Path, "report");
+        Assert.Equal(0, next.ExitCode);
+        Assert.Equal("sess-2", FakeAcpAgent.Report(next).GetProperty("session").GetString());
+        Assert.Equal(1, pool.ProcessesStarted);
+    }
+
+    [Fact]
+    public async Task Timed_out_run_sends_session_cancel_before_closing_the_agent()
+    {
+        using var dir = new TempDir("capataz-acp-cancel");
+        var (exe, marker) = await CreateAgentAsync(dir.Path);
+        var worker = new AcpWorker("plain", new AcpWorkerOptions { Executable = exe });
+
+        var result = await worker.RunAsync(dir.Path, "hang", TimeSpan.FromSeconds(5), _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.True(result.TimedOut);
+        Assert.False(result.Cancelled);
+        Assert.Equal(-1, result.ExitCode);
+        Assert.Equal("sess-1", (await File.ReadAllTextAsync(marker)).Trim());
+    }
+
+    [Fact]
+    public async Task Zero_grace_kills_the_agent_without_session_cancel()
+    {
+        ProcessRunner.InterruptGrace = TimeSpan.Zero;
+        using var dir = new TempDir("capataz-acp-cancel");
+        var (exe, marker) = await CreateAgentAsync(dir.Path);
+        await using var pool = new AcpProcessPool();
+        var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
+
+        var cancelled = await RunAndCancelAsync(worker, dir.Path);
+        Assert.True(cancelled.Cancelled);
+        Assert.False(File.Exists(marker));
+
+        // The interrupted process was killed: the next run starts a new one.
+        var next = await RunAsync(worker, dir.Path, "report");
+        Assert.Equal("sess-1", FakeAcpAgent.Report(next).GetProperty("session").GetString());
+        Assert.Equal(2, pool.ProcessesStarted);
+    }
 }
