@@ -59,6 +59,9 @@ public sealed class JobRunner(
     public const string CancelledReason = "cancelled";
     public const string NeedsHuman = "needs_human";
 
+    /// <summary>Failure kind of a job stopped before the lead because its test or build command names a program that cannot be found.</summary>
+    public const string CommandNotFound = "test_command_not_found";
+
     private const int EscalationOutputLines = 30;
 
     /// <summary>The subtask id the live stream gives to the lead's output.</summary>
@@ -109,6 +112,14 @@ public sealed class JobRunner(
                 }
             }
 
+            // A command whose program cannot be found would fail every verification after the lead and the workers were
+            // paid for: the job stops here instead.
+            if (CommandNotFoundReason(job) is { } missing)
+            {
+                await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(missing, completed, CommandNotFound)).ConfigureAwait(false);
+                return;
+            }
+
             // What earlier jobs learned about the repository; read while the plan is made. Never throws.
             var memoryTask = MemoryAsync(work, ct);
             var plan = resume?.Plan ?? await PlanAsync(jobId, work, context, memoryTask, ct).ConfigureAwait(false);
@@ -157,6 +168,24 @@ public sealed class JobRunner(
             logger.LogError(ex, "Job {JobId} crashed", jobId);
             await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"internal error: {ex.Message}", completed)).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Why the job's test or build command cannot start (its program is not on PATH nor in the repository); null when both
+    /// can, when the check is off, or for a job that verifies nothing (a question, a plan only).
+    /// </summary>
+    private string? CommandNotFoundReason(JobCreated job)
+    {
+        if (!options.Value.ValidateCommands || job.Question || job.PlanOnly)
+            return null;
+        foreach (var (kind, command) in new[] { ("test", job.TestCommand), ("build", job.BuildCommand) })
+        {
+            if (string.IsNullOrWhiteSpace(command))
+                continue;
+            if (Processes.CommandCheck.MissingProgram(command, job.RepoPath) is { } program)
+                return $"{kind} command cannot run: '{program}' was not found on PATH or in the repository (command: {command})";
+        }
+        return null;
     }
 
     private async Task SyncAsync(string jobId, JobCreated job, CancellationToken ct)
@@ -789,12 +818,17 @@ public sealed class JobRunner(
     private async Task<(TestOverlay? Overlay, string? Tamper)> GuardTestsAsync(
         string jobId, JobCreated job, string commit, CancellationToken ct)
     {
-        if (!options.Value.TestGuard)
+        var o = options.Value;
+        // CI files and orphan lockfiles are flagged like a tampered test. The lockfiles the dependency sync wrote always
+        // come with a changed manifest, so they pass.
+        var protect = ProtectedFiles.For(o.ProtectedFiles, job.Prompt);
+        if (!o.TestGuard && protect is null)
             return (null, null);
         try
         {
             var report = await TestGuard.InspectAsync(
-                worktrees, job.RepoPath, job.BaseCommit, commit, TestMatcher(job.RepoPath), ct).ConfigureAwait(false);
+                worktrees, job.RepoPath, job.BaseCommit, commit, o.TestGuard ? TestMatcher(job.RepoPath) : _ => false, ct, protect)
+                .ConfigureAwait(false);
             var overlay = report.Overlay(job.BaseCommit);
             if (overlay is null && !report.Tampered)
                 return (null, null);
