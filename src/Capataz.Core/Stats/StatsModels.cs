@@ -34,6 +34,12 @@ public sealed record LeadStats(
 /// </summary>
 public sealed record RouteStats(int Calls, int Diverged, IReadOnlyDictionary<string, int> ByReason);
 
+/// <summary>
+/// The verdicts of the approved jobs reviewed by hand in the period (the latest review of each job, by when it was
+/// made). <see cref="FalseGreenRate"/> is Wrong / Reviewed: an approved job that was wrong; partial ones are counted apart.
+/// </summary>
+public sealed record ReviewStats(int Reviewed, int Correct, int Wrong, int Partial, double FalseGreenRate);
+
 public sealed record StatsReport(
     DateTimeOffset From,
     DateTimeOffset To,
@@ -45,7 +51,8 @@ public sealed record StatsReport(
     IReadOnlyList<WorkerStats> ByWorker,
     IReadOnlyList<DayStats> ByDay,
     LeadStats? Lead = null,
-    RouteStats? Routes = null);
+    RouteStats? Routes = null,
+    ReviewStats? Reviews = null);
 
 public interface IStatsService
 {
