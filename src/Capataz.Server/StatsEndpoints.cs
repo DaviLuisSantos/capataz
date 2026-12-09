@@ -54,8 +54,8 @@ public static class StatsEndpoints
         return problem is null;
     }
 
-    private static async Task<IResult> GetBudgetAsync(IBudgetGuard guard, CancellationToken ct) =>
-        Results.Ok(await guard.GetStatusAsync(null, ct));
+    private static async Task<IResult> GetBudgetAsync(IBudgetGuard guard, ILambdaPacer pacer, CancellationToken ct) =>
+        Results.Ok(await guard.GetStatusAsync(null, ct) with { BanditLambdaPerUsd = await pacer.PacedAsync(ct) });
 
     private static async Task<IResult> GetClaudeUsageAsync(ClaudeUsageReader usage, CancellationToken ct) =>
         Results.Ok(await usage.GetAsync(ct));

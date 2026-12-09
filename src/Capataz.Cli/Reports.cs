@@ -132,6 +132,8 @@ public static class Reports
         w.WriteLine($"  subscription equivalent: {EventRenderer.Usd(b.SubscriptionEquivalentUsd)}");
         w.WriteLine($"  Claude calls today:     {b.ClaudeCallsToday} of {(b.ClaudeCallsPerDay is { } d ? d.ToString(CultureInfo.InvariantCulture) : "no limit")}");
         w.WriteLine($"  Claude calls this week: {b.ClaudeCallsThisWeek} of {(b.ClaudeCallsPerWeek is { } wk ? wk.ToString(CultureInfo.InvariantCulture) : "no limit")}{(b.ClaudeBlocked ? "  BLOCKED" : "")}");
+        if (b.BanditLambdaPerUsd is { } lambda)
+            w.WriteLine($"  bandit cost weight (paced): {lambda.ToString("0.###", CultureInfo.InvariantCulture)} per US$");
     }
 
     public static void WriteStats(TextWriter w, StatsReport r)
