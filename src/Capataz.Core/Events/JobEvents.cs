@@ -44,6 +44,8 @@ public static class JobEventTypes
     public const string JobAdmitted = "job.admitted";
     public const string JobMerged = "job.merged";
     public const string JobDiscarded = "job.discarded";
+    /// <summary>A person checked an approved job by hand: see <see cref="Events.JobReviewed"/>.</summary>
+    public const string JobReviewed = "job.reviewed";
     public const string JobSyncStarted = "job.sync.started";
 
     public static bool IsTerminal(string type) =>
@@ -265,5 +267,27 @@ public sealed record JobAdmitted(string Reason, long WaitedSeconds);
 public sealed record JobMerged(string? Commit, string Source);
 
 public sealed record JobDiscarded(IReadOnlyList<string> Deleted);
+
+/// <summary>
+/// A person's verdict on a job Capataz approved (<see cref="ReviewVerdicts"/>): "wrong" is a false green. The latest
+/// review of a job replaces the earlier ones.
+/// </summary>
+public sealed record JobReviewed(string Verdict, string? Note = null);
+
+public static class ReviewVerdicts
+{
+    public const string Correct = "correct";
+    public const string Wrong = "wrong";
+    public const string Partial = "partial";
+
+    /// <summary>The verdict a word names (English or the Portuguese certo/errado/parcial); null when none.</summary>
+    public static string? Parse(string? word) => word?.Trim().ToLowerInvariant() switch
+    {
+        "correct" or "certo" or "right" => Correct,
+        "wrong" or "errado" => Wrong,
+        "partial" or "parcial" => Partial,
+        _ => null,
+    };
+}
 
 public sealed record JobSyncStarted();

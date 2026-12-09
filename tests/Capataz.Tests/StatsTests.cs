@@ -330,4 +330,51 @@ public class StatsTests
         Assert.Empty(r.ByDay);
         Assert.Null(r.Routes);
     }
+
+    [Fact]
+    public async Task Stats_count_the_latest_review_of_each_job_and_the_false_green_rate()
+    {
+        using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 10));
+        async Task ReviewAsync(string job, string verdict, DateTimeOffset at)
+        {
+            env.Time.Now = at;
+            await env.Store.AppendAsync(job, JobEventTypes.JobReviewed, new JobReviewed(verdict), new EventScope(job, null));
+        }
+        await ReviewAsync("j1", ReviewVerdicts.Correct, UsageEnv.Utc(2026, 3, 2));
+        await ReviewAsync("j1", ReviewVerdicts.Wrong, UsageEnv.Utc(2026, 3, 3));
+        await ReviewAsync("j2", ReviewVerdicts.Partial, UsageEnv.Utc(2026, 3, 4));
+        await ReviewAsync("j3", ReviewVerdicts.Correct, UsageEnv.Utc(2026, 3, 5));
+        await ReviewAsync("j4", ReviewVerdicts.Correct, UsageEnv.Utc(2026, 3, 6));
+        // Outside the period.
+        await ReviewAsync("j5", ReviewVerdicts.Wrong, UsageEnv.Utc(2026, 4, 2));
+
+        var stats = new StatsService(env.Store, Options.Create(new CapatazOptions()));
+        var r = await stats.GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
+
+        Assert.Equal(new ReviewStats(4, 2, 1, 1, 0.25), r.Reviews);
+        var text = new StringWriter();
+        Reports.WriteStats(text, r);
+        Assert.Contains("reviewed by hand: 4 (correct 2, wrong 1, partial 1), false green 25%", text.ToString());
+
+        var none = await stats.GetAsync(UsageEnv.Utc(2026, 5, 1, 0), UsageEnv.Utc(2026, 6, 1, 0), default);
+        Assert.Null(none.Reviews);
+    }
+
+    [Theory]
+    [InlineData("certo", "correct")]
+    [InlineData("WRONG", "wrong")]
+    [InlineData("parcial", "partial")]
+    [InlineData("maybe", null)]
+    public void Review_verdicts_accept_english_and_portuguese(string word, string? expected) =>
+        Assert.Equal(expected, ReviewVerdicts.Parse(word));
+
+    [Fact]
+    public void Review_command_takes_an_id_a_verdict_and_a_note()
+    {
+        var parsed = CliArgs.Parse(["review", "abc", "errado", "--note", "missed a case"]);
+        Assert.Null(parsed.Error);
+        Assert.Equal(["abc", "errado"], parsed.Positionals);
+        Assert.Equal("missed a case", parsed.Get("note"));
+        Assert.NotNull(CliArgs.Parse(["list", "--note", "x"]).Error);
+    }
 }

@@ -310,6 +310,36 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
+    public async Task An_approved_job_can_be_reviewed_and_a_failed_one_cannot()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        Lead.Enqueue(P(S("A", "fake")));
+        var created = await CreateJobAsync(repo.Path, ["fake"], PassingBuild);
+        var job = await _client.WaitForJobTerminalAsync(created.Id);
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+
+        var bad = await _client.PostAsJsonAsync($"/jobs/{created.Id}/review", new { verdict = "maybe" });
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await _client.PostAsJsonAsync("/jobs/nope/review", new { verdict = "wrong" })).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK,
+            (await _client.PostAsJsonAsync($"/jobs/{created.Id}/review", new { verdict = "certo" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,
+            (await _client.PostAsJsonAsync($"/jobs/{created.Id}/review", new { verdict = "wrong", note = "missed a case" })).StatusCode);
+        var reviewed = await _client.WaitForJobAsync(created.Id, j => j.HumanReview is not null);
+        Assert.Equal(ReviewVerdicts.Wrong, reviewed.HumanReview);
+        var events = await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(created.Id);
+        Assert.Equal(new JobReviewed(ReviewVerdicts.Wrong, "missed a case"), events.Last(e => e.Type == JobEventTypes.JobReviewed).GetPayload<JobReviewed>());
+
+        Lead.Enqueue(P(S("A", "fake-silent")));
+        var failing = await CreateJobAsync(repo.Path, ["fake-silent"], PassingBuild);
+        Assert.Equal(JobStatus.Failed, (await _client.WaitForJobTerminalAsync(failing.Id)).Status);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await _client.PostAsJsonAsync($"/jobs/{failing.Id}/review", new { verdict = "wrong" })).StatusCode);
+    }
+
+    [Fact]
     public async Task A_test_command_whose_program_is_missing_fails_before_the_lead()
     {
         using var repo = await TempGitRepo.CreateAsync();

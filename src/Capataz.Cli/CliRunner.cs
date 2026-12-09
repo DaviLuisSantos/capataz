@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Capataz.Core.Config;
+using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Stats;
 
@@ -86,6 +87,7 @@ public sealed class CliRunner(
                 "diff" => await DiffAsync(parsed, client, ct).ConfigureAwait(false),
                 "cancel" => await CancelAsync(parsed, client, ct).ConfigureAwait(false),
                 "resume" => await ResumeAsync(parsed, client, ct).ConfigureAwait(false),
+                "review" => await ReviewAsync(parsed, client, ct).ConfigureAwait(false),
                 "sync" => await SyncAsync(parsed, client, ct).ConfigureAwait(false),
                 "mcp" => await McpAsync(client, ct).ConfigureAwait(false),
                 "stats" => await StatsAsync(parsed, client, ct).ConfigureAwait(false),
@@ -587,6 +589,16 @@ public sealed class CliRunner(
         if (args.Positionals.Count != 1) return Usage("cancel needs a job id.");
         await client.CancelJobAsync(args.Positionals[0], ct).ConfigureAwait(false);
         stdout.WriteLine($"Job {args.Positionals[0]}: cancel requested.");
+        return 0;
+    }
+
+    private async Task<int> ReviewAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 2) return Usage("review needs a job id and a verdict (correct, wrong or partial).");
+        if (ReviewVerdicts.Parse(args.Positionals[1]) is not { } verdict)
+            return Usage($"Unknown verdict '{args.Positionals[1]}': use correct, wrong or partial (certo, errado, parcial).");
+        await client.ReviewJobAsync(args.Positionals[0], verdict, args.Get("note"), ct).ConfigureAwait(false);
+        stdout.WriteLine($"Job {args.Positionals[0]}: reviewed as {verdict}.");
         return 0;
     }
 

@@ -155,6 +155,8 @@ public static class Reports
             var reasons = string.Join(", ", routes.ByReason.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => $"{p.Key} {p.Value}"));
             w.WriteLine($"  routes: {routes.Calls} call(s), {routes.Diverged} diverged; by reason: {reasons}");
         }
+        if (r.Reviews is { } rv)
+            w.WriteLine($"  reviewed by hand: {rv.Reviewed} (correct {rv.Correct}, wrong {rv.Wrong}, partial {rv.Partial}), false green {rv.FalseGreenRate * 100:0}%");
         if (r.ByWorker.Count > 0)
         {
             w.WriteLine("  by worker:");

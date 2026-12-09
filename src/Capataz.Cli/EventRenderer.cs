@@ -176,6 +176,8 @@ public sealed class EventRenderer(TextWriter output)
                 return Count(p, "deleted") == 0
                     ? "discarded: nothing to delete"
                     : $"discarded: {string.Join(", ", Strings(p, "deleted"))}";
+            case JobEventTypes.JobReviewed:
+                return $"reviewed: {Str(p, "verdict")}{(Str(p, "note") is { Length: > 0 } reviewNote ? $" - {reviewNote.ReplaceLineEndings(" ")}" : "")}";
             case JobEventTypes.PlanApproved:
                 return DescribeApproval(p);
             case JobEventTypes.CriticStarted:
