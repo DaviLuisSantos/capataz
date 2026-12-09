@@ -37,6 +37,7 @@ public sealed class CliArgs
         ["scout"] = ["run"],
         ["no-scout"] = ["run"],
         ["advisor"] = ["stats"],
+        ["repairs"] = ["stats"],
         ["now"] = ["paired"],
         ["again"] = ["paired"],
         ["help"] = ["*"],
@@ -184,6 +185,7 @@ public sealed class CliArgs
           sync <id>                  Sync a completed job's integration branch with current HEAD
           mcp                        Run a stdio MCP server exposing Capataz tools
           stats [--from D] [--to D]  Usage and cost report (default: this month, UTC)
+          stats --repairs            Repairs of the last days by worker and trigger: success and cost per working repair
           stats --advisor            How often the rule advisor agreed with the choices made (same period options)
           paired init <file>         Write a paired set from the tested changes of the past (--name <set>)
           paired run <file>          Run every task of the set in every arm, as deferrable jobs (--now: at once;
