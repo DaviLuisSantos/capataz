@@ -49,7 +49,8 @@ public sealed class JobService(
     IRouteSignals? signals = null,
     ProjectStore? projects = null,
     BanditAdvisor? bandit = null,
-    TimeProvider? time = null)
+    TimeProvider? time = null,
+    JobAdmission? admission = null)
 {
     private const string AdvisorShadow = "shadow";
     private const string AdvisorHybrid = "hybrid";
@@ -106,9 +107,79 @@ public sealed class JobService(
         var accepted = await store.AppendAsync(jobId, JobEventTypes.JobAccepted,
             new JobAccepted(request with { RepoPath = validated.RepoRoot, BaseRef = validated.BaseRef }),
             new EventScope(jobId, null), ct).ConfigureAwait(false);
-        host.StartPreparing(jobId, (token, shutdown) => PrepareAcceptedAsync(jobId, validated, token, shutdown));
+        if (request.Deferrable == true && admission is not null)
+            StartDeferred(jobId, validated, accepted.OccurredAt, alreadyDeferred: false);
+        else
+            host.StartPreparing(jobId, (token, shutdown) => PrepareAcceptedAsync(jobId, validated, token, shutdown));
         return JobProjection.Fold([accepted], DateTimeOffset.UtcNow);
     }
+
+    /// <summary>
+    /// Puts back in the wait a deferred job the last shutdown left waiting (its stream has no end). False when the job
+    /// is not one, or when its request no longer validates (the job then ends with job.failed).
+    /// </summary>
+    public async Task<bool> ReadmitAsync(string jobId, CancellationToken ct = default)
+    {
+        var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+        if (admission is null || events.Count == 0 || events[0].Type != JobEventTypes.JobAccepted
+            || !JobProjection.Fold(events, DateTimeOffset.UtcNow).Deferred || host.IsRunning(jobId))
+            return false;
+        try
+        {
+            var validated = await ValidateAsync(events[0].GetPayload<JobAccepted>().Request, ct).ConfigureAwait(false);
+            StartDeferred(jobId, validated, events[0].OccurredAt, alreadyDeferred: true);
+            return true;
+        }
+        catch (JobValidationException ex)
+        {
+            await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(ReasonOf(ex), []),
+                new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+            return false;
+        }
+    }
+
+    private static string ReasonOf(JobValidationException ex) =>
+        string.Join("; ", ex.Errors.SelectMany(e => e.Value.Select(m => $"{e.Key}: {m}")));
+
+    /// <summary>
+    /// Waits for the admission as part of the running job, so a cancel reaches the wait. A shutdown during the wait
+    /// writes nothing: the job is still deferred at the next start.
+    /// </summary>
+    private void StartDeferred(string jobId, ValidatedRequest validated, DateTimeOffset since, bool alreadyDeferred) =>
+        host.StartPreparing(jobId, async (token, shutdown) =>
+        {
+            var scope = new EventScope(jobId, null);
+            try
+            {
+                var reason = await admission!.WaitAsync(
+                    jobId, validated.RepoRoot, validated.Given ?? [], since, () => host.Running,
+                    why => alreadyDeferred
+                        ? Task.CompletedTask
+                        : store.AppendAsync(jobId, JobEventTypes.JobDeferred, new JobDeferred(why), scope, CancellationToken.None),
+                    token).ConfigureAwait(false);
+                var waited = (long)Math.Max(0, ((time ?? TimeProvider.System).GetUtcNow() - since).TotalSeconds);
+                await store.AppendAsync(jobId, JobEventTypes.JobAdmitted, new JobAdmitted(reason, waited), scope,
+                    CancellationToken.None).ConfigureAwait(false);
+                // The repository moved on during the wait: the base is resolved again.
+                validated = await ValidateAsync(validated.Request with { RepoPath = validated.RepoRoot }, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                if (!shutdown.IsCancellationRequested)
+                    await store.AppendAsync(jobId, JobEventTypes.JobCancelled,
+                        new JobCancelled("Cancelled while waiting for idle quota.", []), scope, CancellationToken.None)
+                        .ConfigureAwait(false);
+                return null;
+            }
+            catch (JobValidationException ex)
+            {
+                await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(ReasonOf(ex), []), scope,
+                    CancellationToken.None).ConfigureAwait(false);
+                return null;
+            }
+
+            return await PrepareAcceptedAsync(jobId, validated, token, shutdown).ConfigureAwait(false);
+        });
 
     /// <summary>
     /// Prepares an accepted job and writes its job.created; null when the job ended instead (failed, cancelled or

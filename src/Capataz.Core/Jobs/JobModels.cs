@@ -49,4 +49,6 @@ public sealed record CreateJobRequest(
     bool? Review = null,
     int? Race = null,
     bool? ReproTest = null,
-    bool? Scout = null);
+    bool? Scout = null,
+    /// <summary>The job may wait: it runs when no other job is running and a subscription has quota going unused.</summary>
+    bool? Deferrable = null);

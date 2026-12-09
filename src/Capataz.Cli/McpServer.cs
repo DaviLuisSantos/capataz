@@ -194,6 +194,7 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
             Race: OptionalInt(args, "race"),
             ReproTest: OptionalBool(args, "reproTest"),
             Scout: OptionalBool(args, "scout"),
+            Deferrable: OptionalBool(args, "deferrable"),
             Model: OptionalString(args, "model"),
             Effort: OptionalString(args, "effort"),
             ForceClaude: OptionalBool(args, "forceClaude"));
@@ -235,6 +236,7 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
                     ["continuesFrom"] = new { type = "string", description = "Id of an earlier job whose integration branch this one builds on (repo, commands and workers are inherited)." },
                     ["race"] = new { type = "integer", description = "Run the request with 2 or 3 workers from different model families and keep the best result." },
                     ["reproTest"] = new { type = "boolean", description = "Write a failing reproduction test first (true) or never (false); omit to let the router decide." },
+                    ["deferrable"] = new { type = "boolean", description = "The job may wait: it runs when no other job is running and a subscription has quota going unused." },
                     ["scout"] = new { type = "boolean", description = "Run a read-only scout per subtask first and hand its findings to the worker (true) or never (false); omit for the server default." },
                     ["model"] = new { type = "string" },
                     ["effort"] = new { type = "string", description = "low, medium or high." },

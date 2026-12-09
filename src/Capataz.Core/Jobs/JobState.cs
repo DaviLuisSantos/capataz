@@ -107,6 +107,8 @@ public sealed record JobState
     public DateTimeOffset UpdatedAt { get; init; }
     public long LastEventId { get; init; }
     public bool IsTerminal { get; init; }
+    /// <summary>A deferrable job still waiting to be let in (see <see cref="JobAdmission"/>).</summary>
+    public bool Deferred { get; init; }
     public RouteDecision? Decision { get; init; }
     /// <summary>A completed change job whose subtasks all succeeded without changing any file: nothing was integrated.</summary>
     public bool NoChanges { get; init; }
@@ -550,6 +552,9 @@ public static class JobProjection
             UpdatedAt = last.OccurredAt,
             LastEventId = events.Max(x => x.Id),
             IsTerminal = terminal,
+            Deferred = !terminal && createdEvent is null
+                && events.LastOrDefault(x => x.Type is JobEventTypes.JobDeferred or JobEventTypes.JobAdmitted)
+                    is { Type: JobEventTypes.JobDeferred },
         };
     }
 

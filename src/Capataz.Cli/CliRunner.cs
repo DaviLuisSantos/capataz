@@ -307,10 +307,10 @@ public sealed class CliRunner(
 
         return settings.SingleWorker is not null
             ? await RunSingleTaskAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false)
-            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, args.Has("review"), ct, race, repro, scout: scout).ConfigureAwait(false);
+            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, args.Has("review"), ct, race, repro, scout: scout, defer: args.Has("defer")).ConfigureAwait(false);
     }
 
-    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct, int? race = null, bool? repro = null, string? continuesFrom = null, bool? scout = null)
+    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct, int? race = null, bool? repro = null, string? continuesFrom = null, bool? scout = null, bool defer = false)
     {
         var request = continuesFrom is not null
             ? new CreateJobRequest(
@@ -318,15 +318,21 @@ public sealed class CliRunner(
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 ContinuesFrom: continuesFrom, Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
-                Race: race, ReproTest: repro, Scout: scout)
+                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null)
             : new CreateJobRequest(
                 WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, (question is true || race is not null) && !s.ExplicitWorkers ? null : s.Workers, baseRef,
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
-                Race: race, ReproTest: repro, Scout: scout);
+                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null);
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine(continuesFrom is not null ? $"Job {created.Id} created (continues {continuesFrom})." : $"Job {created.Id} created.");
+        if (defer)
+        {
+            // It may wait for hours: the job is followed later with `capataz job`.
+            stdout.WriteLine("Adiável: roda quando não houver outro job e alguma assinatura estiver com cota ociosa.");
+            return 0;
+        }
         return await FollowJobAsync(client, created.Id, ct).ConfigureAwait(false);
     }
 

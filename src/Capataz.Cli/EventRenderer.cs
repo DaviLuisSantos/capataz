@@ -99,6 +99,10 @@ public sealed class EventRenderer(TextWriter output)
                     + (Str(p, "message") is { Length: > 0 } msg ? $" - {msg.ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.JobAccepted:
                 return "job accepted: preparing";
+            case JobEventTypes.JobDeferred:
+                return $"job deferred: waiting for idle quota ({Str(p, "reason")})";
+            case JobEventTypes.JobAdmitted:
+                return $"job admitted after {Int(p, "waitedSeconds")} s ({Str(p, "reason")})";
             case JobEventTypes.JobEscalated:
                 return $"job escalated to {Str(p, "newJobId")}: {Str(p, "reason")}";
             case JobEventTypes.JobResumed:
