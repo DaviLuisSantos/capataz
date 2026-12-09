@@ -101,6 +101,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<WorkerHistory>();
         services.AddSingleton<IWorkerHistory>(sp => sp.GetRequiredService<WorkerHistory>());
         services.AddSingleton<IArmStatsSource>(sp => sp.GetRequiredService<WorkerHistory>());
+        // The bandit's paced cost weight survives a restart, in a file next to the database.
+        services.AddSingleton<ILambdaPacer>(sp => new LambdaPacer(
+            sp.GetRequiredService<IOptions<CapatazOptions>>(), sp.GetRequiredService<IBudgetGuard>(),
+            Path.Combine(sp.GetRequiredService<DataPaths>().Root, "lambda.json"), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<BanditAdvisor>();
         // The keys are the catalog's quota sources; their order is the order of the quotas shown.
         services.AddSingleton<IRouteSignals>(sp => new RouteSignalsProvider(
@@ -226,7 +230,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IModelPolicy>(),
             sp.GetRequiredService<IWorkerHealth>(),
             sp.GetRequiredService<ProcessSlots>(),
-            sp.GetRequiredService<TaskEventHub>()));
+            sp.GetRequiredService<TaskEventHub>(),
+            sp.GetRequiredService<IWorkerCatalog>()));
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>();
         services.AddSingleton<JobScheduler>();

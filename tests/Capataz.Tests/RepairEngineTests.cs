@@ -594,6 +594,111 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Equal(1, peak);
     }
 
+    private RepairEngine RaceEngine(IReadOnlyList<IWorker> cheap, bool race, IWorker? escalation = null)
+    {
+        var capataz = new CapatazOptions();
+        capataz.Repair.CleanCrossFamilyReset = false;
+        capataz.Repair.CrossModelRung1 = false;
+        capataz.Repair.RaceAfterRung2 = race;
+        var registry = new WorkerRegistry(cheap);
+        var catalog = new WorkerCatalog(registry, Options.Create(capataz));
+        return new RepairEngine(
+            registry, escalation ?? new FakeWorker(Bad("claude")), _worktrees, new Verifier(_worktrees), _store, _paths,
+            Options.Create(capataz), policy: new ModelPolicy(_store, Options.Create(capataz), catalog: catalog), catalog: catalog);
+    }
+
+    [Fact]
+    public async Task After_a_failed_escalation_two_families_race_and_the_passing_one_wins()
+    {
+        // Each contestant must see the other running: the race is parallel.
+        var both = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = 0;
+        async Task MeetAsync(CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref running) == 2)
+                both.TrySetResult();
+            await both.Task.WaitAsync(TestTimeouts.Flow, ct);
+        }
+        var dshCalls = 0;
+        var dsh = new StubWorker("dsh", async (directory, ct) =>
+        {
+            // Rung 1 fails alone; its race attempt fails too.
+            if (Interlocked.Increment(ref dshCalls) > 1)
+                await MeetAsync(ct);
+            await File.WriteAllTextAsync(Path.Combine(directory, "build.txt"), "still broken\n", ct);
+            return new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero, 0.01m);
+        });
+        var codex = new StubWorker("codex", async (directory, ct) =>
+        {
+            await MeetAsync(ct);
+            await File.WriteAllTextAsync(Path.Combine(directory, "build.txt"), "FIXED\n", ct);
+            return new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero, 0.02m);
+        });
+        var engine = RaceEngine([dsh, codex], race: true);
+
+        var outcome = await engine.RepairAsync(Request("job-race", "dsh"), null, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(RepairEngine.RaceRung, outcome.RungUsed);
+        Assert.Equal(outcome.Commit, await _worktrees.ResolveCommitAsync(_repo.Path, Branch));
+        Assert.Contains("FIXED", await _repo.Git.RunCheckedAsync(_repo.Path, ["show", $"{Branch}:build.txt"]));
+        Assert.Equal(0.04m, outcome.CostUsd);
+        var events = await _store.ReadJobAsync("job-race");
+        var escalations = events.Where(e => e.Type == JobEventTypes.EscalationStarted).Select(e => e.GetPayload<EscalationStarted>()).ToList();
+        Assert.Equal((2, RepairEngine.RaceRung, "dsh+codex"), (escalations[^1].FromRung, escalations[^1].ToRung, escalations[^1].Worker));
+        var raced = events.Where(e => e.Type == JobEventTypes.RepairStarted).Select(e => e.GetPayload<RepairStarted>())
+            .Where(r => r.Rung == RepairEngine.RaceRung).ToList();
+        Assert.Equal(["codex", "dsh"], raced.Select(r => r.Worker).Order());
+        Assert.All(raced, r => Assert.Equal(RouteReasons.RepairRace, r.Route?.Reason));
+        Assert.False(await _worktrees.BranchExistsAsync(_repo.Path, Branch + "-race-1"));
+        Assert.False(await _worktrees.BranchExistsAsync(_repo.Path, Branch + "-race-2"));
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
+    public async Task Without_the_option_or_a_second_family_there_is_no_race()
+    {
+        var off = await RaceEngine([new FakeWorker(Bad("dsh")), new FakeWorker(Fixer("codex"))], race: false)
+            .RepairAsync(Request("job-race-off", "dsh"), null, CancellationToken.None);
+        var alone = await RaceEngine([new FakeWorker(Bad("dsh"))], race: true)
+            .RepairAsync(Request("job-race-alone", "dsh"), null, CancellationToken.None);
+
+        Assert.False(off.Succeeded);
+        Assert.False(alone.Succeeded);
+        foreach (var job in new[] { "job-race-off", "job-race-alone" })
+            Assert.DoesNotContain(await _store.ReadJobAsync(job),
+                e => e.Type == JobEventTypes.RepairStarted && e.GetPayload<RepairStarted>().Rung == RepairEngine.RaceRung);
+    }
+
+    [Fact]
+    public async Task A_rung_1_skipped_by_its_expected_value_is_recorded_with_the_escalation()
+    {
+        var value = new RepairValue("fixer", 10, 0.1, 0.01, 0.9, 0.05, 0.5, 8.4, 8.95, SkipRung1: true);
+        var engine = new RepairEngine(
+            new WorkerRegistry([new FakeWorker(Fixer("fixer"))]), new FakeWorker(Fixer("claude")), _worktrees, new Verifier(_worktrees),
+            _store, _paths, Options.Create(new CapatazOptions()), policy: new ValuePolicy(value));
+
+        var outcome = await engine.RepairAsync(Request("job-ev", "fixer"), null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(2, outcome.RungUsed);
+        var events = await _store.ReadJobAsync("job-ev");
+        Assert.Equal(value, Assert.Single(events, e => e.Type == JobEventTypes.EscalationStarted).GetPayload<EscalationStarted>().Value);
+        Assert.Equal(2, Assert.Single(events, e => e.Type == JobEventTypes.RepairStarted).GetPayload<RepairStarted>().Rung);
+    }
+
+    /// <summary>Skips rung 1 for the given reckoning and lets rung 2 go once.</summary>
+    private sealed class ValuePolicy(RepairValue value) : IModelPolicy
+    {
+        public Task<PolicyChoice> ChooseAsync(PolicyRequest request, CancellationToken ct)
+        {
+            var route = new RouteResolution("repair", request.PlannedWorker, null, null, request.PlannedWorker, null, null, request.PlannedReason);
+            return Task.FromResult(request.Rung == 1
+                ? new PolicyChoice(false, route, "escalating is worth more", value)
+                : new PolicyChoice(request.Attempt == 1, route));
+        }
+    }
+
     private const string RepoConfigFileName = ".capataz.json";
 
     /// <summary>Emits its lines like a CLI would, then optionally writes the fix, or waits until it is stopped.</summary>

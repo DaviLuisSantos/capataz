@@ -390,6 +390,20 @@ public sealed class BanditOptions
     public double ExploreFloor { get; set; } = 0.05;
     public int Samples { get; set; } = 1000;
     public string PolicyVersion { get; set; } = "bandit-v1";
+
+    /// <summary>
+    /// Paces the cost weight to the money budget: once a day <c>λ ← max(LambdaMinPerUsd, λ + PacingEta · (spent − budget) /
+    /// budget)</c>, where budget is <c>Budget.MonthlyMoneyUsd</c> over the days of the month and spent is what the paid
+    /// workers cost that day. The paced λ starts at <see cref="LambdaPerUsd"/> and is kept in <c>lambda.json</c> in the
+    /// data directory. Without a monthly money limit nothing is paced.
+    /// </summary>
+    public bool Pacing { get; set; }
+
+    /// <summary>Step of the daily pacing of λ.</summary>
+    public double PacingEta { get; set; } = 0.5;
+
+    /// <summary>The floor of the paced λ.</summary>
+    public double LambdaMinPerUsd { get; set; } = 0.1;
 }
 
 /// <summary>
@@ -467,6 +481,20 @@ public sealed class RepairOptions
     /// above it is not made. 0 = no such limit.
     /// </summary>
     public double HandCostUsd { get; set; }
+
+    /// <summary>
+    /// The cost, in US$, of the time a rung-1 attempt wastes when it fails. With <see cref="HandCostUsd"/> and a repair
+    /// history, rung 1 is skipped when going straight to the escalation is worth more:
+    /// <c>P2·V − C2 &gt; P1·V − C1 + (1 − P1)·(P2·V − C2 − DelayCostUsd)</c>, V being <see cref="HandCostUsd"/>, P the
+    /// chances from the history and C the costs per attempt.
+    /// </summary>
+    public double DelayCostUsd { get; set; } = 0.02;
+
+    /// <summary>
+    /// When the repairs of a subtask run out (the escalation failed too), race two workers of different model families
+    /// on it, in parallel, and keep the one whose work passes the verification (the smaller diff when both do).
+    /// </summary>
+    public bool RaceAfterRung2 { get; set; }
     public int JobVerifyTimeoutSeconds { get; set; } = 900;
 
     /// <summary>
