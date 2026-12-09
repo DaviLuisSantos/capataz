@@ -7,6 +7,14 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
 
+/// <summary>Tests that measure elapsed time run alone: the rest of the suite competes for the processor.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class TimingCollection
+{
+    public const string Name = "Timing";
+}
+
+[Collection(TimingCollection.Name)]
 public sealed class BanditSelectorTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
