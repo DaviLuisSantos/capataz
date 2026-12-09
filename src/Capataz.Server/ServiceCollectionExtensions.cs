@@ -111,7 +111,8 @@ public static class ServiceCollectionExtensions
             },
             sp.GetRequiredService<IWorkerHistory>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value,
-            new QuotaLog(sp.GetRequiredService<IEventStore>())));
+            new QuotaLog(sp.GetRequiredService<IEventStore>()),
+            sp.GetRequiredService<TimeProvider>()));
         // The auth/billing openings survive a restart, in a file next to the database.
         services.AddSingleton<IHealthStore>(sp =>
             new FileHealthStore(Path.Combine(sp.GetRequiredService<DataPaths>().Root, "health.json")));

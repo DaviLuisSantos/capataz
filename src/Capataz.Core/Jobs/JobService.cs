@@ -365,7 +365,8 @@ public sealed class JobService(
         Task<(AdvisorSuggestion Suggestion, IReadOnlyList<WorkerEntry> Usable)> Advise(
             IReadOnlyList<string> names, bool autoWorkers) =>
             SuggestAsync(
-                new AdvisorInput(request.Prompt!, conversation?.Text, [], read, previousWorker, At: now, Price: settings.Dsh.Price),
+                new AdvisorInput(request.Prompt!, conversation?.Text, [], read, previousWorker, At: now, Price: settings.Dsh.Price,
+                    PreferIdle: settings.Router.PreferIdleSubscription),
                 names, autoWorkers, settings.Router.EffectiveWarnAtPercent, routingTokens, Eligible, ct);
 
         // Recorded over every worker, even when the request names some: it is compared with what was chosen.

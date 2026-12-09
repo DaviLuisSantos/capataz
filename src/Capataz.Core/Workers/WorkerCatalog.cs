@@ -215,7 +215,7 @@ public sealed class WorkerCatalog(
     /// <summary>Highest usage reported under the name; null without a signal.</summary>
     private static double? QuotaOf(IReadOnlyList<QuotaSignal> quotas, string name) => quotas
         .Where(q => string.Equals(q.Worker, name, StringComparison.OrdinalIgnoreCase))
-        .Max(q => (double?)q.UsedPercent);
+        .Max(q => (double?)q.PacedPercent);
 
     /// <summary>Quotas do not depend on a repository; failing to read them excludes nobody.</summary>
     private async Task<IReadOnlyList<QuotaSignal>> ReadQuotasAsync(CancellationToken ct)

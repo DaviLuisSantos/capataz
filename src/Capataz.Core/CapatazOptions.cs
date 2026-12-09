@@ -322,6 +322,21 @@ public sealed class RouterOptions
     /// <see cref="WarnAtPercent"/> when it is below <see cref="AvoidAtPercent"/>; otherwise 15 points below the avoid
     /// level, so there is always a range in which a worker is only discouraged before it is left out.
     /// </summary>
+    /// <summary>
+    /// Judge each quota window by its pace: the warn and avoid levels rise with the share of the window already gone,
+    /// up to <see cref="PaceCeilingPercent"/> at the reset. false = the fixed levels.
+    /// </summary>
+    public bool QuotaPacing { get; set; } = true;
+
+    /// <summary>The usage at which a worker is left out right before its window resets.</summary>
+    public double PaceCeilingPercent { get; set; } = 95;
+
+    /// <summary>
+    /// The rule advisor puts a subscription worker whose quota is going unused (well under the pace of every one of its
+    /// windows) ahead of the pay-per-use workers.
+    /// </summary>
+    public bool PreferIdleSubscription { get; set; }
+
     public double EffectiveWarnAtPercent =>
         WarnAtPercent < AvoidAtPercent ? WarnAtPercent : Math.Max(0, AvoidAtPercent - 15);
 

@@ -569,7 +569,7 @@ public sealed class ClaudeRouter(
                     : "";
                 p.AppendLine(string.Create(CultureInfo.InvariantCulture,
                     $"- {q.Worker}: {q.UsedPercent:0.#}% used (window: {q.Window}{reset})"));
-                if (autoWorkers && q.UsedPercent >= warnAtPercent)
+                if (autoWorkers && q.PacedPercent >= warnAtPercent)
                     p.AppendLine($"  {q.Worker} is close to its limit: prefer another worker.");
             }
         }

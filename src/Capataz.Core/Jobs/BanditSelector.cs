@@ -204,5 +204,5 @@ public sealed class BanditAdvisor(IArmStatsSource source, IOptions<CapatazOption
 
     private static double? UsedBy(IReadOnlyList<QuotaSignal> quotas, string name) => quotas
         .Where(q => string.Equals(q.Worker, name, StringComparison.OrdinalIgnoreCase))
-        .Max(q => (double?)q.UsedPercent);
+        .Max(q => (double?)q.PacedPercent);
 }

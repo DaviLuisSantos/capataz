@@ -405,7 +405,7 @@ public sealed class JobRunner(
         if (auto)
         {
             var within = workers.Where(w => !current.Quotas.Any(q =>
-                string.Equals(q.Worker, w, StringComparison.OrdinalIgnoreCase) && q.UsedPercent >= router.EffectiveWarnAtPercent)).ToList();
+                string.Equals(q.Worker, w, StringComparison.OrdinalIgnoreCase) && q.PacedPercent >= router.EffectiveWarnAtPercent)).ToList();
             if (within.Count > 0)
                 workers = within;
             workers = [.. workers.OrderBy(w => string.Equals(w, job.Decision!.Worker, StringComparison.OrdinalIgnoreCase) ? 0 : 1)];

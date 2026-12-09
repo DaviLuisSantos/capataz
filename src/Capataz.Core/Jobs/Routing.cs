@@ -5,8 +5,17 @@ namespace Capataz.Core.Jobs;
 public sealed record RouteRequest(string Prompt, string RepoPath, IReadOnlyList<string> Candidates, bool ForceClaude, string? PreviousPrompt = null,
     bool AutoWorkers = true, string? Conversation = null, string? PreviousWorker = null);
 
-/// <summary>Highest usage of a worker's subscription limits.</summary>
-public sealed record QuotaSignal(string Worker, double UsedPercent, string Window, DateTimeOffset? ResetsAt);
+/// <summary>
+/// The most pressing of a worker's subscription limits. <see cref="Paced"/> is its usage less the slack of the time
+/// already gone in the window (see <see cref="Capataz.Core.Budget.QuotaPace"/>); <see cref="UnderPace"/> says every
+/// window of the worker would leave quota unused at its reset.
+/// </summary>
+public sealed record QuotaSignal(string Worker, double UsedPercent, string Window, DateTimeOffset? ResetsAt,
+    double? Paced = null, bool UnderPace = false)
+{
+    /// <summary>What the warn and avoid levels are compared with.</summary>
+    public double PacedPercent => Paced ?? UsedPercent;
+}
 
 /// <summary>Past runs of a worker, for questions or changes, in this repository or in all of them.</summary>
 public sealed record HistorySignal(string Worker, bool Question, bool ThisRepo, int Runs, int Succeeded, long MedianDurationMs,
