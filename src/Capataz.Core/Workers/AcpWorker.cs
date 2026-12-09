@@ -56,8 +56,10 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         var timedOut = false;
         var cancelled = false;
         var healthy = false;
+        var keep = false;
         AcpConnection? connection = null;
         AcpLease? lease = null;
+        AcpSession? session = null;
 
         try
         {
@@ -79,7 +81,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                         }
 
                         connection.BeginRun(onProgress);
-                        var session = new AcpSession(connection, realWorkDir, readOnly, onProgress, state, linked.Token);
+                        session = new AcpSession(connection, realWorkDir, readOnly, onProgress, state, linked.Token);
                         await session.ExecuteAsync(prompt, model).ConfigureAwait(false);
                         break;
                     }
@@ -90,6 +92,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                         await lease.DisposeAsync().ConfigureAwait(false);
                         lease = null;
                         connection = null;
+                        session = null;
                     }
                 }
             }
@@ -103,9 +106,16 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
             }
 
             healthy = state.PromptAnswered && !timedOut && !cancelled;
+            keep = healthy;
+            // Interrupted mid-prompt: ask the agent to stop (session/cancel). When it answers the prompt within the
+            // grace the process is in a clean state and stays usable; otherwise it is killed as before.
+            if ((timedOut || cancelled) && session is not null && connection is { IsAlive: true }
+                && ProcessRunner.InterruptGrace is var grace && grace > TimeSpan.Zero)
+                keep = await session.CancelAsync(grace).ConfigureAwait(false);
+
             if (connection is not null)
             {
-                if (!healthy)
+                if (!keep)
                 {
                     connection.Kill();
                     await connection.FinishAsync().ConfigureAwait(false);
@@ -118,7 +128,9 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
 
             var elapsed = _time.GetElapsedTime(started);
             var errText = connection?.ErrorTail();
-            var exitCode = pooled && healthy ? 0 : connection?.ExitCode ?? -1;
+            var exitCode = pooled && healthy ? 0
+                : keep && !healthy ? -1 // interrupted run whose agent stopped cleanly after session/cancel
+                : connection?.ExitCode ?? -1;
             var msg = state.FinalMessage.ToString().Trim();
             return new WorkerResult(
                 exitCode,
@@ -134,7 +146,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         {
             if (lease is not null)
             {
-                if (!healthy)
+                if (!keep)
                     lease.Invalidate();
                 await lease.DisposeAsync().ConfigureAwait(false);
             }
@@ -174,6 +186,69 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
     {
         private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
         private string? _sessionId;
+        private int? _promptId;
+        private bool _cancelling;
+
+        /// <summary>The run's token; <see cref="CancelAsync"/> swaps it for the grace window.</summary>
+        private CancellationToken _ct = ct;
+
+        /// <summary>The ACP session of this run, once <c>session/new</c> answered.</summary>
+        public string? SessionId => _sessionId;
+
+        /// <summary>
+        /// Sends <c>session/cancel</c> for the prompt in flight and waits up to <paramref name="grace"/> for the agent
+        /// to answer it (stopReason <c>cancelled</c>), still serving its requests meanwhile. True when it answered: the
+        /// process is then in a clean state. False when there was no prompt in flight, the input was left with a
+        /// partial line, the agent died or the grace ran out.
+        /// </summary>
+        public async Task<bool> CancelAsync(TimeSpan grace)
+        {
+            if (state.PromptAnswered)
+                return true;
+            if (SessionId is not { } sessionId || _promptId is not { } promptId || connection.WriteTorn)
+                return false;
+
+            using var graceCts = new CancellationTokenSource(grace);
+            _ct = graceCts.Token;
+            _cancelling = true;
+            try
+            {
+                // A notification (no id): the answer that matters is the one to the pending session/prompt.
+                await connection.SendAsync(new
+                {
+                    jsonrpc = "2.0",
+                    method = "session/cancel",
+                    @params = new { sessionId },
+                }, CancellationToken.None).WaitAsync(graceCts.Token).ConfigureAwait(false);
+
+                if (await ReadUntilIdAsync(promptId).ConfigureAwait(false) is not { ValueKind: JsonValueKind.Object } resp)
+                    return false;
+                if (resp.TryGetProperty("result", out var res))
+                {
+                    state.PromptAnswered = true;
+                    if (res.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+                        state.Tokens = ReadUsage(u);
+                }
+                else if (resp.TryGetProperty("error", out _))
+                {
+                    state.PromptAnswered = true;
+                }
+                return state.PromptAnswered;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch (InvalidOperationException)
+            {
+                // AcpConnectionLostException and ObjectDisposedException included.
+                return false;
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }
 
         public async Task ExecuteAsync(string prompt, string? model)
         {
@@ -191,7 +266,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                         protocolVersion = 1,
                         clientCapabilities = new { fs = new { readTextFile = true, writeTextFile = true } },
                     },
-                }, ct).ConfigureAwait(false);
+                }, _ct).ConfigureAwait(false);
                 var initResp = await ReadUntilIdAsync(initId).ConfigureAwait(false)
                     ?? throw new AcpConnectionLostException("ACP agent exited before answering initialize.");
                 if (initResp.ValueKind == JsonValueKind.Object && initResp.TryGetProperty("error", out var initErr))
@@ -207,7 +282,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 id = newId,
                 method = "session/new",
                 @params = new { cwd = realWorkDir, mcpServers = Array.Empty<object>() },
-            }, ct).ConfigureAwait(false);
+            }, _ct).ConfigureAwait(false);
             var sessionResp = await ReadUntilIdAsync(newId).ConfigureAwait(false)
                 ?? throw new AcpConnectionLostException("ACP agent exited before answering session/new.");
             if (sessionResp is not { ValueKind: JsonValueKind.Object } sr
@@ -227,7 +302,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                     id = modelId,
                     method = "session/set_model",
                     @params = new { sessionId, modelId = model },
-                }, ct).ConfigureAwait(false);
+                }, _ct).ConfigureAwait(false);
                 if (await ReadUntilIdAsync(modelId).ConfigureAwait(false) is null)
                     throw new AcpConnectionLostException("ACP agent exited before answering session/set_model.");
             }
@@ -244,7 +319,8 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                     sessionId,
                     prompt = new[] { new { type = "text", text = prompt } },
                 },
-            }, ct).ConfigureAwait(false);
+            }, _ct).ConfigureAwait(false);
+            _promptId = promptId;
             var promptResp = await ReadUntilIdAsync(promptId).ConfigureAwait(false);
             if (promptResp is { ValueKind: JsonValueKind.Object } pr)
             {
@@ -303,7 +379,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         {
             while (true)
             {
-                var line = await connection.ReadLineAsync(ct).ConfigureAwait(false);
+                var line = await connection.ReadLineAsync(_ct).ConfigureAwait(false);
                 if (line is null)
                     return null;
                 if (string.IsNullOrWhiteSpace(line))
@@ -354,6 +430,22 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
 
         private async Task HandleRequestAsync(JsonElement id, string? method, JsonElement @params)
         {
+            // After session/cancel the client answers pending permission requests with "cancelled" (ACP spec) and
+            // does no more work for the turn.
+            if (_cancelling)
+            {
+                if (method == "session/request_permission")
+                    await connection.SendAsync(new
+                    {
+                        jsonrpc = "2.0",
+                        id,
+                        result = new { outcome = new { outcome = "cancelled" } },
+                    }, _ct).ConfigureAwait(false);
+                else
+                    await SendErrorAsync(id, -32800, "the prompt turn was cancelled").ConfigureAwait(false);
+                return;
+            }
+
             switch (method)
             {
                 case "session/request_permission":
@@ -366,7 +458,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                         jsonrpc = "2.0",
                         id,
                         result = new { outcome = new { outcome = "selected", optionId } },
-                    }, ct).ConfigureAwait(false);
+                    }, _ct).ConfigureAwait(false);
                     break;
                 }
                 case "fs/read_text_file":
@@ -399,7 +491,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                     return;
                 }
 
-                var text = await File.ReadAllTextAsync(full, Utf8, ct).ConfigureAwait(false);
+                var text = await File.ReadAllTextAsync(full, Utf8, _ct).ConfigureAwait(false);
                 var line = IntParam(@params, "line");
                 var limit = IntParam(@params, "limit");
                 if (line is not null || limit is not null)
@@ -412,7 +504,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                     text = string.Join('\n', slice);
                 }
 
-                await connection.SendAsync(new { jsonrpc = "2.0", id, result = new { content = text } }, ct).ConfigureAwait(false);
+                await connection.SendAsync(new { jsonrpc = "2.0", id, result = new { content = text } }, _ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -441,8 +533,8 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
             {
                 if (Path.GetDirectoryName(full) is { Length: > 0 } parent)
                     Directory.CreateDirectory(parent);
-                await File.WriteAllTextAsync(full, content, Utf8, ct).ConfigureAwait(false);
-                await connection.SendAsync(new { jsonrpc = "2.0", id, result = new { } }, ct).ConfigureAwait(false);
+                await File.WriteAllTextAsync(full, content, Utf8, _ct).ConfigureAwait(false);
+                await connection.SendAsync(new { jsonrpc = "2.0", id, result = new { } }, _ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -451,7 +543,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         }
 
         private Task SendErrorAsync(JsonElement id, int code, string message) =>
-            connection.SendAsync(new { jsonrpc = "2.0", id, error = new { code, message } }, ct);
+            connection.SendAsync(new { jsonrpc = "2.0", id, error = new { code, message } }, _ct);
 
         private static string? StringParam(JsonElement @params, string key) =>
             @params.ValueKind == JsonValueKind.Object && @params.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String

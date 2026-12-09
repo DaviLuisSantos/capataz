@@ -66,6 +66,20 @@ public class DiffCriticTests
     }
 
     [Fact]
+    public void BuildPrompt_flags_modified_existing_tests_as_blocking_unless_justified()
+    {
+        var prompt = DiffCritic.BuildPrompt(
+            new CriticRequest("/repo", "Fix it", CodeSection, "codex", ModifiedTests: ["tests/FooTests.cs"]), 2000);
+
+        Assert.Contains("tests/FooTests.cs", prompt);
+        Assert.Contains("blocking", prompt);
+        Assert.Contains("existing tests", prompt, StringComparison.OrdinalIgnoreCase);
+
+        var clean = DiffCritic.BuildPrompt(new CriticRequest("/repo", "Fix it", CodeSection, "codex", ModifiedTests: []), 2000);
+        Assert.DoesNotContain("Existing tests were changed", clean);
+    }
+
+    [Fact]
     public void BuildPrompt_keeps_the_code_visible_when_a_big_lockfile_comes_first()
     {
         var lockfile = "diff --git a/yarn.lock b/yarn.lock\n--- a/yarn.lock\n+++ b/yarn.lock\n@@ -1 +1 @@\n"

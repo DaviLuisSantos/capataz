@@ -226,3 +226,135 @@ public class AcpWorkerTests
         Assert.Null(AcpWorker.ResolvePathInside("", work));
     }
 }
+
+/// <summary>Interrupting an ACP run: <c>session/cancel</c> within <see cref="ProcessRunner.InterruptGrace"/>, else a kill.</summary>
+[Collection(InterruptGraceCollection.Name)]
+public class AcpCancelTests : IDisposable
+{
+    private readonly TimeSpan _previousGrace = ProcessRunner.InterruptGrace;
+
+    // The grace is a static that the server sets from its options: pin the default for these tests.
+    public AcpCancelTests() => ProcessRunner.InterruptGrace = TimeSpan.FromSeconds(5);
+
+    public void Dispose() => ProcessRunner.InterruptGrace = _previousGrace;
+
+    /// <summary>
+    /// Agent that never answers a prompt starting with "hang" (it only streams "working"), and on session/cancel
+    /// appends the session to a marker file and answers the pending prompt with stopReason "cancelled".
+    /// </summary>
+    private static async Task<(string Exe, string Marker)> CreateAgentAsync(string dir)
+    {
+        var marker = Path.Combine(dir, "cancelled.txt");
+        var script = """
+            import readline from 'node:readline';
+            import fs from 'node:fs';
+            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+            const out = (o) => console.log(JSON.stringify(o));
+            const chunk = (text) => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: session, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
+            let sessions = 0, session = null, promptId = null;
+            rl.on('close', () => process.exit(0));
+            rl.on('line', (line) => {
+              if (!line.trim()) return;
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') {
+                out({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
+              } else if (msg.method === 'session/new') {
+                session = 'sess-' + (++sessions);
+                out({ jsonrpc: '2.0', id: msg.id, result: { sessionId: session } });
+              } else if (msg.method === 'session/prompt') {
+                promptId = msg.id;
+                if (msg.params.prompt[0].text.startsWith('hang')) { chunk('working'); return; }
+                chunk(JSON.stringify({ pid: process.pid, session }));
+                out({ jsonrpc: '2.0', id: promptId, result: { stopReason: 'end_turn' } });
+              } else if (msg.method === 'session/cancel') {
+                fs.appendFileSync(MARKER, msg.params.sessionId + '\n');
+                out({ jsonrpc: '2.0', id: promptId, result: { stopReason: 'cancelled' } });
+              }
+            });
+            """.Replace("MARKER", JsonSerializer.Serialize(marker));
+        await File.WriteAllTextAsync(Path.Combine(dir, "cancel-agent.mjs"), script);
+
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir, "cancel-agent.cmd");
+            await File.WriteAllTextAsync(exe, "@echo off\r\nnode \"%~dp0cancel-agent.mjs\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir, "cancel-agent.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\nexec node \"$(dirname \"$0\")/cancel-agent.mjs\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return (exe, marker);
+    }
+
+    /// <summary>Runs a prompt that hangs and cancels the run as soon as the agent starts working on it.</summary>
+    private static async Task<WorkerResult> RunAndCancelAsync(AcpWorker worker, string dir)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        return await worker.RunAsync(dir, "hang", TimeSpan.FromSeconds(60), line =>
+        {
+            if (line.Stream == OutputStream.StdOut && line.Text.Contains("\"working\""))
+                cts.Cancel();
+            return ValueTask.CompletedTask;
+        }, cts.Token);
+    }
+
+    private static Task<WorkerResult> RunAsync(AcpWorker worker, string dir, string prompt) =>
+        worker.RunAsync(dir, prompt, TimeSpan.FromSeconds(20), _ => ValueTask.CompletedTask, CancellationToken.None);
+
+    [Fact]
+    public async Task Cancelled_run_sends_session_cancel_and_keeps_the_pooled_process()
+    {
+        using var dir = new TempDir("capataz-acp-cancel");
+        var (exe, marker) = await CreateAgentAsync(dir.Path);
+        await using var pool = new AcpProcessPool();
+        var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
+
+        var cancelled = await RunAndCancelAsync(worker, dir.Path);
+        Assert.True(cancelled.Cancelled);
+        Assert.False(cancelled.TimedOut);
+        Assert.Equal("sess-1", (await File.ReadAllTextAsync(marker)).Trim());
+
+        // The agent answered the cancelled prompt, so its process went back to the pool.
+        var next = await RunAsync(worker, dir.Path, "report");
+        Assert.Equal(0, next.ExitCode);
+        Assert.Equal("sess-2", FakeAcpAgent.Report(next).GetProperty("session").GetString());
+        Assert.Equal(1, pool.ProcessesStarted);
+    }
+
+    [Fact]
+    public async Task Timed_out_run_sends_session_cancel_before_closing_the_agent()
+    {
+        using var dir = new TempDir("capataz-acp-cancel");
+        var (exe, marker) = await CreateAgentAsync(dir.Path);
+        var worker = new AcpWorker("plain", new AcpWorkerOptions { Executable = exe });
+
+        var result = await worker.RunAsync(dir.Path, "hang", TimeSpan.FromSeconds(5), _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.True(result.TimedOut);
+        Assert.False(result.Cancelled);
+        Assert.Equal(-1, result.ExitCode);
+        Assert.Equal("sess-1", (await File.ReadAllTextAsync(marker)).Trim());
+    }
+
+    [Fact]
+    public async Task Zero_grace_kills_the_agent_without_session_cancel()
+    {
+        ProcessRunner.InterruptGrace = TimeSpan.Zero;
+        using var dir = new TempDir("capataz-acp-cancel");
+        var (exe, marker) = await CreateAgentAsync(dir.Path);
+        await using var pool = new AcpProcessPool();
+        var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
+
+        var cancelled = await RunAndCancelAsync(worker, dir.Path);
+        Assert.True(cancelled.Cancelled);
+        Assert.False(File.Exists(marker));
+
+        // The interrupted process was killed: the next run starts a new one.
+        var next = await RunAsync(worker, dir.Path, "report");
+        Assert.Equal("sess-1", FakeAcpAgent.Report(next).GetProperty("session").GetString());
+        Assert.Equal(2, pool.ProcessesStarted);
+    }
+}

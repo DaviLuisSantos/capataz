@@ -76,18 +76,19 @@ public sealed class Verifier(WorktreeManager worktrees)
         string command,
         TimeSpan timeout,
         Func<OutputLine, ValueTask> onOutput,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TestOverlay? overlay = null)
     {
         if (WarmPool)
-            return await VerifyPooledAsync(repo, commit, verifyPath, command, timeout, onOutput, cancellationToken).ConfigureAwait(false);
+            return await VerifyPooledAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, cancellationToken).ConfigureAwait(false);
 
         var gate = Gate;
         if (gate is null)
-            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, cancellationToken).ConfigureAwait(false);
+            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, cancellationToken).ConfigureAwait(false);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, cancellationToken).ConfigureAwait(false);
+            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -152,6 +153,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         string command,
         TimeSpan timeout,
         Func<OutputLine, ValueTask> onOutput,
+        TestOverlay? overlay,
         CancellationToken cancellationToken)
     {
         if (Directory.Exists(verifyPath))
@@ -159,7 +161,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         await worktrees.CreateDetachedWorktreeAsync(repo, verifyPath, commit, cancellationToken).ConfigureAwait(false);
         try
         {
-            return await RunInWorktreeAsync(repo, verifyPath, command, timeout, onOutput, pooled: false, cancellationToken).ConfigureAwait(false);
+            return await RunInWorktreeAsync(repo, verifyPath, command, timeout, onOutput, pooled: false, overlay, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -174,6 +176,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         string command,
         TimeSpan timeout,
         Func<OutputLine, ValueTask> onOutput,
+        TestOverlay? overlay,
         CancellationToken cancellationToken)
     {
         var repoHash = RepoHash(repo);
@@ -192,7 +195,7 @@ public sealed class Verifier(WorktreeManager worktrees)
                 await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                return await RunInWorktreeAsync(repo, slotPath, command, timeout, onOutput, pooled: true, cancellationToken).ConfigureAwait(false);
+                return await RunInWorktreeAsync(repo, slotPath, command, timeout, onOutput, pooled: true, overlay, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -240,6 +243,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         TimeSpan timeout,
         Func<OutputLine, ValueTask> onOutput,
         bool pooled,
+        TestOverlay? overlay,
         CancellationToken cancellationToken)
     {
         var tail = new Queue<string>();
@@ -276,6 +280,21 @@ public sealed class Verifier(WorktreeManager worktrees)
             if (!hook.Succeeded)
             {
                 Keep($"Worktree setup failed: {hook.Error}");
+                return new VerificationResult(false, 1, false, false, installTime, tail.ToArray());
+            }
+        }
+
+        // Existing tests the worker changed or deleted go back to the base version, so the run judges the code against
+        // the tests it was asked to satisfy. The pooled slot is reset to the commit on the next run.
+        if (overlay is { RestorePaths.Count: > 0 })
+        {
+            try
+            {
+                await worktrees.RestoreFromCommitAsync(workdir, overlay.BaseCommit, overlay.RestorePaths, cancellationToken).ConfigureAwait(false);
+            }
+            catch (GitException ex)
+            {
+                Keep($"Restoring the tests from {overlay.BaseCommit} failed: {ex.Message}");
                 return new VerificationResult(false, 1, false, false, installTime, tail.ToArray());
             }
         }

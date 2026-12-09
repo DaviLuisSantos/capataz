@@ -28,7 +28,8 @@ public sealed record RepairRequest(
     string? Model = null,
     string? Effort = null,
     IReadOnlyList<string>? AllowedWorkers = null,
-    bool? ForceClaude = null);
+    bool? ForceClaude = null,
+    string? BaseCommit = null);
 
 /// <summary>Reason is "needs_human" when the repair failed.</summary>
 public sealed record RepairOutcome(

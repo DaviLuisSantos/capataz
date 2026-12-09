@@ -120,6 +120,12 @@ public sealed class CapatazOptions
     public Dictionary<string, AcpWorkerOptions> AcpWorkers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public List<WebhookNotifierOptions> Notifiers { get; set; } = [];
+
+    /// <summary>Seconds a child process gets to exit after an interrupt before it is killed; 0 = kill right away.</summary>
+    public int InterruptGraceSeconds { get; set; } = 5;
+
+    /// <summary>Restores existing tests a worker changed or deleted before verifying, and flags skipped or removed assertions.</summary>
+    public bool TestGuard { get; set; } = true;
 }
 
 public sealed class CircuitBreakerOptions
@@ -138,6 +144,9 @@ public sealed class CircuitBreakerOptions
     public double FailureRateThreshold { get; set; } = 0.5;
     public int HalfOpenSuccessesToClose { get; set; } = 1;
     public int RateLimitDefaultSeconds { get; set; } = 60;
+
+    /// <summary>Ceiling of the block for an exhausted quota window (default 5 hours).</summary>
+    public int QuotaExhaustedMaxSeconds { get; set; } = 18000;
 }
 
 public sealed class StuckDetectionOptions
@@ -350,6 +359,9 @@ public sealed class BudgetOptions
     public double WarnFraction { get; set; } = 0.8;
     public string[] MoneyWorkers { get; set; } = ["dsh"];
     public string[] SubscriptionWorkers { get; set; } = ["codex", "claude"];
+
+    /// <summary>Fraction of a subscription window (0 to 1) after which the worker is treated as exhausted.</summary>
+    public double SubscriptionWindowThreshold { get; set; } = 0.95;
 }
 
 public sealed class RepairOptions

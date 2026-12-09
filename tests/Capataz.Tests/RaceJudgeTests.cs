@@ -52,6 +52,17 @@ public class RaceJudgeTests
     }
 
     [Fact]
+    public void A_candidate_that_touched_tests_ranks_after_one_that_did_not_even_with_a_better_review()
+    {
+        var ranked = Ranked(
+            Candidate(1, Review(true)) with { TouchedTests = true },
+            Candidate(2, Review(false, "blocking")),
+            Candidate(3) with { TouchedTests = true });
+
+        Assert.Equal(["race-2", "race-1", "race-3"], ranked);
+    }
+
+    [Fact]
     public void A_single_candidate_is_ranked_first()
     {
         Assert.Equal(["race-1"], Ranked(Candidate(1)));
