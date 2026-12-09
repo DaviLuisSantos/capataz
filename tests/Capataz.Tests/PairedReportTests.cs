@@ -80,6 +80,21 @@ public sealed class PairedReportTests : IAsyncLifetime
     }
 
     [Fact]
+    public void A_run_that_ended_for_no_fault_of_the_task_counts_in_no_rate()
+    {
+        var report = PairedReportService.Build("s",
+        [
+            Cell("t1", "a", true), Cell("t1", "b", false) with { Void = "worker_out_of_credit" },
+            Cell("t2", "a", true), Cell("t2", "b", true),
+        ]);
+
+        Assert.Equal(1, report.Voided);
+        Assert.Equal(1, report.CompleteTasks);
+        Assert.Equal(("b", 1, 1), (report.Arms[1].Arm, report.Arms[1].N, report.Arms[1].Successes));
+        Assert.DoesNotContain(report.Cells, c => c.Task == "t1" && c.Arm == "b");
+    }
+
+    [Fact]
     public void A_set_with_nothing_ended_has_no_comparison()
     {
         var report = PairedReportService.Build("s", [Cell("t1", "a", null), Cell("t1", "b", null)]);

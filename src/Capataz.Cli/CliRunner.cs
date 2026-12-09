@@ -739,7 +739,8 @@ public sealed class CliRunner(
     private void WritePaired(PairedReport r)
     {
         var c = CultureInfo.InvariantCulture;
-        stdout.WriteLine($"Conjunto pareado {r.Set}: {r.Tasks} tarefas, {r.Pending} execuções ainda sem fim");
+        stdout.WriteLine($"Conjunto pareado {r.Set}: {r.Tasks} tarefas, {r.Pending} execuções ainda sem fim"
+            + (r.Voided > 0 ? $", {r.Voided} anuladas (sem crédito, canceladas ou interrompidas; 'paired run' as repete)" : ""));
         if (r.Arms.Count == 0)
             return;
         stdout.WriteLine("  por braço (sucesso, intervalo de Wilson, custo médio, tempo mediano):");
