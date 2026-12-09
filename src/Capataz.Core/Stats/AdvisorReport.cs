@@ -12,7 +12,15 @@ public sealed record AdvisorDivergence(string JobId, DateTimeOffset At, string S
 
 /// <summary>ReadyToEnable = Decisions >= 20 &amp;&amp; Rate >= 0.8 &amp;&amp; ClaudeOverCheap == 0.</summary>
 public sealed record AdvisorReport(int Decisions, int Agreed, double Rate, int ClaudeOverCheap, bool ReadyToEnable,
-    IReadOnlyList<RuleAgreement> ByRule, IReadOnlyList<AdvisorDivergence> Divergences, OffPolicyReport? OffPolicy = null);
+    IReadOnlyList<RuleAgreement> ByRule, IReadOnlyList<AdvisorDivergence> Divergences, OffPolicyReport? OffPolicy = null,
+    IReadOnlyList<PlanTrialArm>? PlanTrial = null);
+
+/// <summary>
+/// One arm of the lead trial ("lead" or "direct") over the jobs that ended. A direct job that failed and was retried
+/// through the lead counts as one: its success is the retry's, its cost and time are the sum of both.
+/// </summary>
+public sealed record PlanTrialArm(string Arm, int N, double Rate, double WilsonLow, double WilsonHigh, double MeanCostUsd,
+    double MedianSeconds, int Escalated);
 
 public interface IAdvisorReportService
 {
@@ -84,7 +92,78 @@ public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOpti
             decisions >= MinDecisions && rate >= MinRate && claudeOverCheap == 0,
             byRule.Select(r => new RuleAgreement(r.Key, r.Value.Decisions, r.Value.Agreed)).ToList(),
             divergences,
-            await OffPolicyAsync(created, outcomes, from, ct).ConfigureAwait(false));
+            await OffPolicyAsync(created, outcomes, from, ct).ConfigureAwait(false),
+            await PlanTrialAsync(created, from, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>Null without any drawn job that has ended.</summary>
+    private async Task<IReadOnlyList<PlanTrialArm>?> PlanTrialAsync(
+        IReadOnlyList<TaskEvent> created, DateTimeOffset from, CancellationToken ct)
+    {
+        var drawn = created
+            .Select(e => (Event: e, Job: e.GetPayload<JobCreated>()))
+            .Where(x => x.Job.Decision?.PlanTrial is not null && x.Job.EscalatedFrom is null)
+            .ToList();
+        if (drawn.Count == 0)
+            return null;
+
+        var events = await store.ReadByTypesAsync(
+            [JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled, JobEventTypes.JobResumed,
+                JobEventTypes.JobEscalated, JobEventTypes.PlanCreated, JobEventTypes.PlanRejected],
+            from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+        var costs = await JobCostsAsync(from, ct).ConfigureAwait(false);
+        foreach (var e in events.Where(e => e.Type is JobEventTypes.PlanCreated or JobEventTypes.PlanRejected))
+        {
+            var attempts = e.Type == JobEventTypes.PlanCreated
+                ? e.GetPayload<PlanCreated>().Attempts
+                : e.GetPayload<PlanRejected>().Attempts;
+            costs[e.TaskId] = costs.GetValueOrDefault(e.TaskId) + attempts.Sum(a => a.CostUsd ?? 0);
+        }
+
+        var ends = events
+            .Where(e => e.Type is not (JobEventTypes.JobEscalated or JobEventTypes.PlanCreated or JobEventTypes.PlanRejected))
+            .GroupBy(e => e.TaskId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.MaxBy(e => e.Id)!, StringComparer.Ordinal);
+        var retries = events.Where(e => e.Type == JobEventTypes.JobEscalated)
+            .GroupBy(e => e.TaskId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Last().GetPayload<JobEscalated>().NewJobId, StringComparer.Ordinal);
+
+        var runs = new List<(string Arm, bool Success, double Cost, double Seconds, bool Escalated)>();
+        foreach (var (e, job) in drawn)
+        {
+            var last = e.TaskId;
+            var cost = costs.GetValueOrDefault(last);
+            var escalated = false;
+            // One planned retry at most, but the chain is followed as far as it goes.
+            for (var hops = 0; hops < 4 && retries.TryGetValue(last, out var next); hops++)
+            {
+                last = next;
+                cost += costs.GetValueOrDefault(last);
+                escalated = true;
+            }
+
+            // Still running, or resumed and not ended again.
+            if (!ends.TryGetValue(last, out var end) || end.Type == JobEventTypes.JobResumed)
+                continue;
+            runs.Add((job.Decision!.PlanTrial!.Arm, end.Type == JobEventTypes.JobCompleted, (double)cost,
+                Math.Max(0, (end.OccurredAt - e.OccurredAt).TotalSeconds), escalated));
+        }
+
+        if (runs.Count == 0)
+            return null;
+        return runs.GroupBy(r => r.Arm, StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g =>
+            {
+                var n = g.Count();
+                var successes = g.Count(r => r.Success);
+                var (low, high) = ArmStatistics.Wilson(successes, n);
+                var seconds = g.Select(r => r.Seconds).Order().ToList();
+                var median = n % 2 == 1 ? seconds[n / 2] : (seconds[n / 2 - 1] + seconds[n / 2]) / 2;
+                return new PlanTrialArm(g.Key, n, (double)successes / n, low, high, g.Average(r => r.Cost), median,
+                    g.Count(r => r.Escalated));
+            })
+            .ToList();
     }
 
     /// <summary>Null without any applied bandit decision whose job has ended.</summary>

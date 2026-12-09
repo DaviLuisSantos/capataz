@@ -618,6 +618,15 @@ public sealed class CliRunner(
             "e nenhum claude sobre worker mais barato)");
         if (r.OffPolicy is { } offPolicy)
             WriteOffPolicy(offPolicy);
+        if (r.PlanTrial is { Count: > 0 } trial)
+        {
+            stdout.WriteLine("Teste do lead em job pequeno (sucesso, intervalo de Wilson, custo médio, tempo mediano, reescalados):");
+            foreach (var arm in trial)
+                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                    $"  {arm.Arm}: n={arm.N}, {Percent(arm.Rate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], US$ {arm.MeanCostUsd:0.0000}, {arm.MedianSeconds:0} s, {arm.Escalated} reescalados"));
+            if (trial.Sum(a => a.N) < 60)
+                stdout.WriteLine("  aviso: menos de 60 jobs sorteados; diferenças abaixo de uns 20 pontos ainda não se distinguem do acaso");
+        }
     }
 
     private void WriteOffPolicy(OffPolicyReport r)

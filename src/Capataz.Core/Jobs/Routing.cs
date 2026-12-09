@@ -32,9 +32,18 @@ public sealed record BanditTrace(string PolicyVersion, IReadOnlyList<string> Eli
     IReadOnlyDictionary<string, double> Propensities, string SuggestedArm, double SuggestedPropensity, bool Applied,
     string TaskKind, string RepoKey, int PromptChars);
 
+/// <summary>
+/// The draw of <see cref="RouterOptions.PlanTrialRate"/> for a change the cheap-worker rule would plan: the arm taken
+/// ("lead" or "direct") and the probability it had.
+/// </summary>
+public sealed record PlanTrial(string Arm, double Propensity)
+{
+    public const string Lead = "lead", Direct = "direct";
+}
+
 public sealed record RouteDecision(bool Question, string Worker, string? Model, string? Effort, bool Plan,
     string Reason, string Source /* "haiku" | "rules" */, bool AutoWorkers = true, LeadUsage? Usage = null,
-    string? Exit = null /* "answer" | "direct" | "plan" */, BanditTrace? Bandit = null);
+    string? Exit = null /* "answer" | "direct" | "plan" */, BanditTrace? Bandit = null, PlanTrial? PlanTrial = null);
 
 public interface IRouter
 {
