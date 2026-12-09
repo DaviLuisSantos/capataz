@@ -157,6 +157,7 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
         JobEventTypes.PlanRequested,
         JobEventTypes.SubtaskScheduled,
         JobEventTypes.RepairStarted,
+        JobEventTypes.JobReviewed,
     ];
 
     public async Task<StatsReport> GetAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
@@ -210,7 +211,23 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
             byWorker,
             byDay,
             BuildLeadStats(events),
-            BuildRouteStats(events));
+            BuildRouteStats(events),
+            BuildReviewStats(events));
+    }
+
+    /// <summary>Null when no job was reviewed in the period.</summary>
+    private static ReviewStats? BuildReviewStats(IEnumerable<TaskEvent> events)
+    {
+        var latest = events.Where(e => e.Type == JobEventTypes.JobReviewed && e.JobId is not null)
+            .OrderBy(e => e.Id)
+            .GroupBy(e => e.JobId!, StringComparer.Ordinal)
+            .Select(g => g.Last().GetPayload<JobReviewed>().Verdict)
+            .ToList();
+        if (latest.Count == 0)
+            return null;
+        var wrong = latest.Count(v => v == ReviewVerdicts.Wrong);
+        return new ReviewStats(latest.Count, latest.Count(v => v == ReviewVerdicts.Correct), wrong,
+            latest.Count(v => v == ReviewVerdicts.Partial), (double)wrong / latest.Count);
     }
 
     /// <summary>Events written before routes were recorded carry none and are not counted.</summary>

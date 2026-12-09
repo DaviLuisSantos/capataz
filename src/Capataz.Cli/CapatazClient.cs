@@ -165,6 +165,10 @@ public sealed class CapatazClient : IDisposable
     public Task<JsonElement> CancelJobAsync(string id, CancellationToken ct) =>
         SendAsync<JsonElement>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/cancel", null, ct);
 
+    /// <summary>POST /jobs/{id}/review: records a person's verdict on an approved job.</summary>
+    public Task<JsonElement> ReviewJobAsync(string id, string verdict, string? note, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/review", new { verdict, note }, ct);
+
     public Task<string> GetJobDiffAsync(string id, CancellationToken ct) =>
         SendTextAsync(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(id)}/diff", null, ct);
 
