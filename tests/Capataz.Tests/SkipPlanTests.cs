@@ -33,6 +33,7 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
         _factory.Lead.Reset();
         _factory.ResetWorkers();
         LeadOptions.AutoSkipPlan = false; // the factory's default; tests that need the classifier turn it on
+        LeadOptions.ReusePlans = true;
     }
 
     private JobService Service => _factory.Services.GetRequiredService<JobService>();
@@ -205,6 +206,8 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
     {
         using var repo = await TempGitRepo.CreateAsync();
         LeadOptions.AutoSkipPlan = true;
+        // The two jobs are the same request: without this the second one would reuse the first one's plan.
+        LeadOptions.ReusePlans = false;
         _factory.Lead.Enqueue(PlanWith("fake-a")).Enqueue(PlanWith("fake-a"));
 
         var explicitPlan = await Service.CreateAsync(new CreateJobRequest(

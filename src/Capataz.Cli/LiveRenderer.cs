@@ -138,6 +138,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
                 return $"replanejado: segue o job {Str(p, "newJobId")} ({Str(p, "reason")})";
             case JobEventTypes.PlanCreated:
             case JobEventTypes.PlanRejected:
+            case JobEventTypes.PlanReplan:
             case EventTypes.TaskCompleted:
             case EventTypes.TaskFailed:
             case EventTypes.TaskCancelled:

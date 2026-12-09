@@ -200,9 +200,15 @@ public sealed class JobRunner(
 
         var leadPrompt = WithConversation(job.Prompt, context);
         PrewarmVerification(jobId, job);
-        // The map, the workers and the checkout do not depend on each other.
-        var mapTask = RepoMapAsync(job, ct);
+        // The map, the workers and the checkout do not depend on each other. A reused plan needs only the workers, so the
+        // map and the checkout start after the lookup.
         var workersTask = LeadWorkersAsync(job, ct);
+        var cacheKey = PlanCache.Key(
+            leadPrompt, job.BaseCommit, job.AllowedWorkers, lead.Name, LeadModel(options.Value.Lead, lead.Name),
+            job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath));
+        if (await ReusedPlanAsync(jobId, cacheKey, workersTask, ct).ConfigureAwait(false) is { } reused)
+            return reused;
+        var mapTask = RepoMapAsync(job, ct);
         // The lead explores the commit the job starts from, which may differ from what the repository has checked out.
         var checkoutTask = LeadCheckoutAsync(jobId, job, ct);
         try
@@ -220,7 +226,11 @@ public sealed class JobRunner(
         var (workers, workerSignals) = workersTask.Result;
         await using var checkout = checkoutTask.Result;
 
-        for (var attempt = 1; attempt <= MaxPlanAttempts; attempt++)
+        // Running out of turns gets one extra attempt per job, told to answer without exploring.
+        var replanned = false;
+        var outOfTurns = false;
+        var maxAttempts = MaxPlanAttempts;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
             var choice = await _policy.ChooseAsync(
                 new PolicyRequest(CallRole.Lead, jobId, null, attempt, 0, lead.Name, null, null,
@@ -241,9 +251,9 @@ public sealed class JobRunner(
             {
                 result = await active.PlanAsync(
                     new LeadRequest(
-                        checkout.Directory, leadPrompt, workers, job.BuildCommand, previousError, choice.Route.Model, repoMap,
-                        job.PriorFailure, workerSignals, ReproTest: job.ReproTest, OnLine: LeadLineSink(jobId),
-                        Memory: memoryBlock),
+                        checkout.Directory, leadPrompt, workers, job.BuildCommand, outOfTurns ? null : previousError,
+                        choice.Route.Model, repoMap, job.PriorFailure, workerSignals, ReproTest: job.ReproTest,
+                        OnLine: LeadLineSink(jobId), Memory: memoryBlock, OutOfTurns: outOfTurns),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -255,10 +265,18 @@ public sealed class JobRunner(
                 result = new LeadResult(null, $"lead failed: {ex.Message}", new LeadUsage(null, null, 0, null, lean));
             }
             attempts.Add(result.Usage);
+            outOfTurns = false;
 
             if (result.Plan is null)
             {
                 previousError = result.Error ?? "the lead returned no plan";
+                if (result.HitMaxTurns && !replanned && options.Value.Lead.ReplanOnMaxTurns)
+                {
+                    replanned = outOfTurns = true;
+                    if (attempt == maxAttempts)
+                        maxAttempts++;
+                    await AppendAsync(jobId, JobEventTypes.PlanReplan, new PlanReplan(attempt, previousError)).ConfigureAwait(false);
+                }
                 continue;
             }
 
@@ -266,7 +284,7 @@ public sealed class JobRunner(
             if (validation.IsValid && validation.Plan is { } valid)
             {
                 await AppendAsync(jobId, JobEventTypes.PlanCreated,
-                    new PlanCreated(attempt, valid, validation.AddedDependencies, attempts)).ConfigureAwait(false);
+                    new PlanCreated(attempt, valid, validation.AddedDependencies, attempts, cacheKey)).ConfigureAwait(false);
                 return valid;
             }
             previousError = string.Join("; ", validation.Errors);
@@ -277,6 +295,48 @@ public sealed class JobRunner(
         await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"plan rejected: {reason}", [])).ConfigureAwait(false);
         return null;
     }
+
+    /// <summary>
+    /// The plan of an earlier job with the same <paramref name="key"/> (see <see cref="PlanCache"/>), written again as
+    /// this job's plan.created with <see cref="PlanCreated.ReusedFrom"/> and no lead attempts; null when reuse is off,
+    /// there is none, it no longer validates against the workers or the lookup fails (only logged).
+    /// </summary>
+    private async Task<Plan?> ReusedPlanAsync(
+        string jobId, string key, Task<(IReadOnlyList<string> Workers, string? Signals)> workersTask, CancellationToken ct)
+    {
+        var o = options.Value.Lead;
+        if (!o.ReusePlans)
+            return null;
+        try
+        {
+            var from = DateTimeOffset.UtcNow.AddDays(-Math.Max(0, o.ReusePlanDays));
+            var found = await PlanCache.FindAsync(store, key, jobId, from, ct).ConfigureAwait(false);
+            if (found is not { } hit)
+                return null;
+            var (source, sourceJob) = hit;
+            var (workers, _) = await workersTask.ConfigureAwait(false);
+            var validation = PlanValidator.Validate(source.Plan, workers);
+            if (!validation.IsValid || validation.Plan is not { } valid)
+                return null;
+            await AppendAsync(jobId, JobEventTypes.PlanCreated,
+                new PlanCreated(1, valid, validation.AddedDependencies, [], key, sourceJob)).ConfigureAwait(false);
+            return valid;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Job {JobId}: could not look for a plan to reuse", jobId);
+            return null;
+        }
+    }
+
+    /// <summary>The model the configured lead plans with on its first attempt; part of the key of a reused plan.</summary>
+    private static string? LeadModel(LeadOptions o, string leadName) => leadName.ToLowerInvariant() switch
+    {
+        "codex" => o.CodexModel,
+        "dsh" => o.DshModel,
+        "antigravity" => o.Antigravity.Model,
+        _ => o.Model,
+    };
 
     /// <summary>
     /// With the warm pool and <see cref="CapatazOptions.PrewarmOnPlan"/> on, readies a verification slot at the base commit
