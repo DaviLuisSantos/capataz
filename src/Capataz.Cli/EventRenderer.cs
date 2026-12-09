@@ -71,6 +71,8 @@ public sealed class EventRenderer(TextWriter output)
                 return DescribePlan(p);
             case JobEventTypes.PlanRejected:
                 return $"plan rejected: {Str(p, "reason")}";
+            case JobEventTypes.PlanReplan:
+                return $"lead ran out of turns (attempt {Int(p, "attempt")}); asking for the plan without more exploration";
             case JobEventTypes.SubtaskScheduled:
                 return $"scheduled on {Str(p, "worker")}";
             case JobEventTypes.SubtaskSkipped:
@@ -198,7 +200,10 @@ public sealed class EventRenderer(TextWriter output)
         if (!p.TryGetProperty("plan", out var plan) || !plan.TryGetProperty("subtasks", out var subtasks)
             || subtasks.ValueKind != JsonValueKind.Array)
             return "plan created";
-        lines.Add($"plan created: {subtasks.GetArrayLength()} subtask(s)");
+        var reused = p.TryGetProperty("reusedFrom", out var from) && from.ValueKind == JsonValueKind.String
+            ? $" (reused from job {from.GetString()}, no lead call)"
+            : "";
+        lines.Add($"plan created: {subtasks.GetArrayLength()} subtask(s){reused}");
         foreach (var s in subtasks.EnumerateArray())
         {
             var deps = Strings(s, "dependsOn");

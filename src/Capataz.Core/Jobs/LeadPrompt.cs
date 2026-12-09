@@ -12,6 +12,10 @@ public static class LeadPrompt
     /// <summary>Marks where the stable prefix ends: the dynamic part of the prompt starts after the repository map.</summary>
     public const string DynamicSectionHeader = "Job-specific constraints:";
 
+    /// <summary>Appended when the previous attempt hit the turn limit.</summary>
+    public const string OutOfTurnsInstruction =
+        "You ran out of turns on the previous attempt. Do not explore any further and call no tools: produce the plan now from what you already know and the repository map, naming the files you are confident about.";
+
     public static string Build(LeadRequest request)
     {
         var sb = new StringBuilder();
@@ -98,6 +102,13 @@ public static class LeadPrompt
             sb.AppendLine();
             sb.AppendLine("Your previous plan was rejected with this error. Fix it and answer again:");
             sb.AppendLine(request.PreviousError);
+        }
+
+        // 8. The previous attempt ran out of turns while exploring: this one must answer straight away.
+        if (request.OutOfTurns)
+        {
+            sb.AppendLine();
+            sb.AppendLine(OutOfTurnsInstruction);
         }
         return sb.ToString();
     }
