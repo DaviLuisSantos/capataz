@@ -149,7 +149,14 @@ public sealed class Scout(
             using (slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false))
             {
                 result = await worker.RunAsync(
-                    job.RepoPath, BuildPrompt(job, subtask, repoMap), timeout, _ => ValueTask.CompletedTask, ct, settings)
+                    job.RepoPath, BuildPrompt(job, subtask, repoMap), timeout,
+                    line =>
+                    {
+                        // Live quota/rate-limit signals open the circuit before the run ends, as in TaskOrchestrator.
+                        QuotaSignalParser.Report(health, worker.Name, null, line.Text);
+                        return ValueTask.CompletedTask;
+                    },
+                    ct, settings)
                     .ConfigureAwait(false);
             }
             ct.ThrowIfCancellationRequested();
