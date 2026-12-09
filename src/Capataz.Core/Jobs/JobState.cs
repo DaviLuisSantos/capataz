@@ -92,6 +92,8 @@ public sealed record JobState
     public bool Merged { get; init; }
     /// <summary>The job.discarded event was recorded: the job branches were deleted.</summary>
     public bool Discarded { get; init; }
+    /// <summary>The latest verdict of a person on the approved job (job.reviewed); null when none.</summary>
+    public string? HumanReview { get; init; }
     /// <summary>A base sync started and has not finished yet.</summary>
     public bool Syncing { get; init; }
     /// <summary>The last base sync that finished.</summary>
@@ -206,6 +208,7 @@ public static class JobProjection
         ReproChecked? repro = null;
         var mergedByEvent = false;
         var discarded = false;
+        string? humanReview = null;
         var syncing = false;
         JobSynced? lastSync = null;
         string? reviewSkipped = null;
@@ -344,6 +347,12 @@ public static class JobProjection
             if (e.Type == JobEventTypes.JobDiscarded)
             {
                 discarded = true;
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.JobReviewed)
+            {
+                humanReview = e.GetPayload<JobReviewed>().Verdict;
                 continue;
             }
 
@@ -536,6 +545,7 @@ public static class JobProjection
             AutoMerge = autoMerge,
             Merged = autoMerge?.Status == MergeStatuses.Merged || mergedByEvent,
             Discarded = discarded,
+            HumanReview = humanReview,
             Syncing = syncing,
             LastSync = lastSync,
             ReviewSkipped = reviewSkipped,
