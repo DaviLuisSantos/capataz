@@ -556,4 +556,49 @@ public class RouterTests
         public Task<BudgetStatus> GetStatusAsync(DateTimeOffset? now, CancellationToken ct) =>
             Task.FromResult(new BudgetStatus("2026-11", 0, null, 0, used, limit, used, null, false, used >= limit));
     }
+
+    [Fact]
+    public async Task With_a_rule_worker_the_model_only_classifies_and_the_worker_stays()
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer(worker: "codex", plan: true)));
+
+        var d = await Router(exe).DecideAsync(Request(dir.Path) with { RuleWorker = "dsh" }, CancellationToken.None);
+
+        // The model answered a worker it was not offered: the rule worker stays all the same.
+        Assert.Equal("dsh", d.Worker);
+        var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
+        Assert.Contains("worker: always \"dsh\"", stdin);
+        Assert.DoesNotContain("- codex:", stdin);
+        Assert.DoesNotContain("- claude:", stdin);
+    }
+
+    [Fact]
+    public async Task With_a_rule_worker_the_classification_comes_from_the_model()
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer(worker: "codex", effort: "high", plan: true)));
+
+        var d = await Router(exe).DecideAsync(Request(dir.Path) with { RuleWorker = "codex" }, CancellationToken.None);
+
+        Assert.Equal("haiku", d.Source);
+        Assert.Equal("codex", d.Worker);
+        Assert.Equal("high", d.Effort);
+        Assert.True(d.Plan);
+        Assert.False(d.Question);
+    }
+
+    [Fact]
+    public async Task A_rule_worker_that_cannot_run_leaves_the_choice_to_the_model()
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer(worker: "codex")));
+
+        var d = await Router(exe).DecideAsync(Request(dir.Path) with { RuleWorker = "ghost" }, CancellationToken.None);
+
+        Assert.Equal("codex", d.Worker);
+        var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
+        Assert.Contains("- dsh:", stdin);
+        Assert.Contains("- codex:", stdin);
+    }
 }

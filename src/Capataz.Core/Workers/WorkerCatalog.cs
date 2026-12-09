@@ -18,7 +18,10 @@ public sealed record WorkerExclusion(string Name, string Reason);
 public static class WorkerExclusions
 {
     public const string NotRegistered = "not_registered", NoExecutable = "no_executable", Quota = "quota",
-        Budget = "budget", CircuitOpen = "circuit_open", ContextTooSmall = "context_too_small";
+        Budget = "budget", CircuitOpen = "circuit_open", ContextTooSmall = "context_too_small", NoBalance = "no_balance";
+
+    /// <summary>The worker cannot run at all, whoever chose it: it is never offered, not even when the request named it.</summary>
+    public static bool CannotRun(string reason) => reason is NotRegistered or NoExecutable or NoBalance;
 }
 
 public sealed record Eligibility(IReadOnlyList<WorkerEntry> Eligible, IReadOnlyList<WorkerExclusion> Excluded);
@@ -124,14 +127,15 @@ public static class WorkerDefaults
 
 /// <summary>
 /// The registered workers and which of them can take a task now. Quota and budget never leave the choice empty;
-/// a worker that is not registered or has no executable is never eligible.
+/// a worker that is not registered, has no executable or whose account is empty is never eligible.
 /// </summary>
 public sealed class WorkerCatalog(
     WorkerRegistry registry,
     IOptions<CapatazOptions> options,
     IRouteSignals? signals = null,
     IBudgetGuard? budget = null,
-    IWorkerHealth? health = null) : IWorkerCatalog
+    IWorkerHealth? health = null,
+    IWorkerBalance? balance = null) : IWorkerCatalog
 {
     public IReadOnlyList<WorkerEntry> All => registry.Names
         .Select(Get)
@@ -162,6 +166,12 @@ public sealed class WorkerCatalog(
             if (worker is IExecutableWorker cli && ExecutableResolver.Resolve(cli.Executable) is null)
             {
                 excluded.Add(new WorkerExclusion(worker.Name, WorkerExclusions.NoExecutable));
+                continue;
+            }
+
+            if (balance is not null && await balance.CheckAsync(worker.Name, ct).ConfigureAwait(false) == BalanceState.Empty)
+            {
+                excluded.Add(new WorkerExclusion(worker.Name, WorkerExclusions.NoBalance));
                 continue;
             }
 

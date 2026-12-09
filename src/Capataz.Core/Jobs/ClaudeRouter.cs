@@ -32,6 +32,11 @@ public sealed class ClaudeRouter(
         var candidates = await CandidatesAsync(request, ct).ConfigureAwait(false);
         if (candidates.Count == 0)
             return Rules(Entries(request.Candidates), "no candidate worker can run", null);
+        // With the worker chosen by rule, it is the only candidate: the schema, the prompt and every fallback keep it.
+        if (request.RuleWorker is { } ruled && candidates.FirstOrDefault(c => Is(c.Name, ruled)) is { } kept)
+            candidates = [kept];
+        else
+            request = request with { RuleWorker = null };
         request = request with { Candidates = [.. candidates.Select(c => c.Name)] };
         try
         {
@@ -322,7 +327,7 @@ public sealed class ClaudeRouter(
             return Entries(request.Candidates.Where(name => request.AutoWorkers
                 ? eligible.Any(e => Is(e.Name, name))
                 : !excluded.Any(x => Is(x.Name, name)
-                    && x.Reason is WorkerExclusions.NotRegistered or WorkerExclusions.NoExecutable)));
+                    && WorkerExclusions.CannotRun(x.Reason))));
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
@@ -486,11 +491,20 @@ public sealed class ClaudeRouter(
         p.AppendLine("(fix, implement, add, remove, rename, update). The request may be in any language.");
         p.AppendLine("confident: false when you doubt whether files must change. When in doubt, it is a question.");
         p.AppendLine();
-        p.AppendLine("worker: the cheapest one able to do the work. Allowed values:");
-        foreach (var candidate in candidates)
-            p.AppendLine($"- {candidate.Name}: {candidate.Description}");
-        p.AppendLine("GitHub issues cited by number are read beforehand and handed to the worker. A request that needs any");
-        p.AppendLine("other online data or the output of a command needs a worker with a shell.");
+        var ruled = request.RuleWorker is not null && candidates.Count == 1;
+        if (ruled)
+        {
+            // The worker is fixed by rule: only the classification is asked, so quota and history add nothing.
+            p.AppendLine($"worker: always \"{candidates[0].Name}\" ({candidates[0].Description}), already chosen.");
+        }
+        else
+        {
+            p.AppendLine("worker: the cheapest one able to do the work. Allowed values:");
+            foreach (var candidate in candidates)
+                p.AppendLine($"- {candidate.Name}: {candidate.Description}");
+            p.AppendLine("GitHub issues cited by number are read beforehand and handed to the worker. A request that needs any");
+            p.AppendLine("other online data or the output of a command needs a worker with a shell.");
+        }
         AppendChoices(p, "model", candidates, c => c.Models, "; the later ones are for harder work");
         AppendChoices(p, "effort", candidates, c => c.Efforts, "");
         p.AppendLine("plan: true only for a broad change with independent parts that can be done separately. Never for a");
@@ -501,10 +515,11 @@ public sealed class ClaudeRouter(
         p.AppendLine("plan=true only when there are several independent parts worth separate work, such as several issues or a");
         p.AppendLine("list of distinct changes.");
         p.AppendLine("reason: one short sentence, in the language of the request.");
-        AppendSignals(p, [.. candidates.Select(c => c.Name)], request.AutoWorkers, signals ?? RouteSignals.Empty,
-            warnAtPercent);
+        if (!ruled)
+            AppendSignals(p, [.. candidates.Select(c => c.Name)], request.AutoWorkers, signals ?? RouteSignals.Empty,
+                warnAtPercent);
 
-        if (!string.IsNullOrWhiteSpace(request.PreviousWorker)
+        if (!ruled && !string.IsNullOrWhiteSpace(request.PreviousWorker)
             && candidates.Any(c => Is(c.Name, request.PreviousWorker)))
         {
             p.AppendLine();
