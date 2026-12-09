@@ -152,8 +152,7 @@ public sealed class TaskOrchestrator(
                         await log.WriteAsync(line).ConfigureAwait(false);
                         PublishOutput(state, EventTypes.WorkerOutput, line);
                         // Live quota/rate-limit signals (Claude api_retry, Codex rate limits) open the circuit before the run ends.
-                        if (QuotaSignalParser.TryParse(line.Text) is { } quotaSignal)
-                            health?.RecordQuotaSignal(worker.Name, quotaSignal, state.Model);
+                        QuotaSignalParser.Report(health, worker.Name, state.Model, line.Text);
                         string? tripped = null;
                         if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
                         {
@@ -207,7 +206,8 @@ public sealed class TaskOrchestrator(
             result.Cancelled,
             result.FinalMessage,
             result.EstimatedCostUsd,
-            result.StepLimitHit)).ConfigureAwait(false);
+            result.StepLimitHit,
+            result.Quota)).ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
         if (stuckReason is not null)
