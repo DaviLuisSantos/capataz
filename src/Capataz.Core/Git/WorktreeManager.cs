@@ -1,3 +1,7 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using Capataz.Core.Processes;
+
 namespace Capataz.Core.Git;
 
 public sealed record CommitInfo(string Commit, IReadOnlyList<string> Files);
@@ -10,6 +14,71 @@ public sealed class WorktreeManager(GitClient git)
     // Commits made by Capataz must not depend on the machine's identity or signing setup.
     private static readonly string[] CommitConfig =
         ["-c", "user.name=Capataz", "-c", "user.email=capataz@localhost", "-c", "commit.gpgsign=false"];
+
+    /// <summary>
+    /// Resolved path of the <c>mergiraf</c> executable used as a structural merge driver; null leaves git's own merge alone.
+    /// See <see cref="ResolveMergiraf"/>.
+    /// </summary>
+    public string? Mergiraf { get; init; }
+
+    private const string MergirafAttributes =
+        "*.cs merge=mergiraf\n*.ts merge=mergiraf\n*.tsx merge=mergiraf\n*.js merge=mergiraf\n*.json merge=mergiraf\n" +
+        "*.py merge=mergiraf\n*.go merge=mergiraf\n*.rs merge=mergiraf\n*.yaml merge=mergiraf\n*.yml merge=mergiraf\n";
+
+    /// <summary>
+    /// Turns the <c>Mergiraf</c> option into an executable path: null/empty = off, "auto" = <c>mergiraf</c> on PATH,
+    /// anything else is taken as the path. Null when it is off or the executable is not found.
+    /// </summary>
+    public static string? ResolveMergiraf(string? option)
+    {
+        if (string.IsNullOrWhiteSpace(option))
+            return null;
+        var value = option.Trim();
+        return ExecutableResolver.Resolve(string.Equals(value, "auto", StringComparison.OrdinalIgnoreCase) ? "mergiraf" : value);
+    }
+
+    /// <summary>
+    /// The <c>-c</c> arguments that enable the Mergiraf merge driver for one git call (empty when <see cref="Mergiraf"/> is
+    /// not set). The attributes file lives in the Capataz temp folder: <c>.git/info/attributes</c> is shared with the
+    /// user's repository and is never written.
+    /// </summary>
+    public IReadOnlyList<string> MergeDriverConfig()
+    {
+        if (string.IsNullOrWhiteSpace(Mergiraf))
+            return [];
+        var exe = Mergiraf.Replace('\\', '/');
+        var attributes = EnsureMergirafAttributesFile();
+        if (attributes is null)
+            return [];
+        return
+        [
+            "-c", "merge.mergiraf.name=mergiraf",
+            "-c", $"merge.mergiraf.driver=\"{exe}\" merge --git %O %A %B -s %S -x %X -y %Y -p %P",
+            "-c", $"core.attributesFile={attributes}",
+        ];
+    }
+
+    private static string? EnsureMergirafAttributesFile()
+    {
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "capataz");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, "mergiraf-attributes");
+            if (!File.Exists(file) || File.ReadAllText(file) != MergirafAttributes)
+            {
+                var tmp = $"{file}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+                File.WriteAllText(tmp, MergirafAttributes);
+                File.Move(tmp, file, overwrite: true);
+            }
+            return file.Replace('\\', '/');
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Without the attributes file the driver would never be picked: plain git merge.
+            return null;
+        }
+    }
 
     /// <summary>Returns the repository top-level directory, or null if <paramref name="path"/> is not inside a git work tree.</summary>
     public async Task<string?> GetRepositoryRootAsync(string path, CancellationToken ct = default)
@@ -34,20 +103,47 @@ public sealed class WorktreeManager(GitClient git)
     public async Task CreateBranchWorktreeAsync(string repo, string path, string branch, string commit, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await git.RunCheckedAsync(repo, ["worktree", "add", "-b", branch, path, commit], ct).ConfigureAwait(false);
+        await AddWorktreeAsync(repo, ["worktree", "add", "-b", branch, path, commit], ct).ConfigureAwait(false);
     }
 
     public async Task CreateDetachedWorktreeAsync(string repo, string path, string commit, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await git.RunCheckedAsync(repo, ["worktree", "add", "--detach", path, commit], ct).ConfigureAwait(false);
+        await AddWorktreeAsync(repo, ["worktree", "add", "--detach", path, commit], ct).ConfigureAwait(false);
     }
 
     /// <summary>Checks out an existing branch into a new worktree.</summary>
     public async Task CreateWorktreeOnBranchAsync(string repo, string path, string branch, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await git.RunCheckedAsync(repo, ["worktree", "add", path, branch], ct).ConfigureAwait(false);
+        await AddWorktreeAsync(repo, ["worktree", "add", path, branch], ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <c>git worktree add</c>. <see cref="RemoveWorktreeAsync"/> prunes at most once a minute, so a stale registration
+    /// of the same path or branch may still be around: on failure it is pruned and the add is tried once more.
+    /// </summary>
+    private async Task AddWorktreeAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+    {
+        var first = await git.RunAsync(repo, args, ct).ConfigureAwait(false);
+        if (first.Success)
+            return;
+        await PruneWorktreesAsync(repo, ct).ConfigureAwait(false);
+        await git.RunCheckedAsync(repo, args, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Brings a persistent worktree (the verification pool) back to a clean checkout of <paramref name="commit"/>:
+    /// tracked files are forced to it, untracked and ignored files go away, except the dependency and build folders
+    /// that make the next run cheaper (<c>node_modules</c>, <c>obj</c>, <c>bin</c>, <c>.capataz-deps</c>, <c>.testmondata</c>).
+    /// </summary>
+    public async Task ResetWorktreeAsync(string worktreePath, string commit, CancellationToken ct = default)
+    {
+        await git.RunCheckedAsync(worktreePath, ["checkout", "--force", "--detach", "--quiet", commit], ct).ConfigureAwait(false);
+        await git.RunCheckedAsync(
+            worktreePath,
+            ["clean", "-fdxq", "-e", "node_modules", "-e", "obj", "-e", "bin", "-e", ".capataz-deps", "-e", ".testmondata"],
+            ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -56,7 +152,7 @@ public sealed class WorktreeManager(GitClient git)
     /// </summary>
     public async Task<IReadOnlyList<string>> StartMergeAsync(string worktree, string branch, CancellationToken ct = default)
     {
-        var merge = await git.RunAsync(worktree, [.. CommitConfig, "merge", "--no-commit", "--no-ff", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
+        var merge = await git.RunAsync(worktree, [.. CommitConfig, .. MergeDriverConfig(), "merge", "--no-commit", "--no-ff", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
         if (merge.Success)
             return [];
         var unmerged = await git.RunAsync(worktree, ["diff", "--name-only", "--diff-filter=U"], ct).ConfigureAwait(false);
@@ -95,7 +191,7 @@ public sealed class WorktreeManager(GitClient git)
     {
         foreach (var branch in branches)
         {
-            var merge = await git.RunAsync(worktree, [.. CommitConfig, "merge", "--no-edit", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
+            var merge = await git.RunAsync(worktree, [.. CommitConfig, .. MergeDriverConfig(), "merge", "--no-edit", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
             if (merge.Success)
                 continue;
 
@@ -117,8 +213,97 @@ public sealed class WorktreeManager(GitClient git)
     {
         // Not `git worktree remove`: with installed dependencies it takes longer than git's timeout.
         if (Directory.Exists(path))
+        {
+            var admin = FindAdminDirectory(path);
             await DeleteDirectoryAsync(path).ConfigureAwait(false);
+            // The registration of this worktree goes away right now; `git worktree prune` is the slow part (it walks
+            // every worktree of the repository) and only runs when the last one is more than a minute old.
+            TryDeleteAdminDirectory(admin);
+        }
+        if (PruneDue(repo))
+            await git.RunAsync(repo, ["worktree", "prune"], ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Forces <c>git worktree prune</c>, ignoring the once-a-minute limit of <see cref="RemoveWorktreeAsync"/>.</summary>
+    public async Task PruneWorktreesAsync(string repo, CancellationToken ct = default)
+    {
+        _lastPrune[PruneKey(repo)] = Stopwatch.GetTimestamp();
         await git.RunAsync(repo, ["worktree", "prune"], ct).ConfigureAwait(false);
+    }
+
+    private static readonly TimeSpan PruneInterval = TimeSpan.FromSeconds(60);
+    private readonly ConcurrentDictionary<string, long> _lastPrune = new();
+
+    private static string PruneKey(string repo)
+    {
+        var full = Path.GetFullPath(repo);
+        return OperatingSystem.IsWindows() ? full.ToUpperInvariant() : full;
+    }
+
+    private bool PruneDue(string repo)
+    {
+        var key = PruneKey(repo);
+        while (true)
+        {
+            var now = Stopwatch.GetTimestamp();
+            if (!_lastPrune.TryGetValue(key, out var last))
+            {
+                if (_lastPrune.TryAdd(key, now))
+                    return true;
+                continue;
+            }
+            if (Stopwatch.GetElapsedTime(last, now) < PruneInterval)
+                return false;
+            if (_lastPrune.TryUpdate(key, now, last))
+                return true;
+        }
+    }
+
+    /// <summary>
+    /// The <c>.git/worktrees/&lt;name&gt;</c> folder that registers the linked worktree at <paramref name="path"/>, or null
+    /// when it is not one (or the registration does not point back at it).
+    /// </summary>
+    private static string? FindAdminDirectory(string path)
+    {
+        try
+        {
+            var root = Path.GetFullPath(path);
+            var dotGit = Path.Combine(root, ".git");
+            if (!File.Exists(dotGit))
+                return null;
+            const string prefix = "gitdir:";
+            var line = File.ReadLines(dotGit).FirstOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal));
+            if (line is null)
+                return null;
+            var admin = Path.GetFullPath(line[prefix.Length..].Trim(), root);
+            if (!string.Equals(Path.GetFileName(Path.GetDirectoryName(admin)), "worktrees", StringComparison.Ordinal))
+                return null;
+            var back = Path.Combine(admin, "gitdir");
+            if (!File.Exists(back))
+                return null;
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var pointsTo = Path.GetFullPath(File.ReadAllText(back).Trim(), admin);
+            return string.Equals(pointsTo, Path.GetFullPath(dotGit), comparison) ? admin : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static void TryDeleteAdminDirectory(string? admin)
+    {
+        // A locked registration (an interrupted "worktree add") is left alone, as `git worktree prune` would.
+        if (admin is null || !Directory.Exists(admin) || File.Exists(Path.Combine(admin, "locked")))
+            return;
+        try
+        {
+            Directory.Delete(admin, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The next prune takes care of it.
+        }
     }
 
     public async Task<bool> BranchExistsAsync(string repo, string branch, CancellationToken ct = default)
@@ -138,11 +323,69 @@ public sealed class WorktreeManager(GitClient git)
     {
         if (!await BranchExistsAsync(repo, branch, ct).ConfigureAwait(false))
             return;
+        var deleted = await git.RunAsync(repo, ["branch", "-D", branch], ct).ConfigureAwait(false);
+        if (deleted.Success)
+            return;
+        // A removed worktree still registered (prune is rate limited) keeps its branch "checked out".
+        await PruneWorktreesAsync(repo, ct).ConfigureAwait(false);
         await git.RunAsync(repo, ["branch", "-D", branch], ct).ConfigureAwait(false);
     }
 
     public Task<string> DiffAsync(string repo, string from, string to, CancellationToken ct = default) =>
         git.RunCheckedAsync(repo, ["diff", from, to], ct);
+
+    /// <summary>The output of <c>git diff --name-status -M from to</c>.</summary>
+    public Task<string> DiffNameStatusAsync(string repo, string from, string to, CancellationToken ct = default) =>
+        git.RunCheckedAsync(repo, ["diff", "--name-status", "-M", from, to], ct);
+
+    /// <summary>
+    /// Unlocks the registered worktrees whose directory no longer exists (an interrupted <c>worktree add</c> leaves them
+    /// locked, and prune skips locked ones) and then prunes. Returns how many were unlocked.
+    /// </summary>
+    public async Task<int> RemoveStaleLocksAsync(string repo, CancellationToken ct = default)
+    {
+        var list = await git.RunAsync(repo, ["worktree", "list", "--porcelain"], ct).ConfigureAwait(false);
+        var unlocked = 0;
+        if (list.Success)
+        {
+            string? path = null;
+            foreach (var raw in list.StdOut.Split('\n'))
+            {
+                var line = raw.TrimEnd('\r');
+                if (line.StartsWith("worktree ", StringComparison.Ordinal))
+                    path = line["worktree ".Length..];
+                else if (line.Length == 0)
+                    path = null;
+                else if (path is not null && (line == "locked" || line.StartsWith("locked ", StringComparison.Ordinal))
+                    && !Directory.Exists(path))
+                {
+                    var result = await git.RunAsync(repo, ["worktree", "unlock", path], ct).ConfigureAwait(false);
+                    if (result.Success)
+                        unlocked++;
+                }
+            }
+        }
+        await PruneWorktreesAsync(repo, ct).ConfigureAwait(false);
+        return unlocked;
+    }
+
+    /// <summary>
+    /// Restores <paramref name="paths"/> in the worktree to their state in <paramref name="commit"/> (<c>git checkout
+    /// commit -- paths</c>). Paths that do not exist in that commit are ignored. Returns the paths restored.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> RestoreFromCommitAsync(
+        string worktreePath, string commit, IReadOnlyList<string> paths, CancellationToken ct = default)
+    {
+        if (paths.Count == 0)
+            return [];
+        var tree = await git.RunCheckedAsync(
+            worktreePath, ["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", commit, "--", .. paths], ct).ConfigureAwait(false);
+        var existing = tree.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        if (existing.Length == 0)
+            return [];
+        await git.RunCheckedAsync(worktreePath, ["--literal-pathspecs", "checkout", commit, "--", .. existing], ct).ConfigureAwait(false);
+        return existing;
+    }
 
     /// <summary>
     /// <c>git reset --hard</c>: moves the branch checked out in the worktree to <paramref name="commit"/>, dropping

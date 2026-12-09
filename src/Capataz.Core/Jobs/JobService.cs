@@ -48,7 +48,8 @@ public sealed class JobService(
     IssueReader? issueReader = null,
     IRouteSignals? signals = null,
     ProjectStore? projects = null,
-    BanditAdvisor? bandit = null)
+    BanditAdvisor? bandit = null,
+    TimeProvider? time = null)
 {
     private const string AdvisorShadow = "shadow";
     private const string AdvisorHybrid = "hybrid";
@@ -68,7 +69,87 @@ public sealed class JobService(
     public IReadOnlyList<string> DefaultWorkers =>
         catalog.All.Where(e => !e.Direct).Select(e => e.Name).ToList() is { Count: > 0 } names ? names : DefaultAllowedWorkers;
 
+    /// <summary>The reason of a job whose preparation the shutdown stopped.</summary>
+    public const string PreparingInterruptedReason = "interrupted: preparing";
+
+    /// <summary>What the fast validation of a request resolved; the preparation goes on from it.</summary>
+    private sealed record ValidatedRequest(
+        CreateJobRequest Request,
+        CapatazOptions Settings,
+        bool PlanOnly,
+        int? Race,
+        JobState? Previous,
+        IReadOnlyList<string>? Given,
+        IReadOnlyList<string> Allowed,
+        string RepoRoot,
+        string BaseRef,
+        string BaseCommit);
+
+    /// <summary>Validates, prepares and starts the job before returning (tests and git sync rely on it).</summary>
     public async Task<JobState> CreateAsync(CreateJobRequest request, CancellationToken ct = default)
+    {
+        var validated = await ValidateAsync(request, ct).ConfigureAwait(false);
+        var job = await PrepareAsync(validated, ct).ConfigureAwait(false);
+        return await CreateFromAsync(job, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Validates the request (repoPath, baseRef, continuesFrom), writes job.accepted and returns the job while it is
+    /// <see cref="JobStatus.Preparing"/>. The preparation (conversation, remote, issues, signals, routing) goes on in the
+    /// background and then writes job.created and runs the job; when it fails the job ends with job.failed.
+    /// </summary>
+    public async Task<JobState> AcceptAsync(CreateJobRequest request, CancellationToken ct = default)
+    {
+        var validated = await ValidateAsync(request, ct).ConfigureAwait(false);
+        var jobId = Guid.CreateVersion7().ToString("N");
+        // The resolved repository and base stand in for the job until job.created carries them.
+        var accepted = await store.AppendAsync(jobId, JobEventTypes.JobAccepted,
+            new JobAccepted(request with { RepoPath = validated.RepoRoot, BaseRef = validated.BaseRef }),
+            new EventScope(jobId, null), ct).ConfigureAwait(false);
+        host.StartPreparing(jobId, (token, shutdown) => PrepareAcceptedAsync(jobId, validated, token, shutdown));
+        return JobProjection.Fold([accepted], DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// Prepares an accepted job and writes its job.created; null when the job ended instead (failed, cancelled or
+    /// interrupted by the shutdown), with its terminal event written.
+    /// </summary>
+    private async Task<JobCreated?> PrepareAcceptedAsync(
+        string jobId, ValidatedRequest validated, CancellationToken ct, CancellationToken shutdown)
+    {
+        string reason;
+        try
+        {
+            var job = await PrepareAsync(validated, ct).ConfigureAwait(false);
+            await store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null), CancellationToken.None)
+                .ConfigureAwait(false);
+            return job;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            if (shutdown.IsCancellationRequested)
+                await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(PreparingInterruptedReason, []),
+                    new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+            else
+                await store.AppendAsync(jobId, JobEventTypes.JobCancelled, new JobCancelled("Cancelled while preparing.", []),
+                    new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+            return null;
+        }
+        catch (JobValidationException ex)
+        {
+            reason = string.Join("; ", ex.Errors.SelectMany(e => e.Value.Select(m => $"{e.Key}: {m}")));
+        }
+        catch (Exception ex)
+        {
+            reason = $"preparing failed: {ex.Message}";
+        }
+        await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, []),
+            new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+        return null;
+    }
+
+    /// <summary>The checks that need no router, lead or network: the request, the continued job and the repository.</summary>
+    private async Task<ValidatedRequest> ValidateAsync(CreateJobRequest request, CancellationToken ct)
     {
         var errors = new Dictionary<string, string[]>();
         void Error(string field, string message) => errors[field] = [message];
@@ -99,7 +180,6 @@ public sealed class JobService(
             else if (!string.IsNullOrWhiteSpace(request.Model))
                 Error("race", "A race chooses its own models: it cannot be combined with a model.");
         }
-        var racing = race is not null;
 
         // A continuation starts from the integration branch of a finished job and inherits its repo, commands and workers.
         // A finished question, or a job that changed no file, has no integration branch: only its repo (and the base it
@@ -170,39 +250,79 @@ public sealed class JobService(
         if (errors.Count > 0)
             throw new JobValidationException(errors);
 
+        return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!);
+    }
+
+    /// <summary>
+    /// Everything that may be slow before a job can start: the conversation, the remote, the cited issues and the
+    /// signals (read at the same time), then the routing. Throws <see cref="JobValidationException"/> when the request
+    /// cannot be carried out after all.
+    /// </summary>
+    private async Task<JobCreated> PrepareAsync(ValidatedRequest validated, CancellationToken ct)
+    {
+        var errors = new Dictionary<string, string[]>();
+        void Error(string field, string message) => errors[field] = [message];
+
+        var request = validated.Request;
+        var settings = validated.Settings;
+        var planOnly = validated.PlanOnly;
+        var race = validated.Race;
+        var racing = race is not null;
+        var previous = validated.Previous;
+        var given = validated.Given;
+        var allowed = validated.Allowed.ToList();
+        var repoRoot = validated.RepoRoot;
+        var baseRef = validated.BaseRef;
+        var baseCommit = validated.BaseCommit;
+
         // Pull and push are done by the server itself: no router, lead or worker. Like a question, such a job leaves
         // nothing to build on; the commands are kept to verify what gets pushed.
         if (settings.GitSync && !planOnly && request.Question != true
             && GitSyncRequest.Parse(request.Prompt) is { } sync)
         {
-            var head = await worktrees.ResolveCommitAsync(repoRoot!, "HEAD", ct).ConfigureAwait(false);
-            return await CreateFromAsync(new JobCreated(
-                repoRoot!,
+            var head = await worktrees.ResolveCommitAsync(repoRoot, "HEAD", ct).ConfigureAwait(false);
+            return new JobCreated(
+                repoRoot,
                 request.Prompt!,
                 string.IsNullOrWhiteSpace(request.TestCommand) ? previous?.TestCommand : request.TestCommand.Trim(),
                 string.IsNullOrWhiteSpace(request.BuildCommand) ? previous?.BuildCommand : request.BuildCommand.Trim(),
                 allowed.Count > 0 ? allowed : DefaultWorkers,
                 "HEAD",
-                head ?? baseCommit!,
+                head ?? baseCommit,
                 PlanOnly: false,
                 SkipPlan: true,
                 ContinuesFrom: previous?.Id,
                 Question: true,
-                GitSync: sync.Operation), ct).ConfigureAwait(false);
+                GitSync: sync.Operation);
         }
 
-        // What the earlier jobs of the thread said: the router reads it, and the job records whether it had to be cut.
-        var conversation = await ConversationBuilder.BuildAsync(
-            store, previous?.Id, settings.ContextMaxChars, ct).ConfigureAwait(false);
-        // Only a warning recorded on the job: it never stops it.
-        var behind = remote is null ? null : await remote.CheckAsync(repoRoot!, ct).ConfigureAwait(false);
+        // The rule advisor costs no call. In shadow it is only recorded; in hybrid it decides high-confidence prompts; when on, it takes the router's place.
+        // "bandit" decides question and plan as hybrid does, and then the bandit picks worker and model.
+        var advisorMode = settings.Router.Advisor?.Trim();
+        var advisorOn = string.Equals(advisorMode, AdvisorOn, StringComparison.OrdinalIgnoreCase);
+        var advisorBandit = string.Equals(advisorMode, AdvisorBandit, StringComparison.OrdinalIgnoreCase);
+        var advisorHybrid = advisorBandit || string.Equals(advisorMode, AdvisorHybrid, StringComparison.OrdinalIgnoreCase);
+        var advising = !planOnly && !racing
+            && (advisorOn || advisorHybrid || string.Equals(advisorMode, AdvisorShadow, StringComparison.OrdinalIgnoreCase));
 
         // The issues the request cites (or, for a follow-up that cites none, the previous request): not every worker can
         // reach GitHub.
         var cited = IssueReader.References(request.Prompt);
         if (cited.Count == 0)
             cited = IssueReader.References(previous?.Prompt);
-        var issues = issueReader is null ? null : await issueReader.ReadAsync(repoRoot!, cited, ct).ConfigureAwait(false);
+
+        // What the earlier jobs of the thread said (the router reads it, and the job records whether it had to be cut),
+        // whether the remote is ahead (only a warning recorded on the job), the cited issues and the signals of the
+        // advice: none depends on another, so they are read at the same time.
+        var conversationTask = ConversationBuilder.BuildAsync(store, previous?.Id, settings.ContextMaxChars, ct);
+        var behindTask = remote is null ? Task.FromResult<RemoteBehind?>(null) : remote.CheckAsync(repoRoot, ct);
+        var issuesTask = issueReader is null ? Task.FromResult<string?>(null) : issueReader.ReadAsync(repoRoot, cited, ct);
+        var signalsTask = advising ? ReadSignalsAsync(repoRoot, ct) : Task.FromResult(RouteSignals.Empty);
+        await Task.WhenAll(conversationTask, behindTask, issuesTask, signalsTask).ConfigureAwait(false);
+        var conversation = await conversationTask.ConfigureAwait(false);
+        var behind = await behindTask.ConfigureAwait(false);
+        var issues = await issuesTask.ConfigureAwait(false);
+        var read = await signalsTask.ConfigureAwait(false);
 
         // How big the first prompt is: a worker whose context window cannot hold it is not offered, unless the request
         // named the workers.
@@ -211,13 +331,19 @@ public sealed class JobService(
             settings.ContextRouting);
         int? routingTokens = given is null ? promptTokens : null;
 
+        // Quotas, budget and health are read once for every worker the job may consider; each use narrows that reading.
+        var forceClaude = request.ForceClaude ?? false;
+        IReadOnlyList<string> considered = [.. catalog.All.Select(e => e.Name).Concat(allowed).Concat(DefaultAllowedWorkers)
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+        var everyone = new Lazy<Task<Eligibility>>(() => catalog.EligibleAsync(considered, forceClaude, ct));
+        Task<Eligibility> Eligible(IReadOnlyList<string> names, int? tokens) => NarrowAsync(everyone, names, tokens, settings);
+
         // The contestants: one worker per model family, the cheapest families first. Only workers named by the request
         // limit the pool (a continuation does not inherit them). No router, advisor or bandit has a say.
         if (race is { } size)
         {
             IReadOnlyList<string> pool = request.AllowedWorkers is { Count: > 0 } ? allowed : [.. catalog.All.Select(e => e.Name)];
-            var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude ?? false, ct, promptTokens)
-                .ConfigureAwait(false);
+            var (eligible, _) = await Eligible(pool, promptTokens).ConfigureAwait(false);
             var picks = RaceRoster.Pick(eligible, size);
             if (picks is null)
             {
@@ -228,27 +354,19 @@ public sealed class JobService(
             allowed = [.. picks.Select(e => e.Name)];
         }
 
-        // The rule advisor costs no call. In shadow it is only recorded; in hybrid it decides high-confidence prompts; when on, it takes the router's place.
-        // "bandit" decides question and plan as hybrid does, and then the bandit picks worker and model.
-        var advisorMode = settings.Router.Advisor?.Trim();
-        var advisorOn = string.Equals(advisorMode, AdvisorOn, StringComparison.OrdinalIgnoreCase);
-        var advisorBandit = string.Equals(advisorMode, AdvisorBandit, StringComparison.OrdinalIgnoreCase);
-        var advisorHybrid = advisorBandit || string.Equals(advisorMode, AdvisorHybrid, StringComparison.OrdinalIgnoreCase);
         // Carrying out an earlier plan has several steps: unless the request says otherwise, the lead splits it. A request
         // that names only direct workers cannot be planned.
         var executesPlan = !planOnly && !racing && request.SkipPlan is null && request.Question != true && previous is not null
             && (given is null || allowed.Any(name => !catalog.Get(name).Direct))
             && PlanExecutionRequest.Matches(request.Prompt!, previous.Prompt);
         var askedSkipPlan = executesPlan ? false : request.SkipPlan;
-        var advising = !planOnly && !racing
-            && (advisorOn || advisorHybrid || string.Equals(advisorMode, AdvisorShadow, StringComparison.OrdinalIgnoreCase));
         var previousWorker = PreviousWorkerOf(previous);
-        var read = advising ? await ReadSignalsAsync(repoRoot!, ct).ConfigureAwait(false) : RouteSignals.Empty;
+        var now = (time ?? TimeProvider.System).GetUtcNow();
         Task<(AdvisorSuggestion Suggestion, IReadOnlyList<WorkerEntry> Usable)> Advise(
             IReadOnlyList<string> names, bool autoWorkers) =>
             SuggestAsync(
-                new AdvisorInput(request.Prompt!, conversation?.Text, [], read, previousWorker), names, autoWorkers,
-                request.ForceClaude ?? false, settings.Router.WarnAtPercent, routingTokens, ct);
+                new AdvisorInput(request.Prompt!, conversation?.Text, [], read, previousWorker, At: now, Price: settings.Dsh.Price),
+                names, autoWorkers, settings.Router.WarnAtPercent, routingTokens, Eligible, ct);
 
         // Recorded over every worker, even when the request names some: it is compared with what was chosen.
         var advice = advising
@@ -285,13 +403,13 @@ public sealed class JobService(
                     route = AdvisedRoute(suggestion, usable, candidates, given is null, settings.Router);
                 else
                     route = await router.DecideAsync(new RouteRequest(
-                        request.Prompt!, repoRoot!, candidates, request.ForceClaude ?? false, previous?.Prompt,
+                        request.Prompt!, repoRoot, candidates, forceClaude, previous?.Prompt,
                         AutoWorkers: given is null, Conversation: conversation?.Text, PreviousWorker: previousWorker), ct).ConfigureAwait(false);
             }
             else
             {
                 route = await router.DecideAsync(new RouteRequest(
-                    request.Prompt!, repoRoot!, candidates, request.ForceClaude ?? false, previous?.Prompt,
+                    request.Prompt!, repoRoot, candidates, forceClaude, previous?.Prompt,
                     AutoWorkers: given is null, Conversation: conversation?.Text, PreviousWorker: previousWorker), ct).ConfigureAwait(false);
             }
         }
@@ -356,12 +474,11 @@ public sealed class JobService(
         // the workers. A model named by the request is never replaced.
         if (advising && decision is not null)
         {
-            var forceClaude = request.ForceClaude ?? false;
             var apply = advisorBandit && decision.AutoWorkers && model is null && !forceClaude
                 && !catalog.Get(decision.Worker).Direct;
             decision = await WithBanditAsync(
-                decision, given is null ? FitNames(DefaultWorkers, routingTokens, settings) : allowed, read, repoRoot!,
-                request.Prompt!.Length, apply, forceClaude, routingTokens, ct).ConfigureAwait(false);
+                decision, given is null ? FitNames(DefaultWorkers, routingTokens, settings) : allowed, read, repoRoot,
+                request.Prompt!.Length, apply, routingTokens, Eligible, ct).ConfigureAwait(false);
             // A direct job runs on its only allowed worker.
             if (skipPlan && decision.Bandit is { Applied: true })
                 allowed = [decision.Worker];
@@ -372,7 +489,7 @@ public sealed class JobService(
         // A thread that started with a question has no commands to inherit: a change in it takes the project's.
         if (!question && previous is not null && projects is not null && (testCommand is null || buildCommand is null))
         {
-            var (test, build, _) = await projects.ResolveCommandsAsync(repoRoot!, ct).ConfigureAwait(false);
+            var (test, build, _) = await projects.ResolveCommandsAsync(repoRoot, ct).ConfigureAwait(false);
             testCommand ??= test;
             buildCommand ??= build;
         }
@@ -383,16 +500,16 @@ public sealed class JobService(
                 ?? (string.Equals(settings.Repro.Mode?.Trim(), "auto", StringComparison.OrdinalIgnoreCase)
                     && BugFixDetector.IsBugFix(request.Prompt!, issues)));
 
-        var job = new JobCreated(
-            repoRoot!,
+        return new JobCreated(
+            repoRoot,
             request.Prompt!,
             question ? null : testCommand,
             question ? null : buildCommand,
             allowed,
             baseRef,
-            baseCommit!,
+            baseCommit,
             planOnly,
-            request.ForceClaude ?? false,
+            forceClaude,
             skipPlan,
             escalateOnFailure,
             ContinuesFrom: previous?.Id,
@@ -406,7 +523,46 @@ public sealed class JobService(
             Race: race,
             PromptTokens: promptTokens,
             ReproTest: reproTest);
-        return await CreateFromAsync(job, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The eligibility of <paramref name="names"/> taken from one reading over every considered worker, as
+    /// <see cref="IWorkerCatalog.EligibleAsync"/> would give it for these names alone: when none is left, the limited
+    /// ones stay; then the workers whose window cannot hold <paramref name="promptTokens"/> are dropped.
+    /// </summary>
+    private async Task<Eligibility> NarrowAsync(
+        Lazy<Task<Eligibility>> everyone, IReadOnlyList<string> names, int? promptTokens, CapatazOptions settings)
+    {
+        var all = await everyone.Value.ConfigureAwait(false);
+        var eligible = new List<WorkerEntry>();
+        var limited = new List<WorkerEntry>();
+        var excluded = new List<WorkerExclusion>();
+        foreach (var name in names.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (all.Eligible.FirstOrDefault(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase)) is { } entry)
+                eligible.Add(entry);
+            else if (all.Excluded.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)) is { } exclusion)
+            {
+                excluded.Add(exclusion);
+                if (IsLimit(exclusion.Reason))
+                    limited.Add(catalog.Get(exclusion.Name));
+            }
+            else
+                excluded.Add(new WorkerExclusion(name, WorkerExclusions.NotRegistered));
+        }
+
+        if (eligible.Count == 0 && limited.Count > 0)
+        {
+            // Nothing would be left: the limited ones stay, as the catalog does.
+            excluded.RemoveAll(x => IsLimit(x.Reason));
+            eligible = limited;
+        }
+        var (fit, tooSmall) = ContextFit.Filter(eligible, promptTokens, settings.ContextRouting);
+        excluded.AddRange(tooSmall);
+        return new Eligibility(fit, excluded);
+
+        static bool IsLimit(string reason) =>
+            reason is WorkerExclusions.Quota or WorkerExclusions.Budget or WorkerExclusions.CircuitOpen;
     }
 
     /// <summary>
@@ -422,13 +578,13 @@ public sealed class JobService(
     /// </summary>
     private async Task<RouteDecision> WithBanditAsync(
         RouteDecision decision, IReadOnlyList<string> names, RouteSignals read, string repoPath, int promptChars,
-        bool apply, bool forceClaude, int? promptTokens, CancellationToken ct)
+        bool apply, int? promptTokens, Func<IReadOnlyList<string>, int?, Task<Eligibility>> eligibility, CancellationToken ct)
     {
         if (bandit is null)
             return decision;
         try
         {
-            var (eligible, _) = await catalog.EligibleAsync(names, forceClaude, ct, promptTokens).ConfigureAwait(false);
+            var (eligible, _) = await eligibility(names, promptTokens).ConfigureAwait(false);
             var trace = await bandit.SuggestAsync(
                 eligible, read, ArmStatistics.RepoKey(repoPath), decision.Question ? "question" : "change", promptChars,
                 apply, Random.Shared, ct).ConfigureAwait(false);
@@ -475,13 +631,13 @@ public sealed class JobService(
     /// and budget only remove one when Capataz chose the workers. All of them when the eligibility cannot be read.
     /// </summary>
     private async Task<(AdvisorSuggestion Suggestion, IReadOnlyList<WorkerEntry> Usable)> SuggestAsync(
-        AdvisorInput input, IReadOnlyList<string> names, bool autoWorkers, bool forceClaude, double warnAtPercent,
-        int? promptTokens, CancellationToken ct)
+        AdvisorInput input, IReadOnlyList<string> names, bool autoWorkers, double warnAtPercent, int? promptTokens,
+        Func<IReadOnlyList<string>, int?, Task<Eligibility>> eligibility, CancellationToken ct)
     {
         IReadOnlyList<WorkerEntry> usable;
         try
         {
-            var (eligible, excluded) = await catalog.EligibleAsync(names, forceClaude, ct, promptTokens).ConfigureAwait(false);
+            var (eligible, excluded) = await eligibility(names, promptTokens).ConfigureAwait(false);
             usable = autoWorkers
                 ? eligible
                 : names.Where(name => !excluded.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)
@@ -560,11 +716,17 @@ public sealed class JobService(
     public async Task<JobState?> GetAsync(string jobId, CancellationToken ct = default)
     {
         var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
-        // Only a stream that is itself a job starts with job.created; task streams of the same id do not exist.
-        return events.Count == 0 || events[0].Type != JobEventTypes.JobCreated
-            ? null
-            : JobProjection.Fold(events, DateTimeOffset.UtcNow);
+        // Only a stream that is itself a job starts with job.created (or job.accepted, while it is prepared); task
+        // streams of the same id do not exist.
+        return IsJobStream(events) ? JobProjection.Fold(events, DateTimeOffset.UtcNow) : null;
     }
+
+    private static bool IsJobStream(IReadOnlyList<TaskEvent> events) =>
+        events.Count > 0 && events[0].Type is JobEventTypes.JobCreated or JobEventTypes.JobAccepted;
+
+    /// <summary>The job.created of the stream; null while the job is still being prepared (or its preparation failed).</summary>
+    private static TaskEvent? CreatedEvent(IReadOnlyList<TaskEvent> events) =>
+        events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated);
 
     /// <summary>Unified diff from the job's base commit to its integration branch.</summary>
     public async Task<JobDiff> DiffAsync(string jobId, CancellationToken ct = default)
@@ -580,7 +742,10 @@ public sealed class JobService(
         return new JobDiff(JobDiffStatus.Ok, await worktrees.DiffAsync(state.RepoPath, state.BaseCommit, branch, ct).ConfigureAwait(false));
     }
 
-    /// <summary>Deletes the integration branch and the subtask branches of a finished job. Never touches the user's branch.</summary>
+    /// <summary>
+    /// Deletes the integration branch and the subtask branches of a finished job and records it (job.discarded). Never
+    /// touches the user's branch.
+    /// </summary>
     public async Task<JobDiscardResult> DiscardAsync(string jobId, CancellationToken ct = default)
     {
         var state = await GetAsync(jobId, ct).ConfigureAwait(false);
@@ -607,26 +772,41 @@ public sealed class JobService(
             await worktrees.DeleteBranchAsync(state.RepoPath, branch, ct).ConfigureAwait(false);
             deleted.Add(branch);
         }
+        await store.AppendAsync(jobId, JobEventTypes.JobDiscarded, new JobDiscarded(deleted),
+            new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
         return new JobDiscardResult(JobDiscardStatus.Ok, deleted);
     }
 
     /// <summary>
-    /// Runs again a job that the server stopped ("interrupted"), in the same job: the saved plan is reused and subtasks
-    /// whose branch still holds their commit are kept. Anything else starts over; its leftover branches are deleted first.
+    /// A job that can run again: the server stopped it ("interrupted"), the user cancelled it, a worker ran out of
+    /// credit, or it ended needing a human.
+    /// </summary>
+    private static bool IsResumable(JobState state) =>
+        state.Status == JobStatus.Cancelled
+        || (state.Status == JobStatus.Failed
+            && (state.Reason?.StartsWith("interrupted", StringComparison.Ordinal) == true
+                || state.FailureKind is JobRunner.NeedsHuman or WorkerFailures.OutOfCredit));
+
+    /// <summary>
+    /// Runs again, in the same job, a job that was interrupted, cancelled, ran out of credit or needs a human: the saved
+    /// plan is reused (with the workers swapped when it was approved) and subtasks whose branch still holds their commit
+    /// are kept. Anything else starts over; its leftover branches are deleted first.
     /// </summary>
     public async Task<JobResumeResult> ResumeAsync(string jobId, CancellationToken ct = default)
     {
         var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
-        if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
+        if (!IsJobStream(events))
             return new JobResumeResult(JobResumeStatus.NotFound, []);
         if (host.IsRunning(jobId))
             return new JobResumeResult(JobResumeStatus.AlreadyRunning, []);
 
         var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
-        if (state.Status != JobStatus.Failed
-            || state.Reason?.StartsWith("interrupted", StringComparison.Ordinal) != true)
+        if (!IsResumable(state))
             return new JobResumeResult(JobResumeStatus.NotResumable, [],
-                "Only a job that the server interrupted can be resumed.");
+                "Only a job that was interrupted, cancelled, ran out of credit or needs a human can be resumed.");
+        if (CreatedEvent(events) is not { } createdEvent)
+            return new JobResumeResult(JobResumeStatus.NotResumable, [],
+                "The job ended while it was being prepared; create it again.");
         if (!Directory.Exists(state.RepoPath)
             || await worktrees.GetRepositoryRootAsync(state.RepoPath, ct).ConfigureAwait(false) is null)
             return new JobResumeResult(JobResumeStatus.NotResumable, [], $"'{state.RepoPath}' is no longer a git repository.");
@@ -640,6 +820,14 @@ public sealed class JobService(
                 kept.Add(s.Id);
         }
 
+        // A crash between the commit and the projection leaves the commit on the branch with its trailer and the task
+        // verified, but the subtask not marked as succeeded: the work is done and is not redone.
+        foreach (var s in state.Subtasks.Where(s => s.Status != SubtaskStatus.Succeeded && s.TaskId is not null))
+        {
+            if (await IsCommittedAndVerifiedAsync(jobId, state.RepoPath, s, ct).ConfigureAwait(false))
+                kept.Add(s.Id);
+        }
+
         // Leftovers of what did not finish: a partial subtask branch or a half-built integration branch.
         var leftovers = (state.Plan?.Subtasks ?? []).Where(s => !kept.Contains(s.Id))
             .Select(s => JobScheduler.BranchName(jobId, s.Id))
@@ -650,24 +838,56 @@ public sealed class JobService(
                 await worktrees.DeleteBranchAsync(state.RepoPath, branch, ct).ConfigureAwait(false);
         }
 
-        var created = events[0].GetPayload<JobCreated>() with { PlanOnly = state.PlanOnly };
+        // The workers chosen when the plan was approved still apply to what runs again.
+        var swaps = events.LastOrDefault(e => e.Type == JobEventTypes.PlanApproved)?.GetPayload<PlanApproved>().Workers;
+        var plan = state.Plan is null || swaps is not { Count: > 0 } ? state.Plan : WithWorkers(state.Plan, swaps);
+
+        var created = createdEvent.GetPayload<JobCreated>() with { PlanOnly = state.PlanOnly };
         await store.AppendAsync(jobId, JobEventTypes.JobResumed, new JobResumed(kept),
             new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
-        host.Start(jobId, created, new JobResume(state.Plan, kept));
+        host.Start(jobId, created, new JobResume(plan, kept));
         return new JobResumeResult(JobResumeStatus.Resumed, kept);
     }
 
+    private async Task<bool> IsCommittedAndVerifiedAsync(string jobId, string repo, SubtaskState s, CancellationToken ct)
+    {
+        var tip = await worktrees.ResolveCommitAsync(repo, $"refs/heads/{JobScheduler.BranchName(jobId, s.Id)}", ct)
+            .ConfigureAwait(false);
+        if (tip is null)
+            return false;
+
+        var message = await new GitClient().RunAsync(repo, ["log", "-1", "--format=%B", tip], ct).ConfigureAwait(false);
+        if (!message.Success)
+            return false;
+        var (taskTrailer, subtaskTrailer) = CommitTrailers.Parse(message.StdOut);
+        if (!string.Equals(subtaskTrailer, s.Id, StringComparison.Ordinal)
+            || !string.Equals(taskTrailer, s.TaskId, StringComparison.Ordinal))
+            return false;
+
+        var taskEvents = await store.ReadAsync(s.TaskId!, 0, ct).ConfigureAwait(false);
+        return taskEvents.Any(e => e.Type == EventTypes.TaskCompleted && e.GetPayload<TaskCompleted>().Approved);
+    }
+
     /// <summary>Executes the saved plan of a <see cref="JobStatus.Planned"/> job without calling the lead again.</summary>
-    public async Task<JobExecutePlanResult> ExecutePlanAsync(string jobId, CancellationToken ct = default)
+    public Task<JobExecutePlanResult> ExecutePlanAsync(string jobId, CancellationToken ct = default) =>
+        ExecutePlanAsync(jobId, null, ct);
+
+    /// <summary>
+    /// Executes the saved plan of a <see cref="JobStatus.Planned"/> job without calling the lead again. Each entry of
+    /// <paramref name="workers"/> (subtask id to worker) whose subtask is in the plan and whose worker the catalog knows
+    /// replaces the planned worker; the others are ignored. The swaps applied are recorded in job.plan.approved.
+    /// </summary>
+    public async Task<JobExecutePlanResult> ExecutePlanAsync(
+        string jobId, IReadOnlyDictionary<string, string>? workers, CancellationToken ct = default)
     {
         var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
-        if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
+        if (!IsJobStream(events))
             return new JobExecutePlanResult(JobExecutePlanStatus.NotFound);
         if (host.IsRunning(jobId))
             return new JobExecutePlanResult(JobExecutePlanStatus.AlreadyRunning);
 
         var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
-        if (state.Status != JobStatus.Planned || state.Plan is null)
+        if (state.Status != JobStatus.Planned || state.Plan is null || CreatedEvent(events) is not { } createdEvent)
             return new JobExecutePlanResult(JobExecutePlanStatus.NotPlanned,
                 "Only a job whose plan is ready can be executed.");
         if (!Directory.Exists(state.RepoPath)
@@ -678,13 +898,44 @@ public sealed class JobService(
             return new JobExecutePlanResult(JobExecutePlanStatus.NotPlanned,
                 $"Base commit '{state.BaseCommit}' no longer exists in '{state.RepoPath}'.");
 
-        await store.AppendAsync(jobId, JobEventTypes.PlanApproved, new PlanApproved(),
+        var swaps = ValidSwaps(state.Plan, workers);
+        var plan = swaps is null ? state.Plan : WithWorkers(state.Plan, swaps);
+        await store.AppendAsync(jobId, JobEventTypes.PlanApproved, new PlanApproved(swaps),
             new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
-        var created = events[0].GetPayload<JobCreated>() with { PlanOnly = false };
-        host.Start(jobId, created, new JobResume(state.Plan, []));
+        var created = createdEvent.GetPayload<JobCreated>() with { PlanOnly = false };
+        host.Start(jobId, created, new JobResume(plan, []));
         return new JobExecutePlanResult(JobExecutePlanStatus.Started);
     }
 
+    /// <summary>
+    /// The swaps of <paramref name="workers"/> that apply to <paramref name="plan"/>: a subtask of the plan and a worker
+    /// the catalog knows (under its catalog name), and a worker other than the planned one. Null when none applies.
+    /// </summary>
+    private Dictionary<string, string>? ValidSwaps(Plan plan, IReadOnlyDictionary<string, string>? workers)
+    {
+        if (workers is not { Count: > 0 })
+            return null;
+        var swaps = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (subtaskId, name) in workers)
+        {
+            if (string.IsNullOrWhiteSpace(subtaskId) || string.IsNullOrWhiteSpace(name))
+                continue;
+            var subtask = plan.Subtasks.FirstOrDefault(s => s.Id == subtaskId.Trim());
+            var known = catalog.All.FirstOrDefault(e => string.Equals(e.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (subtask is null || known is null || string.Equals(subtask.Worker, known.Name, StringComparison.OrdinalIgnoreCase))
+                continue;
+            swaps[subtask.Id] = known.Name;
+        }
+        return swaps.Count > 0 ? swaps : null;
+    }
+
+    private static Plan WithWorkers(Plan plan, IReadOnlyDictionary<string, string> swaps) =>
+        plan with
+        {
+            Subtasks = [.. plan.Subtasks.Select(s => swaps.TryGetValue(s.Id, out var worker) ? s with { Worker = worker } : s)],
+        };
+
+    /// <summary>Cancels a running job, or one still being prepared.</summary>
     public async Task<CancelOutcome> CancelAsync(string jobId, CancellationToken ct = default)
     {
         var state = await GetAsync(jobId, ct).ConfigureAwait(false);
@@ -693,6 +944,7 @@ public sealed class JobService(
         if (state.IsTerminal)
             return CancelOutcome.AlreadyFinished;
 
+        // A job being prepared runs in the host as well: the cancel stops its preparation.
         if (host.Cancel(jobId))
             return CancelOutcome.CancellationRequested;
 

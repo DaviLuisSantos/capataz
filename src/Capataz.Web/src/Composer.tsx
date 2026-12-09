@@ -4,8 +4,10 @@ import {
   CMDS, activeProject, checkRemote, drafts, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList, workers,
   type QueuedPrompt,
 } from './store';
-import type { JobState, ModeChoice, PlanChoice, RemoteBehind, Thread, WorkerChoice } from './types';
+import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
 import { Icon } from './ui';
+
+const REMOTE_DEBOUNCE_MS = 30_000;
 
 interface Props {
   k: string;
@@ -21,6 +23,8 @@ interface Props {
   onPlan: (p: PlanChoice) => void;
   worker: WorkerChoice;
   onWorker: (w: WorkerChoice) => void;
+  options?: RequestOptions;
+  onOptions?: (patch: RequestOptions) => void;
   queued?: QueuedPrompt | null;
   onEditQueued?: () => void;
   onClearQueued?: () => void;
@@ -31,11 +35,13 @@ interface Props {
 /** The slash-command menu opens while the text is "/word" and Enter runs the highlighted command. */
 export function Composer({
   k, thread, value, onValue, onSubmit, sending, live, mode, onMode, plan, onPlan, worker, onWorker,
+  options = {}, onOptions,
   queued, onEditQueued, onClearQueued, onPickProject,
 }: Props) {
   const ta = useRef<HTMLTextAreaElement>(null);
   const [idx, setIdx] = useState(0);
   const [slashOff, setSlashOff] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   const m = /^\/([^\s]*)$/.exec(value);
   const items = m && !slashOff ? CMDS.filter((c) => c.name.startsWith(m[1].toLowerCase())) : [];
@@ -79,11 +85,17 @@ export function Composer({
 
   // Checked when the folder is chosen and when the text gets focus; sending never waits for it.
   const [remote, setRemote] = useState<{ path: string; behind: RemoteBehind | null } | null>(null);
-  const askRemote = () => {
+  const askedAt = useRef<{ path: string; at: number } | null>(null);
+  const askRemote = (onlyIfStale = false) => {
     const path = projectPath;
-    if (path) checkRemote(path).then((behind) => setRemote({ path, behind }));
+    if (!path) return;
+    // Focusing the text again within 30 s of the last check does not ask the server again.
+    const last = askedAt.current;
+    if (onlyIfStale && last && last.path === path && Date.now() - last.at < REMOTE_DEBOUNCE_MS) return;
+    askedAt.current = { path, at: Date.now() };
+    checkRemote(path).then((behind) => setRemote({ path, behind }));
   };
-  useEffect(askRemote, [projectPath]);
+  useEffect(() => askRemote(), [projectPath]);
   // An answer for a folder that is no longer selected is ignored.
   const behind = remote && remote.path === projectPath ? remote.behind : null;
 
@@ -106,6 +118,8 @@ export function Composer({
   const activeWorkerInfo = worker === 'auto' ? null : workerList.find((w) => w.name === worker);
   const workerTitle = activeWorkerInfo ? `${activeWorkerInfo.description} (${activeWorkerInfo.billing === 'money' ? 'pago por uso' : 'assinatura'})`
     : 'O Capataz escolhe o executor';
+  const raceBlocked = mode === 'read' || plan === 'plan-only' || plan === 'plan';
+  const optionsOn = !!options.race || !!options.reproTest || !!options.model?.trim() || !!options.effort;
   const willQueue = live && !!value.trim() && !value.trim().startsWith('/');
 
   return (
@@ -136,7 +150,7 @@ export function Composer({
       <div class="composer">
         <label class="sr-only" for={`ta-${k}`}>Pedido</label>
         <textarea id={`ta-${k}`} ref={ta} rows={1} value={value} placeholder={placeholder} spellcheck={false}
-          aria-expanded={open} onKeyDown={onKey} onFocus={askRemote}
+          aria-expanded={open} onKeyDown={onKey} onFocus={() => askRemote(true)}
           onInput={(e) => { setSlashOff(false); setIdx(0); onValue(e.currentTarget.value); }} />
         <div class="composer-row">
           {thread ? (
@@ -165,6 +179,13 @@ export function Composer({
             options={workerOpts} />
           {mode !== 'read' && info && !info.testCommand && info.isRepo && <span class="pill warn" title="Sem comando de teste: o pedido termina sem verificação">sem testes</span>}
           {info && !info.isRepo && <span class="pill bad">não é um repositório git</span>}
+          {onOptions && (
+            <button type="button" class={`pill select${optionsOn ? ' on' : ''}`} aria-expanded={moreOpen}
+              title="Corrida entre famílias de modelo, teste de reprodução, modelo e esforço"
+              onClick={() => setMoreOpen(!moreOpen)}>
+              opções{optionsOn ? ' •' : ''}
+            </button>
+          )}
           <span class="grow" />
           <button type="button" class={`send${willQueue ? ' queue' : ''}`}
             title={willQueue ? 'Enfileirar mensagem para enviar ao terminar' : 'Enviar'}
@@ -173,6 +194,29 @@ export function Composer({
             <Icon name={willQueue ? 'clock' : 'send'} size={16} />
           </button>
         </div>
+        {onOptions && moreOpen && (
+          <div class="composer-row" role="group" aria-label="Opções do pedido">
+            <select class={`pill select${options.race ? ' on' : ''}`} aria-label="Corrida entre modelos" disabled={raceBlocked || !!options.model?.trim()}
+              title={raceBlocked ? 'A corrida não planeja: use plano automático ou sem plano, e um pedido que altera arquivos'
+                : options.model?.trim() ? 'A corrida escolhe os modelos: tire o modelo fixo' : 'Roda o pedido em 2 ou 3 famílias de modelo ao mesmo tempo e fica com a melhor'}
+              value={String(options.race ?? 0)} onChange={(e) => onOptions({ race: Number(e.currentTarget.value) })}>
+              <option value="0">corrida: não</option>
+              <option value="2">corrida de 2</option>
+              <option value="3">corrida de 3</option>
+            </select>
+            <button type="button" class={`pill select${options.reproTest ? ' on' : ''}`} aria-pressed={!!options.reproTest} disabled={mode === 'read'}
+              title="Primeiro escreve um teste que reproduz o problema e confere que ele falha antes da correção"
+              onClick={() => onOptions({ reproTest: !options.reproTest })}>
+              teste de reprodução{options.reproTest ? ' ✓' : ''}
+            </button>
+            <input class={`pill select${options.model?.trim() ? ' on' : ''}`} aria-label="Modelo" placeholder="modelo: auto" spellcheck={false}
+              size={14} value={options.model ?? ''} title="Força um modelo (vazio: o Capataz escolhe)"
+              onInput={(e) => onOptions({ model: e.currentTarget.value })} />
+            <Choice<string> label="Esforço" value={options.effort || 'auto'} onChange={(v) => onOptions({ effort: v === 'auto' ? undefined : v })}
+              title="Esforço de raciocínio do modelo"
+              options={[['auto', 'esforço: auto'], ['low', 'baixo'], ['medium', 'médio'], ['high', 'alto'], ['xhigh', 'muito alto']]} />
+          </div>
+        )}
       </div>
       <Metrics thread={thread} />
     </div>

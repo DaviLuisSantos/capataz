@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
@@ -7,7 +8,7 @@ using Capataz.Core.Workers;
 namespace Capataz.Core.Jobs;
 
 /// <summary>Plans with `claude -p` in plan mode. It never edits the repository.</summary>
-public sealed class ClaudeLead(LeadOptions options) : ILead
+public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetry = null) : ILead
 {
     public string Name => "claude";
 
@@ -19,15 +20,19 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
 
         var args = new List<string>
         {
-            "-p", "--output-format", "json", "--permission-mode", "plan",
+            "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "plan",
             "--json-schema", PlanSchema.For(request.AllowedWorkers),
             "--disallowedTools", "Edit,Write,NotebookEdit,Bash",
             "--no-session-persistence",
         };
+        if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
         if (options.Lean) args.Add("--safe-mode");
-        args.Add("--exclude-dynamic-system-prompt-sections");
+        if (options.ExcludeDynamicSections) args.Add("--exclude-dynamic-system-prompt-sections");
         var model = !string.IsNullOrWhiteSpace(request.Model) ? request.Model : options.Model;
         if (!string.IsNullOrWhiteSpace(model)) { args.Add("--model"); args.Add(model); }
+        if (!string.IsNullOrWhiteSpace(options.FallbackModel)
+            && !string.Equals(options.FallbackModel, model, StringComparison.OrdinalIgnoreCase))
+        { args.Add("--fallback-model"); args.Add(options.FallbackModel); }
         if (!string.IsNullOrWhiteSpace(options.Effort)) { args.Add("--effort"); args.Add(options.Effort); }
         if (options.MaxTurns > 0) { args.Add("--max-turns"); args.Add(options.MaxTurns.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
         if (options.MaxBudgetUsd is { } budget) { args.Add("--max-budget-usd"); args.Add(budget.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
@@ -38,17 +43,19 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
             Arguments = args,
             WorkingDirectory = RealPath.Resolve(request.RepoPath),
             StandardInput = LeadPrompt.Build(request),
-            Environment = ClaudeEnvironment.Overrides(),
+            Environment = ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix),
         };
 
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
         var result = await ProcessRunner.RunAsync(
             spec,
-            line =>
+            async line =>
             {
                 (line.Stream == OutputStream.StdOut ? stdout : stderr).AppendLine(line.Text);
-                return ValueTask.CompletedTask;
+                if (line.Stream != OutputStream.StdOut) return;
+                ClaudeWorker.ReportRateLimit(telemetry, line.Text);
+                if (request.OnLine is { } onLine) await onLine(line.Text).ConfigureAwait(false);
             },
             TimeSpan.FromSeconds(options.TimeoutSeconds),
             ct).ConfigureAwait(false);
@@ -60,13 +67,13 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
         return Parse(stdout.ToString(), result.ExitCode, stderr.ToString(), ms, options.Lean, model);
     }
 
-    /// <summary>Parses the final JSON printed by `claude -p --output-format json`.</summary>
+    /// <summary>Parses the result line of `claude -p --output-format stream-json` or the single JSON of `json`.</summary>
     public static LeadResult Parse(string output, int exitCode, string stderr, long durationMs, bool lean, string? configuredModel = null)
     {
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(ExtractJson(output));
+            doc = JsonDocument.Parse(ClaudeWorker.ExtractResultJson(output));
         }
         catch (JsonException)
         {
@@ -81,6 +88,8 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
             var usage = Usage(root, durationMs, lean, configuredModel);
             if (root.ValueKind != JsonValueKind.Object)
                 return new LeadResult(null, "Lead output was not a JSON object.", usage);
+            if (root.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() != "result")
+                return new LeadResult(null, $"Lead stream ended without a result line (exit {exitCode}): {Clip(stderr)}", usage);
 
             var isError = root.TryGetProperty("is_error", out var ie) && ie.ValueKind == JsonValueKind.True;
             var resultText = root.TryGetProperty("result", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
@@ -130,14 +139,6 @@ public sealed class ClaudeLead(LeadOptions options) : ILead
 
     private static long Long(JsonElement el, string name) =>
         el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
-
-    private static string ExtractJson(string output)
-    {
-        var text = output.Trim();
-        if (text.StartsWith('{')) return text;
-        var line = text.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith('{'));
-        return line ?? text;
-    }
 
     private static string Clip(string? s)
     {

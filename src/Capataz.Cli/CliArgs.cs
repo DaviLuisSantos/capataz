@@ -13,6 +13,7 @@ public sealed class CliArgs
         ["worker"] = ["run"],
         ["model"] = ["run"],
         ["race"] = ["run"],
+        ["continue"] = ["run"],
         ["effort"] = ["run"],
         ["from"] = ["stats"],
         ["to"] = ["stats"],
@@ -188,6 +189,8 @@ public sealed class CliArgs
           --plan-only                Only plan; do not run subtasks
           --skip-plan                No lead: one subtask with the whole request; escalates to a plan on failure
           --plan                     Force the lead to plan (default: the router decides)
+          --continue <id>            Continue from a delivered job: builds on its integration branch (not with
+                                     --worker, --base or --include-uncommitted)
           --base <ref>               Base ref (default: HEAD)
           --worker <name>            Skip the lead: run one task with this worker (needs --test)
           --include-uncommitted      Include uncommitted and untracked files (temporary commit)

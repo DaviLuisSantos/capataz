@@ -38,6 +38,66 @@ public class DiffCriticTests
         Assert.Equal(expected, DiffCritic.ChooseProvider(executed, opts, FamilyOf));
     }
 
+    private const string CodeSection = "diff --git a/src/App.cs b/src/App.cs\n--- a/src/App.cs\n+++ b/src/App.cs\n@@ -1 +1 @@\n-old\n+new\n";
+
+    [Fact]
+    public void BuildPrompt_drops_lockfiles_and_generated_files_and_names_them()
+    {
+        var lockfile = "diff --git a/package-lock.json b/package-lock.json\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1 +1 @@\n"
+            + string.Concat(Enumerable.Repeat("+  \"resolved\": \"x\",\n", 2000));
+        var generated = "diff --git a/obj/Debug/x.cs b/obj/Debug/x.cs\n--- a/obj/Debug/x.cs\n+++ b/obj/Debug/x.cs\n@@ -1 +1 @@\n+x\n"
+            + "diff --git a/src/wwwroot/app.js b/src/wwwroot/app.js\n--- a/src/wwwroot/app.js\n+++ b/src/wwwroot/app.js\n@@ -1 +1 @@\n+y\n"
+            + "diff --git a/lib/util.min.js b/lib/util.min.js\n--- a/lib/util.min.js\n+++ b/lib/util.min.js\n@@ -1 +1 @@\n+z\n"
+            + "diff --git a/src/Api.g.cs b/src/Api.g.cs\n--- a/src/Api.g.cs\n+++ b/src/Api.g.cs\n@@ -0,0 +1 @@ // <generated>\n+q\n";
+
+        var prompt = DiffCritic.BuildPrompt(
+            new CriticRequest("/repo", "Fix it", lockfile + CodeSection + generated, "codex"), 24000);
+
+        Assert.Contains("+new", prompt);
+        Assert.DoesNotContain("resolved", prompt);
+        Assert.DoesNotContain("+y", prompt);
+        Assert.DoesNotContain("+q", prompt);
+        Assert.Contains("package-lock.json", prompt);
+        Assert.Contains("obj/Debug/x.cs", prompt);
+        Assert.Contains("src/wwwroot/app.js", prompt);
+        Assert.Contains("lib/util.min.js", prompt);
+        Assert.Contains("src/Api.g.cs", prompt);
+        Assert.DoesNotContain("truncated", prompt);
+    }
+
+    [Fact]
+    public void BuildPrompt_flags_modified_existing_tests_as_blocking_unless_justified()
+    {
+        var prompt = DiffCritic.BuildPrompt(
+            new CriticRequest("/repo", "Fix it", CodeSection, "codex", ModifiedTests: ["tests/FooTests.cs"]), 2000);
+
+        Assert.Contains("tests/FooTests.cs", prompt);
+        Assert.Contains("blocking", prompt);
+        Assert.Contains("existing tests", prompt, StringComparison.OrdinalIgnoreCase);
+
+        var clean = DiffCritic.BuildPrompt(new CriticRequest("/repo", "Fix it", CodeSection, "codex", ModifiedTests: []), 2000);
+        Assert.DoesNotContain("Existing tests were changed", clean);
+    }
+
+    [Fact]
+    public void BuildPrompt_keeps_the_code_visible_when_a_big_lockfile_comes_first()
+    {
+        var lockfile = "diff --git a/yarn.lock b/yarn.lock\n--- a/yarn.lock\n+++ b/yarn.lock\n@@ -1 +1 @@\n"
+            + string.Concat(Enumerable.Repeat("+dependency\n", 5000));
+
+        var prompt = DiffCritic.BuildPrompt(new CriticRequest("/repo", "Fix it", lockfile + CodeSection, "codex"), 2000);
+
+        Assert.Contains("+new", prompt);
+        Assert.DoesNotContain("truncated", prompt);
+    }
+
+    [Fact]
+    public void FilterDiff_keeps_a_diff_without_generated_files_as_it_came()
+    {
+        Assert.Equal(CodeSection, DiffCritic.FilterDiff(CodeSection, out var omitted));
+        Assert.Empty(omitted);
+    }
+
     [Fact]
     public void ParseReview_reads_findings_from_json_or_fenced_envelope()
     {

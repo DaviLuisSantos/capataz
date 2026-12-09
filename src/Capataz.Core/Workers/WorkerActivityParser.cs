@@ -43,11 +43,93 @@ public sealed class WorkerActivityParser
                         GetString(input, "file_path") ?? GetString(input, "pattern") ?? FirstLine(GetString(input, "command")),
                         GetString(input, "path"),
                         GetString(input, "description"));
+                case "item.started" when root.TryGetProperty("item", out var codexItem):
+                    return FromCodexItem(codexItem, "command_execution", "file_change");
+                case "assistant":
+                    return FromClaudeAssistant(root);
                 default:
-                    return null;
+                    break;
             }
+
+            if (GetString(root, "event") == "step_update" && root.TryGetProperty("step_update", out var update))
+                return FromAgyStep(update);
+            if (GetString(root, "method") == "item/started"
+                && root.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object
+                && p.TryGetProperty("item", out var appItem))
+                return FromCodexItem(appItem, "commandExecution", "fileChange");
+            return null;
         }
     }
+
+    private WorkerActivity? FromCodexItem(JsonElement item, string commandType, string fileType)
+    {
+        var type = GetString(item, "type");
+        if (type == commandType)
+            return new WorkerActivity(_step, "command_execution", FirstLine(GetString(item, "command")), null, null);
+        if (type == fileType)
+        {
+            string? path = null;
+            if (item.TryGetProperty("changes", out var changes) && changes.ValueKind == JsonValueKind.Array)
+                foreach (var change in changes.EnumerateArray())
+                {
+                    path = GetString(change, "path");
+                    break;
+                }
+            return new WorkerActivity(_step, "file_change", path, null, null);
+        }
+        return null;
+    }
+
+    private WorkerActivity? FromClaudeAssistant(JsonElement root)
+    {
+        if (!root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object
+            || !message.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+            return null;
+        foreach (var block in content.EnumerateArray())
+        {
+            if (GetString(block, "type") != "tool_use" || GetString(block, "name") is not { Length: > 0 } name)
+                continue;
+            block.TryGetProperty("input", out var input);
+            return new WorkerActivity(
+                _step,
+                name,
+                GetString(input, "file_path") ?? GetString(input, "pattern") ?? FirstLine(GetString(input, "command")),
+                GetString(input, "path"),
+                GetString(input, "description"));
+        }
+        return null;
+    }
+
+    private WorkerActivity? FromAgyStep(JsonElement update)
+    {
+        if (update.ValueKind != JsonValueKind.Object
+            || GetString(update, "state") != "ACTIVE" || GetString(update, "step_type") != "tool"
+            || GetString(update, "tool_name") is not { Length: > 0 } tool)
+            return null;
+        JsonElement parameters = default;
+        if (update.TryGetProperty("tool_info", out var info) && info.ValueKind == JsonValueKind.Object)
+            info.TryGetProperty("parameters", out parameters);
+        var hasIndex = update.TryGetProperty("step_index", out var si) && si.ValueKind == JsonValueKind.Number && si.TryGetInt32(out _);
+        var step = hasIndex ? si.GetInt32() : _step;
+        var target = GetString(parameters, "Path") ?? GetString(parameters, "path") ?? GetString(parameters, "file_path")
+            ?? FirstLine(GetString(parameters, "CommandLine") ?? GetString(parameters, "command"));
+        // The same step is reported ACTIVE many times while it runs: only a change of step (or of tool and target) counts.
+        if (hasIndex)
+        {
+            if (_lastAgyIndex == step) return null;
+            _lastAgyIndex = step;
+        }
+        else
+        {
+            if (_lastAgyTool == tool && _lastAgyTarget == target) return null;
+            _lastAgyTool = tool;
+            _lastAgyTarget = target;
+        }
+        return new WorkerActivity(step, tool, target, null, GetString(parameters, "description"));
+    }
+
+    private int? _lastAgyIndex;
+    private string? _lastAgyTool, _lastAgyTarget;
 
     private static string? FirstLine(string? command)
     {

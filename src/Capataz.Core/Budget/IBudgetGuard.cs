@@ -12,4 +12,7 @@ public interface IBudgetGuard
     Task<BudgetDecision> CheckClaudeCallAsync(string? jobId, bool force, CancellationToken ct);
 
     Task<BudgetStatus> GetStatusAsync(DateTimeOffset? now, CancellationToken ct);
+
+    /// <summary>Estimated cost (USD) of one more run of <paramref name="worker"/>, for reserving quota ahead of it.</summary>
+    Task<decimal> EstimateCostAsync(string worker, CancellationToken ct) => Task.FromResult(0m);
 }

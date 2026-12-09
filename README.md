@@ -42,6 +42,10 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 | `Capataz:ContextMaxChars` | `60000` | Size limit of the earlier conversation sent with a continuation (see "Conversation context") |
 | `Capataz:DirectAnswer` | `true` | Answer questions in the repository folder when the worker allows it (see "Direct answer") |
 | `Capataz:Workers` | built-in | Worker catalog (see "Workers") |
+| `Capataz:TestGuard` | `true` | Protects verification from tampered tests: existing tests a worker modified or deleted are restored from the base commit before the build/tests run, and added `skip`s or removed asserts are flagged (`tests.guarded` event) |
+| `Capataz:InterruptGraceSeconds` | `5` | On cancel or timeout a process is interrupted (Ctrl+C / SIGINT) and given this long to exit by itself before its tree is killed (`0` = kill at once) |
+| `Capataz:CircuitBreaker:QuotaExhaustedMaxSeconds` | `18000` | Upper bound of the circuit opening after a quota exhaustion (the cooldown is the reset time the provider reported, never longer than this) |
+| `Capataz:Budget:SubscriptionWindowThreshold` | `0.95` | Fraction of a subscription window (5 h / weekly) above which the budget guard stops routing to that worker |
 
 Data directory layout: `capataz.db` (event log), `logs/{taskId}.jsonl` (raw worker stdout),
 `logs/{taskId}.stderr.log`, `worktrees/{taskId}` and `verify/{taskId}` (both removed when the task ends), and
@@ -661,9 +665,10 @@ The `Repair:MaxClaudeCalls` limit is counted from the job's log too, so it holds
 
 Fixed rules, with no model call, suggest an exit (`answer`, `direct`, `plan`) and a worker.
 
-- `shadow` (default): the suggestion is saved with the job (`advice`) and changes nothing.
+- `shadow`: the suggestion is saved with the job (`advice`) and changes nothing.
 - `on`: it takes the router's place (no router call; the decision has `source: "advisor"`). It has no effect with
   `Router:Enabled` `false`.
+- `hybrid` (default): decides high-confidence prompts locally and leaves the rest to the router.
 - `off`: nothing is computed. Plan-only jobs get no advice in any mode.
 
 `GET /stats/advisor?from=&to=` and `capataz stats --advisor [--from --to]` compare the advice with what was chosen:
@@ -809,3 +814,35 @@ out of the plan unless no other remains, and the routed worker is listed first.
 - **Base sync & auto-resume (`POST /jobs/{id}/sync-base`, `capataz sync`, `Capataz:AutoResumeInterrupted`)**: merges current `HEAD` into a completed job's integration branch, re-runs tests, repairs conflicts/failures automatically, and optionally resumes interrupted jobs at startup.
 - **Optional cross-model diff critic (`Capataz:Critic`, `--review`, `/revisar`)**: runs an independent read-only review after integration verification and displays findings directly in the job panel.
 - **Universal ACP workers, MCP server & webhooks (`Capataz:AcpWorkers`, `capataz mcp`, `Capataz:Notifiers`)**: connects external JSON-RPC 2.0 ACP agents, exposes Capataz job/diff/sync tools over stdio MCP, and emits asynchronous JSON/Discord/Slack webhooks on terminal job events.
+
+### Antigravity profiles, app server, pools and defaults
+
+- **`Capataz:Antigravity:Profiles`**: one worker per profile, with no `Command` to write. `Executable` (`agy`), `PermissionsJson`, `Instructions`, `FailOnOutput` and `TimeoutSeconds` are shared; each profile sets `Model`, `ModelFamily`, `QuotaScope`, `Description`, `CostRank` and `Effort`. `Capataz:Lead:Provider` (and `Lead:Fallback`) also accept `"antigravity"` (`Lead:Antigravity`: `Executable`, `Model`, `TimeoutSeconds`), and `Router:Fallback` accepts `"antigravity"`.
+
+  ```json
+  {
+    "Capataz": {
+      "Antigravity": {
+        "Profiles": {
+          "agy-sonnet": { "Model": "claude-sonnet-5-5-low", "ModelFamily": "anthropic", "QuotaScope": "claude", "CostRank": 30 },
+          "agy-gemini": { "Model": "gemini-3-pro", "ModelFamily": "google", "QuotaScope": "gemini", "CostRank": 40 }
+        }
+      }
+    }
+  }
+  ```
+
+- **`Capataz:CodexUseAppServer`** (default `false`, `Capataz:CodexAppServerIdleSeconds` `600`): Codex workers and the quota reading share one warm `codex app-server` process (one ephemeral thread per run) instead of spawning `codex exec` each time.
+- **`Capataz:AcpWorkers:<name>:Pooled`** (default `false`, `IdleSeconds` `600`, `Model`): keeps the ACP agent process alive between runs, one `session/new` per run.
+- **`Capataz:WarmPool`** (default `true`): verification runs in persistent slots (`verify-pool/<repo>/<slot>`), reset to the commit under test; dependencies are installed again only when a lockfile changed. `false` brings back one fresh worktree per verification.
+- **Defaults turned on**: `Router:Advisor = "hybrid"`, `Repair:CleanCrossFamilyReset = true`, `WarmPool = true`, `FastGate = true`, `PrewarmOnPlan = true`, `Memory:Enabled = true` and `Mergiraf = "auto"`. Set `"shadow"`, `false`, `false`, `false`, `false`, `false` and `null` to go back.
+- **`Capataz:FastGate`** (default `true`): before the full verification, a task runs a narrowed test command (only the tests that cover the changed files) as a fast gate; when no narrowing is possible the full command runs. `false` always runs the full command.
+- **`Capataz:PrewarmOnPlan`** (default `true`, needs `WarmPool`): readies a verification slot at the base commit while the lead is still planning, so the first verification does not wait for the checkout. It never holds a slot when `MaxConcurrentVerifications` is 1.
+- **`Capataz:Mergiraf`** (default `"auto"`): uses the `mergiraf` structural merge driver in the merges Capataz makes. `"auto"` looks for `mergiraf` on PATH (off when it is not there), any other value is the executable path, `null` or `""` turns it off. The repository's own `.gitattributes` is never written.
+- **`Capataz:Memory`** (`Enabled` default `true`, `MaxItems` `5`, `TtlDays` `60`): after a job ends, what it taught (repairs and blocking critic findings) becomes at most two short repo memories, without an LLM ("evite: ..." and "confirmado: ..."). The most relevant ones for the next prompt and files of the same repo go into the lead and subtask prompts and expire after `TtlDays`. `Enabled = false` stops both saving and using them.
+- **`answer.delta`**: an ephemeral event (like `worker.output`) with the answer of a question or direct answer as it is written: `{ "text": "...", "reset": false }`; `reset: true` discards the draft shown so far (a new attempt). The CLI conversation prints it live and does not repeat the answer in the job footer; the Web UI shows it in the job while it is generated.
+- **`Capataz:Lead:StablePrefix`** (default `true`): the lead prompt keeps its fixed part (rules, schema, repo map) first and the request-specific part last, so the provider's prompt cache is reused across jobs. `false` brings back the previous order.
+- **Antigravity profile overrides**: each profile in `Capataz:Antigravity:Profiles` can set `CheapRepair` (the profile may take cheap repair attempts), `AnswersInPlace` (it may answer questions in the repository) and `MaxContextTokens`; unset (`null`) keeps the catalog default for that model.
+- **Process slots**: repairs, direct answers and the diff critic run their processes under the same limit as the task runner (`MaxConcurrency` after `AutoConcurrency`).
+- **HTTP**: `POST /jobs` answers `202` at once with `status: "preparing"` (the preparation, routing included, goes on in the background); `POST /jobs/{id}/sync-base` answers `202 {"status":"started"}` and the result arrives as `job.synced` (`?wait=true` keeps the old synchronous answer); `POST /jobs/{id}/execute` accepts `{ "workers": { "<subtaskId>": "<worker>" } }`; `GET /jobs` is served from an in-memory cache.
+- **MCP tools** (`capataz mcp`): `capataz_wait_job`, `capataz_cancel_job`, `capataz_resume_job`, `capataz_discard_job` and `capataz_execute_plan` (with `workers`); `capataz_create_job` also takes `continuesFrom`, `race`, `reproTest`, `model`, `effort` and `forceClaude`. Calls run concurrently, so `ping` answers while a slow tool runs.

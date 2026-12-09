@@ -14,6 +14,8 @@ public sealed class JobIntegrator(WorktreeManager worktrees, DataPaths paths, IE
     public static string BranchName(string jobId) =>
         $"capataz/job-{JobSuffix(jobId)}/integration";
 
+    private readonly GitClient _git = new();
+
     private static string JobSuffix(string jobId) => jobId[^Math.Min(8, jobId.Length)..];
 
     /// <summary>
@@ -28,6 +30,26 @@ public sealed class JobIntegrator(WorktreeManager worktrees, DataPaths paths, IE
             throw new InvalidOperationException($"The integration branch '{branch}' already exists.");
 
         await AppendAsync(r.JobId, JobEventTypes.IntegrationStarted, new IntegrationStarted(branch, r.OrderedBranches)).ConfigureAwait(false);
+
+        if (r.OrderedBranches.Count == 1)
+        {
+            // Single branch: no merge to make, so point the integration branch at the subtask commit (no worktree, no merge commit).
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                var commit = await worktrees.ResolveCommitAsync(r.RepoPath, r.OrderedBranches[0], ct).ConfigureAwait(false);
+                if (commit is not null && await worktrees.IsAncestorAsync(r.RepoPath, r.BaseCommit, commit, ct).ConfigureAwait(false))
+                {
+                    await _git.RunCheckedAsync(r.RepoPath, ["branch", "-f", branch, commit], ct).ConfigureAwait(false);
+                    await AppendAsync(r.JobId, JobEventTypes.IntegrationMerged, new IntegrationMerged(branch, commit)).ConfigureAwait(false);
+                    return new IntegrationOutcome(IntegrationStatus.Merged, branch, commit, null, []);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return new IntegrationOutcome(IntegrationStatus.Cancelled, branch, null, null, []);
+            }
+        }
 
         var path = Path.Combine(paths.WorktreesDirectory, $"integ-{JobSuffix(r.JobId)}");
         if (Directory.Exists(path))

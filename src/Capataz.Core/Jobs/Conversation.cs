@@ -28,9 +28,11 @@ public static partial class ConversationBuilder
         while (!string.IsNullOrWhiteSpace(id) && turns.Count < 50 && seen.Add(id))
         {
             var events = await store.ReadJobAsync(id, 0, ct).ConfigureAwait(false);
-            if (events.Count == 0 || events[0].Type != JobEventTypes.JobCreated)
+            // A job accepted first has its job.created after job.accepted; one still being prepared has none yet.
+            if (events.Count == 0 || events[0].Type is not (JobEventTypes.JobCreated or JobEventTypes.JobAccepted)
+                || events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated) is not { } createdEvent)
                 break;
-            var created = events[0].GetPayload<JobCreated>();
+            var created = createdEvent.GetPayload<JobCreated>();
             var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
             var entry = Entry(created, state, events);
             var files = events

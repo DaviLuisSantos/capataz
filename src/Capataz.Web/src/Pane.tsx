@@ -5,10 +5,10 @@ import { statusOf } from './derive';
 import { baseName, clip, plural, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from './fmt';
 import {
   activeProject, attentionMap, cancelJob, clearQueuedPrompt, closePane, dialog, discardJob, drafts,
-  ensureProject, escalatedFrom, executePlan, focused, getDraftText, getPaneMode, getPanePlan, getPaneWorker, isDiscarded, isDraft,
+  ensureProject, escalatedFrom, executePlan, focused, getDraftText, getPaneMode, getPaneOptions, getPanePlan, getPaneWorker, isDiscarded, isDraft,
   isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, panes,
   projectInfo, promotePane, queuePrompt, queuedPrompts, refreshJob, resumeJob, sendPrompt, setDraftText, setPaneMode, setPanePlan,
-  setPaneWorker, syncJobBase, threadOfKey, toggleMaximize, unread, CMDS,
+  setPaneOptions, setPaneWorker, syncJobBase, threadOfKey, toggleMaximize, unread, CMDS,
 } from './store';
 import { announce } from './store';
 import { mergeText } from './derive';
@@ -91,6 +91,13 @@ export function Pane({ k }: { k: string }) {
       case 'pergunta': if (arg) { send(arg, 'read'); return; } setPaneMode(k, 'read'); reset(); setNote('Pergunta ligada: o próximo pedido só responde, sem alterar arquivos.'); return;
       case 'revisar':
         if (!arg) { setError('Use /revisar seguido do pedido, ex.: /revisar corrigir validação'); return; }
+        if (live) {
+          // The review is kept with the message that waits for the running request.
+          queuePrompt(k, { text: arg, mode: mode === 'read' ? 'change' : mode, review: true, options: getPaneOptions(k),
+            planOverride: plan === 'auto' ? undefined : plan, workerOverride: worker === 'auto' ? undefined : worker });
+          reset(); setNote('Mensagem na fila com revisão cross-model: será enviada assim que o pedido atual concluir.');
+          return;
+        }
         send(arg, mode === 'read' ? 'change' : mode, undefined, true); return;
       case 'novo': reset(); newSession(projectPath); return;
       case 'cancelar': if (!live || !last) { noRun(); return; } reset(); cancelJob(last.id).catch(fail); return;
@@ -132,6 +139,7 @@ export function Pane({ k }: { k: string }) {
         mode,
         planOverride: plan === 'auto' ? undefined : plan,
         workerOverride: worker === 'auto' ? undefined : worker,
+        options: getPaneOptions(k),
       });
       setText('');
       setPaneMode(k, 'auto');
@@ -220,6 +228,7 @@ export function Pane({ k }: { k: string }) {
         mode={mode} onMode={(m) => setPaneMode(k, m)}
         plan={plan} onPlan={(p) => setPanePlan(k, p)}
         worker={worker} onWorker={(w) => setPaneWorker(k, w)}
+        options={getPaneOptions(k)} onOptions={(o) => setPaneOptions(k, o)}
         queued={queued}
         onEditQueued={queued ? () => { setText(queued.text); clearQueuedPrompt(k); } : undefined}
         onClearQueued={queued ? () => clearQueuedPrompt(k) : undefined}

@@ -1,7 +1,12 @@
+using System.Text.Json;
 using Capataz.Core.Budget;
+using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
+using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
@@ -16,6 +21,9 @@ namespace Capataz.Core.Jobs;
 /// A failed attempt that was committed stays on the branch, so the next attempt continues from there; except, with
 /// <c>Repair.CleanCrossFamilyReset</c>, when the next attempt is of another model family: the branch goes back to where
 /// it was before the failed attempt, whose diff is only shown in the prompt as a diagnostic.
+/// An attempt sets the worktree up (<c>.capataz.json</c>) before the worker runs, streams the worker's output and activity
+/// and the verification's output live on <paramref name="hub"/> (as a task of the job would), stops a worker that is stuck,
+/// and runs inside a <paramref name="slots"/> slot when one is given.
 /// </summary>
 public sealed class RepairEngine(
     WorkerRegistry workers,
@@ -29,7 +37,9 @@ public sealed class RepairEngine(
     IBudgetGuard? budget = null,
     DependencySync? dependencySync = null,
     IModelPolicy? policy = null,
-    IWorkerHealth? health = null) : IRepairEngine
+    IWorkerHealth? health = null,
+    ProcessSlots? slots = null,
+    TaskEventHub? hub = null) : IRepairEngine
 {
     private const string NeedsHuman = "needs_human";
     private const string CancelledReason = "cancelled";
@@ -55,10 +65,12 @@ public sealed class RepairEngine(
 
         var (allowed, force) = await JobBudgetContextAsync(request).ConfigureAwait(false);
 
-        async Task<PolicyChoice> ChooseAsync(int rung, int attempt, string planned, IReadOnlyList<string>? excluded = null)
+        async Task<PolicyChoice> ChooseAsync(
+            int rung, int attempt, string planned, string? plannedModel = null, string? plannedEffort = null,
+            IReadOnlyList<string>? excluded = null)
         {
             var choice = await _policy.ChooseAsync(
-                new PolicyRequest(CallRole.Repair, request.JobId, request.SubtaskId, attempt, rung, planned, null, null,
+                new PolicyRequest(CallRole.Repair, request.JobId, request.SubtaskId, attempt, rung, planned, plannedModel, plannedEffort,
                     allowed, force, RouteReasons.Repair, excluded, request.Kind),
                 ct).ConfigureAwait(false);
             if (!choice.Proceed && choice.StopReason is not null)
@@ -74,7 +86,11 @@ public sealed class RepairEngine(
         for (var attempt = 1; ; attempt++)
         {
             var excluded = attempt > o.Repair.Rung1Attempts ? attemptedRung1 : deniedRung1;
-            var choice = await ChooseAsync(1, attempt, rung1Name, excluded.Count > 0 ? excluded : null).ConfigureAwait(false);
+            // The model and effort belong to the worker that was repaired: another worker plans without them.
+            var repaired = string.Equals(rung1Name, request.RepairedWorkerName, StringComparison.OrdinalIgnoreCase);
+            var choice = await ChooseAsync(
+                1, attempt, rung1Name, repaired ? request.Model : null, repaired ? request.Effort : null,
+                excluded.Count > 0 ? excluded : null).ConfigureAwait(false);
             if (!choice.Proceed)
                 break;
 
@@ -116,18 +132,23 @@ public sealed class RepairEngine(
     }
 
     /// <summary>
-    /// Workers a swap may choose from and whether the job forces Claude calls: read from the job's own created event;
-    /// without one (a repair outside a job stream), every registered worker is a candidate.
+    /// Workers a swap may choose from and whether the job forces Claude calls: the request's own, else read from the job's
+    /// created event (not necessarily its first: a job starts with its accepted event); without one (a repair outside a
+    /// job stream), every registered worker is a candidate.
     /// </summary>
     private async Task<(IReadOnlyList<string> Allowed, bool Force)> JobBudgetContextAsync(RepairRequest request)
     {
+        if (request.AllowedWorkers is { } known)
+            return (known, request.ForceClaude ?? false);
+
         var events = await store.ReadAsync(request.JobId, 0, CancellationToken.None).ConfigureAwait(false);
-        if (events.Count > 0 && events[0].Type == JobEventTypes.JobCreated)
+        var createdEvent = events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated);
+        if (createdEvent is not null)
         {
-            var created = events[0].GetPayload<JobCreated>();
-            return (created.AllowedWorkers, created.ForceClaude);
+            var created = createdEvent.GetPayload<JobCreated>();
+            return (created.AllowedWorkers, request.ForceClaude ?? created.ForceClaude);
         }
-        return ([.. workers.Names], false);
+        return ([.. workers.Names], request.ForceClaude ?? false);
     }
 
     private static RepairOutcome Succeeded(RunState run, string commit) =>
@@ -172,13 +193,20 @@ public sealed class RepairEngine(
         if (worker is null)
             return AttemptResult.Fail($"worker '{workerName}' is not available");
 
-        var id = Guid.CreateVersion7().ToString("N");
-        var worktree = paths.TaskWorktree("repair-" + id);
-        var verifyPath = paths.VerifyWorktree("repair-" + id);
+        var taskId = "repair-" + Guid.CreateVersion7().ToString("N");
+        var worktree = paths.TaskWorktree(taskId);
+        var verifyPath = paths.VerifyWorktree(taskId);
         TokenUsage? tokens = null;
         decimal? cost = null;
+        IDisposable? lease = null;
+        var started = false;
         try
         {
+            // Auxiliary processes (repair, direct answer, critic) share a limited number of slots.
+            if (slots is not null)
+                lease = await slots.AcquireAsync(ct).ConfigureAwait(false);
+
+            started = true;
             var before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
             await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, worktree, request.Branch, ct).ConfigureAwait(false);
 
@@ -204,22 +232,88 @@ public sealed class RepairEngine(
             var prompt = RepairPrompt.Build(request, conflicts, run.LastOutput);
             if (discarded is not null)
                 prompt += DiscardedAttempt(discarded);
-            var timeout = TimeSpan.FromSeconds(Math.Max(1, o.SubtaskTimeoutSeconds));
-            WorkerResult work;
+            // The repository's own setup (files to copy, install command) the worker expects in its worktree.
+            RepoConfig? repoConfig;
             try
             {
-                work = await worker.RunAsync(worktree, prompt, timeout, _ => ValueTask.CompletedTask, ct).ConfigureAwait(false);
+                repoConfig = RepoConfig.Load(request.RepoPath);
             }
-            catch (Exception e) when (!ct.IsCancellationRequested)
+            catch (InvalidDataException e)
             {
-                // A worker that breaks is a failed attempt, so the ladder goes on.
-                log?.LogWarning(e, "Repair worker {Worker} failed on {Branch}.", workerName, request.Branch);
-                health?.RecordFailure(workerName, $"worker error: {e.Message}", route.Model);
-                return new AttemptResult(null, tokens, cost, [], $"worker error: {e.Message}");
+                return AttemptResult.Fail($"worktree setup failed: {e.Message}");
+            }
+            if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
+            {
+                var setup = await WorktreeSetup.RunAsync(
+                    request.RepoPath, worktree, repoConfig!.CopyFiles, repoConfig.SetupCommand,
+                    repoConfig.SetupTimeoutSeconds, _clock, ct).ConfigureAwait(false);
+                if (!setup.Succeeded)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    log?.LogWarning("Repair worktree setup for {Branch} failed: {Error}", request.Branch, setup.Error);
+                    return AttemptResult.Fail($"worktree setup failed: {setup.Error}");
+                }
+            }
+
+            var timeout = TimeSpan.FromSeconds(Math.Max(1, o.SubtaskTimeoutSeconds));
+            var activities = new WorkerActivityParser();
+            var detector = o.StuckDetection.Enabled ? new StuckDetector(o.StuckDetection, _clock) : null;
+            using var stuckCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var idleTimer = detector is not null && o.StuckDetection.MaxIdleSeconds > 0
+                ? new Timer(_ =>
+                {
+                    if (detector.CheckIdle() is not null)
+                        try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
+                }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1))
+                : null;
+            WorkerResult work;
+            await using (var workerLog = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
+            {
+                try
+                {
+                    work = await worker.RunAsync(
+                        worktree, prompt, timeout,
+                        async line =>
+                        {
+                            await workerLog.WriteAsync(line).ConfigureAwait(false);
+                            PublishOutput(request, taskId, EventTypes.WorkerOutput, line);
+                            string? tripped = null;
+                            if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
+                            {
+                                PublishActivity(request, taskId, activity);
+                                tripped = detector?.FeedActivity(activity);
+                            }
+                            else if (line.Stream == OutputStream.StdErr || !line.Text.TrimStart().StartsWith('{'))
+                            {
+                                tripped = detector?.FeedLine(line.Text);
+                            }
+                            if (tripped is not null)
+                                try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
+                        },
+                        stuckCts.Token,
+                        route.Model is null && route.Effort is null ? null : new WorkerSettings(route.Model, route.Effort)).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && detector?.TriggeredReason is not null)
+                {
+                    work = new WorkerResult(-1, null, null, TimedOut: false, Cancelled: true, TimeSpan.Zero);
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    // A worker that breaks is a failed attempt, so the ladder goes on.
+                    log?.LogWarning(e, "Repair worker {Worker} failed on {Branch}.", workerName, request.Branch);
+                    health?.RecordFailure(workerName, $"worker error: {e.Message}", route.Model);
+                    return new AttemptResult(null, tokens, cost, [], $"worker error: {e.Message}");
+                }
             }
             tokens = work.Tokens;
             cost = work.EstimatedCostUsd;
             ct.ThrowIfCancellationRequested();
+            // A worker that loops is stopped; the attempt fails and the ladder goes on.
+            if (detector?.TriggeredReason is { } stuckReason)
+            {
+                health?.RecordFailure(workerName, WorkerFailures.Stuck, route.Model);
+                return new AttemptResult(null, tokens, cost, [], $"{WorkerFailures.Stuck}: {stuckReason}");
+            }
             if (work.Cancelled)
                 throw new OperationCanceledException(ct);
             if (work.TimedOut)
@@ -252,7 +346,10 @@ public sealed class RepairEngine(
                     return new AttemptResult(null, tokens, cost, [], work.StepLimitHit ? WorkerFailures.MaxSteps : "no changes");
                 if (dependencySync is not null)
                 {
-                    var sync = await dependencySync.SyncAndCommitAsync(worktree, committed, null, ct).ConfigureAwait(false);
+                    var sync = await dependencySync.SyncAndCommitAsync(
+                        worktree, committed,
+                        line => { PublishOutput(request, taskId, EventTypes.WorkerOutput, line); return ValueTask.CompletedTask; },
+                        ct).ConfigureAwait(false);
                     var failedSync = sync.Runs.FirstOrDefault(r => !r.Succeeded);
                     if (failedSync is not null)
                         log?.LogWarning("Lockfile sync `{Command}` in '{Dir}' failed (exit {Exit}).", failedSync.Command, failedSync.Directory, failedSync.ExitCode);
@@ -264,10 +361,28 @@ public sealed class RepairEngine(
             if (string.IsNullOrWhiteSpace(request.VerifyCommand))
                 return new AttemptResult(commit, tokens, cost, [], null);
 
+            // The worker must not pass by editing or switching off the tests: a skip or a removed assertion fails the
+            // attempt, and an existing test it changed goes back to its base version for the verification.
+            TestOverlay? overlay = null;
+            // A conflict repair is a merge of other branches' work: without the job's base there is nothing to compare with.
+            var guardBase = request.BaseCommit ?? (request.Kind == RepairKind.IntegrationConflict ? null : before);
+            if (o.TestGuard && guardBase is not null)
+            {
+                var report = await TestGuard.InspectAsync(
+                    worktrees, request.RepoPath, guardBase, commit, TestFilePatterns.Matcher(repoConfig?.TestFilePatterns), ct).ConfigureAwait(false);
+                if (report.Tampered)
+                {
+                    var described = TestGuard.Describe(report);
+                    return new AttemptResult(null, tokens, cost, [described], described);
+                }
+                overlay = report.Overlay(guardBase);
+            }
+
             var verification = await verifier.VerifyAsync(
                 request.RepoPath, commit, verifyPath, request.VerifyCommand,
                 TimeSpan.FromSeconds(Math.Max(1, o.Repair.JobVerifyTimeoutSeconds)),
-                _ => ValueTask.CompletedTask, ct).ConfigureAwait(false);
+                line => { PublishOutput(request, taskId, EventTypes.VerifyOutput, line); return ValueTask.CompletedTask; },
+                ct, overlay).ConfigureAwait(false);
             if (verification.Cancelled)
                 throw new OperationCanceledException(ct);
             var output = verification.OutputTail.TakeLast(Math.Max(1, o.Repair.OutputTailLines)).ToArray();
@@ -289,14 +404,31 @@ public sealed class RepairEngine(
         {
             try
             {
-                await worktrees.RemoveWorktreeAsync(request.RepoPath, worktree, CancellationToken.None).ConfigureAwait(false);
+                if (started)
+                    await worktrees.RemoveWorktreeAsync(request.RepoPath, worktree, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception e)
             {
                 log?.LogWarning(e, "Could not remove repair worktree {Path}.", worktree);
             }
+            finally
+            {
+                lease?.Dispose();
+            }
         }
     }
+
+    private void PublishOutput(RepairRequest request, string taskId, string type, OutputLine line) =>
+        hub?.Publish(StreamEvent.Transient(taskId, type, _clock.GetUtcNow(), new
+        {
+            stream = line.Stream == OutputStream.StdOut ? "stdout" : "stderr",
+            line = line.Text,
+        }, request.JobId, request.SubtaskId));
+
+    // Serialized here with the plain web options: the payload keeps its null fields.
+    private void PublishActivity(RepairRequest request, string taskId, WorkerActivity activity) =>
+        hub?.Publish(StreamEvent.Transient(taskId, EventTypes.WorkerActivity, _clock.GetUtcNow(),
+            JsonSerializer.SerializeToElement(activity, JsonSerializerOptions.Web), request.JobId, request.SubtaskId));
 
     /// <summary>The prompt section about a failed attempt that was taken off the branch.</summary>
     private static string DiscardedAttempt(string diff)

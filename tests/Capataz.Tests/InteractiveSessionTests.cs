@@ -277,6 +277,69 @@ public class InteractiveSessionTests : IAsyncLifetime
         };
 
     [Fact]
+    public async Task Executar_runs_the_plan_of_the_last_planned_job_with_worker_swaps()
+    {
+        var (runner, server, stdout, _) = Setup("plan it\n/executar s1=codex\n/sair\n");
+        server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", JobStatus.Planned, planOnly: true));
+        server.Routes["POST jobs/job-1/execute"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", JobStatus.Running, terminal: false), HttpStatusCode.Accepted);
+
+        await runner.RunAsync(["chat"], CancellationToken.None);
+
+        var execute = Assert.Single(server.Requests, r => r.Method == HttpMethod.Post && r.Path == "jobs/job-1/execute");
+        Assert.Equal("codex", JsonDocument.Parse(execute.Body).RootElement.GetProperty("workers").GetProperty("s1").GetString());
+        Assert.Contains("executando o plano", stdout.ToString());
+    }
+
+    [Fact]
+    public async Task A_planned_job_is_continued_by_the_next_request()
+    {
+        var (runner, server, stdout, _) = Setup("first\nsecond\n/sair\n");
+        server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", JobStatus.Planned, planOnly: true));
+
+        await runner.RunAsync(["chat"], CancellationToken.None);
+
+        Assert.Equal("job-1", JobPosts(server)[1].RootElement.GetProperty("continuesFrom").GetString());
+        Assert.Contains("/executar", stdout.ToString());
+    }
+
+    [Fact]
+    public async Task Retomar_resumes_the_job_and_follows_it()
+    {
+        var (runner, server, stdout, _) = Setup("first\n/retomar\n/sair\n");
+        server.Routes["POST jobs/job-1/resume"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", JobStatus.Running, terminal: false), HttpStatusCode.Accepted);
+
+        await runner.RunAsync(["chat"], CancellationToken.None);
+
+        Assert.Contains(server.Requests, r => r.Method == HttpMethod.Post && r.Path == "jobs/job-1/resume");
+        Assert.Contains("retomado", stdout.ToString());
+    }
+
+    [Fact]
+    public async Task Model_effort_and_review_options_are_sent_with_the_requests()
+    {
+        var (runner, server, _, _) = Setup("/modelo opus\n/esforco high\n/revisar on\nfirst\n/sair\n");
+
+        await runner.RunAsync(["chat"], CancellationToken.None);
+
+        var body = Assert.Single(JobPosts(server)).RootElement;
+        Assert.Equal("opus", body.GetProperty("model").GetString());
+        Assert.Equal("high", body.GetProperty("effort").GetString());
+        Assert.True(body.GetProperty("review").GetBoolean());
+    }
+
+    [Fact]
+    public void Run_accepts_continue_and_chat_does_not()
+    {
+        Assert.Null(CliArgs.Parse(["run", "--continue", "job-1", "x"]).Error);
+        Assert.NotNull(CliArgs.Parse(["chat", "--continue", "job-1"]).Error);
+        Assert.Contains("--continue", CliArgs.Usage);
+    }
+
+    [Fact]
     public async Task Merge_calls_the_route_of_the_last_job_and_reports_it()
     {
         var (runner, server, stdout, _) = Setup("first\n/merge\n/sair\n");

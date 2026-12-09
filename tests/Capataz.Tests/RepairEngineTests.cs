@@ -2,6 +2,7 @@ using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
 using Capataz.Core.Streaming;
@@ -28,6 +29,7 @@ public class RepairEngineTests : IAsyncLifetime
     private WorktreeManager _worktrees = null!;
     private SqliteEventStore _store = null!;
     private DataPaths _paths = null!;
+    private readonly TaskEventHub _hub = new();
 
     public async Task InitializeAsync()
     {
@@ -39,7 +41,7 @@ public class RepairEngineTests : IAsyncLifetime
         var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await factory.CreateDbContextAsync())
             await db.Database.MigrateAsync();
-        _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
+        _store = new SqliteEventStore(factory, _hub, TimeProvider.System);
 
         // The subtask "built" something that fails verification.
         var path = Path.Combine(_data.Path, "seed");
@@ -66,6 +68,8 @@ public class RepairEngineTests : IAsyncLifetime
     private RepairEngine Engine(IWorker rung1, IWorker claude, Action<RepairOptions>? configure = null)
     {
         var capataz = new CapatazOptions();
+        // The default is on; the tests that do not ask for the reset keep the failed attempt in place.
+        capataz.Repair.CleanCrossFamilyReset = false;
         configure?.Invoke(capataz.Repair);
         return new RepairEngine(
             new WorkerRegistry([rung1]),
@@ -74,7 +78,8 @@ public class RepairEngineTests : IAsyncLifetime
             new Verifier(_worktrees),
             _store,
             _paths,
-            Options.Create(capataz));
+            Options.Create(capataz),
+            hub: _hub);
     }
 
     private RepairRequest Request(string jobId, string workerName) => new(
@@ -448,6 +453,170 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Equal(reset, prompt.Contains("diagnostic only", StringComparison.Ordinal));
         Assert.Equal(reset, prompt.Contains("+wrong idea", StringComparison.Ordinal));
         await AssertNoWorktreesLeftAsync();
+    }
+
+    private const string ToolCallLine = """{"type":"tool_call","tool":"Read","input":{"file_path":"build.txt"}}""";
+
+    [Fact]
+    public async Task Repair_streams_worker_output_activity_and_verify_output_live()
+    {
+        var engine = Engine(new ScriptedWorker("streamer", [ToolCallLine, "plain line"], fix: true), new FakeWorker(Bad("claude")));
+        using var subscription = _hub.SubscribeJob("job-stream");
+        var request = Request("job-stream", "streamer") with { VerifyCommand = $"echo verify-ran && {VerifyCommand}" };
+
+        var outcome = await engine.RepairAsync(request, null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        var live = new List<StreamEvent>();
+        while (subscription.Reader.TryRead(out var e))
+        {
+            if (!e.Durable)
+                live.Add(e);
+        }
+        Assert.All(live, e => Assert.Equal(("job-stream", "s1"), (e.JobId, e.SubtaskId)));
+        Assert.Contains(live, e => e.Type == EventTypes.WorkerOutput && e.Data.GetProperty("line").GetString() == "plain line");
+        var activity = Assert.Single(live, e => e.Type == EventTypes.WorkerActivity);
+        Assert.Equal("Read", activity.Data.GetProperty("tool").GetString());
+        Assert.Equal("build.txt", activity.Data.GetProperty("target").GetString());
+        Assert.Contains(live, e => e.Type == EventTypes.VerifyOutput && e.Data.GetProperty("line").GetString()!.Contains("verify-ran"));
+        // The raw worker output goes to the log file of the repair, like a task's.
+        Assert.Contains("plain line", await File.ReadAllTextAsync(Directory.GetFiles(_paths.LogsDirectory, "repair-*.jsonl").Single()));
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
+    public async Task Repair_sets_the_worktree_up_before_the_worker_runs()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_repo.Path, "local.env"), "SECRET=1\n");
+        await File.WriteAllTextAsync(Path.Combine(_repo.Path, RepoConfigFileName), """{"copyFiles":["local.env"]}""");
+        var sawCopy = false;
+        var engine = Engine(
+            new StubWorker("fixer", async (directory, ct) =>
+            {
+                sawCopy = File.Exists(Path.Combine(directory, "local.env"));
+                await File.WriteAllTextAsync(Path.Combine(directory, "build.txt"), "FIXED\n", ct);
+                return new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero);
+            }),
+            new FakeWorker(Bad("claude")));
+
+        var outcome = await engine.RepairAsync(Request("job-setup", "fixer"), null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.True(sawCopy);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
+    public async Task A_failed_worktree_setup_fails_the_attempt_without_running_the_worker()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_repo.Path, RepoConfigFileName), """{"setupCommand":"exit 1"}""");
+        var ran = false;
+        var engine = Engine(
+            new StubWorker("fixer", (_, _) =>
+            {
+                ran = true;
+                return Task.FromResult(new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero));
+            }),
+            new FakeWorker(Fixer("claude")));
+
+        var outcome = await engine.RepairAsync(Request("job-setup-fail", "fixer"), null, CancellationToken.None);
+
+        Assert.False(ran);
+        Assert.False(outcome.Succeeded);
+        var finished = (await _store.ReadJobAsync("job-setup-fail")).Where(e => e.Type == JobEventTypes.RepairFinished)
+            .Select(e => e.GetPayload<RepairFinished>()).ToList();
+        Assert.NotEmpty(finished);
+        Assert.All(finished, f => Assert.StartsWith("worktree setup failed", f.Reason));
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
+    public async Task A_worker_stuck_in_a_loop_is_stopped_and_the_ladder_goes_on()
+    {
+        var looper = new ScriptedWorker("looper", [.. Enumerable.Repeat(ToolCallLine, 6)], fix: false, hang: true);
+        var engine = Engine(looper, new FakeWorker(Fixer("claude")));
+
+        var outcome = await engine.RepairAsync(Request("job-stuck", "looper"), null, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(2, outcome.RungUsed);
+        var first = (await _store.ReadJobAsync("job-stuck")).First(e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>();
+        Assert.False(first.Succeeded);
+        Assert.StartsWith(WorkerFailures.Stuck, first.Reason);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
+    public async Task The_planned_model_and_effort_of_the_repaired_worker_reach_the_policy()
+    {
+        var engine = Engine(Fixer("fixer"), Bad("claude"));
+        var request = Request("job-model", "fixer") with { Model = "model-x", Effort = "high" };
+
+        var outcome = await engine.RepairAsync(request, null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        var route = (await _store.ReadJobAsync("job-model")).First(e => e.Type == JobEventTypes.RepairStarted).GetPayload<RepairStarted>().Route;
+        Assert.Equal(("model-x", "high"), (route!.PlannedModel, route.PlannedEffort));
+    }
+
+    [Fact]
+    public async Task Process_slots_serialize_repairs()
+    {
+        // A second subtask branch, so two repairs can run at once.
+        const string other = "capataz/job-test/s2";
+        var seed = Path.Combine(_data.Path, "seed2");
+        await _worktrees.CreateBranchWorktreeAsync(_repo.Path, seed, other, _repo.InitialCommit);
+        await File.WriteAllTextAsync(Path.Combine(seed, "build.txt"), "broken\n");
+        await _worktrees.CommitAllAsync(seed, "subtask work");
+        await _worktrees.RemoveWorktreeAsync(_repo.Path, seed);
+
+        var active = 0;
+        var peak = 0;
+        var worker = new StubWorker("slow", async (directory, ct) =>
+        {
+            var now = Interlocked.Increment(ref active);
+            int seen;
+            while ((seen = Volatile.Read(ref peak)) < now && Interlocked.CompareExchange(ref peak, now, seen) != seen) { }
+            await Task.Delay(250, ct);
+            await File.WriteAllTextAsync(Path.Combine(directory, "build.txt"), "FIXED\n", ct);
+            Interlocked.Decrement(ref active);
+            return new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero);
+        });
+        var engine = new RepairEngine(
+            new WorkerRegistry([worker]), new FakeWorker(Bad("claude")), _worktrees, new Verifier(_worktrees), _store, _paths,
+            Options.Create(new CapatazOptions()), slots: new ProcessSlots(1));
+
+        var first = engine.RepairAsync(Request("job-slot-1", "slow"), null, CancellationToken.None);
+        var second = engine.RepairAsync(Request("job-slot-2", "slow") with { SubtaskId = "s2", Branch = other }, null, CancellationToken.None);
+        var outcomes = await Task.WhenAll(first, second).WaitAsync(TestTimeouts.Flow);
+
+        Assert.All(outcomes, o => Assert.True(o.Succeeded));
+        Assert.Equal(1, peak);
+    }
+
+    private const string RepoConfigFileName = ".capataz.json";
+
+    /// <summary>Emits its lines like a CLI would, then optionally writes the fix, or waits until it is stopped.</summary>
+    private sealed class ScriptedWorker(string name, string[] lines, bool fix = false, bool hang = false) : IWorker
+    {
+        public string Name => name;
+
+        public async Task<WorkerResult> RunAsync(
+            string workingDirectory,
+            string prompt,
+            TimeSpan timeLimit,
+            Func<OutputLine, ValueTask> onProgress,
+            CancellationToken cancellationToken,
+            WorkerSettings? settings = null)
+        {
+            foreach (var line in lines)
+                await onProgress(new OutputLine(OutputStream.StdOut, line));
+            if (hang)
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            if (fix)
+                await File.WriteAllTextAsync(Path.Combine(workingDirectory, "build.txt"), "FIXED\n", cancellationToken);
+            return new WorkerResult(0, null, "done", TimedOut: false, Cancelled: false, TimeSpan.Zero);
+        }
     }
 
     private sealed class StubWorker(

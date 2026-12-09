@@ -53,7 +53,8 @@ public class ClaudeWorkerTests
         var args = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions { Model = "sonnet", Lean = true }, "/work/tree");
 
         Assert.Equal("-p", args[0]);
-        Assert.Equal("json", ValueAfter(args, "--output-format"));
+        Assert.Equal("stream-json", ValueAfter(args, "--output-format"));
+        Assert.Contains("--verbose", args);
         Assert.Equal("acceptEdits", ValueAfter(args, "--permission-mode"));
         Assert.Contains("--restricted", args);
         Assert.Equal("Read,Edit,Write,Glob,Grep", ValueAfter(args, "--tools"));

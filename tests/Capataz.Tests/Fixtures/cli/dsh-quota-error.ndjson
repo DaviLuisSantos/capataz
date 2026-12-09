@@ -1,0 +1,6 @@
+{"type":"session","sessionId":"session-f7d34201-682e-48a8-9999-01e6a5abdfab","cwd":"C:/repo"}
+{"type":"status","phase":"turn_start","turn":1}
+{"type":"status","phase":"step_start","turn":1,"step":1}
+{"type":"status","phase":"step_end","turn":1,"step":1}
+{"type":"status","phase":"turn_end","turn":1,"reason":{"kind":"error","error":{"message":"Insufficient Balance (request_id: b35a5f09-cb19-4af5-84da-96f45f47fb86)","code":"QUOTA","status":402}}}
+{"type":"final","sessionId":"session-f7d34201-682e-48a8-9999-01e6a5abdfab","reason":{"kind":"error","error":{"message":"Insufficient Balance (request_id: b35a5f09-cb19-4af5-84da-96f45f47fb86)","code":"QUOTA","status":402}},"text":""}
