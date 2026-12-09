@@ -196,9 +196,9 @@ public sealed class BanditAdvisor(IArmStatsSource source, IOptions<CapatazOption
         if ((UsedBy(quotas, worker.Name) ?? UsedBy(quotas, quotaSource)) is not { } used)
             return 0;
 
-        var range = router.AvoidAtPercent - router.WarnAtPercent;
+        var range = router.AvoidAtPercent - router.EffectiveWarnAtPercent;
         return range > 0
-            ? Math.Clamp((used - router.WarnAtPercent) / range, 0, 1)
+            ? Math.Clamp((used - router.EffectiveWarnAtPercent) / range, 0, 1)
             : used >= router.AvoidAtPercent ? 1 : 0;
     }
 

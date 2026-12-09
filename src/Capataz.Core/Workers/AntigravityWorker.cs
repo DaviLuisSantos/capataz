@@ -9,8 +9,11 @@ namespace Capataz.Core.Workers;
 /// and the tokens. The tail of stderr explains a run that produced nothing.
 /// </summary>
 public sealed class AntigravityWorker(string name, AntigravityOptions options, AntigravityProfileOptions profile)
-    : IWorker, IExecutableWorker
+    : IWorker, IExecutableWorker, IWorkerDefaults
 {
+    public string? DefaultModel => profile.Model;
+    public string? DefaultEffort => profile.Effort;
+
     private const int FinalMessageLines = 40;
     private const int ErrorTailLines = 5;
     private const int ErrorTailChars = 600;

@@ -366,7 +366,7 @@ public sealed class JobService(
             IReadOnlyList<string> names, bool autoWorkers) =>
             SuggestAsync(
                 new AdvisorInput(request.Prompt!, conversation?.Text, [], read, previousWorker, At: now, Price: settings.Dsh.Price),
-                names, autoWorkers, settings.Router.WarnAtPercent, routingTokens, Eligible, ct);
+                names, autoWorkers, settings.Router.EffectiveWarnAtPercent, routingTokens, Eligible, ct);
 
         // Recorded over every worker, even when the request names some: it is compared with what was chosen.
         var advice = advising

@@ -50,7 +50,10 @@ public sealed class ScopedArmStats
         {
             var weight = ArmStatistics.Decay(now - o.At, halfLifeDays);
             var arm = Normalize(o.ArmId);
-            string[] scopes = ["global", $"kind:{o.TaskKind}", $"repo:{o.RepoKey}|kind:{o.TaskKind}"];
+            // A throwaway repository (bench, e2e) says nothing about the others.
+            string[] scopes = ArmStatistics.IsTempRepo(o.RepoKey)
+                ? [$"repo:{o.RepoKey}|kind:{o.TaskKind}"]
+                : ["global", $"kind:{o.TaskKind}", $"repo:{o.RepoKey}|kind:{o.TaskKind}"];
             foreach (var scope in scopes)
             {
                 var key = (arm, Normalize(scope));
@@ -72,16 +75,40 @@ public sealed class ScopedArmStats
         return stats;
     }
 
-    /// <summary>(0, 0) for an arm or scope never observed.</summary>
-    public (double S, double F) Get(string armId, string scope) =>
-        _counts.GetValueOrDefault((Normalize(armId), Normalize(scope)));
+    /// <summary>
+    /// (0, 0) for an arm or scope never observed. A "worker:model" arm without a run of its own in the scope reads the
+    /// runs of the worker whose model was not recorded, so a model new to the log does not start from the prior alone.
+    /// </summary>
+    public (double S, double F) Get(string armId, string scope)
+    {
+        var arm = Normalize(armId);
+        var key = Normalize(scope);
+        if (_counts.TryGetValue((arm, key), out var own))
+            return own;
+        return Fallback(arm) is { } worker ? _counts.GetValueOrDefault((worker, key)) : default;
+    }
 
-    /// <summary>Weighted mean over the runs that report a cost; 0 without any.</summary>
+    /// <summary>Weighted mean over the runs that report a cost; 0 without any. Falls back like <see cref="Get"/>.</summary>
     public double MeanCostUsd(string armId) =>
-        _totals.TryGetValue(Normalize(armId), out var t) && t.CostWeight > 0 ? t.Cost / t.CostWeight : 0;
+        TotalsOf(armId) is { CostWeight: > 0 } t ? t.Cost / t.CostWeight : 0;
 
     public double MeanDurationSec(string armId) =>
-        _totals.TryGetValue(Normalize(armId), out var t) && t.DurationWeight > 0 ? t.DurationSec / t.DurationWeight : 0;
+        TotalsOf(armId) is { DurationWeight: > 0 } t ? t.DurationSec / t.DurationWeight : 0;
+
+    private Totals? TotalsOf(string armId)
+    {
+        var arm = Normalize(armId);
+        if (_totals.TryGetValue(arm, out var own))
+            return own;
+        return Fallback(arm) is { } worker && _totals.TryGetValue(worker, out var shared) ? shared : null;
+    }
+
+    /// <summary>The bare worker of a "worker:model" arm; null for an arm that already is one.</summary>
+    private static string? Fallback(string arm)
+    {
+        var (worker, model) = ArmIds.Parse(arm);
+        return model is null ? null : worker;
+    }
 
     private static string Normalize(string value) => value.ToLowerInvariant();
 }
@@ -104,6 +131,15 @@ public static class ArmStatistics
         var center = (p + z2 / (2 * n)) / denominator;
         var half = z * Math.Sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / denominator;
         return (Math.Clamp(center - half, 0, 1), Math.Clamp(center + half, 0, 1));
+    }
+
+    /// <summary>True for a repository key under the system's temporary folder.</summary>
+    public static bool IsTempRepo(string repoKey)
+    {
+        if (string.IsNullOrWhiteSpace(repoKey) || !Path.IsPathFullyQualified(repoKey))
+            return false;
+        var temp = RepoKey(Path.GetTempPath());
+        return temp.Length > 0 && repoKey.StartsWith(temp + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Full path, lower case, without a trailing separator.</summary>
