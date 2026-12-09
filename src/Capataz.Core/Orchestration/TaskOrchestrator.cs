@@ -125,7 +125,8 @@ public sealed class TaskOrchestrator(
             }
         }
 
-        await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name)).ConfigureAwait(false);
+        await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name, WorkerValues.Clean(state.Model) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
+            WorkerValues.Clean(state.Effort) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultEffort))).ConfigureAwait(false);
         WorkerResult result;
         var activities = new WorkerActivityParser();
         var stuckOptions = options?.Value.StuckDetection ?? new StuckDetectionOptions();

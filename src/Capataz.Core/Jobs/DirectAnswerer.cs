@@ -274,7 +274,9 @@ public sealed class DirectAnswerer(
         RouteResolution route, CancellationToken ct)
     {
         using var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
-        await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name)).ConfigureAwait(false);
+        await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name,
+            WorkerValues.Clean(route.Model) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
+            WorkerValues.Clean(route.Effort) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultEffort))).ConfigureAwait(false);
 
         void Publish(string type, object payload) =>
             hub.Publish(StreamEvent.Transient(taskId, type, time.GetUtcNow(), payload, jobId, SubtaskId));

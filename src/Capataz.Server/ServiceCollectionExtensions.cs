@@ -110,7 +110,8 @@ public static class ServiceCollectionExtensions
                 ["antigravity"] = sp.GetRequiredService<AntigravityUsageReader>(),
             },
             sp.GetRequiredService<IWorkerHistory>(),
-            sp.GetRequiredService<IOptions<CapatazOptions>>().Value));
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value,
+            new QuotaLog(sp.GetRequiredService<IEventStore>())));
         // The auth/billing openings survive a restart, in a file next to the database.
         services.AddSingleton<IHealthStore>(sp =>
             new FileHealthStore(Path.Combine(sp.GetRequiredService<DataPaths>().Root, "health.json")));

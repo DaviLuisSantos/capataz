@@ -28,6 +28,8 @@ public static class EventTypes
     public const string TaskCompleted = "task.completed";
     public const string TaskFailed = "task.failed";
     public const string TaskCancelled = "task.cancelled";
+    /// <summary>A subscription usage reading, in the stream "quota" (not a task).</summary>
+    public const string QuotaRead = "quota.read";
 
     // Non-durable, streamed only.
     public const string WorkerOutput = "worker.output";
@@ -67,7 +69,8 @@ public sealed record WorktreeSetupFinished(
     long DurationMs,
     string? Error = null);
 
-public sealed record WorkerStarted(string Worker);
+/// <summary>Model and Effort are the ones the run really uses (the task's, else the worker's own default); null when unknown.</summary>
+public sealed record WorkerStarted(string Worker, string? Model = null, string? Effort = null);
 
 /// <summary>Ephemeral partial answer text. Reset = true discards the draft (a new attempt starts).</summary>
 public sealed record AnswerDelta(string Text, bool Reset = false);

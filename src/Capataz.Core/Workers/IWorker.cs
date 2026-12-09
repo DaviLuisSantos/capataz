@@ -21,6 +21,19 @@ public interface IWorker
         WorkerSettings? settings = null);
 }
 
+/// <summary>The model and effort a worker uses when a run asks for none; null when it leaves them to its CLI.</summary>
+public interface IWorkerDefaults
+{
+    string? DefaultModel { get; }
+    string? DefaultEffort { get; }
+}
+
+public static class WorkerValues
+{
+    /// <summary>The trimmed value, or null when there is none.</summary>
+    public static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+}
+
 /// <summary>Per-run overrides of the worker's model and effort; null keeps the worker's configuration.</summary>
 public sealed record WorkerSettings(string? Model = null, string? Effort = null);
 

@@ -9,8 +9,11 @@ namespace Capataz.Core.Workers;
 /// read only from Antigravity's stream-json events; cost is unknown. The tail of stderr explains a run that produced
 /// nothing.
 /// </summary>
-public sealed partial class CommandWorker(string name, CommandWorkerOptions options) : IWorker, IExecutableWorker
+public sealed partial class CommandWorker(string name, CommandWorkerOptions options) : IWorker, IExecutableWorker, IWorkerDefaults
 {
+    public string? DefaultModel => options.Model;
+    public string? DefaultEffort => null;
+
     private const int FinalMessageLines = 40;
     private const int ErrorTailLines = 5;
     private const int ErrorTailChars = 600;

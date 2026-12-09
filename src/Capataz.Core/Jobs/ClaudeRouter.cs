@@ -58,7 +58,7 @@ public sealed class ClaudeRouter(
                     "--safe-mode", "--no-session-persistence",
                 ],
                 WorkingDirectory = RealPath.Resolve(request.RepoPath),
-                StandardInput = BuildPrompt(request, candidates, signalled, options.WarnAtPercent),
+                StandardInput = BuildPrompt(request, candidates, signalled, options.EffectiveWarnAtPercent),
                 Environment = ClaudeEnvironment.Overrides(),
             };
 
@@ -126,7 +126,7 @@ public sealed class ClaudeRouter(
 
         try
         {
-            var prompt = BuildPrompt(request, candidates, signalled, options.WarnAtPercent);
+            var prompt = BuildPrompt(request, candidates, signalled, options.EffectiveWarnAtPercent);
             var (decision, fbUsage, fbError) = fb == "codex"
                 ? await RunCodexFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false)
                 : isAgy
