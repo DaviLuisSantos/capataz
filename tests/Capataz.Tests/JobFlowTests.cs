@@ -272,6 +272,44 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
+    public async Task Cancelling_during_the_integration_leaves_no_integration_branch_and_no_worktree()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        Lead.Enqueue(P(S("A", "fake-a"), S("B", "fake-b")));
+
+        // Fast on each subtask (each has only its own file), slow on the integration commit, which has both.
+        var slowOnIntegration = OperatingSystem.IsWindows()
+            ? "if exist a.txt if exist b.txt ping -n 120 127.0.0.1 >nul"
+            : "if [ -f a.txt ] && [ -f b.txt ]; then sleep 120; fi";
+        var created = await CreateJobAsync(repo.Path, ["fake-a", "fake-b"], PassingBuild, testCommand: slowOnIntegration);
+        await _client.WaitForJobAsync(created.Id, j => j.IntegrationBranch is not null);
+        Assert.Equal(HttpStatusCode.Accepted, (await _client.PostAsync($"/jobs/{created.Id}/cancel", null)).StatusCode);
+        var job = await _client.WaitForJobTerminalAsync(created.Id);
+        Assert.Equal(JobStatus.Cancelled, job.Status);
+
+        var integration = JobIntegrator.BranchName(created.Id);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        List<string> leakedWorktrees;
+        string branches;
+        while (true)
+        {
+            var worktreeList = await repo.Git.RunCheckedAsync(repo.Path, ["worktree", "list", "--porcelain"]);
+            leakedWorktrees = worktreeList.Replace("\r", "").Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
+                .Where(block => !block.Contains("branch refs/heads/main") && !block.Contains("\ndetached"))
+                .ToList();
+            branches = (await repo.Git.RunCheckedAsync(repo.Path, ["branch", "--list", integration])).Trim();
+            if ((leakedWorktrees.Count == 0 && branches.Length == 0) || DateTime.UtcNow > deadline)
+                break;
+            await Task.Delay(200);
+        }
+
+        Assert.Empty(leakedWorktrees);
+        Assert.Equal("", branches);
+        // The completed subtask branches stay: a resume reuses them.
+        Assert.NotEqual("", (await repo.Git.RunCheckedAsync(repo.Path, ["branch", "--list", JobScheduler.BranchName(created.Id, "A")])).Trim());
+    }
+
+    [Fact]
     public async Task A_test_command_whose_program_is_missing_fails_before_the_lead()
     {
         using var repo = await TempGitRepo.CreateAsync();

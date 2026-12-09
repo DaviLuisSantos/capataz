@@ -279,6 +279,23 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_repair_attempt_records_the_quota_delta_of_its_call()
+    {
+        var quota = new Capataz.Core.Budget.QuotaDelta("claude", 0.30, 0.34, 0.05, 0.06, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow);
+        var engine = Engine(
+            new StubWorker("metered", (_, _) => Task.FromResult(
+                new WorkerResult(0, null, "Nothing to do.", TimedOut: false, Cancelled: false, TimeSpan.Zero, Quota: quota))),
+            new FakeWorker(Bad("claude")));
+
+        await engine.RepairAsync(Request("job-quota", "metered"), null, CancellationToken.None);
+
+        var first = (await _store.ReadJobAsync("job-quota")).First(e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>();
+        Assert.Equal("metered", first.Worker);
+        Assert.Equal(quota, first.Quota);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
     public async Task Worker_exception_is_a_failed_attempt()
     {
         var engine = Engine(
