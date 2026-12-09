@@ -11,10 +11,15 @@ namespace Capataz.Tests;
 /// <summary>The task runner shares the process slots with the auxiliary processes (repair, direct answer, critic).</summary>
 public class TaskRunnerSlotsTests
 {
-    /// <summary>A fake worker that counts how many runs overlap.</summary>
-    private sealed class ProbeWorker() : IWorker
+    /// <summary>
+    /// A fake worker that counts how many runs overlap. With <paramref name="waitForPeer"/>, a run waits (up to the flow
+    /// timeout) for a second one to start before finishing, so the overlap does not depend on how long a worktree takes to
+    /// create on this machine.
+    /// </summary>
+    private sealed class ProbeWorker(bool waitForPeer = false) : IWorker
     {
         private readonly FakeWorker _inner = new(new FakeWorkerOptions { Delay = TimeSpan.FromMilliseconds(300) });
+        private readonly TaskCompletionSource _peer = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _running;
         private int _started;
         private int _peak;
@@ -31,8 +36,12 @@ public class TaskRunnerSlotsTests
             var now = Interlocked.Increment(ref _running);
             int seen;
             while ((seen = Volatile.Read(ref _peak)) < now && Interlocked.CompareExchange(ref _peak, now, seen) != seen) { }
+            if (now >= 2)
+                _peer.TrySetResult();
             try
             {
+                if (waitForPeer)
+                    await _peer.Task.WaitAsync(TestTimeouts.Flow, cancellationToken);
                 return await _inner.RunAsync(workingDirectory, prompt, timeLimit, onProgress, cancellationToken, settings);
             }
             finally
@@ -53,9 +62,9 @@ public class TaskRunnerSlotsTests
         public required TaskRunner Runner { get; init; }
         public required ProcessSlots Slots { get; init; }
 
-        public static async Task<Rig> CreateAsync(CoreHarness harness, int slots, int loops)
+        public static async Task<Rig> CreateAsync(CoreHarness harness, int slots, int loops, bool waitForPeer = false)
         {
-            var worker = new ProbeWorker();
+            var worker = new ProbeWorker(waitForPeer);
             var registry = new WorkerRegistry([worker]);
             var queue = new TaskQueue();
             var orchestrator = new TaskOrchestrator(
@@ -139,7 +148,7 @@ public class TaskRunnerSlotsTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var harness = await CoreHarness.CreateAsync();
-        await using var rig = await Rig.CreateAsync(harness, slots: 0, loops: 2);
+        await using var rig = await Rig.CreateAsync(harness, slots: 0, loops: 2, waitForPeer: true);
 
         var first = await rig.CreateTaskAsync(repo);
         var second = await rig.CreateTaskAsync(repo);
