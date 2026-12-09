@@ -94,7 +94,9 @@ public sealed record WaveVerified(
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError, RouteResolution? Route = null);
 
-public sealed record LeadUsage(TokenUsage? Tokens, decimal? CostUsd, long DurationMs, string? Model, bool Lean, int? Turns = null, string? Provider = null);
+/// <param name="Quota">How the lead's call moved the Claude subscription windows; null when its stream had no rate_limit_event.</param>
+public sealed record LeadUsage(TokenUsage? Tokens, decimal? CostUsd, long DurationMs, string? Model, bool Lean, int? Turns = null, string? Provider = null,
+    Capataz.Core.Budget.QuotaDelta? Quota = null);
 
 /// <param name="CacheKey">Identifies the request the plan answers (see <see cref="PlanCache"/>); null on older events.</param>
 /// <param name="ReusedFrom">
@@ -192,7 +194,9 @@ public sealed record RepairFinished(
     TokenUsage? Tokens,
     decimal? CostUsd,
     long DurationMs,
-    string? Reason);
+    string? Reason,
+    // How the attempt moved the subscription windows (Claude only, null when its stream had no rate_limit_event).
+    Capataz.Core.Budget.QuotaDelta? Quota = null);
 
 /// <summary><paramref name="Value"/>: the expected-value reckoning that skipped rung 1, when that is why.</summary>
 public sealed record EscalationStarted(string Target, int FromRung, int ToRung, string Worker, RepairValue? Value = null);

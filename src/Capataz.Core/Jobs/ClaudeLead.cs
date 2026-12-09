@@ -51,23 +51,25 @@ public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetr
 
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
+        using var call = telemetry?.BeginCall("claude");
         var result = await ProcessRunner.RunAsync(
             spec,
             async line =>
             {
                 (line.Stream == OutputStream.StdOut ? stdout : stderr).AppendLine(line.Text);
                 if (line.Stream != OutputStream.StdOut) return;
-                ClaudeWorker.ReportRateLimit(telemetry, line.Text);
+                ClaudeWorker.ReportRateLimit(call, line.Text);
                 if (request.OnLine is { } onLine) await onLine(line.Text).ConfigureAwait(false);
             },
             TimeSpan.FromSeconds(options.TimeoutSeconds),
             ct).ConfigureAwait(false);
 
         var ms = (long)result.Duration.TotalMilliseconds;
-        if (result.Cancelled) return Fail("Lead was cancelled.", ms, model);
-        if (result.TimedOut) return Fail($"Lead timed out after {options.TimeoutSeconds}s.", ms, model);
+        var quota = call?.Delta;
+        if (result.Cancelled) return WithQuota(Fail("Lead was cancelled.", ms, model), quota);
+        if (result.TimedOut) return WithQuota(Fail($"Lead timed out after {options.TimeoutSeconds}s.", ms, model), quota);
 
-        return Parse(stdout.ToString(), result.ExitCode, stderr.ToString(), ms, options.Lean, model);
+        return WithQuota(Parse(stdout.ToString(), result.ExitCode, stderr.ToString(), ms, options.Lean, model), quota);
     }
 
     /// <summary>Parses the result line of `claude -p --output-format stream-json` or the single JSON of `json`.</summary>
@@ -138,6 +140,9 @@ public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetr
             turns = n;
         return new LeadUsage(tokens, cost, duration, model, lean, turns, "claude");
     }
+
+    private static LeadResult WithQuota(LeadResult result, QuotaDelta? quota) =>
+        quota is null ? result : result with { Usage = result.Usage with { Quota = quota } };
 
     private static string Clip(string? s)
     {
