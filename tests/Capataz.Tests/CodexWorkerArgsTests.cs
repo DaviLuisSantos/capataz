@@ -1,3 +1,5 @@
+using Capataz.Core.Orchestration;
+using Capataz.Core.Tasks;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 
@@ -73,5 +75,46 @@ public class CodexWorkerArgsTests
 
         Assert.Equal(2, result.ExitCode);
         Assert.Equal("boom", result.ErrorTail);
+    }
+
+    [Fact]
+    public void A_session_does_not_change_the_exec_arguments()
+    {
+        Assert.Equal(
+            CodexWorker.BuildArguments("/w", new WorkerSettings("some-model")),
+            CodexWorker.BuildArguments("/w", new WorkerSettings("some-model", Session: "job-1")));
+    }
+
+    private static TaskState TaskFor(string? jobId, string? model = null) => new()
+    {
+        Id = "t1", RepoPath = "/r", Prompt = "p", Worker = "codex", BaseRef = "HEAD", BaseCommit = "abc",
+        JobId = jobId, Model = model,
+    };
+
+    [Fact]
+    public void Only_a_codex_worker_on_the_app_server_gets_the_job_as_its_session()
+    {
+        var exec = new CodexWorker(new CodexWorkerOptions());
+        var appServer = new CodexWorker(new CodexWorkerOptions { UseAppServer = true },
+            appServer: new CodexAppServerClient("does-not-exist", TimeSpan.FromMinutes(1)));
+        var noReuse = new CodexWorker(new CodexWorkerOptions { UseAppServer = true, ReuseThreads = false },
+            appServer: new CodexAppServerClient("does-not-exist", TimeSpan.FromMinutes(1)));
+
+        Assert.Null(TaskOrchestrator.SettingsFor(exec, TaskFor("job-1")));
+        Assert.Equal(new WorkerSettings("m"), TaskOrchestrator.SettingsFor(exec, TaskFor("job-1", "m")));
+        Assert.Equal(new WorkerSettings(Session: "job-1"), TaskOrchestrator.SettingsFor(appServer, TaskFor("job-1")));
+        Assert.Null(TaskOrchestrator.SettingsFor(appServer, TaskFor(null)));
+        Assert.Null(TaskOrchestrator.SettingsFor(noReuse, TaskFor("job-1")));
+    }
+
+    [Fact]
+    public void Codex_models_are_empty_by_default_and_configurable()
+    {
+        var options = new Capataz.Core.CapatazOptions();
+        Assert.Empty(WorkerDefaults.Resolve("codex", options).Models);
+
+        options.Workers["codex"] = new Capataz.Core.WorkerEntryOptions { Models = ["cheap-model", "big-model"] };
+
+        Assert.Equal(["cheap-model", "big-model"], WorkerDefaults.Resolve("codex", options).Models);
     }
 }

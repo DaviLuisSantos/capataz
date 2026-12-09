@@ -27,6 +27,11 @@ public static class RepoMap
     private const int RankChunk = 100;
     private const int FocusFileBoost = 1000;
     private const int FocusSymbolBoost = 500;
+    private const int MaxSignatureChars = 160;
+    private const string SignatureIndent = "  ";
+
+    /// <summary>A listed symbol: its short name ("class Svc"), its declaration line and whether it takes part in the reference rank.</summary>
+    private sealed record Symbol(string Name, string Signature, bool Ranked);
 
     private readonly record struct MapKey(string Repo, string Commit, int MaxChars, bool Symbols);
 
@@ -35,7 +40,7 @@ public static class RepoMap
     {
         public required List<(string Dir, List<string> Files)> Dirs { get; init; }
         public required int Total { get; init; }
-        public required SortedDictionary<string, List<string>> Symbols { get; init; }
+        public required SortedDictionary<string, List<Symbol>> Symbols { get; init; }
         public required Dictionary<string, int> Refs { get; init; }
         public string? Default { get; set; }
     }
@@ -108,7 +113,7 @@ public static class RepoMap
             return null;
 
         var dirs = groups.Select(g => (g.Key, g.Value)).ToList();
-        var perFile = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+        var perFile = new SortedDictionary<string, List<Symbol>>(StringComparer.Ordinal);
         var refs = new Dictionary<string, int>(StringComparer.Ordinal);
 
         // The outline only exists when every file line fits, which does not depend on the order of the lines.
@@ -148,12 +153,12 @@ public static class RepoMap
     }
 
     private static async Task CollectSymbolsAsync(
-        SortedDictionary<string, List<string>> perFile, Dictionary<string, int> refs,
+        SortedDictionary<string, List<Symbol>> perFile, Dictionary<string, int> refs,
         GitClient git, string repo, string commit, IReadOnlyList<string> present, CancellationToken ct)
     {
         var languages = Languages.Where(l => present.Contains(l.Name)).ToList();
         var results = await RunLimitedAsync(
-            languages.Select(lang => (Func<Task<Dictionary<string, List<string>>>>)(() => GrepLanguageAsync(git, repo, commit, lang, ct))).ToList(),
+            languages.Select(lang => (Func<Task<Dictionary<string, List<Symbol>>>>)(() => GrepLanguageAsync(git, repo, commit, lang, ct))).ToList(),
             MaxParallelGreps, ct).ConfigureAwait(false);
 
         foreach (var found in results)
@@ -163,10 +168,10 @@ public static class RepoMap
         await RankByReferencesAsync(perFile, refs, git, repo, commit, languages, ct).ConfigureAwait(false);
     }
 
-    private static async Task<Dictionary<string, List<string>>> GrepLanguageAsync(
+    private static async Task<Dictionary<string, List<Symbol>>> GrepLanguageAsync(
         GitClient git, string repo, string commit, Language lang, CancellationToken ct)
     {
-        var found = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var found = new Dictionary<string, List<Symbol>>(StringComparer.Ordinal);
         GitResult result;
         try
         {
@@ -201,16 +206,42 @@ public static class RepoMap
             var path = row[..first].Replace('\\', '/');
             if (path.Split('/').SkipLast(1).Any(IgnoredDirs.Contains))
                 continue;
-            var symbol = lang.Extract(row[(second + 1)..]);
-            if (symbol is null)
+            var text = row[(second + 1)..];
+            if (lang.Extract(text) is not { } symbol)
                 continue;
             if (!found.TryGetValue(path, out var list))
                 found[path] = list = [];
-            if (list.Count < MaxSymbolsPerFile && !list.Contains(symbol))
-                list.Add(symbol);
+            if (list.Count < MaxSymbolsPerFile && !list.Any(s => s.Name == symbol.Name))
+                list.Add(new Symbol(symbol.Name, symbol.Signature ?? Signature(text), symbol.Ranked));
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// The declaration line reduced to one line: no body, no trailing <c>{</c>, <c>;</c> or <c>:</c>, whitespace collapsed,
+    /// capped at <see cref="MaxSignatureChars"/>.
+    /// </summary>
+    public static string Signature(string line)
+    {
+        var text = Regex.Replace(line.Trim(), @"\s+", " ");
+        var depth = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c is '(' or '[')
+                depth++;
+            else if (c is ')' or ']')
+                depth = Math.Max(0, depth - 1);
+            else if (depth == 0 && (c == '{' || (c == '=' && i + 1 < text.Length && text[i + 1] == '>')))
+            {
+                text = text[..i];
+                break;
+            }
+        }
+
+        text = text.TrimEnd().TrimEnd(';', ':', '=').TrimEnd();
+        return text.Length <= MaxSignatureChars ? text : text[..(MaxSignatureChars - 3)].TrimEnd() + "...";
     }
 
     /// <summary>The identifier of a declaration symbol such as "class Svc"; null for endpoints and names too short to search for.</summary>
@@ -225,14 +256,16 @@ public static class RepoMap
     /// the score of a file is how many other files cite its symbols.
     /// </summary>
     private static async Task RankByReferencesAsync(
-        SortedDictionary<string, List<string>> perFile, Dictionary<string, int> refs,
+        SortedDictionary<string, List<Symbol>> perFile, Dictionary<string, int> refs,
         GitClient git, string repo, string commit, IReadOnlyList<Language> languages, CancellationToken ct)
     {
         var owners = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var (path, list) in perFile)
             foreach (var symbol in list)
             {
-                var id = Identifier(symbol);
+                if (!symbol.Ranked)
+                    continue;
+                var id = Identifier(symbol.Name);
                 if (id is null)
                     continue;
                 if (!owners.TryGetValue(id, out var files))
@@ -356,11 +389,11 @@ public static class RepoMap
         return stem.Length >= 3 && focus.Words.Contains(stem) ? FocusFileBoost : 0;
     }
 
-    private static int SymbolBoost(FocusTerms? focus, string symbol)
+    private static int SymbolBoost(FocusTerms? focus, Symbol symbol)
     {
         if (focus is null)
             return 0;
-        var id = Identifier(symbol);
+        var id = Identifier(symbol.Name);
         return id is not null && focus.Words.Contains(id.ToLowerInvariant()) ? FocusSymbolBoost : 0;
     }
 
@@ -413,8 +446,11 @@ public static class RepoMap
         var first = true;
         foreach (var (path, symbolsOfFile, _, _, _) in entries)
         {
-            var line = $"{path}: {string.Join(", ", symbolsOfFile)}";
+            // One signature per line when it fits; otherwise the names only, so the budget reaches more files.
             var header = first ? "Public symbols:\n".Length : 0;
+            var line = WithSignatures(path, symbolsOfFile);
+            if (sb.Length + header + line.Length + 1 > maxChars)
+                line = $"{path}: {string.Join(", ", symbolsOfFile.Select(s => s.Name))}";
             if (sb.Length + header + line.Length + 1 > maxChars)
                 break;
             if (first)
@@ -427,9 +463,23 @@ public static class RepoMap
         }
     }
 
-    private sealed record Language(string Name, string[] Extensions, string GitPattern, Func<string, string?> Extract);
+    private static string WithSignatures(string path, IReadOnlyList<Symbol> symbols)
+    {
+        var sb = new StringBuilder(path).Append(':');
+        foreach (var symbol in symbols)
+            sb.Append('\n').Append(SignatureIndent).Append(symbol.Signature);
+        return sb.ToString();
+    }
 
-    private static Func<string, string?> FirstMatch(params Regex[] patterns) => text =>
+    /// <summary>What a language extracts from a matching line: the short name, an explicit signature (null = the line itself) and whether it is ranked.</summary>
+    private readonly record struct Extracted(string Name, string? Signature = null, bool Ranked = true);
+
+    private sealed record Language(string Name, string[] Extensions, string GitPattern, Func<string, Extracted?> Extract);
+
+    private static Func<string, Extracted?> FirstMatch(params Regex[] patterns) => text =>
+        FirstName(text, patterns) is { } name ? new Extracted(name) : null;
+
+    private static string? FirstName(string text, params Regex[] patterns)
     {
         foreach (var pattern in patterns)
         {
@@ -439,25 +489,39 @@ public static class RepoMap
         }
 
         return null;
-    };
+    }
 
     private static Regex Rx(string pattern) => new(pattern, RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    private static string? CsharpEndpoint(string text)
+    private static Extracted? Csharp(string text)
     {
-        var m = CsEndpoint.Match(text);
-        return m.Success ? $"{m.Groups[1].Value.ToUpperInvariant()} {m.Groups[2].Value}" : null;
+        var endpoint = CsEndpoint.Match(text);
+        if (endpoint.Success)
+        {
+            var route = $"{endpoint.Groups[1].Value.ToUpperInvariant()} {endpoint.Groups[2].Value}";
+            return new Extracted(route, route);
+        }
+
+        if (FirstName(text, CsDeclaration) is { } declaration)
+            return new Extracted(declaration);
+
+        // Public methods add a signature to the outline but stay out of the reference rank (their names are too common).
+        var method = CsMethod.Match(text);
+        return method.Success ? new Extracted("method " + method.Groups[1].Value, Ranked: false) : null;
     }
 
     private static readonly Regex CsEndpoint = Rx(@"\.Map(Get|Post|Put|Delete|Patch)\(\s*""([^""]+)""");
 
-    private static readonly Func<string, string?> CsDeclaration = FirstMatch(Rx(
-        @"^\s*(?:public|internal)\s+(?:(?:static|sealed|abstract|partial|readonly|unsafe|file)\s+)*(class|interface|record\s+struct|record|enum|struct)\s+(\w+)"));
+    private static readonly Regex CsDeclaration = Rx(
+        @"^\s*(?:public|internal)\s+(?:(?:static|sealed|abstract|partial|readonly|unsafe|file)\s+)*(class|interface|record\s+struct|record|enum|struct)\s+(\w+)");
+
+    private static readonly Regex CsMethod = Rx(
+        @"^\s*public\s+(?:[\w<>\[\],.?]+\s+)+?(\w+)\s*(?:<[^()]*>)?\(");
 
     private static readonly Language[] Languages =
     [
         new("cs", [".cs"], @"^[[:space:]]*(public|internal)[[:space:]]|\.Map(Get|Post|Put|Delete|Patch)\(",
-            text => CsharpEndpoint(text) ?? CsDeclaration(text)),
+            Csharp),
         new("ts", [".ts", ".tsx", ".js", ".jsx"], @"^export[[:space:]]",
             FirstMatch(Rx(@"^export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(class|interface|enum|type|function\*?|const)\s+(\w+)"))),
         new("py", [".py"], @"^(class|def|async def)[[:space:]]",

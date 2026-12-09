@@ -35,7 +35,11 @@ public static class WorkerValues
 }
 
 /// <summary>Per-run overrides of the worker's model and effort; null keeps the worker's configuration.</summary>
-public sealed record WorkerSettings(string? Model = null, string? Effort = null);
+/// <param name="Session">
+/// Identity of the job the run belongs to. A worker that keeps conversations (Codex app-server) may continue the
+/// previous run of the same session in the same folder instead of starting over; null = always a fresh run.
+/// </param>
+public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null);
 
 public sealed record WorkerResult(
     int ExitCode,
