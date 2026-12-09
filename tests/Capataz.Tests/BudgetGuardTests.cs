@@ -28,6 +28,21 @@ public class BudgetGuardTests
     }
 
     [Fact]
+    public async Task Money_spent_counts_only_paid_workers_inside_the_period()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.WorkerAsync("a", "t0", "dsh", 10, 10, 0.30m, 100, UsageEnv.Utc(2026, 3, 10));
+        await env.WorkerAsync("b", "t1", "dsh", 10, 10, 0.20m, 100, UsageEnv.Utc(2026, 3, 9));
+        await env.WorkerAsync("c", "t2", "codex", 10, 10, 5m, 100, UsageEnv.Utc(2026, 3, 10));
+        env.Time.Now = Now;
+        var guard = Guard(env, _ => { });
+
+        var spent = await guard.MoneySpentAsync(UsageEnv.Utc(2026, 3, 10), UsageEnv.Utc(2026, 3, 11), default);
+
+        Assert.Equal(0.30m, spent);
+    }
+
+    [Fact]
     public async Task Exceeding_the_money_limit_swaps_a_paid_worker_for_a_subscription_one()
     {
         using var env = await UsageEnv.CreateAsync(Now);

@@ -182,6 +182,15 @@ public sealed class BudgetGuard(
             moneyBlocked, claudeBlocked);
     }
 
+    public async Task<decimal> MoneySpentAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        var events = await store.ReadByTypesAsync(UsageCollector.UsageTypes, from, to, ct).ConfigureAwait(false);
+        var started = await store.ReadByTypesAsync([EventTypes.WorkerStarted], from.AddDays(-2), to, ct).ConfigureAwait(false);
+        return UsageCollector.Collect(events, started, options.Value)
+            .Where(u => u.IsMoney && u.At >= from && u.At < to)
+            .Sum(u => u.CostUsd);
+    }
+
     private async Task<List<UsageRecord>> LoadAsync(DateTimeOffset now, CancellationToken ct)
     {
         var from = UsageCollector.MonthStart(now);

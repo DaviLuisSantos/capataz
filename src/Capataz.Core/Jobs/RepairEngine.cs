@@ -16,7 +16,9 @@ namespace Capataz.Core.Jobs;
 
 /// <summary>
 /// Repairs a failed subtask or integration in two rungs: first with a cheap worker, then with the escalation worker
-/// (Claude); <see cref="IModelPolicy"/> decides who runs each attempt and when a rung stops. Each attempt runs in a fresh
+/// (Claude); <see cref="IModelPolicy"/> decides who runs each attempt and when a rung stops. With
+/// <c>Repair.RaceAfterRung2</c>, a subtask that the escalation could not repair either gets a race of two workers of
+/// different model families (rung 3, see <see cref="RaceRung"/>). Each attempt runs in a fresh
 /// worktree on the branch being repaired; the backend commits, and the original verify command decides success.
 /// A failed attempt that was committed stays on the branch, so the next attempt continues from there; except, with
 /// <c>Repair.CleanCrossFamilyReset</c>, when the next attempt is of another model family: the branch goes back to where
@@ -39,8 +41,12 @@ public sealed class RepairEngine(
     IModelPolicy? policy = null,
     IWorkerHealth? health = null,
     ProcessSlots? slots = null,
-    TaskEventHub? hub = null) : IRepairEngine
+    TaskEventHub? hub = null,
+    IWorkerCatalog? catalog = null) : IRepairEngine
 {
+    /// <summary>The rung of the race run when a subtask's escalation failed too (<c>Repair.RaceAfterRung2</c>).</summary>
+    public const int RaceRung = 3;
+
     private const string NeedsHuman = "needs_human";
     private const string CancelledReason = "cancelled";
     private const int MaxDiagnosticDiffChars = 12_000;
@@ -87,6 +93,7 @@ public sealed class RepairEngine(
         var rung1Name = request.RepairedWorkerName;
         var attemptedRung1 = new List<string>();
         var deniedRung1 = new List<string>();
+        RepairValue? skippedBy = null;
         for (var attempt = 1; ; attempt++)
         {
             var excluded = attempt > o.Repair.Rung1Attempts ? attemptedRung1 : deniedRung1;
@@ -96,11 +103,15 @@ public sealed class RepairEngine(
                 1, attempt, rung1Name, repaired ? request.Model : null, repaired ? request.Effort : null,
                 excluded.Count > 0 ? excluded : null).ConfigureAwait(false);
             if (!choice.Proceed)
+            {
+                skippedBy = choice.Value is { SkipRung1: true } ? choice.Value : null;
                 break;
+            }
 
             rung1Name = choice.Route.Worker;
             run.RungUsed = 1;
-            var outcome = await RunAttemptAsync(request, target, trigger, 1, attempt, choice.Route, workers.Find(rung1Name), run, o, log, ct).ConfigureAwait(false);
+            var outcome = await RunAttemptAsync(
+                request, target, trigger, 1, attempt, choice.Route, workers.Find(rung1Name), run, o, log, ct, choice.Value).ConfigureAwait(false);
             if (outcome.Commit is not null)
                 return Succeeded(run, outcome.Commit);
             if (!attemptedRung1.Contains(rung1Name, StringComparer.OrdinalIgnoreCase))
@@ -123,7 +134,7 @@ public sealed class RepairEngine(
             {
                 escalated = true;
                 if (o.Repair.Rung1Attempts > 0)
-                    await AppendAsync(request, JobEventTypes.EscalationStarted, new EscalationStarted(target, 1, 2, escalation.Name)).ConfigureAwait(false);
+                    await AppendAsync(request, JobEventTypes.EscalationStarted, new EscalationStarted(target, 1, 2, escalation.Name, skippedBy)).ConfigureAwait(false);
             }
 
             run.RungUsed = 2;
@@ -131,6 +142,10 @@ public sealed class RepairEngine(
             if (outcome.Commit is not null)
                 return Succeeded(run, outcome.Commit);
         }
+
+        // Rung 3, when configured: two workers of different model families race on the subtask.
+        if (await RaceAsync(request, target, trigger, run, allowed, force, o, log, ct).ConfigureAwait(false) is { } raced)
+            return Succeeded(run, raced);
 
         return new RepairOutcome(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman);
     }
@@ -154,6 +169,122 @@ public sealed class RepairEngine(
         }
         return ([.. workers.Names], request.ForceClaude ?? false);
     }
+
+    /// <summary>
+    /// The race after a failed escalation: the cheapest eligible worker of each of two model families (not the
+    /// escalation worker, not a direct one) repairs the subtask from the branch as it is, each on a branch of its own and
+    /// in parallel (each attempt takes its process slot). A contestant whose work passes the verification can win; with two,
+    /// the race judge's ranking decides (tests left alone, then the smaller diff, then the lower cost). The winner's commit
+    /// becomes the tip of the repaired branch. Null when there is no race (off, not a subtask, fewer than two families,
+    /// a contestant refused by the budget) or no contestant passed.
+    /// </summary>
+    private async Task<string?> RaceAsync(
+        RepairRequest request, string target, string trigger, RunState run, IReadOnlyList<string> allowed, bool force,
+        CapatazOptions o, ILogger? log, CancellationToken ct)
+    {
+        if (!o.Repair.RaceAfterRung2 || request.SubtaskId is null || catalog is null)
+            return null;
+
+        IReadOnlyList<string> pool = allowed.Count > 0 ? allowed : [.. workers.Names];
+        var (eligible, _) = await catalog.EligibleAsync(pool, force, ct).ConfigureAwait(false);
+        var picks = RaceRoster.Pick(eligible
+            .Where(e => !e.Direct && !string.Equals(e.Name, escalation.Name, StringComparison.OrdinalIgnoreCase)
+                && workers.Find(e.Name) is not null)
+            .ToList(), 2);
+        if (picks is null)
+        {
+            log?.LogInformation("Repair of {Target} in job {JobId}: no race, fewer than two model families are eligible.", target, request.JobId);
+            return null;
+        }
+        if (budget is not null)
+        {
+            foreach (var pick in picks)
+            {
+                var decision = await budget.CheckWorkerAsync(pick.Name, [pick.Name], request.JobId, request.SubtaskId, force, ct).ConfigureAwait(false);
+                if (decision.Action == BudgetAction.Allow)
+                    continue;
+                log?.LogInformation("Repair of {Target} in job {JobId}: no race, the budget refuses {Worker}.", target, request.JobId, pick.Name);
+                return null;
+            }
+        }
+
+        var start = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
+        if (start is null)
+            return null;
+
+        await AppendAsync(request, JobEventTypes.EscalationStarted,
+            new EscalationStarted(target, 2, RaceRung, string.Join('+', picks.Select(p => p.Name)))).ConfigureAwait(false);
+        var branches = picks.Select((_, i) => $"{request.Branch}-race-{i + 1}").ToList();
+        var runs = picks.Select(_ => new RunState(run.LastOutput)).ToList();
+        try
+        {
+            foreach (var branch in branches)
+                await worktrees.CreateBranchAsync(request.RepoPath, branch, start, ct).ConfigureAwait(false);
+
+            var attempts = picks.Select((pick, i) => RunAttemptAsync(
+                request with { Branch = branches[i] }, target, trigger, RaceRung, i + 1,
+                new RouteResolution("repair", pick.Name, null, null, pick.Name, null, null, RouteReasons.RepairRace),
+                workers.Find(pick.Name), runs[i], o, log, ct)).ToList();
+            await Task.WhenAll(attempts).ConfigureAwait(false);
+
+            var passed = new List<RaceCandidate>();
+            Func<string, bool> isTest;
+            try
+            {
+                isTest = TestFilePatterns.Matcher(RepoConfig.Load(request.RepoPath)?.TestFilePatterns);
+            }
+            catch (InvalidDataException)
+            {
+                isTest = TestFilePatterns.Matcher(null);
+            }
+            for (var i = 0; i < picks.Count; i++)
+            {
+                if (attempts[i].Result.Commit is not { } commit)
+                    continue;
+                var diff = await worktrees.DiffAsync(request.RepoPath, start, commit, ct).ConfigureAwait(false);
+                var report = TestGuard.Analyze(
+                    await worktrees.DiffNameStatusAsync(request.RepoPath, start, commit, ct).ConfigureAwait(false), "", isTest);
+                passed.Add(new RaceCandidate(commit, picks[i].Name, branches[i], null, ChangedLines(diff), runs[i].CostUsd, i,
+                    report.TouchesExistingTests));
+            }
+            if (passed.Count == 0)
+                return null;
+
+            // The candidate's id is its commit.
+            var winner = RaceJudge.Rank(passed)[0];
+            await worktrees.MoveBranchAsync(request.RepoPath, request.Branch, winner.SubtaskId, ct).ConfigureAwait(false);
+            run.RungUsed = RaceRung;
+            log?.LogInformation("Repair of {Target} in job {JobId}: the race went to {Worker} ({Passed} of {Count} passed).",
+                target, request.JobId, winner.Worker, passed.Count, picks.Count);
+            return winner.SubtaskId;
+        }
+        finally
+        {
+            foreach (var r in runs)
+            {
+                if (r.Tokens is not null)
+                    run.Tokens = run.Tokens is null ? r.Tokens : run.Tokens.Add(r.Tokens);
+                run.CostUsd += r.CostUsd;
+                if (!ReferenceEquals(r.LastOutput, run.LastOutput) && r.LastOutput.Count > 0)
+                    run.LastOutput = r.LastOutput;
+            }
+            foreach (var branch in branches)
+            {
+                try
+                {
+                    await worktrees.DeleteBranchAsync(request.RepoPath, branch, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception e)
+                {
+                    log?.LogWarning(e, "Could not delete the race branch {Branch}.", branch);
+                }
+            }
+        }
+    }
+
+    private static int ChangedLines(string diff) => diff.Split('\n').Count(line =>
+        (line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal))
+        || (line.StartsWith('-') && !line.StartsWith("---", StringComparison.Ordinal)));
 
     private static RepairOutcome Succeeded(RunState run, string commit) =>
         new(true, commit, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, null);
@@ -293,10 +424,11 @@ public sealed class RepairEngine(
     /// <summary>Runs one attempt, emits its events and folds its cost into the run. Returns the verified commit (or null) and failure reason.</summary>
     private async Task<(string? Commit, string? Reason)> RunAttemptAsync(
         RepairRequest request, string target, string trigger, int rung, int attempt,
-        RouteResolution route, IWorker? worker, RunState run, CapatazOptions o, ILogger? log, CancellationToken ct)
+        RouteResolution route, IWorker? worker, RunState run, CapatazOptions o, ILogger? log, CancellationToken ct,
+        RepairValue? value = null)
     {
         var workerName = route.Worker;
-        await AppendAsync(request, JobEventTypes.RepairStarted, new RepairStarted(target, rung, attempt, workerName, trigger, route)).ConfigureAwait(false);
+        await AppendAsync(request, JobEventTypes.RepairStarted, new RepairStarted(target, rung, attempt, workerName, trigger, route, value)).ConfigureAwait(false);
         var started = _clock.GetTimestamp();
 
         var result = await ExecuteAsync(request, route, worker, run, o, log, ct).ConfigureAwait(false);
@@ -304,10 +436,10 @@ public sealed class RepairEngine(
         var elapsedMs = (long)_clock.GetElapsedTime(started).TotalMilliseconds;
         if (result.Tokens is not null)
             run.Tokens = run.Tokens is null ? result.Tokens : run.Tokens.Add(result.Tokens);
-        if (rung == 1)
-            run.CostUsd += result.CostUsd ?? 0m;
-        else
+        if (rung == 2)
             run.EscalationCostUsd += result.CostUsd ?? 0m;
+        else
+            run.CostUsd += result.CostUsd ?? 0m;
         if (result.Output.Count > 0)
             run.LastOutput = result.Output;
 
