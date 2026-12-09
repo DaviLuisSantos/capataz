@@ -151,6 +151,12 @@ public sealed class CircuitBreakerOptions
     public int HalfOpenSuccessesToClose { get; set; } = 1;
     public int RateLimitDefaultSeconds { get; set; } = 60;
 
+    /// <summary>
+    /// How long a worker whose account has no credit stays out (default 6 hours); it doubles each time the account is
+    /// found still empty, up to four times this.
+    /// </summary>
+    public int OutOfCreditCooldownSeconds { get; set; } = 21600;
+
     /// <summary>Ceiling of the block for an exhausted quota window (default 5 hours).</summary>
     public int QuotaExhaustedMaxSeconds { get; set; } = 18000;
 }

@@ -227,6 +227,24 @@ public class WorkerHealthTests
     }
 
     [Fact]
+    public void AnEmptyAccountKeepsTheWorkerOutForHoursAndLongerEachTimeItIsFoundEmpty()
+    {
+        var clock = Clock();
+        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var start = clock.Now;
+
+        tracker.RecordFailure("dsh", "QUOTA (402): Insufficient Balance");
+        Assert.Equal(start.AddHours(6), tracker.GetStatus("dsh").CircuitOpenUntil);
+
+        tracker.RecordFailure("dsh", "QUOTA (402): Insufficient Balance");
+        Assert.Equal(start.AddHours(12), tracker.GetStatus("dsh").CircuitOpenUntil);
+        tracker.RecordFailure("dsh", "QUOTA (402): Insufficient Balance");
+        tracker.RecordFailure("dsh", "QUOTA (402): Insufficient Balance");
+        Assert.Equal(start.AddHours(24), tracker.GetStatus("dsh").CircuitOpenUntil);
+        Assert.False(tracker.IsAvailable("dsh"));
+    }
+
+    [Fact]
     public void AuthOpeningsSurviveANewInstanceUntilTheyExpireOrClose()
     {
         var directory = Path.Combine(Path.GetTempPath(), "capataz-health-" + Guid.NewGuid().ToString("N"));
@@ -240,11 +258,11 @@ public class WorkerHealthTests
 
             var second = new WorkerHealthTracker(Settings(), clock, store);
             Assert.False(second.IsAvailable("dsh"));
-            Assert.Equal(clock.Now.AddSeconds(1800), second.GetStatus("dsh").CircuitOpenUntil);
+            Assert.Equal(clock.Now.AddSeconds(21600), second.GetStatus("dsh").CircuitOpenUntil);
             Assert.Equal("QUOTA (402): Insufficient Balance", second.GetStatus("dsh").LastFailureReason);
             Assert.True(second.IsAvailable("codex"));
 
-            clock.Now = clock.Now.AddSeconds(1800);
+            clock.Now = clock.Now.AddSeconds(21600);
             Assert.True(new WorkerHealthTracker(Settings(), clock, store).IsAvailable("dsh"));
 
             second.RecordSuccess("dsh");
@@ -285,10 +303,10 @@ public class WorkerHealthTests
     }
 
     [Theory]
-    [InlineData("QUOTA (402): Insufficient Balance")]
-    [InlineData("dsh: AUTH_FAILED: invalid api key")]
-    [InlineData("HTTP 401 Unauthorized")]
-    public void OpensCircuitImmediatelyOnFatalQuotaOrAuthFailure(string reason)
+    [InlineData("QUOTA (402): Insufficient Balance", 21600)]
+    [InlineData("dsh: AUTH_FAILED: invalid api key", 1800)]
+    [InlineData("HTTP 401 Unauthorized", 1800)]
+    public void OpensCircuitImmediatelyOnFatalQuotaOrAuthFailure(string reason, int seconds)
     {
         var clock = Clock();
         var tracker = new WorkerHealthTracker(Settings(), clock);
@@ -298,6 +316,6 @@ public class WorkerHealthTests
         Assert.False(tracker.IsAvailable("dsh"));
         var status = tracker.GetStatus("dsh");
         Assert.Equal(1, status.ConsecutiveFailures);
-        Assert.Equal(clock.Now.AddSeconds(1800), status.CircuitOpenUntil);
+        Assert.Equal(clock.Now.AddSeconds(seconds), status.CircuitOpenUntil);
     }
 }
