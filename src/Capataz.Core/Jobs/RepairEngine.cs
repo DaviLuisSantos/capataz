@@ -79,6 +79,10 @@ public sealed class RepairEngine(
             return choice;
         }
 
+        // Before any model: the repository's own fix command, when the failure is of a kind it can fix.
+        if (await DeterministicFixAsync(request, target, trigger, o, log, ct).ConfigureAwait(false) is { } fixedCommit)
+            return Succeeded(run, fixedCommit);
+
         // Rung 1: the cheap worker, plus an optional cross-model cheap attempt when configured.
         var rung1Name = request.RepairedWorkerName;
         var attemptedRung1 = new List<string>();
@@ -153,6 +157,138 @@ public sealed class RepairEngine(
 
     private static RepairOutcome Succeeded(RunState run, string commit) =>
         new(true, commit, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, null);
+
+    /// <summary>
+    /// Runs the fix command on the branch and verifies again; returns the verified commit, or null when there is no
+    /// command, it changed nothing or the verification still fails (the branch then goes back to where it was).
+    /// Recorded as a repair of rung 0 by <see cref="FixCommands.WorkerName"/>, with no tokens and no cost.
+    /// </summary>
+    private async Task<string?> DeterministicFixAsync(
+        RepairRequest request, string target, string trigger, CapatazOptions o, ILogger? log, CancellationToken ct)
+    {
+        if (!o.Repair.DeterministicFix || string.IsNullOrWhiteSpace(request.VerifyCommand)
+            || request.Kind is not (RepairKind.SubtaskBuild or RepairKind.IntegrationTest))
+            return null;
+        RepoConfig? repoConfig;
+        try
+        {
+            repoConfig = RepoConfig.Load(request.RepoPath);
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+        var command = FixCommands.Resolve(request.RepoPath, repoConfig, o.Repair, request.ChangedFiles);
+        if (command is null)
+            return null;
+
+        var taskId = "repair-" + Guid.CreateVersion7().ToString("N");
+        var worktree = paths.TaskWorktree(taskId);
+        var verifyPath = paths.VerifyWorktree(taskId);
+        await AppendAsync(request, JobEventTypes.RepairStarted, new RepairStarted(target, 0, 1, FixCommands.WorkerName, trigger)).ConfigureAwait(false);
+        var startedAt = _clock.GetTimestamp();
+        string? commit = null;
+        string? reason = null;
+        var cancelled = false;
+        var created = false;
+        string? before = null;
+        var moved = false;
+        IDisposable? lease = null;
+        try
+        {
+            if (slots is not null)
+                lease = await slots.AcquireAsync(ct).ConfigureAwait(false);
+            created = true;
+            before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
+            await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, worktree, request.Branch, ct).ConfigureAwait(false);
+            if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
+            {
+                var setup = await WorktreeSetup.RunAsync(
+                    request.RepoPath, worktree, repoConfig!.CopyFiles, repoConfig.SetupCommand,
+                    repoConfig.SetupTimeoutSeconds, _clock, ct).ConfigureAwait(false);
+                if (!setup.Succeeded)
+                    reason = $"worktree setup failed: {setup.Error}";
+            }
+
+            if (reason is null)
+            {
+                var ran = await ProcessRunner.RunAsync(
+                    Shell.Command(command, worktree, FixCommands.Environment),
+                    line => { PublishOutput(request, taskId, EventTypes.WorkerOutput, line); return ValueTask.CompletedTask; },
+                    TimeSpan.FromSeconds(Math.Max(1, o.Repair.FixTimeoutSeconds)), ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                // The exit code says little (a linter exits non-zero for what it could not fix): what counts is the verification.
+                if (ran.TimedOut)
+                    reason = "fix command timed out";
+            }
+
+            // Whatever the command left is committed or thrown away, so the branch is clean for the next attempt.
+            var committed = await worktrees.CommitAllAsync(worktree, $"capataz: fix command on {request.Branch}", ct).ConfigureAwait(false);
+            moved = committed is not null;
+            if (committed is null)
+                reason ??= "no changes";
+            else if (reason is null)
+            {
+                var verification = await verifier.VerifyAsync(
+                    request.RepoPath, committed.Commit, verifyPath, request.VerifyCommand,
+                    TimeSpan.FromSeconds(Math.Max(1, o.Repair.JobVerifyTimeoutSeconds)),
+                    line => { PublishOutput(request, taskId, EventTypes.VerifyOutput, line); return ValueTask.CompletedTask; },
+                    ct).ConfigureAwait(false);
+                if (verification.Cancelled)
+                    throw new OperationCanceledException(ct);
+                if (verification.Passed)
+                    commit = committed.Commit;
+                else
+                    reason = verification.TimedOut ? "verification timed out" : $"verification failed (exit {verification.ExitCode})";
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException || ct.IsCancellationRequested)
+        {
+            reason = CancelledReason;
+            cancelled = true;
+            commit = null;
+        }
+        catch (Exception e) when (e is GitException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            log?.LogWarning(e, "Fix command for {Branch} failed.", request.Branch);
+            reason = $"fix command error: {e.Message}";
+            commit = null;
+        }
+        finally
+        {
+            try
+            {
+                // A fix that did not pass leaves the branch where it was: the model repairs the original work.
+                if (commit is null && moved && before is not null)
+                    await worktrees.ResetHardAsync(worktree, before, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                log?.LogWarning(e, "Could not take the fix command's commit off {Branch}.", request.Branch);
+            }
+            try
+            {
+                if (created)
+                    await worktrees.RemoveWorktreeAsync(request.RepoPath, worktree, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                log?.LogWarning(e, "Could not remove fix worktree {Path}.", worktree);
+            }
+            finally
+            {
+                lease?.Dispose();
+            }
+        }
+
+        var elapsedMs = (long)_clock.GetElapsedTime(startedAt).TotalMilliseconds;
+        await AppendAsync(request, JobEventTypes.RepairFinished,
+            new RepairFinished(target, 0, 1, commit is not null, FixCommands.WorkerName, null, null, elapsedMs, reason)).ConfigureAwait(false);
+        log?.LogInformation("Fix command `{Command}` on {Target}: {Outcome}", command, target, commit is not null ? "verified" : reason);
+        if (cancelled)
+            throw new OperationCanceledException(ct);
+        return commit;
+    }
 
     /// <summary>Runs one attempt, emits its events and folds its cost into the run. Returns the verified commit (or null) and failure reason.</summary>
     private async Task<(string? Commit, string? Reason)> RunAttemptAsync(
