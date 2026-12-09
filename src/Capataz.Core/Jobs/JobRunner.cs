@@ -51,7 +51,8 @@ public sealed class JobRunner(
     ProjectStore? projects = null,
     SharedWorktreePool? sharedWorktrees = null,
     TaskEventHub? hub = null,
-    IRepoMemoryStore? memory = null)
+    IRepoMemoryStore? memory = null,
+    IRaceTieJudge? tieJudge = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -555,7 +556,9 @@ public sealed class JobRunner(
         }
 
         var originalPrompt = WithConversation(WithIssues(job).Prompt, context);
-        var arbiter = new RaceArbiter(verifier, worktrees, store, options, critic, logger);
+        var arbiter = new RaceArbiter(
+            verifier, worktrees, store, options, critic, logger,
+            tieJudge, new ReproChecker(worktrees, verifier, paths, logger), Random.Shared);
         var outcome = await arbiter.JudgeAsync(jobId, job, plan, result, originalPrompt, ct).ConfigureAwait(false);
         if (outcome.WinnerId is not { } winnerId)
         {

@@ -33,6 +33,10 @@ public static class LeadPrompt
         sb.AppendLine("- The acceptance criterion names each of those conditions and a test that fails when it is broken. A test of the failure path does not prove an order or limit on the success path.");
         sb.AppendLine("- When a behaviour changes or gains an option, search for every public entry point that has it (overloads, single-item and batch variants, interfaces) and every document that describes it, and include them: each caller must be able to reach both the new and the previous behaviour.");
         sb.AppendLine("- Code that calls user-supplied code (hook, observer, callback) while someone waits for an answer needs a stated time limit and what happens when it throws or exceeds it.");
+        sb.AppendLine("- Fill \"decisions\" of each subtask with the design decisions already taken (names, signatures, approach, what to reuse), so the worker does not have to decide them; use an empty list when there are none.");
+        sb.AppendLine("- \"files\" is a closed list: the worker edits only those files and must stop and say so if it needs another one.");
+        sb.AppendLine("- Chained work (each step needs the result of the previous one) goes into ONE subtask. Parallelize only across disjoint sets of files.");
+        sb.AppendLine("- Effort rules: a small request is 1 subtask; a medium one, 2 to 3; a large one, up to 6. Never split work only to parallelize what is sequential.");
         sb.AppendLine("- Workers only edit files. They do not run tests, builds or any command that compiles or executes the project; verification happens afterwards.");
 
         // 2. Format.

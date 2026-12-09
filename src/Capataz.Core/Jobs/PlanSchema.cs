@@ -37,8 +37,9 @@ public static class PlanSchema
                 ["acceptance"] = Str(),
                 ["worker"] = worker,
                 ["verifyAlone"] = new JsonObject { ["type"] = "boolean" },
+                ["decisions"] = StrList(),
             },
-            ["required"] = new JsonArray("id", "title", "description", "files", "dependsOn", "acceptance", "worker", "verifyAlone"),
+            ["required"] = new JsonArray("id", "title", "description", "files", "dependsOn", "acceptance", "worker", "verifyAlone", "decisions"),
             ["additionalProperties"] = false,
         };
 

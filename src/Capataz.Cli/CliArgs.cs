@@ -32,6 +32,8 @@ public sealed class CliArgs
         ["review"] = ["run"],
         ["repro"] = ["run"],
         ["no-repro"] = ["run"],
+        ["scout"] = ["run"],
+        ["no-scout"] = ["run"],
         ["advisor"] = ["stats"],
         ["help"] = ["*"],
     };
@@ -207,6 +209,9 @@ public sealed class CliArgs
           --repro                    Bug fix: require a test that fails on the base and passes on the fix
                                      (default: detected from the request when there is a test command)
           --no-repro                 Never run the reproduction check (not with --repro)
+          --scout                    Run a read-only scout per subtask first and hand its findings to the worker
+                                     (default: the server setting; never with --race or --question)
+          --no-scout                 Never run the scout (not with --scout)
 
         Environment: CAPATAZ_URL (default http://127.0.0.1:5317)
         """;
