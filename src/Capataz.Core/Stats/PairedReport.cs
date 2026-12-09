@@ -22,8 +22,13 @@ public sealed record PairedArmResult(string Arm, int N, int Successes, double Ra
 public sealed record PairedDifference(string A, string B, int Tasks, double RateDiff, double RateLow, double RateHigh,
     double CostDiffUsd, double CostLow, double CostHigh, double SecondsDiff, double SecondsLow, double SecondsHigh);
 
-/// <summary>The outcome of one task in one arm; Success is null while its job has not ended.</summary>
-public sealed record PairedCell(string Task, string Arm, string JobId, bool? Success, double CostUsd, double Seconds);
+/// <summary>
+/// The outcome of one task in one arm; Success is null while its job has not ended. <see cref="Void"/> is set when the
+/// job ended for a reason that says nothing about the task (no credit, cancelled, interrupted): it counts in no rate
+/// and the pair is run again.
+/// </summary>
+public sealed record PairedCell(string Task, string Arm, string JobId, bool? Success, double CostUsd, double Seconds,
+    string? Void = null);
 
 /// <summary>
 /// The oracle solves a task when any arm did; the gap is how far the best single arm is from it, over the tasks that
@@ -31,7 +36,7 @@ public sealed record PairedCell(string Task, string Arm, string JobId, bool? Suc
 /// </summary>
 public sealed record PairedReport(string Set, int Tasks, int Pending, int CompleteTasks, string? BestArm, double BestRate,
     double OracleRate, double Gap, double GapLow, double GapHigh, IReadOnlyList<PairedArmResult> Arms,
-    IReadOnlyList<PairedDifference> Differences, IReadOnlyList<PairedCell> Cells);
+    IReadOnlyList<PairedDifference> Differences, IReadOnlyList<PairedCell> Cells, int Voided = 0);
 
 public interface IPairedReportService
 {
@@ -64,10 +69,11 @@ public sealed class PairedReportService(IEventStore store, IWorkerCatalog catalo
             var state = JobProjection.Fold(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false), DateTimeOffset.UtcNow);
             var cell = new PairedCell(paired.Task, paired.Arm, jobId,
                 state.IsTerminal ? state.Status == JobStatus.Completed : null,
-                (double)state.EstimatedCostUsd, state.DurationMs / 1000.0);
+                (double)state.EstimatedCostUsd, state.DurationMs / 1000.0, VoidOf(state));
             var key = (paired.Task, paired.Arm);
-            // A pair run again: the last run that ended counts; one still going never hides one that ended.
-            if (!cells.TryGetValue(key, out var old) || cell.Success is not null || old.Cell.Success is null)
+            // A pair run again: a run that counts is never hidden by one that does not, nor one that ended by one
+            // still going; between equals the last one stays.
+            if (!cells.TryGetValue(key, out var old) || Weight(cell) >= Weight(old.Cell))
                 cells[key] = (cell, state.Unverified);
         }
 
@@ -75,10 +81,23 @@ public sealed class PairedReportService(IEventStore store, IWorkerCatalog catalo
             cells.Values.Where(c => c.Unverified).Select(c => (c.Cell.Task, c.Cell.Arm)).ToHashSet());
     }
 
+    private static int Weight(PairedCell cell) => cell.Void is not null ? 0 : cell.Success is null ? 1 : 2;
+
+    /// <summary>Why the end of a job says nothing about its task; null when it does (or the job has not ended).</summary>
+    public static string? VoidOf(JobState state) =>
+        !state.IsTerminal || state.Status == JobStatus.Completed ? null
+        : state.Status == JobStatus.Cancelled ? "cancelled"
+        : state.FailureKind == WorkerFailures.OutOfCredit ? WorkerFailures.OutOfCredit
+        : state.Reason?.StartsWith("interrupted", StringComparison.Ordinal) == true ? "interrupted"
+        : null;
+
     /// <summary>The report of a set from its cells (one per task and arm).</summary>
     public static PairedReport Build(string set, IReadOnlyList<PairedCell> cells,
         IReadOnlySet<(string Task, string Arm)>? unverified = null, int seed = 12345)
     {
+        var voided = cells.Count(c => c.Void is not null);
+        cells = cells.Where(c => c.Void is null).ToList();
+        var all = cells;
         var ended = cells.Where(c => c.Success is not null).ToList();
         var arms = cells.Select(c => c.Arm).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         var byTask = ended.GroupBy(c => c.Task, StringComparer.Ordinal)
@@ -131,7 +150,7 @@ public sealed class PairedReportService(IEventStore store, IWorkerCatalog catalo
         return new PairedReport(set, cells.Select(c => c.Task).Distinct(StringComparer.Ordinal).Count(),
             cells.Count(c => c.Success is null), complete.Count, bestArm, bestRate, oracleRate, gap.Value, gap.Low, gap.High,
             results, differences,
-            cells.OrderBy(c => c.Task, StringComparer.Ordinal).ThenBy(c => c.Arm, StringComparer.Ordinal).ToList());
+            all.OrderBy(c => c.Task, StringComparer.Ordinal).ThenBy(c => c.Arm, StringComparer.Ordinal).ToList(), voided);
     }
 
     private static double Hit(PairedCell cell) => cell.Success == true ? 1 : 0;
