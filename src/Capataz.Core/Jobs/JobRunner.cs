@@ -52,7 +52,8 @@ public sealed class JobRunner(
     SharedWorktreePool? sharedWorktrees = null,
     TaskEventHub? hub = null,
     IRepoMemoryStore? memory = null,
-    IRaceTieJudge? tieJudge = null)
+    IRaceTieJudge? tieJudge = null,
+    CodexAppServerClient? codexThreads = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -156,6 +157,11 @@ public sealed class JobRunner(
         {
             logger.LogError(ex, "Job {JobId} crashed", jobId);
             await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"internal error: {ex.Message}", completed)).ConfigureAwait(false);
+        }
+        finally
+        {
+            // The Codex threads kept for this job's runs are not continued by any other job.
+            codexThreads?.ForgetSession(jobId);
         }
     }
 

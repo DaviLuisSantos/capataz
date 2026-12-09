@@ -88,12 +88,19 @@ public sealed class CodexWorkerOptions
 
     /// <summary>Seconds the app-server process stays alive without use.</summary>
     public int AppServerIdleSeconds { get; set; } = 600;
+
+    /// <summary>
+    /// With <see cref="UseAppServer"/>: runs that carry a <see cref="WorkerSettings.Session"/> continue the session's
+    /// thread in the same folder. Without the app-server every run stays a fresh `codex exec --ephemeral`.
+    /// </summary>
+    public bool ReuseThreads { get; set; } = true;
 }
 
 /// <summary>
 /// Runs `codex exec --json --sandbox workspace-write -C &lt;dir&gt; -` with the prompt on stdin; a read-only prompt
 /// uses the read-only sandbox. With <see cref="CodexWorkerOptions.UseAppServer"/> and a client, each execution is an
-/// ephemeral thread on the shared app-server process.
+/// ephemeral thread on the shared app-server process, or the job's thread in the same folder when
+/// <see cref="CodexWorkerOptions.ReuseThreads"/> and the run carries a <see cref="WorkerSettings.Session"/>.
 /// </summary>
 public sealed class CodexWorker(
     CodexWorkerOptions options,
@@ -107,6 +114,12 @@ public sealed class CodexWorker(
     public string Name => "codex";
 
     public string Executable => options.Executable;
+
+    /// <summary>True when runs given a <see cref="WorkerSettings.Session"/> may continue the session's thread.</summary>
+    public bool ReusesThreads => options.UseAppServer && options.ReuseThreads && appServer is not null;
+
+    /// <summary>The job ended: its kept threads are forgotten.</summary>
+    public void EndSession(string session) => appServer?.ForgetSession(session);
 
     /// <summary>Builds the argument list. The prompt is sent on stdin (the trailing "-").</summary>
     public static IReadOnlyList<string> BuildArguments(
@@ -192,7 +205,7 @@ public sealed class CodexWorker(
             workingDirectory,
             prompt,
             WorkerPrompts.IsReadOnly(prompt),
-            settings,
+            options.ReuseThreads || settings?.Session is null ? settings : settings with { Session = null },
             line => onProgress(new OutputLine(OutputStream.StdOut, line)),
             timeLimit,
             cancellationToken).ConfigureAwait(false);

@@ -23,11 +23,20 @@ public sealed record CodexTurnResult(
 /// ephemeral thread with a single turn on it. Concurrent executions share the process and are multiplexed by
 /// thread id. The process restarts when it dies and quits after <c>idle</c> without any use (zero or less quits
 /// right after each use).
+/// <para>
+/// A run whose <see cref="WorkerSettings.Session"/> is set reuses the thread of the previous run of the same session
+/// in the same folder, sandbox and model, so the provider's prompt cache stays warm (for example a subtask and its
+/// follow-up on the same worktree). The thread is only reused after a turn that completed, never by two runs at
+/// once, and is forgotten by <see cref="ForgetSession"/> or when the process goes away.
+/// </para>
 /// </summary>
 public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogger? log = null) : IAsyncDisposable
 {
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan InterruptTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>Most reusable threads kept per process; the least recently used idle one goes first.</summary>
+    public const int MaxSessionThreads = 64;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Connection? _conn;
@@ -36,7 +45,10 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
     private bool _disposed;
     private long _nextId;
 
-    /// <summary>Runs one prompt as a fresh ephemeral thread and waits for its turn to finish.</summary>
+    /// <summary>
+    /// Runs one prompt as a turn and waits for it to finish: on a fresh ephemeral thread, or on the idle thread the
+    /// same session left in the same folder (see the class summary).
+    /// </summary>
     public async Task<CodexTurnResult> RunTurnAsync(
         string cwd,
         string prompt,
@@ -50,6 +62,10 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
         var state = new TurnState(readOnly, onLine);
         Connection? conn = null;
         string? threadId = null;
+        SessionKey? key = string.IsNullOrWhiteSpace(settings?.Session)
+            ? null
+            : new SessionKey(settings.Session.Trim(), cwd, readOnly, WorkerValues.Clean(settings.Model) ?? "");
+        var reusable = false;
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -59,38 +75,32 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
             limited.CancelAfter(limit);
             try
             {
-                var thread = new JsonObject
+                threadId = key is { } leased ? conn.LeaseSession(leased) : null;
+                if (threadId is not null)
                 {
-                    ["cwd"] = cwd,
-                    ["sandbox"] = readOnly ? "read-only" : "workspace-write",
-                    ["approvalPolicy"] = "never",
-                    ["ephemeral"] = true,
-                };
-                if (!string.IsNullOrWhiteSpace(settings?.Model)) thread["model"] = settings.Model;
-
-                using (var reply = ParseReply(await RequestAsync(conn, "thread/start", thread, limited.Token).ConfigureAwait(false), "thread/start"))
-                {
-                    threadId = reply.RootElement.GetProperty("result").GetProperty("thread").GetProperty("id").GetString()
-                        ?? throw new InvalidOperationException("codex thread/start: resposta sem id da thread.");
+                    reusable = true;
+                    try
+                    {
+                        conn.Turns[threadId] = state;
+                        await StartTurnAsync(conn, threadId, prompt, settings, state, limited.Token).ConfigureAwait(false);
+                    }
+                    catch (InvalidOperationException e) when (!conn.Dead)
+                    {
+                        // The server no longer takes the thread: forget it and run on a fresh one.
+                        log?.LogDebug(e, "codex app-server: reused thread refused, starting a new one");
+                        conn.Turns.TryRemove(threadId, out _);
+                        conn.ReturnSession(key!.Value, threadId, keep: false);
+                        reusable = false;
+                        threadId = null;
+                    }
                 }
 
-                conn.Turns[threadId] = state;
-
-                var turn = new JsonObject
+                if (threadId is null)
                 {
-                    ["threadId"] = threadId,
-                    ["input"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = prompt }),
-                };
-                if (!string.IsNullOrWhiteSpace(settings?.Effort)) turn["effort"] = settings.Effort;
-                if (!string.IsNullOrWhiteSpace(settings?.Model)) turn["model"] = settings.Model;
-
-                using (var reply = ParseReply(await RequestAsync(conn, "turn/start", turn, limited.Token).ConfigureAwait(false), "turn/start"))
-                {
-                    if (reply.RootElement.TryGetProperty("result", out var result)
-                        && result.TryGetProperty("turn", out var turnEl)
-                        && turnEl.TryGetProperty("id", out var id)
-                        && id.ValueKind == JsonValueKind.String)
-                        state.TurnId ??= id.GetString();
+                    threadId = await StartThreadAsync(conn, cwd, readOnly, settings, limited.Token).ConfigureAwait(false);
+                    reusable = key is { } added && conn.AddSession(added, threadId);
+                    conn.Turns[threadId] = state;
+                    await StartTurnAsync(conn, threadId, prompt, settings, state, limited.Token).ConfigureAwait(false);
                 }
 
                 await state.Done.Task.WaitAsync(limited.Token).ConfigureAwait(false);
@@ -119,9 +129,59 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
             if (conn is not null)
             {
                 if (threadId is not null) conn.Turns.TryRemove(threadId, out _);
+                // Only a thread whose turn completed is offered again; anything else may be mid-turn or broken.
+                if (reusable && key is { } kept && threadId is not null)
+                    conn.ReturnSession(kept, threadId, keep: state.Completed && !conn.Dead);
                 await ReleaseAsync(conn).ConfigureAwait(false);
             }
         }
+    }
+
+    /// <summary>Forgets the threads kept for <paramref name="session"/> (its job ended); later runs start fresh ones.</summary>
+    public void ForgetSession(string session)
+    {
+        if (string.IsNullOrWhiteSpace(session))
+            return;
+        Volatile.Read(ref _conn)?.ForgetSession(session.Trim());
+    }
+
+    /// <summary>Number of reusable threads kept for <paramref name="session"/> (diagnostics).</summary>
+    public int SessionThreads(string session) => Volatile.Read(ref _conn)?.CountSessions(session) ?? 0;
+
+    private async Task<string> StartThreadAsync(
+        Connection conn, string cwd, bool readOnly, WorkerSettings? settings, CancellationToken ct)
+    {
+        var thread = new JsonObject
+        {
+            ["cwd"] = cwd,
+            ["sandbox"] = readOnly ? "read-only" : "workspace-write",
+            ["approvalPolicy"] = "never",
+            ["ephemeral"] = true,
+        };
+        if (!string.IsNullOrWhiteSpace(settings?.Model)) thread["model"] = settings.Model;
+
+        using var reply = ParseReply(await RequestAsync(conn, "thread/start", thread, ct).ConfigureAwait(false), "thread/start");
+        return reply.RootElement.GetProperty("result").GetProperty("thread").GetProperty("id").GetString()
+            ?? throw new InvalidOperationException("codex thread/start: resposta sem id da thread.");
+    }
+
+    private async Task StartTurnAsync(
+        Connection conn, string threadId, string prompt, WorkerSettings? settings, TurnState state, CancellationToken ct)
+    {
+        var turn = new JsonObject
+        {
+            ["threadId"] = threadId,
+            ["input"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = prompt }),
+        };
+        if (!string.IsNullOrWhiteSpace(settings?.Effort)) turn["effort"] = settings.Effort;
+        if (!string.IsNullOrWhiteSpace(settings?.Model)) turn["model"] = settings.Model;
+
+        using var reply = ParseReply(await RequestAsync(conn, "turn/start", turn, ct).ConfigureAwait(false), "turn/start");
+        if (reply.RootElement.TryGetProperty("result", out var result)
+            && result.TryGetProperty("turn", out var turnEl)
+            && turnEl.TryGetProperty("id", out var id)
+            && id.ValueKind == JsonValueKind.String)
+            state.TurnId ??= id.GetString();
     }
 
     /// <summary>
@@ -527,9 +587,21 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
 
     // ---- state ----------------------------------------------------------------------------------------------
 
+    /// <summary>What a reused thread must match: the session (job), the folder, the sandbox and the model.</summary>
+    private readonly record struct SessionKey(string Session, string Cwd, bool ReadOnly, string Model);
+
+    private sealed class SessionThread(string threadId, long used)
+    {
+        public string ThreadId { get; } = threadId;
+        public bool Busy { get; set; } = true;
+        public long Used { get; set; } = used;
+    }
+
     private sealed class Connection(Process process)
     {
         private int _dead;
+        private long _clock;
+        private readonly Dictionary<SessionKey, SessionThread> _sessions = new();
 
         public Process Process { get; } = process;
         public SemaphoreSlim WriteLock { get; } = new(1, 1);
@@ -538,6 +610,68 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
         public bool Dead => Volatile.Read(ref _dead) == 1;
 
         public void MarkDead() => Interlocked.Exchange(ref _dead, 1);
+
+        /// <summary>The idle thread kept for the key, now marked busy; null when there is none or it is in use.</summary>
+        public string? LeaseSession(SessionKey key)
+        {
+            lock (_sessions)
+            {
+                if (!_sessions.TryGetValue(key, out var slot) || slot.Busy)
+                    return null;
+                slot.Busy = true;
+                slot.Used = ++_clock;
+                return slot.ThreadId;
+            }
+        }
+
+        /// <summary>Keeps a fresh thread for the key, busy; false when the key already has one (that one stays).</summary>
+        public bool AddSession(SessionKey key, string threadId)
+        {
+            lock (_sessions)
+            {
+                if (_sessions.ContainsKey(key))
+                    return false;
+                if (_sessions.Count >= MaxSessionThreads)
+                {
+                    var idle = _sessions.Where(e => !e.Value.Busy).OrderBy(e => e.Value.Used).Take(1).ToList();
+                    if (idle.Count == 0)
+                        return false;
+                    _sessions.Remove(idle[0].Key);
+                }
+
+                _sessions[key] = new SessionThread(threadId, ++_clock);
+                return true;
+            }
+        }
+
+        /// <summary>Ends a run on a kept thread: idle again when <paramref name="keep"/>, otherwise forgotten.</summary>
+        public void ReturnSession(SessionKey key, string threadId, bool keep)
+        {
+            lock (_sessions)
+            {
+                if (!_sessions.TryGetValue(key, out var slot) || slot.ThreadId != threadId)
+                    return;
+                if (keep)
+                    slot.Busy = false;
+                else
+                    _sessions.Remove(key);
+            }
+        }
+
+        public void ForgetSession(string session)
+        {
+            lock (_sessions)
+            {
+                foreach (var key in _sessions.Keys.Where(k => k.Session == session).ToList())
+                    _sessions.Remove(key);
+            }
+        }
+
+        public int CountSessions(string session)
+        {
+            lock (_sessions)
+                return _sessions.Keys.Count(k => k.Session == session);
+        }
     }
 
     private sealed class TurnState(bool readOnly, Func<string, ValueTask> onLine)
