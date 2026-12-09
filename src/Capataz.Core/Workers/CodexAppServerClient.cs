@@ -231,6 +231,23 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
         {
             // A new use arrived before the idle time ran out.
         }
+        finally
+        {
+            // The token source is dropped from the field under the gate (every Cancel() happens under it), and only then
+            // disposed, so nobody can cancel a disposed source and the token is no longer in use here.
+            await _gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (ReferenceEquals(_idleCts, cts))
+                    _idleCts = null;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+
+            cts.Dispose();
+        }
     }
 
     private async Task<Connection> StartAsync(CancellationToken ct)

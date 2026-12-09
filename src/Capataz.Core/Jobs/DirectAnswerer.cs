@@ -160,6 +160,9 @@ public sealed class DirectAnswerer(
                         new TaskCreated(lease.Path, prompt, worker.Name, null, timeout, job.BaseRef, job.BaseCommit,
                             Title: subtask.Title, Model: route.Model, Effort: route.Effort),
                         new EventScope(jobId, SubtaskId), CancellationToken.None).ConfigureAwait(false);
+                    // The draft of the first attempt is discarded: the question is answered again.
+                    hub.Publish(StreamEvent.Transient(taskId, EventTypes.AnswerDelta, time.GetUtcNow(),
+                        new AnswerDelta("", Reset: true), jobId, SubtaskId));
                     (answer, partial, failure, timedOut, exitNonZero) = await RunOnceAsync(lease.Path, taskId).ConfigureAwait(false);
                 }
             }
@@ -277,6 +280,7 @@ public sealed class DirectAnswerer(
 
         WorkerResult result;
         var activities = new WorkerActivityParser();
+        var deltas = new AnswerDeltaParser();
         await using (var log = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
         {
             result = await worker.RunAsync(
@@ -294,6 +298,8 @@ public sealed class DirectAnswerer(
                     if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
                         Publish(EventTypes.WorkerActivity,
                             System.Text.Json.JsonSerializer.SerializeToElement(activity, System.Text.Json.JsonSerializerOptions.Web));
+                    if (line.Stream == OutputStream.StdOut && deltas.Feed(line.Text) is { } delta)
+                        Publish(EventTypes.AnswerDelta, new AnswerDelta(delta));
                 },
                 ct,
                 route.Model is null && route.Effort is null ? null : new WorkerSettings(route.Model, route.Effort)).ConfigureAwait(false);

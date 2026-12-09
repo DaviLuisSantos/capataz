@@ -3,6 +3,7 @@ using Capataz.Core.Budget;
 using Capataz.Core.Stats;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Projects;
@@ -64,7 +65,9 @@ public static class ServiceCollectionExtensions
         {
             var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Lead.Executable;
             var directory = sp.GetRequiredService<DataPaths>().Root;
-            return new ClaudeUsageReader(ct => ClaudeUsageReader.RunClaudeAsync(executable, directory, ct), TimeProvider.System);
+            return new ClaudeUsageReader(
+                ct => ClaudeUsageReader.RunClaudeAsync(executable, directory, ct), TimeProvider.System,
+                sp.GetRequiredService<RateLimitTelemetry>());
         });
         services.AddSingleton(sp =>
         {
@@ -75,10 +78,14 @@ public static class ServiceCollectionExtensions
         });
         services.AddSingleton(sp =>
         {
-            // The quota is read from whichever configured command worker runs `agy`, under any name.
-            var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Workers.Values
-                .Select(w => w.Command?.Executable)
-                .FirstOrDefault(e => string.Equals(Path.GetFileNameWithoutExtension(e), "agy", StringComparison.OrdinalIgnoreCase));
+            // With agy profiles the quota comes from the profiles' executable; otherwise from whichever configured
+            // command worker runs `agy`, under any name.
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            var executable = o.Antigravity.Profiles.Count > 0
+                ? o.Antigravity.Executable
+                : o.Workers.Values
+                    .Select(w => w.Command?.Executable)
+                    .FirstOrDefault(e => string.Equals(Path.GetFileNameWithoutExtension(e), "agy", StringComparison.OrdinalIgnoreCase));
             var directory = sp.GetRequiredService<DataPaths>().Root;
             return new AntigravityUsageReader(
                 async ct => executable is null ? null : await AntigravityUsageReader.RunAgyAsync(executable, directory, ct),
@@ -107,7 +114,12 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<IHealthStore>()));
         services.AddSingleton(new GitClient());
-        services.AddSingleton<WorktreeManager>();
+        services.AddSingleton(sp => new WorktreeManager(sp.GetRequiredService<GitClient>())
+        {
+            Mergiraf = WorktreeManager.ResolveMergiraf(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Mergiraf),
+        });
+        services.AddSingleton<IRepoMemoryStore, SqliteRepoMemoryStore>();
+        services.AddSingleton<RepoMemoryConsolidator>();
         services.AddSingleton(new IssueReader());
         services.AddSingleton(sp => new RemoteChecker(sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ProjectStore>();
@@ -171,7 +183,8 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<TaskQueue>(),
                 sp.GetRequiredService<TaskOrchestrator>(),
                 sp.GetRequiredService<StartupConcurrency>().Value,
-                sp.GetRequiredService<ILogger<TaskRunner>>());
+                sp.GetRequiredService<ILogger<TaskRunner>>(),
+                sp.GetRequiredService<ProcessSlots>());
         });
 
         services.AddSingleton<ILead>(sp =>
@@ -208,7 +221,14 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IJobEscalator, JobEscalator>();
         services.AddSingleton<DirectAnswerer>();
         services.AddSingleton<GitSyncer>();
-        services.AddSingleton<IDiffCritic, DiffCritic>();
+        services.AddSingleton<IDiffCritic>(sp => new DiffCritic(
+            sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            sp.GetService<ILogger<DiffCritic>>(),
+            sp.GetService<TimeProvider>(),
+            sp.GetService<IWorkerHealth>(),
+            sp.GetService<IBudgetGuard>(),
+            sp.GetService<ProcessSlots>(),
+            sp.GetService<CodexAppServerClient>()));
         services.AddSingleton(sp =>
         {
             var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
@@ -241,7 +261,9 @@ public static class ServiceCollectionExtensions
                 sp.GetService<IDiffCritic>(),
                 sp.GetRequiredService<BranchMerger>(),
                 sp.GetRequiredService<ProjectStore>(),
-                sp.GetService<SharedWorktreePool>());
+                sp.GetService<SharedWorktreePool>(),
+                sp.GetRequiredService<TaskEventHub>(),
+                sp.GetRequiredService<IRepoMemoryStore>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
@@ -262,6 +284,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<JobRunnerHostedService>();
         services.AddHostedService<WebhookNotifierService>();
         services.AddHostedService<JobSummaryCacheHostedService>();
+        services.AddHostedService<RepoMemoryService>();
         return services;
     }
 
@@ -269,7 +292,7 @@ public static class ServiceCollectionExtensions
     private static ILead? CreateLead(CapatazOptions o, string? provider, RateLimitTelemetry? telemetry = null) => provider?.Trim().ToLowerInvariant() switch
     {
         "claude" => new ClaudeLead(o.Lead, telemetry),
-        "antigravity" => new AntigravityLead(o.Lead.Antigravity),
+        "antigravity" => new AntigravityLead(o.Lead.Antigravity, o.Antigravity),
         "codex" => new CodexLead(new CodexLeadOptions
         {
             Executable = o.CodexExecutable,

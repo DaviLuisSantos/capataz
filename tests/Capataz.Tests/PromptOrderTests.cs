@@ -65,4 +65,44 @@ public sealed class PromptOrderTests
         Assert.True(a.IndexOf("## Earlier conversation", StringComparison.Ordinal) < a.IndexOf("## Question", StringComparison.Ordinal));
         Assert.Equal(StablePrefix(a), StablePrefix(b));
     }
+
+    private const string MemoryLines = "- evite: mexer em Generated.cs\n- confirmado: dotnet test roda em 20s";
+
+    [Fact]
+    public void Repository_memory_in_the_lead_prompt_comes_after_the_header_and_leaves_the_stable_prefix_alone()
+    {
+        var plain = LeadPrompt.Build(Lead("- codex: 79% used", "THE JOB", "THE ERROR"));
+        var withMemory = LeadPrompt.Build(Lead("- codex: 79% used", "THE JOB", "THE ERROR") with { Memory = MemoryLines });
+
+        Assert.Equal(StablePrefix(plain), StablePrefix(withMemory));
+        var header = withMemory.IndexOf("Job-specific constraints:", StringComparison.Ordinal);
+        var memory = withMemory.IndexOf("- evite: mexer em Generated.cs", StringComparison.Ordinal);
+        Assert.True(header > withMemory.IndexOf(Map, StringComparison.Ordinal));
+        Assert.True(memory > header);
+        Assert.True(memory < withMemory.IndexOf("THE JOB", StringComparison.Ordinal));
+        Assert.True(memory < withMemory.IndexOf("THE ERROR", StringComparison.Ordinal));
+        Assert.DoesNotContain("Repository memory", plain);
+    }
+
+    [Fact]
+    public void Repository_memory_in_a_subtask_prompt_sits_next_to_the_conversation()
+    {
+        SubtaskRunRequest Request(bool question, string? memory) => new(
+            "job", new Subtask("main", "Do", "Do it", [], [], "done", "fake"), "repo", "THE JOB", "HEAD", "abc", "branch",
+            [], null, 60, Question: question, RepoMap: Map, Context: "Q: one", Memory: memory);
+
+        var change = SubtaskPrompt.Build(Request(false, MemoryLines));
+        Assert.True(change.IndexOf("## Earlier conversation", StringComparison.Ordinal) < change.IndexOf("## Repository memory", StringComparison.Ordinal));
+        Assert.True(change.IndexOf("## Repository memory", StringComparison.Ordinal) < change.IndexOf("## Overall job", StringComparison.Ordinal));
+        Assert.Contains("- confirmado: dotnet test roda em 20s", change);
+
+        var question = SubtaskPrompt.Build(Request(true, MemoryLines));
+        Assert.True(question.IndexOf(Map, StringComparison.Ordinal) < question.IndexOf("## Repository memory", StringComparison.Ordinal));
+        Assert.True(question.IndexOf("## Repository memory", StringComparison.Ordinal) < question.IndexOf("## Question", StringComparison.Ordinal));
+
+        Assert.DoesNotContain("## Repository memory", SubtaskPrompt.Build(Request(false, null)));
+        Assert.Equal(
+            StablePrefix(SubtaskPrompt.Build(Request(true, null))),
+            StablePrefix(question));
+    }
 }

@@ -94,6 +94,31 @@ public class ClaudeUsageTests
         Assert.Equal(2, Volatile.Read(ref calls));
     }
 
+    [Fact]
+    public async Task Peek_OverlaysANewerTelemetrySnapshotOnTheSessionAndTheWeek()
+    {
+        var time = new ManualTime(Now);
+        var telemetry = new RateLimitTelemetry();
+        var reader = new ClaudeUsageReader(_ => Task.FromResult(Output(Report)), time, telemetry);
+        var polled = await PeekUntil(reader, s => s is not null);
+
+        // No snapshot, or one older than the poll: the poll stands.
+        Assert.Same(polled, reader.Peek());
+        telemetry.Report(new RateLimitSnapshot("claude", 0.9, 0.5, null, null, Now.AddMinutes(-1)));
+        Assert.Same(polled, reader.Peek());
+
+        telemetry.Report(new RateLimitSnapshot("claude", 0.42, 0.55, null, null, Now.AddMinutes(1)));
+        var overlaid = reader.Peek()!;
+        Assert.Equal([42d, 55d, 13d], overlaid.Windows.Select(w => Math.Round(w.UsedPercent)));
+        Assert.Equal(polled.Windows[0].ResetsAt, overlaid.Windows[0].ResetsAt);
+        Assert.Equal(polled.FetchedAt, overlaid.FetchedAt);
+
+        // A snapshot with only the 5h window leaves the week as polled; another provider's snapshot is ignored.
+        telemetry.Report(new RateLimitSnapshot("claude", 0.1, null, null, null, Now.AddMinutes(2)));
+        telemetry.Report(new RateLimitSnapshot("codex", 0.99, 0.99, null, null, Now.AddMinutes(3)));
+        Assert.Equal([10d, 20d, 13d], reader.Peek()!.Windows.Select(w => Math.Round(w.UsedPercent)));
+    }
+
     internal static async Task<ClaudeUsageStatus> PeekUntil(IUsageSource source, Func<ClaudeUsageStatus?, bool> done)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));

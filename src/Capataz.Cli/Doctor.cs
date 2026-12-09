@@ -71,10 +71,27 @@ public static class Doctor
         // ANTHROPIC_API_KEY does not count as a login: Capataz removes it from every claude process.
         ok &= await CheckAsync(stdout, "claude", claudeName, ["--version"], ["--help"], ["--output-format", "--print", "--model", "--effort", "--tools"], ct,
             login: () => EnvSet(ClaudeEnvironment.OAuthToken) || FileInHome(".claude", ".credentials.json") || FileInHome(".claude.json"));
+        await CheckMergirafAsync(stdout, ReadConfigString(configPath, "Capataz", "Mergiraf"), ct);
         var stripped = ClaudeEnvironment.PresentInEnvironment();
         if (stripped.Count > 0)
             stdout.WriteLine($"warning: {string.Join(", ", stripped)} set here; Capataz removes them from claude processes, so calls use the subscription login.");
         return ok ? 0 : 1;
+    }
+
+    /// <summary>Mergiraf is an optional structural merge driver: its absence never fails the check.</summary>
+    private static async Task CheckMergirafAsync(TextWriter stdout, string? configured, CancellationToken ct)
+    {
+        var enabled = !string.IsNullOrWhiteSpace(configured);
+        var path = Capataz.Core.Git.WorktreeManager.ResolveMergiraf(enabled ? configured : "auto");
+        if (path is null)
+        {
+            stdout.WriteLine(enabled
+                ? $"mergiraf MISSING ('{configured}' not found; optional, merges use plain git)"
+                : "mergiraf not found (optional)");
+            return;
+        }
+        var version = await FirstLineAsync(path, ["--version"], ct);
+        stdout.WriteLine($"mergiraf ok  {version ?? "(version unknown)"}; {(enabled ? "enabled" : "optional: set Capataz:Mergiraf to \"auto\" to use it")}");
     }
 
     private static async Task<bool> CheckAsync(

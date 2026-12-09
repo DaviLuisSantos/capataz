@@ -31,6 +31,13 @@ public sealed class JobVerifier(Verifier verifier, IEventStore store, IOptions<C
     }
 
     /// <summary>
+    /// Gets a verification slot ready for <paramref name="commit"/> ahead of the real run (see
+    /// <see cref="Verifier.PrewarmAsync"/>). Writes no event; best effort.
+    /// </summary>
+    public Task PrewarmAsync(string jobId, string repoPath, string commit, string? command, CancellationToken ct) =>
+        verifier.PrewarmAsync(repoPath, commit, paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}"), command, ct);
+
+    /// <summary>
     /// Records a verification already made of <paramref name="commit"/> with the same command (by the repair engine or
     /// the race arbiter) without running it again: job.verify.started and job.verify.finished with <c>Reused</c>.
     /// </summary>

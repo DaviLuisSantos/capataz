@@ -71,8 +71,10 @@ public static class WorkerDefaults
                 ? new WorkerEntry(name, profile.Description ?? "Antigravity profile.", WorkerBilling.Subscription,
                     Shell: true, Network: false, Models: [], Efforts: profile.Effort is null ? [] : [profile.Effort],
                     CostRank: profile.CostRank ?? 50, QuotaSource: "antigravity", NeedsPlan: false, Direct: false,
-                    CheapRepair: false, AnswersInPlace: false, QuotaScope: profile.QuotaScope,
-                    ModelFamily: profile.ModelFamily ?? ModelFamilies.FromModel(profile.Model))
+                    CheapRepair: profile.CheapRepair ?? false, AnswersInPlace: profile.AnswersInPlace ?? false,
+                    QuotaScope: profile.QuotaScope,
+                    ModelFamily: profile.ModelFamily ?? ModelFamilies.FromModel(profile.Model),
+                    MaxContextTokens: profile.MaxContextTokens)
                 : acp is not null
                 ? new WorkerEntry(name, acp.Description ?? "ACP worker.", WorkerBilling.Subscription, Shell: true, Network: true,
                     Models: [], Efforts: [], CostRank: acp.CostRank, QuotaSource: null, NeedsPlan: false, Direct: false,

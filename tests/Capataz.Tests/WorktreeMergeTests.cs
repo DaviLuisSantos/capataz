@@ -76,4 +76,22 @@ public class WorktreeMergeTests
         await wt.RemoveWorktreeAsync(repo.Path, path);
         Assert.True(await wt.BranchExistsAsync(repo.Path, "capataz/a"));
     }
+
+    [Fact]
+    public async Task ResetWorktree_keeps_testmondata_and_drops_other_untracked_files()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        using var data = new TempDir("capataz-merge");
+        var wt = new WorktreeManager(repo.Git);
+        var path = Path.Combine(data.Path, "pool");
+        await wt.CreateDetachedWorktreeAsync(repo.Path, path, repo.InitialCommit);
+        await File.WriteAllTextAsync(Path.Combine(path, ".testmondata"), "db");
+        await File.WriteAllTextAsync(Path.Combine(path, "stray.txt"), "x");
+
+        await wt.ResetWorktreeAsync(path, repo.InitialCommit);
+
+        Assert.True(File.Exists(Path.Combine(path, ".testmondata")));
+        Assert.False(File.Exists(Path.Combine(path, "stray.txt")));
+        await wt.RemoveWorktreeAsync(repo.Path, path);
+    }
 }

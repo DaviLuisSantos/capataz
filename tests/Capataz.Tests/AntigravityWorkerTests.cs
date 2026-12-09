@@ -286,6 +286,47 @@ public class AntigravityWorkerTests
     }
 
     [Fact]
+    public void Lead_BuildArguments_AddsSharedSettings()
+    {
+        var request = new LeadRequest("/repo", "do it", ["dsh"], null, null);
+        var args = AntigravityLead.BuildArguments(request, null, new AntigravityOptions { PermissionsJson = "{\"p\":1}" });
+        Assert.Equal("{\"p\":1}", args[args.ToList().IndexOf("--settings") + 1]);
+        Assert.DoesNotContain("--settings", AntigravityLead.BuildArguments(request, null, new AntigravityOptions()));
+    }
+
+    [Fact]
+    public async Task Lead_SharedInstructionsGoFirstOnStdin_AndOnLineGetsEveryLine()
+    {
+        using var dir = new TempDir();
+        var exe = await WriteFake(dir, "agy-plan-question.ndjson");
+        var lead = new AntigravityLead(new AntigravityLeadOptions { Executable = exe },
+            new AntigravityOptions { Instructions = "Shell rules here." });
+        var lines = new List<string>();
+
+        await lead.PlanAsync(new LeadRequest(dir.Path, "do it", ["dsh"], null, null)
+        {
+            OnLine = l => { lines.Add(l); return ValueTask.CompletedTask; },
+        }, CancellationToken.None);
+
+        Assert.StartsWith("Shell rules here.", File.ReadAllText(Path.Combine(dir.Path, "stdin.txt")).TrimStart());
+        Assert.NotEmpty(lines);
+    }
+
+    [Fact]
+    public async Task Lead_FailOnOutput_Fails()
+    {
+        using var dir = new TempDir();
+        var exe = await WriteFake(dir, "agy-sonnet-edit.ndjson");
+        var lead = new AntigravityLead(new AntigravityLeadOptions { Executable = exe },
+            new AntigravityOptions { FailOnOutput = "\"step_type\":\"(?<reason>tool)\"" });
+
+        var result = await lead.PlanAsync(new LeadRequest(dir.Path, "do it", ["dsh"], null, null), CancellationToken.None);
+
+        Assert.Null(result.Plan);
+        Assert.Contains("tool", result.Error);
+    }
+
+    [Fact]
     public async Task Lead_MissingExecutable_FailsWithoutThrowing()
     {
         using var dir = new TempDir();
