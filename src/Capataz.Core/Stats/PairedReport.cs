@@ -183,6 +183,8 @@ public sealed class PairedReportService(IEventStore store, IWorkerCatalog catalo
                 || job.EscalatedFrom is not null || job.Paired is not null || string.IsNullOrWhiteSpace(job.TestCommand)
                 || string.IsNullOrWhiteSpace(job.BaseCommit) || ArmStatistics.IsTempRepo(ArmStatistics.RepoKey(job.RepoPath))
                 || !Directory.Exists(job.RepoPath)
+                // An old job may have run a question as a change: what reads as a question is no task to compare.
+                || RuleAdvisor.Suggest(new AdvisorInput(job.Prompt, null, [], RouteSignals.Empty)).Exit == "answer"
                 || !seen.Add((job.RepoPath.ToUpperInvariant(), job.Prompt.Trim())))
                 continue;
             tasks.Add(new PairedTaskSpec($"t{tasks.Count + 1:00}", job.RepoPath, job.BaseCommit, job.Prompt, job.TestCommand,
