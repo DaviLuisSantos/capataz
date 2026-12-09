@@ -193,6 +193,7 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Lead:CodexModel` | unset | Passed as `-m` to the Codex lead |
 | `Capataz:Lead:RepoMap` | `true` | Sends a map of the repository files (at the base commit) in the lead prompt, so it explores less |
 | `Capataz:Lead:RepoMapMaxChars` | `12000` | Size limit of the map (cut with `... (+N files)`) |
+| `Capataz:Lead:RepoMapSymbols` | `true` | When the file list fits, adds a "Public symbols" outline (C#, TS/JS, Python, Go, Rust): per file, one line per public declaration with its signature (body cut, one line, at most 160 chars; C# also lists public methods). Files are ranked by how often other files cite them; a file whose signatures do not fit the remaining budget falls back to its symbol names only |
 | `Capataz:Lead:AutoSkipPlan` | `true` | With the router disabled, a local classifier decides whether to skip the plan when the request does not say |
 | `Capataz:Lead:EscalateSkipPlanFailures` | `true` | A failed job without plan (with `escalateOnFailure`) is rerun as a planned job |
 | `Capataz:Lead:TimeoutSeconds` | `300` | Time limit of one planning call |
@@ -847,6 +848,8 @@ out of the plan unless no other remains, and the routed worker is listed first.
   ```
 
 - **`Capataz:CodexUseAppServer`** (default `false`, `Capataz:CodexAppServerIdleSeconds` `600`): Codex workers and the quota reading share one warm `codex app-server` process (one ephemeral thread per run) instead of spawning `codex exec` each time.
+  - **`Capataz:CodexAppServerReuseThreads`** (default `true`, only with the app-server): consecutive Codex runs of the same job in the same worktree, sandbox and model continue one thread instead of starting a new one, so the provider's prompt cache stays warm. A thread is continued only after a turn that completed, never by two runs at once, and is forgotten when the job ends (at most 64 kept per process). Runs in another folder (each subtask and each repair has its own worktree) always start a fresh thread, as does every run without the app-server.
+  - **Codex models**: the built-in `codex` entry offers no models to the router (`Models: []`, so Codex uses the model of its own `config.toml`), because the model names depend on the account and the CLI version. To let the router and the policy pick a cheaper one, list them in `Capataz:Workers:codex:Models` (e.g. the names `codex` shows in its model picker or in `~/.codex/models_cache.json`); the chosen one is passed as `-m` to `codex exec` (and as `model` to the app-server).
 - **`Capataz:AcpWorkers:<name>:Pooled`** (default `false`, `IdleSeconds` `600`, `Model`): keeps the ACP agent process alive between runs, one `session/new` per run.
 - **`Capataz:WarmPool`** (default `true`): verification runs in persistent slots (`verify-pool/<repo>/<slot>`), reset to the commit under test; dependencies are installed again only when a lockfile changed. `false` brings back one fresh worktree per verification.
 - **Defaults turned on**: `Router:Advisor = "hybrid"`, `Repair:CleanCrossFamilyReset = true`, `WarmPool = true`, `FastGate = true`, `PrewarmOnPlan = true`, `Memory:Enabled = true` and `Mergiraf = "auto"`. Set `"shadow"`, `false`, `false`, `false`, `false`, `false` and `null` to go back.

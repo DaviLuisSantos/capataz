@@ -151,6 +151,7 @@ public static class ServiceCollectionExtensions
                     Price = o.CodexPrice,
                     UseAppServer = o.CodexUseAppServer,
                     AppServerIdleSeconds = o.CodexAppServerIdleSeconds,
+                    ReuseThreads = o.CodexAppServerReuseThreads,
                 },
                 sp.GetRequiredService<TimeProvider>(),
                 sp.GetService<CodexAppServerClient>());
@@ -292,7 +293,8 @@ public static class ServiceCollectionExtensions
                 sp.GetService<SharedWorktreePool>(),
                 sp.GetRequiredService<TaskEventHub>(),
                 sp.GetRequiredService<IRepoMemoryStore>(),
-                sp.GetService<IRaceTieJudge>());
+                sp.GetService<IRaceTieJudge>(),
+                sp.GetService<CodexAppServerClient>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<JobAdmission>();
