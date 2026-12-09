@@ -455,6 +455,21 @@ public sealed class RepairOptions
     /// </summary>
     public double HandCostUsd { get; set; }
     public int JobVerifyTimeoutSeconds { get; set; } = 900;
+
+    /// <summary>
+    /// Before any model repairs a failed build or test, run the repository's fix command (<c>fixCommand</c> in
+    /// <c>.capataz.json</c>: a formatter, a linter with autofix) and verify again. What it changed is kept only when the
+    /// verification then passes.
+    /// </summary>
+    public bool DeterministicFix { get; set; } = true;
+
+    /// <summary>
+    /// Without a <c>fixCommand</c>, a .NET repository (one solution or one project at its root) gets
+    /// <c>dotnet format</c> over the C# files the work changed.
+    /// </summary>
+    public bool AutoDetectFix { get; set; } = true;
+
+    public int FixTimeoutSeconds { get; set; } = 300;
     public int OutputTailLines { get; set; } = 60;
 }
 
