@@ -17,8 +17,11 @@ public sealed record ClaudeWorkerOutput(
 /// rung of the repair ladder and is also in the <see cref="WorkerRegistry"/>, where the router can pick it; the default
 /// worker lists leave it out, so the lead only gets it when a request names it.
 /// </summary>
-public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry? telemetry = null) : IWorker, IExecutableWorker
+public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry? telemetry = null) : IWorker, IExecutableWorker, IWorkerDefaults
 {
+    public string? DefaultModel => options.Model;
+    public string? DefaultEffort => null;
+
     /// <summary>Built-in tools the worker may use: file editing and search only, no shell, no network.</summary>
     internal const string AllowedTools = "Read,Edit,Write,Glob,Grep";
 

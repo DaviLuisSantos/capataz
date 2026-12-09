@@ -311,6 +311,13 @@ public sealed class RouterOptions
     /// <summary>From this much of its quota used, the router is told to prefer another worker.</summary>
     public double WarnAtPercent { get; set; } = 75;
 
+    /// <summary>
+    /// <see cref="WarnAtPercent"/> when it is below <see cref="AvoidAtPercent"/>; otherwise 15 points below the avoid
+    /// level, so there is always a range in which a worker is only discouraged before it is left out.
+    /// </summary>
+    public double EffectiveWarnAtPercent =>
+        WarnAtPercent < AvoidAtPercent ? WarnAtPercent : Math.Max(0, AvoidAtPercent - 15);
+
     public int HistoryDays { get; set; } = 30;
 
     /// <summary>Fewer runs than this are not shown to the router.</summary>

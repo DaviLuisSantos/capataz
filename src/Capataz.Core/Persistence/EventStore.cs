@@ -205,7 +205,7 @@ public sealed class SqliteEventStore(IDbContextFactory<CapatazDbContext> factory
         await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
         var jobs = db.Events.Where(x => x.JobId == x.TaskId).Select(x => x.TaskId);
         return await db.Events.AsNoTracking()
-            .Where(x => !jobs.Contains(x.TaskId))
+            .Where(x => !jobs.Contains(x.TaskId) && x.TaskId != Capataz.Core.Budget.QuotaLog.StreamId)
             .Select(x => x.TaskId).Distinct()
             .ToListAsync(ct).ConfigureAwait(false);
     }

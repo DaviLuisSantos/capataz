@@ -12,8 +12,11 @@ namespace Capataz.Core.Workers;
 /// is kept alive between runs by an <see cref="AcpProcessPool"/> (one <c>session/new</c> per run).
 /// </summary>
 public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvider? time = null, AcpProcessPool? pool = null)
-    : IWorker, IExecutableWorker
+    : IWorker, IExecutableWorker, IWorkerDefaults
 {
+    public string? DefaultModel => options.Model;
+    public string? DefaultEffort => null;
+
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly object _poolGate = new();
     private AcpProcessPool? _pool = pool;

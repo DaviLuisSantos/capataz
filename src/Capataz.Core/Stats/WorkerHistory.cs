@@ -48,7 +48,8 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
         return
         [
             .. Summarize(runs.Where(r => r.RepoKey == repo), thisRepo: true, now),
-            .. Summarize(runs, thisRepo: false, now),
+            // Throwaway repositories (bench, e2e) count only for themselves.
+            .. Summarize(runs.Where(r => r.RepoKey == repo || !ArmStatistics.IsTempRepo(r.RepoKey)), thisRepo: false, now),
         ];
     }
 
@@ -139,9 +140,11 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
             if (Outcome(end, jobFailed, threw) is not { } succeeded)
                 continue;
 
-            var worker = started?.GetPayload<WorkerStarted>().Worker ?? created.Worker;
-            // The model of the task belongs to the worker it was created for.
-            var model = string.Equals(worker, created.Worker, StringComparison.OrdinalIgnoreCase) ? created.Model : null;
+            var ran = started?.GetPayload<WorkerStarted>();
+            var worker = ran?.Worker ?? created.Worker;
+            // The model the run reported; in older logs, the task's, which belongs to the worker it was created for.
+            var model = ran?.Model
+                ?? (string.Equals(worker, created.Worker, StringComparison.OrdinalIgnoreCase) ? created.Model : null);
             var result = threw ? null : finished?.GetPayload<WorkerFinished>();
             runs.Add(new Run(ArmStatistics.RepoKey(created.RepoPath), worker, model, question, succeeded,
                 result?.DurationMs, result?.EstimatedCostUsd, end.OccurredAt));

@@ -8,7 +8,8 @@ namespace Capataz.Core.Jobs;
 /// for a usage reading, and a failing source leaves out only its own signals.
 /// </summary>
 public sealed class RouteSignalsProvider(
-    IReadOnlyDictionary<string, IUsageSource> sources, IWorkerHistory history, CapatazOptions options) : IRouteSignals
+    IReadOnlyDictionary<string, IUsageSource> sources, IWorkerHistory history, CapatazOptions options,
+    QuotaLog? quotaLog = null) : IRouteSignals
 {
     private const string ClaudeSource = "claude";
 
@@ -30,6 +31,8 @@ public sealed class RouteSignalsProvider(
             var users = workers.Where(w => string.Equals(w.QuotaSource, sourceName, StringComparison.OrdinalIgnoreCase));
             foreach (var worker in users)
                 Add(quotas, worker.Name, worker.QuotaScope, source, name);
+            if (quotaLog is not null)
+                await quotaLog.RecordAsync(sourceName, PeekOrNull(source), ct).ConfigureAwait(false);
         }
 
         IReadOnlyList<HistorySignal> runs = [];
@@ -43,6 +46,11 @@ public sealed class RouteSignalsProvider(
         }
 
         return new RouteSignals(quotas, runs);
+    }
+
+    private static ClaudeUsageStatus? PeekOrNull(IUsageSource source)
+    {
+        try { return source.Peek(); } catch (Exception) { return null; }
     }
 
     /// <summary>Adds the most used window matching <paramref name="scope"/>, or unscoped when omitted.</summary>
