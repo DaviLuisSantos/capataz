@@ -69,7 +69,8 @@ public class RaceArbiterTests
         if (before[0]) expected.Add(Branch(jobId, 1));
         if (before[1]) expected.Add(Branch(jobId, 2));
         Assert.Equal(expected, outcome.Finished.DiscardedBranches);
-        Assert.Equal([RaceStatuses.NoChanges, RaceStatuses.NotRun], outcome.Finished.Entries.Select(e => e.Status));
+        Assert.True(new[] { RaceStatuses.NoChanges, RaceStatuses.NotRun }.SequenceEqual(outcome.Finished.Entries.Select(e => e.Status)),
+            "statuses: " + string.Join(" || ", outcome.Finished.Entries.Select(e => $"{e.Status}: {e.Detail}")));
         Assert.NotNull(outcome.Finished.Entries[1].Detail);
         Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 1)));
         Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 2)));
@@ -87,7 +88,7 @@ public class RaceArbiterTests
 
         var outcome = await Arbiter(h).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
 
-        Assert.Equal("race-1", outcome.WinnerId);
+        Assert.True(outcome.WinnerId == "race-1", Describe(outcome));
         Assert.Equal(RaceArbiter.ReasonOnlyPassed, outcome.Finished.Reason);
         Assert.Equal([RaceStatuses.Passed, RaceStatuses.NotRun], outcome.Finished.Entries.Select(e => e.Status));
         Assert.Equal(loserExisted ? new[] { Branch(jobId, 2) } : Array.Empty<string>(), outcome.Finished.DiscardedBranches);
@@ -105,7 +106,7 @@ public class RaceArbiterTests
 
         var outcome = await Arbiter(h).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
 
-        Assert.Equal("race-2", outcome.WinnerId);
+        Assert.True(outcome.WinnerId == "race-2", Describe(outcome));
         Assert.Equal([RaceStatuses.FailedTests, RaceStatuses.Passed], outcome.Finished.Entries.Select(e => e.Status));
         Assert.NotNull(outcome.Finished.Entries[0].OutputTail);
         // The winner's test run and the commit it ran on, for the integration to reuse.
@@ -147,7 +148,9 @@ public class RaceArbiterTests
         var lines = windows
             ? new[]
             {
-                "@echo off", $"echo x>>\"{marker}\"",
+                // The contestants' test runs go in parallel: a run that finds the marker locked by the other retries,
+                // or its line is lost and the count comes up short.
+                "@echo off", ":mark", $"(echo x>>\"{marker}\") 2>nul || goto mark",
                 "git log -1 --format=%%s | findstr /c:\"tests of the fix\" >nul", "if errorlevel 1 exit /b 0",
                 reproducedBy is null ? "exit /b 0" : $"if exist {reproducedBy} exit /b 1", "exit /b 0",
             }
@@ -159,6 +162,11 @@ public class RaceArbiterTests
         File.WriteAllLines(script, lines);
         return windows ? $"call \"{script}\"" : $"sh \"{script}\"";
     }
+
+    /// <summary>Each contestant's status and detail, so a failure says why the race came out that way.</summary>
+    private static string Describe(RaceOutcome outcome) =>
+        $"winner {outcome.WinnerId ?? "none"} ({outcome.Finished.Reason}); "
+        + string.Join(" || ", outcome.Finished.Entries.Select(e => $"{e.SubtaskId} {e.Status}: {e.Detail}"));
 
     private static int Runs(string marker) => File.Exists(marker) ? File.ReadAllLines(marker).Length : 0;
 
@@ -175,7 +183,7 @@ public class RaceArbiterTests
 
         var outcome = await Arbiter(h, repro: true).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
 
-        Assert.Equal("race-2", outcome.WinnerId);
+        Assert.True(outcome.WinnerId == "race-2", Describe(outcome));
         Assert.Equal(RaceArbiter.ReasonRankedByRepro, outcome.Finished.Reason);
         Assert.Equal(RaceArbiter.LayerRepro, outcome.Finished.Layer);
         Assert.Equal([Branch(jobId, 1)], outcome.Finished.DiscardedBranches);
@@ -195,7 +203,7 @@ public class RaceArbiterTests
 
         var outcome = await Arbiter(h, repro: true).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
 
-        Assert.Equal("race-1", outcome.WinnerId);
+        Assert.True(outcome.WinnerId == "race-1", Describe(outcome));
         Assert.Equal(RaceArbiter.LayerOnly, outcome.Finished.Layer);
         // Only the test run of the one that passed: no repro run on the synthetic commit.
         Assert.Equal(1, Runs(marker));
@@ -218,8 +226,8 @@ public class RaceArbiterTests
         h.Options.Race.ReproPerCandidate = false;
         var (jobId2, job2, plan2, result2) = await RunAsync(h, repo, ["fake-a", "fake-b"], ReproScript(dir, marker, null), reproTest: true);
         File.Delete(marker);
-        await Arbiter(h, repro: true).JudgeAsync(jobId2, job2, plan2, result2, job2.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
-        Assert.Equal(2, Runs(marker));
+        var o2 = await Arbiter(h, repro: true).JudgeAsync(jobId2, job2, plan2, result2, job2.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
+        Assert.True(Runs(marker) == 2, $"runs: {Runs(marker)}; " + string.Join(" || ", o2.Finished.Entries.Select(e => $"{e.Status}: {e.Detail}")));
     }
 
     [Fact]
@@ -232,7 +240,7 @@ public class RaceArbiterTests
 
         var outcome = await Arbiter(h).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
 
-        Assert.Equal("race-2", outcome.WinnerId);
+        Assert.True(outcome.WinnerId == "race-2", Describe(outcome));
         Assert.Equal(RaceArbiter.ReasonRankedByTests, outcome.Finished.Reason);
         Assert.Equal(RaceArbiter.LayerTests, outcome.Finished.Layer);
     }
@@ -247,7 +255,7 @@ public class RaceArbiterTests
 
         var outcome = await Arbiter(h, tieJudge: judge).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
 
-        Assert.Equal("race-2", outcome.WinnerId);
+        Assert.True(outcome.WinnerId == "race-2", Describe(outcome));
         Assert.Equal(RaceArbiter.ReasonRankedBySize, outcome.Finished.Reason);
         Assert.Equal(RaceArbiter.LayerSize, outcome.Finished.Layer);
         Assert.Empty(judge.Requests);
@@ -266,13 +274,14 @@ public class RaceArbiterTests
         var outcome = await Arbiter(h, tieJudge: judge, random: new FixedRandom(0))
             .JudgeAsync(jobId, job, plan, result, "Add the files", CancellationToken.None).WaitAsync(TestTimeout);
 
-        var request = Assert.Single(judge.Requests);
+        Assert.True(judge.Requests.Count == 1, Describe(outcome));
+        var request = judge.Requests[0];
         Assert.Equal(["race-2", "race-1"], request.Candidates.Select(c => c.Id));
         Assert.Contains("b.txt", request.Candidates[0].Diff);
         Assert.Equal("Add the files", request.Prompt);
         Assert.Equal(["fake-a", "fake-b"], request.ExcludedWorkers.OrderBy(w => w, StringComparer.Ordinal));
         Assert.Equal(repo.Path, request.RepoPath);
-        Assert.Equal("race-2", outcome.WinnerId);
+        Assert.True(outcome.WinnerId == "race-2", Describe(outcome));
         Assert.Equal(RaceArbiter.ReasonRankedByJudge, outcome.Finished.Reason);
         Assert.Equal(RaceArbiter.LayerJudge, outcome.Finished.Layer);
         Assert.Equal([Branch(jobId, 1)], outcome.Finished.DiscardedBranches);
@@ -288,8 +297,8 @@ public class RaceArbiterTests
 
         var outcome = await Arbiter(h, tieJudge: judge).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
 
-        Assert.Single(judge.Requests);
-        Assert.Equal("race-1", outcome.WinnerId);
+        Assert.True(judge.Requests.Count == 1, Describe(outcome));
+        Assert.True(outcome.WinnerId == "race-1", Describe(outcome));
         Assert.Equal(RaceArbiter.ReasonRankedBySize, outcome.Finished.Reason);
         Assert.Equal(RaceArbiter.LayerSize, outcome.Finished.Layer);
         Assert.Equal([Branch(jobId, 2)], outcome.Finished.DiscardedBranches);
@@ -310,7 +319,7 @@ public class RaceArbiterTests
         // The per-candidate critic no longer runs before the ranking.
         Assert.Empty(critic.Calls);
         Assert.Empty(judge.Requests);
-        Assert.Equal("race-1", outcome.WinnerId);
+        Assert.True(outcome.WinnerId == "race-1", Describe(outcome));
         Assert.Equal(RaceArbiter.ReasonRankedBySize, outcome.Finished.Reason);
         Assert.Equal([Branch(jobId, 2)], outcome.Finished.DiscardedBranches);
         // Without a test command nothing was run on the winner.

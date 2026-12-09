@@ -103,7 +103,17 @@ public sealed class WorktreeManager(GitClient git)
     public async Task CreateBranchWorktreeAsync(string repo, string path, string branch, string commit, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await AddWorktreeAsync(repo, ["worktree", "add", "-b", branch, path, commit], ct).ConfigureAwait(false);
+        var first = await git.RunAsync(repo, ["worktree", "add", "-b", branch, path, commit], ct).ConfigureAwait(false);
+        if (first.Success)
+            return;
+        // A failed add (a git lock taken by a parallel add, say) may have created the branch before it failed: the
+        // retry then checks that branch out instead of failing on "a branch named ... already exists".
+        await PruneWorktreesAsync(repo, ct).ConfigureAwait(false);
+        var tip = await ResolveCommitAsync(repo, branch, ct).ConfigureAwait(false);
+        var retry = tip is not null && string.Equals(tip, await ResolveCommitAsync(repo, commit, ct).ConfigureAwait(false), StringComparison.Ordinal)
+            ? new[] { "worktree", "add", path, branch }
+            : new[] { "worktree", "add", "-b", branch, path, commit };
+        await git.RunCheckedAsync(repo, retry, ct).ConfigureAwait(false);
     }
 
     public async Task CreateDetachedWorktreeAsync(string repo, string path, string commit, CancellationToken ct = default)
