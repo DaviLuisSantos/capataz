@@ -24,16 +24,38 @@ public static class SubtaskPrompt
         sb.AppendLine();
         sb.AppendLine($"## Your subtask: {s.Title}");
         sb.AppendLine(s.Description.Trim());
+        if (s.Decisions is { Count: > 0 })
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Decisions already made");
+            foreach (var d in s.Decisions.Where(d => !string.IsNullOrWhiteSpace(d)))
+                sb.AppendLine($"- {d.Trim()}");
+        }
         if (s.Files.Count > 0)
         {
             sb.AppendLine();
             sb.AppendLine("## Files to create or edit");
+            sb.AppendLine("Edit ONLY these files; if another file is needed, stop and say which.");
             foreach (var file in s.Files)
                 sb.AppendLine($"- {file}");
+        }
+        if (!string.IsNullOrWhiteSpace(request.Handoff))
+        {
+            sb.AppendLine();
+            sb.AppendLine(request.Handoff.TrimEnd());
+        }
+        if (!string.IsNullOrWhiteSpace(request.BuildCommand))
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Verification command");
+            sb.AppendLine($"Capataz verifies your work with: {request.BuildCommand.Trim()}");
         }
         sb.AppendLine();
         sb.AppendLine("## Acceptance criteria");
         sb.AppendLine(s.Acceptance.Trim());
+        sb.AppendLine("This is the finish criterion: stop when it is met.");
+        if (request.TimeoutSeconds > 0)
+            sb.AppendLine($"Time limit: {Math.Max(1, (int)Math.Ceiling(request.TimeoutSeconds / 60.0))} minutes.");
         if (request.ReproTest)
         {
             sb.AppendLine();
@@ -48,6 +70,7 @@ public static class SubtaskPrompt
         sb.AppendLine("- Comments and documentation describe what the code does, not what was asked: confirm each statement in the source.");
         sb.AppendLine("- If a requirement is not met, or only in some cases, the status is partial: say which.");
         sb.AppendLine("- The build and the tests run after you finish. Not having run them is not a missing requirement and never makes the status partial.");
+        sb.AppendLine("- End with a final report of at most 5 lines: the files you changed and what is left pending.");
         sb.AppendLine();
         sb.AppendLine(WorkerStatus.Instruction);
         sb.Append(WorkerPrompts.EditOnly);

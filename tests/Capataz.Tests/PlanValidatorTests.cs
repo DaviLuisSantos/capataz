@@ -149,4 +149,39 @@ public class PlanValidatorTests
         Assert.Equal(2, r.AddedDependencies.Count);
         Assert.Equal(["A", "B"], r.Plan!.Subtasks[2].DependsOn);
     }
+
+    [Fact]
+    public void Folder_and_file_inside_it_add_a_dependency()
+    {
+        var r = Run(S("A", ["src/Core/"]), S("B", ["src/Core/X.cs"]));
+        Assert.True(r.IsValid);
+        Assert.Equal(["A"], r.Plan!.Subtasks[1].DependsOn);
+        Assert.Single(r.AddedDependencies);
+    }
+
+    [Fact]
+    public void Overlaps_requires_equal_paths_or_folder_prefix()
+    {
+        Assert.True(PlanValidator.Overlaps("a/b.cs", "./A/B.cs"));
+        Assert.True(PlanValidator.Overlaps("a/", "a/b/c.cs"));
+        Assert.False(PlanValidator.Overlaps("a/b", "a/bc.cs"));
+        Assert.False(PlanValidator.Overlaps("a/", "b/a.cs"));
+    }
+
+    [Fact]
+    public void Plan_without_decisions_parses_and_schema_requires_it_in_both_modes()
+    {
+        var plan = System.Text.Json.JsonSerializer.Deserialize<Plan>(
+            """{"subtasks":[{"id":"A","title":"t","description":"d","files":["a.cs"],"dependsOn":[],"acceptance":"x","worker":"dsh"}]}""",
+            Capataz.Core.CapatazJson.Options)!;
+        Assert.Null(plan.Subtasks[0].Decisions);
+
+        foreach (var schema in new[] { PlanSchema.For(Workers), PlanSchema.ForStrict(Workers) })
+        {
+            var doc = System.Text.Json.JsonDocument.Parse(schema);
+            var items = doc.RootElement.GetProperty("properties").GetProperty("subtasks").GetProperty("items");
+            Assert.True(items.GetProperty("properties").TryGetProperty("decisions", out _));
+            Assert.Contains(items.GetProperty("required").EnumerateArray(), e => e.GetString() == "decisions");
+        }
+    }
 }

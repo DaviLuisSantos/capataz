@@ -18,12 +18,14 @@ public class RaceArbiterTests
 
     private static FakeWorkerOptions Writer(string name, string file) => new() { Name = name, FileName = file };
 
-    private static RaceArbiter Arbiter(CoreHarness h, IDiffCritic? critic = null)
+    private static RaceArbiter Arbiter(
+        CoreHarness h, IDiffCritic? critic = null, IRaceTieJudge? tieJudge = null, bool repro = false, Random? random = null)
     {
         var options = Options.Create(h.Options);
+        var verifier = new JobVerifier(new Verifier(h.Worktrees), h.Store, options, h.Paths);
         return new RaceArbiter(
-            new JobVerifier(new Verifier(h.Worktrees), h.Store, options, h.Paths), h.Worktrees, h.Store, options, critic,
-            NullLogger.Instance);
+            verifier, h.Worktrees, h.Store, options, critic, NullLogger.Instance,
+            tieJudge, repro ? new ReproChecker(h.Worktrees, verifier, h.Paths) : null, random);
     }
 
     /// <summary>A contestant whose build fails (the build needs a.txt).</summary>
@@ -31,11 +33,12 @@ public class RaceArbiterTests
 
     /// <summary>Runs every contestant to the end, as the job runner does before it asks the arbiter to judge.</summary>
     private static async Task<(string JobId, JobCreated Job, Plan Plan, ScheduleResult Result)> RunAsync(
-        CoreHarness h, TempGitRepo repo, string[] workers, string? testCommand = null, string? buildCommand = null)
+        CoreHarness h, TempGitRepo repo, string[] workers, string? testCommand = null, string? buildCommand = null,
+        bool reproTest = false)
     {
         var (jobId, job) = await h.CreateJobAsync(repo, buildCommand, prompt: "Add the files", configure: j => j with
         {
-            AllowedWorkers = workers, TestCommand = testCommand, Race = workers.Length,
+            AllowedWorkers = workers, TestCommand = testCommand, Race = workers.Length, ReproTest = reproTest,
         });
         var plan = RaceRoster.Plan(job.Prompt, workers);
         await h.Store.AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, plan, [], []), new EventScope(jobId, null));
@@ -130,51 +133,211 @@ public class RaceArbiterTests
         Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 2)));
     }
 
+    private static FakeWorkerOptions Sized(string name, string file, int lines) =>
+        new() { Name = name, FileName = file, Content = string.Concat(Enumerable.Repeat("line\n", lines)) };
+
+    /// <summary>
+    /// A test command that logs each run to <paramref name="marker"/>. On the synthetic commit of the repro check (told apart by
+    /// its commit subject) it fails when <paramref name="reproducedBy"/> exists: that contestant's tests reproduce the bug.
+    /// </summary>
+    private static string ReproScript(TempDir dir, string marker, string? reproducedBy)
+    {
+        var windows = OperatingSystem.IsWindows();
+        var script = Path.Combine(dir.Path, windows ? "check.cmd" : "check.sh");
+        var lines = windows
+            ? new[]
+            {
+                "@echo off", $"echo x>>\"{marker}\"",
+                "git log -1 --format=%%s | findstr /c:\"tests of the fix\" >nul", "if errorlevel 1 exit /b 0",
+                reproducedBy is null ? "exit /b 0" : $"if exist {reproducedBy} exit /b 1", "exit /b 0",
+            }
+            : new[]
+            {
+                $"echo x >> \"{marker}\"", "git log -1 --format=%s | grep -q \"tests of the fix\" || exit 0",
+                reproducedBy is null ? "exit 0" : $"test -e {reproducedBy} && exit 1", "exit 0",
+            };
+        File.WriteAllLines(script, lines);
+        return windows ? $"call \"{script}\"" : $"sh \"{script}\"";
+    }
+
+    private static int Runs(string marker) => File.Exists(marker) ? File.ReadAllLines(marker).Length : 0;
+
     [Fact]
-    public async Task The_critic_breaks_the_tie_between_two_passing_contestants()
+    public async Task The_repro_of_a_contestant_decides_before_the_size()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync(2, Writer("fake-a", "a.txt"), Writer("fake-b", "b.txt"));
-        var (jobId, job, plan, result) = await RunAsync(h, repo, ["fake-a", "fake-b"]);
-        var critic = new FakeCritic(request => request.Branch == Branch(jobId, 1)
-            ? new CriticReview(false, "bad", [new CriticFinding("blocking", "a.txt", "wrong")], "codex", 1)
-            : new CriticReview(true, "good", [], "codex", 1));
+        using var dir = new TempDir("capataz-arb");
+        var marker = Path.Combine(dir.Path, "runs.txt");
+        await using var h = await CoreHarness.CreateAsync(2, Writer("fake-a", "a.test.txt"), Writer("fake-b", "b.test.txt"));
+        // Only race-2's tests fail on the base: its bug is reproduced. Without the repro race-1 would win by the plan's order.
+        var (jobId, job, plan, result) = await RunAsync(
+            h, repo, ["fake-a", "fake-b"], ReproScript(dir, marker, "b.test.txt"), reproTest: true);
 
-        var outcome = await Arbiter(h, critic).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
+        var outcome = await Arbiter(h, repro: true).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
 
         Assert.Equal("race-2", outcome.WinnerId);
-        Assert.Equal(RaceArbiter.ReasonRankedByCritic, outcome.Finished.Reason);
-        Assert.True(outcome.WinnerReview?.Approved);
-        Assert.Equal(2, critic.Calls.Count);
-        // Each review names the contestant's own worker, so the critic can pick another model family.
-        Assert.Contains(critic.Calls, c => c.Branch == Branch(jobId, 1) && c.ExecutedWorker == "fake-a");
-        Assert.Contains(critic.Calls, c => c.Branch == Branch(jobId, 2) && c.ExecutedWorker == "fake-b");
-        Assert.Contains(critic.Calls, c => c.Branch == Branch(jobId, 1) && c.Diff.Contains("a.txt"));
-        Assert.Contains(critic.Calls, c => c.Branch == Branch(jobId, 2) && c.Diff.Contains("b.txt"));
-        Assert.False(outcome.Finished.Entries[0].Review?.Approved);
+        Assert.Equal(RaceArbiter.ReasonRankedByRepro, outcome.Finished.Reason);
+        Assert.Equal(RaceArbiter.LayerRepro, outcome.Finished.Layer);
         Assert.Equal([Branch(jobId, 1)], outcome.Finished.DiscardedBranches);
-        Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 1)));
         var written = (await h.JobStreamEventsAsync(jobId)).Single(e => e.Type == JobEventTypes.RaceFinished).GetPayload<RaceFinished>();
-        Assert.Equal("race-2", written.Winner);
+        Assert.Equal(RaceArbiter.LayerRepro, written.Layer);
     }
 
     [Fact]
-    public async Task Without_the_critic_the_first_of_a_tie_wins()
+    public async Task The_repro_runs_only_with_two_or_more_passing_contestants()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync(2, Writer("fake-a", "a.txt"), Writer("fake-b", "b.txt"));
+        using var dir = new TempDir("capataz-arb");
+        var marker = Path.Combine(dir.Path, "runs.txt");
+        await using var h = await CoreHarness.CreateAsync(2, Writer("fake-a", "a.txt"), Failing);
+        var (jobId, job, plan, result) = await RunAsync(
+            h, repo, ["fake-a", "fake-fail"], ReproScript(dir, marker, null), buildCommand: NeedsA, reproTest: true);
+
+        var outcome = await Arbiter(h, repro: true).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.Equal("race-1", outcome.WinnerId);
+        Assert.Equal(RaceArbiter.LayerOnly, outcome.Finished.Layer);
+        // Only the test run of the one that passed: no repro run on the synthetic commit.
+        Assert.Equal(1, Runs(marker));
+    }
+
+    [Fact]
+    public async Task The_repro_does_not_run_when_the_job_is_not_a_bug_fix_or_the_option_is_off()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        using var dir = new TempDir("capataz-arb");
+        var marker = Path.Combine(dir.Path, "runs.txt");
+        await using var h = await CoreHarness.CreateAsync(2, Writer("fake-a", "a.test.txt"), Writer("fake-b", "b.test.txt"));
+        var (jobId, job, plan, result) = await RunAsync(h, repo, ["fake-a", "fake-b"], ReproScript(dir, marker, null), reproTest: false);
+
+        await Arbiter(h, repro: true).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
+        // Just the test run of each of the two contestants.
+        Assert.Equal(2, Runs(marker));
+
+        File.Delete(marker);
+        h.Options.Race.ReproPerCandidate = false;
+        var (jobId2, job2, plan2, result2) = await RunAsync(h, repo, ["fake-a", "fake-b"], ReproScript(dir, marker, null), reproTest: true);
+        File.Delete(marker);
+        await Arbiter(h, repro: true).JudgeAsync(jobId2, job2, plan2, result2, job2.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
+        Assert.Equal(2, Runs(marker));
+    }
+
+    [Fact]
+    public async Task The_added_tests_decide_before_the_size()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, Sized("fake-a", "a.txt", 1), Sized("fake-b", "b.test.txt", 10));
+        // race-1 has the smaller diff but no test; race-2 added one.
+        var (jobId, job, plan, result) = await RunAsync(h, repo, ["fake-a", "fake-b"]);
+
+        var outcome = await Arbiter(h).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.Equal("race-2", outcome.WinnerId);
+        Assert.Equal(RaceArbiter.ReasonRankedByTests, outcome.Finished.Reason);
+        Assert.Equal(RaceArbiter.LayerTests, outcome.Finished.Layer);
+    }
+
+    [Fact]
+    public async Task The_smaller_diff_decides_beyond_the_tolerance_without_calling_the_judge()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, Sized("fake-a", "a.txt", 10), Sized("fake-b", "b.txt", 1));
+        var (jobId, job, plan, result) = await RunAsync(h, repo, ["fake-a", "fake-b"]);
+        var judge = new FakeTieJudge(_ => null);
+
+        var outcome = await Arbiter(h, tieJudge: judge).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.Equal("race-2", outcome.WinnerId);
+        Assert.Equal(RaceArbiter.ReasonRankedBySize, outcome.Finished.Reason);
+        Assert.Equal(RaceArbiter.LayerSize, outcome.Finished.Layer);
+        Assert.Empty(judge.Requests);
+        Assert.Equal([Branch(jobId, 1)], outcome.Finished.DiscardedBranches);
+    }
+
+    [Fact]
+    public async Task A_tie_goes_to_the_judge_with_the_candidates_shuffled_and_their_workers_excluded()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, Sized("fake-a", "a.txt", 5), Sized("fake-b", "b.txt", 5));
+        var (jobId, job, plan, result) = await RunAsync(h, repo, ["fake-a", "fake-b"]);
+        var judge = new FakeTieJudge(r => new RaceTieVerdict("race-2", "codex", "cleaner"));
+
+        // The shuffle swaps the two: [race-1, race-2] becomes [race-2, race-1].
+        var outcome = await Arbiter(h, tieJudge: judge, random: new FixedRandom(0))
+            .JudgeAsync(jobId, job, plan, result, "Add the files", CancellationToken.None).WaitAsync(TestTimeout);
+
+        var request = Assert.Single(judge.Requests);
+        Assert.Equal(["race-2", "race-1"], request.Candidates.Select(c => c.Id));
+        Assert.Contains("b.txt", request.Candidates[0].Diff);
+        Assert.Equal("Add the files", request.Prompt);
+        Assert.Equal(["fake-a", "fake-b"], request.ExcludedWorkers.OrderBy(w => w, StringComparer.Ordinal));
+        Assert.Equal(repo.Path, request.RepoPath);
+        Assert.Equal("race-2", outcome.WinnerId);
+        Assert.Equal(RaceArbiter.ReasonRankedByJudge, outcome.Finished.Reason);
+        Assert.Equal(RaceArbiter.LayerJudge, outcome.Finished.Layer);
+        Assert.Equal([Branch(jobId, 1)], outcome.Finished.DiscardedBranches);
+    }
+
+    [Fact]
+    public async Task When_the_judge_does_not_decide_the_first_of_the_ranking_wins()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, Sized("fake-a", "a.txt", 5), Sized("fake-b", "b.txt", 5));
+        var (jobId, job, plan, result) = await RunAsync(h, repo, ["fake-a", "fake-b"]);
+        var judge = new FakeTieJudge(_ => null);
+
+        var outcome = await Arbiter(h, tieJudge: judge).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.Single(judge.Requests);
+        Assert.Equal("race-1", outcome.WinnerId);
+        Assert.Equal(RaceArbiter.ReasonRankedBySize, outcome.Finished.Reason);
+        Assert.Equal(RaceArbiter.LayerSize, outcome.Finished.Layer);
+        Assert.Equal([Branch(jobId, 2)], outcome.Finished.DiscardedBranches);
+    }
+
+    [Fact]
+    public async Task Without_the_judge_option_or_the_judge_the_first_of_a_tie_wins()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, Sized("fake-a", "a.txt", 5), Sized("fake-b", "b.txt", 5));
         h.Options.Race.UseCritic = false;
         var (jobId, job, plan, result) = await RunAsync(h, repo, ["fake-a", "fake-b"]);
+        var judge = new FakeTieJudge(_ => new RaceTieVerdict("race-2", "codex", ""));
         var critic = new FakeCritic(_ => new CriticReview(true, "ok", [], "codex", 1));
 
-        var outcome = await Arbiter(h, critic).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
+        var outcome = await Arbiter(h, critic, judge).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
 
+        // The per-candidate critic no longer runs before the ranking.
         Assert.Empty(critic.Calls);
+        Assert.Empty(judge.Requests);
         Assert.Equal("race-1", outcome.WinnerId);
         Assert.Equal(RaceArbiter.ReasonRankedBySize, outcome.Finished.Reason);
         Assert.Equal([Branch(jobId, 2)], outcome.Finished.DiscardedBranches);
         // Without a test command nothing was run on the winner.
         Assert.Null(outcome.WinnerVerification);
+    }
+
+    private sealed class FakeTieJudge(Func<RaceTieRequest, RaceTieVerdict?> answer) : IRaceTieJudge
+    {
+        private readonly List<RaceTieRequest> _requests = [];
+
+        public IReadOnlyList<RaceTieRequest> Requests
+        {
+            get { lock (_requests) return [.. _requests]; }
+        }
+
+        public Task<RaceTieVerdict?> PickAsync(RaceTieRequest request, CancellationToken ct)
+        {
+            lock (_requests)
+                _requests.Add(request);
+            return Task.FromResult(answer(request));
+        }
+    }
+
+    /// <summary>Every bounded draw returns <paramref name="value"/> (clamped below the bound).</summary>
+    private sealed class FixedRandom(int value) : Random
+    {
+        public override int Next(int maxValue) => Math.Min(value, Math.Max(0, maxValue - 1));
     }
 
     private sealed class FakeCritic(Func<CriticRequest, CriticReview?> answer) : IDiffCritic

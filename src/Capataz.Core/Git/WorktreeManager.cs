@@ -331,8 +331,16 @@ public sealed class WorktreeManager(GitClient git)
         await git.RunAsync(repo, ["branch", "-D", branch], ct).ConfigureAwait(false);
     }
 
-    public Task<string> DiffAsync(string repo, string from, string to, CancellationToken ct = default) =>
-        git.RunCheckedAsync(repo, ["diff", from, to], ct);
+    public Task<string> DiffAsync(string repo, string from, string to, CancellationToken ct = default, IReadOnlyList<string>? paths = null)
+    {
+        var args = new List<string> { "diff", from, to };
+        if (paths is { Count: > 0 })
+        {
+            args.Add("--");
+            args.AddRange(paths);
+        }
+        return git.RunCheckedAsync(repo, args, ct);
+    }
 
     /// <summary>The output of <c>git diff --name-status -M from to</c>.</summary>
     public Task<string> DiffNameStatusAsync(string repo, string from, string to, CancellationToken ct = default) =>

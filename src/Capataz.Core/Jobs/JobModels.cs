@@ -8,7 +8,8 @@ public sealed record Subtask(
     IReadOnlyList<string> DependsOn,
     string Acceptance,
     string Worker,
-    bool VerifyAlone = true);
+    bool VerifyAlone = true,
+    IReadOnlyList<string>? Decisions = null);
 
 /// <summary>
 /// <paramref name="Atomic"/>: the job is one coupled change (a rename, a signature change used across files) that only
@@ -47,4 +48,5 @@ public sealed record CreateJobRequest(
     string? Effort = null,
     bool? Review = null,
     int? Race = null,
-    bool? ReproTest = null);
+    bool? ReproTest = null,
+    bool? Scout = null);

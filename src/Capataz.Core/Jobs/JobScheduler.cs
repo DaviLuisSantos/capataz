@@ -24,8 +24,11 @@ public sealed record ScheduleResult(
 public sealed class JobScheduler(
     ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null,
     IWorkerCatalog? catalog = null, IWorkerHealth? health = null, WorktreeManager? worktrees = null,
-    IOptions<CapatazOptions>? options = null, IQuotaReservations? reservations = null)
+    IOptions<CapatazOptions>? options = null, IQuotaReservations? reservations = null,
+    IScout? scout = null, IDiffCritic? waveCritic = null)
 {
+    private readonly IScout? _scout = scout;
+    private readonly IDiffCritic? _waveCritic = waveCritic;
     private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, budget: budget);
     private readonly CapatazOptions _options = options?.Value ?? new CapatazOptions();
     private readonly ContextRoutingOptions _context = options?.Value.ContextRouting ?? new ContextRoutingOptions();
@@ -100,7 +103,7 @@ public sealed class JobScheduler(
                         WholeJob: plan.Subtasks.Count == 1,
                         ReproTest: job.ReproTest,
                         Memory: memory);
-                    running[StartAsync(request, job, ct)] = id;
+                    running[StartAsync(request, job, plan.Subtasks.Count, repoMap, ct)] = id;
                 }
             }
 
@@ -198,7 +201,8 @@ public sealed class JobScheduler(
                 || reason.StartsWith("Worker finished without an answer", StringComparison.Ordinal));
     }
 
-    private async Task<Attempt> StartAsync(SubtaskRunRequest request, JobCreated job, CancellationToken ct)
+    private async Task<Attempt> StartAsync(
+        SubtaskRunRequest request, JobCreated job, int subtaskCount, string? repoMap, CancellationToken ct)
     {
         try
         {
@@ -243,6 +247,14 @@ public sealed class JobScheduler(
                 };
             }
 
+            // The handoff is made once: the failover and the repair reuse the one in the request.
+            if (!race && !job.Question && job.Scout && _scout is not null && request.Handoff is null)
+            {
+                var handoff = await RunScoutAsync(request, job, repoMap, ct).ConfigureAwait(false);
+                if (handoff is not null)
+                    request = request with { Handoff = handoff };
+            }
+
             SubtaskOutcome outcome;
             while (true)
             {
@@ -276,9 +288,12 @@ public sealed class JobScheduler(
             // No other worker took over an empty account: a repair would only reach Claude for a subtask that never ran.
             if (!outcome.Succeeded && !ct.IsCancellationRequested && IsOutOfCredit(outcome))
                 return new Attempt(outcome, null, WorkerFailures.OutOfCredit);
-            if (outcome.Succeeded || race || job.Question || !IsRepairable(outcome) || ct.IsCancellationRequested)
-                return new Attempt(outcome, null);
-            return new Attempt(await RepairAsync(request, job, outcome, ct).ConfigureAwait(false), null);
+            var final = outcome.Succeeded || race || job.Question || !IsRepairable(outcome) || ct.IsCancellationRequested
+                ? outcome
+                : await RepairAsync(request, job, outcome, ct).ConfigureAwait(false);
+            if (final.Succeeded && !race && !job.Question && !ct.IsCancellationRequested)
+                final = await WaveReviewAsync(request, job, final, subtaskCount, ct).ConfigureAwait(false);
+            return new Attempt(final, null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -391,6 +406,97 @@ public sealed class JobScheduler(
 
         return null;
     }
+
+    /// <summary>The rendered handoff of the subtask's scout, or null when it gave none. A scout that fails never fails the subtask.</summary>
+    private async Task<string?> RunScoutAsync(SubtaskRunRequest request, JobCreated job, string? repoMap, CancellationToken ct)
+    {
+        try
+        {
+            var handoff = await _scout!.ScoutAsync(request.JobId, job, request.Subtask, repoMap, ct).ConfigureAwait(false);
+            if (handoff is null)
+                return null;
+            var text = ScoutHandoffFormat.Render(handoff, _options.Scout.MaxHandoffChars);
+            return string.IsNullOrWhiteSpace(text) ? null : text;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Reviews the subtask's own diff, with a clean context (the subtask, not the whole request), before its dependents are
+    /// released. Blocking findings go to the repair engine on the subtask's branch; a repair that fails fails the subtask.
+    /// A review that cannot be made never blocks.
+    /// </summary>
+    private async Task<SubtaskOutcome> WaveReviewAsync(
+        SubtaskRunRequest request, JobCreated job, SubtaskOutcome outcome, int subtaskCount, CancellationToken ct)
+    {
+        var o = _options.WaveReview;
+        if (!o.Enabled || _waveCritic is null || worktrees is null || subtaskCount < o.MinSubtasks)
+            return outcome;
+
+        var subtask = request.Subtask;
+        Task Record(string? critic, int blocking, bool repaired, string? reason) =>
+            store.AppendAsync(request.JobId, JobEventTypes.WaveReviewed, new WaveReviewed(subtask.Id, critic, blocking, repaired, reason),
+                new EventScope(request.JobId, subtask.Id), CancellationToken.None);
+
+        CriticReview? review;
+        try
+        {
+            var diff = await worktrees.DiffAsync(
+                request.RepoPath, request.BaseCommit, request.Branch, ct, subtask.Files.Count > 0 ? subtask.Files : null)
+                .ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(diff))
+            {
+                await Record(null, 0, false, "empty diff").ConfigureAwait(false);
+                return outcome;
+            }
+
+            var prompt = $"{subtask.Title}\n\n{subtask.Description}\n\nDone when: {subtask.Acceptance}";
+            review = await _waveCritic.ReviewAsync(
+                new CriticRequest(request.RepoPath, prompt, diff, subtask.Worker, request.Branch), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            await Record(null, 0, false, $"the review failed: {ex.Message}").ConfigureAwait(false);
+            return outcome;
+        }
+
+        if (review is null)
+        {
+            await Record(null, 0, false, "the critic gave no review").ConfigureAwait(false);
+            return outcome;
+        }
+
+        var blocking = review.Findings
+            .Where(f => string.Equals(f.Severity, "blocking", StringComparison.OrdinalIgnoreCase))
+            .Select(f => $"[{f.Severity}] {(string.IsNullOrEmpty(f.File) ? "" : f.File + ": ")}{f.Message}")
+            .ToList();
+        if (blocking.Count == 0)
+        {
+            await Record(review.Provider, 0, false, null).ConfigureAwait(false);
+            return outcome;
+        }
+
+        var fixedUp = await RepairForReviewAsync(request, job, blocking, ct).ConfigureAwait(false);
+        if (fixedUp.Succeeded)
+        {
+            await Record(review.Provider, blocking.Count, true, null).ConfigureAwait(false);
+            return new SubtaskOutcome(outcome.SubtaskId, outcome.TaskId, true, null, fixedUp.Commit ?? outcome.Commit);
+        }
+
+        await Record(review.Provider, blocking.Count, false, fixedUp.Reason ?? NeedsHuman).ConfigureAwait(false);
+        return new SubtaskOutcome(outcome.SubtaskId, outcome.TaskId, false, NeedsHuman, outcome.Commit);
+    }
+
+    private Task<RepairOutcome> RepairForReviewAsync(SubtaskRunRequest request, JobCreated job, IReadOnlyList<string> blocking, CancellationToken ct) =>
+        repair.RepairAsync(
+            new RepairRequest(
+                request.JobId, request.Subtask.Id, RepairKind.CriticFeedback, request.RepoPath, request.Branch,
+                SubtaskPrompt.Build(request), request.Subtask.Worker, request.BuildCommand ?? "",
+                [], blocking, [], null, request.Model, request.Effort, job.AllowedWorkers, job.ForceClaude, job.BaseCommit),
+            null, ct);
 
     private async Task<SubtaskOutcome> RepairAsync(SubtaskRunRequest request, JobCreated job, SubtaskOutcome failed, CancellationToken ct)
     {

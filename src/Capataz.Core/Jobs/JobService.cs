@@ -500,6 +500,8 @@ public sealed class JobService(
                 ?? (string.Equals(settings.Repro.Mode?.Trim(), "auto", StringComparison.OrdinalIgnoreCase)
                     && BugFixDetector.IsBugFix(request.Prompt!, issues)));
 
+        var scout = ResolveScout(request.Scout, settings.Scout.Enabled, race, question);
+
         return new JobCreated(
             repoRoot,
             request.Prompt!,
@@ -522,8 +524,16 @@ public sealed class JobService(
             Review: request.Review == true,
             Race: race,
             PromptTokens: promptTokens,
-            ReproTest: reproTest);
+            ReproTest: reproTest,
+            Scout: scout);
     }
+
+    /// <summary>
+    /// Whether the job runs a scout before its subtasks: the request wins over the option, and a race or a question
+    /// never has one.
+    /// </summary>
+    public static bool ResolveScout(bool? requested, bool enabledByDefault, int? race, bool question) =>
+        !(race is > 1) && !question && (requested ?? enabledByDefault);
 
     /// <summary>
     /// The eligibility of <paramref name="names"/> taken from one reading over every considered worker, as
