@@ -480,6 +480,30 @@ public class RouterTests
         Assert.Contains("previously handled by 'codex'", stdin);
     }
 
+    [Fact]
+    public async Task Antigravity_fallback_decides_with_the_agy_stream_and_a_profile_name_is_accepted()
+    {
+        using var dir = new TempDir("capataz-router-agy");
+        var response = JsonSerializer.Serialize(Answer(worker: "codex", plan: false));
+        var line = "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":" + response + ",\"num_turns\":1}}";
+        var fbExe = await WriteFake(dir, line + "\n");
+
+        foreach (var name in new[] { "antigravity", "agy-fast" })
+        {
+            var agy = new AntigravityOptions();
+            agy.Profiles["agy-fast"] = new AntigravityProfileOptions { Model = "claude-sonnet-5-5-low" };
+            var router = new ClaudeRouter(
+                new RouterOptions { Executable = "missing-claude-executable-xyz", Fallback = name, FallbackExecutable = fbExe },
+                Catalog(), antigravity: agy);
+
+            var d = await router.DecideAsync(Request(dir.Path), CancellationToken.None);
+
+            Assert.Equal(name, d.Source);
+            Assert.Equal("codex", d.Worker);
+            Assert.Contains("--mode=plan", File.ReadAllText(Path.Combine(dir.Path, "args.txt")));
+        }
+    }
+
     /// <summary>Fixed signals; null makes reading them fail.</summary>
     private sealed class FakeSignals(RouteSignals? value) : IRouteSignals
     {

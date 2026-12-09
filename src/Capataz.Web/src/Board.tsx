@@ -2,8 +2,8 @@ import { useState } from 'preact/hooks';
 import { mergeText, statusOf } from './derive';
 import { baseName, clip, dur, norm, plural, usd4, whenShort, workerShort } from './fmt';
 import {
-  addToGrid, announce, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, liveSummary,
-  mergeJob, openDiff, openSession, projectList, resumeJob, threads,
+  addToGrid, announce, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, executePlan, jobData, liveSummary,
+  mergeJob, openDiff, openSession, projectList, resumeJob, syncJobBase, threads,
 } from './store';
 import type { AttentionKind, Thread, Tone } from './types';
 import { Dot, Elapsed, Icon } from './ui';
@@ -22,6 +22,15 @@ function BoardCard({ t, kind }: { t: Thread; kind: AttentionKind }) {
   const interrupted = last.status === 'failed' && /^interrupted/.test(last.reason || '');
   const costAll = t.jobs.reduce((a, s) => a + (liveSummary(s).estimatedCostUsd || 0), 0);
   const worker = last.decision?.worker ? workerShort(last.decision.worker) : null;
+  // A failed action stays on the card instead of vanishing.
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const syncing = !!jobData.value[last.id]?.j?.syncing;
+  const attempt = async (f: () => Promise<unknown>) => {
+    setErr('');
+    setBusy(true);
+    try { await f(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
 
   const askMerge = () => {
     dialog.value = {
@@ -29,7 +38,9 @@ function BoardCard({ t, kind }: { t: Thread; kind: AttentionKind }) {
       okLabel: 'Fazer merge',
       onOk: async () => {
         const res = await mergeJob(last.id);
-        announce(mergeText(res).text);
+        const t = mergeText(res);
+        announce(t.text);
+        setErr(t.ok ? '' : t.text);
       },
     };
   };
@@ -39,7 +50,7 @@ function BoardCard({ t, kind }: { t: Thread; kind: AttentionKind }) {
       text: 'Apagar as branches deste pedido? Isso não mexe na sua branch.',
       okLabel: 'Apagar',
       danger: true,
-      onOk: () => discardJob(last.id).catch(() => {}),
+      onOk: () => attempt(() => discardJob(last.id)),
     };
   };
 
@@ -64,21 +75,33 @@ function BoardCard({ t, kind }: { t: Thread; kind: AttentionKind }) {
       {last.partial && (
         <div class="card-meta t-warn">Falta: {clip(last.partial, 80)}</div>
       )}
+      {err && <div class="card-meta t-bad" role="alert">{clip(err, 160)}</div>}
       <div class="row-btns">
         <button type="button" class="btn btn-sm" onClick={() => openSession(t.rootId)}>Abrir</button>
         <button type="button" class="btn btn-sm" onClick={() => addToGrid(t.rootId)}>+ Grid</button>
         {kind === 'ready_merge' && (
           <>
             <button type="button" class="btn btn-sm" onClick={() => openDiff(t.rootId, last.id)}>Diff</button>
+            <button type="button" class="btn btn-sm" disabled={busy || syncing}
+              onClick={() => attempt(async () => {
+                const res = await syncJobBase(last.id);
+                if (res.status !== 'ok') throw new Error(res.reason || 'Não consegui atualizar a base.');
+                announce(res.reason || 'Base atualizada.');
+              })}>
+              {syncing ? 'Sincronizando…' : 'Sincronizar'}
+            </button>
             <button type="button" class="btn btn-green btn-sm" onClick={askMerge}>Merge</button>
             <button type="button" class="btn btn-sm" onClick={askDiscard}>Descartar</button>
           </>
         )}
+        {last.status === 'planned' && (
+          <button type="button" class="btn btn-green btn-sm" disabled={busy} onClick={() => attempt(() => executePlan(last.id))}>Executar plano</button>
+        )}
         {kind === 'running' && (
-          <button type="button" class="btn btn-danger btn-sm" onClick={() => cancelJob(last.id).catch(() => {})}>Cancelar</button>
+          <button type="button" class="btn btn-danger btn-sm" disabled={busy} onClick={() => attempt(() => cancelJob(last.id))}>Cancelar</button>
         )}
         {interrupted && (
-          <button type="button" class="btn btn-green btn-sm" onClick={() => resumeJob(last.id).catch(() => {})}>Retomar</button>
+          <button type="button" class="btn btn-green btn-sm" disabled={busy} onClick={() => attempt(() => resumeJob(last.id))}>Retomar</button>
         )}
       </div>
     </article>

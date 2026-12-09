@@ -48,6 +48,10 @@ public sealed class InteractiveSession(
     private bool _planNext;
     /// <summary>Mode of the next request: true = question, false = change, null = the server decides.</summary>
     private bool? _questionNext;
+    /// <summary>Model, effort and cross-model review applied to every request of the session (null/false: the server decides).</summary>
+    private string? _model;
+    private string? _effort;
+    private bool _review;
 
     /// <summary>Id of the job the next request would continue (null: the next one starts from the repository HEAD).</summary>
     public string? ContinuesFrom => _continuesFrom;
@@ -213,6 +217,47 @@ public sealed class InteractiveSession(
                 else
                     await RequestAsync(arg).ConfigureAwait(false);
                 break;
+            case "modelo" or "model":
+                _model = string.IsNullOrWhiteSpace(arg) || arg is "-" or "auto" ? null : arg;
+                stdout.WriteLine(_model is null
+                    ? "Modelo: o servidor decide."
+                    : $"Modelo dos proximos pedidos: {_model}.");
+                break;
+            case "esforco" or "effort":
+                if (string.IsNullOrWhiteSpace(arg) || arg is "-" or "auto")
+                {
+                    _effort = null;
+                    stdout.WriteLine("Esforco: o servidor decide.");
+                }
+                else if (arg.ToLowerInvariant() is "low" or "medium" or "high")
+                {
+                    _effort = arg.ToLowerInvariant();
+                    stdout.WriteLine($"Esforco dos proximos pedidos: {_effort}.");
+                }
+                else
+                    stderr.WriteLine("/esforco aceita low, medium, high ou auto.");
+                break;
+            case "revisar" or "review":
+                if (arg is null || arg.ToLowerInvariant() is "on" or "sim")
+                    _review = true;
+                else if (arg.ToLowerInvariant() is "off" or "nao")
+                    _review = false;
+                else
+                {
+                    stderr.WriteLine("/revisar aceita on ou off.");
+                    break;
+                }
+                stdout.WriteLine(_review
+                    ? "Revisao cruzada do diff ligada para os proximos pedidos."
+                    : "Revisao cruzada do diff desligada.");
+                break;
+            case "retomar":
+                if (RequireJobId(arg, "retomar") is { } resumeId)
+                    await ResumeAsync(resumeId).ConfigureAwait(false);
+                break;
+            case "executar":
+                await ExecuteAsync(arg).ConfigureAwait(false);
+                break;
             case "status":
                 await StatusAsync(arg).ConfigureAwait(false);
                 break;
@@ -264,6 +309,11 @@ public sealed class InteractiveSession(
         stdout.WriteLine("  /planejar [texto] forca o lead a planejar o proximo pedido");
         stdout.WriteLine("  /pergunta [texto] o proximo pedido e uma pergunta (so leitura, responde na tela)");
         stdout.WriteLine("  /alterar [texto]  o proximo pedido e uma alteracao (sem /pergunta nem /alterar, o servidor decide)");
+        stdout.WriteLine("  /retomar [id]     retoma um job interrompido, mantendo as subtarefas prontas");
+        stdout.WriteLine("  /executar [id] [sub=worker ...]  executa o plano de um job planejado (opcionalmente trocando o worker de subtarefas)");
+        stdout.WriteLine("  /modelo [nome]    modelo dos proximos pedidos (sem nome ou auto: o servidor decide)");
+        stdout.WriteLine("  /esforco [nivel]  esforco: low, medium, high ou auto");
+        stdout.WriteLine("  /revisar [on|off] revisao cruzada do diff depois da integracao");
         stdout.WriteLine("  /novo             recomeca: o proximo pedido nao continua o anterior");
         stdout.WriteLine("  /jobs             lista os jobs recentes");
         stdout.WriteLine("  /stats            uso e custo do mes");
@@ -318,6 +368,46 @@ public sealed class InteractiveSession(
         stderr.WriteLine($"Merge nao feito ({result.Status}): {reason}{(result.Message is { Length: > 0 } m2 ? $" - {m2}" : "")}");
     }
 
+    private async Task ResumeAsync(string id)
+    {
+        var state = await client.ResumeJobAsync(id, CancellationToken.None).ConfigureAwait(false);
+        _lastJobId = state.Id;
+        stdout.WriteLine($"Job {state.Id}: retomado ({state.CompletedSubtasks.Count} de {state.Subtasks.Count} subtarefas mantidas).");
+        await FollowWithInterruptAsync(state.Id).ConfigureAwait(false);
+    }
+
+    /// <summary>/executar [id] [subtarefa=worker ...]: tokens with "=" swap a worker, the other one is the job id.</summary>
+    private async Task ExecuteAsync(string? arg)
+    {
+        string? id = null;
+        var swaps = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var token in (arg ?? "").Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = token.IndexOf('=');
+            if (eq > 0 && eq < token.Length - 1)
+                swaps[token[..eq]] = token[(eq + 1)..];
+            else if (eq < 0 && id is null)
+                id = token;
+            else
+            {
+                stderr.WriteLine("Uso: /executar [id] [subtarefa=worker ...]");
+                return;
+            }
+        }
+
+        id ??= _lastJobId;
+        if (id is null)
+        {
+            stderr.WriteLine("/executar precisa de um id de job (ainda nao ha um job nesta sessao).");
+            return;
+        }
+
+        var state = await client.ExecutePlanAsync(id, swaps.Count > 0 ? swaps : null, CancellationToken.None).ConfigureAwait(false);
+        _lastJobId = state.Id;
+        stdout.WriteLine($"Job {state.Id}: executando o plano{(swaps.Count > 0 ? $" ({string.Join(", ", swaps.Select(s => $"{s.Key}={s.Value}"))})" : "")}.");
+        await FollowWithInterruptAsync(state.Id).ConfigureAwait(false);
+    }
+
     private async Task DiscardAsync(string id)
     {
         var deleted = await client.DiscardAsync(id, CancellationToken.None).ConfigureAwait(false);
@@ -346,11 +436,13 @@ public sealed class InteractiveSession(
         var request = continuing
             // The server inherits repo, commands and workers from the job it continues.
             ? new CreateJobRequest(null, prompt, null, null, null, null, null,
-                settings.ForceClaude ? true : null, skipPlan, null, _continuesFrom, question)
+                settings.ForceClaude ? true : null, skipPlan, null, _continuesFrom, question,
+                Model: _model, Effort: _effort, Review: _review ? true : null)
             : new CreateJobRequest(settings.RepoPath, prompt, settings.TestCommand, settings.BuildCommand,
                 // Configured workers are for changes: a question goes to the server default (DeepSeek, read-only).
                 question is true ? null : settings.Workers, null, null,
-                settings.ForceClaude ? true : null, skipPlan, Question: question);
+                settings.ForceClaude ? true : null, skipPlan, Question: question,
+                Model: _model, Effort: _effort, Review: _review ? true : null);
 
         var created = await client.CreateJobAsync(request, CancellationToken.None).ConfigureAwait(false);
         _lastJobId = created.Id;
@@ -358,11 +450,17 @@ public sealed class InteractiveSession(
             ? $"Job {created.Id} criado (continua {_continuesFrom})."
             : $"Job {created.Id} criado.");
 
+        await FollowWithInterruptAsync(created.Id).ConfigureAwait(false);
+    }
+
+    /// <summary>Follows a job until it ends; Ctrl+C only stops following (the job keeps running).</summary>
+    private async Task FollowWithInterruptAsync(string jobId)
+    {
         using var follow = new CancellationTokenSource();
         lock (_gate) _follow = follow;
         try
         {
-            await FollowToEndAsync(created.Id, follow.Token).ConfigureAwait(false);
+            await FollowToEndAsync(jobId, follow.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (follow.IsCancellationRequested)
         {
@@ -418,7 +516,8 @@ public sealed class InteractiveSession(
             _lastJobId = final.Id;
             // Only a delivered job (completed with an integration branch), an answered question or a job that changed
             // nothing can be continued; anything else starts over.
-            _continuesFrom = final.Status == JobStatus.Completed && (final.Question || final.NoChanges || final.IntegrationBranch is not null)
+            _continuesFrom = final.Status == JobStatus.Planned
+                || (final.Status == JobStatus.Completed && (final.Question || final.NoChanges || final.IntegrationBranch is not null))
                 ? final.Id : null;
 
             if (final.EscalatedTo is not { Length: > 0 } next)
@@ -457,6 +556,8 @@ public sealed class InteractiveSession(
             stdout.WriteLine("  /diff para ver, /merge para trazer para a sua branch; o proximo pedido continua deste job (/novo recomeca).");
         else if (final.Status == JobStatus.Completed && (final.Question || final.NoChanges))
             stdout.WriteLine("  o proximo pedido continua deste job (/novo recomeca).");
+        else if (final.Status == JobStatus.Planned)
+            stdout.WriteLine("  /executar roda o plano (aceita subtarefa=worker para trocar o worker); o proximo pedido continua deste job (/novo recomeca).");
     }
 
     /// <summary>

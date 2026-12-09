@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Text.Json;
+using Capataz.Core.Budget;
 using Capataz.Core.Processes;
 
 namespace Capataz.Core.Workers;
 
-/// <summary>Facts extracted from the single JSON document printed by `claude -p --output-format json`.</summary>
+/// <summary>Facts extracted from the result line of `claude -p --output-format stream-json` (or the single JSON of `json`).</summary>
 public sealed record ClaudeWorkerOutput(
     bool IsError,
     string? Message,
@@ -15,7 +17,7 @@ public sealed record ClaudeWorkerOutput(
 /// rung of the repair ladder and is also in the <see cref="WorkerRegistry"/>, where the router can pick it; the default
 /// worker lists leave it out, so the lead only gets it when a request names it.
 /// </summary>
-public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker, IExecutableWorker
+public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry? telemetry = null) : IWorker, IExecutableWorker
 {
     /// <summary>Built-in tools the worker may use: file editing and search only, no shell, no network.</summary>
     internal const string AllowedTools = "Read,Edit,Write,Glob,Grep";
@@ -36,7 +38,8 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker, IExecut
         var args = new List<string>
         {
             "-p",
-            "--output-format", "json",
+            "--output-format", "stream-json",
+            "--verbose",
         };
         if (!readOnly) args.AddRange(["--permission-mode", "acceptEdits"]);
         args.AddRange(
@@ -48,8 +51,14 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker, IExecut
             "--no-session-persistence",
         ]);
         if (options.Lean) args.Add("--safe-mode");
+        if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
         var model = string.IsNullOrWhiteSpace(settings?.Model) ? options.Model : settings.Model;
         if (!string.IsNullOrWhiteSpace(model)) args.AddRange(["--model", model]);
+        if (!string.IsNullOrWhiteSpace(options.FallbackModel)
+            && !string.Equals(options.FallbackModel, model, StringComparison.OrdinalIgnoreCase))
+            args.AddRange(["--fallback-model", options.FallbackModel]);
+        if (options.MaxTurns is > 0)
+            args.AddRange(["--max-turns", options.MaxTurns.Value.ToString(CultureInfo.InvariantCulture)]);
         if (!string.IsNullOrWhiteSpace(settings?.Effort)) args.AddRange(["--effort", settings.Effort]);
         return args;
     }
@@ -73,7 +82,7 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker, IExecut
             WorkingDirectory = workingDirectory,
             StandardInput = WorkerPrompts.EnsureEditOnly(prompt),
             // Force the subscription login; an API key in the environment would bill the API instead.
-            Environment = ClaudeEnvironment.Overrides(),
+            Environment = ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix),
         };
 
         var stdout = new System.Text.StringBuilder();
@@ -83,6 +92,7 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker, IExecut
             line =>
             {
                 (line.Stream == OutputStream.StdOut ? stdout : stderr).AppendLine(line.Text);
+                if (line.Stream == OutputStream.StdOut) ReportRateLimit(telemetry, line.Text);
                 return onProgress(line);
             },
             timeLimit,
@@ -97,13 +107,13 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker, IExecut
         return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, result.Duration, parsed.CostUsd);
     }
 
-    /// <summary>Parses the final JSON of `claude -p --output-format json`. Never throws.</summary>
+    /// <summary>Parses the result line of `claude -p --output-format stream-json` or the single JSON of `json`. Never throws.</summary>
     public static ClaudeWorkerOutput Parse(string output, string? stderr = null)
     {
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(ExtractJson(output));
+            doc = JsonDocument.Parse(ExtractResultJson(output));
         }
         catch (JsonException)
         {
@@ -116,6 +126,8 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker, IExecut
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 return new ClaudeWorkerOutput(true, "Claude output was not a JSON object.", null, null);
+            if (root.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() != "result")
+                return new ClaudeWorkerOutput(true, "Claude stream ended without a result line.", null, null);
 
             var isError = root.TryGetProperty("is_error", out var ie) && ie.ValueKind == JsonValueKind.True;
             var message = root.TryGetProperty("result", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
@@ -140,11 +152,85 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options) : IWorker, IExecut
     private static long Long(JsonElement el, string name) =>
         el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
 
-    private static string ExtractJson(string output)
+    /// <summary>
+    /// The JSON to parse: the last line whose <c>type</c> is "result" (stream-json), else the last line starting with '{'
+    /// (old `json` output, possibly after noise).
+    /// </summary>
+    public static string ExtractResultJson(string output)
     {
         var text = output.Trim();
+        var lines = text.Split('\n');
+        for (var i = lines.Length - 1; i >= 0; i--)
+        {
+            var l = lines[i].Trim();
+            if (!l.StartsWith('{') || !l.Contains("result", StringComparison.Ordinal)) continue;
+            try
+            {
+                using var d = JsonDocument.Parse(l);
+                if (d.RootElement.ValueKind == JsonValueKind.Object
+                    && d.RootElement.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String
+                    && t.GetString() == "result")
+                    return l;
+            }
+            catch (JsonException)
+            {
+            }
+        }
         if (text.StartsWith('{')) return text;
-        return text.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith('{')) ?? text;
+        return lines.Select(l => l.Trim()).LastOrDefault(l => l.StartsWith('{')) ?? text;
+    }
+
+    /// <summary>Reads a `rate_limit_event` line (five_hour / seven_day utilization) and reports it; any other line is ignored.</summary>
+    public static void ReportRateLimit(RateLimitTelemetry? telemetry, string line)
+    {
+        if (telemetry is null) return;
+        var snapshot = ParseRateLimit(line, telemetry.Latest(Source));
+        if (snapshot is not null) telemetry.Report(snapshot);
+    }
+
+    internal const string Source = "claude";
+
+    /// <summary>The snapshot of a `rate_limit_event` line, keeping the values of <paramref name="previous"/> for windows the event omits.</summary>
+    public static RateLimitSnapshot? ParseRateLimit(string line, RateLimitSnapshot? previous = null)
+    {
+        if (!line.Contains("rate_limit_event", StringComparison.Ordinal)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("type", out var t) || t.GetString() != "rate_limit_event"
+                || !root.TryGetProperty("rate_limit_info", out var info) || info.ValueKind != JsonValueKind.Object)
+                return null;
+
+            double? five = previous?.FiveHourUtilization, seven = previous?.SevenDayUtilization;
+            var fiveReset = previous?.FiveHourResetsAt;
+            var sevenReset = previous?.SevenDayResetsAt;
+            if (info.TryGetProperty("unifiedWindows", out var windows) && windows.ValueKind == JsonValueKind.Object)
+            {
+                Window(windows, "five_hour", ref five, ref fiveReset);
+                Window(windows, "seven_day", ref seven, ref sevenReset);
+            }
+            if (info.TryGetProperty("rateLimitType", out var rt) && rt.ValueKind == JsonValueKind.String
+                && info.TryGetProperty("utilization", out var u) && u.ValueKind == JsonValueKind.Number)
+            {
+                if (rt.GetString() == "five_hour") five = u.GetDouble();
+                else if (rt.GetString() == "seven_day") seven = u.GetDouble();
+            }
+            return new RateLimitSnapshot(Source, five, seven, fiveReset, sevenReset, DateTimeOffset.UtcNow);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static void Window(JsonElement windows, string name, ref double? utilization, ref DateTimeOffset? resetsAt)
+    {
+        if (!windows.TryGetProperty(name, out var w) || w.ValueKind != JsonValueKind.Object) return;
+        if (w.TryGetProperty("utilization", out var u) && u.ValueKind == JsonValueKind.Number) utilization = u.GetDouble();
+        if (w.TryGetProperty("resetsAt", out var r) && r.ValueKind == JsonValueKind.Number && r.TryGetInt64(out var secs))
+            resetsAt = DateTimeOffset.FromUnixTimeSeconds(secs);
     }
 
     private static string Clip(string? s)

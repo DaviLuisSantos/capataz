@@ -47,6 +47,7 @@ public sealed class ModelPolicy(
     // Claude calls reserved for the repairs of each job; the gate also covers reading the job's log.
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, int> _claudeCalls = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, JobCreated> _created = new(StringComparer.Ordinal);
 
     private CapatazOptions Current => options?.Value ?? _defaults;
 
@@ -179,7 +180,7 @@ public sealed class ModelPolicy(
         // Not after Claude, which has no cheap rung: its failures keep going straight to the escalation.
         if (request.Attempt == 1 && repair.CrossModelRung1 && catalog is not null && !Is(worker, ClaudeName)
             && request.Kind is RepairKind.SubtaskNoChanges or RepairKind.SubtaskMaxSteps or RepairKind.IntegrationTest
-            && Is(Family(catalog.Get(worker)), Family(catalog.Get(request.PlannedWorker))))
+            && Is(Family(catalog.Get(worker)), Family(catalog.Get(request.PlannedWorker), request.PlannedModel)))
         {
             var skip = new HashSet<string>(excluded ?? [], StringComparer.OrdinalIgnoreCase) { request.PlannedWorker };
             var alt = await PickCrossModelAsync(request, skip, ct, otherFamilyOnly: true).ConfigureAwait(false);
@@ -239,7 +240,7 @@ public sealed class ModelPolicy(
 
         var promptTokens = await JobPromptTokensAsync(request.JobId).ConfigureAwait(false);
         var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude, ct, promptTokens).ConfigureAwait(false);
-        var failed = Family(catalog.Get(request.PlannedWorker));
+        var failed = Family(catalog.Get(request.PlannedWorker), request.PlannedModel);
         return eligible
             .Where(e => ContextFit.Fits(e, promptTokens, Current.ContextRouting))
             .Where(e => !e.Direct && !Is(e.Name, ClaudeName) && e.CheapRepair && !skip.Contains(e.Name))
@@ -251,7 +252,7 @@ public sealed class ModelPolicy(
             .FirstOrDefault();
     }
 
-    private static string Family(WorkerEntry entry) => ModelFamilies.Of(entry, null);
+    private static string Family(WorkerEntry entry, string? model = null) => ModelFamilies.Of(entry, model);
 
     /// <summary>Rung 2: the escalation worker, limited per job by the budget and by <c>Repair.MaxClaudeCalls</c>.</summary>
     private async Task<PolicyChoice> EscalationAsync(PolicyRequest request, CancellationToken ct)
@@ -301,25 +302,28 @@ public sealed class ModelPolicy(
     }
 
     /// <summary>The routing decision saved with the job; null without one.</summary>
-    private async Task<RouteDecision?> JobDecisionAsync(string jobId)
-    {
-        if (store is null)
-            return null;
-        var events = await store.ReadAsync(jobId, 0, CancellationToken.None).ConfigureAwait(false);
-        return events.Count > 0 && events[0].Type == JobEventTypes.JobCreated
-            ? events[0].GetPayload<JobCreated>().Decision
-            : null;
-    }
+    private async Task<RouteDecision?> JobDecisionAsync(string jobId) =>
+        (await CreatedAsync(jobId).ConfigureAwait(false))?.Decision;
 
     /// <summary>The prompt size estimated when the job was created; null without one.</summary>
-    private async Task<int?> JobPromptTokensAsync(string jobId)
+    private async Task<int?> JobPromptTokensAsync(string jobId) =>
+        (await CreatedAsync(jobId).ConfigureAwait(false))?.PromptTokens;
+
+    /// <summary>
+    /// The job's <c>job.created</c> payload (it is not always the first event: <c>job.accepted</c> may come before it).
+    /// It never changes, so it is read once per job; a job that has none yet is read again next time.
+    /// </summary>
+    private async Task<JobCreated?> CreatedAsync(string jobId)
     {
         if (store is null)
             return null;
+        if (_created.TryGetValue(jobId, out var cached))
+            return cached;
         var events = await store.ReadAsync(jobId, 0, CancellationToken.None).ConfigureAwait(false);
-        return events.Count > 0 && events[0].Type == JobEventTypes.JobCreated
-            ? events[0].GetPayload<JobCreated>().PromptTokens
-            : null;
+        var created = events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>();
+        if (created is not null)
+            _created[jobId] = created;
+        return created;
     }
 
     private WorkerEntry Entry(string name) => catalog?.Get(name) ?? WorkerDefaults.Resolve(name, Current);

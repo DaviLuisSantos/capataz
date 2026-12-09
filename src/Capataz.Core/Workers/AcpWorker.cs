@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Processes;
@@ -7,15 +6,26 @@ namespace Capataz.Core.Workers;
 
 /// <summary>
 /// Universal worker communicating over stdio via the Agent Client Protocol (ACP, JSON-RPC 2.0).
-/// Normalizes <c>session/update</c> tool calls into <see cref="WorkerActivityParser"/> lines and enforces
-/// worktree boundaries on <c>session/request_permission</c>.
+/// Normalizes <c>session/update</c> tool calls into <see cref="WorkerActivityParser"/> lines, enforces
+/// worktree boundaries on <c>session/request_permission</c> and serves <c>fs/read_text_file</c> and
+/// <c>fs/write_text_file</c> confined to the worktree. With <see cref="AcpWorkerOptions.Pooled"/> the agent process
+/// is kept alive between runs by an <see cref="AcpProcessPool"/> (one <c>session/new</c> per run).
 /// </summary>
-public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvider? time = null) : IWorker, IExecutableWorker
+public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvider? time = null, AcpProcessPool? pool = null)
+    : IWorker, IExecutableWorker
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly object _poolGate = new();
+    private AcpProcessPool? _pool = pool;
 
     public string Name { get; } = name;
     public string Executable => options.Executable;
+
+    private AcpProcessPool Pool()
+    {
+        lock (_poolGate)
+            return _pool ??= new AcpProcessPool(_time);
+    }
 
     public async Task<WorkerResult> RunAsync(
         string workingDirectory,
@@ -33,74 +43,267 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         var effectiveLimit = options.TimeoutSeconds is { } sec && sec > 0
             ? TimeSpan.FromSeconds(sec)
             : timeLimit;
-
-        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        var psi = new ProcessStartInfo(exe)
-        {
-            WorkingDirectory = realWorkDir,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardInputEncoding = utf8,
-            StandardOutputEncoding = utf8,
-            StandardErrorEncoding = utf8,
-        };
-        foreach (var arg in options.Arguments)
-            psi.ArgumentList.Add(arg);
-        foreach (var (k, v) in options.Environment)
-            psi.Environment[k] = v;
+        var readOnly = WorkerPrompts.IsReadOnly(prompt);
+        var model = (settings?.Model ?? options.Model) is { } m && !string.IsNullOrWhiteSpace(m) ? m.Trim() : null;
+        var pooled = options.Pooled;
 
         cancellationToken.ThrowIfCancellationRequested();
-
-        using var process = new Process { StartInfo = psi };
-        process.Start();
-
-        var errTail = new Queue<string>();
-        var stderrPump = Task.Run(async () =>
-        {
-            while (await process.StandardError.ReadLineAsync(CancellationToken.None).ConfigureAwait(false) is { } line)
-            {
-                lock (errTail)
-                {
-                    errTail.Enqueue(line);
-                    while (errTail.Count > 20) errTail.Dequeue();
-                }
-                await onProgress(new OutputLine(OutputStream.StdErr, line)).ConfigureAwait(false);
-            }
-        }, CancellationToken.None);
 
         using var timeoutCts = new CancellationTokenSource(effectiveLimit);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
 
-        var finalMessage = new StringBuilder();
-        var deniedReason = (string?)null;
+        var state = new RunState();
         var timedOut = false;
         var cancelled = false;
-        TokenUsage? tokens = null;
-        var writeLock = new SemaphoreSlim(1, 1);
+        var healthy = false;
+        AcpConnection? connection = null;
+        AcpLease? lease = null;
 
-        async Task SendJsonAsync(object payload)
+        try
         {
-            var line = JsonSerializer.Serialize(payload, CapatazJson.Options);
-            await writeLock.WaitAsync(linked.Token).ConfigureAwait(false);
             try
             {
-                await process.StandardInput.WriteLineAsync(line.AsMemory(), linked.Token).ConfigureAwait(false);
-                await process.StandardInput.FlushAsync(linked.Token).ConfigureAwait(false);
+                for (var attempt = 0; ; attempt++)
+                {
+                    state.Reset();
+                    try
+                    {
+                        if (pooled)
+                        {
+                            lease = await Pool().AcquireAsync(Name, options, linked.Token).ConfigureAwait(false);
+                            connection = lease.Connection;
+                        }
+                        else
+                        {
+                            connection = AcpConnection.Start(exe, options, realWorkDir);
+                        }
+
+                        connection.BeginRun(onProgress);
+                        var session = new AcpSession(connection, realWorkDir, readOnly, onProgress, state, linked.Token);
+                        await session.ExecuteAsync(prompt, model).ConfigureAwait(false);
+                        break;
+                    }
+                    catch (AcpConnectionLostException) when (lease is { Reused: true } && attempt == 0 && !linked.IsCancellationRequested)
+                    {
+                        // The parked process died while idle: drop it and run once more on a fresh one.
+                        lease!.Invalidate();
+                        await lease.DisposeAsync().ConfigureAwait(false);
+                        lease = null;
+                        connection = null;
+                    }
+                }
             }
-            finally
+            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                writeLock.Release();
+                timedOut = true;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                cancelled = true;
+            }
+
+            healthy = state.PromptAnswered && !timedOut && !cancelled;
+            if (connection is not null)
+            {
+                if (!healthy)
+                {
+                    connection.Kill();
+                    await connection.FinishAsync().ConfigureAwait(false);
+                }
+                else if (!pooled)
+                {
+                    await connection.CloseGracefullyAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                }
+            }
+
+            var elapsed = _time.GetElapsedTime(started);
+            var errText = connection?.ErrorTail();
+            var exitCode = pooled && healthy ? 0 : connection?.ExitCode ?? -1;
+            var msg = state.FinalMessage.ToString().Trim();
+            return new WorkerResult(
+                exitCode,
+                state.Tokens,
+                msg.Length == 0 ? null : msg,
+                timedOut,
+                cancelled,
+                elapsed,
+                FailureReason: state.DeniedReason,
+                ErrorTail: errText);
+        }
+        finally
+        {
+            if (lease is not null)
+            {
+                if (!healthy)
+                    lease.Invalidate();
+                await lease.DisposeAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                connection?.Dispose();
+            }
+        }
+    }
+
+    private sealed class RunState
+    {
+        public StringBuilder FinalMessage { get; private set; } = new();
+        public string? DeniedReason { get; set; }
+        public TokenUsage? Tokens { get; set; }
+
+        /// <summary>The agent answered <c>session/prompt</c>, so its process is in a clean state for another session.</summary>
+        public bool PromptAnswered { get; set; }
+
+        public void Reset()
+        {
+            FinalMessage = new StringBuilder();
+            DeniedReason = null;
+            Tokens = null;
+            PromptAnswered = false;
+        }
+    }
+
+    /// <summary>One run's conversation with the agent: handshake, session, prompt and the agent's requests to us.</summary>
+    private sealed class AcpSession(
+        AcpConnection connection,
+        string realWorkDir,
+        bool readOnly,
+        Func<OutputLine, ValueTask> onProgress,
+        RunState state,
+        CancellationToken ct)
+    {
+        private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+        private string? _sessionId;
+
+        public async Task ExecuteAsync(string prompt, string? model)
+        {
+            // 1. initialize (once per process)
+            if (!connection.Initialized)
+            {
+                var initId = connection.NextId();
+                await connection.SendAsync(new
+                {
+                    jsonrpc = "2.0",
+                    id = initId,
+                    method = "initialize",
+                    @params = new
+                    {
+                        protocolVersion = 1,
+                        clientCapabilities = new { fs = new { readTextFile = true, writeTextFile = true } },
+                    },
+                }, ct).ConfigureAwait(false);
+                var initResp = await ReadUntilIdAsync(initId).ConfigureAwait(false)
+                    ?? throw new AcpConnectionLostException("ACP agent exited before answering initialize.");
+                if (initResp.ValueKind == JsonValueKind.Object && initResp.TryGetProperty("error", out var initErr))
+                    throw new InvalidOperationException($"ACP initialize failed: {initErr.GetRawText()}");
+                connection.Initialized = true;
+            }
+
+            // 2. session/new (once per run)
+            var newId = connection.NextId();
+            await connection.SendAsync(new
+            {
+                jsonrpc = "2.0",
+                id = newId,
+                method = "session/new",
+                @params = new { cwd = realWorkDir, mcpServers = Array.Empty<object>() },
+            }, ct).ConfigureAwait(false);
+            var sessionResp = await ReadUntilIdAsync(newId).ConfigureAwait(false)
+                ?? throw new AcpConnectionLostException("ACP agent exited before answering session/new.");
+            if (sessionResp is not { ValueKind: JsonValueKind.Object } sr
+                || !sr.TryGetProperty("result", out var sres)
+                || !sres.TryGetProperty("sessionId", out var sidEl)
+                || sidEl.GetString() is not { Length: > 0 } sessionId)
+                throw new InvalidOperationException("ACP session/new did not return sessionId.");
+            _sessionId = sessionId;
+
+            // 2b. model (best effort: an agent that does not know session/set_model, or the model, just keeps its own)
+            if (model is not null && AgentMayAcceptModel(sres, model))
+            {
+                var modelId = connection.NextId();
+                await connection.SendAsync(new
+                {
+                    jsonrpc = "2.0",
+                    id = modelId,
+                    method = "session/set_model",
+                    @params = new { sessionId, modelId = model },
+                }, ct).ConfigureAwait(false);
+                if (await ReadUntilIdAsync(modelId).ConfigureAwait(false) is null)
+                    throw new AcpConnectionLostException("ACP agent exited before answering session/set_model.");
+            }
+
+            // 3. session/prompt
+            var promptId = connection.NextId();
+            await connection.SendAsync(new
+            {
+                jsonrpc = "2.0",
+                id = promptId,
+                method = "session/prompt",
+                @params = new
+                {
+                    sessionId,
+                    prompt = new[] { new { type = "text", text = prompt } },
+                },
+            }, ct).ConfigureAwait(false);
+            var promptResp = await ReadUntilIdAsync(promptId).ConfigureAwait(false);
+            if (promptResp is { ValueKind: JsonValueKind.Object } pr)
+            {
+                if (pr.TryGetProperty("result", out var pres))
+                {
+                    state.PromptAnswered = true;
+                    if (pres.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+                        state.Tokens = ReadUsage(u);
+                    if (state.FinalMessage.Length == 0 && pres.TryGetProperty("text", out var pt) && pt.ValueKind == JsonValueKind.String)
+                        state.FinalMessage.Append(pt.GetString());
+                }
+                else if (pr.TryGetProperty("error", out var perr))
+                {
+                    state.PromptAnswered = true;
+                    state.DeniedReason ??= $"ACP prompt error: {perr.GetRawText()}";
+                }
             }
         }
 
-        async Task<JsonElement?> ReadUntilIdAsync(int targetId)
+        /// <summary>False only when the agent listed its models in session/new and the requested one is not among them.</summary>
+        private static bool AgentMayAcceptModel(JsonElement newSessionResult, string model)
+        {
+            if (!newSessionResult.TryGetProperty("models", out var models) || models.ValueKind != JsonValueKind.Object
+                || !models.TryGetProperty("availableModels", out var available) || available.ValueKind != JsonValueKind.Array
+                || available.GetArrayLength() == 0)
+                return true;
+            foreach (var entry in available.EnumerateArray())
+            {
+                if (entry.ValueKind == JsonValueKind.Object
+                    && entry.TryGetProperty("modelId", out var id)
+                    && string.Equals(id.GetString(), model, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        private static TokenUsage ReadUsage(JsonElement u)
+        {
+            static long Num(JsonElement e, params string[] names)
+            {
+                foreach (var n in names)
+                    if (e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var l))
+                        return l;
+                return 0;
+            }
+
+            return new TokenUsage(
+                Num(u, "inputTokens"),
+                Num(u, "cacheReadTokens", "cachedReadTokens"),
+                Num(u, "cacheWriteTokens", "cachedWriteTokens"),
+                Num(u, "outputTokens"),
+                Num(u, "thoughtTokens", "reasoningTokens"));
+        }
+
+        private async Task<JsonElement?> ReadUntilIdAsync(int targetId)
         {
             while (true)
             {
-                var line = await process.StandardOutput.ReadLineAsync(linked.Token).ConfigureAwait(false);
+                var line = await connection.ReadLineAsync(ct).ConfigureAwait(false);
                 if (line is null)
                     return null;
                 if (string.IsNullOrWhiteSpace(line))
@@ -119,37 +322,18 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                     // Server-to-client request (has both id and method).
                     if (root.TryGetProperty("id", out var reqId) && root.TryGetProperty("method", out var reqMethod))
                     {
-                        var m = reqMethod.GetString();
-                        if (m == "session/request_permission")
-                        {
-                            root.TryGetProperty("params", out var @params);
-                            var (allow, optionId) = DecidePermission(@params, realWorkDir);
-                            if (!allow)
-                                deniedReason ??= "ACP worker requested permission outside worktree or unsafe command.";
-                            await SendJsonAsync(new
-                            {
-                                jsonrpc = "2.0",
-                                id = JsonSerializer.Deserialize<JsonElement>(reqId.GetRawText()),
-                                result = new { outcome = new { outcome = "selected", optionId } },
-                            }).ConfigureAwait(false);
-                        }
-                        else
-                        {
-                            await SendJsonAsync(new
-                            {
-                                jsonrpc = "2.0",
-                                id = JsonSerializer.Deserialize<JsonElement>(reqId.GetRawText()),
-                                error = new { code = -32601, message = $"Unsupported client method '{m}'" },
-                            }).ConfigureAwait(false);
-                        }
+                        root.TryGetProperty("params", out var reqParams);
+                        await HandleRequestAsync(
+                            JsonSerializer.Deserialize<JsonElement>(reqId.GetRawText()), reqMethod.GetString(), reqParams).ConfigureAwait(false);
                         continue;
                     }
 
                     // Server notification.
                     if (root.TryGetProperty("method", out var noteMethod))
                     {
-                        if (noteMethod.GetString() == "session/update" && root.TryGetProperty("params", out var @params))
-                            await HandleUpdateAsync(@params, finalMessage, onProgress).ConfigureAwait(false);
+                        if (noteMethod.GetString() == "session/update" && root.TryGetProperty("params", out var @params)
+                            && !IsOtherSession(@params))
+                            await HandleUpdateAsync(@params, state.FinalMessage, onProgress).ConfigureAwait(false);
                         continue;
                     }
 
@@ -160,105 +344,169 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
             }
         }
 
-        try
+        /// <summary>A pooled agent can still be flushing the previous session's updates; they are not this run's output.</summary>
+        private bool IsOtherSession(JsonElement @params) =>
+            _sessionId is not null
+            && @params.ValueKind == JsonValueKind.Object
+            && @params.TryGetProperty("sessionId", out var sid)
+            && sid.ValueKind == JsonValueKind.String
+            && sid.GetString() != _sessionId;
+
+        private async Task HandleRequestAsync(JsonElement id, string? method, JsonElement @params)
         {
-            // 1. initialize
-            await SendJsonAsync(new
+            switch (method)
             {
-                jsonrpc = "2.0",
-                id = 1,
-                method = "initialize",
-                @params = new
+                case "session/request_permission":
                 {
-                    protocolVersion = 1,
-                    clientCapabilities = new { fs = new { readTextFile = true, writeTextFile = true } },
-                },
-            }).ConfigureAwait(false);
-            var initResp = await ReadUntilIdAsync(1).ConfigureAwait(false);
-            if (initResp is { ValueKind: JsonValueKind.Object } ir && ir.TryGetProperty("error", out var initErr))
-                throw new InvalidOperationException($"ACP initialize failed: {initErr.GetRawText()}");
-
-            // 2. session/new
-            await SendJsonAsync(new
-            {
-                jsonrpc = "2.0",
-                id = 2,
-                method = "session/new",
-                @params = new { cwd = realWorkDir, mcpServers = Array.Empty<object>() },
-            }).ConfigureAwait(false);
-            var sessionResp = await ReadUntilIdAsync(2).ConfigureAwait(false);
-            if (sessionResp is not { ValueKind: JsonValueKind.Object } sr
-                || !sr.TryGetProperty("result", out var sres)
-                || !sres.TryGetProperty("sessionId", out var sidEl)
-                || sidEl.GetString() is not { Length: > 0 } sessionId)
-                throw new InvalidOperationException("ACP session/new did not return sessionId.");
-
-            // 3. session/prompt
-            await SendJsonAsync(new
-            {
-                jsonrpc = "2.0",
-                id = 3,
-                method = "session/prompt",
-                @params = new
-                {
-                    sessionId,
-                    prompt = new[] { new { type = "text", text = prompt } },
-                },
-            }).ConfigureAwait(false);
-            var promptResp = await ReadUntilIdAsync(3).ConfigureAwait(false);
-            if (promptResp is { ValueKind: JsonValueKind.Object } pr)
-            {
-                if (pr.TryGetProperty("result", out var pres))
-                {
-                    if (pres.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+                    var (allow, optionId) = DecidePermission(@params, realWorkDir);
+                    if (!allow)
+                        state.DeniedReason ??= "ACP worker requested permission outside worktree or unsafe command.";
+                    await connection.SendAsync(new
                     {
-                        var input = u.TryGetProperty("inputTokens", out var it) && it.TryGetInt64(out var iv) ? iv : 0;
-                        var output = u.TryGetProperty("outputTokens", out var ot) && ot.TryGetInt64(out var ov) ? ov : 0;
-                        tokens = new TokenUsage(input, 0, 0, output, 0);
-                    }
-                    if (finalMessage.Length == 0 && pres.TryGetProperty("text", out var pt) && pt.ValueKind == JsonValueKind.String)
-                        finalMessage.Append(pt.GetString());
+                        jsonrpc = "2.0",
+                        id,
+                        result = new { outcome = new { outcome = "selected", optionId } },
+                    }, ct).ConfigureAwait(false);
+                    break;
                 }
-                else if (pr.TryGetProperty("error", out var perr))
-                {
-                    deniedReason ??= $"ACP prompt error: {perr.GetRawText()}";
-                }
+                case "fs/read_text_file":
+                    await HandleReadFileAsync(id, @params).ConfigureAwait(false);
+                    break;
+                case "fs/write_text_file":
+                    await HandleWriteFileAsync(id, @params).ConfigureAwait(false);
+                    break;
+                default:
+                    await SendErrorAsync(id, -32601, $"Unsupported client method '{method}'").ConfigureAwait(false);
+                    break;
+            }
+        }
+
+        private async Task HandleReadFileAsync(JsonElement id, JsonElement @params)
+        {
+            var path = StringParam(@params, "path");
+            var full = ResolvePathInside(path, realWorkDir);
+            if (full is null)
+            {
+                await SendErrorAsync(id, -32602, $"path '{path}' is outside the worktree").ConfigureAwait(false);
+                return;
             }
 
-            try { process.StandardInput.Close(); } catch { /* ignore */ }
-            using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            try { await process.WaitForExitAsync(grace.Token).ConfigureAwait(false); } catch { KillTree(process); }
-        }
-        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            timedOut = true;
-            KillTree(process);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            cancelled = true;
-            KillTree(process);
+            try
+            {
+                if (!File.Exists(full))
+                {
+                    await SendErrorAsync(id, -32002, $"file not found: {path}").ConfigureAwait(false);
+                    return;
+                }
+
+                var text = await File.ReadAllTextAsync(full, Utf8, ct).ConfigureAwait(false);
+                var line = IntParam(@params, "line");
+                var limit = IntParam(@params, "limit");
+                if (line is not null || limit is not null)
+                {
+                    var lines = text.Split('\n');
+                    var skip = Math.Max((line ?? 1) - 1, 0);
+                    var slice = lines.Skip(skip);
+                    if (limit is { } take)
+                        slice = slice.Take(Math.Max(take, 0));
+                    text = string.Join('\n', slice);
+                }
+
+                await connection.SendAsync(new { jsonrpc = "2.0", id, result = new { content = text } }, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                await SendErrorAsync(id, -32603, $"could not read '{path}': {ex.Message}").ConfigureAwait(false);
+            }
         }
 
-        try { await stderrPump.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { /* ignore */ }
-
-        var elapsed = _time.GetElapsedTime(started);
-        string? errText = null;
-        lock (errTail)
+        private async Task HandleWriteFileAsync(JsonElement id, JsonElement @params)
         {
-            if (errTail.Count > 0) errText = string.Join('\n', errTail);
+            var path = StringParam(@params, "path");
+            if (readOnly)
+            {
+                await SendErrorAsync(id, -32000, "write denied: this is a read-only task").ConfigureAwait(false);
+                return;
+            }
+
+            var full = ResolvePathInside(path, realWorkDir);
+            if (full is null)
+            {
+                await SendErrorAsync(id, -32602, $"path '{path}' is outside the worktree").ConfigureAwait(false);
+                return;
+            }
+
+            var content = StringParam(@params, "content") ?? "";
+            try
+            {
+                if (Path.GetDirectoryName(full) is { Length: > 0 } parent)
+                    Directory.CreateDirectory(parent);
+                await File.WriteAllTextAsync(full, content, Utf8, ct).ConfigureAwait(false);
+                await connection.SendAsync(new { jsonrpc = "2.0", id, result = new { } }, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                await SendErrorAsync(id, -32603, $"could not write '{path}': {ex.Message}").ConfigureAwait(false);
+            }
         }
-        var exitCode = process.HasExited ? process.ExitCode : -1;
-        var msg = finalMessage.ToString().Trim();
-        return new WorkerResult(
-            exitCode,
-            tokens,
-            msg.Length == 0 ? null : msg,
-            timedOut,
-            cancelled,
-            elapsed,
-            FailureReason: deniedReason,
-            ErrorTail: errText);
+
+        private Task SendErrorAsync(JsonElement id, int code, string message) =>
+            connection.SendAsync(new { jsonrpc = "2.0", id, error = new { code, message } }, ct);
+
+        private static string? StringParam(JsonElement @params, string key) =>
+            @params.ValueKind == JsonValueKind.Object && @params.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString()
+                : null;
+
+        private static int? IntParam(JsonElement @params, string key) =>
+            @params.ValueKind == JsonValueKind.Object && @params.TryGetProperty(key, out var v)
+            && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i)
+                ? i
+                : null;
+    }
+
+    /// <summary>
+    /// Full path of <paramref name="candidate"/> (relative paths resolve against the worktree) when it stays inside
+    /// <paramref name="realWorkDir"/>, also after following a symlink or junction; null when it escapes or is empty.
+    /// </summary>
+    public static string? ResolvePathInside(string? candidate, string realWorkDir)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+            return null;
+
+        var workFull = realWorkDir.EndsWith(Path.DirectorySeparatorChar) ? realWorkDir : realWorkDir + Path.DirectorySeparatorChar;
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        bool Within(string p) => p.Equals(realWorkDir, cmp) || p.StartsWith(workFull, cmp);
+
+        string full;
+        try { full = Path.GetFullPath(Path.IsPathRooted(candidate) ? candidate : Path.Combine(workFull, candidate)); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+        if (!Within(full))
+            return null;
+
+        try
+        {
+            // Deepest existing directory on the way: a junction or symlink there must not lead out of the worktree.
+            var dir = Path.GetDirectoryName(full);
+            while (dir is not null && !Directory.Exists(dir))
+                dir = Path.GetDirectoryName(dir);
+            if (dir is not null)
+            {
+                var resolved = new DirectoryInfo(dir).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? RealPath.Resolve(dir);
+                if (!Within(Path.GetFullPath(resolved)))
+                    return null;
+            }
+
+            if (File.Exists(full) && new FileInfo(full).ResolveLinkTarget(returnFinalTarget: true) is { } target
+                && !Within(Path.GetFullPath(target.FullName)))
+                return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+
+        return full;
     }
 
     public static (bool Allow, string OptionId) DecidePermission(JsonElement @params, string realWorkDir)
@@ -376,15 +624,5 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
             });
             await onProgress(new OutputLine(OutputStream.StdOut, activityJson)).ConfigureAwait(false);
         }
-    }
-
-    private static void KillTree(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
-        }
-        catch { /* ignore */ }
     }
 }

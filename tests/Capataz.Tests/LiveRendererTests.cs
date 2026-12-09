@@ -51,6 +51,41 @@ public class LiveRendererTests
         Assert.Equal("[s1] done: approved (partial: items 2 and 3)", output.ToString().TrimEnd());
     }
 
+    [Theory]
+    [InlineData(JobEventTypes.JobAccepted, """{"request":{"prompt":"p"}}""", "job accepted: preparing")]
+    [InlineData(JobEventTypes.JobResumed, """{"reusedSubtasks":["s1","s2"]}""", "job resumed (kept 2 subtask(s))")]
+    [InlineData(JobEventTypes.JobSyncStarted, "{}", "syncing with the base")]
+    [InlineData(JobEventTypes.JobSynced, """{"baseRef":"main","baseCommit":"b","integrationCommit":"0123456789abcdef","repaired":true,"verified":true}""",
+        "synced with main (0123456789), repaired, verified")]
+    [InlineData(JobEventTypes.JobAutoMerge, """{"status":"merged","branch":"capataz/j1","commit":"c","message":null}""", "auto merge: merged (capataz/j1)")]
+    [InlineData(JobEventTypes.JobMerged, """{"commit":"0123456789abcdef","source":"cli"}""", "merged (0123456789) via cli")]
+    [InlineData(JobEventTypes.JobDiscarded, """{"deleted":["capataz/j1","capataz/j1-s1"]}""", "discarded: capataz/j1, capataz/j1-s1")]
+    [InlineData(JobEventTypes.PlanApproved, """{"workers":{"s1":"codex"}}""", "plan approved (workers: s1=codex)")]
+    [InlineData(JobEventTypes.CriticFinished, """{"review":{"approved":false,"summary":"bad","findings":[{"severity":"high","file":"a.cs","message":"leak"}]},"skipped":null}""",
+        "critic requested changes (1 finding(s)): bad\n  [high] a.cs: leak")]
+    [InlineData(JobEventTypes.CriticFinished, """{"review":{"approved":true,"summary":"","findings":[]},"skipped":"no budget"}""", "critic skipped: no budget")]
+    [InlineData(JobEventTypes.JobEscalated, """{"newJobId":"j2","reason":"failed"}""", "replanejado: segue o job j2 (failed)")]
+    public void New_job_events_are_rendered_as_milestones(string type, string payload, string expected)
+    {
+        using var doc = JsonDocument.Parse($$"""{"type":"{{type}}","payload":{{payload}}}""");
+        var output = new StringWriter();
+
+        new LiveRenderer(output, live: false).Render(new SseFrame("1", type, doc.RootElement.Clone()));
+
+        Assert.Equal(expected, output.ToString().ReplaceLineEndings("\n").TrimEnd());
+    }
+
+    [Fact]
+    public void Event_renderer_describes_the_critic_start()
+    {
+        using var doc = JsonDocument.Parse("""{"type":"critic.started","payload":{"provider":"codex","model":"gpt"}}""");
+        var output = new StringWriter();
+
+        new EventRenderer(output).Render(new SseFrame("1", JobEventTypes.CriticStarted, doc.RootElement.Clone()));
+
+        Assert.Equal("critic reviewing with codex (gpt)", output.ToString().TrimEnd());
+    }
+
     [Fact]
     public void Worker_output_is_ignored() =>
         Assert.Empty(Render(EventTypes.WorkerOutput, """{"stream":"stdout","line":"x"}"""));

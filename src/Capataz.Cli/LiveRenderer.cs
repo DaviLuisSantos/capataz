@@ -97,6 +97,15 @@ public sealed class LiveRenderer(TextWriter output, bool live)
             case JobEventTypes.JobFailed:
             case JobEventTypes.JobCancelled:
             case JobEventTypes.BudgetBlocked:
+            case JobEventTypes.JobAccepted:
+            case JobEventTypes.JobResumed:
+            case JobEventTypes.JobSyncStarted:
+            case JobEventTypes.JobSynced:
+            case JobEventTypes.JobAutoMerge:
+            case JobEventTypes.JobMerged:
+            case JobEventTypes.JobDiscarded:
+            case JobEventTypes.PlanApproved:
+            case JobEventTypes.CriticFinished:
                 var buffer = new StringWriter();
                 new EventRenderer(buffer).Render(frame);
                 var text = buffer.ToString().TrimEnd('\r', '\n');
@@ -146,6 +155,19 @@ public sealed class LiveRenderer(TextWriter output, bool live)
                 break;
             case JobEventTypes.RepairFinished:
                 _cost += Dec(p, "costUsd");
+                break;
+            case JobEventTypes.JobAccepted:
+                _status = "preparando o job";
+                break;
+            case JobEventTypes.JobSyncStarted:
+                _status = "sincronizando com a base";
+                break;
+            case JobEventTypes.CriticStarted:
+                _status = "critico revisando o diff";
+                break;
+            case JobEventTypes.CriticFinished:
+                if (p.TryGetProperty("review", out var review))
+                    _cost += Dec(review, "costUsd");
                 break;
         }
     }

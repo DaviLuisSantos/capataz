@@ -248,4 +248,41 @@ public class WorkerCatalogTests
         Assert.Equal("antigravity", entry.QuotaSource);
         Assert.Equal("Claude", entry.QuotaScope);
     }
+
+    [Fact]
+    public void Resolve_InfersFamilyFromCommandModel()
+    {
+        var options = new CapatazOptions
+        {
+            Workers =
+            {
+                ["agy"] = new WorkerEntryOptions
+                {
+                    Command = new CommandWorkerOptions { Executable = "agy", Model = "claude-sonnet-5-5-low" },
+                },
+            },
+        };
+        Assert.Equal("anthropic", Catalog(options).Get("agy").ModelFamily);
+    }
+
+    [Fact]
+    public void Resolve_AntigravityProfile_IsSyntheticSubscriptionEntry()
+    {
+        var options = new CapatazOptions
+        {
+            Antigravity =
+            {
+                Profiles =
+                {
+                    ["agy-sonnet"] = new AntigravityProfileOptions { Model = "claude-sonnet-5-5-low", QuotaScope = "Claude" },
+                },
+            },
+        };
+        var entry = WorkerDefaults.Resolve("agy-sonnet", options);
+        Assert.Equal(WorkerBilling.Subscription, entry.Billing);
+        Assert.Equal("antigravity", entry.QuotaSource);
+        Assert.Equal("Claude", entry.QuotaScope);
+        Assert.Equal("anthropic", entry.ModelFamily);
+        Assert.Contains("agy-sonnet", WorkerDefaults.KnownNames(options));
+    }
 }

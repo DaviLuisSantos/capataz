@@ -66,7 +66,8 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
             throw new InvalidOperationException(
                 $"Worker '{name}': {{prompt}} cannot be passed to a batch file; use PromptOnStdin.");
         workingDirectory = RealPath.Resolve(workingDirectory);
-        prompt = WorkerPrompts.EnsureEditOnly(prompt);
+        if (!WorkerPrompts.IsReadOnly(prompt))
+            prompt = WorkerPrompts.EnsureEditOnly(prompt);
         if (!string.IsNullOrWhiteSpace(options.Instructions))
             prompt = options.Instructions.Trim() + "\n\n" + prompt;
         if (string.IsNullOrWhiteSpace(settings?.Model) && !string.IsNullOrWhiteSpace(options.Model))
@@ -83,6 +84,7 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
 
         var tail = new Queue<string>();
         var errors = new Queue<string>();
+        var streamLines = new List<string>();
         var failOn = CompileFailOnOutput();
         string? failure = null;
         TokenUsage? steps = null;
@@ -93,6 +95,8 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
             {
                 if (failOn is not null && failure is null && MatchReason(failOn, line.Text) is { } matched)
                     failure = matched;
+                if (line.Stream == OutputStream.StdOut && AntigravityStream.IsStreamJson(line.Text))
+                    streamLines.Add(line.Text);
                 if (line.Stream == OutputStream.StdOut && ReadUsage(line.Text) is { } read)
                 {
                     if (read.Final) total = read.Usage;
@@ -113,11 +117,14 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
             timeLimit,
             cancellationToken).ConfigureAwait(false);
 
+        // agy: the text of the result event is the final message, not the tail of the JSON lines.
+        var finalText = streamLines.Count > 0 ? AntigravityStream.Parse(streamLines).FinalText : null;
         return new WorkerResult(
             result.ExitCode,
             // The steps cover a run that ended before its result event (timeout, cancellation).
             Tokens: total ?? steps,
-            tail.Count > 0 ? string.Join('\n', tail) : null,
+            !string.IsNullOrWhiteSpace(finalText) ? finalText.Trim()
+                : tail.Count > 0 ? string.Join('\n', tail) : null,
             result.TimedOut,
             result.Cancelled,
             result.Duration,

@@ -6,7 +6,8 @@ import {
   secs, stepLimited, tokensLabel, unique, upstreamLabel, usd4, whenLong, workerChain, workerFull, workerShort,
 } from './fmt';
 import {
-  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, isDiscarded, isMerged, jobData, mergeJob, resumeJob, syncJobBase,
+  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, isDiscarded, isMerged, jobData, mergeJob, planWorkers,
+  resumeJob, setPlanWorker, syncJobBase, workers,
 } from './store';
 import type { JobBaseSyncResult, JobState, JobSummary, MergeResponse, PlanChoice, SubtaskState, Tone } from './types';
 import { Dot, Elapsed, Icon } from './ui';
@@ -129,7 +130,7 @@ function Pipeline({ j, detail, onToggle }: { j: JobState; detail: DetailKind | n
     if (label === 'plano' && !j.skipPlan) return 'plan';
     if (label === 'integração' && integrationInfo(j, evs)) return 'integration';
     if (label === 'verificação' && testInfo(j, evs)) return 'tests';
-    if (label === 'revisão' && j.reviewResult) return 'review';
+    if (label.startsWith('revisão') && (j.reviewResult || j.reviewSkipped)) return 'review';
     return null;
   };
   return (
@@ -207,12 +208,14 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
     } catch (e) { setMerge({ res: { status: 'error', message: (e as Error).message } }); }
   };
 
+  // The sync runs in the server: the job's `syncing` and `lastSync` say how it is going.
   const doSync = async () => {
     setSync({ busy: true });
     try {
       const res = await syncJobBase(sum.id);
-      setSync({ res });
-      announce(res.reason || 'Base sincronizada.');
+      // A good result shows as the job's `lastSync`; only a failure needs a message of its own.
+      setSync(res.status === 'ok' ? null : { res });
+      announce(res.reason || (res.status === 'ok' ? 'Base atualizada.' : 'Não consegui atualizar a base.'));
     } catch (e) { setSync({ res: { status: 'failed', repaired: false, reason: (e as Error).message } }); }
   };
 
@@ -314,7 +317,7 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
               subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} />
             {ig && detail === 'integration' && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />}
             {ts && detail === 'tests' && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />}
-            {job.reviewResult && detail === 'review' && <CriticCard review={job.reviewResult} />}
+            {detail === 'review' && <ReviewCards j={job} />}
           </div>
         )}
       </div>
@@ -351,9 +354,13 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
             subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} />
           {showIg && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />}
           {showTs && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />}
-          {j.reviewResult && (!collapseCompleted || !j.reviewResult.approved || detail === 'review' || j.reviewResult.findings.length > 0) && (
-            <CriticCard review={j.reviewResult} />
-          )}
+          {j.reviewSkipped
+            ? <ReviewCards j={j} />
+            : j.reviewResult && (!collapseCompleted || !j.reviewResult.approved || detail === 'review' || j.reviewResult.findings.length > 0) && (
+              <CriticCard review={j.reviewResult} />
+            )}
+          <RaceCard j={j} />
+          <ReproCard j={j} />
           <FinalCard j={j} merge={merge} sync={sync} executing={executing} discardErr={discardErr}
             onDiff={() => onDiff(j.id)}
             onSync={doSync}
@@ -464,6 +471,60 @@ function DecisionSection({ j, onRetryWithPlan }: { j: JobState; onRetryWithPlan?
   );
 }
 
+/** The critic did not review (it did not run or failed): the reason, instead of an approval that never happened. */
+function ReviewCards({ j }: { j: JobState }) {
+  if (j.reviewSkipped) return <SimpleCard title="Revisão cross-model" text="ignorada" line={j.reviewSkipped} tone="muted" />;
+  return j.reviewResult ? <CriticCard review={j.reviewResult} /> : null;
+}
+
+const RACE_STATUS: Record<string, string> = {
+  passed: 'passou', failed_build: 'não compilou', failed_tests: 'testes falharam', no_changes: 'sem alterações', not_run: 'não rodou',
+  race_no_winner: 'sem vencedor',
+};
+
+/** The race between model families: who ran, who won and what happened to the others. */
+function RaceCard({ j }: { j: JobState }) {
+  if (!j.race && !j.raceSize) return null;
+  if (!j.race) {
+    return <SimpleCard title="Corrida entre modelos" text="rodando" line={`${j.raceSize} concorrentes`} tone="run" />;
+  }
+  const r = j.race;
+  return (
+    <div class={`card slim b-${r.winner ? 'ok' : 'warn'}`} role="group" aria-label="Corrida entre modelos">
+      <div class="card-top">
+        <span class="card-title">Corrida entre modelos</span>
+        <span class={`state t-${r.winner ? 'ok' : 'warn'}`}>{r.winner ? `vencedor: ${workerShort(r.winner)}` : 'sem vencedor'}</span>
+      </div>
+      {r.reason && <div class="card-meta">{r.reason}</div>}
+      <ul class="plan-list">
+        {r.entries.map((e) => (
+          <li key={e.subtaskId} class="plan-item">
+            <div class="plan-item-head">
+              <span class="mono accent">{e.subtaskId}</span>
+              <strong>{workerShort(e.worker)}</strong>
+              <span class="decision-tag">{RACE_STATUS[e.status] ?? e.status}</span>
+              {e.worker === r.winner && <span class="decision-tag">escolhido</span>}
+            </div>
+            {e.detail && <div class="plan-item-meta">{clip(e.detail, 160)}</div>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const REPRO_LABEL: Record<string, [string, Tone]> = {
+  reproduced: ['reproduzido', 'ok'], not_reproduced: ['não reproduzido', 'warn'], compile_error: ['não compilou', 'warn'],
+  no_tests: ['sem teste', 'warn'], error: ['erro', 'bad'],
+};
+
+/** The check that the reproduction test fails before the fix. */
+function ReproCard({ j }: { j: JobState }) {
+  if (!j.repro) return null;
+  const [text, tone] = REPRO_LABEL[j.repro.outcome] ?? [j.repro.outcome, 'info' as Tone];
+  return <SimpleCard title="Teste de reprodução" text={text} line={[j.repro.message, j.repro.testFiles.join(', ')].filter(Boolean).join(' · ')} tone={tone} />;
+}
+
 function CriticCard({ review }: { review: NonNullable<JobState['reviewResult']> }) {
   const tone: Tone = review.approved ? 'ok' : 'warn';
   return (
@@ -497,6 +558,8 @@ function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; onToggle:
       line={rejected ? 'plano rejeitado, tentando de novo' : 'o lead está lendo o repositório e montando as subtarefas'} />;
   }
   const subs = j.plan.subtasks || [];
+  const swaps = planWorkers.value[j.id] ?? {};
+  const canSwap = j.status === 'planned' && workers.value.length > 1;
   const n = subs.length || j.subtasks.length;
   const att = j.planAttempts.slice(-1)[0];
   const meta = [plural(n, 'subtarefa', 'subtarefas')];
@@ -519,7 +582,15 @@ function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; onToggle:
                 <div class="plan-item-head">
                   <span class="mono accent">{s.id}</span>
                   <strong>{s.title}</strong>
-                  <span class="decision-tag">{workerShort(s.worker)}</span>
+                  {canSwap ? (
+                    <select class={`pill select${swaps[s.id] ? ' on' : ''}`} aria-label={`Executor da subtarefa ${s.id}`}
+                      title="Trocar o executor desta subtarefa antes de executar o plano" value={swaps[s.id] ?? s.worker}
+                      onChange={(e) => setPlanWorker(j.id, s.id, e.currentTarget.value === s.worker ? null : e.currentTarget.value)}>
+                      {unique([s.worker, ...workers.value.map((w) => w.name)]).map((name) => (
+                        <option key={name} value={name}>{workerShort(name)}{name === s.worker ? ' (plano)' : ''}</option>
+                      ))}
+                    </select>
+                  ) : <span class="decision-tag">{workerShort(s.worker)}</span>}
                   {s.dependsOn && s.dependsOn.length > 0 && (
                     <span class="plan-item-meta mono">depende de: {s.dependsOn.join(', ')}</span>
                   )}
@@ -609,7 +680,7 @@ function FinalCard({ j, merge, sync, executing, discardErr, onDiff, onSync, onEx
     return (
       <div class="card b-run run-bar" role="group" aria-label="Pedido em andamento">
         <span class="typing-dots" aria-hidden="true"><i /><i /><i /></span>
-        <span class="t-run">{j.status === 'planning' ? 'planejando' : 'rodando'}</span>
+        <span class="t-run">{j.status === 'preparing' ? 'preparando o repositório' : j.status === 'planning' ? 'planejando' : 'rodando'}</span>
         <span class="mono muted"><Elapsed since={j.createdAt} /></span>
         <span class="mono muted">{cost}</span>
         <span class="grow" />
@@ -679,15 +750,16 @@ function FinalCard({ j, merge, sync, executing, discardErr, onDiff, onSync, onEx
           <button type="button" class="btn" onClick={onDiff}>Ver diff</button>
           {!merged && (
             <>
-              <button type="button" class="btn" disabled={!!sync?.busy} onClick={onSync}>{sync?.busy ? 'Sincronizando…' : 'Atualizar base'}</button>
+              <button type="button" class="btn" disabled={!!sync?.busy || !!j.syncing} onClick={onSync}>{sync?.busy || j.syncing ? 'Sincronizando…' : 'Atualizar base'}</button>
               <button type="button" class="btn btn-green" disabled={!!merge?.busy} onClick={onMerge}>{merge?.busy ? 'Juntando…' : 'Merge'}</button>
             </>
           )}
           <button type="button" class="btn" onClick={onDiscard}>Descartar</button>
         </div>
-        {sync?.res && (
-          <p class={`msg-res ${sync.res.status === 'ok' || sync.res.status === 'already_up_to_date' ? 't-ok' : 't-bad'}`} role="status">
-            {sync.res.reason || sync.res.status}
+        {sync?.res && <p class="msg-res t-bad" role="alert">{sync.res.reason || sync.res.status}</p>}
+        {!sync?.res && !j.syncing && j.lastSync && (
+          <p class={`msg-res ${j.lastSync.verified || !j.lastSync.reason ? 't-ok' : 't-warn'}`} role="status">
+            {j.lastSync.reason || (j.lastSync.repaired ? 'Base atualizada com reparo.' : 'Base atualizada com o HEAD atual.')}
           </p>
         )}
         {mt && <p class={`msg-res ${mt.ok ? 't-ok' : 't-bad'}`} role="status">{mt.text}</p>}

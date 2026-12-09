@@ -162,8 +162,8 @@ public sealed class BanditAdvisor(IArmStatsSource source, IOptions<CapatazOption
         var candidates = arms.Select(a =>
         {
             var id = ArmIds.Of(a.Worker.Name, a.Model);
-            return new ArmCandidate(id, a.Worker.Name, a.Model, stats.MeanCostUsd(id), stats.MeanDurationSec(id),
-                QuotaPressure(a.Worker, signals.Quotas, router));
+            return new ArmCandidate(id, a.Worker.Name, a.Model, CostOf(a.Worker, a.Model, stats.MeanCostUsd(id), now),
+                stats.MeanDurationSec(id), QuotaPressure(a.Worker, signals.Quotas, router));
         }).ToList();
 
         var bandit = router.Bandit;
@@ -173,6 +173,19 @@ public sealed class BanditAdvisor(IArmStatsSource source, IOptions<CapatazOption
 
         return new BanditTrace(bandit.PolicyVersion, candidates.Select(c => c.ArmId).ToList(), selection.Propensities,
             selection.Chosen.ArmId, selection.Propensities[selection.Chosen.ArmId], apply, taskKind, repoKey, promptChars);
+    }
+
+    /// <summary>
+    /// A subscription worker costs nothing per call (its price is the quota pressure); a pay-per-use worker costs its
+    /// mean, times the peak multiplier of its price when it runs inside a peak window.
+    /// </summary>
+    private double CostOf(WorkerEntry worker, string? model, double meanCostUsd, DateTimeOffset now)
+    {
+        if (worker.Billing == WorkerBilling.Subscription)
+            return 0;
+        var dsh = options.Value.Dsh;
+        var price = model is not null && dsh.ModelPrices.TryGetValue(model, out var modelPrice) ? modelPrice : dsh.Price;
+        return meanCostUsd * (double)PriceCalculator.PeakMultiplier(price, now);
     }
 
     /// <summary>0 up to WarnAtPercent, 1 from AvoidAtPercent on, linear between; 0 without a quota reading.</summary>

@@ -2,64 +2,88 @@ using System.Text;
 
 namespace Capataz.Core.Jobs;
 
+/// <summary>
+/// The lead prompt, ordered so that the longest possible prefix is identical between jobs of the same repository
+/// (provider prompt caches match by prefix): fixed rules, answer format, repository map, then everything that
+/// changes per job (workers, signals, build command), the request and the previous error last.
+/// </summary>
 public static class LeadPrompt
 {
+    /// <summary>Marks where the stable prefix ends: the dynamic part of the prompt starts after the repository map.</summary>
+    internal const string DynamicSectionHeader = "Job-specific constraints:";
+
     public static string Build(LeadRequest request)
     {
         var sb = new StringBuilder();
+
+        // 1. Fixed rules, the same for every job and every worker.
         sb.AppendLine("You are the technical lead of a small team of coding agents. Inspect the repository in the current directory (read-only) and break the job below into subtasks. Do not edit anything.");
         sb.AppendLine();
         sb.AppendLine("Rules:");
-        // A cheap worker delivers small, precise steps; larger ones are where it fails.
-        if (request.AllowedWorkers is [var only] && string.Equals(only, "dsh", StringComparison.OrdinalIgnoreCase))
-        {
-            sb.AppendLine("- If the job is small (one main change, in a few files), return exactly ONE subtask, even though the worker is cheap. Small chained steps are only for a large job.");
-            sb.AppendLine("- The only worker is a SMALL, CHEAP model. Break the job into SMALL steps: each subtask creates or edits at most 5 files and does one precise thing. A large job should have many subtasks (8 or more is fine).");
-            sb.AppendLine("- Steps without dependencies between them run at the same time, so a long chain is what makes the job slow. Split a large job by feature, each step going from the data to the screen when it fits the file limit. Add dependsOn only when a step cannot compile without another or edits the same file; when several steps need the same shared type or member, add it in one first step. Aim for a longest chain of 3 steps.");
-            sb.AppendLine("- Each step must leave the project compiling once its dependencies are merged, with its own tests when it adds behaviour. Add new types and members before the code that uses them.");
-            sb.AppendLine("- In each description, spell out what to do so that no design decision is left to the worker: the files, the types and signatures, the behaviour, and an existing file to follow as an example.");
-            sb.AppendLine("- Keep each description short, under 900 characters: do not restate the job (the worker already has it), do not paste code beyond signatures, and point to the example file instead of describing what it shows.");
-            sb.AppendLine("- Explore only as far as needed to name files and signatures: search first, read the relevant part of a large file instead of all of it, ask for several reads in the same turn, and write no text between tool calls.");
-        }
-        else
-        {
-            sb.AppendLine("- Use the SMALLEST number of subtasks that makes sense. If the job is small, return exactly ONE subtask.");
-        }
         sb.AppendLine("- Coupled changes are ONE subtask. A rename, a moved or renamed type, a changed signature used across files, or anything where a part of the edits does not compile without the rest: set \"atomic\": true and return exactly ONE subtask whose \"files\" lists every file involved. Otherwise set \"atomic\": false.");
         sb.AppendLine("- Each subtask is built on its own before integration. Set \"verifyAlone\": false only for a subtask that cannot compile until other subtasks are merged (it is then checked only at integration); otherwise true.");
         sb.AppendLine("- Subtasks that can run in parallel must NOT touch the same files. If two subtasks need the same file, make one depend on the other via dependsOn.");
         sb.AppendLine("- \"files\" must list every file the subtask creates or edits (paths relative to the repository root, using forward slashes).");
         sb.AppendLine("- Each subtask needs a short unique id, a title, a self-contained description (the worker sees only its own subtask, the job prompt and the earlier conversation, when there is one), and an acceptance criterion.");
+        sb.AppendLine("- Keep each description short, under 900 characters: do not restate the job (the worker already has it), do not paste code beyond signatures, and point to an example file instead of describing what it shows.");
+        sb.AppendLine("- Explore only as far as needed to name files and signatures: search first, read the relevant part of a large file instead of all of it, ask for several reads in the same turn, and write no text between tool calls.");
         sb.AppendLine("- The job may be followed by the earlier conversation it continues. Use it to resolve what the job refers to, cover every item the job asks for, and name in each description the items that subtask handles.");
         // Each of these comes from a delivery that passed build and tests and still missed what was asked.
         sb.AppendLine("- Pass every requirement of the job, and of the GitHub issues behind it, to the workers with its exact conditions (order such as \"before X\", \"never\", limits). Do not weaken one; if part of it cannot be met, say so in the summary. When a subtask implements an issue, cite it as #N in its description: the issue text is then attached for the worker.");
         sb.AppendLine("- The acceptance criterion names each of those conditions and a test that fails when it is broken. A test of the failure path does not prove an order or limit on the success path.");
         sb.AppendLine("- When a behaviour changes or gains an option, search for every public entry point that has it (overloads, single-item and batch variants, interfaces) and every document that describes it, and include them: each caller must be able to reach both the new and the previous behaviour.");
         sb.AppendLine("- Code that calls user-supplied code (hook, observer, callback) while someone waits for an answer needs a stated time limit and what happens when it throws or exceeds it.");
-        sb.AppendLine($"- Pick \"worker\" only from this list: {string.Join(", ", request.AllowedWorkers)}. The list is ordered from the cheapest to the most expensive worker; prefer the cheapest one that can do the subtask.");
-        if (request.ReproTest)
-            sb.AppendLine("- This job is a bug fix: the test that reproduces the bug stays in the SAME subtask as the fix, never in a separate one.");
-        if (!string.IsNullOrWhiteSpace(request.Signals))
-            sb.AppendLine(request.Signals.TrimEnd());
         sb.AppendLine("- Workers only edit files. They do not run tests, builds or any command that compiles or executes the project; verification happens afterwards.");
-        if (!string.IsNullOrWhiteSpace(request.BuildCommand))
-            sb.AppendLine($"- For context, the project is built with: {request.BuildCommand}");
+
+        // 2. Format.
         sb.AppendLine("- Answer only with the JSON object that matches the required schema.");
         sb.AppendLine();
+
+        // 3. Repository map (stable per repository and commit).
         if (!string.IsNullOrWhiteSpace(request.RepoMap))
         {
             sb.AppendLine("Repository map (files at the base commit) — use it instead of exploring; open only files you need:");
             sb.AppendLine(request.RepoMap);
             sb.AppendLine();
         }
-        sb.AppendLine("Job:");
-        sb.AppendLine(request.Prompt);
+
+        // 4. Earlier failure of a direct attempt.
         if (!string.IsNullOrWhiteSpace(request.PriorFailure))
         {
-            sb.AppendLine();
             sb.AppendLine("A direct attempt without a plan already failed:");
             sb.AppendLine(request.PriorFailure);
+            sb.AppendLine();
         }
+
+        // 5. Dynamic signals: everything below changes from job to job.
+        sb.AppendLine(DynamicSectionHeader);
+        if (request.AllowedWorkers is [var only] && string.Equals(only, "dsh", StringComparison.OrdinalIgnoreCase))
+        {
+            // A cheap worker delivers small, precise steps; larger ones are where it fails.
+            sb.AppendLine("- If the job is small (one main change, in a few files), return exactly ONE subtask, even though the worker is cheap. Small chained steps are only for a large job.");
+            sb.AppendLine("- The only worker is a SMALL, CHEAP model. Break the job into SMALL steps: each subtask creates or edits at most 5 files and does one precise thing. A large job should have many subtasks (8 or more is fine).");
+            sb.AppendLine("- Steps without dependencies between them run at the same time, so a long chain is what makes the job slow. Split a large job by feature, each step going from the data to the screen when it fits the file limit. Add dependsOn only when a step cannot compile without another or edits the same file; when several steps need the same shared type or member, add it in one first step. Aim for a longest chain of 3 steps.");
+            sb.AppendLine("- Each step must leave the project compiling once its dependencies are merged, with its own tests when it adds behaviour. Add new types and members before the code that uses them.");
+            sb.AppendLine("- In each description, spell out what to do so that no design decision is left to the worker: the files, the types and signatures, the behaviour, and an existing file to follow as an example.");
+        }
+        else
+        {
+            sb.AppendLine("- Use the SMALLEST number of subtasks that makes sense. If the job is small, return exactly ONE subtask.");
+        }
+        sb.AppendLine($"- Pick \"worker\" only from this list: {string.Join(", ", request.AllowedWorkers)}. The list is ordered from the cheapest to the most expensive worker; prefer the cheapest one that can do the subtask.");
+        if (request.ReproTest)
+            sb.AppendLine("- This job is a bug fix: the test that reproduces the bug stays in the SAME subtask as the fix, never in a separate one.");
+        if (!string.IsNullOrWhiteSpace(request.Signals))
+            sb.AppendLine(request.Signals.TrimEnd());
+        if (!string.IsNullOrWhiteSpace(request.BuildCommand))
+            sb.AppendLine($"- For context, the project is built with: {request.BuildCommand}");
+        sb.AppendLine();
+
+        // 6. The request.
+        sb.AppendLine("Job:");
+        sb.AppendLine(request.Prompt);
+
+        // 7. Error of the previous attempt, always last.
         if (!string.IsNullOrWhiteSpace(request.PreviousError))
         {
             sb.AppendLine();

@@ -661,9 +661,10 @@ The `Repair:MaxClaudeCalls` limit is counted from the job's log too, so it holds
 
 Fixed rules, with no model call, suggest an exit (`answer`, `direct`, `plan`) and a worker.
 
-- `shadow` (default): the suggestion is saved with the job (`advice`) and changes nothing.
+- `shadow`: the suggestion is saved with the job (`advice`) and changes nothing.
 - `on`: it takes the router's place (no router call; the decision has `source: "advisor"`). It has no effect with
   `Router:Enabled` `false`.
+- `hybrid` (default): decides high-confidence prompts locally and leaves the rest to the router.
 - `off`: nothing is computed. Plan-only jobs get no advice in any mode.
 
 `GET /stats/advisor?from=&to=` and `capataz stats --advisor [--from --to]` compare the advice with what was chosen:
@@ -809,3 +810,28 @@ out of the plan unless no other remains, and the routed worker is listed first.
 - **Base sync & auto-resume (`POST /jobs/{id}/sync-base`, `capataz sync`, `Capataz:AutoResumeInterrupted`)**: merges current `HEAD` into a completed job's integration branch, re-runs tests, repairs conflicts/failures automatically, and optionally resumes interrupted jobs at startup.
 - **Optional cross-model diff critic (`Capataz:Critic`, `--review`, `/revisar`)**: runs an independent read-only review after integration verification and displays findings directly in the job panel.
 - **Universal ACP workers, MCP server & webhooks (`Capataz:AcpWorkers`, `capataz mcp`, `Capataz:Notifiers`)**: connects external JSON-RPC 2.0 ACP agents, exposes Capataz job/diff/sync tools over stdio MCP, and emits asynchronous JSON/Discord/Slack webhooks on terminal job events.
+
+### Antigravity profiles, app server, pools and defaults
+
+- **`Capataz:Antigravity:Profiles`**: one worker per profile, with no `Command` to write. `Executable` (`agy`), `PermissionsJson`, `Instructions`, `FailOnOutput` and `TimeoutSeconds` are shared; each profile sets `Model`, `ModelFamily`, `QuotaScope`, `Description`, `CostRank` and `Effort`. `Capataz:Lead:Provider` (and `Lead:Fallback`) also accept `"antigravity"` (`Lead:Antigravity`: `Executable`, `Model`, `TimeoutSeconds`), and `Router:Fallback` accepts `"antigravity"`.
+
+  ```json
+  {
+    "Capataz": {
+      "Antigravity": {
+        "Profiles": {
+          "agy-sonnet": { "Model": "claude-sonnet-5-5-low", "ModelFamily": "anthropic", "QuotaScope": "claude", "CostRank": 30 },
+          "agy-gemini": { "Model": "gemini-3-pro", "ModelFamily": "google", "QuotaScope": "gemini", "CostRank": 40 }
+        }
+      }
+    }
+  }
+  ```
+
+- **`Capataz:CodexUseAppServer`** (default `false`, `Capataz:CodexAppServerIdleSeconds` `600`): Codex workers and the quota reading share one warm `codex app-server` process (one ephemeral thread per run) instead of spawning `codex exec` each time.
+- **`Capataz:AcpWorkers:<name>:Pooled`** (default `false`, `IdleSeconds` `600`, `Model`): keeps the ACP agent process alive between runs, one `session/new` per run.
+- **`Capataz:WarmPool`** (default `true`): verification runs in persistent slots (`verify-pool/<repo>/<slot>`), reset to the commit under test; dependencies are installed again only when a lockfile changed. `false` brings back one fresh worktree per verification.
+- **Defaults turned on**: `Router:Advisor = "hybrid"`, `Repair:CleanCrossFamilyReset = true` and `WarmPool = true`. Set `"shadow"`, `false` and `false` to go back.
+- **Process slots**: repairs, direct answers and the diff critic run their processes under the same limit as the task runner (`MaxConcurrency` after `AutoConcurrency`).
+- **HTTP**: `POST /jobs` answers `202` at once with `status: "preparing"` (the preparation, routing included, goes on in the background); `POST /jobs/{id}/sync-base` answers `202 {"status":"started"}` and the result arrives as `job.synced` (`?wait=true` keeps the old synchronous answer); `POST /jobs/{id}/execute` accepts `{ "workers": { "<subtaskId>": "<worker>" } }`; `GET /jobs` is served from an in-memory cache.
+- **MCP tools** (`capataz mcp`): `capataz_wait_job`, `capataz_cancel_job`, `capataz_resume_job`, `capataz_discard_job` and `capataz_execute_plan` (with `workers`); `capataz_create_job` also takes `continuesFrom`, `race`, `reproTest`, `model`, `effort` and `forceClaude`. Calls run concurrently, so `ping` answers while a slow tool runs.

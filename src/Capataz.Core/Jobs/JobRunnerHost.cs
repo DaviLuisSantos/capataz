@@ -12,10 +12,26 @@ public sealed class JobRunnerHost(JobRunner runner, ILogger<JobRunnerHost> logge
 
     public int Running => _jobs.Count;
 
-    /// <summary>Starts running the job (its job.created event is already written).</summary>
     public bool IsRunning(string jobId) => _jobs.ContainsKey(jobId);
 
-    public void Start(string jobId, JobCreated job, JobResume? resume = null)
+    /// <summary>Starts running the job (its job.created event is already written).</summary>
+    public void Start(string jobId, JobCreated job, JobResume? resume = null) =>
+        Run(jobId, token => runner.RunAsync(jobId, job, token, _shutdown.Token, resume));
+
+    /// <summary>
+    /// Prepares an accepted job (its job.accepted event is already written) and then runs it, as one running job: a
+    /// cancel or a shutdown reaches the preparation too. <paramref name="prepare"/> gets the job's token and the
+    /// shutdown token; it writes job.created and returns the job, or writes the end of the job and returns null.
+    /// </summary>
+    public void StartPreparing(string jobId, Func<CancellationToken, CancellationToken, Task<JobCreated?>> prepare) =>
+        Run(jobId, async token =>
+        {
+            var job = await prepare(token, _shutdown.Token).ConfigureAwait(false);
+            if (job is not null)
+                await runner.RunAsync(jobId, job, token, _shutdown.Token).ConfigureAwait(false);
+        });
+
+    private void Run(string jobId, Func<CancellationToken, Task> body)
     {
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
         var entry = new Entry(cts);
@@ -29,7 +45,7 @@ public sealed class JobRunnerHost(JobRunner runner, ILogger<JobRunnerHost> logge
         {
             try
             {
-                await runner.RunAsync(jobId, job, cts.Token, _shutdown.Token, resume).ConfigureAwait(false);
+                await body(cts.Token).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

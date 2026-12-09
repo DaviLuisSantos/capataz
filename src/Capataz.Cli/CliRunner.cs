@@ -41,6 +41,17 @@ public sealed class CliRunner(
         if (args.Length == 0 && (Input is not null || (!Console.IsInputRedirected && !Console.IsOutputRedirected)))
             args = ["chat"];
 
+        // --continue <jobId> belongs to run only; it is taken out here so the generic parser never sees it.
+        string? continuesFrom = null;
+        if (args.Length > 0 && args[0] == "run")
+        {
+            var extracted = ExtractContinue(args);
+            if (extracted.Error is not null)
+                return Usage(extracted.Error);
+            args = extracted.Args;
+            continuesFrom = extracted.JobId;
+        }
+
         var parsed = CliArgs.Parse(args);
         if (parsed.Error is not null)
         {
@@ -67,7 +78,7 @@ public sealed class CliRunner(
         {
             return parsed.Command switch
             {
-                "run" => await RunJobAsync(parsed, client, ct).ConfigureAwait(false),
+                "run" => await RunJobAsync(parsed, client, ct, continuesFrom).ConfigureAwait(false),
                 "chat" => await ChatAsync(parsed, client, ct).ConfigureAwait(false),
                 "stop" => await StopAsync(client, ct).ConfigureAwait(false),
                 "list" => await ListAsync(client, ct).ConfigureAwait(false),
@@ -76,7 +87,7 @@ public sealed class CliRunner(
                 "cancel" => await CancelAsync(parsed, client, ct).ConfigureAwait(false),
                 "resume" => await ResumeAsync(parsed, client, ct).ConfigureAwait(false),
                 "sync" => await SyncAsync(parsed, client, ct).ConfigureAwait(false),
-                "mcp" => await new McpServer(client, Input ?? Console.In, stdout).RunAsync(ct).ConfigureAwait(false),
+                "mcp" => await McpAsync(client, ct).ConfigureAwait(false),
                 "stats" => await StatsAsync(parsed, client, ct).ConfigureAwait(false),
                 "budget" => await BudgetAsync(client, ct).ConfigureAwait(false),
                 _ => Usage($"Unknown command '{parsed.Command}'."),
@@ -126,6 +137,44 @@ public sealed class CliRunner(
         return 2;
     }
 
+    /// <summary>Takes <c>--continue &lt;id&gt;</c> / <c>--continue=&lt;id&gt;</c> out of the arguments of <c>run</c> (after a bare "--" nothing is an option).</summary>
+    private static (string[] Args, string? JobId, string? Error) ExtractContinue(string[] args)
+    {
+        var kept = new List<string>(args.Length);
+        string? jobId = null;
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (arg == "--")
+            {
+                kept.AddRange(args.Skip(i));
+                break;
+            }
+            if (arg == "--continue" || arg.StartsWith("--continue=", StringComparison.Ordinal))
+            {
+                string? value;
+                if (arg == "--continue")
+                    value = i + 1 < args.Length ? args[++i] : null;
+                else
+                    value = arg["--continue=".Length..];
+                if (string.IsNullOrWhiteSpace(value))
+                    return (args, null, "Option '--continue' needs a job id.");
+                jobId = value.Trim();
+                continue;
+            }
+            kept.Add(arg);
+        }
+        return ([.. kept], jobId, null);
+    }
+
+    /// <summary>The MCP client starts this process with the server possibly down: bring it up first, keeping stdout for the protocol.</summary>
+    private async Task<int> McpAsync(CapatazClient client, CancellationToken ct)
+    {
+        if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
+            return 2;
+        return await new McpServer(client, Input ?? Console.In, stdout).RunAsync(ct).ConfigureAwait(false);
+    }
+
     // ---------------------------------------------------------------- chat
 
     private async Task<int> ChatAsync(CliArgs args, CapatazClient client, CancellationToken ct)
@@ -151,11 +200,18 @@ public sealed class CliRunner(
 
     // ---------------------------------------------------------------- run
 
-    private async Task<int> RunJobAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    private async Task<int> RunJobAsync(CliArgs args, CapatazClient client, CancellationToken ct, string? continuesFrom = null)
     {
         var prompt = args.PositionalText;
         if (string.IsNullOrWhiteSpace(prompt))
             return Usage("run needs a request, e.g. capataz run \"add a --version flag\".");
+        if (continuesFrom is not null)
+        {
+            if (args.Get("worker") is not null)
+                return Usage("--continue builds on a job and cannot be combined with --worker.");
+            if (args.Get("base") is not null || args.Has("include-uncommitted"))
+                return Usage("--continue builds on the job's integration branch and cannot be combined with --base or --include-uncommitted.");
+        }
         var question = args.Has("question");
         if (question && args.Has("plan-only"))
             return Usage("--question answers without a plan and cannot be combined with --plan-only.");
@@ -196,6 +252,13 @@ public sealed class CliRunner(
             return Usage("--skip-plan runs without a plan and cannot be combined with --plan-only.");
         if (settings.SkipPlan && settings.SingleWorker is not null)
             return Usage("Use either --skip-plan or --worker, not both.");
+        if (continuesFrom is not null)
+        {
+            // The server inherits repo, commands and workers from the job it continues.
+            if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
+                return 2;
+            return await RunFullJobAsync(client, prompt, settings, null, question ? true : change ? false : null, args.Has("review"), ct, race, repro, continuesFrom).ConfigureAwait(false);
+        }
         if (settings.DetectedKind is not null)
             stdout.WriteLine($"Detected {settings.DetectedKind} project: build `{settings.BuildCommand ?? "-"}`, test `{settings.TestCommand ?? "-"}`.");
         if (settings.TestCommand is null && settings.SingleWorker is null && !settings.PlanOnly && !question)
@@ -244,16 +307,23 @@ public sealed class CliRunner(
             : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, args.Has("review"), ct, race, repro).ConfigureAwait(false);
     }
 
-    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct, int? race = null, bool? repro = null)
+    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct, int? race = null, bool? repro = null, string? continuesFrom = null)
     {
-        var request = new CreateJobRequest(
-            WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, (question is true || race is not null) && !s.ExplicitWorkers ? null : s.Workers, baseRef,
-            s.PlanOnly ? true : null, s.ForceClaude ? true : null,
-            s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
-            Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
-            Race: race, ReproTest: repro);
+        var request = continuesFrom is not null
+            ? new CreateJobRequest(
+                null, prompt, null, null, s.ExplicitWorkers ? s.Workers : null, null,
+                s.PlanOnly ? true : null, s.ForceClaude ? true : null,
+                s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
+                ContinuesFrom: continuesFrom, Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
+                Race: race, ReproTest: repro)
+            : new CreateJobRequest(
+                WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, (question is true || race is not null) && !s.ExplicitWorkers ? null : s.Workers, baseRef,
+                s.PlanOnly ? true : null, s.ForceClaude ? true : null,
+                s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
+                Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
+                Race: race, ReproTest: repro);
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
-        stdout.WriteLine($"Job {created.Id} created.");
+        stdout.WriteLine(continuesFrom is not null ? $"Job {created.Id} created (continues {continuesFrom})." : $"Job {created.Id} created.");
         return await FollowJobAsync(client, created.Id, ct).ConfigureAwait(false);
     }
 
