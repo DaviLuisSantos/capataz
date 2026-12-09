@@ -255,11 +255,18 @@ public sealed class WorkerHealthTracker : IWorkerHealth
         circuit.LastFailureAt = now;
         Count(circuit, failed: true, now, cfg);
 
-        var wait = (resetsAt is { } at && at > now ? at - now : (TimeSpan?)null)
+        var known = (resetsAt is { } at && at > now ? at - now : (TimeSpan?)null)
             ?? retryAfter
-            ?? NearestReset(worker, now)
-            ?? Ceiling(cfg);
-        var max = TimeSpan.FromSeconds(Math.Max(1, cfg.QuotaExhaustedMaxSeconds));
+            ?? NearestReset(worker, now);
+        // An empty balance does not come back by itself as a window does: the worker stays out for much longer, and
+        // longer each time a probe finds the account still empty.
+        var emptyAccount = known is null && WorkerFailures.SaysOutOfCredit(reason);
+        var wait = known ?? (emptyAccount
+            ? TimeSpan.FromSeconds(Math.Max(1, cfg.OutOfCreditCooldownSeconds) * Math.Pow(2, Math.Min(circuit.ConsecutiveOpens, 2)))
+            : Ceiling(cfg));
+        var max = emptyAccount
+            ? TimeSpan.FromSeconds(Math.Max(1, cfg.OutOfCreditCooldownSeconds) * 4d)
+            : TimeSpan.FromSeconds(Math.Max(1, cfg.QuotaExhaustedMaxSeconds));
         var until = now + (wait < max ? wait : max);
         if (!(circuit.BlockedUntil >= until))
             circuit.BlockedUntil = until;

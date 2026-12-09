@@ -166,6 +166,27 @@ public sealed class JobAdmissionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_deferrable_job_waits_while_its_named_worker_is_out()
+    {
+        _signals.Idle = true;
+        var service = Start();
+        var health = _host!.Services.GetRequiredService<IWorkerHealth>();
+        health.RecordFailure("dsh", "QUOTA (402): Insufficient Balance");
+
+        var accepted = await service.AcceptAsync(Request() with { AllowedWorkers = ["dsh"], SkipPlan = true });
+        var waiting = await WaitAsync(service, accepted.Id, j => j.Deferred);
+        var events = await _host.Services.GetRequiredService<IEventStore>().ReadJobAsync(accepted.Id);
+        Assert.Equal(JobAdmission.WorkerUnavailable,
+            events.Single(e => e.Type == JobEventTypes.JobDeferred).GetPayload<JobDeferred>().Reason);
+
+        // Idle quota and nothing else running, and it still waits: it has not been let in.
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.JobAdmitted);
+        Assert.True(waiting.Deferred);
+        await service.CancelAsync(accepted.Id);
+        Assert.Equal(JobStatus.Cancelled, (await WaitAsync(service, accepted.Id, j => j.IsTerminal)).Status);
+    }
+
+    [Fact]
     public async Task A_job_that_is_not_deferrable_never_waits()
     {
         var service = Start();

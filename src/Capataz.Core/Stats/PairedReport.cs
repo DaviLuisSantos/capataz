@@ -45,7 +45,7 @@ public interface IPairedReportService
     Task<PairedSet> CandidatesAsync(string name, CancellationToken ct);
 }
 
-public sealed class PairedReportService(IEventStore store, IWorkerCatalog catalog) : IPairedReportService
+public sealed class PairedReportService(IEventStore store, IWorkerCatalog catalog, IWorkerHealth? health = null) : IPairedReportService
 {
     public const int Resamples = 2000;
 
@@ -66,10 +66,14 @@ public sealed class PairedReportService(IEventStore store, IWorkerCatalog catalo
         var cells = new Dictionary<(string Task, string Arm), (PairedCell Cell, bool Unverified)>();
         foreach (var (jobId, paired) in runs.OrderBy(r => r.JobId, StringComparer.Ordinal))
         {
-            var state = JobProjection.Fold(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false), DateTimeOffset.UtcNow);
+            var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+            var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
+            // The wait of a deferred job is not time the arm took.
+            var waited = events.LastOrDefault(e => e.Type == JobEventTypes.JobAdmitted) is { } admitted
+                ? (admitted.OccurredAt - events[0].OccurredAt).TotalSeconds : 0;
             var cell = new PairedCell(paired.Task, paired.Arm, jobId,
                 state.IsTerminal ? state.Status == JobStatus.Completed : null,
-                (double)state.EstimatedCostUsd, state.DurationMs / 1000.0, VoidOf(state));
+                (double)state.EstimatedCostUsd, Math.Max(0, state.DurationMs / 1000.0 - waited), VoidOf(state));
             var key = (paired.Task, paired.Arm);
             // A pair run again: a run that counts is never hidden by one that does not, nor one that ended by one
             // still going; between equals the last one stays.
@@ -210,7 +214,9 @@ public sealed class PairedReportService(IEventStore store, IWorkerCatalog catalo
                 job.BuildCommand));
         }
 
-        var arms = catalog.All.Where(w => !w.Direct).Select(w => new PairedArmSpec(w.Name, w.Name)).ToList();
+        // A worker that is out now (no credit, open circuit) is no arm: its runs could only fail.
+        var arms = catalog.All.Where(w => !w.Direct && health?.IsAvailable(w.Name) != false)
+            .Select(w => new PairedArmSpec(w.Name, w.Name)).ToList();
         return new PairedSet(name, arms, tasks);
     }
 }

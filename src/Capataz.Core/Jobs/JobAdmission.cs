@@ -1,4 +1,5 @@
 using Capataz.Core.Events;
+using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
@@ -10,8 +11,11 @@ public sealed record AdmissionDecision(bool Admit, string Reason);
 /// subscription it may use is under the pace of every one of its windows (quota that would be lost at the reset). One
 /// deferred job is let in at a time. A job that waited <see cref="AdmissionOptions.MaxWaitHours"/> is let in anyway.
 /// </summary>
-public sealed class JobAdmission(IRouteSignals signals, IOptions<CapatazOptions> options, TimeProvider? time = null)
+public sealed class JobAdmission(
+    IRouteSignals signals, IOptions<CapatazOptions> options, TimeProvider? time = null, IWorkerHealth? health = null)
 {
+    public const string WorkerUnavailable = "worker_unavailable";
+
     public const string Busy = "busy", NoIdleQuota = "no_idle_quota", IdleQuota = "idle_quota", MaxWait = "max_wait",
         NoQuota = "no_quota";
 
@@ -73,7 +77,11 @@ public sealed class JobAdmission(IRouteSignals signals, IOptions<CapatazOptions>
                 AdmissionDecision decision;
                 lock (_gate)
                 {
-                    decision = Decide(quotas, allowed, running() - _waiting.Count > 0, _time.GetUtcNow() - since, settings);
+                    // Named workers that are all out (no credit, open circuit): running now could only fail, so the
+                    // job goes on waiting for one of them, whatever the time it already waited.
+                    decision = allowed.Count > 0 && health is not null && !allowed.Any(w => health.IsAvailable(w))
+                        ? new AdmissionDecision(false, WorkerUnavailable)
+                        : Decide(quotas, allowed, running() - _waiting.Count > 0, _time.GetUtcNow() - since, settings);
                     // Leaves the waiting set inside the lock: the next one to look already sees this job as running.
                     if (decision.Admit)
                         _waiting.Remove(jobId);
