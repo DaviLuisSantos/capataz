@@ -25,7 +25,8 @@ public class ClaudeStreamTests
         Assert.False(parsed.IsError);
         Assert.StartsWith("I created `b.txt`", parsed.Message);
         Assert.Equal(0.01120476m, Math.Round(parsed.CostUsd!.Value, 8));
-        Assert.Equal(new TokenUsage(10 + 41575 + 247626, 247626, 41575, 825, 0), parsed.Tokens);
+        // The real stream reports the cache write split: all of it with the 1-hour TTL.
+        Assert.Equal(new TokenUsage(10 + 41575 + 247626, 247626, 41575, 825, 0, 0, 41575), parsed.Tokens);
     }
 
     [Fact]
@@ -37,7 +38,8 @@ public class ClaudeStreamTests
         Assert.Null(r.Plan);
         Assert.Equal("claude-haiku-5-5", r.Usage.Model);
         Assert.Equal(5, r.Usage.Turns);
-        Assert.Equal(new TokenUsage(10 + 41575 + 247626, 247626, 41575, 825, 0), r.Usage.Tokens);
+        // The real stream reports the cache write split: all of it with the 1-hour TTL.
+        Assert.Equal(new TokenUsage(10 + 41575 + 247626, 247626, 41575, 825, 0, 0, 41575), r.Usage.Tokens);
     }
 
     [Fact]

@@ -592,7 +592,26 @@ public sealed class LeadOptions
     /// <summary>0 = no limit.</summary>
     public int MaxTurns { get; set; } = 15;
 
-    public decimal? MaxBudgetUsd { get; set; }
+    /// <summary>
+    /// `--max-budget-usd` of one planning call; null or 0 = no cap. Plans cost US$ 0.05 to 0.50 on Sonnet and up to about
+    /// twice that on the escalation model, so the default only stops a runaway call.
+    /// </summary>
+    public decimal? MaxBudgetUsd { get; set; } = 2.00m;
+
+    /// <summary>
+    /// When the lead runs out of turns, it is asked once more (per job) to answer from what it already read, without
+    /// exploring further.
+    /// </summary>
+    public bool ReplanOnMaxTurns { get; set; } = true;
+
+    /// <summary>
+    /// Reuses the plan of an earlier job with the same request, base commit, workers and lead model instead of calling
+    /// the lead again.
+    /// </summary>
+    public bool ReusePlans { get; set; } = true;
+
+    /// <summary>How far back (days) a plan can be reused from.</summary>
+    public int ReusePlanDays { get; set; } = 7;
 
     /// <summary>"claude", "codex", "dsh" or "antigravity".</summary>
     public string Provider { get; set; } = "claude";

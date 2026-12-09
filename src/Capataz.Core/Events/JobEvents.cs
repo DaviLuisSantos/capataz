@@ -10,6 +10,7 @@ public static class JobEventTypes
     public const string PlanRequested = "plan.requested";
     public const string PlanCreated = "plan.created";
     public const string PlanRejected = "plan.rejected";
+    public const string PlanReplan = "plan.replan";
     public const string PlanApproved = "plan.approved";
     public const string SubtaskScheduled = "subtask.scheduled";
     public const string SubtaskSkipped = "subtask.skipped";
@@ -85,11 +86,20 @@ public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? 
 
 public sealed record LeadUsage(TokenUsage? Tokens, decimal? CostUsd, long DurationMs, string? Model, bool Lean, int? Turns = null, string? Provider = null);
 
+/// <param name="CacheKey">Identifies the request the plan answers (see <see cref="PlanCache"/>); null on older events.</param>
+/// <param name="ReusedFrom">
+/// The job whose plan was reused instead of calling the lead; <paramref name="Attempts"/> is then empty.
+/// </param>
 public sealed record PlanCreated(
     int Attempt,
     Plan Plan,
     IReadOnlyList<AddedDependency> AddedDependencies,
-    IReadOnlyList<LeadUsage> Attempts);
+    IReadOnlyList<LeadUsage> Attempts,
+    string? CacheKey = null,
+    string? ReusedFrom = null);
+
+/// <summary>The lead ran out of turns on <paramref name="Attempt"/>; the next attempt answers without exploring.</summary>
+public sealed record PlanReplan(int Attempt, string Reason);
 
 public sealed record PlanRejected(string Reason, IReadOnlyList<LeadUsage> Attempts);
 

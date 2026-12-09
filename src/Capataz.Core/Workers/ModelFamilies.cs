@@ -5,7 +5,9 @@ public static class ModelFamilies
 {
     private static readonly (string Prefix, string Family)[] Prefixes =
     [
-        ("claude", "anthropic"), ("sonnet", "anthropic"), ("opus", "anthropic"), ("haiku", "anthropic"),
+        // Aliases ("sonnet") and full ids ("claude-sonnet-5-5", "anthropic/claude-...") alike.
+        ("claude", "anthropic"), ("sonnet", "anthropic"), ("opus", "anthropic"), ("haiku", "anthropic"), ("fable", "anthropic"),
+        ("anthropic", "anthropic"),
         ("gpt", "openai"), ("o1", "openai"), ("o3", "openai"), ("o4", "openai"), ("codex", "openai"),
         ("gemini", "google"),
         ("deepseek", "deepseek"),
