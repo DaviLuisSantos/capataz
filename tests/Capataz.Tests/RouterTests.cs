@@ -376,6 +376,39 @@ public class RouterTests
         Assert.Equal(expected, ClaudeRouter.WithPlanForCheapWorker(decision, options, Entry(worker)).Plan);
     }
 
+    private sealed class FixedRandom(double value) : Random
+    {
+        public override double NextDouble() => value;
+    }
+
+    [Theory]
+    [InlineData(0.2, false, "direct", 0.5)]
+    [InlineData(0.8, true, "lead", 0.5)]
+    public void The_lead_trial_draws_and_records_the_arm(double draw, bool plan, string arm, double propensity)
+    {
+        var decision = new RouteDecision(false, "dsh", null, null, false, "r", ClaudeRouter.Source);
+        var options = new RouterOptions { PlanTrialRate = 0.5 };
+
+        var routed = ClaudeRouter.WithPlanForCheapWorker(decision, options, Entry("dsh"), new FixedRandom(draw));
+
+        Assert.Equal(plan, routed.Plan);
+        Assert.Equal(new PlanTrial(arm, propensity), routed.PlanTrial);
+    }
+
+    [Fact]
+    public void The_lead_trial_leaves_other_decisions_alone()
+    {
+        var options = new RouterOptions { PlanTrialRate = 0.5 };
+        var rng = new FixedRandom(0.1);
+        var change = new RouteDecision(false, "dsh", null, null, false, "r", ClaudeRouter.Source);
+
+        // No draw without a generator, with the trial off, for a stronger worker or for a plan the router asked for.
+        Assert.True(ClaudeRouter.WithPlanForCheapWorker(change, options, Entry("dsh")) is { Plan: true, PlanTrial: null });
+        Assert.True(ClaudeRouter.WithPlanForCheapWorker(change, new RouterOptions(), Entry("dsh"), rng) is { Plan: true, PlanTrial: null });
+        Assert.True(ClaudeRouter.WithPlanForCheapWorker(change with { Worker = "codex" }, options, Entry("codex"), rng) is { Plan: false, PlanTrial: null });
+        Assert.True(ClaudeRouter.WithPlanForCheapWorker(change with { Plan = true }, options, Entry("dsh"), rng) is { Plan: true, PlanTrial: null });
+    }
+
     [Fact]
     public void A_worker_that_needs_a_plan_gets_one_without_being_listed()
     {

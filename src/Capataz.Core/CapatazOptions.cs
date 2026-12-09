@@ -303,6 +303,13 @@ public sealed class RouterOptions
 
     /// <summary>The cheap workers for <see cref="PlanForCheapWorkers"/>. Configured values are added to the default.</summary>
     public List<string> PlanForWorkers { get; set; } = ["dsh"];
+
+    /// <summary>
+    /// Share (0 to 1) of the changes <see cref="PlanForCheapWorkers"/> would send to the lead that run directly
+    /// instead, drawn at random and recorded in the decision (<c>planTrial</c>), to measure whether the lead pays on
+    /// small jobs. A direct job that fails still gets its planned retry. 0 = no trial.
+    /// </summary>
+    public double PlanTrialRate { get; set; }
     public int TimeoutSeconds { get; set; } = 30;
 
     /// <summary>A worker with this much of its quota used is not a candidate.</summary>
