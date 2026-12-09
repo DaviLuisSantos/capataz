@@ -12,7 +12,8 @@ public sealed record AdmissionDecision(bool Admit, string Reason);
 /// deferred job is let in at a time. A job that waited <see cref="AdmissionOptions.MaxWaitHours"/> is let in anyway.
 /// </summary>
 public sealed class JobAdmission(
-    IRouteSignals signals, IOptions<CapatazOptions> options, TimeProvider? time = null, IWorkerHealth? health = null)
+    IRouteSignals signals, IOptions<CapatazOptions> options, TimeProvider? time = null, IWorkerHealth? health = null,
+    IWorkerCatalog? catalog = null)
 {
     public const string WorkerUnavailable = "worker_unavailable";
 
@@ -32,7 +33,7 @@ public sealed class JobAdmission(
     /// <param name="busy">Another job is preparing or running.</param>
     public static AdmissionDecision Decide(
         IReadOnlyList<QuotaSignal> quotas, IReadOnlyList<string> allowed, bool busy, TimeSpan waited, AdmissionOptions options,
-        double warnAtPercent = 100)
+        double warnAtPercent = 100, bool noSubscription = false)
     {
         // Never beside another job: an interactive one is not slowed down, and deferred ones go one at a time.
         if (busy)
@@ -41,8 +42,9 @@ public sealed class JobAdmission(
             && (allowed.Count == 0 || allowed.Contains(q.Worker, StringComparer.OrdinalIgnoreCase)));
         if (idle is not null)
             return new(true, $"{IdleQuota}: {idle.Worker}");
-        // Named workers with no subscription window at all (pay-per-use): there is no quota to wait for.
-        if (allowed.Count > 0 && !quotas.Any(q => allowed.Contains(q.Worker, StringComparer.OrdinalIgnoreCase)))
+        // Named workers that have no subscription (pay-per-use): there is no quota to wait for. A subscription whose
+        // reading is missing is not that: the job waits for the reading.
+        if (noSubscription)
             return new(true, NoQuota);
         if (!(options.MaxWaitHours > 0 && waited >= TimeSpan.FromHours(options.MaxWaitHours)))
             return new(false, NoIdleQuota);
@@ -88,7 +90,8 @@ public sealed class JobAdmission(
                     decision = allowed.Count > 0 && health is not null && !allowed.Any(w => health.IsAvailable(w))
                         ? new AdmissionDecision(false, WorkerUnavailable)
                         : Decide(quotas, allowed, running() - _waiting.Count > 0, _time.GetUtcNow() - since, settings,
-                            options.Value.Router.EffectiveWarnAtPercent);
+                            options.Value.Router.EffectiveWarnAtPercent,
+                            allowed.Count > 0 && catalog is not null && allowed.All(w => catalog.Get(w).QuotaSource is null));
                     // Leaves the waiting set inside the lock: the next one to look already sees this job as running.
                     if (decision.Admit)
                         _waiting.Remove(jobId);

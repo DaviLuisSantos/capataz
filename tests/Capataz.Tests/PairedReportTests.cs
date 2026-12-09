@@ -156,9 +156,11 @@ public sealed class PairedReportTests : IAsyncLifetime
         IReadOnlyList<QuotaSignal> quotas = [new("codex", 90, "week", null)];
 
         Assert.Equal(new AdmissionDecision(true, JobAdmission.NoQuota),
-            JobAdmission.Decide(quotas, ["dsh"], false, TimeSpan.Zero, new AdmissionOptions()));
-        Assert.False(JobAdmission.Decide(quotas, ["dsh"], true, TimeSpan.Zero, new AdmissionOptions()).Admit);
+            JobAdmission.Decide(quotas, ["dsh"], false, TimeSpan.Zero, new AdmissionOptions(), noSubscription: true));
+        Assert.False(JobAdmission.Decide(quotas, ["dsh"], true, TimeSpan.Zero, new AdmissionOptions(), noSubscription: true).Admit);
         Assert.False(JobAdmission.Decide(quotas, ["codex"], false, TimeSpan.Zero, new AdmissionOptions()).Admit);
         Assert.False(JobAdmission.Decide(quotas, [], false, TimeSpan.Zero, new AdmissionOptions()).Admit);
+        // A subscription with no reading yet (right after a start) is not a worker without quota.
+        Assert.False(JobAdmission.Decide([], ["codex"], false, TimeSpan.Zero, new AdmissionOptions()).Admit);
     }
 }
