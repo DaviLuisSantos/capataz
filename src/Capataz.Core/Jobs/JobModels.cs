@@ -45,4 +45,6 @@ public sealed record CreateJobRequest(
     bool? Question = null,
     string? Model = null,
     string? Effort = null,
-    bool? Review = null);
+    bool? Review = null,
+    int? Race = null,
+    bool? ReproTest = null);

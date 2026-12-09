@@ -33,6 +33,14 @@ public static class SubtaskPrompt
         sb.AppendLine();
         sb.AppendLine("## Acceptance criteria");
         sb.AppendLine(s.Acceptance.Trim());
+        if (request.ReproTest)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Bug fix: reproduce first");
+            sb.AppendLine("- Write or change an automated test, in the project's test files, that fails on the current code and passes with your fix.");
+            sb.AppendLine("- Do not weaken, remove or skip existing tests to make this pass.");
+            sb.AppendLine("- Do not run the tests: Capataz validates them after you finish.");
+        }
         sb.AppendLine();
         sb.AppendLine("## Before you finish");
         sb.AppendLine("- Check each requirement of your subtask, and of the issues it cites, against the code you wrote, including order (\"before X\"), \"never\" and limits, on the success path as well as on failures. Do only the part of an issue that your subtask covers.");

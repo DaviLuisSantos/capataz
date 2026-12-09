@@ -19,7 +19,8 @@ public sealed record LeadRequest(
     string? Model = null,
     string? RepoMap = null,
     string? PriorFailure = null,
-    string? Signals = null);
+    string? Signals = null,
+    bool ReproTest = false);
 
 /// <summary>A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why.</summary>
 public sealed record LeadResult(Plan? Plan, string? Error, LeadUsage Usage);

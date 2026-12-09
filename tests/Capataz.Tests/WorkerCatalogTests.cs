@@ -192,6 +192,45 @@ public class WorkerCatalogTests
     }
 
     [Fact]
+    public async Task WorkerWithTooSmallContextIsExcluded()
+    {
+        var result = await Catalog().EligibleAsync(All, false, CancellationToken.None, promptTokens: 500_000);
+
+        Assert.Equal(["dsh", "claude"], result.Eligible.Select(w => w.Name));
+        Assert.Equal([new WorkerExclusion("codex", WorkerExclusions.ContextTooSmall)], result.Excluded);
+    }
+
+    [Fact]
+    public async Task ContextFilterNeverEmptiesTheList()
+    {
+        var result = await Catalog().EligibleAsync(["codex"], false, CancellationToken.None, promptTokens: 5_000_000);
+
+        Assert.Equal(["codex"], result.Eligible.Select(w => w.Name));
+        Assert.Empty(result.Excluded);
+    }
+
+    [Fact]
+    public async Task ContextFilterAlsoAppliesToTheLimitedFallback()
+    {
+        var catalog = Catalog(signals: new Signals(Quota("codex", 100), Quota("claude", 100)));
+
+        var result = await catalog.EligibleAsync(["codex", "claude"], false, CancellationToken.None, promptTokens: 500_000);
+
+        Assert.Equal(["claude"], result.Eligible.Select(w => w.Name));
+        Assert.Equal([new WorkerExclusion("codex", WorkerExclusions.ContextTooSmall)], result.Excluded);
+    }
+
+    [Fact]
+    public async Task DisabledContextRoutingKeepsEveryone()
+    {
+        var options = new CapatazOptions { ContextRouting = new ContextRoutingOptions { Enabled = false } };
+
+        var result = await Catalog(options).EligibleAsync(All, false, CancellationToken.None, promptTokens: 5_000_000);
+
+        Assert.Equal(All, result.Eligible.Select(w => w.Name));
+    }
+
+    [Fact]
     public void InfersAntigravityQuotaSourceFromAgyExecutable()
     {
         var options = new CapatazOptions

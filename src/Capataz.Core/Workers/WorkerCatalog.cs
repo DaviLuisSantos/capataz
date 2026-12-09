@@ -18,7 +18,7 @@ public sealed record WorkerExclusion(string Name, string Reason);
 public static class WorkerExclusions
 {
     public const string NotRegistered = "not_registered", NoExecutable = "no_executable", Quota = "quota",
-        Budget = "budget", CircuitOpen = "circuit_open";
+        Budget = "budget", CircuitOpen = "circuit_open", ContextTooSmall = "context_too_small";
 }
 
 public sealed record Eligibility(IReadOnlyList<WorkerEntry> Eligible, IReadOnlyList<WorkerExclusion> Excluded);
@@ -31,7 +31,7 @@ public interface IWorkerCatalog
     /// <summary>A registered worker outside the catalog gets a synthetic entry (Subscription, CostRank 50, no flags).</summary>
     WorkerEntry Get(string name);
 
-    Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude, CancellationToken ct);
+    Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude, CancellationToken ct, int? promptTokens = null);
 }
 
 /// <summary>Real workers; fakes do not implement it, so no executable check applies to them.</summary>
@@ -52,13 +52,13 @@ public static class WorkerDefaults
     [
         new("dsh", "cheap (pay per use). Default for questions and ordinary changes. Has a shell.",
             WorkerBilling.Money, Shell: true, Network: false, Models: [], Efforts: [], CostRank: 10, QuotaSource: null,
-            NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: false, ModelFamily: "deepseek"),
+            NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: false, ModelFamily: "deepseek", MaxContextTokens: 1_000_000),
         new("codex", "flat subscription. For harder changes. Has no network access.",
             WorkerBilling.Subscription, Shell: false, Network: false, Models: [], Efforts: Efforts, CostRank: 20, QuotaSource: "codex",
-            NeedsPlan: false, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "openai"),
+            NeedsPlan: false, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "openai", MaxContextTokens: 272_000),
         new("claude", "expensive. Only for difficult or risky work. Has no shell and no network access.",
             WorkerBilling.Subscription, Shell: false, Network: false, Models: ["sonnet", "opus"], Efforts: Efforts, CostRank: 90, QuotaSource: "claude",
-            NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: false, ModelFamily: "anthropic"),
+            NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: false, ModelFamily: "anthropic", MaxContextTokens: 1_000_000),
     ];
 
     public static WorkerEntry Resolve(string name, CapatazOptions options)
@@ -128,7 +128,7 @@ public sealed class WorkerCatalog(
 
     public WorkerEntry Get(string name) => WorkerDefaults.Resolve(name, options.Value);
 
-    public async Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude, CancellationToken ct)
+    public async Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude, CancellationToken ct, int? promptTokens = null)
     {
         var quotas = await ReadQuotasAsync(ct).ConfigureAwait(false);
         var status = budget is null ? null : await budget.GetStatusAsync(null, ct).ConfigureAwait(false);
@@ -165,11 +165,19 @@ public sealed class WorkerCatalog(
         }
 
         if (eligible.Count > 0 || limited.Count == 0)
-            return new Eligibility(eligible, excluded);
+            return FitContext(eligible, excluded, promptTokens);
 
         // Nothing would be left: the limited ones stay, as the router does with quotas.
         excluded.RemoveAll(e => e.Reason is WorkerExclusions.Quota or WorkerExclusions.Budget or WorkerExclusions.CircuitOpen);
-        return new Eligibility(limited, excluded);
+        return FitContext(limited, excluded, promptTokens);
+    }
+
+    /// <summary>Drops the workers whose window cannot hold the prompt; the list is never emptied by this step.</summary>
+    private Eligibility FitContext(IReadOnlyList<WorkerEntry> entries, List<WorkerExclusion> excluded, int? promptTokens)
+    {
+        var (fit, tooSmall) = ContextFit.Filter(entries, promptTokens, options.Value.ContextRouting);
+        excluded.AddRange(tooSmall);
+        return new Eligibility(fit, excluded);
     }
 
     /// <summary>The health, quota or budget reason that keeps the worker out; null when none does.</summary>

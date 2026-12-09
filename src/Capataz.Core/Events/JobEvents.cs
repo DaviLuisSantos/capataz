@@ -32,6 +32,9 @@ public static class JobEventTypes
     public const string BudgetBlocked = "budget.blocked";
     public const string CriticStarted = "critic.started";
     public const string CriticFinished = "critic.finished";
+    public const string RaceStarted = "race.started";
+    public const string RaceFinished = "race.finished";
+    public const string JobRepro = "job.repro";
 
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
@@ -59,7 +62,10 @@ public sealed record JobCreated(
     string? Issues = null,
     AdvisorSuggestion? Advice = null,
     string? GitSync = null,
-    bool Review = false);
+    bool Review = false,
+    int? Race = null,
+    int? PromptTokens = null,
+    bool ReproTest = false);
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError, RouteResolution? Route = null);
 
@@ -159,6 +165,30 @@ public sealed record CriticReview(
 public sealed record CriticStarted(string Provider, string? Model);
 
 public sealed record CriticFinished(CriticReview Review);
+
+public sealed record RaceContestant(string SubtaskId, string Worker, string Family);
+
+public sealed record RaceStarted(IReadOnlyList<RaceContestant> Contestants);
+
+public sealed record RaceEntry(string SubtaskId, string Worker, string Branch, string Status, string? Detail,
+    CriticReview? Review = null, IReadOnlyList<string>? OutputTail = null);
+
+public sealed record RaceFinished(string? Winner, string Reason, IReadOnlyList<RaceEntry> Entries, IReadOnlyList<string> DiscardedBranches);
+
+public static class RaceStatuses
+{
+    public const string Passed = "passed", FailedBuild = "failed_build", FailedTests = "failed_tests",
+        NoChanges = "no_changes", NotRun = "not_run", NoWinner = "race_no_winner";
+}
+
+public static class ReproOutcomes
+{
+    public const string Reproduced = "reproduced", CompileError = "compile_error", NotReproduced = "not_reproduced",
+        NoTests = "no_tests", Error = "error";
+}
+
+public sealed record ReproChecked(string Outcome, IReadOnlyList<string> TestFiles, string? SyntheticCommit,
+    IReadOnlyList<string> OutputTail, string Message);
 
 /// <summary>What the automatic merge did, written before job.completed. Status is one of the merge statuses.</summary>
 public sealed record JobAutoMerged(string Status, string Branch, string? Commit, string? Message);

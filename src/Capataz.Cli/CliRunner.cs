@@ -165,6 +165,29 @@ public sealed class CliRunner(
         if (question && change)
             return Usage("Use either --question or --change, not both.");
 
+        int? race = null;
+        if (args.Get("race") is { } rawRace)
+        {
+            if (!int.TryParse(rawRace, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n is not (2 or 3))
+                return Usage("--race needs 2 or 3.");
+            race = n;
+            if (args.Has("plan-only"))
+                return Usage("--race runs workers in parallel and cannot be combined with --plan-only.");
+            if (args.Has("plan"))
+                return Usage("--race skips the plan and cannot be combined with --plan.");
+            if (question)
+                return Usage("--race changes code and cannot be combined with --question.");
+            if (args.Get("worker") is not null)
+                return Usage("Use either --race or --worker, not both.");
+            if (args.Get("model") is not null)
+                return Usage("--race picks each worker's model and cannot be combined with --model.");
+        }
+        if (args.Has("repro") && args.Has("no-repro"))
+            return Usage("Use either --repro or --no-repro, not both.");
+        if (args.Has("repro") && question)
+            return Usage("--repro needs a change and cannot be combined with --question.");
+        bool? repro = args.Has("repro") ? true : args.Has("no-repro") ? false : null;
+
         var repo = RepoConfig.Load(WorkingDirectory); // InvalidDataException -> exit 2
         var settings = RunSettings.Resolve(args, repo, WorkingDirectory);
         if (settings.SkipPlan && settings.ForcePlan)
@@ -218,16 +241,17 @@ public sealed class CliRunner(
 
         return settings.SingleWorker is not null
             ? await RunSingleTaskAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false)
-            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, args.Has("review"), ct).ConfigureAwait(false);
+            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, args.Has("review"), ct, race, repro).ConfigureAwait(false);
     }
 
-    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct)
+    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct, int? race = null, bool? repro = null)
     {
         var request = new CreateJobRequest(
-            WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, question is true && !s.ExplicitWorkers ? null : s.Workers, baseRef,
+            WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, (question is true || race is not null) && !s.ExplicitWorkers ? null : s.Workers, baseRef,
             s.PlanOnly ? true : null, s.ForceClaude ? true : null,
             s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
-            Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null);
+            Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
+            Race: race, ReproTest: repro);
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine($"Job {created.Id} created.");
         return await FollowJobAsync(client, created.Id, ct).ConfigureAwait(false);

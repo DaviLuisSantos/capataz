@@ -12,6 +12,7 @@ public sealed class CliArgs
         ["base"] = ["run"],
         ["worker"] = ["run"],
         ["model"] = ["run"],
+        ["race"] = ["run"],
         ["effort"] = ["run"],
         ["from"] = ["stats"],
         ["to"] = ["stats"],
@@ -28,6 +29,8 @@ public sealed class CliArgs
         ["question"] = ["run"],
         ["change"] = ["run"],
         ["review"] = ["run"],
+        ["repro"] = ["run"],
+        ["no-repro"] = ["run"],
         ["advisor"] = ["stats"],
         ["help"] = ["*"],
     };
@@ -195,6 +198,12 @@ public sealed class CliArgs
           --model <name>             Worker model (default: the router decides)
           --effort <level>           Worker reasoning effort: low, medium or high (default: the router decides)
           --review                   Run cross-model diff review after integration verification
+          --race <2|3>               Race: N workers of different families solve the same request in parallel and the
+                                     best verified result wins (not with --plan-only, --plan, --question, --worker
+                                     or --model; --workers limits the contestants)
+          --repro                    Bug fix: require a test that fails on the base and passes on the fix
+                                     (default: detected from the request when there is a test command)
+          --no-repro                 Never run the reproduction check (not with --repro)
 
         Environment: CAPATAZ_URL (default http://127.0.0.1:5317)
         """;

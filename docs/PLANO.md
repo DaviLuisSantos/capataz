@@ -57,6 +57,10 @@ escrevem o código; quem decide se está certo são os testes.
 5. Falhou: reparo no degrau 1 (worker barato) e degrau 2 (worker Claude). Esgotou: `needs_human`, com as
    branches preservadas.
 6. Estado derivado de um log de eventos append-only em SQLite; o mesmo log alimenta CLI e Web UI por SSE.
+7. Extras opcionais: `--race 2|3` (N workers de famílias diferentes resolvem o mesmo pedido, o crítico e os testes
+   escolhem o vencedor, `Capataz:Race`); roteamento por contexto (`Capataz:ContextRouting`, `MaxContextTokens` padrão:
+   dsh 1.000.000, codex 272.000, claude 1.000.000); reprodução de bug (`--repro`/`--no-repro`, `Capataz:Repro`,
+   `testFilePatterns` no `.capataz.json`), que segura o auto-merge se os testes novos passam sem a correção.
 
 Detalhes de API e eventos: `README.md`.
 
