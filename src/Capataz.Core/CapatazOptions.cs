@@ -138,6 +138,40 @@ public sealed class CapatazOptions
 
     /// <summary>Restores existing tests a worker changed or deleted before verifying, and flags skipped or removed assertions.</summary>
     public bool TestGuard { get; set; } = true;
+
+    /// <summary>Other files a worker must not change on its own; flagged like a tampered test (see <see cref="ProtectedFilesOptions"/>).</summary>
+    public ProtectedFilesOptions ProtectedFiles { get; set; } = new();
+
+    /// <summary>
+    /// Checks, before the lead runs, that the program the job's test and build commands start can be found; a job whose
+    /// command cannot run fails at once (failure kind <c>test_command_not_found</c>) instead of paying for work it can never verify.
+    /// </summary>
+    public bool ValidateCommands { get; set; } = true;
+
+    /// <summary>
+    /// Off by default. After every wave of the plan (subtasks at the same depth of the dependency graph) that has
+    /// <c>verifyAlone: false</c> subtasks, merges their branches and runs the build command once on the result, so a
+    /// broken combination fails before the next wave starts instead of at integration. The next wave waits for it.
+    /// </summary>
+    public bool VerifyEachWave { get; set; } = false;
+}
+
+/// <summary>
+/// A worker's diff that changes these files fails like a tampered test (the subtask or the integration goes to repair).
+/// </summary>
+public sealed class ProtectedFilesOptions
+{
+    /// <summary>
+    /// CI configuration (<c>.github/workflows/**</c>, <c>.gitlab-ci.yml</c>, <c>.gitlab-ci/**</c>, <c>azure-pipelines*.yml</c>,
+    /// <c>.circleci/**</c>, <c>Jenkinsfile</c>), unless the request explicitly mentions CI, workflows or pipelines.
+    /// </summary>
+    public bool Ci { get; set; } = true;
+
+    /// <summary>
+    /// A lockfile (package-lock.json, pnpm-lock.yaml, yarn.lock, packages.lock.json, poetry.lock, Cargo.lock, go.sum)
+    /// changed when no manifest of its ecosystem changed in the same diff. Lockfiles written by the dependency sync are exempt.
+    /// </summary>
+    public bool Lockfiles { get; set; } = true;
 }
 
 public sealed class CircuitBreakerOptions

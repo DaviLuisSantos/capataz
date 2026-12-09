@@ -71,6 +71,22 @@ public sealed class TaskOrchestrator(
             }
         }
 
+        // A job's subtask cancelled by request holds no finished work (a resumed job deletes its branch anyway), so the
+        // branch goes too instead of lingering as an orphan capataz/* branch. An interrupted subtask (shutdown) keeps it,
+        // and so does a standalone task (/tasks), whose branch is the user's to inspect.
+        if (terminal.Type == EventTypes.TaskCancelled && state.JobId is not null && !string.IsNullOrWhiteSpace(state.Branch))
+        {
+            try
+            {
+                if (await worktrees.BranchExistsAsync(state.RepoPath, state.Branch, CancellationToken.None).ConfigureAwait(false))
+                    await worktrees.DeleteBranchAsync(state.RepoPath, state.Branch, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not delete the branch {Branch} of the cancelled task {TaskId}", state.Branch, taskId);
+            }
+        }
+
         await AppendAsync(taskId, terminal.Type, terminal.Payload).ConfigureAwait(false);
     }
 
@@ -234,6 +250,7 @@ public sealed class TaskOrchestrator(
             return ReadOnlyOutcome(result);
 
         var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<string>? syncedFiles = null;
         if (commit is not null && dependencySync is not null)
         {
             // The worker cannot run the package manager; regenerate lockfiles for changed manifests before verifying.
@@ -246,6 +263,7 @@ public sealed class TaskOrchestrator(
                     run.Directory, run.Command, run.Succeeded, run.ExitCode, run.TimedOut, run.DurationMs, run.OutputTail)).ConfigureAwait(false);
             }
             commit = sync.Commit;
+            syncedFiles = sync.SyncedFiles;
         }
         var report = WorkerStatus.Parse(result.FinalMessage);
         if (commit is null)
@@ -269,16 +287,23 @@ public sealed class TaskOrchestrator(
         if (string.IsNullOrWhiteSpace(state.TestCommand))
             return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, Partial: report.Partial));
 
-        // Test guard: a worker must not pass by editing, deleting or skipping the tests that already existed.
+        // Test guard: a worker must not pass by editing, deleting or skipping the tests that already existed, nor by
+        // touching CI configuration or a lockfile on its own (the lockfiles the dependency sync wrote are exempt).
         // What the worker started from is the merged head when dependencies were merged, else the base commit.
         TestOverlay? overlay = null;
         IReadOnlyList<string> modifiedTests = [];
-        if (options?.Value.TestGuard ?? true)
+        var testGuard = options?.Value.TestGuard ?? true;
+        var protectOptions = options?.Value.ProtectedFiles ?? new ProtectedFilesOptions();
+        var protect = protectOptions.Ci || protectOptions.Lockfiles
+            ? ProtectedFiles.For(protectOptions, await RequestPromptAsync(state).ConfigureAwait(false), syncedFiles)
+            : null;
+        if (testGuard || protect is not null)
         {
             var guardBase = headCommit ?? state.BaseCommit;
             var guard = await TestGuard.InspectAsync(
                 worktrees, state.RepoPath, guardBase, commit.Commit,
-                Jobs.TestFilePatterns.Matcher(repoConfig?.TestFilePatterns), cancellationToken).ConfigureAwait(false);
+                testGuard ? Jobs.TestFilePatterns.Matcher(repoConfig?.TestFilePatterns) : _ => false, cancellationToken,
+                protect).ConfigureAwait(false);
             overlay = guard.Overlay(guardBase);
             modifiedTests = [.. guard.ModifiedTests, .. guard.DeletedTests];
             if (overlay is not null || guard.Tampered)
@@ -317,6 +342,26 @@ public sealed class TaskOrchestrator(
 
     private static string WithErrorTail(string reason, WorkerResult result) =>
         result.ErrorTail is null ? reason : $"{reason} Worker stderr: {result.ErrorTail}";
+
+    /// <summary>
+    /// What the user asked: the job's request for a subtask (its own prompt also carries the plan, which may name files),
+    /// else the task's prompt.
+    /// </summary>
+    private async Task<string> RequestPromptAsync(TaskState state)
+    {
+        if (state.JobId is null)
+            return state.Prompt;
+        try
+        {
+            var events = await store.ReadJobAsync(state.JobId, 0, CancellationToken.None).ConfigureAwait(false);
+            return events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>().Prompt ?? state.Prompt;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not read the request of job {JobId}; task {TaskId} is guarded with its own prompt", state.JobId, state.Id);
+            return state.Prompt;
+        }
+    }
 
     /// <summary>
     /// The shared worktree for a read-only task with nothing to merge; null when the task needs one of its own (also

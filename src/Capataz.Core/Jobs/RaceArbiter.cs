@@ -195,9 +195,17 @@ public sealed class RaceArbiter(
         try
         {
             var nameStatus = await worktrees.DiffNameStatusAsync(job.RepoPath, job.BaseCommit, c.Branch, ct).ConfigureAwait(false);
-            var report = TestGuard.Analyze(nameStatus, "", isTest);
+            // Without the unified diff only the protected files can be flagged here: a contender that changed CI
+            // configuration or a lockfile on its own is out of the race.
+            var report = TestGuard.Analyze(nameStatus, "", isTest, ProtectedFiles.For(options.Value.ProtectedFiles, job.Prompt));
             c.ModifiedTests = [.. report.ModifiedTests, .. report.DeletedTests];
             (c.ChangedFiles, c.AddedTests) = CountFiles(nameStatus, isTest);
+            if (report.Tampered)
+            {
+                c.Status = RaceStatuses.Tampered;
+                c.Detail = TestGuard.Describe(report);
+                return;
+            }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

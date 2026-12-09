@@ -135,6 +135,11 @@ public sealed class EventRenderer(TextWriter output)
                 return $"wave review{(Str(p, "critic") is { Length: > 0 } waveCritic ? $" ({waveCritic})" : "")}: {Int(p, "blocking")} blocking"
                     + (Bool(p, "repaired") ? ", repaired" : "")
                     + (Str(p, "reason") is { Length: > 0 } waveWhy ? $" - {waveWhy.ReplaceLineEndings(" ")}" : "");
+            case JobEventTypes.WaveVerified:
+                return $"wave {Int(p, "wave")} check [{string.Join(", ", Strings(p, "subtasks"))}]: "
+                    + (Str(p, "skipped") is { Length: > 0 } waveSkipped
+                        ? $"skipped ({waveSkipped.ReplaceLineEndings(" ")})"
+                        : Bool(p, "passed") ? "passed" : Bool(p, "timedOut") ? "timed out" : $"failed (exit {Int(p, "exitCode")})");
             case JobEventTypes.JobRepro:
                 return $"repro check: {Str(p, "outcome")}"
                     + (Str(p, "message") is { Length: > 0 } msg ? $" - {msg.ReplaceLineEndings(" ")}" : "");

@@ -15,8 +15,11 @@ public sealed record DependencySyncRun(
     public bool Succeeded => !TimedOut && ExitCode == 0;
 }
 
-/// <summary>Result of <see cref="DependencySync.SyncAndCommitAsync"/>: the commit to verify (the worker's, or the sync commit on top of it).</summary>
-public sealed record DependencySyncOutcome(CommitInfo Commit, IReadOnlyList<DependencySyncRun> Runs);
+/// <summary>
+/// Result of <see cref="DependencySync.SyncAndCommitAsync"/>: the commit to verify (the worker's, or the sync commit on top
+/// of it), and the files the sync commit itself changed (the test guard never flags them).
+/// </summary>
+public sealed record DependencySyncOutcome(CommitInfo Commit, IReadOnlyList<DependencySyncRun> Runs, IReadOnlyList<string>? SyncedFiles = null);
 
 /// <summary>
 /// Regenerates lockfiles after a worker changed a manifest (see <see cref="DependencySyncOptions"/>), in the worker's
@@ -84,6 +87,6 @@ public sealed class DependencySync(DependencySyncOptions options, WorktreeManage
         if (synced is null)
             return new DependencySyncOutcome(workerCommit, runs);
         var files = workerCommit.Files.Union(synced.Files, StringComparer.OrdinalIgnoreCase).ToList();
-        return new DependencySyncOutcome(new CommitInfo(synced.Commit, files), runs);
+        return new DependencySyncOutcome(new CommitInfo(synced.Commit, files), runs, synced.Files);
     }
 }

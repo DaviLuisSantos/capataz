@@ -97,6 +97,21 @@ public class RaceArbiterTests
     }
 
     [Fact]
+    public async Task A_contestant_that_changes_ci_configuration_unasked_is_out()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, Writer("fake-a", "a.txt"), Writer("fake-ci", "Jenkinsfile"));
+        var (jobId, job, plan, result) = await RunAsync(h, repo, ["fake-ci", "fake-a"]);
+
+        var outcome = await Arbiter(h).JudgeAsync(jobId, job, plan, result, job.Prompt, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.True(outcome.WinnerId == "race-2", Describe(outcome));
+        Assert.Equal([RaceStatuses.Tampered, RaceStatuses.Passed], outcome.Finished.Entries.Select(e => e.Status));
+        Assert.Contains("Jenkinsfile", outcome.Finished.Entries[0].Detail);
+        Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 1)));
+    }
+
+    [Fact]
     public async Task The_test_command_is_run_on_each_branch_and_the_loser_is_deleted()
     {
         using var repo = await TempGitRepo.CreateAsync();
