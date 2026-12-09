@@ -299,10 +299,15 @@ real DSH subtask left no live child process and no worktree. Peak RAM was not me
 `capataz serve` runs the server; any other subcommand is the CLI, talking to `CAPATAZ_URL` (default
 `http://127.0.0.1:5317`). `run` starts `serve` in the background when nothing answers `/health`.
 
+**NuGet package ID.** For a future `dotnet tool`, the ID is `Capataz` (command `capataz`). On 2026-12-09 it was free
+on NuGet.org, and so were `Capataz.Cli`, `Capataz.Tool` and `dotnet-capataz` (the fallbacks, in that order). Nothing
+is packed or published yet.
+
 | Command | What it does |
 |---|---|
 | `capataz run "<request>"` | Job in the current repo. Options: `--test`, `--build`, `--workers a,b`, `--plan-only`, `--plan` (force the lead), `--skip-plan` (no lead, one subtask), `--question` (read only), `--change` (change files), `--model`, `--effort` (see "Router"), `--base`, `--worker <name>` (single task, M1 flow), `--include-uncommitted`, `--force-claude`, `--race <2|3>` (see "Race, context routing and reproduction"), `--repro` / `--no-repro`. Command line beats `.capataz.json` (`testCommand`, `buildCommand`, `workers`, the latter restricting the router's choice); with neither giving a command, the project's commands are detected. Without a test command the job ends `completed (unverified)` with a warning. Exit 0 only if the job completed (plan-only: planned), 1 on failure or cancel, 2 on usage error |
 | `list`, `status [id]`, `diff <id>`, `cancel <id>` | Inspect and control jobs |
+| `review <id> <correct\|wrong\|partial> [--note <text>]` | Record your check of an approved job (also `certo`, `errado`, `parcial`); see "False green" under Telemetry |
 | `stats [--from --to]`, `budget` | Cost by role and worker, approval rate, routes; this month's budget |
 | `stats --advisor [--from --to]` | Agreement of the rule advisor with the choices made (see "Rule advisor") |
 | `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists; for claude, `claude auth status` when the CLI has it: logged in or not, method and plan, never the account) |
@@ -732,6 +737,7 @@ Usage and cost come from the event log. The period defaults to the current month
 |---|---|---|
 | `capataz stats [--from D] [--to D]` | `GET /stats?from=&to=` | Requests and approval; totals by role, worker and day; lead and routes |
 | `capataz stats --advisor [--from D] [--to D]` | `GET /stats/advisor?from=&to=` | Advisor agreement (see "Rule advisor") |
+| `capataz review <id> <verdict> [--note T]` | `POST /jobs/{id}/review` | Records a person's check of an approved job (`job.reviewed`) |
 | `capataz budget` | `GET /budget` | Money for the month, subscription equivalent and Claude calls for the day and the week, with the limits |
 | (Web UI sidebar) | `GET /claude/usage`, `GET /codex/usage`, `GET /antigravity/usage` | Subscription quotas |
 
@@ -754,6 +760,13 @@ that reports tokens and adds it to the subscription equivalent, not to money. Th
 is `CachedInputPerMillion` 0.10, `InputPerMillion` 2 and `OutputPerMillion` 10, with no peak multiplier. **This is an
 estimate to be confirmed** (price taken from GPT-6.2 Sol): adjust it to the current value. The estimate does not cover
 the Codex lead.
+
+**False green.** Nothing in Capataz can tell that an approved job was wrong, so a person checks a sample by hand and
+records the verdict with `capataz review <id> correct|wrong|partial` (`POST /jobs/{id}/review` with
+`{"verdict": "...", "note": "..."}`). Only a job that completed with its subtasks run can be reviewed (not a plan or a
+question: 409). The latest review of a job replaces the earlier ones, `GET /jobs/{id}` shows it as `humanReview`, and
+`/stats` gains `reviews` (`reviewed`, `correct`, `wrong`, `partial`, `falseGreenRate` = wrong / reviewed) for the
+reviews made in the period; `capataz stats` prints it as `reviewed by hand`. Choosing the sample is up to you.
 
 **Server log.** Besides the console, the server writes to `<DataDirectory>/logs/server.log`, with the same level
 filters as the host. Each line is `yyyy-MM-ddTHH:mm:ss.fffZ LEVEL Category: message`, followed by the exception, if

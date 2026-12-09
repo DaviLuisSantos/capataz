@@ -18,6 +18,7 @@ public sealed class CliArgs
         ["from"] = ["stats"],
         ["to"] = ["stats"],
         ["name"] = ["paired"],
+        ["note"] = ["review"],
     };
 
     /// <summary>Boolean flags, with the commands that accept them ("*" = all).</summary>
@@ -44,7 +45,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "resume", "sync", "mcp", "stats", "paired", "budget", "doctor", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "resume", "review", "sync", "mcp", "stats", "paired", "budget", "doctor", "help"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -182,6 +183,8 @@ public sealed class CliArgs
           diff <id>                  Print the integration diff of a job
           cancel <id>                Cancel a job
           resume <id>                Resume a job the server interrupted, keeping finished subtasks
+          review <id> <verdict>      Record your check of an approved job: correct, wrong or partial (also certo,
+                                     errado, parcial; --note <text>); counts in the false green rate of stats
           sync <id>                  Sync a completed job's integration branch with current HEAD
           mcp                        Run a stdio MCP server exposing Capataz tools
           stats [--from D] [--to D]  Usage and cost report (default: this month, UTC)

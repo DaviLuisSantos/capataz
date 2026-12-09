@@ -35,6 +35,8 @@ public enum JobDiscardStatus { Ok, NotFound, NotFinished }
 
 public sealed record JobDiscardResult(JobDiscardStatus Status, IReadOnlyList<string> Deleted);
 
+public enum JobReviewStatus { Ok, NotFound, NotApproved, InvalidVerdict }
+
 /// <summary>Application service behind the /jobs API.</summary>
 public sealed class JobService(
     IEventStore store,
@@ -827,6 +829,25 @@ public sealed class JobService(
             || !await worktrees.BranchExistsAsync(state.RepoPath, branch, ct).ConfigureAwait(false))
             return new JobDiff(JobDiffStatus.NoIntegration, null);
         return new JobDiff(JobDiffStatus.Ok, await worktrees.DiffAsync(state.RepoPath, state.BaseCommit, branch, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Records a person's verdict on a job Capataz approved (job.reviewed): only a completed job that ran its subtasks
+    /// (not a plan, not a question) can be reviewed. The latest review counts.
+    /// </summary>
+    public async Task<JobReviewStatus> ReviewAsync(string jobId, string? verdict, string? note, CancellationToken ct = default)
+    {
+        if (ReviewVerdicts.Parse(verdict) is not { } parsed)
+            return JobReviewStatus.InvalidVerdict;
+        var state = await GetAsync(jobId, ct).ConfigureAwait(false);
+        if (state is null)
+            return JobReviewStatus.NotFound;
+        if (state.Status != JobStatus.Completed || state.PlanOnly || state.Question)
+            return JobReviewStatus.NotApproved;
+        await store.AppendAsync(jobId, JobEventTypes.JobReviewed,
+            new JobReviewed(parsed, string.IsNullOrWhiteSpace(note) ? null : note.Trim()),
+            new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+        return JobReviewStatus.Ok;
     }
 
     /// <summary>

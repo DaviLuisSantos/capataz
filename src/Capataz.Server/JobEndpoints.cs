@@ -28,6 +28,7 @@ public static class JobEndpoints
         jobs.MapPost("/{id}/execute", ExecutePlanAsync);
         jobs.MapGet("/{id}/diff", DiffAsync);
         jobs.MapPost("/{id}/discard", DiscardAsync);
+        jobs.MapPost("/{id}/review", ReviewAsync);
         jobs.MapPost("/{id}/merge", MergeAsync);
         jobs.MapPost("/{id}/sync-base", SyncBaseAsync);
         return app;
@@ -75,6 +76,22 @@ public static class JobEndpoints
             JobDiscardStatus.NotFound => JobNotFound(id),
             JobDiscardStatus.NotFinished => Results.Problem(statusCode: 409, title: "Job not finished.", detail: $"Job '{id}' is still running."),
             _ => Results.Ok(new { deleted = result.Deleted }),
+        };
+    }
+
+    private static async Task<IResult> ReviewAsync(string id, JobReviewRequest body, JobService service, CancellationToken ct)
+    {
+        var status = await service.ReviewAsync(id, body.Verdict, body.Note, ct);
+        return status switch
+        {
+            JobReviewStatus.InvalidVerdict => Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["verdict"] = ["Use correct, wrong or partial (certo, errado, parcial)."],
+            }),
+            JobReviewStatus.NotFound => JobNotFound(id),
+            JobReviewStatus.NotApproved => Results.Problem(statusCode: 409, title: "Job not approved.",
+                detail: $"Job '{id}' did not complete with changes: only an approved job can be reviewed."),
+            _ => Results.Ok(new { review = ReviewVerdicts.Parse(body.Verdict) }),
         };
     }
 
