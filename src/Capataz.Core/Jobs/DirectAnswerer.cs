@@ -293,6 +293,8 @@ public sealed class DirectAnswerer(
                 async line =>
                 {
                     await log.WriteAsync(line).ConfigureAwait(false);
+                    // Live quota/rate-limit signals open the circuit before the run ends, as in TaskOrchestrator.
+                    QuotaSignalParser.Report(health, worker.Name, route.Model, line.Text);
                     Publish(EventTypes.WorkerOutput, new
                     {
                         stream = line.Stream == OutputStream.StdOut ? "stdout" : "stderr",
@@ -316,7 +318,8 @@ public sealed class DirectAnswerer(
             result.Cancelled,
             result.FinalMessage,
             result.EstimatedCostUsd,
-            result.StepLimitHit)).ConfigureAwait(false);
+            result.StepLimitHit,
+            result.Quota)).ConfigureAwait(false);
         return result;
     }
 

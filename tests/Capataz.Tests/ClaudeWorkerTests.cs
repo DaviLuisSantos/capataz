@@ -116,6 +116,90 @@ public class ClaudeWorkerTests
         Assert.Equal("claude", new ClaudeWorker(new ClaudeWorkerOptions()).Name);
     }
 
+    [Fact]
+    public void Max_budget_is_passed_only_when_configured()
+    {
+        var args = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions { MaxBudgetUsd = 0.75m }, "/w");
+        Assert.Equal("0.75", ValueAfter(args, "--max-budget-usd"));
+
+        Assert.DoesNotContain("--max-budget-usd", ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w"));
+        Assert.DoesNotContain("--max-budget-usd", ClaudeWorker.BuildArguments(new ClaudeWorkerOptions { MaxBudgetUsd = 0m }, "/w"));
+    }
+
+    private const string BudgetResult =
+        """{"type":"result","subtype":"error_max_budget_usd","is_error":true,"num_turns":4,"total_cost_usd":0.81,"errors":["Reached maximum budget ($0.75)"],"usage":{"input_tokens":10,"output_tokens":5}}""";
+
+    [Fact]
+    public void A_budget_stop_is_a_step_limit_not_a_billing_failure()
+    {
+        var parsed = ClaudeWorker.Parse(BudgetResult);
+
+        Assert.True(parsed.IsError);
+        Assert.True(parsed.BudgetHit);
+        Assert.Equal(0.81m, parsed.CostUsd);
+        Assert.StartsWith(ClaudeWorker.BudgetCapMessage, parsed.Message);
+        Assert.Contains("Reached maximum budget ($0.75)", parsed.Message);
+
+        // Whatever form the text takes, it is the run's own limit: no health penalty, no quota circuit.
+        foreach (var text in new[] { parsed.Message!, "Error: Exceeded USD budget (0.75)", "subtype error_max_budget_usd",
+                     $"{WorkerFailures.MaxSteps}: {parsed.Message}" })
+        {
+            var c = FailureClassifier.Classify(text).Class;
+            Assert.Equal(FailureClass.StuckOrMaxSteps, c);
+            Assert.False(FailureClassifier.PunishesHealth(c));
+        }
+        Assert.False(ClaudeWorker.Parse("""{"type":"result","is_error":true,"result":"boom"}""").BudgetHit);
+    }
+
+    [Fact]
+    public async Task A_run_reports_the_budget_stop_and_its_quota_delta()
+    {
+        using var dir = new Capataz.Tests.Support.TempDir("capataz-claude-worker");
+        var stream = string.Join('\n',
+            RateLimitLine(0.40, 0.10),
+            """{"type":"assistant","message":{"content":[]}}""",
+            RateLimitLine(0.42, 0.11),
+            BudgetResult) + "\n";
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "out.json"), stream);
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "fake-claude.cmd");
+            await File.WriteAllTextAsync(exe,
+                "@echo off\r\necho %*> \"%~dp0args.txt\"\r\nmore > \"%~dp0stdin.txt\"\r\ntype \"%~dp0out.json\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "fake-claude.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/stdin.txt\"\ncat \"$d/out.json\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        var telemetry = new Capataz.Core.Budget.RateLimitTelemetry();
+        var before = DateTimeOffset.UtcNow.AddMinutes(-3);
+        telemetry.Report(new Capataz.Core.Budget.RateLimitSnapshot("claude", 0.38, 0.09, null, null, before));
+        var worker = new ClaudeWorker(new ClaudeWorkerOptions { Executable = exe, MaxBudgetUsd = 0.75m }, telemetry);
+
+        var result = await worker.RunAsync(dir.Path, "do it", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.Contains("--max-budget-usd 0.75", File.ReadAllText(Path.Combine(dir.Path, "args.txt")));
+        Assert.True(result.StepLimitHit);
+        Assert.NotEqual(0, result.ExitCode);
+        var q = Assert.IsType<Capataz.Core.Budget.QuotaDelta>(result.Quota);
+        Assert.Equal(("claude", 0.38, 0.42, 0.09, 0.11, before, 0), (q.Source, q.FiveHourBefore, q.FiveHourAfter, q.SevenDayBefore, q.SevenDayAfter, q.BeforeAt, q.Concurrent));
+        Assert.Equal(0.42, telemetry.Latest("claude")?.FiveHourUtilization);
+
+        // A second run whose stream has no reading records no delta.
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "out.json"), """{"type":"result","is_error":false,"result":"ok"}""" + "\n");
+        var plain = await worker.RunAsync(dir.Path, "do it", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None);
+        Assert.Null(plain.Quota);
+        Assert.False(plain.StepLimitHit);
+    }
+
+    private static string RateLimitLine(double five, double seven) =>
+        "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"allowed\",\"unifiedWindows\":{\"five_hour\":{\"utilization\":"
+        + five.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"resetsAt\":1796789400},\"seven_day\":{\"utilization\":"
+        + seven.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"resetsAt\":1797343200}}}}";
+
     private static string ValueAfter(IReadOnlyList<string> args, string flag)
     {
         for (var i = 0; i < args.Count - 1; i++)

@@ -83,7 +83,9 @@ public sealed record WorkerFinished(
     bool Cancelled,
     string? FinalMessage,
     decimal? EstimatedCostUsd = null,
-    bool StepLimitHit = false);
+    bool StepLimitHit = false,
+    // How the run moved the subscription windows (Claude only, null when its stream had no rate_limit_event).
+    Capataz.Core.Budget.QuotaDelta? Quota = null);
 
 public sealed record ChangesCommitted(string Commit, IReadOnlyList<string> Files);
 
