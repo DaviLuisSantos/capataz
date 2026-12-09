@@ -193,6 +193,8 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
         builder.UseSetting("Capataz:Lead:Fallback", "");
         // The repro check would change the flow of the tests that fix a "bug"; ReproDetectionTests turns it on.
         builder.UseSetting("Capataz:Repro:Mode", "off");
+        // The real DeepSeek account must not decide whether dsh is offered in a test.
+        builder.UseSetting("Capataz:Dsh:CheckBalance", "false");
         foreach (var (key, value) in Settings)
             builder.UseSetting(key, value);
         builder.ConfigureServices(services =>

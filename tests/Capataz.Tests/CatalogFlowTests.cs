@@ -108,7 +108,8 @@ public sealed class CatalogFlowTests : IAsyncLifetime
             "echo %*> \"%~dp0args.txt\"\nmore > \"%~dp0stdin.txt\"\ntype \"%~dp0out.json\"",
             "d=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/stdin.txt\"\ncat \"$d/out.json\"");
         var client = Start(
-            services => services.Configure<CapatazOptions>(o => o.Router.Executable = claude),
+            // The model picks the worker here, so the prompt lists every candidate.
+            services => services.Configure<CapatazOptions>(o => { o.Router.Executable = claude; o.Router.WorkerByRules = false; }),
             ("Capataz:Workers:ghost:Command:Executable", "capataz-no-such-cli"));
 
         var job = await RunAsync(client);

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Capataz.Core.Budget;
 using Capataz.Core.Jobs;
 using Capataz.Core.Processes;
 
@@ -114,9 +115,16 @@ public sealed class DshRunAccumulator(ModelPrice? price = null)
         el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
 }
 
-/// <summary>Runs `dsh --profile headless --json ...` with the prompt on stdin.</summary>
-public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : IWorker, IExecutableWorker, IWorkerDefaults
+/// <summary>
+/// Runs `dsh --profile headless --json ...` with the prompt on stdin. With <paramref name="balance"/>, an account read as
+/// empty fails the run at once, before dsh starts, with the same reason the provider would give.
+/// </summary>
+public sealed class DshWorker(DshOptions options, TimeProvider? time = null, IWorkerBalance? balance = null)
+    : IWorker, IExecutableWorker, IWorkerDefaults
 {
+    /// <summary>Reason of a run refused by the balance check; it matches <see cref="WorkerFailures.SaysOutOfCredit"/>.</summary>
+    public const string EmptyBalance = "dsh: insufficient balance (DeepSeek account read as empty before the run)";
+
     public string? DefaultModel => options.Model;
     public string? DefaultEffort => null;
 
@@ -136,6 +144,10 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null) : I
     {
         var exe = ExecutableResolver.Resolve(options.Executable)
             ?? throw new InvalidOperationException($"DSH executable '{options.Executable}' was not found on PATH.");
+        if (balance is not null
+            && await balance.CheckAsync(Name, cancellationToken).ConfigureAwait(false) == BalanceState.Empty)
+            return new WorkerResult(1, null, EmptyBalance, TimedOut: false, Cancelled: false, TimeSpan.Zero,
+                ErrorTail: EmptyBalance);
         workingDirectory = RealPath.Resolve(workingDirectory);
 
         var readOnly = WorkerPrompts.IsReadOnly(prompt);

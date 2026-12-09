@@ -2,8 +2,12 @@ using Capataz.Core.Events;
 
 namespace Capataz.Core.Jobs;
 
+/// <param name="RuleWorker">
+/// The worker already chosen by rule (<see cref="RouterOptions.WorkerByRules"/>): when it is among the candidates that
+/// can run, the router only classifies the request and keeps it.
+/// </param>
 public sealed record RouteRequest(string Prompt, string RepoPath, IReadOnlyList<string> Candidates, bool ForceClaude, string? PreviousPrompt = null,
-    bool AutoWorkers = true, string? Conversation = null, string? PreviousWorker = null);
+    bool AutoWorkers = true, string? Conversation = null, string? PreviousWorker = null, string? RuleWorker = null);
 
 /// <summary>
 /// The most pressing of a worker's subscription limits. <see cref="Paced"/> is its usage less the slack of the time

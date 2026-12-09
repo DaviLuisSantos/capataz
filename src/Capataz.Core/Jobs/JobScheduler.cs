@@ -379,7 +379,7 @@ public sealed class JobScheduler(
 
         var hardExcluded = new HashSet<string>(
             eligibility.Excluded
-                .Where(x => x.Reason is WorkerExclusions.NotRegistered or WorkerExclusions.NoExecutable or WorkerExclusions.CircuitOpen)
+                .Where(x => (WorkerExclusions.CannotRun(x.Reason) || x.Reason == WorkerExclusions.CircuitOpen))
                 .Select(x => x.Name),
             StringComparer.OrdinalIgnoreCase);
 

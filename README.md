@@ -178,6 +178,7 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:SubtaskTimeoutSeconds` | `900` | Time limit of one worker run |
 | `Capataz:Dsh:Executable` | `dsh` | Resolved through `PATH`/`PATHEXT` |
 | `Capataz:Dsh:MaxSteps` | `80` | Step limit; the process tree is killed beyond it (see "Step limit" below) |
+| `Capataz:Dsh:CheckBalance` | `true` | Reads the DeepSeek balance (`GET BalanceUrl` with the key in `ApiKeyVariable`, default `DEEPSEEK_API_KEY`) before offering or starting dsh. An empty account (`is_available: false`, every `total_balance` at or below `MinBalance`, or HTTP 402) excludes dsh with `no_balance`, even when named by the request, and a run already assigned fails at once as out of credit. Without a key or on a failed reading nothing changes. Kept for `BalanceCacheSeconds` (120) |
 | `Capataz:Dsh:Price:*` | 0.003 / 0.15 / 0.60 | USD per million tokens: `CachedInputPerMillion`, `InputPerMillion`, `OutputPerMillion` |
 | `Capataz:Dsh:Price:PeakMultiplier` | `2` | Applied inside `PeakWindowsUtc` (`["01:00-04:00","06:00-10:00"]`) on `PeakDays` (Mon-Fri), UTC |
 | `Capataz:Lead:Executable` | `claude` | The planner CLI (uses your Claude login, not an API key) |
@@ -425,6 +426,10 @@ JSON schema, no tools, 30 s timeout) whether it is a **question** (read only) or
   not fix the workers (see "Quotas and history"). A direct job runs only the chosen worker and,
   for a change, escalates to a plan if it fails. A planned job gives the lead `dsh` and `codex` (never `claude`
   automatically); choosing `claude` always runs directly.
+- **Worker by rule** (`Router:WorkerByRules`, on by default): the worker comes from the rule advisor (cheapest
+  eligible worker, then quota, history and thread affinity) and is the only one offered to the router model, which only
+  classifies the request: question or change, plan, confidence, and the model and effort of that worker. Quota and
+  history are then left out of its prompt. A rule worker that cannot run is ignored and the model chooses as before.
 - **Model and effort:** Claude gets `sonnet` or `opus` and `low`, `medium` or `high`; Codex only an effort; DSH
   neither. They apply only to subtasks run by the chosen worker.
 - **Doubt and failure:** an unsure answer becomes a question. A failed, slow or unreadable call, or one the budget
@@ -460,6 +465,7 @@ worker did recently, and is asked to cite in `reason` the signal that weighed in
 | `Capataz:Router:Advisor` | `shadow` | `off`, `shadow` or `on` (see "Rule advisor") |
 | `Capataz:Router:Executable` | `claude` | The router CLI |
 | `Capataz:Router:Model` | `haiku` | Passed as `--model` |
+| `Capataz:Router:WorkerByRules` | `true` | The worker is chosen by rule; the model only classifies the request. `false` = the model also picks the worker |
 | `Capataz:Router:TimeoutSeconds` | `30` | Time limit of the call; beyond it the local rules decide |
 | `Capataz:Router:AvoidAtPercent` | `90` | A worker with this much of its quota used is not a candidate |
 | `Capataz:Router:WarnAtPercent` | `75` | From this much used, the router is told to prefer another worker |
