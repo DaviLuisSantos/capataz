@@ -53,6 +53,12 @@ public sealed class CapatazOptions
     public int CodexAppServerIdleSeconds { get; set; } = 600;
 
     /// <summary>
+    /// With <see cref="CodexUseAppServer"/>: consecutive Codex runs of the same job in the same worktree (same sandbox
+    /// and model) continue one app-server thread, so the provider's prompt cache stays warm. Forgotten when the job ends.
+    /// </summary>
+    public bool CodexAppServerReuseThreads { get; set; } = true;
+
+    /// <summary>
     /// Price used to estimate the subscription-equivalent cost of Codex workers. Taken from GPT-6.2 Sol (not
     /// confirmed); override it as needed.
     /// </summary>

@@ -78,6 +78,18 @@ public sealed class TaskOrchestrator(
 
     private static Terminal Failed(string reason) => new(EventTypes.TaskFailed, new TaskFailed(reason));
 
+    /// <summary>
+    /// The task's model and effort; a worker that can continue a conversation also gets the job as its session, so
+    /// later runs of the job in the same worktree reuse the provider's cache.
+    /// </summary>
+    public static WorkerSettings? SettingsFor(IWorker worker, TaskState state)
+    {
+        var session = worker is CodexWorker { ReusesThreads: true } ? WorkerValues.Clean(state.JobId) : null;
+        return state.Model is null && state.Effort is null && session is null
+            ? null
+            : new WorkerSettings(state.Model, state.Effort, session);
+    }
+
     private async Task<Terminal> ExecuteAsync(TaskState state, string worktreePath, CancellationToken cancellationToken)
     {
         var taskId = state.Id;
@@ -168,7 +180,7 @@ public sealed class TaskOrchestrator(
                             try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
                     },
                     stuckCts.Token,
-                    state.Model is null && state.Effort is null ? null : new WorkerSettings(state.Model, state.Effort)).ConfigureAwait(false);
+                    SettingsFor(worker, state)).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && detector?.TriggeredReason is not null)
             {

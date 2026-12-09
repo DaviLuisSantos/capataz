@@ -86,17 +86,86 @@ public sealed class RepoMapTests
 
         Assert.NotNull(map);
         Assert.Contains("Public symbols:", map);
-        Assert.Contains("src/Svc.cs: class Svc, interface IThing, record Point, enum Kind", map);
+        Assert.Contains("src/Svc.cs:\n  public sealed class Svc\n  public interface IThing\n  internal record Point(int X)\n  public enum Kind\n", map);
         Assert.DoesNotContain("Hidden", map);
-        Assert.Contains("src/Api.cs: GET /jobs, POST /jobs/{id}/sync-base", map);
-        Assert.Contains("web/app.ts: interface Job, function load, const x", map);
+        Assert.Contains("src/Api.cs:\n  GET /jobs\n  POST /jobs/{id}/sync-base", map);
+        Assert.Contains("web/app.ts:\n  export interface Job\n  export function load()\n  export const x = 1", map);
         Assert.DoesNotContain("hidden", map);
-        Assert.Contains("tools/run.py: class Runner, def main", map);
+        Assert.Contains("tools/run.py:\n  class Runner\n  def main()", map);
         Assert.DoesNotContain("_private", map);
-        Assert.Contains("cmd/main.go: func Serve, type Server", map);
+        Assert.Contains("cmd/main.go:\n  func Serve()\n  type Server struct", map);
         Assert.DoesNotContain("helper", map);
-        Assert.Contains("lib/lib.rs: struct Foo, fn bar", map);
+        Assert.Contains("lib/lib.rs:\n  pub struct Foo\n  pub fn bar()", map);
         Assert.DoesNotContain("baz", map);
+    }
+
+    [Fact]
+    public async Task Csharp_public_methods_are_listed_with_their_signature()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var commit = await CommitContentAsync(repo,
+            ("src/Svc.cs", "public sealed class Svc\n{\n    public Svc(int x) {}\n"
+                           + "    public async Task<Dictionary<string, int>> LoadAsync(string a, int b)\n    {\n    }\n"
+                           + "    public static int Twice(int x) => x * 2;\n    private void Hidden() {}\n    public int Prop { get; set; }\n}\n"));
+
+        var map = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None);
+
+        Assert.NotNull(map);
+        Assert.Contains(
+            "src/Svc.cs:\n  public sealed class Svc\n  public async Task<Dictionary<string, int>> LoadAsync(string a, int b)\n  public static int Twice(int x)", map);
+        Assert.DoesNotContain("Hidden", map);
+        Assert.DoesNotContain("Prop", map);
+        Assert.DoesNotContain("public Svc(int x)", map);
+    }
+
+    [Theory]
+    [InlineData("    public class Svc { }", "public class Svc")]
+    [InlineData("public static int Twice(int x) => x * 2;", "public static int Twice(int x)")]
+    [InlineData("export function f({ a, b }: Props) {", "export function f({ a, b }: Props)")]
+    [InlineData("def   main(a,\tb):", "def main(a, b)")]
+    [InlineData("pub struct Foo;", "pub struct Foo")]
+    public void A_signature_is_one_trimmed_line_without_body(string line, string expected) =>
+        Assert.Equal(expected, RepoMap.Signature(line));
+
+    [Fact]
+    public void A_long_signature_is_capped()
+    {
+        var line = "public void Run(" + string.Join(", ", Enumerable.Range(0, 40).Select(i => $"int a{i}")) + ")";
+
+        var signature = RepoMap.Signature(line);
+
+        Assert.Equal(160, signature.Length);
+        Assert.EndsWith("...", signature);
+    }
+
+    [Fact]
+    public async Task Without_room_for_signatures_a_file_falls_back_to_its_names()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var commit = await CommitContentAsync(repo,
+            ("src/Svc.cs", "public sealed partial class Svc {}\npublic interface IThing {}\n"));
+
+        var without = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None, symbols: false);
+        var compact = "Public symbols:\nsrc/Svc.cs: class Svc, interface IThing";
+        var map = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, without!.Length + 1 + compact.Length + 1, CancellationToken.None);
+
+        Assert.NotNull(map);
+        Assert.EndsWith(compact, map);
+    }
+
+    [Fact]
+    public async Task The_map_with_signatures_is_deterministic()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var commit = await CommitContentAsync(repo,
+            ("src/A.cs", "public class A { public void Go(int x) {} }\n"),
+            ("web/b.ts", "export function b(x: number): string {\n"),
+            ("tools/c.py", "def c(x):\n    pass\n"));
+
+        var first = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None, focus: "mexer no A");
+        var second = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None, focus: "mexer no A");
+
+        Assert.Equal(first, second);
     }
 
     [Fact]
@@ -112,7 +181,7 @@ public sealed class RepoMapTests
         Assert.DoesNotContain("Public symbols", without);
         Assert.DoesNotContain("Public symbols", tight);
         Assert.True(tight!.Length <= without.Length + 5);
-        Assert.Contains("src/Svc.cs: class Svc", roomy);
+        Assert.Contains("src/Svc.cs:\n  public class Svc", roomy);
     }
 
     [Fact]
