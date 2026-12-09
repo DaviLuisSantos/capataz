@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Capataz.Core.Processes;
 
 namespace Capataz.Core.Git;
 
@@ -13,6 +14,71 @@ public sealed class WorktreeManager(GitClient git)
     // Commits made by Capataz must not depend on the machine's identity or signing setup.
     private static readonly string[] CommitConfig =
         ["-c", "user.name=Capataz", "-c", "user.email=capataz@localhost", "-c", "commit.gpgsign=false"];
+
+    /// <summary>
+    /// Resolved path of the <c>mergiraf</c> executable used as a structural merge driver; null leaves git's own merge alone.
+    /// See <see cref="ResolveMergiraf"/>.
+    /// </summary>
+    public string? Mergiraf { get; init; }
+
+    private const string MergirafAttributes =
+        "*.cs merge=mergiraf\n*.ts merge=mergiraf\n*.tsx merge=mergiraf\n*.js merge=mergiraf\n*.json merge=mergiraf\n" +
+        "*.py merge=mergiraf\n*.go merge=mergiraf\n*.rs merge=mergiraf\n*.yaml merge=mergiraf\n*.yml merge=mergiraf\n";
+
+    /// <summary>
+    /// Turns the <c>Mergiraf</c> option into an executable path: null/empty = off, "auto" = <c>mergiraf</c> on PATH,
+    /// anything else is taken as the path. Null when it is off or the executable is not found.
+    /// </summary>
+    public static string? ResolveMergiraf(string? option)
+    {
+        if (string.IsNullOrWhiteSpace(option))
+            return null;
+        var value = option.Trim();
+        return ExecutableResolver.Resolve(string.Equals(value, "auto", StringComparison.OrdinalIgnoreCase) ? "mergiraf" : value);
+    }
+
+    /// <summary>
+    /// The <c>-c</c> arguments that enable the Mergiraf merge driver for one git call (empty when <see cref="Mergiraf"/> is
+    /// not set). The attributes file lives in the Capataz temp folder: <c>.git/info/attributes</c> is shared with the
+    /// user's repository and is never written.
+    /// </summary>
+    public IReadOnlyList<string> MergeDriverConfig()
+    {
+        if (string.IsNullOrWhiteSpace(Mergiraf))
+            return [];
+        var exe = Mergiraf.Replace('\\', '/');
+        var attributes = EnsureMergirafAttributesFile();
+        if (attributes is null)
+            return [];
+        return
+        [
+            "-c", "merge.mergiraf.name=mergiraf",
+            "-c", $"merge.mergiraf.driver=\"{exe}\" merge --git %O %A %B -s %S -x %X -y %Y -p %P",
+            "-c", $"core.attributesFile={attributes}",
+        ];
+    }
+
+    private static string? EnsureMergirafAttributesFile()
+    {
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "capataz");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, "mergiraf-attributes");
+            if (!File.Exists(file) || File.ReadAllText(file) != MergirafAttributes)
+            {
+                var tmp = $"{file}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+                File.WriteAllText(tmp, MergirafAttributes);
+                File.Move(tmp, file, overwrite: true);
+            }
+            return file.Replace('\\', '/');
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Without the attributes file the driver would never be picked: plain git merge.
+            return null;
+        }
+    }
 
     /// <summary>Returns the repository top-level directory, or null if <paramref name="path"/> is not inside a git work tree.</summary>
     public async Task<string?> GetRepositoryRootAsync(string path, CancellationToken ct = default)
@@ -69,14 +135,14 @@ public sealed class WorktreeManager(GitClient git)
     /// <summary>
     /// Brings a persistent worktree (the verification pool) back to a clean checkout of <paramref name="commit"/>:
     /// tracked files are forced to it, untracked and ignored files go away, except the dependency and build folders
-    /// that make the next run cheaper (<c>node_modules</c>, <c>obj</c>, <c>bin</c>, <c>.capataz-deps</c>).
+    /// that make the next run cheaper (<c>node_modules</c>, <c>obj</c>, <c>bin</c>, <c>.capataz-deps</c>, <c>.testmondata</c>).
     /// </summary>
     public async Task ResetWorktreeAsync(string worktreePath, string commit, CancellationToken ct = default)
     {
         await git.RunCheckedAsync(worktreePath, ["checkout", "--force", "--detach", "--quiet", commit], ct).ConfigureAwait(false);
         await git.RunCheckedAsync(
             worktreePath,
-            ["clean", "-fdxq", "-e", "node_modules", "-e", "obj", "-e", "bin", "-e", ".capataz-deps"],
+            ["clean", "-fdxq", "-e", "node_modules", "-e", "obj", "-e", "bin", "-e", ".capataz-deps", "-e", ".testmondata"],
             ct).ConfigureAwait(false);
     }
 
@@ -86,7 +152,7 @@ public sealed class WorktreeManager(GitClient git)
     /// </summary>
     public async Task<IReadOnlyList<string>> StartMergeAsync(string worktree, string branch, CancellationToken ct = default)
     {
-        var merge = await git.RunAsync(worktree, [.. CommitConfig, "merge", "--no-commit", "--no-ff", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
+        var merge = await git.RunAsync(worktree, [.. CommitConfig, .. MergeDriverConfig(), "merge", "--no-commit", "--no-ff", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
         if (merge.Success)
             return [];
         var unmerged = await git.RunAsync(worktree, ["diff", "--name-only", "--diff-filter=U"], ct).ConfigureAwait(false);
@@ -125,7 +191,7 @@ public sealed class WorktreeManager(GitClient git)
     {
         foreach (var branch in branches)
         {
-            var merge = await git.RunAsync(worktree, [.. CommitConfig, "merge", "--no-edit", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
+            var merge = await git.RunAsync(worktree, [.. CommitConfig, .. MergeDriverConfig(), "merge", "--no-edit", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
             if (merge.Success)
                 continue;
 

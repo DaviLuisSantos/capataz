@@ -31,9 +31,11 @@ public sealed class JobScheduler(
 
     /// <param name="alreadySucceeded">Subtasks of a resumed job that finished before the interruption; they are not run again.</param>
     /// <param name="context">The earlier conversation of the thread, given to every subtask; null for a first job.</param>
+    /// <param name="memory">The repository memory block (already formatted) given to every subtask; null when there is none.</param>
     public async Task<ScheduleResult> RunAsync(
         string jobId, Plan plan, JobCreated job, int timeoutSeconds, CancellationToken ct,
-        IReadOnlyCollection<string>? alreadySucceeded = null, string? repoMap = null, string? context = null)
+        IReadOnlyCollection<string>? alreadySucceeded = null, string? repoMap = null, string? context = null,
+        string? memory = null)
     {
         var order = plan.Subtasks.Select(s => s.Id).ToList();
         var byId = plan.Subtasks.ToDictionary(s => s.Id);
@@ -95,7 +97,8 @@ public sealed class JobScheduler(
                         repoMap,
                         Context: context,
                         WholeJob: plan.Subtasks.Count == 1,
-                        ReproTest: job.ReproTest);
+                        ReproTest: job.ReproTest,
+                        Memory: memory);
                     running[StartAsync(request, job, ct)] = id;
                 }
             }

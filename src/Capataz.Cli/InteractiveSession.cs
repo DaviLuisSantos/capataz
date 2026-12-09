@@ -512,7 +512,7 @@ public sealed class InteractiveSession(
             }
 
             var final = await client.GetJobAsync(current, ct).ConfigureAwait(false);
-            WriteOutcome(final, renderer.CostUsd);
+            WriteOutcome(final, renderer.CostUsd, renderer.AnswerShown);
             _lastJobId = final.Id;
             // Only a delivered job (completed with an integration branch), an answered question or a job that changed
             // nothing can be continued; anything else starts over.
@@ -529,7 +529,7 @@ public sealed class InteractiveSession(
         }
     }
 
-    private void WriteOutcome(JobState final, decimal liveCost)
+    private void WriteOutcome(JobState final, decimal liveCost, bool answerShown = false)
     {
         stdout.WriteLine();
         stdout.WriteLine($"Job {final.Id}: {Reports.StatusLabel(final)}");
@@ -551,7 +551,7 @@ public sealed class InteractiveSession(
             foreach (var l in final.LastTestOutput.TakeLast(15))
                 stdout.WriteLine($"    {l}");
         }
-        Reports.WriteJobFooter(stdout, final);
+        Reports.WriteJobFooter(stdout, final, answerShown: answerShown);
         if (final.Status == JobStatus.Completed && final.IntegrationBranch is not null)
             stdout.WriteLine("  /diff para ver, /merge para trazer para a sua branch; o proximo pedido continua deste job (/novo recomeca).");
         else if (final.Status == JobStatus.Completed && (final.Question || final.NoChanges))

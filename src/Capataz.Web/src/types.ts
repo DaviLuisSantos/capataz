@@ -359,6 +359,12 @@ export interface WorkerActivity {
   description?: string | null;
 }
 
+/** A piece of the answer of a question as it is written (`answer.delta`, live only). `reset` discards the draft. */
+export interface AnswerDelta {
+  text: string;
+  reset?: boolean;
+}
+
 /** One line of the live log: a durable event or a line of live worker output. */
 export interface LogLine {
   key: string;

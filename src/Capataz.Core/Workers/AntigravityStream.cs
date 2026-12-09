@@ -94,6 +94,8 @@ public static class AntigravityStream
                 && value.TryGetInt64(out var number) ? number : 0;
 
         var cached = Count("cache_read_tokens");
-        return new TokenUsage(Count("input_tokens") + cached, cached, 0, Count("output_tokens"), Count("thinking_tokens"));
+        var written = Count("cache_write_tokens");
+        if (written == 0) written = Count("cache_creation_tokens");
+        return new TokenUsage(Count("input_tokens") + cached, cached, written, Count("output_tokens"), Count("thinking_tokens"));
     }
 }

@@ -9,7 +9,7 @@ public static class SubtaskPrompt
     public static string Build(SubtaskRunRequest request)
     {
         if (request.Question)
-            return BuildQuestion(request.JobPrompt, request.RepoMap, request.Context);
+            return BuildQuestion(request.JobPrompt, request.RepoMap, request.Context, request.Memory);
 
         var s = request.Subtask;
         var sb = new StringBuilder();
@@ -18,6 +18,7 @@ public static class SubtaskPrompt
             : "You are implementing one subtask of a larger job. Other subtasks are handled separately; do only this one.");
         sb.AppendLine();
         AppendConversation(sb, request.Context);
+        AppendMemory(sb, request.Memory);
         sb.AppendLine("## Overall job (context only)");
         sb.AppendLine(request.JobPrompt.Trim());
         sb.AppendLine();
@@ -61,6 +62,21 @@ public static class SubtaskPrompt
         + "refer to is background only.\n\n"
         + context.Trim();
 
+    /// <summary>The section that hands what earlier jobs learned about the repository to a worker or to the lead.</summary>
+    internal static string MemoryBlock(string memory) =>
+        "## Repository memory\n"
+        + "Lessons from earlier jobs on this repository. They are hints, not requirements: \"evite\" is something that "
+        + "failed before, \"confirmado\" is something that worked.\n\n"
+        + memory.Trim();
+
+    private static void AppendMemory(StringBuilder sb, string? memory)
+    {
+        if (string.IsNullOrWhiteSpace(memory))
+            return;
+        sb.AppendLine(MemoryBlock(memory));
+        sb.AppendLine();
+    }
+
     private static void AppendConversation(StringBuilder sb, string? context)
     {
         if (string.IsNullOrWhiteSpace(context))
@@ -69,7 +85,7 @@ public static class SubtaskPrompt
         sb.AppendLine();
     }
 
-    private static string BuildQuestion(string question, string? repoMap, string? context)
+    private static string BuildQuestion(string question, string? repoMap, string? context, string? memory)
     {
         var sb = new StringBuilder();
         sb.AppendLine("Answer the question below about the code in this repository.");
@@ -92,6 +108,7 @@ public static class SubtaskPrompt
         }
         // Fixed instructions and the map come first (stable prefix); what changes per question comes last.
         AppendConversation(sb, context);
+        AppendMemory(sb, memory);
         sb.AppendLine("## Question");
         sb.AppendLine(question.Trim());
         sb.AppendLine();

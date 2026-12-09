@@ -10,7 +10,7 @@ namespace Capataz.Core.Jobs;
 public static class LeadPrompt
 {
     /// <summary>Marks where the stable prefix ends: the dynamic part of the prompt starts after the repository map.</summary>
-    internal const string DynamicSectionHeader = "Job-specific constraints:";
+    public const string DynamicSectionHeader = "Job-specific constraints:";
 
     public static string Build(LeadRequest request)
     {
@@ -77,6 +77,11 @@ public static class LeadPrompt
             sb.AppendLine(request.Signals.TrimEnd());
         if (!string.IsNullOrWhiteSpace(request.BuildCommand))
             sb.AppendLine($"- For context, the project is built with: {request.BuildCommand}");
+        if (!string.IsNullOrWhiteSpace(request.Memory))
+        {
+            sb.AppendLine();
+            sb.AppendLine(SubtaskPrompt.MemoryBlock(request.Memory));
+        }
         sb.AppendLine();
 
         // 6. The request.

@@ -21,6 +21,8 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     private decimal _leadCost;
     private int _frame;
     private int _shown;
+    private bool _answerShown;
+    private bool _answerOpen;
 
     /// <summary>True when a status line is being rewritten (a real console).</summary>
     public bool Live => live;
@@ -40,7 +42,13 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         {
             if (!frame.Data.TryGetProperty("payload", out var p))
             {
-                // Transient frames: only the worker activity feeds the status line; raw output is too noisy.
+                // Transient frames: the answer being written goes straight to the output; the worker activity feeds the
+                // status line; raw output is too noisy.
+                if (frame.Event == EventTypes.AnswerDelta && frame.Data.TryGetProperty("data", out var delta))
+                {
+                    WriteAnswerDelta(delta);
+                    return;
+                }
                 if (frame.Event == EventTypes.WorkerActivity && frame.Data.TryGetProperty("data", out var activity))
                 {
                     _status = SubtaskPrefix(frame) + ActivityText(activity);
@@ -54,6 +62,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
             if (line is not null)
             {
                 Erase();
+                EndAnswerLine();
                 foreach (var l in line.Split('\n'))
                     output.WriteLine(l);
             }
@@ -74,7 +83,49 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     /// <summary>Removes the status line so the next output starts on a clean line.</summary>
     public void Finish()
     {
-        lock (_gate) Erase();
+        lock (_gate)
+        {
+            Erase();
+            EndAnswerLine();
+        }
+    }
+
+    /// <summary>True when the answer of a question was streamed to the output, so the final report need not print it again.</summary>
+    public bool AnswerShown
+    {
+        get
+        {
+            lock (_gate) return _answerShown;
+        }
+    }
+
+    /// <summary>Writes a piece of the answer as running text; a reset starts a new attempt on a fresh line.</summary>
+    private void WriteAnswerDelta(JsonElement delta)
+    {
+        if (delta.ValueKind == JsonValueKind.Object && delta.TryGetProperty("reset", out var reset) && reset.ValueKind == JsonValueKind.True)
+        {
+            Erase();
+            EndAnswerLine();
+            if (_answerShown)
+                output.WriteLine("[nova tentativa]");
+            return;
+        }
+
+        var text = Str(delta, "text");
+        if (text.Length == 0) return;
+        Erase();
+        output.Write(text);
+        output.Flush();
+        _answerShown = true;
+        _answerOpen = !text.EndsWith('\n');
+    }
+
+    /// <summary>Closes the line of streamed answer text so the next output starts on its own line.</summary>
+    private void EndAnswerLine()
+    {
+        if (!_answerOpen) return;
+        output.WriteLine();
+        _answerOpen = false;
     }
 
     private string? Milestone(SseFrame frame, JsonElement p)
@@ -211,7 +262,8 @@ public sealed class LiveRenderer(TextWriter output, bool live)
 
     private void Draw()
     {
-        if (!live) return;
+        // No status line while the answer is being written: it would overwrite the open line.
+        if (!live || _answerOpen) return;
         var text = $"{Spinner[_frame % Spinner.Length]} {_status} | {EventRenderer.Duration(_clock.ElapsedMilliseconds)} | {EventRenderer.Usd(_cost)}";
         var pad = Math.Max(0, _shown - text.Length);
         output.Write("\r" + text + new string(' ', pad));

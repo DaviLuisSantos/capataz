@@ -109,15 +109,27 @@ public sealed class WorkerActivityParser
         JsonElement parameters = default;
         if (update.TryGetProperty("tool_info", out var info) && info.ValueKind == JsonValueKind.Object)
             info.TryGetProperty("parameters", out parameters);
-        var step = update.TryGetProperty("step_index", out var si) && si.ValueKind == JsonValueKind.Number && si.TryGetInt32(out var n) ? n : _step;
-        return new WorkerActivity(
-            step,
-            tool,
-            GetString(parameters, "Path") ?? GetString(parameters, "path") ?? GetString(parameters, "file_path")
-                ?? FirstLine(GetString(parameters, "CommandLine") ?? GetString(parameters, "command")),
-            null,
-            GetString(parameters, "description"));
+        var hasIndex = update.TryGetProperty("step_index", out var si) && si.ValueKind == JsonValueKind.Number && si.TryGetInt32(out _);
+        var step = hasIndex ? si.GetInt32() : _step;
+        var target = GetString(parameters, "Path") ?? GetString(parameters, "path") ?? GetString(parameters, "file_path")
+            ?? FirstLine(GetString(parameters, "CommandLine") ?? GetString(parameters, "command"));
+        // The same step is reported ACTIVE many times while it runs: only a change of step (or of tool and target) counts.
+        if (hasIndex)
+        {
+            if (_lastAgyIndex == step) return null;
+            _lastAgyIndex = step;
+        }
+        else
+        {
+            if (_lastAgyTool == tool && _lastAgyTarget == target) return null;
+            _lastAgyTool = tool;
+            _lastAgyTarget = target;
+        }
+        return new WorkerActivity(step, tool, target, null, GetString(parameters, "description"));
     }
+
+    private int? _lastAgyIndex;
+    private string? _lastAgyTool, _lastAgyTarget;
 
     private static string? FirstLine(string? command)
     {

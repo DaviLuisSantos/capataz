@@ -200,6 +200,52 @@ public class VerifierWarmPoolTests : IDisposable
     }
 
     [Fact]
+    public async Task Prewarm_prepares_a_slot_at_the_commit_and_installs_so_the_run_installs_nothing()
+    {
+        var commit = await CommitLockfileAsync("{ \"v\": 1 }");
+        var verifier = NewVerifier(maxConcurrentRuns: 2);
+
+        await verifier.PrewarmAsync(_repo.Path, commit, Path.Combine(_data.Path, "verify", "run"), NodeCommand, CancellationToken.None);
+
+        var slot = Assert.Single(SlotDirectories());
+        Assert.True(File.Exists(Path.Combine(slot, ".git")));
+        Assert.True(File.Exists(Path.Combine(slot, "package-lock.json")));
+        Assert.True(Directory.Exists(Path.Combine(slot, "node_modules")));
+
+        var run = await VerifyAsync(verifier, commit);
+
+        Assert.True(run.Result.Passed, string.Join('\n', run.Result.OutputTail));
+        Assert.Equal(0, run.Installs);
+        Assert.Single(SlotDirectories());
+    }
+
+    [Fact]
+    public async Task Prewarm_without_a_command_only_checks_the_commit_out()
+    {
+        var commit = await CommitLockfileAsync("{ \"v\": 1 }");
+        var verifier = NewVerifier(maxConcurrentRuns: 2);
+
+        await verifier.PrewarmAsync(_repo.Path, commit, Path.Combine(_data.Path, "verify", "run"), null, CancellationToken.None);
+
+        var slot = Assert.Single(SlotDirectories());
+        Assert.True(File.Exists(Path.Combine(slot, "package-lock.json")));
+        Assert.False(Directory.Exists(Path.Combine(slot, "node_modules")));
+    }
+
+    [Fact]
+    public async Task Prewarm_does_nothing_with_a_single_run_slot_or_without_the_pool()
+    {
+        var commit = await CommitLockfileAsync("{ \"v\": 1 }");
+
+        await NewVerifier(maxConcurrentRuns: 1).PrewarmAsync(
+            _repo.Path, commit, Path.Combine(_data.Path, "verify", "run"), NodeCommand, CancellationToken.None);
+        await NewVerifier(maxConcurrentRuns: 2, warmPool: false).PrewarmAsync(
+            _repo.Path, commit, Path.Combine(_data.Path, "verify", "run"), NodeCommand, CancellationToken.None);
+
+        Assert.False(Directory.Exists(PoolRoot));
+    }
+
+    [Fact]
     public async Task Without_the_warm_pool_no_slot_is_created()
     {
         var verifier = NewVerifier(warmPool: false);

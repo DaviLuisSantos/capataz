@@ -25,6 +25,7 @@ public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetr
             "--disallowedTools", "Edit,Write,NotebookEdit,Bash",
             "--no-session-persistence",
         };
+        if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
         if (options.Lean) args.Add("--safe-mode");
         if (options.ExcludeDynamicSections) args.Add("--exclude-dynamic-system-prompt-sections");
         var model = !string.IsNullOrWhiteSpace(request.Model) ? request.Model : options.Model;
@@ -42,18 +43,19 @@ public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetr
             Arguments = args,
             WorkingDirectory = RealPath.Resolve(request.RepoPath),
             StandardInput = LeadPrompt.Build(request),
-            Environment = ClaudeEnvironment.Overrides(),
+            Environment = ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix),
         };
 
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
         var result = await ProcessRunner.RunAsync(
             spec,
-            line =>
+            async line =>
             {
                 (line.Stream == OutputStream.StdOut ? stdout : stderr).AppendLine(line.Text);
-                if (line.Stream == OutputStream.StdOut) ClaudeWorker.ReportRateLimit(telemetry, line.Text);
-                return ValueTask.CompletedTask;
+                if (line.Stream != OutputStream.StdOut) return;
+                ClaudeWorker.ReportRateLimit(telemetry, line.Text);
+                if (request.OnLine is { } onLine) await onLine(line.Text).ConfigureAwait(false);
             },
             TimeSpan.FromSeconds(options.TimeoutSeconds),
             ct).ConfigureAwait(false);

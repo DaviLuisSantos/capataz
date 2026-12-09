@@ -250,6 +250,24 @@ public class WorkerCatalogTests
     }
 
     [Fact]
+    public void AntigravityProfile_UsesItsCapabilityOverrides()
+    {
+        var options = new CapatazOptions();
+        options.Antigravity.Profiles["agy-x"] = new AntigravityProfileOptions
+            { CheapRepair = true, AnswersInPlace = true, MaxContextTokens = 200_000 };
+        options.Antigravity.Profiles["agy-y"] = new AntigravityProfileOptions();
+
+        var x = WorkerDefaults.Resolve("agy-x", options);
+        Assert.True(x.CheapRepair);
+        Assert.True(x.AnswersInPlace);
+        Assert.Equal(200_000, x.MaxContextTokens);
+        var y = WorkerDefaults.Resolve("agy-y", options);
+        Assert.False(y.CheapRepair);
+        Assert.False(y.AnswersInPlace);
+        Assert.Null(y.MaxContextTokens);
+    }
+
+    [Fact]
     public void Resolve_InfersFamilyFromCommandModel()
     {
         var options = new CapatazOptions

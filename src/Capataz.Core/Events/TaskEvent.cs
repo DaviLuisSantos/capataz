@@ -31,6 +31,7 @@ public static class EventTypes
     public const string WorkerOutput = "worker.output";
     public const string VerifyOutput = "verify.output";
     public const string WorkerActivity = "worker.activity";
+    public const string AnswerDelta = "answer.delta";
 
     public static bool IsTerminal(string type) =>
         type is TaskCompleted or TaskFailed or TaskCancelled;
@@ -65,6 +66,9 @@ public sealed record WorktreeSetupFinished(
     string? Error = null);
 
 public sealed record WorkerStarted(string Worker);
+
+/// <summary>Ephemeral partial answer text. Reset = true discards the draft (a new attempt starts).</summary>
+public sealed record AnswerDelta(string Text, bool Reset = false);
 
 public sealed record WorkerFinished(
     int ExitCode,

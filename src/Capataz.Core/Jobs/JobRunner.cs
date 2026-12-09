@@ -4,7 +4,10 @@ using Capataz.Core.Budget;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Memory;
 using Capataz.Core.Persistence;
+using Capataz.Core.Stats;
+using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
@@ -46,7 +49,9 @@ public sealed class JobRunner(
     IDiffCritic? critic = null,
     BranchMerger? merger = null,
     ProjectStore? projects = null,
-    SharedWorktreePool? sharedWorktrees = null)
+    SharedWorktreePool? sharedWorktrees = null,
+    TaskEventHub? hub = null,
+    IRepoMemoryStore? memory = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -54,6 +59,9 @@ public sealed class JobRunner(
     public const string NeedsHuman = "needs_human";
 
     private const int EscalationOutputLines = 30;
+
+    /// <summary>The subtask id the live stream gives to the lead's output.</summary>
+    public const string LeadSubtaskId = "lead";
 
     private readonly GitClient _git = new();
     private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, options, budget, catalog);
@@ -100,7 +108,9 @@ public sealed class JobRunner(
                 }
             }
 
-            var plan = resume?.Plan ?? await PlanAsync(jobId, work, context, ct).ConfigureAwait(false);
+            // What earlier jobs learned about the repository; read while the plan is made. Never throws.
+            var memoryTask = MemoryAsync(work, ct);
+            var plan = resume?.Plan ?? await PlanAsync(jobId, work, context, memoryTask, ct).ConfigureAwait(false);
             if (plan is null)
                 return; // plan.rejected and job.failed are already written
 
@@ -113,7 +123,8 @@ public sealed class JobRunner(
             var repoMap = job.Question ? await RepoMapAsync(job, ct).ConfigureAwait(false) : null;
             var result = await scheduler.RunAsync(
                 jobId, job.Question ? plan : await WithCitedIssuesAsync(job, plan, ct).ConfigureAwait(false),
-                work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context).ConfigureAwait(false);
+                work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context,
+                await memoryTask.ConfigureAwait(false)).ConfigureAwait(false);
             completed = result.Completed;
             if (job.Question)
                 await DeleteSubtaskBranchesAsync(jobId, job.RepoPath, plan).ConfigureAwait(false);
@@ -160,7 +171,8 @@ public sealed class JobRunner(
     }
 
     /// <summary>Returns the validated plan, or null after writing plan.rejected and job.failed.</summary>
-    private async Task<Plan?> PlanAsync(string jobId, JobCreated job, string? context, CancellationToken ct)
+    private async Task<Plan?> PlanAsync(
+        string jobId, JobCreated job, string? context, Task<string?> memoryTask, CancellationToken ct)
     {
         // A race does not ask the lead: every contestant gets the whole request.
         if (job.Race is > 1)
@@ -186,6 +198,7 @@ public sealed class JobRunner(
         string? previousError = null;
 
         var leadPrompt = WithConversation(job.Prompt, context);
+        PrewarmVerification(jobId, job);
         // The map, the workers and the checkout do not depend on each other.
         var mapTask = RepoMapAsync(job, ct);
         var workersTask = LeadWorkersAsync(job, ct);
@@ -193,7 +206,7 @@ public sealed class JobRunner(
         var checkoutTask = LeadCheckoutAsync(jobId, job, ct);
         try
         {
-            await Task.WhenAll(mapTask, workersTask, checkoutTask).ConfigureAwait(false);
+            await Task.WhenAll(mapTask, workersTask, checkoutTask, memoryTask).ConfigureAwait(false);
         }
         catch
         {
@@ -202,6 +215,7 @@ public sealed class JobRunner(
             throw;
         }
         var repoMap = mapTask.Result;
+        var memoryBlock = memoryTask.Result;
         var (workers, workerSignals) = workersTask.Result;
         await using var checkout = checkoutTask.Result;
 
@@ -227,7 +241,8 @@ public sealed class JobRunner(
                 result = await active.PlanAsync(
                     new LeadRequest(
                         checkout.Directory, leadPrompt, workers, job.BuildCommand, previousError, choice.Route.Model, repoMap,
-                        job.PriorFailure, workerSignals, ReproTest: job.ReproTest),
+                        job.PriorFailure, workerSignals, ReproTest: job.ReproTest, OnLine: LeadLineSink(jobId),
+                        Memory: memoryBlock),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -262,14 +277,90 @@ public sealed class JobRunner(
         return null;
     }
 
+    /// <summary>
+    /// With the warm pool and <see cref="CapatazOptions.PrewarmOnPlan"/> on, readies a verification slot at the base commit
+    /// while the lead plans. Not awaited: it never delays or fails the job; an error is only logged.
+    /// </summary>
+    private void PrewarmVerification(string jobId, JobCreated job)
+    {
+        var o = options.Value;
+        if (!o.WarmPool || !o.PrewarmOnPlan)
+            return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await verifier.PrewarmAsync(jobId, job.RepoPath, job.BaseCommit, job.BuildCommand, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Job {JobId}: the verification prewarm failed", jobId);
+            }
+        });
+    }
+
     /// <summary>The repository map at the job's base commit, or null when it is turned off or cannot be built.</summary>
     private async Task<string?> RepoMapAsync(JobCreated job, CancellationToken ct)
     {
         var leadOptions = options.Value.Lead;
         return leadOptions.RepoMap
-            ? await RepoMap.BuildAsync(_git, job.RepoPath, job.BaseCommit, leadOptions.RepoMapMaxChars, ct, leadOptions.RepoMapSymbols)
+            ? await RepoMap.BuildAsync(
+                    _git, job.RepoPath, job.BaseCommit, leadOptions.RepoMapMaxChars, ct, leadOptions.RepoMapSymbols, job.Prompt)
                 .ConfigureAwait(false)
             : null;
+    }
+
+    /// <summary>
+    /// The repository memory relevant to the request, formatted for the prompts; null when it is off, there is no store,
+    /// nothing is relevant or the store fails (a failure is only logged).
+    /// </summary>
+    private async Task<string?> MemoryAsync(JobCreated job, CancellationToken ct)
+    {
+        var o = options.Value.Memory;
+        if (!o.Enabled || memory is null)
+            return null;
+        try
+        {
+            var items = await memory.RelevantAsync(
+                ArmStatistics.RepoKey(job.RepoPath), job.Prompt, [], o.MaxItems, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+            return RepoMemoryFormat.Render(items);
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+                logger.LogWarning(ex, "Could not read the repository memory of {Repo}", job.RepoPath);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Publishes each stdout line of the lead as worker.output and, when it is a tool call, as worker.activity, on the
+    /// job's live stream with the subtask id "lead". Null without a hub. A new sink per attempt: the parser keeps the step.
+    /// </summary>
+    private Func<string, ValueTask>? LeadLineSink(string jobId)
+    {
+        if (hub is null)
+            return null;
+        var activities = new WorkerActivityParser();
+        return line =>
+        {
+            try
+            {
+                var now = DateTimeOffset.UtcNow;
+                hub.Publish(StreamEvent.Transient(jobId, EventTypes.WorkerOutput, now, new { stream = "stdout", line }, jobId, LeadSubtaskId));
+                if (activities.Feed(line) is { } activity)
+                    hub.Publish(StreamEvent.Transient(
+                        jobId, EventTypes.WorkerActivity, now,
+                        System.Text.Json.JsonSerializer.SerializeToElement(activity, System.Text.Json.JsonSerializerOptions.Web),
+                        jobId, LeadSubtaskId));
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Could not publish a line of the lead");
+            }
+            return ValueTask.CompletedTask;
+        };
     }
 
     /// <summary>

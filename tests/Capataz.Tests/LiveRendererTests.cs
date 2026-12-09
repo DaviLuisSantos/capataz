@@ -87,6 +87,55 @@ public class LiveRendererTests
     }
 
     [Fact]
+    public void Answer_deltas_are_written_as_running_text()
+    {
+        var output = new StringWriter();
+        var renderer = new LiveRenderer(output, live: true);
+
+        renderer.Render(Frame(EventTypes.AnswerDelta, """{"text":"Ola, ","reset":false}"""));
+        renderer.Render(Frame(EventTypes.AnswerDelta, """{"text":"mundo","reset":false}"""));
+
+        Assert.Equal("Ola, mundo", output.ToString());
+        Assert.True(renderer.AnswerShown);
+    }
+
+    [Fact]
+    public void A_reset_delta_starts_a_new_attempt_on_a_fresh_line()
+    {
+        var output = new StringWriter();
+        var renderer = new LiveRenderer(output, live: false);
+
+        renderer.Render(Frame(EventTypes.AnswerDelta, """{"text":"a","reset":false}"""));
+        renderer.Render(Frame(EventTypes.AnswerDelta, """{"text":"","reset":true}"""));
+        renderer.Render(Frame(EventTypes.AnswerDelta, """{"text":"b","reset":false}"""));
+
+        Assert.Equal("a\n[nova tentativa]\nb", output.ToString().ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void A_milestone_after_the_answer_starts_on_its_own_line()
+    {
+        using var doc = JsonDocument.Parse("""{"type":"job.failed","payload":{"reason":"x"}}""");
+        var output = new StringWriter();
+        var renderer = new LiveRenderer(output, live: false);
+
+        renderer.Render(Frame(EventTypes.AnswerDelta, """{"text":"resposta","reset":false}"""));
+        renderer.Render(new SseFrame("1", JobEventTypes.JobCancelled, doc.RootElement.Clone()));
+
+        Assert.StartsWith("resposta\n", output.ToString().ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void Without_deltas_the_answer_is_not_marked_as_shown()
+    {
+        var renderer = new LiveRenderer(new StringWriter(), live: true);
+
+        renderer.Render(Frame(EventTypes.WorkerActivity, """{"tool":"read","target":"a"}"""));
+
+        Assert.False(renderer.AnswerShown);
+    }
+
+    [Fact]
     public void Worker_output_is_ignored() =>
         Assert.Empty(Render(EventTypes.WorkerOutput, """{"stream":"stdout","line":"x"}"""));
 }
