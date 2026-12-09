@@ -61,7 +61,7 @@ public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOpti
         foreach (var e in created)
         {
             var job = e.GetPayload<JobCreated>();
-            if (job.Advice is not { } advice || job.PlanOnly || job.EscalatedFrom is not null)
+            if (job.Advice is not { } advice || job.PlanOnly || job.EscalatedFrom is not null || job.Paired is not null)
                 continue;
             var fixedByRequest = job.Decision is not { AutoWorkers: true };
             if (!fixedByRequest && !completed.Contains(e.TaskId))

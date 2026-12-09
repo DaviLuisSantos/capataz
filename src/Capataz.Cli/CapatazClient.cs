@@ -247,6 +247,12 @@ public sealed class CapatazClient : IDisposable
     public Task<StatsReport> GetStatsAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct) =>
         SendAsync<StatsReport>(HttpMethod.Get, PeriodUrl("stats", from, to), null, ct);
 
+    public Task<PairedSet> GetPairedCandidatesAsync(string name, CancellationToken ct) =>
+        SendAsync<PairedSet>(HttpMethod.Get, $"paired/candidates?name={Uri.EscapeDataString(name)}", null, ct);
+
+    public Task<PairedReport> GetPairedReportAsync(string set, CancellationToken ct) =>
+        SendAsync<PairedReport>(HttpMethod.Get, $"paired/{Uri.EscapeDataString(set)}", null, ct);
+
     public Task<AdvisorReport> GetAdvisorReportAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct) =>
         SendAsync<AdvisorReport>(HttpMethod.Get, PeriodUrl("stats/advisor", from, to), null, ct);
 
