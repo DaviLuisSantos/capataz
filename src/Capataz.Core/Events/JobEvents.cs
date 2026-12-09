@@ -74,7 +74,8 @@ public sealed record JobCreated(
     int? Race = null,
     int? PromptTokens = null,
     bool ReproTest = false,
-    bool Scout = false);
+    bool Scout = false,
+    PairedRun? Paired = null);
 
 public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
 

@@ -17,6 +17,7 @@ public sealed class CliArgs
         ["effort"] = ["run"],
         ["from"] = ["stats"],
         ["to"] = ["stats"],
+        ["name"] = ["paired"],
     };
 
     /// <summary>Boolean flags, with the commands that accept them ("*" = all).</summary>
@@ -36,11 +37,13 @@ public sealed class CliArgs
         ["scout"] = ["run"],
         ["no-scout"] = ["run"],
         ["advisor"] = ["stats"],
+        ["now"] = ["paired"],
+        ["again"] = ["paired"],
         ["help"] = ["*"],
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "resume", "sync", "mcp", "stats", "budget", "doctor", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "resume", "sync", "mcp", "stats", "paired", "budget", "doctor", "help"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -182,6 +185,10 @@ public sealed class CliArgs
           mcp                        Run a stdio MCP server exposing Capataz tools
           stats [--from D] [--to D]  Usage and cost report (default: this month, UTC)
           stats --advisor            How often the rule advisor agreed with the choices made (same period options)
+          paired init <file>         Write a paired set from the tested changes of the past (--name <set>)
+          paired run <file>          Run every task of the set in every arm, as deferrable jobs (--now: at once;
+                                     --again: also the pairs that already have a job)
+          paired report <set|file>   Compare the arms of a paired set, task by task
           budget                     Show the monthly budget and Claude call limits
           doctor                     Check git, codex, dsh and claude
 

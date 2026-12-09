@@ -600,7 +600,8 @@ public sealed class JobService(
             Race: race,
             PromptTokens: promptTokens,
             ReproTest: reproTest,
-            Scout: scout);
+            Scout: scout,
+            Paired: request.Paired);
     }
 
     /// <summary>

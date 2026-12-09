@@ -89,6 +89,7 @@ public sealed class CliRunner(
                 "sync" => await SyncAsync(parsed, client, ct).ConfigureAwait(false),
                 "mcp" => await McpAsync(client, ct).ConfigureAwait(false),
                 "stats" => await StatsAsync(parsed, client, ct).ConfigureAwait(false),
+                "paired" => await PairedAsync(parsed, client, ct).ConfigureAwait(false),
                 "budget" => await BudgetAsync(client, ct).ConfigureAwait(false),
                 _ => Usage($"Unknown command '{parsed.Command}'."),
             };
@@ -654,6 +655,112 @@ public sealed class CliRunner(
     /// <summary>Rounded down, so a rate below the criterion never shows as having reached it.</summary>
     private static string Percent(double rate) =>
         Math.Floor(rate * 100 + 1e-9).ToString("0", CultureInfo.InvariantCulture) + "%";
+
+    private async Task<int> PairedAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 2 || args.Positionals[0] is not ("init" or "run" or "report"))
+            return Usage("Use: paired init <file> | paired run <file> | paired report <set|file>.");
+        var target = args.Positionals[1];
+        var path = Path.GetFullPath(target, WorkingDirectory);
+        if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
+            return 2;
+
+        if (args.Positionals[0] == "init")
+        {
+            if (File.Exists(path))
+                return Usage($"'{target}' already exists.");
+            var name = args.Get("name") ?? Path.GetFileNameWithoutExtension(path);
+            var candidates = await client.GetPairedCandidatesAsync(name, ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(path,
+                JsonSerializer.Serialize(candidates, new JsonSerializerOptions(Capataz.Core.CapatazJson.Options) { WriteIndented = true }), ct)
+                .ConfigureAwait(false);
+            stdout.WriteLine($"{candidates.Tasks.Count} tarefas e {candidates.Arms.Count} braços em {path}.");
+            stdout.WriteLine("Revise o arquivo (tarefas, braços, modelos e esforços) antes de 'capataz paired run'.");
+            return 0;
+        }
+
+        PairedSet? set = null;
+        if (File.Exists(path))
+            set = JsonSerializer.Deserialize<PairedSet>(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false), Capataz.Core.CapatazJson.Options)
+                ?? throw new InvalidDataException($"'{target}' is not a paired set.");
+        if (args.Positionals[0] == "report")
+        {
+            WritePaired(await client.GetPairedReportAsync(set?.Name ?? target, ct).ConfigureAwait(false));
+            return 0;
+        }
+
+        if (set is null)
+            return Usage($"'{target}' was not found.");
+        if (string.IsNullOrWhiteSpace(set.Name) || set.Arms is not { Count: > 0 } || set.Tasks is not { Count: > 0 })
+            return Usage("A paired set needs a name, at least one arm and at least one task.");
+        if (set.Arms.Select(a => a.Name).Distinct(StringComparer.Ordinal).Count() != set.Arms.Count
+            || set.Tasks.Select(t => t.Id).Distinct(StringComparer.Ordinal).Count() != set.Tasks.Count)
+            return Usage("Arm names and task ids must be unique.");
+
+        var done = args.Has("again")
+            ? []
+            : (await client.GetPairedReportAsync(set.Name, ct).ConfigureAwait(false)).Cells
+                .Select(c => (c.Task, c.Arm)).ToHashSet();
+        int started = 0, skipped = 0, refused = 0;
+        foreach (var task in set.Tasks)
+        {
+            // The arms of a task go in a random order, so none of them always gets the fresher quota.
+            foreach (var arm in set.Arms.OrderBy(_ => Random.Shared.Next()))
+            {
+                if (done.Contains((task.Id, arm.Name)))
+                {
+                    skipped++;
+                    continue;
+                }
+                try
+                {
+                    var job = await client.CreateJobAsync(new CreateJobRequest(
+                        task.Repo, task.Prompt, task.TestCommand, task.BuildCommand, [arm.Worker], task.BaseRef, null,
+                        SkipPlan: arm.SkipPlan, EscalateOnFailure: false, Question: false, Model: arm.Model, Effort: arm.Effort,
+                        Deferrable: args.Has("now") ? null : true, Paired: new PairedRun(set.Name, task.Id, arm.Name)), ct)
+                        .ConfigureAwait(false);
+                    started++;
+                    stdout.WriteLine($"{task.Id} / {arm.Name}: job {job.Id}");
+                }
+                catch (ApiException ex)
+                {
+                    refused++;
+                    stderr.WriteLine($"{task.Id} / {arm.Name}: recusado - {ex.Message}");
+                }
+            }
+        }
+
+        stdout.WriteLine($"{started} jobs criados, {skipped} pares já tinham job, {refused} recusados.");
+        if (started > 0 && !args.Has("now"))
+            stdout.WriteLine("São adiáveis: rodam um por vez, quando não houver outro job e a assinatura do braço estiver com cota ociosa.");
+        return refused > 0 ? 1 : 0;
+    }
+
+    private void WritePaired(PairedReport r)
+    {
+        var c = CultureInfo.InvariantCulture;
+        stdout.WriteLine($"Conjunto pareado {r.Set}: {r.Tasks} tarefas, {r.Pending} execuções ainda sem fim");
+        if (r.Arms.Count == 0)
+            return;
+        stdout.WriteLine("  por braço (sucesso, intervalo de Wilson, custo médio, tempo mediano):");
+        foreach (var arm in r.Arms)
+            stdout.WriteLine(string.Create(c,
+                $"    {arm.Arm}: {arm.Successes}/{arm.N}, {Percent(arm.Rate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], US$ {arm.MeanCostUsd:0.0000}, {arm.MedianSeconds:0} s{(arm.Unverified > 0 ? $", {arm.Unverified} sem teste" : "")}"));
+        if (r.Differences.Count > 0)
+        {
+            stdout.WriteLine("  diferenças pareadas A - B (IC 95% por bootstrap sobre as tarefas):");
+            foreach (var d in r.Differences)
+                stdout.WriteLine(string.Create(c,
+                    $"    {d.A} - {d.B} (n={d.Tasks}): sucesso {d.RateDiff * 100:+0;-0;0} pts [{d.RateLow * 100:+0;-0;0}, {d.RateHigh * 100:+0;-0;0}], custo US$ {d.CostDiffUsd:+0.0000;-0.0000;0.0000} [{d.CostLow:+0.0000;-0.0000;0.0000}, {d.CostHigh:+0.0000;-0.0000;0.0000}], tempo {d.SecondsDiff:+0;-0;0} s [{d.SecondsLow:+0;-0;0}, {d.SecondsHigh:+0;-0;0}]"));
+        }
+        if (r.BestArm is not null)
+        {
+            stdout.WriteLine(string.Create(c,
+                $"  nas {r.CompleteTasks} tarefas com fim em todos os braços: melhor braço {r.BestArm} {Percent(r.BestRate)}, oráculo {Percent(r.OracleRate)}, distância {r.Gap * 100:0} pts [{r.GapLow * 100:0}, {r.GapHigh * 100:0}]"));
+            if (r.CompleteTasks < 30)
+                stdout.WriteLine("  aviso: menos de 30 tarefas completas; a distância ao oráculo ainda não decide nada");
+        }
+    }
 
     private async Task<int> BudgetAsync(CapatazClient client, CancellationToken ct)
     {

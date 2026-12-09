@@ -66,6 +66,7 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IQuotaReservations>(), sp.GetRequiredService<RateLimitTelemetry>()));
         services.AddSingleton<IStatsService, StatsService>();
         services.AddSingleton<IAdvisorReportService, AdvisorReportService>();
+        services.AddSingleton<IPairedReportService, PairedReportService>();
         services.AddSingleton(sp =>
         {
             var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Lead.Executable;
