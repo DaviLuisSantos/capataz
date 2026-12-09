@@ -38,6 +38,8 @@ public static class JobEventTypes
     public const string ScoutFinished = "scout.finished";
     public const string WaveReviewed = "wave.reviewed";
     public const string JobAccepted = "job.accepted";
+    public const string JobDeferred = "job.deferred";
+    public const string JobAdmitted = "job.admitted";
     public const string JobMerged = "job.merged";
     public const string JobDiscarded = "job.discarded";
     public const string JobSyncStarted = "job.sync.started";
@@ -209,6 +211,12 @@ public sealed record JobAutoMerged(string Status, string Branch, string? Commit,
 
 /// <summary>Written first, before job.created, when the job is accepted and its preparation runs in the background.</summary>
 public sealed record JobAccepted(CreateJobRequest Request);
+
+/// <summary>A deferrable job started waiting; Reason is "busy" or "no_idle_quota".</summary>
+public sealed record JobDeferred(string Reason);
+
+/// <summary>A deferred job was let in; Reason is "idle_quota: worker" or "max_wait".</summary>
+public sealed record JobAdmitted(string Reason, long WaitedSeconds);
 
 /// <summary>Source is "ui", "cli", "mcp" or "auto".</summary>
 public sealed record JobMerged(string? Commit, string Source);

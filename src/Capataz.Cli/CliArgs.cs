@@ -32,6 +32,7 @@ public sealed class CliArgs
         ["review"] = ["run"],
         ["repro"] = ["run"],
         ["no-repro"] = ["run"],
+        ["defer"] = ["run"],
         ["scout"] = ["run"],
         ["no-scout"] = ["run"],
         ["advisor"] = ["stats"],
@@ -209,6 +210,8 @@ public sealed class CliArgs
           --repro                    Bug fix: require a test that fails on the base and passes on the fix
                                      (default: detected from the request when there is a test command)
           --no-repro                 Never run the reproduction check (not with --repro)
+          --defer                    Deferrable: wait until no other job is running and a subscription has quota
+                                     going unused, then run
           --scout                    Run a read-only scout per subtask first and hand its findings to the worker
                                      (default: the server setting; never with --race or --question)
           --no-scout                 Never run the scout (not with --scout)

@@ -86,6 +86,7 @@ export interface JobSummary {
   durationMs: number;
   createdAt: string;
   isTerminal: boolean;
+  deferred?: boolean;
   reason?: string | null;
   failureKind?: string | null;
   skipPlan?: boolean;
