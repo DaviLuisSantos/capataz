@@ -238,7 +238,7 @@ public static class JobProjection
             if (e.Type == JobEventTypes.RepairFinished)
             {
                 var rf = e.GetPayload<RepairFinished>();
-                if (rf.Rung >= 2) escalationCost += rf.CostUsd ?? 0m;
+                if (rf.Rung == 2) escalationCost += rf.CostUsd ?? 0m;
                 else repairCost += rf.CostUsd ?? 0m;
                 if (rf.Tokens is not null) repairTokens = repairTokens.Add(rf.Tokens);
                 continue;

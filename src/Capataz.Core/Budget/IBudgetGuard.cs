@@ -15,4 +15,7 @@ public interface IBudgetGuard
 
     /// <summary>Estimated cost (USD) of one more run of <paramref name="worker"/>, for reserving quota ahead of it.</summary>
     Task<decimal> EstimateCostAsync(string worker, CancellationToken ct) => Task.FromResult(0m);
+
+    /// <summary>What the paid workers (<c>Budget.MoneyWorkers</c>) cost between <paramref name="from"/> and <paramref name="to"/>.</summary>
+    Task<decimal> MoneySpentAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct) => Task.FromResult(0m);
 }

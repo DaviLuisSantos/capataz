@@ -1,5 +1,6 @@
 namespace Capataz.Core.Budget;
 
+/// <param name="BanditLambdaPerUsd">The paced cost weight of the bandit (<c>Router.Bandit.Pacing</c>); null when not paced.</param>
 public sealed record BudgetStatus(
     string Month,
     decimal MoneySpentUsd,
@@ -10,4 +11,5 @@ public sealed record BudgetStatus(
     int ClaudeCallsThisWeek,
     int? ClaudeCallsPerWeek,
     bool MoneyBlocked,
-    bool ClaudeBlocked);
+    bool ClaudeBlocked,
+    double? BanditLambdaPerUsd = null);
