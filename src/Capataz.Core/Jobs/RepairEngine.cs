@@ -545,6 +545,8 @@ public sealed class RepairEngine(
                         {
                             await workerLog.WriteAsync(line).ConfigureAwait(false);
                             PublishOutput(request, taskId, EventTypes.WorkerOutput, line);
+                            // A quota notice is read while the repair still runs, as on the subtask path.
+                            QuotaSignalParser.Report(health, workerName, route.Model, line.Text);
                             string? tripped = null;
                             if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
                             {
