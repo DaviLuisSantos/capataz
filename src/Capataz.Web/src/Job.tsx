@@ -681,7 +681,7 @@ function FinalCard({ j, merge, sync, executing, discardErr, onDiff, onSync, onEx
     return (
       <div class="card b-run run-bar" role="group" aria-label="Pedido em andamento">
         <span class="typing-dots" aria-hidden="true"><i /><i /><i /></span>
-        <span class="t-run">{j.status === 'preparing' ? 'preparando o repositório' : j.status === 'planning' ? 'planejando' : 'rodando'}</span>
+        <span class="t-run">{j.deferred ? 'aguardando cota ociosa' : j.status === 'preparing' ? 'preparando o repositório' : j.status === 'planning' ? 'planejando' : 'rodando'}</span>
         <span class="mono muted"><Elapsed since={j.createdAt} /></span>
         <span class="mono muted">{cost}</span>
         <span class="grow" />

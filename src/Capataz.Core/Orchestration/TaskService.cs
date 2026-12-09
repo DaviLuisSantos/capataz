@@ -171,9 +171,15 @@ public sealed class CapatazInitializer(
     /// <summary>Job ids marked as interrupted during <see cref="InitializeAsync"/>.</summary>
     public IReadOnlyList<string> InterruptedJobIds => _interruptedJobIds;
 
+    private readonly List<string> _deferredJobIds = [];
+
+    /// <summary>Deferrable jobs found still waiting during <see cref="InitializeAsync"/>; they are not failed.</summary>
+    public IReadOnlyList<string> DeferredJobIds => _deferredJobIds;
+
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         _interruptedJobIds.Clear();
+        _deferredJobIds.Clear();
         await using (var db = await dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
         {
             await db.Database.MigrateAsync(ct).ConfigureAwait(false);
@@ -223,6 +229,11 @@ public sealed class CapatazInitializer(
                 repos.Add(job.RepoPath);
             if (job.IsTerminal)
                 continue;
+            if (job.Deferred)
+            {
+                _deferredJobIds.Add(jobId);
+                continue;
+            }
 
             var completed = job.Subtasks.Where(s => s.Status == SubtaskStatus.Succeeded).Select(s => s.Id).ToList();
             await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(InterruptedReason, completed),

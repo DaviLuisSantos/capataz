@@ -82,6 +82,8 @@ public sealed class CapatazOptions
 
     public LeadOptions Lead { get; set; } = new();
 
+    public AdmissionOptions Admission { get; set; } = new();
+
     public RepairOptions Repair { get; set; } = new();
 
     public ClaudeWorkerOptions ClaudeWorker { get; set; } = new();
@@ -505,6 +507,16 @@ public sealed class ModelPrice
 
     public DayOfWeek[] PeakDays { get; set; } =
         [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday];
+}
+
+/// <summary>The wait of a job created with <c>deferrable</c>.</summary>
+public sealed class AdmissionOptions
+{
+    /// <summary>Seconds between two looks at the quotas and at the running jobs.</summary>
+    public int PollSeconds { get; set; } = 120;
+
+    /// <summary>A deferred job that waited this long runs as soon as no other job is running. 0 = it waits for idle quota forever.</summary>
+    public double MaxWaitHours { get; set; } = 24;
 }
 
 public sealed class LeadOptions

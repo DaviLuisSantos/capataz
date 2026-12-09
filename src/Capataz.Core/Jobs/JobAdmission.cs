@@ -1,0 +1,93 @@
+using Capataz.Core.Events;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Jobs;
+
+public sealed record AdmissionDecision(bool Admit, string Reason);
+
+/// <summary>
+/// Holds a deferrable job until running it costs nothing that would be used otherwise: no other job is running and a
+/// subscription it may use is under the pace of every one of its windows (quota that would be lost at the reset). One
+/// deferred job is let in at a time. A job that waited <see cref="AdmissionOptions.MaxWaitHours"/> is let in anyway.
+/// </summary>
+public sealed class JobAdmission(IRouteSignals signals, IOptions<CapatazOptions> options, TimeProvider? time = null)
+{
+    public const string Busy = "busy", NoIdleQuota = "no_idle_quota", IdleQuota = "idle_quota", MaxWait = "max_wait";
+
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly object _gate = new();
+    private readonly HashSet<string> _waiting = new(StringComparer.Ordinal);
+
+    public int Waiting
+    {
+        get { lock (_gate) return _waiting.Count; }
+    }
+
+    /// <param name="allowed">The workers the request names; empty when any may be used.</param>
+    /// <param name="busy">Another job is preparing or running.</param>
+    public static AdmissionDecision Decide(
+        IReadOnlyList<QuotaSignal> quotas, IReadOnlyList<string> allowed, bool busy, TimeSpan waited, AdmissionOptions options)
+    {
+        // Never beside another job: an interactive one is not slowed down, and deferred ones go one at a time.
+        if (busy)
+            return new(false, Busy);
+        var idle = quotas.FirstOrDefault(q => q.UnderPace
+            && (allowed.Count == 0 || allowed.Contains(q.Worker, StringComparer.OrdinalIgnoreCase)));
+        if (idle is not null)
+            return new(true, $"{IdleQuota}: {idle.Worker}");
+        return options.MaxWaitHours > 0 && waited >= TimeSpan.FromHours(options.MaxWaitHours)
+            ? new(true, MaxWait)
+            : new(false, NoIdleQuota);
+    }
+
+    /// <summary>
+    /// Returns the reason the job was let in. <paramref name="running"/> counts the jobs in the host, the waiting ones
+    /// included; <paramref name="onWaiting"/> is called once, with the reason of the first refusal.
+    /// </summary>
+    public async Task<string> WaitAsync(
+        string jobId, string repoPath, IReadOnlyList<string> allowed, DateTimeOffset since, Func<int> running,
+        Func<string, Task> onWaiting, CancellationToken ct)
+    {
+        var settings = options.Value.Admission;
+        lock (_gate)
+            _waiting.Add(jobId);
+        try
+        {
+            var told = false;
+            while (true)
+            {
+                IReadOnlyList<QuotaSignal> quotas;
+                try
+                {
+                    quotas = (await signals.GetAsync(repoPath, ct).ConfigureAwait(false)).Quotas;
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    quotas = [];
+                }
+
+                AdmissionDecision decision;
+                lock (_gate)
+                {
+                    decision = Decide(quotas, allowed, running() - _waiting.Count > 0, _time.GetUtcNow() - since, settings);
+                    // Leaves the waiting set inside the lock: the next one to look already sees this job as running.
+                    if (decision.Admit)
+                        _waiting.Remove(jobId);
+                }
+                if (decision.Admit)
+                    return decision.Reason;
+                if (!told)
+                {
+                    told = true;
+                    await onWaiting(decision.Reason).ConfigureAwait(false);
+                }
+                await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, settings.PollSeconds)), _time, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            lock (_gate)
+                _waiting.Remove(jobId);
+        }
+    }
+}

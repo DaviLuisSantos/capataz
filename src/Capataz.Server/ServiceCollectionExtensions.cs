@@ -290,6 +290,7 @@ public static class ServiceCollectionExtensions
                 sp.GetService<IRaceTieJudge>());
         });
         services.AddSingleton<JobRunnerHost>();
+        services.AddSingleton<JobAdmission>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, sp.GetRequiredService<IWorkerCatalog>(),
             sp.GetService<IBudgetGuard>(), sp.GetService<IRouteSignals>(), sp.GetRequiredService<IModelPolicy>(),
@@ -377,6 +378,19 @@ internal sealed class JobRunnerHostedService(
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        foreach (var jobId in initializer.DeferredJobIds)
+        {
+            try
+            {
+                if (await jobService.ReadmitAsync(jobId, cancellationToken).ConfigureAwait(false))
+                    logger.LogInformation("Deferred job {JobId} is waiting for idle quota again", jobId);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Could not put deferred job {JobId} back in the wait", jobId);
+            }
+        }
+
         if (!options.Value.AutoResumeInterrupted || initializer.InterruptedJobIds.Count == 0)
             return;
 
