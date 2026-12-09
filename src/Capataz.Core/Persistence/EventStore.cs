@@ -30,6 +30,21 @@ public interface IEventStore
 
     /// <summary>Events of the given types with from &lt;= OccurredAt &lt; to, in global id order.</summary>
     Task<IReadOnlyList<TaskEvent>> ReadByTypesAsync(IReadOnlyCollection<string> types, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default);
+
+    /// <summary>
+    /// The latest events (newest first, at most <paramref name="max"/>) of <paramref name="type"/> since
+    /// <paramref name="from"/> whose JSON payload contains <paramref name="fragment"/> verbatim.
+    /// </summary>
+    async Task<IReadOnlyList<TaskEvent>> FindByPayloadAsync(
+        string type, string fragment, DateTimeOffset from, int max, CancellationToken ct = default)
+    {
+        var events = await ReadByTypesAsync([type], from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+        return events
+            .Where(e => e.Payload.GetRawText().Contains(fragment, StringComparison.Ordinal))
+            .OrderByDescending(e => e.Id)
+            .Take(max)
+            .ToList();
+    }
 }
 
 public sealed record EventScope(string JobId, string? SubtaskId);
@@ -220,6 +235,19 @@ public sealed class SqliteEventStore(IDbContextFactory<CapatazDbContext> factory
             .ToListAsync(ct).ConfigureAwait(false);
         // DateTimeOffset comparisons are not reliably translated by the SQLite provider; filter in memory.
         return rows.Where(r => r.OccurredAt >= from && r.OccurredAt < to).Select(ToEvent).ToList();
+    }
+
+    public async Task<IReadOnlyList<TaskEvent>> FindByPayloadAsync(
+        string type, string fragment, DateTimeOffset from, int max, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var rows = await db.Events.AsNoTracking()
+            .Where(x => x.Type == type && x.Payload.Contains(fragment))
+            .OrderByDescending(x => x.Id)
+            .Take(max)
+            .ToListAsync(ct).ConfigureAwait(false);
+        // DateTimeOffset comparisons are not reliably translated by the SQLite provider; filter in memory.
+        return rows.Where(r => r.OccurredAt >= from).Select(ToEvent).ToList();
     }
 
     private static TaskEvent ToEvent(EventRecord r)

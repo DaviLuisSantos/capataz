@@ -22,7 +22,11 @@ public sealed record LeadRequest(
     string? Signals = null,
     bool ReproTest = false,
     Func<string, ValueTask>? OnLine = null,
-    string? Memory = null);
+    string? Memory = null,
+    bool OutOfTurns = false);
 
-/// <summary>A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why.</summary>
-public sealed record LeadResult(Plan? Plan, string? Error, LeadUsage Usage);
+/// <summary>
+/// A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why. <see cref="HitMaxTurns"/>:
+/// the lead ran out of turns before answering.
+/// </summary>
+public sealed record LeadResult(Plan? Plan, string? Error, LeadUsage Usage, bool HitMaxTurns = false);
