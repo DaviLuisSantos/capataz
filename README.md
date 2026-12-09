@@ -42,6 +42,10 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 | `Capataz:ContextMaxChars` | `60000` | Size limit of the earlier conversation sent with a continuation (see "Conversation context") |
 | `Capataz:DirectAnswer` | `true` | Answer questions in the repository folder when the worker allows it (see "Direct answer") |
 | `Capataz:Workers` | built-in | Worker catalog (see "Workers") |
+| `Capataz:TestGuard` | `true` | Protects verification from tampered tests: existing tests a worker modified or deleted are restored from the base commit before the build/tests run, and added `skip`s or removed asserts are flagged (`tests.guarded` event) |
+| `Capataz:InterruptGraceSeconds` | `5` | On cancel or timeout a process is interrupted (Ctrl+C / SIGINT) and given this long to exit by itself before its tree is killed (`0` = kill at once) |
+| `Capataz:CircuitBreaker:QuotaExhaustedMaxSeconds` | `18000` | Upper bound of the circuit opening after a quota exhaustion (the cooldown is the reset time the provider reported, never longer than this) |
+| `Capataz:Budget:SubscriptionWindowThreshold` | `0.95` | Fraction of a subscription window (5 h / weekly) above which the budget guard stops routing to that worker |
 
 Data directory layout: `capataz.db` (event log), `logs/{taskId}.jsonl` (raw worker stdout),
 `logs/{taskId}.stderr.log`, `worktrees/{taskId}` and `verify/{taskId}` (both removed when the task ends), and

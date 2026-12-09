@@ -23,6 +23,8 @@ public static class EventTypes
     public const string DependenciesSynced = "dependencies.synced";
     public const string VerifyStarted = "verify.started";
     public const string VerifyFinished = "verify.finished";
+    /// <summary>Existing tests the worker changed were restored from the base before verifying, or tampering was found.</summary>
+    public const string TestsGuarded = "tests.guarded";
     public const string TaskCompleted = "task.completed";
     public const string TaskFailed = "task.failed";
     public const string TaskCancelled = "task.cancelled";
@@ -99,6 +101,8 @@ public sealed record VerifyFinished(
     bool TimedOut,
     long DurationMs,
     IReadOnlyList<string> OutputTail);
+
+public sealed record TestsGuarded(IReadOnlyList<string> Restored, IReadOnlyList<string> Findings);
 
 public sealed record TaskCompleted(bool Approved, bool Verified = true, string? Warning = null, bool NoChanges = false, string? Partial = null);
 

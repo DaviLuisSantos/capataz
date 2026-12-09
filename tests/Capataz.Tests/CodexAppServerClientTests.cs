@@ -50,6 +50,7 @@ public class CodexAppServerClientTests
             case 'turn/start':
               log('turns.txt', JSON.stringify(msg.params));
               out(withId(3, msg.id));
+              if (flag('account.flag')) out(JSON.stringify({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 100, resetsAt: 1900000000 } } } }));
               if (flag('hang.flag')) break;
               if (flag('approval.flag')) {
                 out(JSON.stringify({ id: 'srv-1', method: 'item/commandExecution/requestApproval', params: { threadId: msg.params.threadId, command: 'x' } }));
@@ -123,6 +124,24 @@ public class CodexAppServerClientTests
         Assert.Equal(2, Lines(dir, "threads.txt").Length);
         Assert.Contains(seen, l => l.Contains("\"method\":\"item/started\"") && l.Contains("commandExecution"));
         Assert.Contains(seen, l => l.Contains("\"method\":\"turn/completed\""));
+    }
+
+    [Fact]
+    public async Task Account_rate_limit_notifications_without_a_thread_reach_onLine()
+    {
+        using var dir = new TempDir("capataz-appsrv");
+        var exe = await WriteFakeAsync(dir);
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "account.flag"), "");
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        var seen = new List<string>();
+
+        var result = await RunAsync(client, dir.Path, lines: seen);
+
+        Assert.True(result.Completed);
+        var line = Assert.Single(seen, l => l.Contains("account/rateLimits/updated") && l.Contains("1900000000"));
+        var signal = QuotaSignalParser.TryParse(line);
+        Assert.NotNull(signal);
+        Assert.Equal(FailureClass.QuotaExhausted, signal.Class);
     }
 
     [Fact]

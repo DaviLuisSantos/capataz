@@ -177,7 +177,8 @@ public sealed class DirectAnswerer(
 
         var failureClass = FailureClassifier.Classify(failure, timedOut).Class;
         var canHealthRecord = FailureClassifier.PunishesHealth(failureClass);
-        if (canHealthRecord)
+        // A quota exhaustion does not punish the health score, but the worker's circuit still has to open.
+        if (canHealthRecord || failureClass == FailureClass.QuotaExhausted)
             health?.RecordFailure(worker.Name, failure, route.Model);
 
         await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(failure)).ConfigureAwait(false);

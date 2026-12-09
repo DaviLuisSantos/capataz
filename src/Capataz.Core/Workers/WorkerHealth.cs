@@ -1,3 +1,4 @@
+using Capataz.Core.Budget;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -23,6 +24,9 @@ public interface IWorkerHealth
     bool TryAcquire(string worker, string? model = null);
     void RecordSuccess(string worker, string? model = null);
     void RecordFailure(string worker, string reason, string? model = null);
+
+    /// <summary>A quota notice read from the worker's output (see <see cref="QuotaSignalParser"/>).</summary>
+    void RecordQuotaSignal(string worker, QuotaFailureSignal signal, string? model = null) { }
 }
 
 /// <summary>
@@ -53,15 +57,18 @@ public sealed class WorkerHealthTracker : IWorkerHealth
     private readonly IOptions<CapatazOptions>? _options;
     private readonly TimeProvider _time;
     private readonly IHealthStore? _store;
+    private readonly RateLimitTelemetry? _telemetry;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Circuit> _circuits = new(StringComparer.OrdinalIgnoreCase);
 
     public WorkerHealthTracker(
-        IOptions<CapatazOptions>? options = null, TimeProvider? time = null, IHealthStore? store = null)
+        IOptions<CapatazOptions>? options = null, TimeProvider? time = null, IHealthStore? store = null,
+        RateLimitTelemetry? telemetry = null)
     {
         _options = options;
         _time = time ?? TimeProvider.System;
         _store = store;
+        _telemetry = telemetry;
 
         var now = _time.GetUtcNow();
         foreach (var open in store?.Load() ?? [])
@@ -196,6 +203,10 @@ public sealed class WorkerHealthTracker : IWorkerHealth
                     Fail(GetOrCreate(quota), reason, failure.RetryAfter, fatal: true, now, cfg);
                     Persist(now);
                     break;
+                case FailureClass.QuotaExhausted:
+                    OpenQuota(GetOrCreate(quota), worker, reason, resetsAt: null, retryAfter: null, now, cfg);
+                    Persist(now);
+                    break;
                 case FailureClass.TransientInfra:
                     Fail(GetOrCreate(execution), reason, failure.RetryAfter, fatal: false, now, cfg);
                     break;
@@ -203,11 +214,83 @@ public sealed class WorkerHealthTracker : IWorkerHealth
         }
     }
 
+    public void RecordQuotaSignal(string worker, QuotaFailureSignal signal, string? model = null)
+    {
+        var cfg = Config;
+        if (!cfg.Enabled || string.IsNullOrWhiteSpace(worker) || signal is null)
+            return;
+        if (signal.Class is not (FailureClass.RateLimited or FailureClass.QuotaExhausted))
+            return;
+
+        var (_, quota) = Keys(worker, model);
+        var now = _time.GetUtcNow();
+        lock (_gate)
+        {
+            if (signal.Class == FailureClass.RateLimited)
+            {
+                var wait = signal.RetryAfter;
+                if (wait is null && signal.ResetsAt is { } at && at > now)
+                    wait = at - now;
+                Throttle(GetOrCreate(quota), signal.Reason, wait, now, cfg);
+            }
+            else
+            {
+                OpenQuota(GetOrCreate(quota), worker, signal.Reason, signal.ResetsAt, signal.RetryAfter, now, cfg);
+                Persist(now);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Opens the quota circuit until the window renews: the reset the signal names, else the nearest 5h/7d reset the
+    /// provider reported, else the fatal cooldown. Never longer than <c>QuotaExhaustedMaxSeconds</c>.
+    /// </summary>
+    private void OpenQuota(
+        Circuit circuit, string worker, string reason, DateTimeOffset? resetsAt, TimeSpan? retryAfter,
+        DateTimeOffset now, CircuitBreakerOptions cfg)
+    {
+        circuit.State = StateOf(circuit, now);
+        circuit.ConsecutiveFailures++;
+        circuit.LastReason = reason;
+        circuit.LastFailureAt = now;
+        Count(circuit, failed: true, now, cfg);
+
+        var wait = (resetsAt is { } at && at > now ? at - now : (TimeSpan?)null)
+            ?? retryAfter
+            ?? NearestReset(worker, now)
+            ?? Ceiling(cfg);
+        var max = TimeSpan.FromSeconds(Math.Max(1, cfg.QuotaExhaustedMaxSeconds));
+        var until = now + (wait < max ? wait : max);
+        if (!(circuit.BlockedUntil >= until))
+            circuit.BlockedUntil = until;
+
+        circuit.State = CircuitState.Open;
+        circuit.Fatal = true;
+        circuit.ConsecutiveOpens++;
+        circuit.HalfOpenSuccesses = 0;
+    }
+
+    /// <summary>The closest future reset (5h or 7d) of the worker's quota source, from the live telemetry.</summary>
+    private TimeSpan? NearestReset(string worker, DateTimeOffset now)
+    {
+        var source = WorkerDefaults.Resolve(worker, _options?.Value ?? new CapatazOptions()).QuotaSource;
+        if (_telemetry is null || source is null || _telemetry.Latest(source) is not { } snapshot)
+            return null;
+
+        TimeSpan? best = null;
+        foreach (var reset in new[] { snapshot.FiveHourResetsAt, snapshot.SevenDayResetsAt })
+        {
+            if (reset is { } at && at > now && (best is null || at - now < best))
+                best = at - now;
+        }
+        return best;
+    }
+
     /// <summary>
     /// Fatal provider/account failures (empty balance, bad key, unauthorized, missing CLI) open the circuit on the very first failure.
     /// </summary>
     public static bool IsImmediateFailure(string? reason) =>
-        FailureClassifier.Classify(reason).Class == FailureClass.ProviderAuthOrBilling;
+        FailureClassifier.Classify(reason).Class is FailureClass.ProviderAuthOrBilling or FailureClass.QuotaExhausted;
 
     /// <summary>True when the failure reflects provider/runner health (timeout, rate limit, auth, quota, crash).</summary>
     public static bool IsHealthFailure(string? reason, bool timedOut) =>

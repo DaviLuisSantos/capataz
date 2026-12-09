@@ -7,6 +7,8 @@ public enum FailureClass
 {
     None, UserCodeFailure, StuckOrMaxSteps, NoChanges, PermissionDenied, ContextOverflow,
     RateLimited, TransientInfra, ProviderAuthOrBilling, InvalidRequest,
+    /// <summary>The subscription window or credit is used up until it renews (hours), unlike a short rate limit.</summary>
+    QuotaExhausted,
 }
 
 public sealed record ClassifiedFailure(FailureClass Class, TimeSpan? RetryAfter = null);
@@ -18,7 +20,14 @@ public sealed record ClassifiedFailure(FailureClass Class, TimeSpan? RetryAfter 
 public static partial class FailureClassifier
 {
     private static readonly string[] AuthOrBilling =
-        ["insufficient balance", "insufficient_quota", "billing", "invalid api key", "auth_failed", "unauthorized", "not found on PATH"];
+        ["billing", "invalid api key", "auth_failed", "unauthorized", "not found on PATH"];
+
+    /// <summary>The account's balance, spend cap or subscription window is used up: it comes back by itself or by a top-up, not by retrying.</summary>
+    private static readonly string[] Quota =
+    [
+        "billing_error", "account_on_hold", "enforced_spend_limit_reached", "spend limit",
+        "insufficient balance", "sem saldo", WorkerFailures.OutOfCredit,
+    ];
 
     private static readonly string[] Overflow = ["context_length_exceeded", "context window", "prompt is too long"];
 
@@ -44,6 +53,10 @@ public static partial class FailureClassifier
         return new ClassifiedFailure(failure, PunishesHealth(failure) ? ParseRetryAfter(reason) : null);
     }
 
+    /// <summary>
+    /// <see cref="FailureClass.QuotaExhausted"/> is not here: it belongs to the account, not to the model, and the
+    /// circuit breaker opens it through its own path.
+    /// </summary>
     public static bool PunishesHealth(FailureClass c) =>
         c is FailureClass.RateLimited or FailureClass.TransientInfra or FailureClass.ProviderAuthOrBilling;
 
@@ -93,6 +106,11 @@ public static partial class FailureClassifier
             return FailureClass.ContextOverflow;
 
         var status = HttpStatus().Match(reason) is { Success: true } m ? m.Groups[1].Value : null;
+        // Before the auth check: "billing_error" is the account's quota, not a bad key.
+        if (Has(reason, Quota) || WorkerFailures.SaysOutOfCredit(reason)
+            || (status is "429" && reason.Contains("enforced_spend_limit", StringComparison.OrdinalIgnoreCase)
+                && ParseRetryAfter(reason) is null))
+            return FailureClass.QuotaExhausted;
         if (status is "401" or "402" or "403" || Has(reason, AuthOrBilling))
             return FailureClass.ProviderAuthOrBilling;
         if (status is "429" || reason.Contains("rate limit", StringComparison.OrdinalIgnoreCase))

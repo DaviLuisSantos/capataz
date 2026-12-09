@@ -435,6 +435,23 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
             return;
 
         var threadId = ThreadIdOf(method, p);
+        if (threadId is null && method.StartsWith("account/", StringComparison.Ordinal))
+        {
+            // Account-level notices (rate limits) carry no thread: hand them to every active turn.
+            foreach (var active in conn.Turns.Values)
+            {
+                try
+                {
+                    await active.OnLine(line).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    log?.LogDebug(e, "codex app-server: account callback failed");
+                }
+            }
+            return;
+        }
+
         if (threadId is null || !conn.Turns.TryGetValue(threadId, out var state))
             return;
 
