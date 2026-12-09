@@ -461,6 +461,9 @@ public sealed class JobService(
                 Plan = !skipPlan,
                 AutoWorkers = given is null,
                 Exit = ClaudeRouter.ExitOf(question, !skipPlan),
+                // A draw only counts when it is what decided between the lead and the direct run.
+                PlanTrial = route.PlanTrial is { } trial && askedSkipPlan is null && !question
+                    && (trial.Arm == PlanTrial.Direct) == skipPlan ? trial : null,
             };
         }
         else if (!racing && (model is not null || effort is not null))
@@ -678,7 +681,7 @@ public sealed class JobService(
         var decision = new RouteDecision(question, worker, null, advice.Effort,
             advice.Exit == "plan" && !entry.Direct, RouteReasons.Advisor, RouteReasons.Advisor, autoWorkers);
         // The same rule as for a routed change: a cheap worker always gets a plan.
-        return ClaudeRouter.WithPlanForCheapWorker(decision, routing, entry);
+        return ClaudeRouter.WithPlanForCheapWorker(decision, routing, entry, Random.Shared);
     }
 
     /// <summary>The integration branch a continuation of <paramref name="previous"/> builds on, if it builds on one.</summary>

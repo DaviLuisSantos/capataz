@@ -102,7 +102,7 @@ public sealed class ClaudeRouter(
                 request.Candidates, request.ForceClaude, RouteReasons.Router),
             ct).ConfigureAwait(false);
         decision = decision with { Worker = choice.Route.Worker, Model = choice.Route.Model, Effort = choice.Route.Effort };
-        decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker));
+        decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker), Random.Shared);
         return decision with { Usage = usage, Exit = ExitOf(decision.Question, decision.Plan) };
     }
 
@@ -340,11 +340,24 @@ public sealed class ClaudeRouter(
     /// 25/11/2026, the cheap worker alone did the literal minimum, while the lead explored the base, found what was
     /// still missing and wrote one precise subtask (it keeps small jobs as one).
     /// </summary>
-    public static RouteDecision WithPlanForCheapWorker(RouteDecision decision, RouterOptions options, WorkerEntry worker) =>
-        options.PlanForCheapWorkers && !decision.Question && !decision.Plan
-            && (worker.NeedsPlan || options.PlanForWorkers.Any(w => Is(w, decision.Worker)))
-            ? decision with { Plan = true }
-            : decision;
+    /// <remarks>
+    /// With <paramref name="rng"/> and <see cref="RouterOptions.PlanTrialRate"/> above 0, that share of those changes
+    /// stays direct, and the draw is recorded either way. Without it the rule is applied as it is.
+    /// </remarks>
+    public static RouteDecision WithPlanForCheapWorker(
+        RouteDecision decision, RouterOptions options, WorkerEntry worker, Random? rng = null)
+    {
+        if (!options.PlanForCheapWorkers || decision.Question || decision.Plan
+            || !(worker.NeedsPlan || options.PlanForWorkers.Any(w => Is(w, decision.Worker))))
+            return decision;
+
+        var rate = Math.Clamp(options.PlanTrialRate, 0, 1);
+        if (rng is null || rate <= 0)
+            return decision with { Plan = true };
+        return rng.NextDouble() < rate
+            ? decision with { PlanTrial = new PlanTrial(PlanTrial.Direct, rate) }
+            : decision with { Plan = true, PlanTrial = new PlanTrial(PlanTrial.Lead, 1 - rate) };
+    }
 
     /// <summary>
     /// Reads the final JSON of `claude -p --output-format json` and sanitizes the decision. Null (with
