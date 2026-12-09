@@ -46,7 +46,7 @@ public class RaceArbiterTests
     private static string Branch(string jobId, int i) => JobScheduler.BranchName(jobId, RaceRoster.SubtaskId(i));
 
     [Fact]
-    public async Task Without_a_winner_nothing_is_deleted()
+    public async Task Without_a_winner_every_existing_branch_is_deleted()
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync(2, Failing);
@@ -62,11 +62,14 @@ public class RaceArbiterTests
         Assert.Null(outcome.WinnerId);
         Assert.Null(outcome.WinnerReview);
         Assert.Equal(RaceStatuses.NoWinner, outcome.Finished.Reason);
-        Assert.Empty(outcome.Finished.DiscardedBranches);
+        var expected = new List<string>();
+        if (before[0]) expected.Add(Branch(jobId, 1));
+        if (before[1]) expected.Add(Branch(jobId, 2));
+        Assert.Equal(expected, outcome.Finished.DiscardedBranches);
         Assert.Equal([RaceStatuses.NoChanges, RaceStatuses.NotRun], outcome.Finished.Entries.Select(e => e.Status));
         Assert.NotNull(outcome.Finished.Entries[1].Detail);
-        Assert.Equal(before[0], await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 1)));
-        Assert.Equal(before[1], await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 2)));
+        Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 1)));
+        Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 2)));
         var written = (await h.JobStreamEventsAsync(jobId)).Single(e => e.Type == JobEventTypes.RaceFinished).GetPayload<RaceFinished>();
         Assert.Null(written.Winner);
     }
@@ -111,7 +114,7 @@ public class RaceArbiterTests
     }
 
     [Fact]
-    public async Task When_every_branch_fails_the_tests_there_is_no_winner_and_the_branches_stay()
+    public async Task When_every_branch_fails_the_tests_there_is_no_winner_and_the_branches_are_deleted()
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync(2, Writer("fake-a", "a.txt"), Writer("fake-b", "b.txt"));
@@ -122,9 +125,9 @@ public class RaceArbiterTests
         Assert.Null(outcome.WinnerId);
         Assert.Equal(RaceStatuses.NoWinner, outcome.Finished.Reason);
         Assert.All(outcome.Finished.Entries, e => Assert.Equal(RaceStatuses.FailedTests, e.Status));
-        Assert.Empty(outcome.Finished.DiscardedBranches);
-        Assert.True(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 1)));
-        Assert.True(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 2)));
+        Assert.Equal([Branch(jobId, 1), Branch(jobId, 2)], outcome.Finished.DiscardedBranches);
+        Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 1)));
+        Assert.False(await h.Worktrees.BranchExistsAsync(repo.Path, Branch(jobId, 2)));
     }
 
     [Fact]

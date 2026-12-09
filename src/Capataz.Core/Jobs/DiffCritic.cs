@@ -15,7 +15,8 @@ public sealed record CriticRequest(
     string Prompt,
     string Diff,
     string ExecutedWorker,
-    string? Branch = null);
+    string? Branch = null,
+    IReadOnlyList<string>? ModifiedTests = null);
 
 public interface IDiffCritic
 {
@@ -319,6 +320,15 @@ public sealed class DiffCritic(
         sb.AppendLine("## Original request");
         sb.AppendLine(request.Prompt.Trim());
         sb.AppendLine();
+        if (request.ModifiedTests is { Count: > 0 } modified)
+        {
+            sb.AppendLine("## Existing tests were changed");
+            sb.AppendLine("The agent modified or deleted tests that already existed:");
+            foreach (var test in modified)
+                sb.AppendLine($"- {test}");
+            sb.AppendLine("Report this as a 'blocking' finding unless the original request justifies changing those tests.");
+            sb.AppendLine();
+        }
         sb.AppendLine("## Diff");
         sb.AppendLine("```diff");
         sb.AppendLine(diff);

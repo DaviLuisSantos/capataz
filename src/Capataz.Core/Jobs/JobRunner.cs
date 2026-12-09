@@ -668,27 +668,36 @@ public sealed class JobRunner(
         if (!string.IsNullOrWhiteSpace(job.TestCommand))
         {
             var testCommand = job.TestCommand!;
-            // The race winner's tip, integrated as is, was already tested with this command.
-            var verification = priorVerification is { Result.Passed: true } prior
-                && string.Equals(prior.Commit, commit, StringComparison.OrdinalIgnoreCase)
-                    ? await verifier.ReuseAsync(jobId, commit, testCommand, prior.Result).ConfigureAwait(false)
-                    : await verifier.VerifyAsync(jobId, job.RepoPath, commit, testCommand, ct).ConfigureAwait(false);
-            if (verification.Cancelled || ct.IsCancellationRequested)
+            // A skipped test or a removed assertion goes to repair; an existing test the workers changed is verified as it
+            // was in the base.
+            var (overlay, tamper) = await GuardTestsAsync(jobId, job, commit, ct).ConfigureAwait(false);
+            // The race winner's tip, integrated as is, was already tested with this command: without an overlay.
+            VerificationResult? verification = null;
+            if (tamper is null)
+            {
+                verification = priorVerification is { Result.Passed: true } prior
+                    && overlay is null
+                    && string.Equals(prior.Commit, commit, StringComparison.OrdinalIgnoreCase)
+                        ? await verifier.ReuseAsync(jobId, commit, testCommand, prior.Result).ConfigureAwait(false)
+                        : await verifier.VerifyAsync(jobId, job.RepoPath, commit, testCommand, ct, overlay).ConfigureAwait(false);
+            }
+            if (verification?.Cancelled == true || ct.IsCancellationRequested)
             {
                 await AppendCancelledAsync(jobId, result.Completed, shutdown).ConfigureAwait(false);
                 return;
             }
 
-            if (!verification.Passed)
+            if (tamper is not null || verification is { Passed: false })
             {
+                IReadOnlyList<string> failureTail = tamper is not null ? [tamper] : verification!.OutputTail;
                 var request = new RepairRequest(
                     jobId, null, RepairKind.IntegrationTest, job.RepoPath, branch, originalPrompt, defaultWorker, testCommand,
-                    [], verification.OutputTail, [], null);
+                    [], failureTail, [], null, BaseCommit: job.BaseCommit);
                 var repair = await repairEngine.RepairAsync(request, logger, ct).ConfigureAwait(false);
                 if (!repair.Succeeded || repair.Commit is null)
                 {
                     await FailNeedsHumanAsync(jobId, job, result.Completed, "integration tests failed and could not be repaired",
-                        repair.LastOutput.Count > 0 ? repair.LastOutput : verification.OutputTail).ConfigureAwait(false);
+                        repair.LastOutput.Count > 0 ? repair.LastOutput : failureTail).ConfigureAwait(false);
                     return;
                 }
 
@@ -754,6 +763,66 @@ public sealed class JobRunner(
 
         await AppendAsync(jobId, JobEventTypes.JobCompleted,
             new JobCompleted(false, result.Completed, result.Branches, branch, commit)).ConfigureAwait(false);
+    }
+
+    /// <summary>The predicate that tells which paths of the repository are tests (its own patterns, else the defaults).</summary>
+    private static Func<string, bool> TestMatcher(string repoPath)
+    {
+        try
+        {
+            return TestFilePatterns.Matcher(RepoConfig.Load(repoPath)?.TestFilePatterns);
+        }
+        catch (InvalidDataException)
+        {
+            return TestFilePatterns.Matcher(null);
+        }
+    }
+
+    /// <summary>
+    /// Looks at what the job changed in its tests (job base to <paramref name="commit"/>). Returns the overlay that brings
+    /// the existing tests back to the base for the verification, and the reason when a test was switched off or lost an
+    /// assertion. Writes tests.guarded when it finds anything; a failure of the inspection only turns the guard off.
+    /// </summary>
+    private async Task<(TestOverlay? Overlay, string? Tamper)> GuardTestsAsync(
+        string jobId, JobCreated job, string commit, CancellationToken ct)
+    {
+        if (!options.Value.TestGuard)
+            return (null, null);
+        try
+        {
+            var report = await TestGuard.InspectAsync(
+                worktrees, job.RepoPath, job.BaseCommit, commit, TestMatcher(job.RepoPath), ct).ConfigureAwait(false);
+            var overlay = report.Overlay(job.BaseCommit);
+            if (overlay is null && !report.Tampered)
+                return (null, null);
+
+            await AppendAsync(jobId, EventTypes.TestsGuarded,
+                new TestsGuarded(overlay?.RestorePaths ?? [], [.. report.Findings.Select(f => $"{f.File}: {f.Kind}")])).ConfigureAwait(false);
+            return (overlay, report.Tampered ? TestGuard.Describe(report) : null);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Job {JobId}: the test guard could not inspect the integration", jobId);
+            return (null, null);
+        }
+    }
+
+    /// <summary>The existing tests the branch modified or deleted since the job's base, for the critic; null when there are none.</summary>
+    private async Task<IReadOnlyList<string>?> ModifiedTestsAsync(JobCreated job, string branch, CancellationToken ct)
+    {
+        if (!options.Value.TestGuard)
+            return null;
+        try
+        {
+            var report = await TestGuard.InspectAsync(
+                worktrees, job.RepoPath, job.BaseCommit, branch, TestMatcher(job.RepoPath), ct).ConfigureAwait(false);
+            return report.TouchesExistingTests ? [.. report.ModifiedTests, .. report.DeletedTests] : null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not list the tests that branch {Branch} modified", branch);
+            return null;
+        }
     }
 
     /// <summary>A passed run of the test command made elsewhere (by the repair engine), with its last output.</summary>
@@ -875,8 +944,9 @@ public sealed class JobRunner(
         try
         {
             var diff = await worktrees.DiffAsync(job.RepoPath, job.BaseCommit, branch, ct).ConfigureAwait(false);
-            review = await critic.ReviewAsync(new CriticRequest(job.RepoPath, originalPrompt, diff, defaultWorker, branch), ct)
-                .ConfigureAwait(false);
+            var modifiedTests = await ModifiedTestsAsync(job, branch, ct).ConfigureAwait(false);
+            review = await critic.ReviewAsync(
+                new CriticRequest(job.RepoPath, originalPrompt, diff, defaultWorker, branch, modifiedTests), ct).ConfigureAwait(false);
             skipped = review is null ? "the critic gave no review" : null;
         }
         catch (Exception ex)
@@ -914,7 +984,7 @@ public sealed class JobRunner(
         var repair = await repairEngine.RepairAsync(
             new RepairRequest(
                 jobId, null, RepairKind.CriticFeedback, job.RepoPath, branch, originalPrompt, defaultWorker,
-                job.TestCommand ?? "", [], blocking, [], null),
+                job.TestCommand ?? "", [], blocking, [], null, BaseCommit: job.BaseCommit),
             logger, ct).ConfigureAwait(false);
         if (!repair.Succeeded || repair.Commit is null)
             return null;

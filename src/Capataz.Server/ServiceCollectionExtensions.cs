@@ -23,6 +23,9 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddCapataz(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<CapatazOptions>().Bind(configuration.GetSection(CapatazOptions.Section));
+        // The interrupt grace is process-wide: applied as soon as the options are first resolved.
+        services.PostConfigure<CapatazOptions>(o =>
+            Capataz.Core.Processes.ProcessRunner.InterruptGrace = TimeSpan.FromSeconds(Math.Max(0, o.InterruptGraceSeconds)));
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(sp =>
             new DataPaths(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DataDirectory ?? DataPaths.DefaultRoot()));
@@ -57,8 +60,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(sp => new ProcessSlots(sp.GetRequiredService<StartupConcurrency>().Value));
         services.AddSingleton<JobSummaryCache>();
         services.AddSingleton<IEventStore, SqliteEventStore>();
+        services.AddSingleton<IQuotaReservations, QuotaReservations>();
         services.AddSingleton<IBudgetGuard>(sp => new BudgetGuard(
-            sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(), TimeProvider.System));
+            sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(), TimeProvider.System,
+            sp.GetRequiredService<IQuotaReservations>(), sp.GetRequiredService<RateLimitTelemetry>()));
         services.AddSingleton<IStatsService, StatsService>();
         services.AddSingleton<IAdvisorReportService, AdvisorReportService>();
         services.AddSingleton(sp =>
@@ -112,7 +117,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IWorkerHealth>(sp => new WorkerHealthTracker(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
             sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<IHealthStore>()));
+            sp.GetRequiredService<IHealthStore>(),
+            sp.GetRequiredService<RateLimitTelemetry>()));
         services.AddSingleton(new GitClient());
         services.AddSingleton(sp => new WorktreeManager(sp.GetRequiredService<GitClient>())
         {

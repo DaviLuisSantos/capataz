@@ -361,11 +361,28 @@ public sealed class RepairEngine(
             if (string.IsNullOrWhiteSpace(request.VerifyCommand))
                 return new AttemptResult(commit, tokens, cost, [], null);
 
+            // The worker must not pass by editing or switching off the tests: a skip or a removed assertion fails the
+            // attempt, and an existing test it changed goes back to its base version for the verification.
+            TestOverlay? overlay = null;
+            // A conflict repair is a merge of other branches' work: without the job's base there is nothing to compare with.
+            var guardBase = request.BaseCommit ?? (request.Kind == RepairKind.IntegrationConflict ? null : before);
+            if (o.TestGuard && guardBase is not null)
+            {
+                var report = await TestGuard.InspectAsync(
+                    worktrees, request.RepoPath, guardBase, commit, TestFilePatterns.Matcher(repoConfig?.TestFilePatterns), ct).ConfigureAwait(false);
+                if (report.Tampered)
+                {
+                    var described = TestGuard.Describe(report);
+                    return new AttemptResult(null, tokens, cost, [described], described);
+                }
+                overlay = report.Overlay(guardBase);
+            }
+
             var verification = await verifier.VerifyAsync(
                 request.RepoPath, commit, verifyPath, request.VerifyCommand,
                 TimeSpan.FromSeconds(Math.Max(1, o.Repair.JobVerifyTimeoutSeconds)),
                 line => { PublishOutput(request, taskId, EventTypes.VerifyOutput, line); return ValueTask.CompletedTask; },
-                ct).ConfigureAwait(false);
+                ct, overlay).ConfigureAwait(false);
             if (verification.Cancelled)
                 throw new OperationCanceledException(ct);
             var output = verification.OutputTail.TakeLast(Math.Max(1, o.Repair.OutputTailLines)).ToArray();

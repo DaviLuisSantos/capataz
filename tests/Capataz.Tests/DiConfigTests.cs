@@ -90,6 +90,24 @@ public sealed class DiConfigTests : IDisposable
     }
 
     [Fact]
+    public void The_quota_services_resolve_and_the_new_options_have_their_defaults()
+    {
+        var sp = Start();
+
+        Assert.Same(sp.GetRequiredService<IQuotaReservations>(), sp.GetRequiredService<IQuotaReservations>());
+        Assert.NotNull(sp.GetRequiredService<IBudgetGuard>());
+        Assert.NotNull(sp.GetRequiredService<IWorkerHealth>());
+        Assert.NotNull(sp.GetRequiredService<JobScheduler>());
+
+        var options = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+        Assert.True(options.TestGuard);
+        Assert.Equal(5, options.InterruptGraceSeconds);
+        Assert.Equal(18000, options.CircuitBreaker.QuotaExhaustedMaxSeconds);
+        Assert.Equal(0.95, options.Budget.SubscriptionWindowThreshold);
+        Assert.Equal(TimeSpan.FromSeconds(5), Capataz.Core.Processes.ProcessRunner.InterruptGrace);
+    }
+
+    [Fact]
     public void The_repo_memory_services_resolve()
     {
         var sp = Start();

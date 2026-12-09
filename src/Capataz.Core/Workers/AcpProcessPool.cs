@@ -180,6 +180,7 @@ internal sealed class AcpConnection
     private readonly Task _stderrPump;
     private Func<OutputLine, ValueTask>? _stderrSink;
     private CancellationTokenSource? _idleTimer;
+    private Task<string?>? _pendingRead;
     private int _nextId;
 
     private AcpConnection(Process process)
@@ -252,6 +253,12 @@ internal sealed class AcpConnection
             return _errTail.Count > 0 ? string.Join('\n', _errTail) : null;
     }
 
+    /// <summary>
+    /// A write was cancelled half way: the agent's input may hold a partial line, so nothing more can be said to it
+    /// (no <c>session/cancel</c>, no reuse).
+    /// </summary>
+    public bool WriteTorn { get; private set; }
+
     public async Task SendAsync(object payload, CancellationToken ct)
     {
         var line = JsonSerializer.Serialize(payload, CapatazJson.Options);
@@ -260,6 +267,11 @@ internal sealed class AcpConnection
         {
             await _process.StandardInput.WriteLineAsync(line.AsMemory(), ct).ConfigureAwait(false);
             await _process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            WriteTorn = true;
+            throw;
         }
         catch (IOException ex)
         {
@@ -275,7 +287,18 @@ internal sealed class AcpConnection
         }
     }
 
-    public ValueTask<string?> ReadLineAsync(CancellationToken ct) => _process.StandardOutput.ReadLineAsync(ct);
+    /// <summary>
+    /// Reads the agent's next line. The read itself is never cancelled: a cancelled wait leaves it pending for the
+    /// next call, so a line is not lost or cut in half and the conversation can go on (for <c>session/cancel</c>, or
+    /// the next run on a pooled process).
+    /// </summary>
+    public async ValueTask<string?> ReadLineAsync(CancellationToken ct)
+    {
+        var read = _pendingRead ??= _process.StandardOutput.ReadLineAsync(CancellationToken.None).AsTask();
+        var line = await read.WaitAsync(ct).ConfigureAwait(false);
+        _pendingRead = null;
+        return line;
+    }
 
     public void SetIdleTimer(CancellationTokenSource timer) => _idleTimer = timer;
 

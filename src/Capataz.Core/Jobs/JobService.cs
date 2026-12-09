@@ -820,6 +820,14 @@ public sealed class JobService(
                 kept.Add(s.Id);
         }
 
+        // A crash between the commit and the projection leaves the commit on the branch with its trailer and the task
+        // verified, but the subtask not marked as succeeded: the work is done and is not redone.
+        foreach (var s in state.Subtasks.Where(s => s.Status != SubtaskStatus.Succeeded && s.TaskId is not null))
+        {
+            if (await IsCommittedAndVerifiedAsync(jobId, state.RepoPath, s, ct).ConfigureAwait(false))
+                kept.Add(s.Id);
+        }
+
         // Leftovers of what did not finish: a partial subtask branch or a half-built integration branch.
         var leftovers = (state.Plan?.Subtasks ?? []).Where(s => !kept.Contains(s.Id))
             .Select(s => JobScheduler.BranchName(jobId, s.Id))
@@ -839,6 +847,25 @@ public sealed class JobService(
             new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
         host.Start(jobId, created, new JobResume(plan, kept));
         return new JobResumeResult(JobResumeStatus.Resumed, kept);
+    }
+
+    private async Task<bool> IsCommittedAndVerifiedAsync(string jobId, string repo, SubtaskState s, CancellationToken ct)
+    {
+        var tip = await worktrees.ResolveCommitAsync(repo, $"refs/heads/{JobScheduler.BranchName(jobId, s.Id)}", ct)
+            .ConfigureAwait(false);
+        if (tip is null)
+            return false;
+
+        var message = await new GitClient().RunAsync(repo, ["log", "-1", "--format=%B", tip], ct).ConfigureAwait(false);
+        if (!message.Success)
+            return false;
+        var (taskTrailer, subtaskTrailer) = CommitTrailers.Parse(message.StdOut);
+        if (!string.Equals(subtaskTrailer, s.Id, StringComparison.Ordinal)
+            || !string.Equals(taskTrailer, s.TaskId, StringComparison.Ordinal))
+            return false;
+
+        var taskEvents = await store.ReadAsync(s.TaskId!, 0, ct).ConfigureAwait(false);
+        return taskEvents.Any(e => e.Type == EventTypes.TaskCompleted && e.GetPayload<TaskCompleted>().Approved);
     }
 
     /// <summary>Executes the saved plan of a <see cref="JobStatus.Planned"/> job without calling the lead again.</summary>

@@ -24,9 +24,10 @@ public sealed record ScheduleResult(
 public sealed class JobScheduler(
     ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null,
     IWorkerCatalog? catalog = null, IWorkerHealth? health = null, WorktreeManager? worktrees = null,
-    IOptions<CapatazOptions>? options = null)
+    IOptions<CapatazOptions>? options = null, IQuotaReservations? reservations = null)
 {
     private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, budget: budget);
+    private readonly CapatazOptions _options = options?.Value ?? new CapatazOptions();
     private readonly ContextRoutingOptions _context = options?.Value.ContextRouting ?? new ContextRoutingOptions();
 
     /// <param name="alreadySucceeded">Subtasks of a resumed job that finished before the interruption; they are not run again.</param>
@@ -183,7 +184,7 @@ public sealed class JobScheduler(
         var timedOut = reason.Contains("timed out", StringComparison.OrdinalIgnoreCase);
         var failure = FailureClassifier.Classify(reason, timedOut).Class;
         // The provider refused the call: a repair on the same worker would be refused again.
-        if (failure is FailureClass.ProviderAuthOrBilling or FailureClass.RateLimited or FailureClass.ContextOverflow)
+        if (failure is FailureClass.ProviderAuthOrBilling or FailureClass.RateLimited or FailureClass.QuotaExhausted or FailureClass.ContextOverflow)
             return true;
         if (!job.Question && IsRepairable(outcome))
             return false;
@@ -245,7 +246,7 @@ public sealed class JobScheduler(
             SubtaskOutcome outcome;
             while (true)
             {
-                outcome = await runner.RunAsync(request, ct).ConfigureAwait(false);
+                outcome = await RunReservedAsync(request, ct).ConfigureAwait(false);
                 if (outcome.Succeeded || race || ct.IsCancellationRequested || !ShouldFailover(outcome, job) || tried.Count >= MaxFailovers)
                     break;
 
@@ -286,6 +287,41 @@ public sealed class JobScheduler(
         catch (Exception ex)
         {
             return new Attempt(null, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Runs the subtask holding a quota reservation for its estimated cost, so that parallel runs see each other's
+    /// headroom; the reservation is always released, whatever the run does.
+    /// </summary>
+    private async Task<SubtaskOutcome> RunReservedAsync(SubtaskRunRequest request, CancellationToken ct)
+    {
+        QuotaReservation? held = null;
+        try
+        {
+            if (reservations is not null)
+            {
+                var worker = request.Subtask.Worker;
+                var estimate = 0m;
+                if (budget is not null)
+                {
+                    try
+                    {
+                        estimate = await budget.EstimateCostAsync(worker, ct).ConfigureAwait(false);
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        // An estimate that cannot be read must not stop the run.
+                    }
+                }
+                held = reservations.Reserve(QuotaScopes.For(_options, worker), worker, estimate);
+            }
+            return await runner.RunAsync(request, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (held is not null)
+                reservations!.Release(held);
         }
     }
 
@@ -383,7 +419,8 @@ public sealed class JobScheduler(
             request.Model,
             request.Effort,
             job.AllowedWorkers,
-            job.ForceClaude);
+            job.ForceClaude,
+            job.BaseCommit);
         var repaired = await repair.RepairAsync(repairRequest, null, ct).ConfigureAwait(false);
         return repaired.Succeeded
             ? new SubtaskOutcome(failed.SubtaskId, failed.TaskId, true, null, repaired.Commit ?? failed.Commit)

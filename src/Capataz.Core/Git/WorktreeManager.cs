@@ -334,6 +334,59 @@ public sealed class WorktreeManager(GitClient git)
     public Task<string> DiffAsync(string repo, string from, string to, CancellationToken ct = default) =>
         git.RunCheckedAsync(repo, ["diff", from, to], ct);
 
+    /// <summary>The output of <c>git diff --name-status -M from to</c>.</summary>
+    public Task<string> DiffNameStatusAsync(string repo, string from, string to, CancellationToken ct = default) =>
+        git.RunCheckedAsync(repo, ["diff", "--name-status", "-M", from, to], ct);
+
+    /// <summary>
+    /// Unlocks the registered worktrees whose directory no longer exists (an interrupted <c>worktree add</c> leaves them
+    /// locked, and prune skips locked ones) and then prunes. Returns how many were unlocked.
+    /// </summary>
+    public async Task<int> RemoveStaleLocksAsync(string repo, CancellationToken ct = default)
+    {
+        var list = await git.RunAsync(repo, ["worktree", "list", "--porcelain"], ct).ConfigureAwait(false);
+        var unlocked = 0;
+        if (list.Success)
+        {
+            string? path = null;
+            foreach (var raw in list.StdOut.Split('\n'))
+            {
+                var line = raw.TrimEnd('\r');
+                if (line.StartsWith("worktree ", StringComparison.Ordinal))
+                    path = line["worktree ".Length..];
+                else if (line.Length == 0)
+                    path = null;
+                else if (path is not null && (line == "locked" || line.StartsWith("locked ", StringComparison.Ordinal))
+                    && !Directory.Exists(path))
+                {
+                    var result = await git.RunAsync(repo, ["worktree", "unlock", path], ct).ConfigureAwait(false);
+                    if (result.Success)
+                        unlocked++;
+                }
+            }
+        }
+        await PruneWorktreesAsync(repo, ct).ConfigureAwait(false);
+        return unlocked;
+    }
+
+    /// <summary>
+    /// Restores <paramref name="paths"/> in the worktree to their state in <paramref name="commit"/> (<c>git checkout
+    /// commit -- paths</c>). Paths that do not exist in that commit are ignored. Returns the paths restored.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> RestoreFromCommitAsync(
+        string worktreePath, string commit, IReadOnlyList<string> paths, CancellationToken ct = default)
+    {
+        if (paths.Count == 0)
+            return [];
+        var tree = await git.RunCheckedAsync(
+            worktreePath, ["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", commit, "--", .. paths], ct).ConfigureAwait(false);
+        var existing = tree.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        if (existing.Length == 0)
+            return [];
+        await git.RunCheckedAsync(worktreePath, ["--literal-pathspecs", "checkout", commit, "--", .. existing], ct).ConfigureAwait(false);
+        return existing;
+    }
+
     /// <summary>
     /// <c>git reset --hard</c>: moves the branch checked out in the worktree to <paramref name="commit"/>, dropping
     /// the commits after it and any uncommitted change.
