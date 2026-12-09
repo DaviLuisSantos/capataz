@@ -36,7 +36,8 @@ public sealed class ModelPolicy(
     IEventStore? store = null,
     IOptions<CapatazOptions>? options = null,
     IBudgetGuard? budget = null,
-    IWorkerCatalog? catalog = null) : IModelPolicy
+    IWorkerCatalog? catalog = null,
+    Capataz.Core.Stats.IRepairStats? repairStats = null) : IModelPolicy
 {
     private const string CodexName = "codex";
     private const string DshName = "dsh";
@@ -188,6 +189,20 @@ public sealed class ModelPolicy(
                 return await CheckAndGoAsync(request, alt, RouteReasons.CrossModelRepair, ct, pool: [alt]).ConfigureAwait(false);
         }
 
+        // The recent repairs say this worker does not fix this kind of failure: another one takes the attempt, and
+        // without another the rung is skipped.
+        var history = await RepairHistoryAsync(ct).ConfigureAwait(false);
+        if (NotWorth(history, worker, TriggerOf(request.Kind)) is { } notWorth)
+        {
+            var skip = new HashSet<string>(excluded ?? [], StringComparer.OrdinalIgnoreCase) { worker };
+            var alt = repair.CrossModelRung1 && catalog is not null
+                ? await PickCrossModelAsync(request, skip, ct).ConfigureAwait(false)
+                : null;
+            return alt is not null
+                ? await CheckAndGoAsync(request, alt, RouteReasons.CrossModelRepair, ct, pool: [alt]).ConfigureAwait(false)
+                : Stop(request, notWorth);
+        }
+
         if (excluded is not null && excluded.Contains(worker) && repair.CrossModelRung1 && catalog is not null)
         {
             var skip = new HashSet<string>(excluded, StringComparer.OrdinalIgnoreCase) { worker };
@@ -241,11 +256,16 @@ public sealed class ModelPolicy(
         var promptTokens = await JobPromptTokensAsync(request.JobId).ConfigureAwait(false);
         var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude, ct, promptTokens).ConfigureAwait(false);
         var failed = Family(catalog.Get(request.PlannedWorker), request.PlannedModel);
+        var history = await RepairHistoryAsync(ct).ConfigureAwait(false);
+        var trigger = TriggerOf(request.Kind);
         return eligible
             .Where(e => ContextFit.Fits(e, promptTokens, Current.ContextRouting))
             .Where(e => !e.Direct && !Is(e.Name, ClaudeName) && e.CheapRepair && !skip.Contains(e.Name))
             .Where(e => !otherFamilyOnly || !Is(Family(e), failed))
+            .Where(e => NotWorth(history, e.Name, trigger) is null)
             .OrderBy(e => Is(Family(e), failed))
+            // With a history, the lowest expected cost per working repair; without one this is the rank's order.
+            .ThenBy(e => history.Arms.Count > 0 ? history.CostPerSuccess(e.Name, trigger, NominalCost(e.Name)) : 0)
             .ThenBy(e => e.CostRank)
             .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
             .Select(e => e.Name)
@@ -260,6 +280,11 @@ public sealed class ModelPolicy(
         var repair = Current.Repair;
         if (request.Attempt > repair.Rung2Attempts)
             return Stop(request, null);
+
+        // Before any Claude call is reserved or counted.
+        var history = await RepairHistoryAsync(ct).ConfigureAwait(false);
+        if (NotWorth(history, request.PlannedWorker, TriggerOf(request.Kind)) is { } notWorth)
+            return Stop(request, notWorth);
 
         if (budget is not null)
         {
@@ -327,6 +352,47 @@ public sealed class ModelPolicy(
     }
 
     private WorkerEntry Entry(string name) => catalog?.Get(name) ?? WorkerDefaults.Resolve(name, Current);
+
+    /// <summary>The trigger a repair of this kind is recorded with (see <see cref="RepairEngine"/>).</summary>
+    public static string TriggerOf(RepairKind? kind) => kind switch
+    {
+        RepairKind.IntegrationConflict => "merge_conflict",
+        RepairKind.IntegrationTest => "test_failed",
+        RepairKind.SubtaskNoChanges => "no_changes",
+        RepairKind.SubtaskMaxSteps => WorkerFailures.MaxSteps,
+        RepairKind.CriticFeedback => "critic_feedback",
+        _ => "build_failed",
+    };
+
+    private async Task<Capataz.Core.Stats.RepairHistory> RepairHistoryAsync(CancellationToken ct)
+    {
+        if (repairStats is null || !Current.Repair.ByCostPerSuccess)
+            return Capataz.Core.Stats.RepairHistory.Empty;
+        try
+        {
+            return await repairStats.GetAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return Capataz.Core.Stats.RepairHistory.Empty;
+        }
+    }
+
+    /// <summary>A subscription reports no cost: its rank stands in for it (rank 20 = US$ 0.20).</summary>
+    private double NominalCost(string worker) => (catalog?.Get(worker).CostRank ?? 50) / 100d;
+
+    /// <summary>Why this repair attempt is not worth making; null when it is.</summary>
+    private string? NotWorth(Capataz.Core.Stats.RepairHistory history, string worker, string trigger)
+    {
+        if (history.CrediblyFails(worker, trigger))
+            return $"repairs by {worker} after {trigger} rarely work in the recent history";
+        var hand = Current.Repair.HandCostUsd;
+        if (hand > 0 && history.Arms.Count > 0
+            && history.CostPerSuccess(worker, trigger, NominalCost(worker)) is var cost && cost > hand)
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"a working repair by {worker} after {trigger} is expected to cost US$ {cost:0.00}, above the US$ {hand:0.00} of solving it by hand");
+        return null;
+    }
 
     private static PolicyChoice Go(PolicyRequest request, string worker, string? model, string? effort, string reason) =>
         new(true, Resolution(request, worker, model, effort, reason));
