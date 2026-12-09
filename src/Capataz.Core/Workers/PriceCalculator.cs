@@ -13,6 +13,9 @@ public static class PriceCalculator
         return IsPeak(price, at) ? cost * price.PeakMultiplier : cost;
     }
 
+    /// <summary>The price multiplier at that moment: the price's peak multiplier inside a peak window, otherwise 1.</summary>
+    public static decimal PeakMultiplier(ModelPrice price, DateTimeOffset at) => IsPeak(price, at) ? price.PeakMultiplier : 1m;
+
     public static bool IsPeak(ModelPrice price, DateTimeOffset at)
     {
         var utc = at.ToUniversalTime();

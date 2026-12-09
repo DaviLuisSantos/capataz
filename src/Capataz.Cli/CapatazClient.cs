@@ -105,6 +105,63 @@ public sealed class CapatazClient : IDisposable
     public Task<JobState> ResumeJobAsync(string id, CancellationToken ct) =>
         SendAsync<JobState>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/resume", null, ct);
 
+    /// <summary>
+    /// POST /jobs/{id}/execute: runs the plan of a planned job. <paramref name="workers"/> (subtask id to worker name)
+    /// swaps the worker of those subtasks; null or empty keeps the plan as it is.
+    /// </summary>
+    public Task<JobState> ExecutePlanAsync(string jobId, IReadOnlyDictionary<string, string>? workers, CancellationToken ct) =>
+        SendAsync<JobState>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(jobId)}/execute",
+            workers is { Count: > 0 } ? new ExecutePlanBody(workers) : null, ct);
+
+    private sealed record ExecutePlanBody(IReadOnlyDictionary<string, string> Workers);
+
+    /// <summary>
+    /// Waits for the job to reach a terminal state (following its SSE stream, reconnecting when it drops) or for
+    /// <paramref name="timeout"/> to pass; returns the job as it is then (<c>IsTerminal</c> tells which).
+    /// </summary>
+    public async Task<JobState> WaitJobAsync(string jobId, TimeSpan timeout, CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        var state = await GetJobAsync(jobId, ct).ConfigureAwait(false);
+        long last = 0;
+        while (!state.IsTerminal)
+        {
+            var remaining = deadline - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+                break;
+
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(remaining);
+            try
+            {
+                await StreamAsync($"jobs/{Uri.EscapeDataString(jobId)}/events", last, frame =>
+                {
+                    if (long.TryParse(frame.Id, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n) && n > last)
+                        last = n;
+                    return Task.CompletedTask;
+                }, cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                // Timed out while following the stream: report the job as it is.
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or ApiException)
+            {
+                // The stream is not there yet (job still preparing) or dropped: try again below.
+            }
+
+            state = await GetJobAsync(jobId, ct).ConfigureAwait(false);
+            if (state.IsTerminal)
+                break;
+            var pause = deadline - DateTime.UtcNow;
+            if (pause > TimeSpan.Zero)
+                await Task.Delay(pause < WaitRetryDelay ? pause : WaitRetryDelay, ct).ConfigureAwait(false);
+        }
+        return state;
+    }
+
+    private static readonly TimeSpan WaitRetryDelay = TimeSpan.FromMilliseconds(500);
+
     public Task<JsonElement> CancelJobAsync(string id, CancellationToken ct) =>
         SendAsync<JsonElement>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/cancel", null, ct);
 
@@ -113,13 +170,15 @@ public sealed class CapatazClient : IDisposable
 
     /// <summary>
     /// POST /jobs/{id}/merge. The server answers a <see cref="MergeResponse"/> for 200 (merged), 404 and 409 (every other
-    /// status); anything else is an <see cref="ApiException"/>.
+    /// status); anything else is an <see cref="ApiException"/>. <paramref name="source"/> ("cli" or "mcp") goes in the
+    /// <c>X-Capataz-Client</c> header so the server records who asked for the merge.
     /// </summary>
-    public async Task<MergeResponse> MergeAsync(string id, CancellationToken ct)
+    public async Task<MergeResponse> MergeAsync(string id, CancellationToken ct, string source = "cli")
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(CallTimeout);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/merge");
+        request.Headers.TryAddWithoutValidation("X-Capataz-Client", source);
         using var response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
         var text = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
         if (response.IsSuccessStatusCode || response.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.NotFound)
@@ -139,12 +198,15 @@ public sealed class CapatazClient : IDisposable
         throw new ApiException(response.StatusCode, DescribeProblem(response.StatusCode, text));
     }
 
-    /// <summary>POST /jobs/{id}/sync-base: merges repository HEAD into the job's integration branch and re-verifies.</summary>
+    /// <summary>
+    /// POST /jobs/{id}/sync-base?wait=true: merges repository HEAD into the job's integration branch and re-verifies,
+    /// answering only when it is done (without <c>wait</c> the server answers 202 at once).
+    /// </summary>
     public async Task<JobBaseSyncResult> SyncBaseAsync(string id, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(CallTimeout);
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/sync-base");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/sync-base?wait=true");
         using var response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
         var text = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
         if (response.IsSuccessStatusCode || response.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.NotFound)

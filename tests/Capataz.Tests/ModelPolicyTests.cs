@@ -163,6 +163,20 @@ public class ModelPolicyTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_decision_is_found_after_a_job_accepted_event()
+    {
+        await _store.AppendAsync("job", JobEventTypes.JobAccepted,
+            new JobAccepted(new CreateJobRequest("repo", "Do it", null, null, null, null, null)), new EventScope("job", null));
+        await CreateJobAsync("job", new RouteDecision(false, "codex", null, "high", true, "r", "haiku"));
+
+        var first = await ChooseAsync(SubtaskCall("codex"));
+        var second = await ChooseAsync(SubtaskCall("codex"));
+
+        Assert.Equal("high", first.Route.Effort);
+        Assert.Equal("high", second.Route.Effort);
+    }
+
+    [Fact]
     public async Task Subtask_swapped_by_the_budget_gets_the_settings_of_the_new_worker()
     {
         await CreateJobAsync("job", new RouteDecision(false, "codex", null, "high", true, "r", "haiku"));

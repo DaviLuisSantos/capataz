@@ -1,0 +1,86 @@
+using Capataz.Core;
+using Capataz.Core.Budget;
+using Capataz.Core.Jobs;
+using Capataz.Core.Orchestration;
+using Capataz.Core.Verification;
+using Capataz.Core.Workers;
+using Capataz.Server;
+using Capataz.Tests.Support;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Tests;
+
+/// <summary>The wiring of the server: the services added by the speed and routing work resolve, and the new defaults are on.</summary>
+public sealed class DiConfigTests : IDisposable
+{
+    private readonly CapatazFactory _factory = new();
+    private WebApplicationFactory<Program>? _host;
+
+    public void Dispose()
+    {
+        _host?.Dispose();
+        _factory.Dispose();
+    }
+
+    private IServiceProvider Start()
+    {
+        _host = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+            services.Configure<CapatazOptions>(o =>
+            {
+                o.Antigravity.Profiles["agy-sonnet"] = new AntigravityProfileOptions { Model = "claude-sonnet-5-5-low", CostRank = 30 };
+                o.Antigravity.Profiles["agy-gemini"] = new AntigravityProfileOptions { Model = "gemini-3-pro", CostRank = 40 };
+            })));
+        // Starts the server (its hosted services) before the services are used.
+        _host.CreateClient();
+        return _host.Services;
+    }
+
+    [Fact]
+    public void The_new_services_resolve_and_the_agy_profiles_become_workers()
+    {
+        var sp = Start();
+
+        Assert.NotNull(sp.GetRequiredService<RateLimitTelemetry>());
+        Assert.NotNull(sp.GetRequiredService<ProcessSlots>());
+        Assert.NotNull(sp.GetRequiredService<AcpProcessPool>());
+        Assert.NotNull(sp.GetRequiredService<JobSummaryCache>());
+        Assert.Same(sp.GetRequiredService<JobSummaryCache>(), sp.GetRequiredService<JobSummaryCache>());
+        Assert.NotNull(sp.GetRequiredService<IRepairEngine>());
+        Assert.NotNull(sp.GetRequiredService<DirectAnswerer>());
+        Assert.NotNull(sp.GetRequiredService<IDiffCritic>());
+        Assert.NotNull(sp.GetRequiredService<IRouter>());
+        Assert.NotNull(sp.GetRequiredService<JobRunner>());
+        Assert.NotNull(sp.GetRequiredService<JobService>());
+        Assert.NotNull(sp.GetRequiredService<JobMerger>());
+        Assert.NotNull(sp.GetRequiredService<JobBaseSyncer>());
+
+        var registry = sp.GetRequiredService<WorkerRegistry>();
+        Assert.IsType<AntigravityWorker>(registry.Find("agy-sonnet"));
+        Assert.IsType<AntigravityWorker>(registry.Find("agy-gemini"));
+        // The test factory swaps the lead for a fake, so only its resolution is checked here.
+        Assert.NotNull(sp.GetRequiredService<ILead>());
+    }
+
+    [Fact]
+    public void The_app_server_client_exists_only_when_configured()
+    {
+        var sp = Start();
+
+        Assert.Null(sp.GetService<CodexAppServerClient>());
+    }
+
+    [Fact]
+    public void The_speed_defaults_are_on()
+    {
+        var sp = Start();
+
+        var options = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+        Assert.Equal("hybrid", options.Router.Advisor);
+        Assert.True(options.Repair.CleanCrossFamilyReset);
+        Assert.True(options.WarmPool);
+        Assert.True(sp.GetRequiredService<Verifier>().WarmPool);
+    }
+}

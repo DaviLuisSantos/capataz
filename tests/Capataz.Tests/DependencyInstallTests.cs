@@ -41,6 +41,45 @@ public class DependencyInstallTests : IDisposable
         Assert.Equal("web", step.Directory);
     }
 
+    [Fact]
+    public void PlanSteps_NamesTheLockfileOfEachFolder()
+    {
+        Touch("web/pnpm-lock.yaml");
+        Touch("api/package-lock.json");
+
+        var steps = DependencyInstall.PlanSteps(_root, "npm test");
+
+        Assert.Equal(["api", "web"], steps.Select(s => s.Directory));
+        Assert.Equal(["package-lock.json", "pnpm-lock.yaml"], steps.Select(s => s.Lockfile));
+    }
+
+    [Fact]
+    public void Stamp_SkipsTheInstallOnlyWhileLockfileCommandAndNodeModulesAreTheSame()
+    {
+        File.WriteAllText(Path.Combine(_root, "package-lock.json"), "one");
+        var step = Assert.Single(DependencyInstall.PlanSteps(_root, "npm test"));
+
+        Assert.False(DependencyInstall.IsUpToDate(_root, step));
+
+        Directory.CreateDirectory(Path.Combine(_root, "node_modules"));
+        DependencyInstall.WriteStamp(_root, step);
+        Assert.True(DependencyInstall.IsUpToDate(_root, step));
+
+        File.WriteAllText(Path.Combine(_root, "package-lock.json"), "two");
+        Assert.False(DependencyInstall.IsUpToDate(_root, step));
+
+        File.WriteAllText(Path.Combine(_root, "package-lock.json"), "one");
+        Assert.True(DependencyInstall.IsUpToDate(_root, step));
+        Assert.False(DependencyInstall.IsUpToDate(_root, step with { Command = "npm ci --other" }));
+
+        DependencyInstall.ClearStamp(_root, step);
+        Assert.False(DependencyInstall.IsUpToDate(_root, step));
+
+        DependencyInstall.WriteStamp(_root, step);
+        Directory.Delete(Path.Combine(_root, "node_modules"));
+        Assert.False(DependencyInstall.IsUpToDate(_root, step));
+    }
+
     [Theory]
     [InlineData("dotnet test")]
     [InlineData("npm ci && npm test")]

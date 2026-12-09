@@ -130,6 +130,20 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    public async Task Repair_request_carries_the_jobs_allowed_workers_and_budget_context()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, Silent);
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { AllowedWorkers = ["fake", "fake-silent"] });
+
+        await h.Scheduler.RunAsync(jobId, P(S("A", "fake-silent")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        var call = Assert.Single(h.Repair.Calls);
+        Assert.Equal(["fake", "fake-silent"], call.AllowedWorkers);
+        Assert.Equal((bool?)job.ForceClaude, call.ForceClaude);
+    }
+
+    [Fact]
     public async Task Subtask_commit_subject_is_the_subtask_title()
     {
         using var repo = await TempGitRepo.CreateAsync();

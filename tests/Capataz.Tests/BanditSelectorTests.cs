@@ -127,6 +127,34 @@ public sealed class BanditSelectorTests
         Assert.True(trace!.Propensities["b"] > 0.9);
     }
 
+    private static WorkerEntry Billed(string name, WorkerBilling billing) =>
+        Worker(name) with { Billing = billing };
+
+    private static ArmObservation[] Paid(string worker, int count) =>
+        [.. Enumerable.Range(0, count).Select(_ =>
+            new ArmObservation(worker, worker, null, "change", "old", true, 0.5m, 1000, Now.AddDays(-1)))];
+
+    [Fact]
+    public async Task A_subscription_worker_costs_nothing_against_a_paid_one_with_the_same_success()
+    {
+        var source = new Source([.. Paid("codex", 40), .. Paid("dsh", 40)]);
+
+        var trace = await Suggest(source, [Billed("codex", WorkerBilling.Subscription), Billed("dsh", WorkerBilling.Money)]);
+
+        Assert.True(trace!.Propensities["codex"] > trace.Propensities["dsh"]);
+    }
+
+    [Fact]
+    public void Peak_multiplier_is_applied_only_inside_a_peak_window()
+    {
+        var price = new ModelPrice();
+        var peak = new DateTimeOffset(2026, 12, 8, 2, 0, 0, TimeSpan.Zero); // a Tuesday, 02:00 UTC
+        var off = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+
+        Assert.Equal(2m, PriceCalculator.PeakMultiplier(price, peak));
+        Assert.Equal(1m, PriceCalculator.PeakMultiplier(price, off));
+    }
+
     [Fact]
     public void Selecting_among_eight_arms_takes_under_five_milliseconds()
     {

@@ -1,6 +1,11 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Capataz.Core.Config;
 using Capataz.Core.Git;
 using Capataz.Core.Processes;
+using InstallStep = Capataz.Core.Verification.DependencyInstall.InstallStep;
 
 namespace Capataz.Core.Verification;
 
@@ -14,7 +19,8 @@ public sealed record VerificationResult(
 
 /// <summary>
 /// Runs the test command in a fresh, clean worktree checked out at the task commit, after installing the dependencies
-/// it needs (<see cref="DependencyInstall"/>).
+/// it needs (<see cref="DependencyInstall"/>). With <see cref="WarmPool"/> the worktrees are persistent slots that are
+/// reset to the commit instead of being created and deleted every time.
 /// </summary>
 public sealed class Verifier(WorktreeManager worktrees)
 {
@@ -27,11 +33,31 @@ public sealed class Verifier(WorktreeManager worktrees)
     /// </summary>
     public int MaxConcurrentRuns { get; init; }
 
+    /// <summary>
+    /// Persistent verification worktrees (<c>verify-pool/{repoHash}/{slot}</c>), one set per repository with
+    /// <see cref="MaxConcurrentRuns"/> slots (no limit = as many as run at once, at least 1). Each run checks the commit
+    /// out in a free slot and cleans it, keeping <c>node_modules</c>, <c>obj</c> and <c>bin</c>; the dependency install
+    /// is skipped while the lockfile is the one the slot was installed from. Off = a new worktree per run, as before.
+    /// </summary>
+    /// <remarks>
+    /// Build output stays per slot because each slot is its own checkout; a separate MSBuild <c>ArtifactsPath</c> would
+    /// only matter to a repository that opts into the artifacts layout, and the Verifier does not touch repository files.
+    /// </remarks>
+    public bool WarmPool { get; init; }
+
+    /// <summary>
+    /// Folder of the pool. Null = <c>verify-pool</c> next to the per-run folders, that is, inside the folder that
+    /// holds the <c>verifyPath</c> given to <see cref="VerifyAsync"/>.
+    /// </summary>
+    public string? PoolRoot { get; init; }
+
     private SemaphoreSlim? _gate;
 
     private SemaphoreSlim? Gate => MaxConcurrentRuns <= 0
         ? null
         : LazyInitializer.EnsureInitialized(ref _gate, () => new SemaphoreSlim(MaxConcurrentRuns, MaxConcurrentRuns));
+
+    private readonly ConcurrentDictionary<string, SlotSet> _pools = new();
 
     /// <summary>Null = <see cref="DependencyInstall.DefaultRules"/>.</summary>
     public IReadOnlyList<(string Lockfile, string Command)>? InstallRules { get; init; }
@@ -52,6 +78,9 @@ public sealed class Verifier(WorktreeManager worktrees)
         Func<OutputLine, ValueTask> onOutput,
         CancellationToken cancellationToken)
     {
+        if (WarmPool)
+            return await VerifyPooledAsync(repo, commit, verifyPath, command, timeout, onOutput, cancellationToken).ConfigureAwait(false);
+
         var gate = Gate;
         if (gate is null)
             return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, cancellationToken).ConfigureAwait(false);
@@ -80,62 +109,216 @@ public sealed class Verifier(WorktreeManager worktrees)
         await worktrees.CreateDetachedWorktreeAsync(repo, verifyPath, commit, cancellationToken).ConfigureAwait(false);
         try
         {
-            var tail = new Queue<string>();
+            return await RunInWorktreeAsync(repo, verifyPath, command, timeout, onOutput, pooled: false, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await worktrees.RemoveWorktreeAsync(repo, verifyPath, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
 
-            void Keep(string text)
+    private async Task<VerificationResult> VerifyPooledAsync(
+        string repo,
+        string commit,
+        string verifyPath,
+        string command,
+        TimeSpan timeout,
+        Func<OutputLine, ValueTask> onOutput,
+        CancellationToken cancellationToken)
+    {
+        var repoHash = RepoHash(repo);
+        var slots = _pools.GetOrAdd(repoHash, _ => new SlotSet(MaxConcurrentRuns));
+        var slot = await slots.AcquireAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var root = PoolRoot ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(verifyPath))!, "verify-pool");
+            var slotPath = Path.Combine(root, repoHash, slot.ToString(CultureInfo.InvariantCulture));
+
+            // The checkout and the clean-up are the heavy part and need no run slot: they happen before the gate.
+            await PrepareSlotAsync(repo, slotPath, commit, cancellationToken).ConfigureAwait(false);
+
+            var gate = Gate;
+            if (gate is not null)
+                await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await RunInWorktreeAsync(repo, slotPath, command, timeout, onOutput, pooled: true, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                gate?.Release();
+            }
+        }
+        finally
+        {
+            slots.Release(slot);
+        }
+    }
+
+    /// <summary>Resets the slot to a clean checkout of <paramref name="commit"/>, creating (or recreating) it when needed.</summary>
+    private async Task PrepareSlotAsync(string repo, string slotPath, string commit, CancellationToken ct)
+    {
+        if (File.Exists(Path.Combine(slotPath, ".git")))
+        {
+            try
+            {
+                await worktrees.ResetWorktreeAsync(slotPath, commit, ct).ConfigureAwait(false);
+                return;
+            }
+            catch (GitException)
+            {
+                // A slot git cannot work in any more (moved repository, damaged checkout) is rebuilt from scratch.
+            }
+        }
+        if (Directory.Exists(slotPath))
+            await worktrees.RemoveWorktreeAsync(repo, slotPath, CancellationToken.None).ConfigureAwait(false);
+        await worktrees.CreateDetachedWorktreeAsync(repo, slotPath, commit, ct).ConfigureAwait(false);
+    }
+
+    private static string RepoHash(string repo)
+    {
+        var full = Path.GetFullPath(repo).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (OperatingSystem.IsWindows())
+            full = full.ToUpperInvariant();
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(full)))[..12].ToLowerInvariant();
+    }
+
+    private async Task<VerificationResult> RunInWorktreeAsync(
+        string repo,
+        string workdir,
+        string command,
+        TimeSpan timeout,
+        Func<OutputLine, ValueTask> onOutput,
+        bool pooled,
+        CancellationToken cancellationToken)
+    {
+        var tail = new Queue<string>();
+
+        void Keep(string text)
+        {
+            lock (tail)
             {
                 tail.Enqueue(text);
                 while (tail.Count > TailLines)
                     tail.Dequeue();
             }
-
-            Task<ProcessResult> RunAsync(string shellCommand, string directory) => ProcessRunner.RunAsync(
-                Shell.Command(shellCommand, directory, Environment),
-                line =>
-                {
-                    Keep(line.Text);
-                    return onOutput(line);
-                },
-                timeout,
-                cancellationToken);
-
-            var installTime = TimeSpan.Zero;
-            RepoConfig? repoConfig = null;
-            try { repoConfig = RepoConfig.Load(repo); } catch (InvalidDataException) { }
-            if (WorktreeSetup.HasWork(repoConfig, forVerify: true))
-            {
-                var hook = await WorktreeSetup.RunAsync(
-                    repo, verifyPath, repoConfig!.CopyFiles, repoConfig.BeforeVerifyCommand,
-                    repoConfig.SetupTimeoutSeconds, ct: cancellationToken).ConfigureAwait(false);
-                installTime += TimeSpan.FromMilliseconds(hook.DurationMs);
-                if (!hook.Succeeded)
-                {
-                    Keep($"Worktree setup failed: {hook.Error}");
-                    return new VerificationResult(false, 1, false, false, installTime, tail.ToArray());
-                }
-            }
-
-            foreach (var (directory, install) in DependencyInstall.Plan(verifyPath, command, InstallRules))
-            {
-                var installed = await RunAsync(install, Path.Combine(verifyPath, directory)).ConfigureAwait(false);
-                installTime += installed.Duration;
-                if (installed.TimedOut || installed.Cancelled || installed.ExitCode != 0)
-                {
-                    Keep($"Dependency install failed: `{install}` in '{(directory.Length == 0 ? "." : directory)}'; the tests did not run.");
-                    return new VerificationResult(false, installed.ExitCode, installed.TimedOut, installed.Cancelled, installTime, tail.ToArray());
-                }
-                // The tail reports the test command only.
-                tail.Clear();
-            }
-
-            var result = await RunAsync(command, verifyPath).ConfigureAwait(false);
-
-            var passed = !result.TimedOut && !result.Cancelled && result.ExitCode == 0;
-            return new VerificationResult(passed, result.ExitCode, result.TimedOut, result.Cancelled, installTime + result.Duration, tail.ToArray());
         }
-        finally
+
+        Task<ProcessResult> RunAsync(string shellCommand, string directory) => ProcessRunner.RunAsync(
+            Shell.Command(shellCommand, directory, Environment),
+            line =>
+            {
+                Keep(line.Text);
+                return onOutput(line);
+            },
+            timeout,
+            cancellationToken);
+
+        var installTime = TimeSpan.Zero;
+        RepoConfig? repoConfig = null;
+        try { repoConfig = RepoConfig.Load(repo); } catch (InvalidDataException) { }
+        if (WorktreeSetup.HasWork(repoConfig, forVerify: true))
         {
-            await worktrees.RemoveWorktreeAsync(repo, verifyPath, CancellationToken.None).ConfigureAwait(false);
+            var hook = await WorktreeSetup.RunAsync(
+                repo, workdir, repoConfig!.CopyFiles, repoConfig.BeforeVerifyCommand,
+                repoConfig.SetupTimeoutSeconds, ct: cancellationToken).ConfigureAwait(false);
+            installTime += TimeSpan.FromMilliseconds(hook.DurationMs);
+            if (!hook.Succeeded)
+            {
+                Keep($"Worktree setup failed: {hook.Error}");
+                return new VerificationResult(false, 1, false, false, installTime, tail.ToArray());
+            }
+        }
+
+        var steps = DependencyInstall.PlanSteps(workdir, command, InstallRules);
+
+        // A step already installed in this slot from the same lockfile has no result; the others run, side by side
+        // when they are independent subfolders of a persistent slot.
+        async Task<(InstallStep Step, ProcessResult? Result)> InstallAsync(InstallStep step)
+        {
+            if (pooled && DependencyInstall.IsUpToDate(workdir, step))
+                return (step, null);
+            if (pooled)
+                DependencyInstall.ClearStamp(workdir, step);
+            var installed = await RunAsync(step.Command, Path.Combine(workdir, step.Directory)).ConfigureAwait(false);
+            if (pooled && !installed.TimedOut && !installed.Cancelled && installed.ExitCode == 0)
+                DependencyInstall.WriteStamp(workdir, step);
+            return (step, installed);
+        }
+
+        var outcomes = new List<(InstallStep Step, ProcessResult? Result)>();
+        if (pooled && steps.Count > 1)
+        {
+            outcomes.AddRange(await Task.WhenAll(steps.Select(InstallAsync)).ConfigureAwait(false));
+            installTime += outcomes.Select(o => o.Result?.Duration ?? TimeSpan.Zero).DefaultIfEmpty().Max();
+        }
+        else
+        {
+            foreach (var step in steps)
+            {
+                var outcome = await InstallAsync(step).ConfigureAwait(false);
+                outcomes.Add(outcome);
+                installTime += outcome.Result?.Duration ?? TimeSpan.Zero;
+                if (outcome.Result is not { } r)
+                    continue;
+                if (r.TimedOut || r.Cancelled || r.ExitCode != 0)
+                    break;
+                // The tail reports the test command only.
+                lock (tail)
+                    tail.Clear();
+            }
+        }
+
+        foreach (var (step, installed) in outcomes)
+        {
+            if (installed is null || (!installed.TimedOut && !installed.Cancelled && installed.ExitCode == 0))
+                continue;
+            Keep($"Dependency install failed: `{step.Command}` in '{(step.Directory.Length == 0 ? "." : step.Directory)}'; the tests did not run.");
+            return new VerificationResult(false, installed.ExitCode, installed.TimedOut, installed.Cancelled, installTime, tail.ToArray());
+        }
+
+        // Installs that ran side by side: the tail reports the test command only.
+        if (pooled && steps.Count > 1)
+        {
+            lock (tail)
+                tail.Clear();
+        }
+
+        var result = await RunAsync(command, workdir).ConfigureAwait(false);
+
+        var passed = !result.TimedOut && !result.Cancelled && result.ExitCode == 0;
+        return new VerificationResult(passed, result.ExitCode, result.TimedOut, result.Cancelled, installTime + result.Duration, tail.ToArray());
+    }
+
+    /// <summary>The slots of one repository: at most <c>max</c> at once, or as many as asked when <c>max</c> is 0.</summary>
+    private sealed class SlotSet(int max)
+    {
+        private readonly object _lock = new();
+        private readonly List<bool> _busy = [];
+        private readonly SemaphoreSlim? _available = max > 0 ? new SemaphoreSlim(max, max) : null;
+
+        public async Task<int> AcquireAsync(CancellationToken ct)
+        {
+            if (_available is not null)
+                await _available.WaitAsync(ct).ConfigureAwait(false);
+            lock (_lock)
+            {
+                var free = _busy.IndexOf(false);
+                if (free >= 0)
+                {
+                    _busy[free] = true;
+                    return free;
+                }
+                _busy.Add(true);
+                return _busy.Count - 1;
+            }
+        }
+
+        public void Release(int slot)
+        {
+            lock (_lock)
+                _busy[slot] = false;
+            _available?.Release();
         }
     }
 }

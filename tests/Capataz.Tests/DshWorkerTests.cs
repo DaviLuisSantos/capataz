@@ -242,6 +242,64 @@ public class DshWorkerTests
         Assert.Equal("QUOTA (402): Insufficient Balance", result.ErrorTail);
     }
 
+    [Fact]
+    public void Quota_error_fixture_yields_a_QUOTA_error()
+    {
+        var acc = new DshRunAccumulator();
+        foreach (var line in File.ReadLines(Path.Combine(AppContext.BaseDirectory, "Fixtures", "cli", "dsh-quota-error.ndjson")))
+            acc.Add(line, OffPeak);
+
+        Assert.False(acc.Completed);
+        Assert.Contains("QUOTA", acc.Error);
+    }
+
+    [Fact]
+    public async Task Deepseek_model_adds_patch_arg_and_removes_the_temp_file()
+    {
+        using var dir = new TempDir("capataz-dsh");
+        var exe = await WriteFakeAsync(dir);
+        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+        var worker = new DshWorker(new DshOptions { Executable = exe });
+
+        await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(30),
+            _ => ValueTask.CompletedTask, CancellationToken.None, new WorkerSettings(Model: "deepseek-v4-pro"));
+
+        var args = File.ReadAllText(Path.Combine(dir.Path, "args.txt")).Trim();
+        Assert.Contains("--profile headless --patch ", args);
+        var patch = args.Split(" ")[3].Trim((char)34);
+        Assert.False(File.Exists(patch));
+    }
+
+    [Fact]
+    public async Task Non_deepseek_or_missing_model_has_no_patch_arg()
+    {
+        using var dir = new TempDir("capataz-dsh");
+        var exe = await WriteFakeAsync(dir);
+        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+        var worker = new DshWorker(new DshOptions { Executable = exe });
+
+        await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(30),
+            _ => ValueTask.CompletedTask, CancellationToken.None, new WorkerSettings(Model: "claude-sonnet"));
+
+        Assert.DoesNotContain("--patch", File.ReadAllText(Path.Combine(dir.Path, "args.txt")));
+    }
+
+    [Fact]
+    public async Task Model_price_overrides_the_default_price()
+    {
+        using var dir = new TempDir("capataz-dsh");
+        var exe = await WriteFakeAsync(dir);
+        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+        var opts = new DshOptions { Executable = exe };
+        opts.ModelPrices["deepseek-flash"] = new ModelPrice { InputPerMillion = 0m, CachedInputPerMillion = 0m, OutputPerMillion = 0m };
+        var worker = new DshWorker(opts, new FixedTime(OffPeak));
+
+        var result = await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(30),
+            _ => ValueTask.CompletedTask, CancellationToken.None, new WorkerSettings(Model: "deepseek-flash"));
+
+        Assert.Equal(0m, result.EstimatedCostUsd);
+    }
+
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;

@@ -27,9 +27,21 @@ public static class ClaudeEnvironment
         return names;
     }
 
-    /// <summary>Overrides for <c>ProcessSpec.Environment</c>: each stripped variable mapped to null (removed).</summary>
-    public static Dictionary<string, string?> Overrides(IDictionary? environment = null) =>
-        Stripped(environment).ToDictionary(n => n, _ => (string?)null, StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// Overrides for <c>ProcessSpec.Environment</c>: each stripped variable mapped to null (removed). With
+    /// <paramref name="stablePrefix"/>, the git instructions and per-run attachments are switched off so the prompt prefix
+    /// stays identical between runs and the provider cache is reused.
+    /// </summary>
+    public static Dictionary<string, string?> Overrides(IDictionary? environment = null, bool stablePrefix = false)
+    {
+        var overrides = Stripped(environment).ToDictionary(n => n, _ => (string?)null, StringComparer.OrdinalIgnoreCase);
+        if (stablePrefix)
+        {
+            overrides["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"] = "1";
+            overrides["CLAUDE_CODE_DISABLE_ATTACHMENTS"] = "1";
+        }
+        return overrides;
+    }
 
     /// <summary>Stripped variables that are actually set in the given (or current) environment.</summary>
     public static IReadOnlyList<string> PresentInEnvironment(IDictionary? environment = null)

@@ -88,6 +88,36 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.JobRepro:
                 return $"repro check: {Str(p, "outcome")}"
                     + (Str(p, "message") is { Length: > 0 } msg ? $" - {msg.ReplaceLineEndings(" ")}" : "");
+            case JobEventTypes.JobAccepted:
+                return "job accepted: preparing";
+            case JobEventTypes.JobEscalated:
+                return $"job escalated to {Str(p, "newJobId")}: {Str(p, "reason")}";
+            case JobEventTypes.JobResumed:
+                return $"job resumed (kept {Count(p, "reusedSubtasks")} subtask(s))";
+            case JobEventTypes.JobSyncStarted:
+                return "syncing with the base";
+            case JobEventTypes.JobSynced:
+                return $"synced with {Str(p, "baseRef")} ({Short(Str(p, "integrationCommit"))})"
+                    + (Bool(p, "repaired") ? ", repaired" : "")
+                    + (Bool(p, "verified") ? ", verified" : "")
+                    + (Str(p, "reason") is { Length: > 0 } syncReason ? $" - {syncReason.ReplaceLineEndings(" ")}" : "");
+            case JobEventTypes.JobAutoMerge:
+                return $"auto merge: {Str(p, "status")}"
+                    + (Str(p, "branch") is { Length: > 0 } mergeBranch ? $" ({mergeBranch})" : "")
+                    + (Str(p, "message") is { Length: > 0 } mergeMsg ? $" - {mergeMsg.ReplaceLineEndings(" ")}" : "");
+            case JobEventTypes.JobMerged:
+                return $"merged{(Str(p, "commit") is { Length: > 0 } mergedCommit ? $" ({Short(mergedCommit)})" : "")}"
+                    + (Str(p, "source") is { Length: > 0 } mergedBy ? $" via {mergedBy}" : "");
+            case JobEventTypes.JobDiscarded:
+                return Count(p, "deleted") == 0
+                    ? "discarded: nothing to delete"
+                    : $"discarded: {string.Join(", ", Strings(p, "deleted"))}";
+            case JobEventTypes.PlanApproved:
+                return DescribeApproval(p);
+            case JobEventTypes.CriticStarted:
+                return $"critic reviewing with {Str(p, "provider")}{(Str(p, "model") is { Length: > 0 } cm ? $" ({cm})" : "")}";
+            case JobEventTypes.CriticFinished:
+                return DescribeCritic(p);
             case JobEventTypes.JobCompleted:
                 return Bool(p, "planOnly") ? "plan ready" : "job completed";
             case JobEventTypes.JobFailed:
@@ -119,6 +149,37 @@ public sealed class EventRenderer(TextWriter output)
                 + (deps.Count > 0 ? $" (after {string.Join(", ", deps)})" : ""));
         }
         return string.Join('\n', lines);
+    }
+
+    private static string DescribeApproval(JsonElement p)
+    {
+        var line = "plan approved";
+        if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("workers", out var workers) && workers.ValueKind == JsonValueKind.Object)
+        {
+            var swaps = workers.EnumerateObject()
+                .Where(w => w.Value.ValueKind == JsonValueKind.String)
+                .Select(w => $"{w.Name}={w.Value.GetString()}").ToList();
+            if (swaps.Count > 0)
+                line += $" (workers: {string.Join(", ", swaps)})";
+        }
+        return line;
+    }
+
+    private static string DescribeCritic(JsonElement p)
+    {
+        if (Str(p, "skipped") is { Length: > 0 } skipped)
+            return $"critic skipped: {skipped.ReplaceLineEndings(" ")}";
+        if (!p.TryGetProperty("review", out var review) || review.ValueKind != JsonValueKind.Object)
+            return "critic finished";
+        var findings = Items(review, "findings");
+        var line = Bool(review, "approved") ? "critic approved" : "critic requested changes";
+        if (findings.Count > 0)
+            line += $" ({findings.Count} finding(s))";
+        if (Str(review, "summary") is { Length: > 0 } summary)
+            line += $": {summary.ReplaceLineEndings(" ")}";
+        foreach (var f in findings)
+            line += $"\n  [{Str(f, "severity")}] {Str(f, "file")}: {Str(f, "message").ReplaceLineEndings(" ")}";
+        return line;
     }
 
     private static string Short(string sha) => sha.Length > 10 ? sha[..10] : sha;

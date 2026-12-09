@@ -1,12 +1,16 @@
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
+using Capataz.Core.Verification;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
-public sealed record RaceOutcome(string? WinnerId, RaceFinished Finished, CriticReview? WinnerReview);
+/// <param name="WinnerVerification">The test run of the winner's tip, <paramref name="WinnerCommit"/> (null without a test command).</param>
+public sealed record RaceOutcome(
+    string? WinnerId, RaceFinished Finished, CriticReview? WinnerReview,
+    VerificationResult? WinnerVerification = null, string? WinnerCommit = null);
 
 /// <summary>
 /// Picks the winner of a race among the contestants that finished: those that changed files and pass the job's test
@@ -35,6 +39,7 @@ public sealed class RaceArbiter(
         public string? Detail { get; set; }
         public IReadOnlyList<string>? OutputTail { get; set; }
         public CriticReview? Review { get; set; }
+        public VerificationResult? Verification { get; set; }
         public string Commit { get; set; } = "";
         public string Diff { get; set; } = "";
         public int ChangedLines { get; set; }
@@ -86,6 +91,7 @@ public sealed class RaceArbiter(
         string? winnerId = null;
         string reason = RaceStatuses.NoWinner;
         CriticReview? winnerReview = null;
+        Contender? winner = null;
         var discarded = new List<string>();
         if (passed.Count > 0)
         {
@@ -93,6 +99,7 @@ public sealed class RaceArbiter(
                 new RaceCandidate(c.Id, c.Worker, c.Branch, c.Review, c.ChangedLines, c.Cost, c.Order)));
             winnerId = ranked[0].SubtaskId;
             winnerReview = ranked[0].Review;
+            winner = passed.First(c => c.Id == winnerId);
             reason = passed.Count == 1 ? ReasonOnlyPassed
                 : passed.Any(c => c.Review is not null) ? ReasonRankedByCritic
                 : ReasonRankedBySize;
@@ -119,7 +126,7 @@ public sealed class RaceArbiter(
         var finished = new RaceFinished(winnerId, reason, entries, discarded);
         await store.AppendAsync(jobId, JobEventTypes.RaceFinished, finished, new EventScope(jobId, null), CancellationToken.None)
             .ConfigureAwait(false);
-        return new RaceOutcome(winnerId, finished, winnerReview);
+        return new RaceOutcome(winnerId, finished, winnerReview, winner?.Verification, winner?.Commit);
     }
 
     /// <summary>Measures the contender's diff and, with a test command, runs it on the tip of its branch.</summary>
@@ -143,6 +150,7 @@ public sealed class RaceArbiter(
         try
         {
             var verification = await verifier.VerifyQuietAsync(jobId, job.RepoPath, c.Commit, testCommand, c.Id, ct).ConfigureAwait(false);
+            c.Verification = verification;
             if (verification.Passed)
                 return;
             c.Status = RaceStatuses.FailedTests;
@@ -161,7 +169,8 @@ public sealed class RaceArbiter(
     {
         try
         {
-            c.Review = await critic!.ReviewAsync(new CriticRequest(job.RepoPath, originalPrompt, c.Diff, "race", c.Branch), ct)
+            // The contestant's own worker, so the critic picks a provider of another model family.
+            c.Review = await critic!.ReviewAsync(new CriticRequest(job.RepoPath, originalPrompt, c.Diff, c.Worker, c.Branch), ct)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

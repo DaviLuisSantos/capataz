@@ -4,7 +4,7 @@ import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import type {
   AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, ThemeName, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
-  RemoteBehind, ProjectGroup,
+  RemoteBehind, ProjectGroup, RequestOptions,
 } from './types';
 
 // ---------------------------------------------------------------- small persistence helpers
@@ -122,13 +122,13 @@ export function liveSummary(s: JobSummary): JobSummary {
   return jobData.value[s.id]?.j ?? s;
 }
 
-// ---------------------------------------------------------------- merge / discard marks (kept per browser)
-const marks = signal(0);
-export const isDiscarded = (id: string) => (marks.value, lsGet('capataz.discarded.' + id) === '1');
-/** Merged by hand in this browser, or by the server's automatic merge. */
-export const isMerged = (id: string) => (marks.value, lsGet('capataz.merged.' + id) === '1')
-  || !!(jobData.value[id]?.j?.merged ?? allSummaries.value.find((j) => j.id === id)?.merged);
-const mark = (kind: 'discarded' | 'merged', id: string) => { lsSet(`capataz.${kind}.${id}`, '1'); marks.value++; };
+// ---------------------------------------------------------------- merge / discard marks (they come from the server)
+/** The branches were deleted (job.discarded). The detailed state wins over the list summary. */
+export const isDiscarded = (id: string) =>
+  !!(jobData.value[id]?.j?.discarded ?? allSummaries.value.find((j) => j.id === id)?.discarded);
+/** Merged by hand, by the CLI or MCP, or by the server's automatic merge (job.merged / automerge). */
+export const isMerged = (id: string) =>
+  !!(jobData.value[id]?.j?.merged ?? allSummaries.value.find((j) => j.id === id)?.merged);
 
 export const canContinue = (s: JobSummary | null | undefined) =>
   !!s && (
@@ -183,18 +183,29 @@ function noteTransition(j: JobSummary) {
       n.onclick = () => { window.focus(); openSession(rootId); n.close(); };
     } catch { /* ignore */ }
   }
+  flushQueued(rootId, j);
+}
+
+/**
+ * Sends the message queued behind a running request once the thread's last request ended. A request that failed and was
+ * replanned (`escalatedTo`) is not the end: the message keeps waiting for the replanned one.
+ */
+function flushQueued(rootId: string, fallback?: JobSummary) {
   const queued = queuedPrompts.value[rootId];
-  if (queued) {
-    clearQueuedPrompt(rootId);
-    if ((j.status === 'completed' || j.status === 'planned') && canContinue(j)) {
-      sendPrompt(rootId, queued.text, queued.mode, queued.planOverride, queued.workerOverride).catch((e) => {
-        setDraftText(rootId, queued.text);
-        announce((e as Error).message);
-      });
-    } else {
+  if (!queued) return;
+  const t = threadOfJob.value.get(rootId);
+  const j = t ? liveSummary(t.last) : fallback;
+  if (!j || !j.isTerminal) return;
+  if (j.status === 'failed' && j.escalatedTo) return;
+  clearQueuedPrompt(rootId);
+  if ((j.status === 'completed' || j.status === 'planned') && canContinue(j)) {
+    sendPrompt(rootId, queued.text, queued.mode, queued.planOverride, queued.workerOverride, queued.review, queued.options).catch((e) => {
       setDraftText(rootId, queued.text);
-      announce('A mensagem na fila voltou para o rascunho porque o pedido anterior não foi concluído.');
-    }
+      announce((e as Error).message);
+    });
+  } else {
+    setDraftText(rootId, queued.text);
+    announce('A mensagem na fila voltou para o rascunho porque o pedido anterior não foi concluído.');
   }
 }
 
@@ -232,6 +243,8 @@ export async function refreshHeader() {
   refreshUsage(antigravityUsage, '/antigravity/usage');
   try { health.value = await getJson<HealthInfo>('/health'); } catch { health.value = 'down'; }
   try { budget.value = await getJson<BudgetStatus>('/budget'); } catch { /* keep the last value */ }
+  // The circuit breaker state of each worker lives in the same list.
+  loadWorkers();
 }
 
 let jobsReq = 0;
@@ -268,13 +281,15 @@ const TYPES = [
   'worker.started', 'worker.finished', 'changes.committed', 'verify.started', 'verify.finished',
   'task.completed', 'task.failed', 'task.cancelled',
   'worker.output', 'verify.output', 'worker.activity',
+  'job.accepted', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro',
+  'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started',
 ];
 const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
 // Events after which a subtask's last activity is stale.
 const ACTIVITY_END = ['worker.started', 'worker.finished', 'task.completed', 'task.failed', 'task.cancelled', ...TERMINAL];
 const MAX_LOG = 400;
 
-interface Stream { es: EventSource; seen: Set<number>; timer: number | null; ended: boolean }
+interface Stream { es: EventSource | null; seen: Set<number>; timer: number | null; retry: number | null; fails: number; ended: boolean }
 const streams = new Map<string, Stream>();
 
 function patchJob(id: string, f: (d: JobData) => JobData) {
@@ -351,33 +366,53 @@ function onFrame(id: string, type: string, e: MessageEvent) {
   }));
   if (st.timer) clearTimeout(st.timer);
   st.timer = window.setTimeout(() => { st.timer = null; refreshJob(id); }, 300);
-  if (TERMINAL.includes(type)) { st.ended = true; st.es.close(); }
+  if (TERMINAL.includes(type)) { st.ended = true; st.es?.close(); }
+}
+
+const lastSeen = (st: Stream) => st.seen.size ? Math.max(...st.seen) : 0;
+
+/** (Re)connects the stream, asking only for the events after the last one seen. */
+function connect(id: string, st: Stream) {
+  const last = lastSeen(st);
+  const es = new EventSource('/jobs/' + encodeURIComponent(id) + '/events' + (last > 0 ? `?lastEventId=${last}` : ''));
+  st.es = es;
+  TYPES.forEach((t) => es.addEventListener(t, (e) => { st.fails = 0; onFrame(id, t, e as MessageEvent); }));
+  es.onerror = () => {
+    // The server closes the stream after the job's terminal event; the browser would reconnect forever.
+    if (jobData.value[id]?.j?.isTerminal || st.ended) { closeStream(id); return; }
+    // Reconnect by hand so the address carries the last id seen (a job still being prepared answers 404 for a while).
+    es.close();
+    if (st.es !== es || st.retry) return;
+    st.fails++;
+    st.retry = window.setTimeout(() => {
+      st.retry = null;
+      if (streams.get(id) === st && !st.ended) connect(id, st);
+    }, Math.min(10000, 1000 * 2 ** Math.min(st.fails, 4)));
+  };
 }
 
 function openStream(id: string) {
   if (typeof EventSource === 'undefined' || streams.has(id)) return;
-  const es = new EventSource('/jobs/' + encodeURIComponent(id) + '/events');
   // Events already shown are not added again when the stream replays the job's history.
-  const st: Stream = { es, seen: new Set((jobData.value[id]?.events ?? []).map((e) => e.id)), timer: null, ended: false };
+  const st: Stream = { es: null, seen: new Set((jobData.value[id]?.events ?? []).map((e) => e.id)), timer: null, retry: null, fails: 0, ended: false };
   streams.set(id, st);
-  TYPES.forEach((t) => es.addEventListener(t, (e) => onFrame(id, t, e as MessageEvent)));
-  es.onerror = () => {
-    // The server closes the stream after the job's terminal event; the browser would reconnect forever.
-    if (jobData.value[id]?.j?.isTerminal || st.ended) closeStream(id);
-  };
+  connect(id, st);
 }
 
 function closeStream(id: string) {
   const st = streams.get(id);
   if (!st) return;
-  st.es.close();
+  st.es?.close();
   if (st.timer) clearTimeout(st.timer);
+  if (st.retry) clearTimeout(st.retry);
   streams.delete(id);
   patchJob(id, (d) => ({ ...d, activity: {} }));
 }
 
-export function ensureJob(id: string) {
-  if (!jobData.value[id]?.j) refreshJob(id);
+/** Loads the job and follows it live; a job that already ended gets no stream at all. */
+export async function ensureJob(id: string) {
+  if (!jobData.value[id]?.j) await refreshJob(id);
+  if (jobData.value[id]?.j?.isTerminal) return;
   openStream(id);
 }
 
@@ -779,7 +814,7 @@ export function setPlan(v: PlanChoice) { planChoice.value = v; lsSet('capataz.pl
 export const workerChoice = signal<WorkerChoice>(lsGet('capataz.worker') || 'auto');
 export function setWorker(v: WorkerChoice) { workerChoice.value = v; lsSet('capataz.worker', v); }
 
-export interface PanePref { mode?: ModeChoice; plan?: PlanChoice; worker?: WorkerChoice }
+export interface PanePref { mode?: ModeChoice; plan?: PlanChoice; worker?: WorkerChoice; options?: RequestOptions }
 export const panePrefs = signal<Record<string, PanePref>>({});
 export const getPaneMode = (k: string): ModeChoice => panePrefs.value[k]?.mode ?? 'auto';
 export const setPaneMode = (k: string, mode: ModeChoice) => {
@@ -794,6 +829,12 @@ export const setPaneWorker = (k: string, worker: WorkerChoice) => {
   panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], worker } };
 };
 
+export const getPaneOptions = (k: string): RequestOptions => panePrefs.value[k]?.options ?? {};
+export const setPaneOptions = (k: string, patch: RequestOptions) => {
+  const options = { ...panePrefs.value[k]?.options, ...patch };
+  panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], options } };
+};
+
 export const draftTexts = signal<Record<string, string>>({});
 export const getDraftText = (k: string) => draftTexts.value[k] ?? '';
 export const setDraftText = (k: string, text: string) => {
@@ -801,8 +842,28 @@ export const setDraftText = (k: string, text: string) => {
   draftTexts.value = { ...draftTexts.value, [k]: text };
 };
 
-export interface QueuedPrompt { text: string; mode: ModeChoice; planOverride?: PlanChoice; workerOverride?: WorkerChoice }
-export const queuedPrompts = signal<Record<string, QueuedPrompt>>({});
+export interface QueuedPrompt {
+  text: string;
+  mode: ModeChoice;
+  planOverride?: PlanChoice;
+  workerOverride?: WorkerChoice;
+  /** Cross-model review asked with /revisar. */
+  review?: boolean;
+  options?: RequestOptions;
+}
+function readQueued(): Record<string, QueuedPrompt> {
+  try {
+    const parsed = JSON.parse(lsGet('capataz.queued') || '{}');
+    const out: Record<string, QueuedPrompt> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, QueuedPrompt>)) {
+      if (!isDraft(k) && v && typeof v.text === 'string' && v.text) out[k] = v;
+    }
+    return out;
+  } catch { return {}; }
+}
+/** Kept in this browser: a reload does not lose the message waiting behind a running request. */
+export const queuedPrompts = signal<Record<string, QueuedPrompt>>(readQueued());
+effect(() => { lsSet('capataz.queued', JSON.stringify(queuedPrompts.value)); });
 export function queuePrompt(k: string, item: QueuedPrompt) {
   queuedPrompts.value = { ...queuedPrompts.value, [k]: item };
 }
@@ -838,6 +899,7 @@ export async function sendPrompt(
   planOverride?: PlanChoice,
   workerOverride?: WorkerChoice,
   review?: boolean,
+  options?: RequestOptions,
 ): Promise<void> {
   const thread = threadOfKey(key);
   const last = thread ? liveSummary(thread.last) : null;
@@ -850,10 +912,17 @@ export async function sendPrompt(
   const body: Record<string, unknown> = { prompt: text };
   if (mode !== 'auto') body.question = read;
   if (review) body.review = true;
-  if (!read && plan === 'plan-only') {
+  const opts = options ?? getPaneOptions(key);
+  // A race does not plan: it takes neither a plan nor "plan only".
+  const race = !read && opts.race && opts.race >= 2 && plan !== 'plan-only' && plan !== 'plan' ? opts.race : 0;
+  if (race) body.race = race;
+  if (!read && opts.reproTest) body.reproTest = true;
+  if (opts.model?.trim()) body.model = opts.model.trim();
+  if (opts.effort) body.effort = opts.effort;
+  if (!read && plan === 'plan-only' && !race) {
     body.planOnly = true;
     body.skipPlan = false;
-  } else if (!read && plan !== 'auto') {
+  } else if (!read && plan !== 'auto' && !(race && plan !== 'direct')) {
     body.skipPlan = plan === 'direct';
   }
   if (!read && plan === 'direct') body.escalateOnFailure = true;
@@ -877,6 +946,8 @@ export async function sendPrompt(
   await refreshJobs();
   const root = threadOfJob.value.get(s.id)?.rootId ?? s.id;
   replaceKey(key, root);
+  // A race and a reproduction test are for one request; the next message starts without them.
+  if (panePrefs.value[root]?.options?.race || panePrefs.value[root]?.options?.reproTest) setPaneOptions(root, { race: 0, reproTest: false });
   refreshHeader();
 }
 
@@ -894,8 +965,23 @@ export async function resumeJob(id: string) {
   refreshJobs();
 }
 
-export async function executePlan(id: string) {
-  await api('/jobs/' + encodeURIComponent(id) + '/execute', { method: 'POST' });
+/** Workers chosen in place of the planned ones, per planned job: jobId -> (subtaskId -> worker). */
+export const planWorkers = signal<Record<string, Record<string, string>>>({});
+/** Picks the worker of one subtask of a plan waiting for approval; `null` goes back to the planned one. */
+export function setPlanWorker(jobId: string, subtaskId: string, worker: string | null) {
+  const { [subtaskId]: _, ...rest } = planWorkers.value[jobId] ?? {};
+  const next = worker ? { ...rest, [subtaskId]: worker } : rest;
+  const { [jobId]: __, ...others } = planWorkers.value;
+  planWorkers.value = Object.keys(next).length ? { ...others, [jobId]: next } : others;
+}
+
+/** Executes the saved plan. `workers` (default: the swaps picked in the plan card) maps subtaskId -> worker. */
+export async function executePlan(id: string, workers: Record<string, string> | undefined = planWorkers.value[id]) {
+  const url = '/jobs/' + encodeURIComponent(id) + '/execute';
+  if (workers && Object.keys(workers).length > 0) await sendJson('POST', url, { workers });
+  else await api(url, { method: 'POST' });
+  const { [id]: _done, ...left } = planWorkers.value;
+  planWorkers.value = left;
   closeStream(id);
   await refreshJob(id);
   openStream(id);
@@ -904,8 +990,9 @@ export async function executePlan(id: string) {
 
 export async function discardJob(id: string) {
   await api('/jobs/' + encodeURIComponent(id) + '/discard', { method: 'POST' });
-  mark('discarded', id);
+  // The server records job.discarded; the state read back is what marks the job.
   await refreshJob(id);
+  refreshJobs();
 }
 
 export async function mergeJob(id: string): Promise<MergeResponse> {
@@ -916,21 +1003,58 @@ export async function mergeJob(id: string): Promise<MergeResponse> {
   const res: MergeResponse = body?.status
     ? body
     : { status: r.status === 404 ? 'not_found' : 'error', message: body?.detail || body?.title || text || `HTTP ${r.status}` };
-  if (res.status === 'merged') mark('merged', id);
+  if (res.status === 'merged') { await refreshJob(id); refreshJobs(); }
   return res;
 }
 
+const syncWatchers = new Map<string, Promise<void>>();
+
+/** Follows a base sync that runs in the background: reads the job until it is no longer `syncing`. */
+function watchSync(id: string, before: string): Promise<void> {
+  const running = syncWatchers.get(id);
+  if (running) return running;
+  const done = new Promise<void>((resolve) => {
+    let seenSyncing = false;
+    let tries = 0;
+    const tick = async () => {
+      tries++;
+      await refreshJob(id);
+      const j = jobData.value[id]?.j;
+      if (j?.syncing) seenSyncing = true;
+      const changed = JSON.stringify(j?.lastSync ?? null) !== before;
+      if (!j || (!j.syncing && (seenSyncing || changed)) || tries >= 240) { resolve(); return; }
+      setTimeout(tick, 1500);
+    };
+    setTimeout(tick, 600);
+  }).finally(() => { syncWatchers.delete(id); refreshJobs(); });
+  syncWatchers.set(id, done);
+  return done;
+}
+
+/**
+ * Starts the base sync (the server answers 202 at once and works in the background) and follows it through the job's
+ * `syncing` / `lastSync` until it ends. The screens show `syncing` while it lasts, so nothing waits on this promise.
+ */
 export async function syncJobBase(id: string): Promise<JobBaseSyncResult> {
+  const before = JSON.stringify(jobData.value[id]?.j?.lastSync ?? null);
   const r = await fetch('/jobs/' + encodeURIComponent(id) + '/sync-base', { method: 'POST' });
   const text = await r.text();
   let body: any = null;
   try { body = JSON.parse(text); } catch { /* plain text */ }
-  const res: JobBaseSyncResult = body?.status
-    ? body
-    : { status: r.status === 404 ? 'not_found' : 'failed', repaired: false, reason: body?.detail || body?.title || text || `HTTP ${r.status}` };
+  const status: string | undefined = typeof body?.status === 'string' ? body.status.toLowerCase().replace(/[-\s]/g, '_') : undefined;
+  if (r.status === 404 || status === 'not_found') return { status: 'not_found', repaired: false, reason: 'Pedido não encontrado no servidor.' };
+  if (status === 'running') return { status: 'failed', repaired: false, reason: 'O pedido ainda está rodando.' };
+  if (!r.ok && status !== 'already_syncing') {
+    return { status: 'failed', repaired: false, reason: body?.detail || body?.title || text || `HTTP ${r.status}` };
+  }
   await refreshJob(id);
-  refreshJobs();
-  return res;
+  await watchSync(id, before);
+  const sync = jobData.value[id]?.j?.lastSync;
+  if (!sync) return { status: 'failed', repaired: false, reason: 'A sincronização terminou sem resultado.' };
+  return {
+    status: sync.reason && !sync.verified ? 'failed' : 'ok',
+    baseCommit: sync.baseCommit, integrationCommit: sync.integrationCommit, repaired: sync.repaired, reason: sync.reason,
+  };
 }
 
 export async function fetchDiff(id: string): Promise<string> {
@@ -946,14 +1070,20 @@ export async function start() {
   await refreshJobs();
   if (!activeProject.value && folders.value.last) activeProject.value = folders.value.last;
   await restoreLayout();
-  setInterval(refreshHeader, 15000);
+  // Nothing is polled while the tab is hidden; coming back reads everything once.
+  setInterval(() => { if (!document.hidden) refreshHeader(); }, 15000);
   setInterval(() => {
+    if (document.hidden) return;
     if (jobs.value.some((j) => !j.isTerminal)) refreshJobs();
     panes.value.forEach((k) => threadOfKey(k)?.jobs.forEach((s) => {
       const d = jobData.value[s.id]?.j;
       if (d && !d.isTerminal) refreshJob(s.id);
     }));
   }, 5000);
-  window.addEventListener('focus', () => { refreshJobs(); refreshHeader(); loadGroups(); });
+  const resume = () => { if (!document.hidden) { refreshJobs(); refreshHeader(); loadGroups(); } };
+  window.addEventListener('focus', resume);
+  document.addEventListener('visibilitychange', resume);
+  // A message queued before a reload may be due already.
+  Object.keys(queuedPrompts.value).forEach((k) => flushQueued(k));
 }
 

@@ -18,6 +18,9 @@ public sealed class CapatazOptions
     /// </summary>
     public int MaxConcurrentVerifications { get; set; } = 3;
 
+    /// <summary>Keeps prepared verification worktrees ready to reuse.</summary>
+    public bool WarmPool { get; set; } = true;
+
     /// <summary>Limits MaxConcurrency at startup to what the free RAM supports.</summary>
     public bool AutoConcurrency { get; set; } = true;
 
@@ -31,6 +34,12 @@ public sealed class CapatazOptions
     public int Port { get; set; } = 5317;
 
     public string CodexExecutable { get; set; } = "codex";
+
+    /// <summary>Runs Codex workers and the quota reading through one warm `codex app-server` process.</summary>
+    public bool CodexUseAppServer { get; set; }
+
+    /// <summary>Seconds the Codex app-server process stays alive without use.</summary>
+    public int CodexAppServerIdleSeconds { get; set; } = 600;
 
     /// <summary>
     /// Price used to estimate the subscription-equivalent cost of Codex workers. Taken from GPT-6.2 Sol (not
@@ -94,6 +103,8 @@ public sealed class CapatazOptions
     public ContextRoutingOptions ContextRouting { get; set; } = new();
 
     public ReproOptions Repro { get; set; } = new();
+
+    public AntigravityOptions Antigravity { get; set; } = new();
 
     public Dictionary<string, AcpWorkerOptions> AcpWorkers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -170,6 +181,10 @@ public sealed class AcpWorkerOptions
     public Dictionary<string, string> Environment { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int? TimeoutSeconds { get; set; }
     public string? Model { get; set; }
+
+    /// <summary>Keeps the process alive between runs.</summary>
+    public bool Pooled { get; set; } = false;
+    public int IdleSeconds { get; set; } = 600;
     public int CostRank { get; set; } = 20;
     public bool CheapRepair { get; set; } = true;
     public string? Description { get; set; }
@@ -256,7 +271,7 @@ public sealed class RouterOptions
     public int HistoryMinRuns { get; set; } = 3;
 
     /// <summary>off, shadow, hybrid, on or bandit.</summary>
-    public string Advisor { get; set; } = "shadow";
+    public string Advisor { get; set; } = "hybrid";
 
     /// <summary>Age at which a past run weighs half in the arm statistics.</summary>
     public double HalfLifeDays { get; set; } = 21;
@@ -333,7 +348,7 @@ public sealed class RepairOptions
     public int MaxClaudeCalls { get; set; } = 2;
     public string? Rung1Worker { get; set; }
     public bool CrossModelRung1 { get; set; } = true;
-    public bool CleanCrossFamilyReset { get; set; } = false;
+    public bool CleanCrossFamilyReset { get; set; } = true;
     public int JobVerifyTimeoutSeconds { get; set; } = 900;
     public int OutputTailLines { get; set; } = 60;
 }
@@ -344,6 +359,11 @@ public sealed class ClaudeWorkerOptions
     public string Model { get; set; } = "sonnet";
     public bool Lean { get; set; } = true;
     public int TimeoutSeconds { get; set; } = 600;
+    public string? FallbackModel { get; set; }
+    public int? MaxTurns { get; set; }
+
+    /// <summary>Keeps the start of the prompt stable between runs so the provider cache is reused.</summary>
+    public bool StablePrefix { get; set; } = true;
 }
 
 public sealed class DshOptions
@@ -351,6 +371,35 @@ public sealed class DshOptions
     public string Executable { get; set; } = "dsh";
     public int MaxSteps { get; set; } = 80;
     public ModelPrice Price { get; set; } = new();
+    public string? Model { get; set; }
+    public Dictionary<string, ModelPrice> ModelPrices { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class AntigravityOptions
+{
+    public string Executable { get; set; } = "agy";
+    public string? PermissionsJson { get; set; }
+    public string? Instructions { get; set; }
+    public string? FailOnOutput { get; set; }
+    public int TimeoutSeconds { get; set; } = 600;
+    public Dictionary<string, AntigravityProfileOptions> Profiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class AntigravityProfileOptions
+{
+    public string? Model { get; set; }
+    public string? ModelFamily { get; set; }
+    public string? QuotaScope { get; set; }
+    public string? Description { get; set; }
+    public int? CostRank { get; set; }
+    public string? Effort { get; set; }
+}
+
+public sealed class AntigravityLeadOptions
+{
+    public string Executable { get; set; } = "agy";
+    public string Model { get; set; } = "claude-sonnet-5-5-low";
+    public int TimeoutSeconds { get; set; } = 300;
 }
 
 /// <summary>Price per million tokens in USD, with a multiplier during peak windows.</summary>
@@ -383,7 +432,7 @@ public sealed class LeadOptions
 
     public decimal? MaxBudgetUsd { get; set; }
 
-    /// <summary>"claude", "codex" or "dsh".</summary>
+    /// <summary>"claude", "codex", "dsh" or "antigravity".</summary>
     public string Provider { get; set; } = "claude";
 
     /// <summary>Lead used when the budget refuses the Claude call; null = no fallback.</summary>
@@ -397,6 +446,12 @@ public sealed class LeadOptions
     /// <summary>Price of <see cref="DshModel"/> (defaults: deepseek-v4-pro, off-peak, 24/11/2026).</summary>
     public ModelPrice DshPrice { get; set; } = new() { CachedInputPerMillion = 0.022m, InputPerMillion = 0.66m, OutputPerMillion = 1.98m };
     public bool RepoMap { get; set; } = true;
+    public bool RepoMapSymbols { get; set; } = true;
+
+    /// <summary>true = the lead is run with --exclude-dynamic-system-prompt-sections (current behavior).</summary>
+    public bool ExcludeDynamicSections { get; set; } = true;
+    public string? FallbackModel { get; set; }
+    public AntigravityLeadOptions Antigravity { get; set; } = new();
     public int RepoMapMaxChars { get; set; } = 12000;
 
     /// <summary>A classifier decides whether to skip planning when the request does not say.</summary>

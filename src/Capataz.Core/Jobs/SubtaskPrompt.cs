@@ -74,10 +74,6 @@ public static class SubtaskPrompt
         var sb = new StringBuilder();
         sb.AppendLine("Answer the question below about the code in this repository.");
         sb.AppendLine();
-        AppendConversation(sb, context);
-        sb.AppendLine("## Question");
-        sb.AppendLine(question.Trim());
-        sb.AppendLine();
         sb.AppendLine("## Answer format");
         sb.AppendLine("Reply directly, in markdown, in the same language as the question. Cite file:line when useful.");
         sb.AppendLine();
@@ -94,6 +90,11 @@ public static class SubtaskPrompt
             sb.AppendLine(repoMap);
             sb.AppendLine();
         }
+        // Fixed instructions and the map come first (stable prefix); what changes per question comes last.
+        AppendConversation(sb, context);
+        sb.AppendLine("## Question");
+        sb.AppendLine(question.Trim());
+        sb.AppendLine();
         sb.AppendLine(WorkerStatus.Instruction);
         sb.Append(WorkerPrompts.ReadOnly);
         return sb.ToString();

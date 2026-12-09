@@ -86,18 +86,38 @@ public class DirectAnswerTests : IClassFixture<DirectAnswerTests.Host>
     }
 
     [Fact]
-    public async Task A_worker_that_writes_a_file_fails_the_job()
+    public async Task A_worker_that_writes_a_file_is_answered_again_in_the_shared_worktree()
     {
         using var repo = await TempGitRepo.CreateAsync();
 
         var (job, _) = await AskAsync(repo.Path, "fake-a");
 
-        Assert.Equal(JobStatus.Failed, job.Status);
-        Assert.Equal(DirectAnswerer.RepoChangedReason, job.Reason);
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
         // Nothing in the user's folder is reverted.
         Assert.True(File.Exists(Path.Combine(repo.Path, "a.txt")));
         Assert.Equal("", await GitAsync(repo, "branch", "--list", "capataz/*"));
         Assert.Equal(repo.InitialCommit, await GitAsync(repo, "rev-parse", "HEAD"));
+    }
+
+    [Fact]
+    public async Task Without_the_shared_worktree_a_worker_that_writes_a_file_fails_the_job()
+    {
+        using var factory = new CapatazFactory();
+        factory.Settings["Capataz:Workers:fake-a:AnswersInPlace"] = "true";
+        factory.Settings["Capataz:ReuseQuestionWorktree"] = "false";
+        var client = factory.CreateClient();
+        using var repo = await TempGitRepo.CreateAsync();
+
+        var created = await client.CreateJobAsync(new
+        {
+            repoPath = repo.Path, prompt = "Why?", question = true, allowedWorkers = new[] { "fake-a" }, effort = "low",
+        });
+        await client.ReadJobEventsAsync(created.Id);
+        var job = await client.GetJobAsync(created.Id);
+
+        Assert.Equal(JobStatus.Failed, job.Status);
+        Assert.Equal(DirectAnswerer.RepoChangedReason, job.Reason);
+        Assert.True(File.Exists(Path.Combine(repo.Path, "a.txt")));
     }
 
     [Fact]

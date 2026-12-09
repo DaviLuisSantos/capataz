@@ -75,17 +75,19 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
             allowedWorkers = new[] { "fake-b" },
             skipPlan = true,
         });
+        // POST /jobs answers while the job prepares: what it inherits is settled by job.created, so it is read from the job.
         Assert.Equal(first.Id, created.ContinuesFrom);
-        Assert.Equal(first.RepoPath, created.RepoPath);
-        Assert.Equal(first.IntegrationBranch, created.BaseRef);
-        Assert.Equal(first.IntegrationCommit, created.BaseCommit);
-        Assert.Equal(PassingBuild, created.TestCommand);
-        Assert.Equal(PassingBuild, created.BuildCommand);
         Assert.Equal("Now add the second file", created.Prompt);
 
         await _client.ReadJobEventsAsync(created.Id);
         var job = await _client.GetJobAsync(created.Id);
         Assert.Equal(JobStatus.Completed, job.Status);
+        Assert.Equal(first.Id, job.ContinuesFrom);
+        Assert.Equal(first.RepoPath, job.RepoPath);
+        Assert.Equal(first.IntegrationBranch, job.BaseRef);
+        Assert.Equal(first.IntegrationCommit, job.BaseCommit);
+        Assert.Equal(PassingBuild, job.TestCommand);
+        Assert.Equal(PassingBuild, job.BuildCommand);
         Assert.Equal("Now add the second file", job.Prompt);
 
         Assert.Equal("Now add the second file", Assert.Single(job.Plan!.Subtasks).Description);
@@ -110,7 +112,8 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         var created = await _client.CreateJobAsync(new { prompt = "Again", continuesFrom = first.Id, skipPlan = true });
         await _client.ReadJobEventsAsync(created.Id);
 
-        Assert.Equal(new[] { "fake-a" }, created.AllowedWorkers);
+        // Inherited while the job prepares, so it shows in the job after job.created, not in the 202 answer.
+        Assert.Equal(new[] { "fake-a" }, (await _client.GetJobAsync(created.Id)).AllowedWorkers);
     }
 
     [Fact]
@@ -147,6 +150,30 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         Assert.Equal(3, (await GitAsync(repo, "rev-list", "--parents", "-n", "1", "HEAD")).Trim().Split(' ').Length);
         Assert.True(File.Exists(Path.Combine(repo.Path, "a.txt")));
         Assert.Equal("main", (await GitAsync(repo, "branch", "--show-current")).Trim());
+
+        // The merge is recorded on the job: the fold shows it merged, by whom and with which commit.
+        Assert.True((await _client.GetJobAsync(job.Id)).Merged);
+        var merged = Assert.Single((await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(job.Id))
+            .Where(e => e.Type == JobEventTypes.JobMerged)).GetPayload<JobMerged>();
+        Assert.Equal(head, merged.Commit);
+        Assert.Equal("ui", merged.Source);
+    }
+
+    [Fact]
+    public async Task Discard_deletes_the_branches_and_is_recorded_on_the_job()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var job = await RunJobAsync(repo.Path, "fake-a");
+        Assert.False(job.Discarded);
+
+        var response = await _client.PostAsync($"/jobs/{job.Id}/discard", null);
+
+        Assert.True(response.IsSuccessStatusCode, response.StatusCode.ToString());
+        Assert.True((await _client.GetJobAsync(job.Id)).Discarded);
+        var discarded = Assert.Single((await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(job.Id))
+            .Where(e => e.Type == JobEventTypes.JobDiscarded)).GetPayload<JobDiscarded>();
+        Assert.Contains(job.IntegrationBranch!, discarded.Deleted);
+        Assert.False((await repo.Git.RunAsync(repo.Path, ["rev-parse", "--verify", "--quiet", $"refs/heads/{job.IntegrationBranch}"])).Success);
     }
 
     [Fact]
