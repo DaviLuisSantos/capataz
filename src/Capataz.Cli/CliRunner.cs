@@ -597,7 +597,17 @@ public sealed class CliRunner(
         // A bare date for --to means "through that day".
         if (to is { } end && args.Get("to") is { Length: <= 10 })
             to = end.AddDays(1);
-        if (args.Has("advisor"))
+        if (args.Has("repairs"))
+        {
+            var arms = await client.GetRepairStatsAsync(ct).ConfigureAwait(false);
+            stdout.WriteLine("Reparos recentes por worker e gatilho (sucesso, intervalo de Wilson, custo médio, custo por reparo que funcionou):");
+            foreach (var a in arms)
+                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                    $"  {a.Worker} / {a.Trigger} (degrau {a.Rung}): {a.Successes}/{a.Attempts}, {Percent(a.Rate)} [{Percent(a.WilsonLow)}-{Percent(a.WilsonHigh)}], US$ {a.MeanCostUsd:0.0000}, {(a.CostPerSuccessUsd is { } c ? $"US$ {c:0.0000}" : "nenhum funcionou")}"));
+            if (arms.Count == 0)
+                stdout.WriteLine("  nenhum reparo no período");
+        }
+        else if (args.Has("advisor"))
             WriteAdvisor(await client.GetAdvisorReportAsync(from, to, ct).ConfigureAwait(false));
         else
             Reports.WriteStats(stdout, await client.GetStatsAsync(from, to, ct).ConfigureAwait(false));

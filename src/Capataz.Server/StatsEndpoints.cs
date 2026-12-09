@@ -13,6 +13,7 @@ public static class StatsEndpoints
         app.MapGet("/paired/candidates", (string? name, IPairedReportService paired, CancellationToken ct) =>
             paired.CandidatesAsync(string.IsNullOrWhiteSpace(name) ? "conjunto" : name.Trim(), ct));
         app.MapGet("/paired/{set}", (string set, IPairedReportService paired, CancellationToken ct) => paired.GetAsync(set, ct));
+        app.MapGet("/stats/repairs", async (IRepairStats repairs, CancellationToken ct) => (await repairs.GetAsync(ct)).Arms);
         app.MapGet("/budget", GetBudgetAsync);
         app.MapGet("/claude/usage", GetClaudeUsageAsync);
         app.MapGet("/codex/usage", GetCodexUsageAsync);

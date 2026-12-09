@@ -435,6 +435,25 @@ public sealed class RepairOptions
     public string? Rung1Worker { get; set; }
     public bool CrossModelRung1 { get; set; } = true;
     public bool CleanCrossFamilyReset { get; set; } = true;
+
+    /// <summary>
+    /// Decide the repair attempts from the recent repairs: a worker that credibly fails after the trigger at hand is not
+    /// tried again (rung 1 goes to another worker, rung 2 is skipped), and the cross-model worker is the one with the
+    /// lowest cost per working repair instead of the lowest <c>CostRank</c>.
+    /// </summary>
+    public bool ByCostPerSuccess { get; set; } = true;
+
+    /// <summary>Days of repairs looked at; older ones are forgotten, so a worker left out is tried again in time.</summary>
+    public int HistoryDays { get; set; } = 30;
+
+    /// <summary>Repairs of a worker after a trigger needed before it can be left out.</summary>
+    public int MinRunsToJudge { get; set; } = 4;
+
+    /// <summary>
+    /// What solving the failure by hand is worth to you, in US$. An attempt whose expected cost per working repair is
+    /// above it is not made. 0 = no such limit.
+    /// </summary>
+    public double HandCostUsd { get; set; }
     public int JobVerifyTimeoutSeconds { get; set; } = 900;
     public int OutputTailLines { get; set; } = 60;
 }

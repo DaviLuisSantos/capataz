@@ -177,6 +177,7 @@ public static class ServiceCollectionExtensions
         ]));
         services.AddSingleton<IWorkerCatalog, WorkerCatalog>();
         // One instance: it holds the Claude call reservations of the running repairs.
+        services.AddSingleton<Capataz.Core.Stats.IRepairStats, Capataz.Core.Stats.RepairStats>();
         services.AddSingleton<IModelPolicy, ModelPolicy>();
 
         services.AddSingleton<TaskQueue>();
