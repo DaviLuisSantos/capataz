@@ -1,3 +1,4 @@
+using Capataz.Core.Processes;
 using Capataz.Core.Config;
 
 namespace Capataz.Core.Jobs;
@@ -10,11 +11,7 @@ public static class FixCommands
 
     private const int MaxAutoFiles = 60;
 
-    public static readonly IReadOnlyDictionary<string, string?> Environment = new Dictionary<string, string?>
-    {
-        ["MSBUILDDISABLENODEREUSE"] = "1",
-        ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
-    };
+    public static readonly IReadOnlyDictionary<string, string?> Environment = ToolEnvironment.Clean;
 
     /// <summary>
     /// <c>fixCommand</c> of <c>.capataz.json</c>; without one and with <see cref="RepairOptions.AutoDetectFix"/>,

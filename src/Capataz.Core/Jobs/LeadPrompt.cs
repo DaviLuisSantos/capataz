@@ -103,6 +103,13 @@ public static class LeadPrompt
             sb.AppendLine();
             sb.AppendLine(SubtaskPrompt.MemoryBlock(request.Memory));
         }
+        if (request.ProtectedPaths is { Count: > 0 })
+        {
+            sb.AppendLine();
+            sb.AppendLine("Protected paths: workers cannot change these files in this job; do not plan edits to them:");
+            foreach (var p in request.ProtectedPaths)
+                sb.AppendLine($"- {p}");
+        }
         sb.AppendLine();
 
         // 6. What a read-only explorer found before the lead (Lead:Explorer): per job, so after the stable prefix.

@@ -34,6 +34,19 @@ public sealed record ProtectedFiles(bool Ci, bool Lockfiles, IReadOnlyCollection
         var policy = new ProtectedFiles(options.Ci && !TestGuard.MentionsCi(prompt), options.Lockfiles, exempt);
         return policy.Any ? policy : null;
     }
+
+    /// <summary>Human-readable descriptions of what <paramref name="policy"/> protects (empty when null or nothing).</summary>
+    public static IReadOnlyList<string> Describe(ProtectedFiles? policy)
+    {
+        var list = new List<string>();
+        if (policy is null)
+            return list;
+        if (policy.Ci)
+            list.Add("CI: .github/workflows/, .gitlab-ci.yml, .gitlab-ci/, .circleci/, Jenkinsfile, azure-pipelines*.yml");
+        if (policy.Lockfiles)
+            list.Add("lockfiles (package-lock.json, pnpm-lock.yaml, yarn.lock, packages.lock.json, poetry.lock, Cargo.lock) unless their manifest changes too");
+        return list;
+    }
 }
 
 public sealed record TestGuardReport(

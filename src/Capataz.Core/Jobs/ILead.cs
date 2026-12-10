@@ -24,7 +24,8 @@ public sealed record LeadRequest(
     Func<string, ValueTask>? OnLine = null,
     string? Memory = null,
     bool OutOfTurns = false,
-    string? Explorer = null);
+    string? Explorer = null,
+    IReadOnlyList<string>? ProtectedPaths = null);
 
 /// <summary>
 /// A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why. <see cref="HitMaxTurns"/>:

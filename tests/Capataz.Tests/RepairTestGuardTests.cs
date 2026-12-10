@@ -169,10 +169,11 @@ public sealed class JobRunnerTestGuardTests
     private static FakeWorkerOptions Editor(string content) => new() { Name = "fake-edit", FileName = "ExistingTests.cs", Content = content };
 
     [Fact]
-    public async Task An_edited_existing_test_is_verified_as_in_the_base()
+    public async Task An_edited_existing_test_is_verified_as_in_the_base_and_again_with_the_branchs_own_tests()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync(2, Editor("tampered\n"));
+        // The edited test still has the original line, so it passes restored to the base and as the worker left it.
+        await using var h = await CoreHarness.CreateAsync(2, Editor("original\nextra\n"));
         var (jobId, job) = await JobAsync(h, repo, ExistingTestIsOriginal);
 
         await Runner(h).RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
