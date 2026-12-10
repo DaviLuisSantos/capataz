@@ -52,7 +52,8 @@ public sealed class JobService(
     ProjectStore? projects = null,
     BanditAdvisor? bandit = null,
     TimeProvider? time = null,
-    JobAdmission? admission = null)
+    JobAdmission? admission = null,
+    IApprovedJobs? approvedJobs = null)
 {
     private const string AdvisorShadow = "shadow";
     private const string AdvisorHybrid = "hybrid";
@@ -433,6 +434,13 @@ public sealed class JobService(
             && (given is null || allowed.Any(name => !catalog.Get(name).Direct))
             && PlanExecutionRequest.Matches(request.Prompt!, previous.Prompt);
         var askedSkipPlan = executesPlan ? false : request.SkipPlan;
+
+        // The plan-skip signals of a change whose plan nobody asked for: recorded on the decision either way, used to
+        // skip the plan only with Lead:PlanSkipSignals on.
+        var planSignals = !racing && !planOnly && request.Question != true && askedSkipPlan is null
+            ? await PlanSignalsAsync(request.Prompt!, repoRoot, settings.Lead, ct).ConfigureAwait(false)
+            : null;
+        var skipSignals = settings.Lead.PlanSkipSignals ? planSignals : null;
         var previousWorker = PreviousWorkerOf(previous);
         var now = (time ?? TimeProvider.System).GetUtcNow();
         Task<(AdvisorSuggestion Suggestion, IReadOnlyList<WorkerEntry> Usable)> Advise(
@@ -451,7 +459,7 @@ public sealed class JobService(
         if (advice is { Exit: "direct", Worker.Length: > 0 } && askedSkipPlan != true
             && ClaudeRouter.WithPlanForCheapWorker(
                 new RouteDecision(false, advice.Worker, null, null, false, RouteReasons.Advisor, RouteReasons.Advisor, true),
-                settings.Router, catalog.Get(advice.Worker)).Plan)
+                settings.Router, catalog.Get(advice.Worker), skipSignals: skipSignals).Plan)
             advice = advice with { Exit = "plan" };
 
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
@@ -468,7 +476,7 @@ public sealed class JobService(
             if (advisorOn)
             {
                 var (suggestion, usable) = await Advise(candidates, autoWorkers: given is null).ConfigureAwait(false);
-                route = AdvisedRoute(suggestion, usable, candidates, given is null, settings.Router);
+                route = AdvisedRoute(suggestion, usable, candidates, given is null, settings.Router, skipSignals);
             }
             else
             {
@@ -479,12 +487,13 @@ public sealed class JobService(
                         : null;
                 if (advisorHybrid && advised is { } a
                     && string.Equals(a.Suggestion.Confidence, "high", StringComparison.OrdinalIgnoreCase) && a.Suggestion.Worker.Length > 0)
-                    route = AdvisedRoute(a.Suggestion, a.Usable, candidates, given is null, settings.Router);
+                    route = AdvisedRoute(a.Suggestion, a.Usable, candidates, given is null, settings.Router, skipSignals);
                 else
                     route = await router.DecideAsync(new RouteRequest(
                         request.Prompt!, repoRoot, candidates, forceClaude, previous?.Prompt,
                         AutoWorkers: given is null, Conversation: conversation?.Text, PreviousWorker: previousWorker,
-                        RuleWorker: settings.Router.WorkerByRules && advised?.Suggestion.Worker is { Length: > 0 } w ? w : null),
+                        RuleWorker: settings.Router.WorkerByRules && advised?.Suggestion.Worker is { Length: > 0 } w ? w : null,
+                        SkipSignals: skipSignals),
                         ct).ConfigureAwait(false);
             }
         }
@@ -500,7 +509,9 @@ public sealed class JobService(
             && askedSkipPlan is null
             && !planOnly
             && (options?.Value.Lead.AutoSkipPlan ?? false)
-            && PlanHeuristic.ShouldSkipPlan(request.Prompt!, out _);
+            && PlanHeuristic.ShouldSkipPlan(request.Prompt!, out _)
+            // With the plan-skip signals on, the repository must also be known and the request add no dependency.
+            && (!settings.Lead.PlanSkipSignals || planSignals is { AllowSkip: true });
         // A direct worker chosen by the router always runs directly.
         // A race has one subtask per contestant and no plan; a loser is not retried through the lead.
         var skipPlan = racing || question
@@ -539,13 +550,14 @@ public sealed class JobService(
                 // A draw only counts when it is what decided between the lead and the direct run.
                 PlanTrial = route.PlanTrial is { } trial && askedSkipPlan is null && !question
                     && (trial.Arm == PlanTrial.Direct) == skipPlan ? trial : null,
+                PlanSignals = question ? null : planSignals,
             };
         }
         else if (!racing && (model is not null || effort is not null))
         {
             // The decision is what carries model and effort to the worker.
             decision = new RouteDecision(question, allowed[0], model, effort, !skipPlan, ExplicitRequestReason, RuleRouter.Source,
-                AutoWorkers: false, Exit: ClaudeRouter.ExitOf(question, !skipPlan));
+                AutoWorkers: false, Exit: ClaudeRouter.ExitOf(question, !skipPlan), PlanSignals: question ? null : planSignals);
         }
 
         // Every advising mode records what the bandit would pick; only "bandit" uses it, and only when Capataz chose
@@ -594,6 +606,9 @@ public sealed class JobService(
 
         var scout = ResolveScout(request.Scout, settings.Scout.Enabled, race, question);
 
+        // Lead:Explorer: a planned job draws whether a read-only explorer runs before its lead (recorded with its propensity).
+        var explorerTrial = ExplorerTrial.Draw(settings.Lead, !skipPlan && !question && race is null, Random.Shared);
+
         return new JobCreated(
             repoRoot,
             request.Prompt!,
@@ -619,7 +634,29 @@ public sealed class JobService(
             ReproTest: reproTest,
             Scout: scout,
             Paired: request.Paired,
-            Duel: duel);
+            Duel: duel,
+            ExplorerTrial: explorerTrial);
+    }
+
+    /// <summary>
+    /// The plan-skip signals of <paramref name="prompt"/> in <paramref name="repoRoot"/>; the repository counts as unknown
+    /// when its approved jobs cannot be read.
+    /// </summary>
+    private async Task<PlanSignals> PlanSignalsAsync(string prompt, string repoRoot, LeadOptions lead, CancellationToken ct)
+    {
+        var approved = 0;
+        if (approvedJobs is not null)
+        {
+            try
+            {
+                approved = await approvedJobs.CountAsync(repoRoot, ct).ConfigureAwait(false);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                approved = 0;
+            }
+        }
+        return PlanHeuristic.Signals(prompt, approved, lead.KnownProjectMinJobs);
     }
 
     /// <summary>
@@ -761,7 +798,7 @@ public sealed class JobService(
     /// </summary>
     private RouteDecision AdvisedRoute(
         AdvisorSuggestion advice, IReadOnlyList<WorkerEntry> usable, IReadOnlyList<string> candidates, bool autoWorkers,
-        RouterOptions routing)
+        RouterOptions routing, PlanSignals? skipSignals)
     {
         var worker = advice.Worker.Length > 0 ? advice.Worker
             : usable.Count > 0 ? usable[0].Name
@@ -772,7 +809,7 @@ public sealed class JobService(
         var decision = new RouteDecision(question, worker, null, advice.Effort,
             advice.Exit == "plan" && !entry.Direct, RouteReasons.Advisor, RouteReasons.Advisor, autoWorkers);
         // The same rule as for a routed change: a cheap worker always gets a plan.
-        return ClaudeRouter.WithPlanForCheapWorker(decision, routing, entry, Random.Shared);
+        return ClaudeRouter.WithPlanForCheapWorker(decision, routing, entry, Random.Shared, skipSignals);
     }
 
     /// <summary>The integration branch a continuation of <paramref name="previous"/> builds on, if it builds on one.</summary>
