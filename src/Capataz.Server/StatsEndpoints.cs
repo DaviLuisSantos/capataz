@@ -29,6 +29,7 @@ public static class StatsEndpoints
             QuotaWindows.TryParse(window, out var w)
                 ? Results.Ok(await weights.FitAsync(w, ct))
                 : Results.ValidationProblem(new Dictionary<string, string[]> { ["window"] = ["Use 5h or 7d."] }));
+        app.MapGet("/stats/trajectory", GetTrajectoryAsync);
         app.MapGet("/stats/repairs", async (IRepairStats repairs, CancellationToken ct) => (await repairs.GetAsync(ct)).Arms);
         app.MapGet("/stats/duels", async (IDuelSource duels, IOptions<CapatazOptions> options, CancellationToken ct) =>
             DuelReport.Build(await duels.ResultsAsync(ct), options.Value.Duel.Smoothing));
@@ -50,6 +51,16 @@ public static class StatsEndpoints
         if (!TryParsePeriod(from, to, time, out var start, out var end, out var problem))
             return problem!;
         return Results.Ok(await advisor.GetAsync(start, end, ct));
+    }
+
+    /// <summary>The trajectory rule in shadow mode over the history (by default all of it).</summary>
+    private static async Task<IResult> GetTrajectoryAsync(string? from, string? to, ITrajectoryShadow shadow, CancellationToken ct)
+    {
+        if (!TryParse(from, DateTimeOffset.MinValue, out var start))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["from"] = ["Not a valid ISO 8601 date."] });
+        if (!TryParse(to, DateTimeOffset.MaxValue, out var end))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["to"] = ["Not a valid ISO 8601 date."] });
+        return Results.Ok(await shadow.GetAsync(start, end, ct));
     }
 
     /// <summary>The requested period; by default the current month (UTC).</summary>

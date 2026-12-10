@@ -531,6 +531,8 @@ public sealed class RepairEngine(
             var timeout = TimeSpan.FromSeconds(Math.Max(1, o.SubtaskTimeoutSeconds));
             var activities = new WorkerActivityParser();
             var detector = o.StuckDetection.Enabled ? new StuckDetector(o.StuckDetection, _clock) : null;
+            // A repair changes files: the trajectory rule applies as on the subtask path (escalating only when it is on).
+            var trajectory = new TrajectoryTracker(o.Trajectory, readOnly: false, _clock);
             using var stuckCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             using var idleTimer = detector is not null && o.StuckDetection.MaxIdleSeconds > 0
                 ? new Timer(_ =>
@@ -557,10 +559,16 @@ public sealed class RepairEngine(
                             {
                                 PublishActivity(request, taskId, activity);
                                 tripped = detector?.FeedActivity(activity);
+                                var early = trajectory.FeedActivity(activity);
+                                tripped ??= early;
                             }
                             else if (line.Stream == OutputStream.StdErr || !line.Text.TrimStart().StartsWith('{'))
                             {
                                 tripped = detector?.FeedLine(line.Text);
+                            }
+                            else
+                            {
+                                trajectory.FeedLine(line.Text);
                             }
                             if (tripped is not null)
                                 try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
@@ -568,7 +576,8 @@ public sealed class RepairEngine(
                         stuckCts.Token,
                         route.Model is null && route.Effort is null ? null : new WorkerSettings(route.Model, route.Effort)).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested && detector?.TriggeredReason is not null)
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested
+                    && (detector?.TriggeredReason is not null || trajectory.TriggeredReason is not null))
                 {
                     work = new WorkerResult(-1, null, null, TimedOut: false, Cancelled: true, TimeSpan.Zero);
                 }
@@ -585,7 +594,7 @@ public sealed class RepairEngine(
             quota = work.Quota;
             ct.ThrowIfCancellationRequested();
             // A worker that loops is stopped; the attempt fails and the ladder goes on.
-            if (detector?.TriggeredReason is { } stuckReason)
+            if ((detector?.TriggeredReason ?? trajectory.TriggeredReason) is { } stuckReason)
             {
                 health?.RecordFailure(workerName, WorkerFailures.Stuck, route.Model);
                 return new AttemptResult(null, tokens, cost, quota, [], $"{WorkerFailures.Stuck}: {stuckReason}");

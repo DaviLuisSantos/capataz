@@ -44,6 +44,7 @@ public sealed class CliArgs
         ["no-scout"] = ["run"],
         ["advisor"] = ["stats"],
         ["repairs"] = ["stats"],
+        ["trajectory"] = ["stats"],
         ["duels"] = ["stats"],
         ["quota-weights"] = ["stats"],
         ["now"] = ["paired", "golden"],
@@ -201,6 +202,8 @@ public sealed class CliArgs
           mcp                        Run a stdio MCP server exposing Capataz tools
           stats [--from D] [--to D]  Usage and cost report (default: this month, UTC)
           stats --repairs            Repairs of the last days by worker and trigger: success and cost per working repair
+          stats --trajectory         How the early-escalation rule would have fired on past runs (shadow mode; all
+                                     history unless --from/--to)
           stats --advisor            How often the rule advisor agreed with the choices made (same period options)
           stats --duels              Duels (two-way races on idle quota): Bradley-Terry score per worker
           stats --quota-weights      Fit by NNLS how much each token kind moves the Claude quota (--window 5h|7d)
