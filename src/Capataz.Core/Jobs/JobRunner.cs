@@ -8,6 +8,7 @@ using Capataz.Core.Memory;
 using Capataz.Core.Persistence;
 using Capataz.Core.Stats;
 using Capataz.Core.Streaming;
+using Capataz.Core.Telemetry;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
@@ -80,6 +81,15 @@ public sealed class JobRunner(
     public async Task RunAsync(
         string jobId, JobCreated job, CancellationToken ct, CancellationToken shutdown, JobResume? resume = null,
         Conversation? conversation = null)
+    {
+        // The job span; its outcome tags come from the terminal event written in AppendAsync.
+        using var span = CapatazTelemetry.StartJob(jobId, job);
+        await RunCoreAsync(jobId, job, ct, shutdown, resume, conversation).ConfigureAwait(false);
+    }
+
+    private async Task RunCoreAsync(
+        string jobId, JobCreated job, CancellationToken ct, CancellationToken shutdown, JobResume? resume,
+        Conversation? conversation)
     {
         IReadOnlyList<string> completed = resume?.Succeeded ?? [];
         try
@@ -369,7 +379,6 @@ public sealed class JobRunner(
     {
         "codex" => o.CodexModel,
         "dsh" => o.DshModel,
-        "antigravity" => o.Antigravity.Model,
         _ => o.Model,
     };
 
@@ -655,6 +664,8 @@ public sealed class JobRunner(
             verifier, worktrees, store, options, critic, logger,
             tieJudge, new ReproChecker(worktrees, verifier, paths, logger), Random.Shared);
         var outcome = await arbiter.JudgeAsync(jobId, job, plan, result, originalPrompt, ct).ConfigureAwait(false);
+        if (job.Duel && DuelPlanner.Result(outcome.Finished) is { } duel)
+            await AppendAsync(jobId, JobEventTypes.DuelRecorded, duel).ConfigureAwait(false);
         if (outcome.WinnerId is not { } winnerId)
         {
             var summary = string.Join("; ", outcome.Finished.Entries.Select(e =>
@@ -1224,6 +1235,12 @@ public sealed class JobRunner(
     }
 
     // Job events are written even when the job is being cancelled.
-    private Task AppendAsync<T>(string jobId, string type, T payload) =>
+    private Task AppendAsync<T>(string jobId, string type, T payload)
+    {
+        CapatazTelemetry.Record(type, payload);
+        return AppendCoreAsync(jobId, type, payload);
+    }
+
+    private Task AppendCoreAsync<T>(string jobId, string type, T payload) =>
         store.AppendAsync(jobId, type, payload, new EventScope(jobId, null), CancellationToken.None);
 }

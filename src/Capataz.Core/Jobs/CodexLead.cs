@@ -13,6 +13,14 @@ public sealed class CodexLeadOptions
     public string? Model { get; set; }
 
     public int TimeoutSeconds { get; set; } = 300;
+
+    /// <summary>
+    /// Prices the tokens of the call (<c>Capataz:CodexPrice</c>): an estimate counted as subscription equivalent, since
+    /// Codex runs on the subscription. Null leaves the cost at zero.
+    /// </summary>
+    public ModelPrice? Price { get; set; }
+
+    public TimeProvider Time { get; set; } = TimeProvider.System;
 }
 
 /// <summary>Plans with `codex exec` in a read-only sandbox, with a strict output schema. It never edits the repository.</summary>
@@ -65,7 +73,7 @@ public sealed class CodexLead(CodexLeadOptions options) : ILead
                 ct).ConfigureAwait(false);
 
             var ms = (long)result.Duration.TotalMilliseconds;
-            var usage = new LeadUsage(acc.Usage, 0m, ms, model, false, null, "codex");
+            var usage = new LeadUsage(acc.Usage, EstimatedCost(acc.Usage), ms, model, false, null, "codex");
             if (result.Cancelled) return new LeadResult(null, "Lead was cancelled.", usage);
             if (result.TimedOut) return new LeadResult(null, $"Lead timed out after {options.TimeoutSeconds}s.", usage);
             if (result.ExitCode != 0)
@@ -107,4 +115,11 @@ public sealed class CodexLead(CodexLeadOptions options) : ILead
 
     private LeadResult Fail(string error, long ms) =>
         new(null, error, new LeadUsage(null, 0m, ms, options.Model, false, null, "codex"));
+
+    /// <summary>The estimated cost of the tokens at <see cref="CodexLeadOptions.Price"/>; zero without a price or tokens.</summary>
+    private decimal EstimatedCost(TokenUsage? tokens) =>
+        tokens is null || options.Price is not { } price
+            ? 0m
+            : PriceCalculator.Cost(price, tokens.CachedInputTokens, Math.Max(0, tokens.InputTokens - tokens.CachedInputTokens),
+                tokens.OutputTokens, options.Time.GetUtcNow());
 }

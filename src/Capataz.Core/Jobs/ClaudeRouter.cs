@@ -14,7 +14,7 @@ namespace Capataz.Core.Jobs;
 /// </summary>
 public sealed class ClaudeRouter(
     RouterOptions options, IWorkerCatalog catalog, IBudgetGuard? budget = null, IRouteSignals? signals = null,
-    IModelPolicy? policy = null, AntigravityOptions? antigravity = null, ModelPrice? dshPrice = null) : IRouter
+    IModelPolicy? policy = null, ModelPrice? dshPrice = null) : IRouter
 {
     public const string Source = "haiku";
 
@@ -116,14 +116,13 @@ public sealed class ClaudeRouter(
         string primaryReason, LeadUsage? primaryUsage, CancellationToken ct)
     {
         var fb = options.Fallback?.Trim().ToLowerInvariant();
-        AntigravityProfileOptions? agyProfile = null;
-        var isAgy = !string.IsNullOrEmpty(fb)
-            && (fb == "antigravity" || antigravity?.Profiles.TryGetValue(fb, out agyProfile) == true);
-        if (string.IsNullOrEmpty(fb) || (fb is not ("codex" or "dsh") && !isAgy))
+        if (string.IsNullOrEmpty(fb))
             return Rules(candidates, primaryReason, primaryUsage);
+        // `agy -p` is not a supported way to wrap Antigravity (see the ACP workers), so it is no router fallback.
+        if (fb is not ("codex" or "dsh"))
+            return Rules(candidates, $"{primaryReason}; fallback '{fb}' is not supported (use codex or dsh)", primaryUsage);
 
         var exeName = !string.IsNullOrWhiteSpace(options.FallbackExecutable) ? options.FallbackExecutable!
-            : isAgy ? antigravity?.Executable ?? "agy"
             : fb;
         var exe = ExecutableResolver.Resolve(exeName);
         if (exe is null)
@@ -134,9 +133,7 @@ public sealed class ClaudeRouter(
             var prompt = BuildPrompt(request, candidates, signalled, options.EffectiveWarnAtPercent);
             var (decision, fbUsage, fbError) = fb == "codex"
                 ? await RunCodexFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false)
-                : isAgy
-                    ? await RunAntigravityFallbackAsync(exe, request.RepoPath, prompt, candidates, agyProfile?.Model, ct).ConfigureAwait(false)
-                    : await RunDshFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false);
+                : await RunDshFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false);
 
             if (decision is null)
                 return Rules(candidates, $"{primaryReason}; fallback ({fb}): {fbError}", primaryUsage ?? fbUsage);
@@ -242,54 +239,6 @@ public sealed class ClaudeRouter(
         try
         {
             using var doc = JsonDocument.Parse(DshLead.ExtractJson(acc.FinalMessage));
-            var decision = Sanitize(doc.RootElement, candidates, out var error);
-            return (decision, usage, error);
-        }
-        catch (JsonException)
-        {
-            return (null, usage, "unreadable JSON");
-        }
-    }
-
-    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunAntigravityFallbackAsync(
-        string exe, string repoPath, string prompt, IReadOnlyList<WorkerEntry> candidates, string? model, CancellationToken ct)
-    {
-        var sb = new StringBuilder(prompt);
-        sb.AppendLine();
-        sb.AppendLine("Required JSON Schema for your answer (respond ONLY with the JSON object, no fences):");
-        sb.AppendLine(Schema(candidates));
-
-        var args = new List<string> { "--mode=plan" };
-        if (!string.IsNullOrWhiteSpace(model)) args.Add($"--model={model.Trim()}");
-        args.AddRange(["--output-format", "stream-json"]);
-
-        var lines = new List<string>();
-        var result = await ProcessRunner.RunAsync(
-            new ProcessSpec
-            {
-                FileName = exe,
-                Arguments = args,
-                WorkingDirectory = RealPath.Resolve(repoPath),
-                StandardInput = sb.ToString(),
-            },
-            line => { if (line.Stream == OutputStream.StdOut) lines.Add(line.Text); return ValueTask.CompletedTask; },
-            TimeSpan.FromSeconds(options.TimeoutSeconds),
-            ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-
-        var run = AntigravityStream.Parse(lines);
-        var usage = new LeadUsage(run.Tokens, null, (long)result.Duration.TotalMilliseconds, model, false,
-            run.Turns > 0 ? run.Turns : null, "antigravity");
-        if (result.TimedOut)
-            return (null, usage, $"timed out after {options.TimeoutSeconds}s");
-        if (result.ExitCode != 0)
-            return (null, usage, $"exit {result.ExitCode}");
-        if (string.IsNullOrWhiteSpace(run.FinalText))
-            return (null, usage, "empty output");
-
-        try
-        {
-            using var doc = JsonDocument.Parse(DshLead.ExtractJson(run.FinalText));
             var decision = Sanitize(doc.RootElement, candidates, out var error);
             return (decision, usage, error);
         }

@@ -166,6 +166,7 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
                 CapatazJson.Options),
             "capataz_sync_base" => JsonSerializer.Serialize(
                 await client.SyncBaseAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), CapatazJson.Options),
+            "capataz_ask_advisor" => await ToolAskAdvisorAsync(args, ct).ConfigureAwait(false),
             "capataz_workers" => (await client.GetWorkersAsync(ct).ConfigureAwait(false)).GetRawText(),
             _ => throw new KeyNotFoundException($"Unknown tool '{toolName}'."),
         };
@@ -200,6 +201,15 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
             ForceClaude: OptionalBool(args, "forceClaude"));
         var job = await client.CreateJobAsync(req, ct).ConfigureAwait(false);
         return JsonSerializer.Serialize(job, CapatazJson.Options);
+    }
+
+    private async Task<string> ToolAskAdvisorAsync(JsonElement args, CancellationToken ct)
+    {
+        var answer = await client.AskAdvisorAsync(
+            RequiredString(args, "jobId"), RequiredString(args, "subtaskId"), RequiredString(args, "question"), ct).ConfigureAwait(false);
+        return answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("answer", out var text) && text.ValueKind == JsonValueKind.String
+            ? text.GetString()!
+            : answer.GetRawText();
     }
 
     private const int DefaultWaitSeconds = 300;
@@ -360,6 +370,22 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
                     ["workers"] = new { type = "object", additionalProperties = new { type = "string" } },
                 },
                 required = new[] { "jobId" },
+            },
+        },
+        new
+        {
+            name = "capataz_ask_advisor",
+            description = "Ask the advisor (Claude Opus, read-only, one turn, capped at US$ 0.50 per call, counted in the Claude call budget) for advice while working on a subtask of a running job. Returns the advice text.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new Dictionary<string, object>
+                {
+                    ["jobId"] = new { type = "string" },
+                    ["subtaskId"] = new { type = "string", description = "Id of the subtask you are working on, e.g. T1." },
+                    ["question"] = new { type = "string" },
+                },
+                required = new[] { "jobId", "subtaskId", "question" },
             },
         },
         new

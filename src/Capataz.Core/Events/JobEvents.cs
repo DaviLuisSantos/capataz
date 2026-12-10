@@ -35,6 +35,8 @@ public static class JobEventTypes
     public const string CriticFinished = "critic.finished";
     public const string RaceStarted = "race.started";
     public const string RaceFinished = "race.finished";
+    /// <summary>The verdict of a duel (a two-way race run on idle quota): see <see cref="Events.DuelRecorded"/>.</summary>
+    public const string DuelRecorded = "duel.recorded";
     public const string JobRepro = "job.repro";
     public const string ScoutFinished = "scout.finished";
     public const string WaveReviewed = "wave.reviewed";
@@ -47,6 +49,8 @@ public static class JobEventTypes
     /// <summary>A person checked an approved job by hand: see <see cref="Events.JobReviewed"/>.</summary>
     public const string JobReviewed = "job.reviewed";
     public const string JobSyncStarted = "job.sync.started";
+    /// <summary>A worker asked the advisor (Claude Opus) a question: see <see cref="Events.AdvisorAnswered"/>.</summary>
+    public const string AdvisorAnswered = "advisor.answered";
 
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
@@ -79,7 +83,8 @@ public sealed record JobCreated(
     int? PromptTokens = null,
     bool ReproTest = false,
     bool Scout = false,
-    PairedRun? Paired = null);
+    PairedRun? Paired = null,
+    bool Duel = false);
 
 public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
 
@@ -234,6 +239,9 @@ public sealed record RaceEntry(string SubtaskId, string Worker, string Branch, s
 
 public sealed record RaceFinished(string? Winner, string Reason, IReadOnlyList<RaceEntry> Entries, IReadOnlyList<string> DiscardedBranches, string? Layer = null);
 
+/// <summary>One pairwise comparison of a duel: the worker whose branch the arbiter chose beat the other. TaskKind is "change".</summary>
+public sealed record DuelRecorded(string Winner, string Loser, string TaskKind, string Reason, string? Layer);
+
 public static class RaceStatuses
 {
     public const string Passed = "passed", FailedBuild = "failed_build", FailedTests = "failed_tests",
@@ -291,3 +299,18 @@ public static class ReviewVerdicts
 }
 
 public sealed record JobSyncStarted();
+
+/// <summary>
+/// One call of the advisor (`capataz_ask_advisor`), scoped to the job and the subtask that asked. <paramref name="Error"/>
+/// is set when the call ran but gave no answer; it still counts as a Claude call.
+/// </summary>
+public sealed record AdvisorAnswered(
+    string SubtaskId,
+    string Question,
+    string? Answer,
+    string? Error,
+    string? Model,
+    TokenUsage? Tokens,
+    decimal? CostUsd,
+    long DurationMs,
+    Capataz.Core.Budget.QuotaDelta? Quota = null);

@@ -59,8 +59,10 @@ public sealed class DiConfigTests : IDisposable
         Assert.NotNull(sp.GetRequiredService<JobBaseSyncer>());
 
         var registry = sp.GetRequiredService<WorkerRegistry>();
-        Assert.IsType<AntigravityWorker>(registry.Find("agy-sonnet"));
-        Assert.IsType<AntigravityWorker>(registry.Find("agy-gemini"));
+        Assert.IsType<AcpWorker>(registry.Find("agy-sonnet"));
+        Assert.IsType<AcpWorker>(registry.Find("agy-gemini"));
+        Assert.Equal("gemini-3-pro", ((IWorkerDefaults)registry.Find("agy-gemini")!).DefaultModel);
+        Assert.Equal("agy", ((IExecutableWorker)registry.Find("agy-gemini")!).Executable);
         // The test factory swaps the lead for a fake, so only its resolution is checked here.
         Assert.NotNull(sp.GetRequiredService<ILead>());
     }

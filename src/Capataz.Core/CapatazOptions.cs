@@ -32,6 +32,9 @@ public sealed class CapatazOptions
 
     public RepoMemoryOptions Memory { get; set; } = new();
 
+    /// <summary>OpenTelemetry export of job, task and repair spans; off unless an OTLP endpoint is set.</summary>
+    public TelemetryOptions Telemetry { get; set; } = new();
+
     /// <summary>Limits MaxConcurrency at startup to what the free RAM supports.</summary>
     public bool AutoConcurrency { get; set; } = true;
 
@@ -88,6 +91,8 @@ public sealed class CapatazOptions
 
     public LeadOptions Lead { get; set; } = new();
 
+    public AdvisorOptions Advisor { get; set; } = new();
+
     public AdmissionOptions Admission { get; set; } = new();
 
     public RepairOptions Repair { get; set; } = new();
@@ -118,6 +123,8 @@ public sealed class CapatazOptions
     public CriticOptions Critic { get; set; } = new();
 
     public RaceOptions Race { get; set; } = new();
+
+    public DuelOptions Duel { get; set; } = new();
 
     public ScoutOptions Scout { get; set; } = new();
 
@@ -154,6 +161,30 @@ public sealed class CapatazOptions
     /// broken combination fails before the next wave starts instead of at integration. The next wave waits for it.
     /// </summary>
     public bool VerifyEachWave { get; set; } = false;
+}
+
+public sealed class TelemetryOptions
+{
+    public OtlpOptions Otlp { get; set; } = new();
+}
+
+/// <summary>
+/// Where the spans go (a local Jaeger or Tempo, for instance). Without <see cref="Endpoint"/> nothing is exported and no
+/// exporter is registered.
+/// </summary>
+public sealed class OtlpOptions
+{
+    /// <summary>OTLP endpoint, e.g. <c>http://localhost:4317</c> (grpc) or <c>http://localhost:4318</c> (http). Null/empty = off.</summary>
+    public string? Endpoint { get; set; }
+
+    /// <summary><c>grpc</c> (default) or <c>http</c> (http/protobuf; <c>/v1/traces</c> is appended to the endpoint when missing).</summary>
+    public string Protocol { get; set; } = "grpc";
+
+    /// <summary>Headers sent with every export, as <c>name=value,name2=value2</c> (an API key for a hosted backend, for example).</summary>
+    public string? Headers { get; set; }
+
+    /// <summary>The <c>service.name</c> resource attribute.</summary>
+    public string ServiceName { get; set; } = "capataz";
 }
 
 /// <summary>
@@ -233,6 +264,32 @@ public sealed class RaceOptions
     public double TieTolerance { get; set; } = 0.2;
 
     public bool ReproPerCandidate { get; set; } = true;
+}
+
+/// <summary>
+/// Duel mode: with idle subscription quota (quota that would be lost at the reset), a share of the plain changes runs as a
+/// two-way race between the chosen worker and an idle-quota worker of another model family. The arbiter's verdict is
+/// recorded as a pairwise comparison (<c>duel.recorded</c>), from which Bradley-Terry scores are fitted and fed to the
+/// bandit as a prior. Off by default.
+/// </summary>
+public sealed class DuelOptions
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>Share (0..1) of the eligible jobs that become a duel.</summary>
+    public double Rate { get; set; } = 0.1;
+
+    /// <summary>Fewer recorded duels than this and the scores are not given to the bandit.</summary>
+    public int MinDuels { get; set; } = 20;
+
+    /// <summary>
+    /// Weight of the scores in the bandit, in pseudo-observations per arm (0 = never used): a worker with score s counts as
+    /// <c>PriorStrength</c> runs of which a share s/(s+1) succeeded, s being relative to the geometric mean of the workers.
+    /// </summary>
+    public double PriorStrength { get; set; } = 4;
+
+    /// <summary>Virtual games each worker plays, half won, against an average worker (keeps the scores finite).</summary>
+    public double Smoothing { get; set; } = 1;
 }
 
 public sealed class ScoutOptions
@@ -589,12 +646,12 @@ public sealed class DshOptions
     public int BalanceCacheSeconds { get; set; } = 120;
 }
 
+/// <summary>
+/// Antigravity profiles. Each one runs as an ACP worker over <c>agy acp</c> (see <see cref="Workers.AntigravityAcp"/>).
+/// </summary>
 public sealed class AntigravityOptions
 {
     public string Executable { get; set; } = "agy";
-    public string? PermissionsJson { get; set; }
-    public string? Instructions { get; set; }
-    public string? FailOnOutput { get; set; }
     public int TimeoutSeconds { get; set; } = 600;
     public Dictionary<string, AntigravityProfileOptions> Profiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
@@ -606,7 +663,6 @@ public sealed class AntigravityProfileOptions
     public string? QuotaScope { get; set; }
     public string? Description { get; set; }
     public int? CostRank { get; set; }
-    public string? Effort { get; set; }
     public bool? CheapRepair { get; set; }
     public bool? AnswersInPlace { get; set; }
 
@@ -619,13 +675,6 @@ public sealed class RepoMemoryOptions
     public bool Enabled { get; set; } = true;
     public int MaxItems { get; set; } = 5;
     public int TtlDays { get; set; } = 60;
-}
-
-public sealed class AntigravityLeadOptions
-{
-    public string Executable { get; set; } = "agy";
-    public string Model { get; set; } = "claude-sonnet-5-5-low";
-    public int TimeoutSeconds { get; set; } = 300;
 }
 
 /// <summary>Price per million tokens in USD, with a multiplier during peak windows.</summary>
@@ -651,6 +700,20 @@ public sealed class AdmissionOptions
 
     /// <summary>A deferred job that waited this long runs as soon as no other job is running. 0 = it waits for idle quota forever.</summary>
     public double MaxWaitHours { get; set; } = 24;
+}
+
+/// <summary>The `capataz_ask_advisor` call: a worker asks Claude Opus for advice in one read-only turn.</summary>
+public sealed class AdvisorOptions
+{
+    public bool Enabled { get; set; } = true;
+    public string Executable { get; set; } = "claude";
+    public string Model { get; set; } = "opus";
+
+    /// <summary>`--max-budget-usd` of one call; null or 0 = no cap.</summary>
+    public decimal? MaxBudgetUsd { get; set; } = 0.5m;
+
+    public int MaxTurns { get; set; } = 8;
+    public int TimeoutSeconds { get; set; } = 300;
 }
 
 public sealed class LeadOptions
@@ -687,7 +750,7 @@ public sealed class LeadOptions
     /// <summary>How far back (days) a plan can be reused from.</summary>
     public int ReusePlanDays { get; set; } = 7;
 
-    /// <summary>"claude", "codex", "dsh" or "antigravity".</summary>
+    /// <summary>"claude", "codex" or "dsh".</summary>
     public string Provider { get; set; } = "claude";
 
     /// <summary>Lead used when the budget refuses the Claude call; null = no fallback.</summary>
@@ -706,7 +769,6 @@ public sealed class LeadOptions
     /// <summary>true = the lead is run with --exclude-dynamic-system-prompt-sections (current behavior).</summary>
     public bool ExcludeDynamicSections { get; set; } = true;
     public string? FallbackModel { get; set; }
-    public AntigravityLeadOptions Antigravity { get; set; } = new();
     public int RepoMapMaxChars { get; set; } = 12000;
 
     /// <summary>A classifier decides whether to skip planning when the request does not say.</summary>
