@@ -8,6 +8,7 @@ using Capataz.Core.Memory;
 using Capataz.Core.Persistence;
 using Capataz.Core.Stats;
 using Capataz.Core.Streaming;
+using Capataz.Core.Telemetry;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
@@ -80,6 +81,15 @@ public sealed class JobRunner(
     public async Task RunAsync(
         string jobId, JobCreated job, CancellationToken ct, CancellationToken shutdown, JobResume? resume = null,
         Conversation? conversation = null)
+    {
+        // The job span; its outcome tags come from the terminal event written in AppendAsync.
+        using var span = CapatazTelemetry.StartJob(jobId, job);
+        await RunCoreAsync(jobId, job, ct, shutdown, resume, conversation).ConfigureAwait(false);
+    }
+
+    private async Task RunCoreAsync(
+        string jobId, JobCreated job, CancellationToken ct, CancellationToken shutdown, JobResume? resume,
+        Conversation? conversation)
     {
         IReadOnlyList<string> completed = resume?.Succeeded ?? [];
         try
@@ -1224,6 +1234,12 @@ public sealed class JobRunner(
     }
 
     // Job events are written even when the job is being cancelled.
-    private Task AppendAsync<T>(string jobId, string type, T payload) =>
+    private Task AppendAsync<T>(string jobId, string type, T payload)
+    {
+        CapatazTelemetry.Record(type, payload);
+        return AppendCoreAsync(jobId, type, payload);
+    }
+
+    private Task AppendCoreAsync<T>(string jobId, string type, T payload) =>
         store.AppendAsync(jobId, type, payload, new EventScope(jobId, null), CancellationToken.None);
 }

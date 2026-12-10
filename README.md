@@ -778,6 +778,39 @@ question: 409). The latest review of a job replaces the earlier ones, `GET /jobs
 `/stats` gains `reviews` (`reviewed`, `correct`, `wrong`, `partial`, `falseGreenRate` = wrong / reviewed) for the
 reviews made in the period; `capataz stats` prints it as `reviewed by hand`. Choosing the sample is up to you.
 
+**OpenTelemetry traces (off by default).** Capataz emits spans for each job, each subtask run and each repair attempt
+from the "Capataz" `ActivitySource`, built on the same data the events already carry. Nothing is exported, and no
+exporter is registered, until you set an OTLP endpoint, for example a local Jaeger or Tempo:
+
+```json
+{
+  "Capataz": {
+    "Telemetry": {
+      "Otlp": {
+        "Endpoint": "http://localhost:4317",
+        "Protocol": "grpc",
+        "Headers": "x-api-key=...",
+        "ServiceName": "capataz"
+      }
+    }
+  }
+}
+```
+
+Keys (all under `Capataz:Telemetry:Otlp`, so the environment variable form is `Capataz__Telemetry__Otlp__Endpoint`):
+`Endpoint` (empty = off), `Protocol` (`grpc`, the default, or `http` for http/protobuf, where `/v1/traces` is appended
+to the endpoint when missing), `Headers` (`name=value,name2=value2`, optional) and `ServiceName` (default `capataz`).
+To try it with Jaeger: `docker run --rm -p 16686:16686 -p 4317:4317 jaegertracing/all-in-one`, set the endpoint to
+`http://localhost:4317`, restart the server, run a job and open `http://localhost:16686`.
+
+| Span | Per | Main tags |
+|---|---|---|
+| `capataz.job` | job | `capataz.job.id`, `capataz.job.question`, `capataz.job.plan_only`, `capataz.job.race`, `capataz.job.escalated`, `capataz.job.subtasks_completed`, `capataz.outcome` (`completed`, `failed`, `cancelled`), `capataz.failure_kind`, `capataz.reason` |
+| `capataz.task` | subtask or task run (child of the job span) | `capataz.task.id`, `capataz.job.id`, `capataz.subtask.id`, `capataz.worker`, `capataz.model`, `capataz.effort`, `capataz.tokens.input`, `.cached_input`, `.output`, `.total`, `capataz.cost_usd`, `capataz.exit_code`, `capataz.timed_out`, `capataz.duration_ms`, `capataz.outcome` |
+| `capataz.repair` | repair attempt (including the deterministic fix) | `capataz.job.id`, `capataz.subtask.id`, `capataz.repair.target`, `.rung`, `.attempt`, `capataz.worker`, `capataz.model`, tokens and cost as above, `capataz.outcome` (`succeeded`, `failed`), `capataz.reason` |
+
+A failed job, task or repair attempt has span status `Error`. Costs are the same estimates as in the statistics.
+
 **Server log.** Besides the console, the server writes to `<DataDirectory>/logs/server.log`, with the same level
 filters as the host. Each line is `yyyy-MM-ddTHH:mm:ss.fffZ LEVEL Category: message`, followed by the exception, if
 any. When it exceeds 5 MB the file becomes `server.log.1` (only one is kept). If the server started by the CLI does not
