@@ -92,11 +92,18 @@ public static class LeadPrompt
         }
         sb.AppendLine();
 
-        // 6. The request.
+        // 6. What a read-only explorer found before the lead (Lead:Explorer): per job, so after the stable prefix.
+        if (!string.IsNullOrWhiteSpace(request.Explorer))
+        {
+            sb.AppendLine(request.Explorer.TrimEnd());
+            sb.AppendLine();
+        }
+
+        // 7. The request.
         sb.AppendLine("Job:");
         sb.AppendLine(request.Prompt);
 
-        // 7. Error of the previous attempt, always last.
+        // 8. Error of the previous attempt, always last.
         if (!string.IsNullOrWhiteSpace(request.PreviousError))
         {
             sb.AppendLine();
@@ -104,7 +111,7 @@ public static class LeadPrompt
             sb.AppendLine(request.PreviousError);
         }
 
-        // 8. The previous attempt ran out of turns while exploring: this one must answer straight away.
+        // 9. The previous attempt ran out of turns while exploring: this one must answer straight away.
         if (request.OutOfTurns)
         {
             sb.AppendLine();

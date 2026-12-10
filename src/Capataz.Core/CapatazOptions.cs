@@ -774,6 +774,39 @@ public sealed class LeadOptions
     /// <summary>A classifier decides whether to skip planning when the request does not say.</summary>
     public bool AutoSkipPlan { get; set; } = true;
 
+    /// <summary>
+    /// Adds two signals to the plan-skip classifier: the repository is known (at least <see cref="KnownProjectMinJobs"/>
+    /// approved jobs in the last <see cref="KnownProjectDays"/> days) and the prompt asks for no new dependency. With
+    /// it on, a short single-action change is run without a plan only when both fire as well, and then also when the
+    /// cheap-worker rule (<see cref="RouterOptions.PlanForCheapWorkers"/>) would plan it. The signals are recorded on
+    /// every routed change either way (<c>decision.planSignals</c>), so the lead trial measures them before this is on.
+    /// </summary>
+    public bool PlanSkipSignals { get; set; }
+
+    /// <summary>Approved (completed) change jobs a repository needs to count as known.</summary>
+    public int KnownProjectMinJobs { get; set; } = 5;
+
+    /// <summary>How far back (days) approved jobs count for a known repository.</summary>
+    public int KnownProjectDays { get; set; } = 90;
+
+    /// <summary>
+    /// Worker of a read-only exploration run before the lead of a planned job (e.g. "codex", on its subscription): it
+    /// names the relevant files, entry points, test commands and risks, and the lead plans from that handoff. Null = off.
+    /// </summary>
+    public string? Explorer { get; set; }
+
+    /// <summary>
+    /// Share (0 to 1) of the planned jobs that run <see cref="Explorer"/>, drawn at random and recorded on the job
+    /// (<c>explorerTrial</c>, with its propensity) so `capataz stats --advisor` compares lead cost, turns and approval
+    /// with and without it. 1 = always (no trial); 0 = never.
+    /// </summary>
+    public double ExplorerTrialRate { get; set; } = 1;
+
+    public int ExplorerTimeoutSeconds { get; set; } = 240;
+
+    /// <summary>Longest explorer handoff put into the lead prompt.</summary>
+    public int ExplorerMaxHandoffChars { get; set; } = 4000;
+
     public bool EscalateSkipPlanFailures { get; set; } = true;
     public int TimeoutSeconds { get; set; } = 300;
 

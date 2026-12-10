@@ -674,6 +674,22 @@ public sealed class CliRunner(
             if (trial.Sum(a => a.N) < 60)
                 stdout.WriteLine("  aviso: menos de 60 jobs sorteados; diferenças abaixo de uns 20 pontos ainda não se distinguem do acaso");
         }
+        if (r.PlanTrialBySignals is { Count: > 0 } bySignals)
+        {
+            stdout.WriteLine("  por sinais de pular plano (+signals = pedido curto, projeto conhecido e sem dependência nova):");
+            foreach (var arm in bySignals)
+                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                    $"    {arm.Arm}: n={arm.N}, {Percent(arm.Rate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], US$ {arm.MeanCostUsd:0.0000}, {arm.MedianSeconds:0} s, {arm.Escalated} reescalados"));
+        }
+        if (r.ExplorerTrial is { Count: > 0 } explorer)
+        {
+            stdout.WriteLine("Teste do explorador antes do lead (aprovação, intervalo de Wilson, custo e turnos médios do lead, tokens de entrada, custo do explorador):");
+            foreach (var arm in explorer)
+                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                    $"  {arm.Arm}: n={arm.N}, {Percent(arm.ApprovedRate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], lead US$ {arm.MeanLeadCostUsd:0.0000}, {arm.MeanLeadTurns:0.0} turnos, {arm.MeanLeadInputTokens:0} tokens, explorador US$ {arm.MeanExplorerCostUsd:0.0000} (propensão média {arm.MeanPropensity:0.00})"));
+            if (explorer.Sum(a => a.N) < 20)
+                stdout.WriteLine("  aviso: menos de 20 jobs planejados no teste; ainda é cedo para comparar os braços");
+        }
     }
 
     private void WriteOffPolicy(OffPolicyReport r)

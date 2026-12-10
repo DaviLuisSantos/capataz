@@ -130,9 +130,10 @@ public sealed class EventRenderer(TextWriter output)
                     + (Str(p, "reason") is { Length: > 0 } why ? $" ({why})" : "")
                     + (Str(p, "layer") is { Length: > 0 } layer ? $" [layer: {layer}]" : "");
             case JobEventTypes.ScoutFinished:
+                var scoutRole = Str(p, "subtaskId") == Capataz.Core.Jobs.Scout.ExplorerSubtaskId ? "explorer" : "scout";
                 return Bool(p, "ok")
-                    ? $"scout {Str(p, "worker")}: {Int(p, "files")} file(s){Cost(p, "costUsd")}, {Duration(Long(p, "durationMs"))}"
-                    : $"scout {Str(p, "worker")} failed{(Str(p, "reason") is { Length: > 0 } scoutWhy ? $": {scoutWhy.ReplaceLineEndings(" ")}" : "")}";
+                    ? $"{scoutRole} {Str(p, "worker")}: {Int(p, "files")} file(s){Cost(p, "costUsd")}, {Duration(Long(p, "durationMs"))}"
+                    : $"{scoutRole} {Str(p, "worker")} failed{(Str(p, "reason") is { Length: > 0 } scoutWhy ? $": {scoutWhy.ReplaceLineEndings(" ")}" : "")}";
             case JobEventTypes.WaveReviewed:
                 return $"wave review{(Str(p, "critic") is { Length: > 0 } waveCritic ? $" ({waveCritic})" : "")}: {Int(p, "blocking")} blocking"
                     + (Bool(p, "repaired") ? ", repaired" : "")

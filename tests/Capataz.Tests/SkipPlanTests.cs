@@ -34,6 +34,8 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
         _factory.ResetWorkers();
         LeadOptions.AutoSkipPlan = false; // the factory's default; tests that need the classifier turn it on
         LeadOptions.ReusePlans = true;
+        LeadOptions.PlanSkipSignals = false;
+        LeadOptions.KnownProjectMinJobs = 5;
     }
 
     private JobService Service => _factory.Services.GetRequiredService<JobService>();
@@ -199,6 +201,35 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
         Assert.True(created.EscalateOnFailure);
         Assert.Equal(JobStatus.Completed, (await _client.GetJobAsync(created.Id)).Status);
         Assert.Equal(0, _factory.Lead.Calls);
+    }
+
+    [Fact]
+    public async Task With_the_plan_skip_signals_a_small_request_skips_the_plan_only_in_a_known_project_without_a_new_dependency()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        LeadOptions.AutoSkipPlan = true;
+        LeadOptions.PlanSkipSignals = true;
+        LeadOptions.KnownProjectMinJobs = 1;
+        _factory.Lead.Enqueue(PlanWith("fake-a")).Enqueue(PlanWith("fake-a"));
+
+        Task<JobState> Create(string prompt) =>
+            Service.CreateAsync(new CreateJobRequest(repo.Path, prompt, PassingBuild, PassingBuild, ["fake-a"], null, null));
+
+        // No approved job in this repository yet: the lead plans it, and its approval makes the repository known.
+        var unknown = await Create("Add a comment to README.md");
+        await _client.ReadJobEventsAsync(unknown.Id);
+        Assert.False(unknown.SkipPlan);
+        Assert.Equal(JobStatus.Completed, (await _client.GetJobAsync(unknown.Id)).Status);
+
+        var known = await Create("Add a note to README.md");
+        await _client.ReadJobEventsAsync(known.Id);
+        Assert.True(known.SkipPlan);
+        Assert.True(known.EscalateOnFailure);
+
+        var dependency = await Create("Run npm install left-pad");
+        await _client.ReadJobEventsAsync(dependency.Id);
+        Assert.False(dependency.SkipPlan);
+        Assert.Equal(2, _factory.Lead.Calls);
     }
 
     [Fact]
