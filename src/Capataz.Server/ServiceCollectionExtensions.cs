@@ -90,6 +90,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ILambdaPacer>(sp => new LambdaPacer(
             sp.GetRequiredService<IOptions<CapatazOptions>>(), sp.GetRequiredService<IBudgetGuard>(),
             Path.Combine(sp.GetRequiredService<DataPaths>().Root, "lambda.json"), sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IDuelSource, DuelHistory>();
         services.AddSingleton<BanditAdvisor>();
         // The keys are the catalog's quota sources; their order is the order of the quotas shown.
         services.AddSingleton<IRouteSignals>(sp => new RouteSignalsProvider(

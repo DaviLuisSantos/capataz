@@ -268,6 +268,9 @@ public sealed class CapatazClient : IDisposable
     public Task<AdvisorReport> GetAdvisorReportAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct) =>
         SendAsync<AdvisorReport>(HttpMethod.Get, PeriodUrl("stats/advisor", from, to), null, ct);
 
+    public Task<DuelReport> GetDuelReportAsync(CancellationToken ct) =>
+        SendAsync<DuelReport>(HttpMethod.Get, "stats/duels", null, ct);
+
     private static string PeriodUrl(string path, DateTimeOffset? from, DateTimeOffset? to)
     {
         var query = new List<string>();

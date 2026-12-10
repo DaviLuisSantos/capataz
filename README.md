@@ -877,6 +877,16 @@ reads the OAuth login. That would bill the API instead of the subscription, whic
 prevents. `--strict-mcp-config` and `--disable-slash-commands` (with `Lead:StablePrefix`) already cut part of what bare
 mode cuts.
 
+## Duel mode and Bradley-Terry scores (`Capataz:Duel`)
+
+Approved/rejected is a weak signal; a duel gives a pairwise one. With idle subscription quota (quota that would be lost at the reset: every window of the worker is under pace, the `UnderPace` signal also used by `Admission` and `Router:PreferIdleSubscription`), a share of the plain changes runs as a 2-way race between the worker chosen for the job and an idle-quota subscription worker of another model family. Quota costs nothing in that case, so the extra run is free. It reuses the race path (`RaceRoster.Plan`, `RaceArbiter`, `RaceJudge`) unchanged.
+
+- **Off by default.** Options: `Enabled` (`false`), `Rate` (`0.1`, share of the eligible jobs), `MinDuels` (`20`), `PriorStrength` (`4`) and `Smoothing` (`1`). With `Enabled` off nothing changes: no extra signal read, no duel, no prior.
+- **Eligible jobs**: a change that would run direct (no plan) on one worker chosen by Capataz. Never a job that names workers, a model, an effort or `--force-claude`, a continuation, a plan-only job, a question or a race.
+- **Result**: after the arbiter picks the winner, `duel.recorded` (winner, loser, task kind `change`, the arbiter's reason and layer) is written to the job. A duel whose other contestant never ran (`no_changes`, `not_run`) or without a winner records nothing.
+- **Scores**: `BradleyTerry.Fit` fits `P(i beats j) = s_i / (s_i + s_j)` by the MM algorithm (Hunter 2004) over all recorded duels, with `Smoothing` virtual games per worker (half won) against an average worker so that scores stay finite. Scores are scaled to a geometric mean of 1; `s / (s + 1)` is the chance of beating an average worker. See them with `capataz stats --duels` or `GET /stats/duels` (global and per task kind).
+- **Bandit prior**: only while `Enabled` is on, with at least `MinDuels` duels and `PriorStrength > 0`, each arm gets the scores of its worker as pseudo-counts in the bandit's `global` scope: `PriorStrength` runs, `s/(s+1)` of them successes. The narrower scopes (kind, repository and kind) inherit it as their prior, and real runs outweigh it as they accumulate. Used by `Router:Advisor` `bandit` (and recorded in the trace of the other advising modes).
+
 ## Known limitations
 
 - Paths handed to workers are resolved to their real location (`RealPath`, via `GetFinalPathNameByHandle`

@@ -124,6 +124,8 @@ public sealed class CapatazOptions
 
     public RaceOptions Race { get; set; } = new();
 
+    public DuelOptions Duel { get; set; } = new();
+
     public ScoutOptions Scout { get; set; } = new();
 
     public WaveReviewOptions WaveReview { get; set; } = new();
@@ -262,6 +264,32 @@ public sealed class RaceOptions
     public double TieTolerance { get; set; } = 0.2;
 
     public bool ReproPerCandidate { get; set; } = true;
+}
+
+/// <summary>
+/// Duel mode: with idle subscription quota (quota that would be lost at the reset), a share of the plain changes runs as a
+/// two-way race between the chosen worker and an idle-quota worker of another model family. The arbiter's verdict is
+/// recorded as a pairwise comparison (<c>duel.recorded</c>), from which Bradley-Terry scores are fitted and fed to the
+/// bandit as a prior. Off by default.
+/// </summary>
+public sealed class DuelOptions
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>Share (0..1) of the eligible jobs that become a duel.</summary>
+    public double Rate { get; set; } = 0.1;
+
+    /// <summary>Fewer recorded duels than this and the scores are not given to the bandit.</summary>
+    public int MinDuels { get; set; } = 20;
+
+    /// <summary>
+    /// Weight of the scores in the bandit, in pseudo-observations per arm (0 = never used): a worker with score s counts as
+    /// <c>PriorStrength</c> runs of which a share s/(s+1) succeeded, s being relative to the geometric mean of the workers.
+    /// </summary>
+    public double PriorStrength { get; set; } = 4;
+
+    /// <summary>Virtual games each worker plays, half won, against an average worker (keeps the scores finite).</summary>
+    public double Smoothing { get; set; } = 1;
 }
 
 public sealed class ScoutOptions
