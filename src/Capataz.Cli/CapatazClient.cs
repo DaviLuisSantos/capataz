@@ -262,6 +262,29 @@ public sealed class CapatazClient : IDisposable
     public Task<PairedReport> GetPairedReportAsync(string set, CancellationToken ct) =>
         SendAsync<PairedReport>(HttpMethod.Get, $"paired/{Uri.EscapeDataString(set)}", null, ct);
 
+    /// <summary>GET /golden: the golden set; null when there is none yet.</summary>
+    public async Task<GoldenSet?> GetGoldenAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await SendAsync<GoldenSet>(HttpMethod.Get, "golden", null, ct).ConfigureAwait(false);
+        }
+        catch (ApiException ex) when (ex.Status == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    public Task<GoldenInitResult> InitGoldenAsync(int? limit, bool force, CancellationToken ct) =>
+        SendAsync<GoldenInitResult>(HttpMethod.Post,
+            $"golden/init?force={(force ? "true" : "false")}{(limit is { } n ? $"&limit={n}" : "")}", null, ct);
+
+    public Task<GoldenReport> GetGoldenReportAsync(CancellationToken ct) =>
+        SendAsync<GoldenReport>(HttpMethod.Get, "golden/report", null, ct);
+
+    public Task<QuotaWeightsFit> GetQuotaWeightsAsync(string window, CancellationToken ct) =>
+        SendAsync<QuotaWeightsFit>(HttpMethod.Get, $"stats/quota-weights?window={Uri.EscapeDataString(window)}", null, ct);
+
     public Task<IReadOnlyList<RepairArm>> GetRepairStatsAsync(CancellationToken ct) =>
         SendAsync<IReadOnlyList<RepairArm>>(HttpMethod.Get, "stats/repairs", null, ct);
 

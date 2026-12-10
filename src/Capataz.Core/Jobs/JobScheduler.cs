@@ -25,7 +25,7 @@ public sealed class JobScheduler(
     ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null,
     IWorkerCatalog? catalog = null, IWorkerHealth? health = null, WorktreeManager? worktrees = null,
     IOptions<CapatazOptions>? options = null, IQuotaReservations? reservations = null,
-    IScout? scout = null, IDiffCritic? waveCritic = null, WaveVerifier? waveVerifier = null)
+    IScout? scout = null, IDiffCritic? waveCritic = null, WaveVerifier? waveVerifier = null, IQuotaWeights? quotaWeights = null)
 {
     private readonly WaveVerifier? _waveVerifier = waveVerifier;
     private readonly IScout? _scout = scout;
@@ -412,7 +412,20 @@ public sealed class JobScheduler(
                         // An estimate that cannot be read must not stop the run.
                     }
                 }
-                held = reservations.Reserve(QuotaScopes.For(_options, worker), worker, estimate);
+                // With fitted token weights the run also holds its expected share of the subscription windows.
+                QuotaEstimate? quota = null;
+                if (quotaWeights is not null)
+                {
+                    try
+                    {
+                        quota = await quotaWeights.EstimateAsync(worker, ct).ConfigureAwait(false);
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        // No estimate, no hold.
+                    }
+                }
+                held = reservations.Reserve(QuotaScopes.For(_options, worker), worker, estimate, quota);
             }
             return await runner.RunAsync(request, ct).ConfigureAwait(false);
         }
