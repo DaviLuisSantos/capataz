@@ -86,6 +86,7 @@ public sealed class CliRunner(
                 "status" => await StatusAsync(parsed, client, ct).ConfigureAwait(false),
                 "diff" => await DiffAsync(parsed, client, ct).ConfigureAwait(false),
                 "cancel" => await CancelAsync(parsed, client, ct).ConfigureAwait(false),
+                "steer" => await SteerAsync(parsed, client, ct).ConfigureAwait(false),
                 "resume" => await ResumeAsync(parsed, client, ct).ConfigureAwait(false),
                 "review" => await ReviewAsync(parsed, client, ct).ConfigureAwait(false),
                 "sync" => await SyncAsync(parsed, client, ct).ConfigureAwait(false),
@@ -590,6 +591,31 @@ public sealed class CliRunner(
         await client.CancelJobAsync(args.Positionals[0], ct).ConfigureAwait(false);
         stdout.WriteLine($"Job {args.Positionals[0]}: cancel requested.");
         return 0;
+    }
+
+    private async Task<int> SteerAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count < 2) return Usage("steer needs a job id and the correction text.");
+        var text = string.Join(' ', args.Positionals.Skip(1));
+        var result = await client.SteerAsync(args.Positionals[0], args.Get("subtask"), text, ct).ConfigureAwait(false);
+        stdout.WriteLine($"Job {args.Positionals[0]}: {DescribeSteer(result)}");
+        return 0;
+    }
+
+    /// <summary>One line for the answer of a steer: which subtask got the correction and how.</summary>
+    internal static string DescribeSteer(System.Text.Json.JsonElement result)
+    {
+        static string? Str(System.Text.Json.JsonElement e, string name) =>
+            e.ValueKind == System.Text.Json.JsonValueKind.Object && e.TryGetProperty(name, out var v)
+            && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
+        var how = Str(result, "method") switch
+        {
+            "turn_interrupt" => "the turn was interrupted and continues with the correction",
+            "session_cancel" => "the prompt was cancelled and continues with the correction",
+            "restart" => "the worker restarts in the same worktree with the correction",
+            var other => other ?? "sent",
+        };
+        return $"correction sent to subtask {Str(result, "subtaskId")}: {how}.";
     }
 
     private async Task<int> ReviewAsync(CliArgs args, CapatazClient client, CancellationToken ct)

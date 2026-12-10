@@ -182,6 +182,15 @@ public sealed class EventRenderer(TextWriter output)
                 return $"reviewed: {Str(p, "verdict")}{(Str(p, "note") is { Length: > 0 } reviewNote ? $" - {reviewNote.ReplaceLineEndings(" ")}" : "")}";
             case JobEventTypes.AdvisorAnswered:
                 return $"advisor asked by {Str(p, "subtaskId")}: " + (Str(p, "answer") is { Length: > 0 } ? "answered" : $"no answer - {Str(p, "error")}");
+            case JobEventTypes.SubtaskSteered:
+                return $"correction sent to {Str(p, "subtaskId")}" + (Str(p, "method") switch
+                {
+                    "turn_interrupt" => " (turn interrupted)",
+                    "session_cancel" => " (prompt cancelled)",
+                    "restart" => " (worker restarted)",
+                    { Length: > 0 } other => $" ({other})",
+                    _ => "",
+                }) + (Str(p, "text") is { Length: > 0 } steerText ? $": {Clip(steerText.ReplaceLineEndings(" "))}" : "");
             case JobEventTypes.PlanApproved:
                 return DescribeApproval(p);
             case JobEventTypes.CriticStarted:

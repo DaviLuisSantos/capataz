@@ -8,7 +8,7 @@ import {
   ensureProject, escalatedFrom, executePlan, focused, getDraftText, getPaneMode, getPaneOptions, getPanePlan, getPaneWorker, isDiscarded, isDraft,
   isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, panes,
   projectInfo, promotePane, queuePrompt, queuedPrompts, refreshJob, resumeJob, sendPrompt, setDraftText, setPaneMode, setPanePlan,
-  setPaneOptions, setPaneWorker, syncJobBase, threadOfKey, toggleMaximize, unread, CMDS,
+  setPaneOptions, setPaneWorker, steerJob, syncJobBase, threadOfKey, toggleMaximize, unread, CMDS,
 } from './store';
 import { announce } from './store';
 import { mergeText } from './derive';
@@ -100,6 +100,24 @@ export function Pane({ k }: { k: string }) {
         }
         send(arg, mode === 'read' ? 'change' : mode, undefined, true); return;
       case 'novo': reset(); newSession(projectPath); return;
+      case 'corrigir': {
+        if (!live || !last) { noRun(); return; }
+        // "/corrigir @T2 texto" picks the subtask; without it the server takes the running one scheduled last.
+        const at = /^@(\S+)\s+([\s\S]+)$/.exec(arg);
+        const fix = (at ? at[2] : arg).trim();
+        if (!fix) { setError('Use /corrigir seguido da correção, ex.: /corrigir use a API nova em vez da antiga'); return; }
+        reset();
+        steerJob(last.id, fix, at ? at[1] : undefined)
+          .then((res) => {
+            const how = res.method === 'restart' ? 'o worker recomeça na mesma worktree, mantendo o que já fez'
+              : res.method === 'turn_interrupt' ? 'turno interrompido, seguindo com a correção'
+                : res.method === 'session_cancel' ? 'prompt cancelado, seguindo com a correção' : 'enviada';
+            const msg = `Correção enviada para ${res.subtaskId}: ${how}.`;
+            announce(msg); setNote(msg);
+          })
+          .catch(fail);
+        return;
+      }
       case 'cancelar': if (!live || !last) { noRun(); return; } reset(); cancelJob(last.id).catch(fail); return;
       case 'retomar':
         if (!last || !/^interrupted/.test(last.reason || '') || last.status !== 'failed') { setError('O último pedido desta sessão não foi interrompido pelo servidor.'); return; }
