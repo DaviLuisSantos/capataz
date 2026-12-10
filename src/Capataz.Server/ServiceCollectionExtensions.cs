@@ -157,6 +157,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(sp => new WorkerRegistry(
         [
             .. sp.GetServices<IWorker>(),
+            // GitHub Copilot CLI over `copilot --acp`, only when enabled and its executable resolves.
+            .. CopilotWorkers(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Copilot, sp.GetRequiredService<TimeProvider>()),
             // Workers declared only by configuration (Workers:<name>:Command); one with a built-in name replaces it.
             .. sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Workers
                 .Where(w => w.Value.Command is not null)
@@ -314,6 +316,12 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<RepoMemoryService>();
         return services;
     }
+
+    /// <summary>The Copilot worker when it is enabled and its executable resolves on PATH; otherwise none.</summary>
+    public static IEnumerable<IWorker> CopilotWorkers(CopilotOptions o, TimeProvider time) =>
+        o.Enabled && !string.IsNullOrWhiteSpace(o.Executable) && Capataz.Core.Processes.ExecutableResolver.Resolve(o.Executable) is not null
+            ? [new CopilotWorker(o, time)]
+            : [];
 
     /// <summary>The lead for a provider name ("claude", "codex" or "dsh"); null for an unknown name.</summary>
     private static ILead? CreateLead(CapatazOptions o, string? provider, RateLimitTelemetry? telemetry = null) => provider?.Trim().ToLowerInvariant() switch
