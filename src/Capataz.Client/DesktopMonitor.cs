@@ -1,0 +1,152 @@
+namespace Capataz.Client;
+
+/// <summary>How a job counts for the tray: the same classes as the Web UI's attention inbox (derive.ts attentionOf).</summary>
+public enum JobAttention { Idle, Running, NeedsYou, ReadyMerge }
+
+/// <summary>The tray icon's state, by priority: NeedsYou over Running over Done over Idle.</summary>
+public enum TrayStatus { Offline, Idle, Done, Running, NeedsYou }
+
+public sealed record TrayState(TrayStatus Status, int Running, int NeedsYou, int Done, string Tooltip, string? FocusJobId);
+
+public enum NotificationKind { Finished, Failed, NeedsYou }
+
+/// <summary>A native notification to show; clicking it opens <see cref="JobId"/>.</summary>
+public sealed record DesktopNotification(NotificationKind Kind, string JobId, string Title, string Text);
+
+public sealed record MonitorUpdate(TrayState Tray, IReadOnlyList<DesktopNotification> Notifications);
+
+/// <summary>
+/// Turns successive <c>GET /jobs</c> snapshots into the tray state and the notifications to show. The first snapshot is
+/// the baseline (nothing that was already finished is announced); afterwards a job is announced when it reaches a
+/// state that needs the user (plan ready, failed, partial delivery, step limit) or finishes well. "Done" lasts until
+/// <see cref="MarkSeen"/> (the window was looked at).
+/// </summary>
+public sealed class DesktopMonitor
+{
+    /// <summary>NotifyIcon.Text is limited to 127 characters.</summary>
+    public const int MaxTooltip = 127;
+
+    private Dictionary<string, JobSnapshot>? _previous;
+    private readonly List<string> _unseenDone = [];
+
+    /// <summary>Mirrors derive.ts attentionOf for one job (the last of its thread).</summary>
+    public static JobAttention Classify(JobSnapshot job)
+    {
+        if (!job.IsTerminal && !Is(job, "planned")) return JobAttention.Running;
+        if (Is(job, "planned") || (Is(job, "failed") && job.EscalatedTo is null) || job.Partial is not null || StepLimited(job.Warning))
+            return JobAttention.NeedsYou;
+        if (Is(job, "completed") && job.IntegrationBranch is not null && !job.Merged && !job.Discarded)
+            return JobAttention.ReadyMerge;
+        return JobAttention.Idle;
+    }
+
+    /// <summary>Same rule as fmt.ts stepLimited: a warning other than "no files changed".</summary>
+    public static bool StepLimited(string? warning) => !string.IsNullOrEmpty(warning) && warning != "no files changed";
+
+    /// <summary>
+    /// The jobs that end their thread: a job continued by another (continuesFrom) or replanned (escalatedTo) is
+    /// represented by its successor, as in the Web UI's threads.
+    /// </summary>
+    public static IEnumerable<JobSnapshot> Leaves(IReadOnlyList<JobSnapshot> jobs)
+    {
+        var continued = jobs.Where(j => j.ContinuesFrom is not null).Select(j => j.ContinuesFrom!).ToHashSet(StringComparer.Ordinal);
+        return jobs.Where(j => !continued.Contains(j.Id) && j.EscalatedTo is null && !j.Discarded);
+    }
+
+    /// <summary>The notification a job deserves in its current state (null for none), ignoring whether it was shown.</summary>
+    public static DesktopNotification? NotificationFor(JobSnapshot job)
+    {
+        if (job.Discarded || job.Merged) return null;
+        var what = Title(job.Prompt);
+        if (Is(job, "planned"))
+            return new(NotificationKind.NeedsYou, job.Id, "Plano pronto: precisa de você", what);
+        if (!job.IsTerminal) return null;
+        if (Is(job, "failed"))
+        {
+            if (job.EscalatedTo is not null) return null; // replanned: the new job will speak for it
+            return job.FailureKind == "needs_human"
+                ? new(NotificationKind.NeedsYou, job.Id, "Precisa de você", what)
+                : new(NotificationKind.Failed, job.Id, "Job falhou", what + Suffix(job.Reason));
+        }
+        if (Is(job, "completed"))
+        {
+            if (job.Partial is not null) return new(NotificationKind.NeedsYou, job.Id, "Entregue parcialmente", what);
+            if (StepLimited(job.Warning)) return new(NotificationKind.NeedsYou, job.Id, "Entregue com aviso", what);
+            return new(NotificationKind.Finished, job.Id, job.Question || job.NoChanges ? "Respondido" : "Job concluído", what);
+        }
+        return null; // cancelled: the user did it
+    }
+
+    /// <summary>Folds a new snapshot (newest first, as the server lists them).</summary>
+    public MonitorUpdate Update(IReadOnlyList<JobSnapshot> jobs)
+    {
+        var notifications = new List<DesktopNotification>();
+        if (_previous is not null)
+        {
+            foreach (var job in jobs)
+            {
+                if (NotificationFor(job) is not { } now) continue;
+                var before = _previous.TryGetValue(job.Id, out var p) ? NotificationFor(p) : null;
+                if (before is not null && before.Kind == now.Kind && before.Title == now.Title) continue;
+                notifications.Add(now);
+                if (now.Kind == NotificationKind.Finished && !_unseenDone.Contains(job.Id))
+                    _unseenDone.Add(job.Id);
+            }
+        }
+        _previous = jobs.ToDictionary(j => j.Id, StringComparer.Ordinal);
+
+        // A done job that is gone from the page or since continued stops counting.
+        _unseenDone.RemoveAll(id => !_previous.ContainsKey(id) || jobs.Any(j => j.ContinuesFrom == id));
+        return new MonitorUpdate(Aggregate(jobs, _unseenDone), notifications);
+    }
+
+    /// <summary>The user looked at the window: finished jobs no longer light the tray.</summary>
+    public void MarkSeen() => _unseenDone.Clear();
+
+    /// <summary>Recomputes the tray state from the last snapshot (after <see cref="MarkSeen"/>).</summary>
+    public TrayState Current() =>
+        _previous is null ? Offline() : Aggregate(_previous.Values.OrderByDescending(j => j.Id, StringComparer.Ordinal).ToList(), _unseenDone);
+
+    public static TrayState Offline() => new(TrayStatus.Offline, 0, 0, 0, "Capataz: servidor fora do ar", null);
+
+    /// <summary>Counts the thread leaves by attention and picks the state and the job a click should open.</summary>
+    public static TrayState Aggregate(IReadOnlyList<JobSnapshot> jobs, IReadOnlyCollection<string> unseenDone)
+    {
+        var leaves = Leaves(jobs).ToList();
+        var running = leaves.Where(j => Classify(j) == JobAttention.Running).ToList();
+        var needs = leaves.Where(j => Classify(j) == JobAttention.NeedsYou).ToList();
+        var done = jobs.Where(j => unseenDone.Contains(j.Id)).ToList();
+
+        var status = needs.Count > 0 ? TrayStatus.NeedsYou
+            : running.Count > 0 ? TrayStatus.Running
+            : done.Count > 0 ? TrayStatus.Done
+            : TrayStatus.Idle;
+
+        var parts = new List<string>();
+        if (needs.Count > 0) parts.Add(needs.Count == 1 ? "1 precisa de você" : $"{needs.Count} precisam de você");
+        if (running.Count > 0) parts.Add($"{running.Count} rodando");
+        if (done.Count > 0) parts.Add(done.Count == 1 ? "1 concluído" : $"{done.Count} concluídos");
+        var tooltip = "Capataz: " + (parts.Count == 0 ? "nada rodando" : string.Join(" · ", parts));
+        if (tooltip.Length > MaxTooltip) tooltip = tooltip[..(MaxTooltip - 1)] + "…";
+
+        var focus = needs.FirstOrDefault()?.Id ?? done.FirstOrDefault()?.Id ?? running.FirstOrDefault()?.Id;
+        return new TrayState(status, running.Count, needs.Count, done.Count, tooltip, focus);
+    }
+
+    private static bool Is(JobSnapshot job, string status) => string.Equals(job.Status, status, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The first line of the request, clipped for a notification body.</summary>
+    public static string Title(string prompt)
+    {
+        var line = (prompt ?? "").Trim().Split('\n', 2)[0].Trim();
+        if (line.Length == 0) return "(sem descrição)";
+        return line.Length <= 120 ? line : line[..119] + "…";
+    }
+
+    private static string Suffix(string? reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason)) return "";
+        var r = reason.Trim().Split('\n', 2)[0];
+        return " — " + (r.Length <= 80 ? r : r[..79] + "…");
+    }
+}
