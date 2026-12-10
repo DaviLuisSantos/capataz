@@ -5,7 +5,7 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Stats;
 
-internal enum UsageRole { Lead, Worker, Escalation }
+internal enum UsageRole { Lead, Worker, Escalation, Advisor }
 
 /// <summary>One paid-or-subscription call extracted from the event log.</summary>
 internal sealed record UsageRecord(
@@ -32,10 +32,12 @@ internal static class UsageCollector
         JobEventTypes.PlanRejected,
         EventTypes.WorkerFinished,
         JobEventTypes.RepairFinished,
+        JobEventTypes.AdvisorAnswered,
     ];
 
     public const string LeadName = "lead";
     public const string RouterName = "router";
+    public const string AdvisorName = "advisor";
     private const string ClaudeWorkerName = "claude";
 
     /// <summary>A name listed in the budget options wins; otherwise the worker's billing in the catalog decides.</summary>
@@ -85,6 +87,15 @@ internal static class UsageCollector
                     }
                     records.Add(Make(UsageRole.Worker, worker, p.Tokens, p.EstimatedCostUsd, p.DurationMs, e.OccurredAt,
                         string.Equals(worker, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase), options));
+                    break;
+                }
+                // The advisor is always Claude on the subscription: it counts as a Claude call.
+                case JobEventTypes.AdvisorAnswered:
+                {
+                    var p = e.GetPayload<AdvisorAnswered>();
+                    records.Add(new UsageRecord(UsageRole.Advisor, AdvisorName, false, p.Tokens?.InputTokens ?? 0,
+                        p.Tokens?.OutputTokens ?? 0, p.CostUsd ?? 0m, p.DurationMs, e.OccurredAt, true,
+                        p.Tokens?.CachedInputTokens ?? 0, p.Tokens?.CacheWriteInputTokens ?? 0, p.Tokens is not null));
                     break;
                 }
                 case JobEventTypes.RepairFinished:
@@ -207,7 +218,8 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
             new RoleStats(
                 Sum(usage.Where(u => u.Role == UsageRole.Lead)),
                 Sum(usage.Where(u => u.Role == UsageRole.Worker)),
-                Sum(usage.Where(u => u.Role == UsageRole.Escalation))),
+                Sum(usage.Where(u => u.Role == UsageRole.Escalation)),
+                usage.Any(u => u.Role == UsageRole.Advisor) ? Sum(usage.Where(u => u.Role == UsageRole.Advisor)) : null),
             byWorker,
             byDay,
             BuildLeadStats(events),

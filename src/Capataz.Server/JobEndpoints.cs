@@ -31,6 +31,7 @@ public static class JobEndpoints
         jobs.MapPost("/{id}/review", ReviewAsync);
         jobs.MapPost("/{id}/merge", MergeAsync);
         jobs.MapPost("/{id}/sync-base", SyncBaseAsync);
+        jobs.MapPost("/{id}/subtasks/{subtaskId}/advice", AdviceAsync);
         return app;
     }
 
@@ -92,6 +93,31 @@ public static class JobEndpoints
             JobReviewStatus.NotApproved => Results.Problem(statusCode: 409, title: "Job not approved.",
                 detail: $"Job '{id}' did not complete with changes: only an approved job can be reviewed."),
             _ => Results.Ok(new { review = ReviewVerdicts.Parse(body.Verdict) }),
+        };
+    }
+
+    /// <summary>The body of <c>POST /jobs/{id}/subtasks/{subtaskId}/advice</c>.</summary>
+    public sealed record AdviceRequest(string? Question);
+
+    /// <summary>
+    /// A worker asks the advisor (Claude Opus, read-only, capped per call) one question: 200 with the answer, its model,
+    /// tokens, cost and duration; 429 when the Claude budget refuses; 404 for an unknown job or subtask; 409 for a
+    /// finished job; 502 when the call ran but gave no answer.
+    /// </summary>
+    private static async Task<IResult> AdviceAsync(
+        string id, string subtaskId, [FromBody] AdviceRequest? body, AdvisorService advisor, CancellationToken ct)
+    {
+        var r = await advisor.AskAsync(id, subtaskId, body?.Question, ct);
+        return r.Status switch
+        {
+            AdvisorStatus.Ok => Results.Ok(new { answer = r.Answer, model = r.Model, tokens = r.Tokens, costUsd = r.CostUsd, durationMs = r.DurationMs }),
+            AdvisorStatus.EmptyQuestion => Results.ValidationProblem(new Dictionary<string, string[]> { ["question"] = ["A question is required."] }),
+            AdvisorStatus.JobNotFound => JobNotFound(id),
+            AdvisorStatus.SubtaskNotFound => Results.Problem(statusCode: 404, title: "Subtask not found.", detail: r.Detail),
+            AdvisorStatus.JobFinished => Results.Problem(statusCode: 409, title: "Job finished.", detail: r.Detail),
+            AdvisorStatus.Disabled => Results.Problem(statusCode: 409, title: "Advisor disabled.", detail: r.Detail),
+            AdvisorStatus.Refused => Results.Problem(statusCode: 429, title: "Claude budget refused the call.", detail: r.Detail),
+            _ => Results.Problem(statusCode: 502, title: "The advisor gave no answer.", detail: r.Detail),
         };
     }
 

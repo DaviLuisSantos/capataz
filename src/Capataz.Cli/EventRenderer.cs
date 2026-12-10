@@ -178,6 +178,8 @@ public sealed class EventRenderer(TextWriter output)
                     : $"discarded: {string.Join(", ", Strings(p, "deleted"))}";
             case JobEventTypes.JobReviewed:
                 return $"reviewed: {Str(p, "verdict")}{(Str(p, "note") is { Length: > 0 } reviewNote ? $" - {reviewNote.ReplaceLineEndings(" ")}" : "")}";
+            case JobEventTypes.AdvisorAnswered:
+                return $"advisor asked by {Str(p, "subtaskId")}: " + (Str(p, "answer") is { Length: > 0 } ? "answered" : $"no answer - {Str(p, "error")}");
             case JobEventTypes.PlanApproved:
                 return DescribeApproval(p);
             case JobEventTypes.CriticStarted:
