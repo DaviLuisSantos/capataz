@@ -155,6 +155,19 @@ public class ClaudeLeadTests
     }
 
     [Fact]
+    public void ProtectedPaths_appear_in_job_part_only_when_present()
+    {
+        var req = Request("r");
+        Assert.DoesNotContain("Protected paths", LeadPrompt.Build(req));
+        Assert.DoesNotContain("Protected paths", LeadPrompt.Build(req with { ProtectedPaths = [] }));
+
+        var with = req with { ProtectedPaths = ["CI: .github/workflows/"] };
+        Assert.Contains("Protected paths: workers cannot change these files", LeadPrompt.JobPart(with));
+        Assert.Contains("- CI: .github/workflows/", LeadPrompt.JobPart(with));
+        Assert.Equal(LeadPrompt.StablePrefix(req), LeadPrompt.StablePrefix(with));
+    }
+
+    [Fact]
     public void The_out_of_turns_prompt_ends_with_the_instruction_to_answer_now()
     {
         var p = LeadPrompt.Build(Request("r", "should not matter") with { OutOfTurns = true });

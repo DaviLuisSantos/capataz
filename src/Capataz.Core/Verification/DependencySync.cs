@@ -69,7 +69,7 @@ public sealed class DependencySync(DependencySyncOptions options, WorktreeManage
         {
             var tail = new Queue<string>();
             var result = await ProcessRunner.RunAsync(
-                Shell.Command(command, Path.Combine(worktree, dir)),
+                Shell.Command(command, Path.Combine(worktree, dir), ToolEnvironment.Clean),
                 line =>
                 {
                     tail.Enqueue(line.Text);

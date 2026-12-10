@@ -81,12 +81,7 @@ public sealed class Verifier(WorktreeManager worktrees)
     /// <summary>Null = <see cref="DependencyInstall.DefaultRules"/>.</summary>
     public IReadOnlyList<(string Lockfile, string Command)>? InstallRules { get; init; }
 
-    private static readonly Dictionary<string, string?> Environment = new()
-    {
-        // Persistent MSBuild nodes outlive the command and keep our output pipes open.
-        ["MSBUILDDISABLENODEREUSE"] = "1",
-        ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
-    };
+    private static readonly IReadOnlyDictionary<string, string?> Environment = ToolEnvironment.Clean;
 
     public async Task<VerificationResult> VerifyAsync(
         string repo,

@@ -81,6 +81,20 @@ public class ProtectedFilesTests
         Assert.Null(ProtectedFiles.For(null, "x"));
     }
 
+    [Fact]
+    public void Describe_lists_only_what_the_policy_protects()
+    {
+        var ci = string.Join("\n", ProtectedFiles.Describe(new ProtectedFiles(true, false)));
+        Assert.Contains(".github/workflows/", ci);
+        Assert.DoesNotContain("lockfiles", ci);
+
+        var lockOnly = string.Join("\n", ProtectedFiles.Describe(new ProtectedFiles(false, true)));
+        Assert.DoesNotContain(".github/workflows/", lockOnly);
+        Assert.Contains("lockfiles", lockOnly);
+
+        Assert.Empty(ProtectedFiles.Describe(null));
+    }
+
     [Theory]
     [InlineData("package-lock.json")]
     [InlineData("web/pnpm-lock.yaml")]
