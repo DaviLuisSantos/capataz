@@ -108,13 +108,24 @@ public class CodexWorkerArgsTests
     }
 
     [Fact]
-    public void Codex_models_are_empty_by_default_and_configurable()
+    public void Codex_models_have_verified_defaults_and_are_configurable()
     {
         var options = new Capataz.Core.CapatazOptions();
-        Assert.Empty(WorkerDefaults.Resolve("codex", options).Models);
+        Assert.Equal(["gpt-6-luna", "gpt-5.6-terra"], WorkerDefaults.Resolve("codex", options).Models);
 
         options.Workers["codex"] = new Capataz.Core.WorkerEntryOptions { Models = ["cheap-model", "big-model"] };
 
         Assert.Equal(["cheap-model", "big-model"], WorkerDefaults.Resolve("codex", options).Models);
+
+        // An empty list leaves the model to Codex's own config.toml, as before.
+        options.Workers["codex"] = new Capataz.Core.WorkerEntryOptions { Models = [] };
+        Assert.Empty(WorkerDefaults.Resolve("codex", options).Models);
+    }
+
+    [Fact]
+    public void Codex_app_server_stays_opt_in()
+    {
+        // Issue #40 benchmark: the app-server was not faster than `codex exec` on small tasks.
+        Assert.False(new Capataz.Core.CapatazOptions().CodexUseAppServer);
     }
 }
