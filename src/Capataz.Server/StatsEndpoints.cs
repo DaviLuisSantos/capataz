@@ -1,6 +1,8 @@
 using System.Globalization;
 using Capataz.Core.Budget;
+using Capataz.Core;
 using Capataz.Core.Stats;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Server;
 
@@ -14,6 +16,8 @@ public static class StatsEndpoints
             paired.CandidatesAsync(string.IsNullOrWhiteSpace(name) ? "conjunto" : name.Trim(), ct));
         app.MapGet("/paired/{set}", (string set, IPairedReportService paired, CancellationToken ct) => paired.GetAsync(set, ct));
         app.MapGet("/stats/repairs", async (IRepairStats repairs, CancellationToken ct) => (await repairs.GetAsync(ct)).Arms);
+        app.MapGet("/stats/duels", async (IDuelSource duels, IOptions<CapatazOptions> options, CancellationToken ct) =>
+            DuelReport.Build(await duels.ResultsAsync(ct), options.Value.Duel.Smoothing));
         app.MapGet("/budget", GetBudgetAsync);
         app.MapGet("/claude/usage", GetClaudeUsageAsync);
         app.MapGet("/codex/usage", GetCodexUsageAsync);
