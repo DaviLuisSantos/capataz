@@ -344,7 +344,7 @@ public class WorkerHistoryTests
         var observations = await history.ObservationsAsync(at, CancellationToken.None);
 
         Assert.Equal(
-            [new ArmObservation("codex:gpt-5", "codex", "GPT-5", "change", ArmStatistics.RepoKey(Repo), false, 0.25m, 2500, at)],
+            [new ArmObservation("codex:gpt-5", "codex", "GPT-5", "change", ArmStatistics.RepoKey(Repo), false, 0.25m, 2500, at, "change it")],
             observations);
         Assert.Empty(await history.ObservationsAsync(at.AddSeconds(1), CancellationToken.None));
         Assert.Empty(await history.GetAsync(Repo, CancellationToken.None));

@@ -98,6 +98,8 @@ public static class ServiceCollectionExtensions
             Path.Combine(sp.GetRequiredService<DataPaths>().Root, "lambda.json"), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IDuelSource, DuelHistory>();
         services.AddSingleton<IApprovedJobs, ApprovedJobs>();
+        // Local hashed TF-IDF; an ONNX sentence embedder can replace it here (see ITaskEmbedder).
+        services.AddSingleton<ITaskEmbedder>(HashedTextEmbedder.Default);
         services.AddSingleton<BanditAdvisor>();
         // The keys are the catalog's quota sources; their order is the order of the quotas shown.
         services.AddSingleton<IRouteSignals>(sp => new RouteSignalsProvider(

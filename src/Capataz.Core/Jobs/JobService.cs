@@ -568,7 +568,7 @@ public sealed class JobService(
                 && !catalog.Get(decision.Worker).Direct;
             decision = await WithBanditAsync(
                 decision, given is null ? FitNames(DefaultWorkers, routingTokens, settings) : allowed, read, repoRoot,
-                request.Prompt!.Length, apply, routingTokens, Eligible, ct).ConfigureAwait(false);
+                request.Prompt!, apply, routingTokens, Eligible, ct).ConfigureAwait(false);
             // A direct job runs on its only allowed worker.
             if (skipPlan && decision.Bandit is { Applied: true })
                 allowed = [decision.Worker];
@@ -718,7 +718,7 @@ public sealed class JobService(
     /// of its arm. A failure of the bandit never stops the job: the decision stays as it was.
     /// </summary>
     private async Task<RouteDecision> WithBanditAsync(
-        RouteDecision decision, IReadOnlyList<string> names, RouteSignals read, string repoPath, int promptChars,
+        RouteDecision decision, IReadOnlyList<string> names, RouteSignals read, string repoPath, string prompt,
         bool apply, int? promptTokens, Func<IReadOnlyList<string>, int?, Task<Eligibility>> eligibility, CancellationToken ct)
     {
         if (bandit is null)
@@ -727,8 +727,8 @@ public sealed class JobService(
         {
             var (eligible, _) = await eligibility(names, promptTokens).ConfigureAwait(false);
             var trace = await bandit.SuggestAsync(
-                eligible, read, ArmStatistics.RepoKey(repoPath), decision.Question ? "question" : "change", promptChars,
-                apply, Random.Shared, ct).ConfigureAwait(false);
+                eligible, read, ArmStatistics.RepoKey(repoPath), decision.Question ? "question" : "change", prompt.Length,
+                apply, Random.Shared, ct, prompt).ConfigureAwait(false);
             if (trace is null || !apply)
                 return decision with { Bandit = trace };
 
