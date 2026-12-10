@@ -78,6 +78,133 @@ public static class ExplorerHandoffFormat
         return maxChars <= Marker.Length ? text[..maxChars] : text[..(maxChars - Marker.Length)] + Marker;
     }
 
+    private static readonly HashSet<string> BinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".dll", ".exe", ".pdb", ".so", ".dylib", ".class", ".jar",
+        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".svg", ".pdf",
+        ".zip", ".gz", ".tar", ".7z", ".rar",
+        ".woff", ".woff2", ".ttf", ".eot", ".otf",
+        ".mp3", ".mp4", ".mov", ".avi", ".wav", ".bin", ".lock",
+    };
+
+    /// <summary>
+    /// Renders the explorer handoff plus deterministic excerpts from <see cref="ExplorerHandoff.Files"/> under
+    /// <paramref name="directory"/>, capped at <paramref name="maxContextChars"/>, so a single-shot lead can plan
+    /// without running its own file-reading turns.
+    /// </summary>
+    public static string RenderWithContext(
+        ExplorerHandoff h, string directory, int maxHandoffChars, int maxContextChars)
+    {
+        var baseText = Render(h, maxHandoffChars);
+        if (string.IsNullOrWhiteSpace(baseText) || maxContextChars <= 0 || h.Files.Count == 0
+            || string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+            return baseText;
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+
+        var excerpts = new StringBuilder();
+        var header = "\n\n## Relevant file excerpts";
+        var remaining = maxContextChars - header.Length;
+        var count = 0;
+
+        for (var i = 0; i < h.Files.Count && remaining > 200; i++)
+        {
+            var rel = h.Files[i]?.Trim();
+            if (string.IsNullOrEmpty(rel) || Path.IsPathRooted(rel))
+                continue;
+
+            string full;
+            try
+            {
+                full = Path.GetFullPath(Path.Combine(root, rel));
+            }
+            catch (Exception)
+            {
+                continue;
+            }
+
+            if (!full.StartsWith(root, comparison) || !File.Exists(full))
+                continue;
+
+            if (BinaryExtensions.Contains(Path.GetExtension(full)) || HasNullByte(full))
+                continue;
+
+            var filesLeft = h.Files.Count - i;
+            var budget = Math.Min(remaining, Math.Max(1200, remaining / filesLeft));
+            var sectionPrefix = $"\n\n### {rel.Replace('\\', '/')}\n```\n";
+            var sectionSuffix = "\n```";
+            var contentBudget = budget - sectionPrefix.Length - sectionSuffix.Length;
+            if (contentBudget <= 80)
+                continue;
+
+            var excerpt = ReadClippedText(full, contentBudget);
+            if (excerpt is null)
+                continue;
+
+            var block = sectionPrefix + excerpt + sectionSuffix;
+            if (block.Length > remaining)
+                continue;
+
+            excerpts.Append(block);
+            remaining -= block.Length;
+            count++;
+        }
+
+        return count == 0 ? baseText : baseText + header + excerpts;
+    }
+
+    private static bool HasNullByte(string path)
+    {
+        try
+        {
+            using var fs = File.OpenRead(path);
+            Span<byte> buf = stackalloc byte[1024];
+            var read = fs.Read(buf);
+            return read > 0 && buf[..read].Contains((byte)0);
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static string? ReadClippedText(string path, int maxChars)
+    {
+        try
+        {
+            using var reader = new StreamReader(path, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var buf = new char[maxChars + 1];
+            var total = 0;
+            while (total < buf.Length)
+            {
+                var n = reader.Read(buf, total, buf.Length - total);
+                if (n == 0) break;
+                total += n;
+            }
+            if (total == 0)
+                return null;
+            if (total <= maxChars)
+                return new string(buf, 0, total).TrimEnd('\r', '\n');
+
+            var cut = Math.Max(0, maxChars - Marker.Length);
+            return new string(buf, 0, cut).TrimEnd('\r', '\n') + Marker;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Reads the JSON object of the explorer's answer; text and code fences around it are tolerated. Null when there is
     /// none or it says nothing.

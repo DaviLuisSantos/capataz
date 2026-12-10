@@ -119,6 +119,13 @@ public static class LeadPrompt
             sb.AppendLine();
         }
 
+        // 6b. Optional external web research (Gemini + Google Search): per job, so after the stable prefix.
+        if (!string.IsNullOrWhiteSpace(request.WebResearch))
+        {
+            sb.AppendLine(request.WebResearch.TrimEnd());
+            sb.AppendLine();
+        }
+
         // 7. The request.
         sb.AppendLine("Job:");
         sb.AppendLine(request.Prompt);

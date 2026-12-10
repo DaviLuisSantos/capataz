@@ -14,9 +14,11 @@ namespace Capataz.Core.Jobs;
 /// </summary>
 public sealed class ClaudeRouter(
     RouterOptions options, IWorkerCatalog catalog, IBudgetGuard? budget = null, IRouteSignals? signals = null,
-    IModelPolicy? policy = null, ModelPrice? dshPrice = null) : IRouter
+    IModelPolicy? policy = null, ModelPrice? dshPrice = null, IOllamaClient? ollama = null, IGeminiClient? gemini = null) : IRouter
 {
     public const string Source = "haiku";
+    public const string OllamaSource = "ollama";
+    public const string GeminiSource = "gemini";
 
     private const int MaxPromptChars = 8000;
     private const int MaxConversationChars = 12000;
@@ -40,64 +42,93 @@ public sealed class ClaudeRouter(
         request = request with { Candidates = [.. candidates.Select(c => c.Name)] };
         try
         {
-            if (budget is not null)
+            var prompt = BuildPrompt(request, candidates, signalled, options.EffectiveWarnAtPercent);
+            var primary = options.Provider?.Trim().ToLowerInvariant();
+            if (primary == OllamaSource)
             {
-                var check = await budget.CheckClaudeCallAsync(null, request.ForceClaude, ct).ConfigureAwait(false);
-                if (check.Action == BudgetAction.Refuse)
-                    return await FallbackOrRulesAsync(request, candidates, signalled, check.Reason ?? "Claude call refused by the budget", null, ct).ConfigureAwait(false);
+                var (decision, ollamaUsage, error) = await RunOllamaAsync(prompt, candidates, ct).ConfigureAwait(false);
+                usage = ollamaUsage;
+                if (decision is null)
+                    return await FallbackOrRulesAsync(request, candidates, signalled, error, usage, ct).ConfigureAwait(false);
+
+                return await FinalizeAsync(decision with { Source = OllamaSource }, request, usage, ct).ConfigureAwait(false);
+            }
+            if (primary == GeminiSource)
+            {
+                var (decision, geminiUsage, error) = await RunGeminiAsync(prompt, candidates, ct).ConfigureAwait(false);
+                usage = geminiUsage;
+                if (decision is null)
+                    return await FallbackOrRulesAsync(request, candidates, signalled, error, usage, ct).ConfigureAwait(false);
+
+                return await FinalizeAsync(decision with { Source = GeminiSource }, request, usage, ct).ConfigureAwait(false);
             }
 
-            var exe = ExecutableResolver.Resolve(options.Executable);
-            if (exe is null)
-                return await FallbackOrRulesAsync(request, candidates, signalled, $"router executable '{options.Executable}' was not found on PATH", null, ct).ConfigureAwait(false);
+            var (claudeDecision, claudeUsage, claudeError) = await RunClaudePrimaryAsync(request, prompt, candidates, ct).ConfigureAwait(false);
+            usage = claudeUsage;
+            if (claudeDecision is null)
+                return await FallbackOrRulesAsync(request, candidates, signalled, claudeError, usage, ct).ConfigureAwait(false);
 
-            var spec = new ProcessSpec
-            {
-                FileName = exe,
-                Arguments =
-                [
-                    "-p", "--output-format", "json",
-                    "--model", options.Model,
-                    "--json-schema", Schema(candidates),
-                    "--tools", "",
-                    "--safe-mode", "--no-session-persistence",
-                ],
-                WorkingDirectory = RealPath.Resolve(request.RepoPath),
-                StandardInput = BuildPrompt(request, candidates, signalled, options.EffectiveWarnAtPercent),
-                Environment = ClaudeEnvironment.Overrides(),
-            };
-
-            var stdout = new StringBuilder();
-            var result = await ProcessRunner.RunAsync(
-                spec,
-                line =>
-                {
-                    if (line.Stream == OutputStream.StdOut) stdout.AppendLine(line.Text);
-                    return ValueTask.CompletedTask;
-                },
-                TimeSpan.FromSeconds(options.TimeoutSeconds),
-                ct).ConfigureAwait(false);
-
-            ct.ThrowIfCancellationRequested();
-
-            // The envelope is the same one the lead reads, so its usage parsing is reused.
-            var output = stdout.ToString();
-            usage = ClaudeLead.Parse(output, result.ExitCode, "", (long)result.Duration.TotalMilliseconds,
-                lean: true, options.Model).Usage;
-
-            if (result.TimedOut)
-                return await FallbackOrRulesAsync(request, candidates, signalled, $"router timed out after {options.TimeoutSeconds}s", usage, ct).ConfigureAwait(false);
-
-            var decision = Parse(output, result.ExitCode, candidates, out var error);
-            if (decision is null)
-                return await FallbackOrRulesAsync(request, candidates, signalled, error, usage, ct).ConfigureAwait(false);
-
-            return await FinalizeAsync(decision, request, usage, ct).ConfigureAwait(false);
+            return await FinalizeAsync(claudeDecision, request, usage, ct).ConfigureAwait(false);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
             return await FallbackOrRulesAsync(request, candidates, signalled, $"router failed: {e.Message}", usage, ct).ConfigureAwait(false);
         }
+    }
+
+    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunClaudePrimaryAsync(
+        RouteRequest request, string prompt, IReadOnlyList<WorkerEntry> candidates, CancellationToken ct)
+    {
+        if (budget is not null)
+        {
+            var check = await budget.CheckClaudeCallAsync(null, request.ForceClaude, ct).ConfigureAwait(false);
+            if (check.Action == BudgetAction.Refuse)
+                return (null, null, check.Reason ?? "Claude call refused by the budget");
+        }
+
+        var exe = ExecutableResolver.Resolve(options.Executable);
+        if (exe is null)
+            return (null, null, $"router executable '{options.Executable}' was not found on PATH");
+
+        var spec = new ProcessSpec
+        {
+            FileName = exe,
+            Arguments =
+            [
+                "-p", "--output-format", "json",
+                "--model", options.Model,
+                "--json-schema", Schema(candidates),
+                "--tools", "",
+                "--safe-mode", "--no-session-persistence",
+            ],
+            WorkingDirectory = RealPath.Resolve(request.RepoPath),
+            StandardInput = prompt,
+            Environment = ClaudeEnvironment.Overrides(),
+        };
+
+        var stdout = new StringBuilder();
+        var result = await ProcessRunner.RunAsync(
+            spec,
+            line =>
+            {
+                if (line.Stream == OutputStream.StdOut) stdout.AppendLine(line.Text);
+                return ValueTask.CompletedTask;
+            },
+            TimeSpan.FromSeconds(options.TimeoutSeconds),
+            ct).ConfigureAwait(false);
+
+        ct.ThrowIfCancellationRequested();
+
+        // The envelope is the same one the lead reads, so its usage parsing is reused.
+        var output = stdout.ToString();
+        var usage = ClaudeLead.Parse(output, result.ExitCode, "", (long)result.Duration.TotalMilliseconds,
+            lean: true, options.Model).Usage;
+
+        if (result.TimedOut)
+            return (null, usage, $"router timed out after {options.TimeoutSeconds}s");
+
+        var decision = Parse(output, result.ExitCode, candidates, out var error);
+        return (decision, usage, error);
     }
 
     private async Task<RouteDecision> FinalizeAsync(RouteDecision decision, RouteRequest request, LeadUsage? usage, CancellationToken ct)
@@ -119,28 +150,45 @@ public sealed class ClaudeRouter(
         if (string.IsNullOrEmpty(fb))
             return Rules(candidates, primaryReason, primaryUsage);
         // `agy -p` is not a supported way to wrap Antigravity (see the ACP workers), so it is no router fallback.
-        if (fb is not ("codex" or "dsh"))
-            return Rules(candidates, $"{primaryReason}; fallback '{fb}' is not supported (use codex or dsh)", primaryUsage);
-
-        var exeName = !string.IsNullOrWhiteSpace(options.FallbackExecutable) ? options.FallbackExecutable!
-            : fb;
-        var exe = ExecutableResolver.Resolve(exeName);
-        if (exe is null)
-            return Rules(candidates, $"{primaryReason}; fallback '{exeName}' not found", primaryUsage);
+        if (fb is not ("codex" or "dsh" or OllamaSource or GeminiSource or "claude"))
+            return Rules(candidates, $"{primaryReason}; fallback '{fb}' is not supported (use codex, dsh, ollama, gemini or claude)", primaryUsage);
 
         try
         {
             var prompt = BuildPrompt(request, candidates, signalled, options.EffectiveWarnAtPercent);
-            var (decision, fbUsage, fbError) = fb == "codex"
-                ? await RunCodexFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false)
-                : await RunDshFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false);
+            RouteDecision? decision;
+            LeadUsage? fbUsage;
+            string fbError;
+            if (fb == OllamaSource)
+            {
+                (decision, fbUsage, fbError) = await RunOllamaAsync(prompt, candidates, ct).ConfigureAwait(false);
+            }
+            else if (fb == GeminiSource)
+            {
+                (decision, fbUsage, fbError) = await RunGeminiAsync(prompt, candidates, ct).ConfigureAwait(false);
+            }
+            else if (fb == "claude")
+            {
+                (decision, fbUsage, fbError) = await RunClaudePrimaryAsync(request, prompt, candidates, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                var exeName = !string.IsNullOrWhiteSpace(options.FallbackExecutable) ? options.FallbackExecutable! : fb;
+                var exe = ExecutableResolver.Resolve(exeName);
+                if (exe is null)
+                    return Rules(candidates, $"{primaryReason}; fallback '{exeName}' not found", primaryUsage);
+
+                (decision, fbUsage, fbError) = fb == "codex"
+                    ? await RunCodexFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false)
+                    : await RunDshFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false);
+            }
 
             if (decision is null)
                 return Rules(candidates, $"{primaryReason}; fallback ({fb}): {fbError}", primaryUsage ?? fbUsage);
 
             decision = decision with
             {
-                Source = fb,
+                Source = fb == "claude" ? Source : fb,
                 Reason = string.IsNullOrWhiteSpace(decision.Reason) ? RouteReasons.RouterFallback : decision.Reason,
             };
             return await FinalizeAsync(decision, request, fbUsage ?? primaryUsage, ct).ConfigureAwait(false);
@@ -148,6 +196,51 @@ public sealed class ClaudeRouter(
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
             return Rules(candidates, $"{primaryReason}; fallback ({fb}) failed: {e.Message}", primaryUsage);
+        }
+    }
+
+    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunOllamaAsync(
+        string prompt, IReadOnlyList<WorkerEntry> candidates, CancellationToken ct)
+    {
+        if (ollama is null || !ollama.IsEnabled)
+            return (null, null, "ollama is not enabled");
+
+        var resp = await ollama.ChatAsync(
+            prompt, Schema(candidates), TimeSpan.FromSeconds(Math.Max(1, options.TimeoutSeconds)), ct, think: false)
+            .ConfigureAwait(false);
+        var usage = new LeadUsage(resp.Tokens, 0m, resp.DurationMs, ollama.Model, false, null, OllamaSource);
+        return ParseJsonDecision(resp.Content, resp.Error, usage, candidates);
+    }
+
+    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunGeminiAsync(
+        string prompt, IReadOnlyList<WorkerEntry> candidates, CancellationToken ct)
+    {
+        if (gemini is null || !gemini.IsAvailable)
+            return (null, null, "gemini is not available");
+
+        var resp = await gemini.GenerateAsync(
+            prompt, Schema(candidates), TimeSpan.FromSeconds(Math.Max(1, options.TimeoutSeconds)), ct,
+            model: gemini.RouterModel, googleSearch: false)
+            .ConfigureAwait(false);
+        var usage = new LeadUsage(resp.Tokens, resp.CostUsd ?? 0m, resp.DurationMs, gemini.RouterModel, false, null, GeminiSource);
+        return ParseJsonDecision(resp.Content, resp.Error, usage, candidates);
+    }
+
+    private static (RouteDecision? Decision, LeadUsage? Usage, string Error) ParseJsonDecision(
+        string? content, string? error, LeadUsage usage, IReadOnlyList<WorkerEntry> candidates)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+            return (null, usage, error ?? "empty output");
+
+        try
+        {
+            using var doc = JsonDocument.Parse(DshLead.ExtractJson(content));
+            var decision = Sanitize(doc.RootElement, candidates, out var parseError);
+            return (decision, usage, parseError);
+        }
+        catch (JsonException)
+        {
+            return (null, usage, "unreadable JSON");
         }
     }
 
