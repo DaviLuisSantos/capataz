@@ -310,6 +310,9 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Antigravity,
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh.Price));
         services.AddSingleton<JobService>();
+        services.AddSingleton(sp => new AdvisorService(
+            sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            sp.GetService<IBudgetGuard>(), sp.GetRequiredService<RateLimitTelemetry>()));
         services.AddSingleton<BranchMerger>();
         services.AddSingleton<JobMerger>();
         services.AddSingleton<JobBaseSyncer>();
