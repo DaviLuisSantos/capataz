@@ -74,6 +74,16 @@ public sealed class FailureClassifierTests
     }
 
     [Fact]
+    public void Classifies_third_party_quota_reached_and_parses_resets_in()
+    {
+        var failure = FailureClassifier.Classify(
+            "⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 114h59m23s.");
+
+        Assert.Equal(FailureClass.QuotaExhausted, failure.Class);
+        Assert.Equal(new TimeSpan(114, 59, 23), failure.RetryAfter);
+    }
+
+    [Fact]
     public void Model_family_comes_from_the_model_then_the_entry()
     {
         var options = new CapatazOptions();

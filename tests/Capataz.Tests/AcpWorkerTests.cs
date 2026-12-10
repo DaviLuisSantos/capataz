@@ -225,6 +225,105 @@ public class AcpWorkerTests
         Assert.Null(AcpWorker.ResolvePathInside(Path.Combine(Path.GetDirectoryName(work)!, "other.txt"), work));
         Assert.Null(AcpWorker.ResolvePathInside("", work));
     }
+
+    [Fact]
+    public void ResolvePathInside_and_IsInsideBoundary_accept_windows_uri_paths()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var dir = new TempDir("capataz-acp-winuri");
+        var work = RealPath.Resolve(dir.Path);
+        var insideSlash = "/" + Path.Combine(work, "docs", "PLANO.md").Replace('\\', '/');
+        var outsideSlash = "/" + Path.Combine(Path.GetDirectoryName(work)!, "secret.txt").Replace('\\', '/');
+
+        Assert.Equal(Path.Combine(work, "docs", "PLANO.md"), AcpWorker.ResolvePathInside(insideSlash, work));
+        Assert.Null(AcpWorker.ResolvePathInside(outsideSlash, work));
+
+        var permInside = JsonDocument.Parse($$"""
+            { "toolCall": { "locations": [{ "path": {{JsonSerializer.Serialize(insideSlash)}} }] } }
+            """).RootElement;
+        var permOutside = JsonDocument.Parse($$"""
+            { "toolCall": { "locations": [{ "path": {{JsonSerializer.Serialize(outsideSlash)}} }] } }
+            """).RootElement;
+        Assert.True(AcpWorker.IsInsideBoundary(permInside, work));
+        Assert.False(AcpWorker.IsInsideBoundary(permOutside, work));
+    }
+
+    [Fact]
+    public void WithQuotaFailure_marks_quota_notice_as_failed_and_keeps_code_answers()
+    {
+        var quota = new WorkerResult(
+            0, null,
+            "⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 114h59m23s.",
+            false, false, TimeSpan.FromSeconds(1));
+        var converted = AcpWorker.WithQuotaFailure(quota);
+        Assert.Equal(1, converted.ExitCode);
+        Assert.Contains("quota reached", converted.FailureReason);
+        Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(converted.FailureReason).Class);
+
+        var normalAnswer = new WorkerResult(
+            0, null,
+            "The quota reached error is handled in FailureClass.cs:\n```csharp\n// quota reached\n```",
+            false, false, TimeSpan.FromSeconds(1));
+        var kept = AcpWorker.WithQuotaFailure(normalAnswer);
+        Assert.Equal(0, kept.ExitCode);
+        Assert.Null(kept.FailureReason);
+    }
+
+    [Fact]
+    public async Task Tool_call_update_notifications_do_not_emit_duplicate_tool_calls()
+    {
+        using var dir = new TempDir("capataz-acp-update");
+        var scriptPath = Path.Combine(dir.Path, "acp-updates.mjs");
+        await File.WriteAllTextAsync(scriptPath, """
+            import readline from 'node:readline';
+            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+            rl.on('line', (line) => {
+              if (!line.trim()) return;
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') {
+                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } }));
+              } else if (msg.method === 'session/new') {
+                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-1' } }));
+              } else if (msg.method === 'session/prompt') {
+                console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'tool_call', title: 'git status' } } }));
+                console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'tool_call_update', title: 'git status' } } }));
+                console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'tool_call_update', title: 'git status' } } }));
+                console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } } }));
+                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }));
+                process.exit(0);
+              }
+            });
+            """);
+
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "acp-updates.cmd");
+            await File.WriteAllTextAsync(exe, "@echo off\r\nnode \"%~dp0acp-updates.mjs\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "acp-updates.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\nexec node \"$(dirname \"$0\")/acp-updates.mjs\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        var worker = new AcpWorker("custom-acp", new AcpWorkerOptions { Executable = exe });
+        var parser = new WorkerActivityParser();
+        var activities = new List<WorkerActivity>();
+
+        var result = await worker.RunAsync(dir.Path, "Run once", TimeSpan.FromSeconds(15), line =>
+        {
+            if (line.Stream == OutputStream.StdOut && parser.Feed(line.Text) is { } act)
+                activities.Add(act);
+            return ValueTask.CompletedTask;
+        }, CancellationToken.None);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Single(activities);
+    }
 }
 
 /// <summary>Interrupting an ACP run: <c>session/cancel</c> within <see cref="ProcessRunner.InterruptGrace"/>, else a kill.</summary>

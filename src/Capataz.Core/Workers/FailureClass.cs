@@ -31,6 +31,8 @@ public static partial class FailureClassifier
         "insufficient balance", "sem saldo", WorkerFailures.OutOfCredit,
         // GitHub Copilot: the weekly usage limit and a plan budget used up ("Plan: 100% used").
         "weekly rate limit", "100% used",
+        // Antigravity ACP / CLI quota notices.
+        "quota reached", "quota exceeded", "usage limit", "hit your limit",
     ];
 
     /// <summary>
@@ -62,10 +64,17 @@ public static partial class FailureClassifier
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RetryAfterDate();
 
+    [GeneratedRegex(@"\bresets\s+in\s+(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ResetsIn();
+
     public static ClassifiedFailure Classify(string? reason, bool timedOut = false)
     {
         var failure = ClassOf(reason, timedOut);
-        return new ClassifiedFailure(failure, PunishesHealth(failure) ? ParseRetryAfter(reason) : null);
+        var retry = PunishesHealth(failure) || failure == FailureClass.QuotaExhausted
+            ? ParseRetryAfter(reason)
+            : null;
+        return new ClassifiedFailure(failure, retry);
     }
 
     /// <summary>
@@ -92,6 +101,17 @@ public static partial class FailureClassifier
         {
             var wait = at - DateTimeOffset.UtcNow;
             return wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
+        }
+
+        if (ResetsIn().Match(text) is { Success: true } resets
+            && (resets.Groups[1].Success || resets.Groups[2].Success || resets.Groups[3].Success))
+        {
+            var hours = resets.Groups[1].Success ? double.Parse(resets.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+            var mins = resets.Groups[2].Success ? double.Parse(resets.Groups[2].Value, CultureInfo.InvariantCulture) : 0;
+            var secs = resets.Groups[3].Success ? double.Parse(resets.Groups[3].Value, CultureInfo.InvariantCulture) : 0;
+            var totalSeconds = hours * 3600 + mins * 60 + secs;
+            if (totalSeconds > 0)
+                return Bounded(totalSeconds.ToString(CultureInfo.InvariantCulture), 1);
         }
 
         return null;
