@@ -113,6 +113,8 @@ public sealed class CapatazOptions
 
     public BudgetOptions Budget { get; set; } = new();
 
+    public GoldenOptions Golden { get; set; } = new();
+
     public DependencySyncOptions DependencySync { get; set; } = new();
 
     public RouterOptions Router { get; set; } = new();
@@ -567,6 +569,25 @@ public sealed class BudgetOptions
 
     /// <summary>Fraction of a subscription window (0 to 1) after which the worker is treated as exhausted.</summary>
     public double SubscriptionWindowThreshold { get; set; } = 0.95;
+
+    /// <summary>
+    /// "off" (default) or "fitted": with "fitted", a Claude run in flight holds the share of the 5h and 7d windows its
+    /// tokens are expected to use (token weights fitted by NNLS on <c>worker.finished.quota</c>, see
+    /// <c>capataz stats --quota-weights</c>); the budget guard and the router's paced quota count it.
+    /// </summary>
+    public string QuotaWeights { get; set; } = "off";
+
+    /// <summary>Samples (calls with a quota delta and no concurrent call) below which the token weights are not fitted.</summary>
+    public int QuotaWeightsMinSamples { get; set; } = 20;
+
+    public bool QuotaWeightsFitted => string.Equals(QuotaWeights?.Trim(), "fitted", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>The golden set (<c>capataz golden</c>): fixed real tasks run now and then to catch quality regressions.</summary>
+public sealed class GoldenOptions
+{
+    /// <summary>Approval drop (in percentage points, against the previous run) from which <c>golden report</c> alerts.</summary>
+    public double AlertDropPoints { get; set; } = 10;
 }
 
 public sealed class RepairOptions

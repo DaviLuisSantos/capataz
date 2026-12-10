@@ -51,6 +51,18 @@ public sealed class PairedReportService(IEventStore store, IWorkerCatalog catalo
 
     public async Task<PairedReport> GetAsync(string set, CancellationToken ct)
     {
+        var cells = await CellsAsync(store, s => string.Equals(s, set, StringComparison.OrdinalIgnoreCase), ct).ConfigureAwait(false);
+        return Build(set, cells.Select(c => c.Cell).ToList(),
+            cells.Where(c => c.Unverified).Select(c => (c.Cell.Task, c.Cell.Arm)).ToHashSet());
+    }
+
+    /// <summary>
+    /// The cells of every paired set whose name <paramref name="sets"/> accepts: one per set, task and arm (a pair run
+    /// again keeps the run that says most, see <see cref="Weight"/>).
+    /// </summary>
+    public static async Task<IReadOnlyList<(string Set, PairedCell Cell, bool Unverified)>> CellsAsync(
+        IEventStore store, Func<string, bool> sets, CancellationToken ct)
+    {
         var created = await store.ReadByTypesAsync([JobEventTypes.JobCreated], DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct)
             .ConfigureAwait(false);
         var accepted = await store.ReadByTypesAsync([JobEventTypes.JobAccepted], DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct)
@@ -58,12 +70,12 @@ public sealed class PairedReportService(IEventStore store, IWorkerCatalog catalo
         // A job still waiting or preparing has only its request.
         var runs = created.Select(e => (e.TaskId, e.GetPayload<JobCreated>().Paired))
             .Concat(accepted.Select(e => (e.TaskId, e.GetPayload<JobAccepted>().Request.Paired)))
-            .Where(x => x.Paired is { } p && string.Equals(p.Set, set, StringComparison.OrdinalIgnoreCase))
+            .Where(x => x.Paired is { } p && sets(p.Set))
             .GroupBy(x => x.TaskId, StringComparer.Ordinal)
             .Select(g => (JobId: g.Key, Paired: g.First().Paired!))
             .ToList();
 
-        var cells = new Dictionary<(string Task, string Arm), (PairedCell Cell, bool Unverified)>();
+        var cells = new Dictionary<(string Set, string Task, string Arm), (string Set, PairedCell Cell, bool Unverified)>();
         foreach (var (jobId, paired) in runs.OrderBy(r => r.JobId, StringComparer.Ordinal))
         {
             var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
@@ -74,15 +86,14 @@ public sealed class PairedReportService(IEventStore store, IWorkerCatalog catalo
             var cell = new PairedCell(paired.Task, paired.Arm, jobId,
                 state.IsTerminal ? state.Status == JobStatus.Completed : null,
                 (double)state.EstimatedCostUsd, Math.Max(0, state.DurationMs / 1000.0 - waited), VoidOf(state));
-            var key = (paired.Task, paired.Arm);
+            var key = (paired.Set.ToUpperInvariant(), paired.Task, paired.Arm);
             // A pair run again: a run that counts is never hidden by one that does not, nor one that ended by one
             // still going; between equals the last one stays.
             if (!cells.TryGetValue(key, out var old) || Weight(cell) >= Weight(old.Cell))
-                cells[key] = (cell, state.Unverified);
+                cells[key] = (paired.Set, cell, state.Unverified);
         }
 
-        return Build(set, cells.Values.Select(c => c.Cell).ToList(),
-            cells.Values.Where(c => c.Unverified).Select(c => (c.Cell.Task, c.Cell.Arm)).ToHashSet());
+        return cells.Values.ToList();
     }
 
     private static int Weight(PairedCell cell) => cell.Void is not null ? 0 : cell.Success is null ? 1 : 2;
