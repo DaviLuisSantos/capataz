@@ -101,6 +101,8 @@ public sealed class EventRenderer(TextWriter output)
                 return $"failed: {Str(p, "reason")}";
             case EventTypes.TaskCancelled:
                 return $"cancelled: {Str(p, "reason")}";
+            case EventTypes.TrajectoryEscalated:
+                return $"escalating early: {Str(p, "reason")}";
             case JobEventTypes.IntegrationStarted:
                 return $"integrating {Count(p, "branches")} branch(es) into {Str(p, "branch")}";
             case JobEventTypes.IntegrationMerged:

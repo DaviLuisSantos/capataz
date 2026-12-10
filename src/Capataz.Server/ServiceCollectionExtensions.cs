@@ -71,6 +71,7 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IQuotaWeights>()));
         services.AddSingleton<IStatsService, StatsService>();
         services.AddSingleton<IAdvisorReportService, AdvisorReportService>();
+        services.AddSingleton<Capataz.Core.Stats.ITrajectoryShadow, Capataz.Core.Stats.TrajectoryShadow>();
         services.AddSingleton<IPairedReportService, PairedReportService>();
         services.AddSingleton<IGoldenService, GoldenService>();
         services.AddSingleton(sp =>
