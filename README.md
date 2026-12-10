@@ -680,7 +680,13 @@ the real error and goes to repair). Defaults: `package.json` + `package-lock.jso
 
 **Acceptance (2026-11-24, [docs/M3-acceptance.md](docs/M3-acceptance.md)).** 241 tests pass (3 real-CLI tests
 skipped without `CAPATAZ_REAL=1`). Real happy path: `Completed` in 51 s for US$ 0.239, peak RAM of the process
-tree 710 MB. The budget guard is tested with fake workers only.
+tree 710 MB.
+
+**Budget guard with real workers (2026-12-10, issue #4).** Separate instance, `MonthlyMoneyUsd=0`,
+`ClaudeCallsPerDay=0` (`Dsh:CheckBalance=false`, so the guard acts instead of the balance check). (1) `--workers dsh,codex
+--skip-plan`: the subtask planned on `dsh` ran on `codex` (`route.reason = budget_swap`), approved, US$ 0.034. (2)
+`--plan --workers codex`: the Claude lead was refused and the codex lead planned (`lead_fallback`), approved, US$ 0.12.
+(3) `--workers dsh` only: failed in 0.9 s with `budget_exceeded: monthly money limit of 0 USD reached`, nothing spent.
 
 ## M6: worker catalog, routes, advisor and direct answer
 
