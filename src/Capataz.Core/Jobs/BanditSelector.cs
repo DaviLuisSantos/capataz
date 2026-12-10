@@ -144,7 +144,8 @@ public sealed class HierarchicalBanditSelector(
 /// the paced one when <paramref name="pacer"/> paces it (<c>Router.Bandit.Pacing</c>).
 /// </summary>
 public sealed class BanditAdvisor(
-    IArmStatsSource source, IOptions<CapatazOptions> options, TimeProvider time, Capataz.Core.Budget.ILambdaPacer? pacer = null)
+    IArmStatsSource source, IOptions<CapatazOptions> options, TimeProvider time, Capataz.Core.Budget.ILambdaPacer? pacer = null,
+    IDuelSource? duels = null)
 {
     /// <summary>Null when no worker can be an arm. Workers with Direct are never one.</summary>
     public async Task<BanditTrace?> SuggestAsync(IReadOnlyList<WorkerEntry> eligible, RouteSignals signals, string repoKey,
@@ -174,10 +175,42 @@ public sealed class BanditAdvisor(
         var lambda = (pacer is null ? null : await pacer.PacedAsync(ct).ConfigureAwait(false)) ?? bandit.LambdaPerUsd;
         var selector = new HierarchicalBanditSelector(bandit.PriorKappa, lambda, bandit.MuPerSec,
             bandit.QuotaPenalty, bandit.ExploreFloor, bandit.Samples);
-        var selection = selector.Select(candidates, stats.Get, repoKey, taskKind, rng);
+        var selection = selector.Select(candidates, await WithDuelPriorAsync(stats, ct).ConfigureAwait(false), repoKey, taskKind, rng);
 
         return new BanditTrace(bandit.PolicyVersion, candidates.Select(c => c.ArmId).ToList(), selection.Propensities,
             selection.Chosen.ArmId, selection.Propensities[selection.Chosen.ArmId], apply, taskKind, repoKey, promptChars);
+    }
+
+    /// <summary>
+    /// The statistics of the arms; with <c>Duel:Enabled</c> and enough duels, the "global" scope of each arm also holds
+    /// the pseudo-counts of its worker's Bradley-Terry score (<see cref="DuelReport.PriorFor"/>), which the narrower scopes
+    /// inherit as their prior. The real runs of the arm weigh more and more against it as they come.
+    /// </summary>
+    private async Task<Func<string, string, (double S, double F)>> WithDuelPriorAsync(ScopedArmStats stats, CancellationToken ct)
+    {
+        var duel = options.Value.Duel;
+        if (!duel.Enabled || duels is null || duel.PriorStrength <= 0)
+            return stats.Get;
+        DuelReport report;
+        try
+        {
+            report = DuelReport.Build(await duels.ResultsAsync(ct).ConfigureAwait(false), duel.Smoothing);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return stats.Get;
+        }
+
+        if (report.Duels < Math.Max(1, duel.MinDuels))
+            return stats.Get;
+        return (arm, scope) =>
+        {
+            var (s, f) = stats.Get(arm, scope);
+            if (scope != "global")
+                return (s, f);
+            var (ps, pf) = report.PriorFor(ArmIds.Parse(arm).Worker, duel.MinDuels, duel.PriorStrength);
+            return (s + ps, f + pf);
+        };
     }
 
     /// <summary>

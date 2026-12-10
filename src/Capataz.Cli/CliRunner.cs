@@ -619,11 +619,29 @@ public sealed class CliRunner(
             if (arms.Count == 0)
                 stdout.WriteLine("  nenhum reparo no período");
         }
+        else if (args.Has("duels"))
+            WriteDuels(await client.GetDuelReportAsync(ct).ConfigureAwait(false));
         else if (args.Has("advisor"))
             WriteAdvisor(await client.GetAdvisorReportAsync(from, to, ct).ConfigureAwait(false));
         else
             Reports.WriteStats(stdout, await client.GetStatsAsync(from, to, ct).ConfigureAwait(false));
         return 0;
+    }
+
+    private void WriteDuels(DuelReport r)
+    {
+        stdout.WriteLine($"Duelos: {r.Duels} registrados");
+        foreach (var s in r.Global)
+            stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"  {s.Worker}: escore {s.Score:0.000} (chance de vencer um worker médio {Percent(s.Score / (s.Score + 1))}), {s.Wins}/{s.Duels} vitórias"));
+        foreach (var (kind, scores) in r.ByKind.OrderBy(k => k.Key, StringComparer.Ordinal))
+        {
+            if (scores.Count == 0) continue;
+            stdout.WriteLine($"  por tipo de tarefa ({kind}): " + string.Join(", ", scores.Select(s =>
+                string.Create(CultureInfo.InvariantCulture, $"{s.Worker} {s.Score:0.000}"))));
+        }
+        if (r.Duels == 0)
+            stdout.WriteLine("  nenhum duelo (ligue Capataz:Duel:Enabled; só roda com cota ociosa)");
     }
 
     private void WriteAdvisor(AdvisorReport r)
