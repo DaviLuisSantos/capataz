@@ -322,6 +322,7 @@ is packed or published yet.
 | `stats --advisor [--from --to]` | Agreement of the rule advisor with the choices made (see "Rule advisor") |
 | `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists; for claude, `claude auth status` when the CLI has it: logged in or not, method and plan, never the account) |
 | `stop` | `POST /admin/stop` |
+| `desktop [--job <id>] [--hotkey <keys>] [--tray]` | Opens the desktop app (Windows; see "Desktop app") |
 
 `--include-uncommitted` snapshots tracked and untracked (not ignored) files into a temporary commit built with a
 temporary index, without touching your worktree, index or branches.
@@ -826,6 +827,48 @@ The lead explores a throwaway checkout of the job's base commit, and receives th
 may use. When Capataz chose the workers (the request named none), a worker at or above `Router:WarnAtPercent` is left
 out of the plan unless no other remains, and the routed worker is listed first.
 
+## Desktop app
+
+`capataz-desktop.exe` (`src/Capataz.Desktop`, Windows only) is a native window around the same Web UI, plus a tray
+icon and a global hotkey. It is not a second interface: the window is WebView2 showing the server's own page.
+
+- **Server.** At start it asks `/health` (on `CAPATAZ_URL`, as the CLI); when nothing answers it runs
+  `capataz.exe serve` in the background, the same logic as `capataz run` (`ServerBootstrap` in `src/Capataz.Client`),
+  and waits up to 30 s. `capataz.exe` is looked up beside the desktop exe, or given with `--capataz <path>`.
+- **Tray.** It polls `GET /jobs?limit=50` every 3 s (served from the job summary cache). The icon is amber when
+  something needs you (plan ready, failed, partial delivery, step limit: the Web UI's "Precisa de você" inbox), blue
+  while a job runs, green when a job finished since you last looked at the window, gray when idle and dull red while
+  the server is down; the tooltip has the counts. Left click opens the window on the job that most needs you; the
+  menu has "Abrir Capataz", the command palette and "Sair".
+- **Notifications.** A native notification (tray balloon, shown as a toast on Windows 10/11) when a job finishes,
+  fails, has its plan ready for approval or needs a human. Clicking it opens that job (`#/job/<id>`). Nothing already
+  finished at startup is announced, cancelled and replanned jobs are not, and none is shown while the window is in
+  front.
+- **Hotkey.** `Ctrl+Alt+K` (global) shows the window and opens the `Ctrl+K` palette. Change it with
+  `--hotkey "Ctrl+Shift+Space"` or `CAPATAZ_DESKTOP_HOTKEY`; `off` disables it. Modifiers: Ctrl, Alt, Shift, Win;
+  keys: A-Z, 0-9, F1-F24, Space, Enter, Tab, Esc, Home, End, Insert, Pause. If another program holds it, a
+  notification says so.
+- **Window.** Closing it sends it to the tray; "Sair" (or `capataz-desktop --quit`) quits. One instance per user: a
+  second start (`capataz desktop --job <id>`) brings the running one to front on that job. `--tray` starts hidden.
+  Links to other sites open in the default browser. The WebView2 profile lives in
+  `%LOCALAPPDATA%\Capataz\desktop\webview2`.
+
+**Build and run.**
+
+```
+dotnet build src/Capataz.Desktop
+dotnet publish src/Capataz.Desktop -c Release -r win-x64 -o <folder of capataz.exe>
+capataz desktop
+```
+
+**Distribution.** A separate exe, not a `capataz desktop` mode inside `capataz.exe`: WebView2 and WinForms need
+`net10.0-windows`, which would make the main exe Windows-only and add the Windows Desktop runtime to its 109 MiB.
+The default publish is a framework-dependent single file of about 1.2 MiB (needs the .NET 10 Desktop Runtime);
+`-p:SelfContained=true` gives a compressed self-contained file of about 50 MiB that needs nothing. Both need the
+WebView2 Runtime, which ships with Windows 10/11 (Edge). `capataz desktop` starts the exe found beside `capataz.exe`.
+The desktop exe references only `src/Capataz.Client` (no EF Core or SQLite); its logic (tray state, notification
+decisions, hotkey parsing, server start) is unit-tested there (`DesktopClientTests`).
+
 ## Layout
 
 - `src/Capataz.Core` — domain: events and fold, workers (`IWorker`: `dsh`, `codex`, `claude`, fake), router, lead,
@@ -833,6 +876,9 @@ out of the plan unless no other remains, and the routed worker is listed first.
   dependency.
 - `src/Capataz.Server` — ASP.NET Core Minimal API, hosted services and the embedded Web UI; builds `capataz.exe`.
 - `src/Capataz.Cli` — command line and interactive session.
+- `src/Capataz.Client` — dependency-free client helpers shared by the CLI and the desktop app (server start, job
+  polling, tray state, notifications, hotkey).
+- `src/Capataz.Desktop` — `capataz-desktop.exe`: WebView2 window, tray and global hotkey (Windows).
 - `src/Capataz.Web` — Web UI source (Preact + TypeScript).
 - `tests/Capataz.Tests` — xUnit: fold, Codex JSONL parser (uses `%TEMP%\capataz-m0\wt-codex.jsonl` when
   present), process-tree kill, worktree manager, event store, full API flow with the fake worker.

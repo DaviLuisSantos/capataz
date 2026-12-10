@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Capataz.Core\Capataz.Core.csproj" />
+    <ProjectReference Include="..\Capataz.Client\Capataz.Client.csproj" />
   </ItemGroup>
 
 </Project>

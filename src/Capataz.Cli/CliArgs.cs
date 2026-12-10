@@ -19,6 +19,8 @@ public sealed class CliArgs
         ["to"] = ["stats"],
         ["name"] = ["paired"],
         ["note"] = ["review"],
+        ["job"] = ["desktop"],
+        ["hotkey"] = ["desktop"],
     };
 
     /// <summary>Boolean flags, with the commands that accept them ("*" = all).</summary>
@@ -42,11 +44,12 @@ public sealed class CliArgs
         ["duels"] = ["stats"],
         ["now"] = ["paired"],
         ["again"] = ["paired"],
+        ["tray"] = ["desktop"],
         ["help"] = ["*"],
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "resume", "review", "sync", "mcp", "stats", "paired", "budget", "doctor", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "resume", "review", "sync", "mcp", "stats", "paired", "budget", "doctor", "desktop", "help"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -198,6 +201,9 @@ public sealed class CliArgs
           paired report <set|file>   Compare the arms of a paired set, task by task
           budget                     Show the monthly budget and Claude call limits
           doctor                     Check git, codex, dsh and claude
+          desktop                    Open the desktop app (Windows: capataz-desktop.exe next to capataz.exe), which
+                                     starts the server when needed; --job <id> opens a job, --hotkey <keys> sets the
+                                     global hotkey (default Ctrl+Alt+K, "off" disables), --tray starts in the tray
 
         Options for run (--test, --build, --workers and --force-claude also apply to chat):
           --test <cmd>               Test command (default: .capataz.json testCommand, else detected)
