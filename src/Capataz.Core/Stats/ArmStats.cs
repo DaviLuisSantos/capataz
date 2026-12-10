@@ -18,9 +18,12 @@ public static class ArmIds
     }
 }
 
-/// <summary>One past run of an arm. TaskKind: "question" | "change".</summary>
+/// <summary>
+/// One past run of an arm. TaskKind: "question" | "change". Prompt: the text the run was given, when known (read by the
+/// bandit's kNN prior).
+/// </summary>
 public sealed record ArmObservation(string ArmId, string Worker, string? Model, string TaskKind, string RepoKey,
-    bool Success, decimal? CostUsd, long DurationMs, DateTimeOffset At);
+    bool Success, decimal? CostUsd, long DurationMs, DateTimeOffset At, string? Prompt = null);
 
 public interface IArmStatsSource
 {

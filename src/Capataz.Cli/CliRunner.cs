@@ -732,6 +732,8 @@ public sealed class CliRunner(
             "e nenhum claude sobre worker mais barato)");
         if (r.OffPolicy is { } offPolicy)
             WriteOffPolicy(offPolicy);
+        if (r.KnnPrior is { } knn)
+            WriteKnnPrior(knn);
         if (r.PlanTrial is { Count: > 0 } trial)
         {
             stdout.WriteLine("Teste do lead em job pequeno (sucesso, intervalo de Wilson, custo médio, tempo mediano, reescalados):");
@@ -773,6 +775,34 @@ public sealed class CliRunner(
         if (r.Estimates.Any(e => e.Ess < OffPolicy.MinEss))
             stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"  aviso: (!) ESS < {OffPolicy.MinEss:0}, amostra pequena demais para confiar na estimativa"));
+    }
+
+    private void WriteKnnPrior(KnnPriorReport r)
+    {
+        var s = r.Settings;
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"Prior kNN do bandit (Router:Bandit:KnnPrior; k={s.K}, peso máximo {s.MaxWeight:0.##}, similaridade mínima {s.MinSimilarity:0.##}): {r.LabelledRuns} execuções rotuladas no histórico"));
+        if (r.BelowGate)
+            stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"  aviso: n={r.LabelledRuns} < {r.Gate}, abaixo do mínimo da issue #23; não ligue o prior por estes números"));
+        if (r.Without is { } without && r.With is { } with)
+        {
+            stdout.WriteLine($"  off-policy sobre {r.Logged} decisões aplicadas pelo bandit (SNIPS, DR, ESS):");
+            foreach (var e in new[] { without, with })
+                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                    $"    {e.Policy}: SNIPS {e.Snips:0.000}, DR {e.DoublyRobust:0.000}, ESS {e.Ess:0.0}{(e.Ess < OffPolicy.MinEss ? " (!)" : "")}"));
+            if (r.Logged < r.Gate)
+                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                    $"    aviso: n={r.Logged} decisões < {r.Gate}; a diferença ainda não se distingue do acaso"));
+        }
+        else
+            stdout.WriteLine("  off-policy: nenhuma decisão aplicada pelo bandit com fim conhecido (sem propensões registradas, SNIPS indisponível)");
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"  replay preditivo sobre {r.Replayed} execuções do período (só as anteriores como evidência; menor é melhor):"));
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"    Brier: sem kNN {r.BrierWithout:0.0000}, com kNN {r.BrierWith:0.0000}; log-loss: sem {r.LogLossWithout:0.0000}, com {r.LogLossWith:0.0000}"));
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"    {r.WithNeighbours} com vizinhos: Brier sem kNN {r.BrierTouchedWithout:0.0000}, com kNN {r.BrierTouchedWith:0.0000}"));
     }
 
     /// <summary>Rounded down, so a rate below the criterion never shows as having reached it.</summary>
