@@ -724,6 +724,16 @@ public sealed class AntigravityOptions
 {
     public string Executable { get; set; } = "agy";
     public int TimeoutSeconds { get; set; } = 600;
+
+    /// <summary>
+    /// Keeps one warm <c>agy acp</c> process per profile between runs (see <see cref="AcpWorkerOptions.Pooled"/>). On by
+    /// default since the benchmark of issue #40: half the time to first output and a faster median, with no failures.
+    /// </summary>
+    public bool Pooled { get; set; } = true;
+
+    /// <summary>Seconds a pooled <c>agy acp</c> process stays alive without use.</summary>
+    public int IdleSeconds { get; set; } = 600;
+
     public Dictionary<string, AntigravityProfileOptions> Profiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 

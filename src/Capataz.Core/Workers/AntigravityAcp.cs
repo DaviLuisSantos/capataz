@@ -6,13 +6,18 @@ namespace Capataz.Core.Workers;
 /// </summary>
 public static class AntigravityAcp
 {
-    /// <summary>The ACP worker options of a profile: the shared executable with <c>acp</c>, and the profile's model.</summary>
+    /// <summary>
+    /// The ACP worker options of a profile: the shared executable with <c>acp</c>, the profile's model, and the shared
+    /// pool setting.
+    /// </summary>
     public static AcpWorkerOptions ToAcpOptions(AntigravityOptions options, AntigravityProfileOptions profile) => new()
     {
         Executable = options.Executable,
         Arguments = ["acp"],
         Model = string.IsNullOrWhiteSpace(profile.Model) ? null : profile.Model.Trim(),
         TimeoutSeconds = options.TimeoutSeconds > 0 ? options.TimeoutSeconds : null,
+        Pooled = options.Pooled,
+        IdleSeconds = options.IdleSeconds,
         CostRank = profile.CostRank ?? 50,
         CheapRepair = profile.CheapRepair ?? false,
         Description = profile.Description,
