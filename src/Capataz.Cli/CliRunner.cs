@@ -680,6 +680,9 @@ public sealed class CliRunner(
             if (arms.Count == 0)
                 stdout.WriteLine("  nenhum reparo no período");
         }
+        else if (args.Has("trajectory"))
+            WriteTrajectory(await client.GetTrajectoryReportAsync(
+                args.Get("from") is null ? null : from, args.Get("to") is null ? null : to, ct).ConfigureAwait(false));
         else if (args.Has("duels"))
             WriteDuels(await client.GetDuelReportAsync(ct).ConfigureAwait(false));
         else if (args.Has("quota-weights"))
@@ -693,6 +696,23 @@ public sealed class CliRunner(
         else
             Reports.WriteStats(stdout, await client.GetStatsAsync(from, to, ct).ConfigureAwait(false));
         return 0;
+    }
+
+    private void WriteTrajectory(TrajectoryReport r)
+    {
+        var rules = new List<string>();
+        if (r.MaxCallsWithoutFileChange > 0) rules.Add($"{r.MaxCallsWithoutFileChange} chamadas sem mudar arquivo");
+        if (r.MaxRepeatedCall > 0) rules.Add($"mesma chamada {r.MaxRepeatedCall}x");
+        if (r.MaxRepeatedError > 0) rules.Add($"mesmo erro {r.MaxRepeatedError}x");
+        stdout.WriteLine($"Trajetória ({(r.EarlyEscalate ? "ligada" : "modo sombra")}; regra: {(rules.Count == 0 ? "nenhuma" : string.Join(" ou ", rules))}):");
+        stdout.WriteLine($"  {r.Runs} execuções com trajetória: {r.Failed} falharam, {r.Succeeded} deram certo"
+            + (r.WithoutTrajectory > 0 ? $" ({r.WithoutTrajectory} sem chamadas de ferramenta no log, fora da conta)" : ""));
+        stdout.WriteLine($"  dispararia em {r.FlaggedFailed}/{r.Failed} que falharam (acertos; {r.CallsSaved} chamadas poupadas)"
+            + $" e em {r.FlaggedSucceeded}/{r.Succeeded} que deram certo (falsos positivos)");
+        if (r.Escalated > 0)
+            stdout.WriteLine($"  {r.Escalated} execução(ões) já escaladas pela regra (fora da conta)");
+        foreach (var f in r.Flags)
+            stdout.WriteLine($"  {(f.Succeeded ? "FP" : "ok")} {f.TaskId} ({f.Worker}): na chamada {f.RuleAt} de {f.ToolCalls}: {f.Rule}");
     }
 
     private void WriteDuels(DuelReport r)

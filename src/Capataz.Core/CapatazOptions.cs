@@ -134,6 +134,9 @@ public sealed class CapatazOptions
 
     public StuckDetectionOptions StuckDetection { get; set; } = new();
 
+    /// <summary>Trajectory signals of each worker run and the early-escalation rule (off by default: shadow mode).</summary>
+    public TrajectoryOptions Trajectory { get; set; } = new();
+
     public CriticOptions Critic { get; set; } = new();
 
     public RaceOptions Race { get; set; } = new();
@@ -269,6 +272,27 @@ public sealed class StuckDetectionOptions
 
     /// <summary>0 = off.</summary>
     public int PingPongWindow { get; set; } = 6;
+}
+
+/// <summary>
+/// Early escalation by trajectory: a run that is not progressing is cancelled before its step limit and goes to the
+/// next rung or worker, as a stuck one does. The signals are always recorded (on <c>worker.finished</c>); the rule
+/// always runs, in shadow mode while <see cref="EarlyEscalate"/> is off (see <c>capataz stats --trajectory</c>).
+/// Thresholds count tool calls. The defaults come from the event history of this project (issue #38).
+/// </summary>
+public sealed class TrajectoryOptions
+{
+    /// <summary>Cancel and escalate a run when the rule fires. Off: the rule only records what it would have done.</summary>
+    public bool EarlyEscalate { get; set; }
+
+    /// <summary>Tool calls without a file change (from the start or the last change) in a change task; 0 = off.</summary>
+    public int MaxCallsWithoutFileChange { get; set; } = 60;
+
+    /// <summary>Times one non-edit call (same tool and target) may be made in a run; 0 = off.</summary>
+    public int MaxRepeatedCall { get; set; }
+
+    /// <summary>Times the same tool error may be seen in a run; 0 = off.</summary>
+    public int MaxRepeatedError { get; set; }
 }
 
 public sealed class CriticOptions
