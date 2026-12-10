@@ -152,7 +152,7 @@ public sealed class WorktreeManager(GitClient git)
         await git.RunCheckedAsync(worktreePath, ["checkout", "--force", "--detach", "--quiet", commit], ct).ConfigureAwait(false);
         await git.RunCheckedAsync(
             worktreePath,
-            ["clean", "-fdxq", "-e", "node_modules", "-e", "obj", "-e", "bin", "-e", ".capataz-deps", "-e", ".testmondata"],
+            ["clean", "-fdxq", "-e", "node_modules", "-e", "obj", "-e", "bin", "-e", ".capataz-deps", "-e", ".testmondata", "-e", ".capataz-artifacts"],
             ct).ConfigureAwait(false);
     }
 
