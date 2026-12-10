@@ -208,7 +208,6 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
             // The usage readers would run the real CLIs, also at startup: these answer nothing readable.
             services.AddSingleton(new ClaudeUsageReader(_ => Task.FromResult(""), TimeProvider.System));
             services.AddSingleton(new CodexUsageReader(_ => Task.FromResult(""), TimeProvider.System));
-            services.AddSingleton(new AntigravityUsageReader(_ => Task.FromResult<string?>(null), TimeProvider.System));
             // The default limit of a few seconds drops the warning on a loaded machine.
             services.AddSingleton(new RemoteChecker(TimeProvider.System, limit: TestTimeouts.Flow));
             services.AddSingleton<ILead>(Lead);

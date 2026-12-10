@@ -35,10 +35,12 @@ public class RouteSignalsProviderTests
                 ["agy-gem"] = new WorkerEntryOptions
                 {
                     QuotaScope = "Gemini",
+                    QuotaSource = "antigravity",
                     Command = new CommandWorkerOptions { Executable = "agy" },
                 },
                 ["agy-any"] = new WorkerEntryOptions
                 {
+                    QuotaSource = "antigravity",
                     Command = new CommandWorkerOptions { Executable = "agy" },
                 },
             },

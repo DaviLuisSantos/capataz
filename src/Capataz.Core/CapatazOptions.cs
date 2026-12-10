@@ -589,12 +589,12 @@ public sealed class DshOptions
     public int BalanceCacheSeconds { get; set; } = 120;
 }
 
+/// <summary>
+/// Antigravity profiles. Each one runs as an ACP worker over <c>agy acp</c> (see <see cref="Workers.AntigravityAcp"/>).
+/// </summary>
 public sealed class AntigravityOptions
 {
     public string Executable { get; set; } = "agy";
-    public string? PermissionsJson { get; set; }
-    public string? Instructions { get; set; }
-    public string? FailOnOutput { get; set; }
     public int TimeoutSeconds { get; set; } = 600;
     public Dictionary<string, AntigravityProfileOptions> Profiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
@@ -606,7 +606,6 @@ public sealed class AntigravityProfileOptions
     public string? QuotaScope { get; set; }
     public string? Description { get; set; }
     public int? CostRank { get; set; }
-    public string? Effort { get; set; }
     public bool? CheapRepair { get; set; }
     public bool? AnswersInPlace { get; set; }
 
@@ -619,13 +618,6 @@ public sealed class RepoMemoryOptions
     public bool Enabled { get; set; } = true;
     public int MaxItems { get; set; } = 5;
     public int TtlDays { get; set; } = 60;
-}
-
-public sealed class AntigravityLeadOptions
-{
-    public string Executable { get; set; } = "agy";
-    public string Model { get; set; } = "claude-sonnet-5-5-low";
-    public int TimeoutSeconds { get; set; } = 300;
 }
 
 /// <summary>Price per million tokens in USD, with a multiplier during peak windows.</summary>
@@ -687,7 +679,7 @@ public sealed class LeadOptions
     /// <summary>How far back (days) a plan can be reused from.</summary>
     public int ReusePlanDays { get; set; } = 7;
 
-    /// <summary>"claude", "codex", "dsh" or "antigravity".</summary>
+    /// <summary>"claude", "codex" or "dsh".</summary>
     public string Provider { get; set; } = "claude";
 
     /// <summary>Lead used when the budget refuses the Claude call; null = no fallback.</summary>
@@ -706,7 +698,6 @@ public sealed class LeadOptions
     /// <summary>true = the lead is run with --exclude-dynamic-system-prompt-sections (current behavior).</summary>
     public bool ExcludeDynamicSections { get; set; } = true;
     public string? FallbackModel { get; set; }
-    public AntigravityLeadOptions Antigravity { get; set; } = new();
     public int RepoMapMaxChars { get; set; } = 12000;
 
     /// <summary>A classifier decides whether to skip planning when the request does not say.</summary>

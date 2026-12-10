@@ -17,7 +17,6 @@ public static class StatsEndpoints
         app.MapGet("/budget", GetBudgetAsync);
         app.MapGet("/claude/usage", GetClaudeUsageAsync);
         app.MapGet("/codex/usage", GetCodexUsageAsync);
-        app.MapGet("/antigravity/usage", GetAntigravityUsageAsync);
         return app;
     }
 
@@ -61,9 +60,6 @@ public static class StatsEndpoints
         Results.Ok(await usage.GetAsync(ct));
 
     private static async Task<IResult> GetCodexUsageAsync(CodexUsageReader usage, CancellationToken ct) =>
-        Results.Ok(await usage.GetAsync(ct));
-
-    private static async Task<IResult> GetAntigravityUsageAsync(AntigravityUsageReader usage, CancellationToken ct) =>
         Results.Ok(await usage.GetAsync(ct));
 
     private static bool TryParse(string? raw, DateTimeOffset fallback, out DateTimeOffset value)
