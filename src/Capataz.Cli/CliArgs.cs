@@ -20,6 +20,8 @@ public sealed class CliArgs
         ["name"] = ["paired"],
         ["note"] = ["review"],
         ["subtask"] = ["steer"],
+        ["job"] = ["desktop"],
+        ["hotkey"] = ["desktop"],
     };
 
     /// <summary>Boolean flags, with the commands that accept them ("*" = all).</summary>
@@ -44,11 +46,12 @@ public sealed class CliArgs
         ["now"] = ["paired"],
         ["again"] = ["paired"],
         ["rotate"] = ["remote"],
+        ["tray"] = ["desktop"],
         ["help"] = ["*"],
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "budget", "doctor", "remote", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "budget", "doctor", "desktop", "remote", "help"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -204,6 +207,9 @@ public sealed class CliArgs
           doctor                     Check git, codex, dsh and claude
           remote token [--rotate]    Print the access token of remote mode (Capataz:Remote:Listen), creating it
                                      when missing; --rotate replaces it (the old one stops working at once)
+          desktop                    Open the desktop app (Windows: capataz-desktop.exe next to capataz.exe), which
+                                     starts the server when needed; --job <id> opens a job, --hotkey <keys> sets the
+                                     global hotkey (default Ctrl+Alt+K, "off" disables), --tray starts in the tray
 
         Options for run (--test, --build, --workers and --force-claude also apply to chat):
           --test <cmd>               Test command (default: .capataz.json testCommand, else detected)
