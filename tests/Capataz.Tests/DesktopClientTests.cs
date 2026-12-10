@@ -276,10 +276,11 @@ public class DesktopClientTests
         Assert.Equal(found, DesktopLauncher.Find([null, "a", "b"], p => p == found));
         Assert.Null(DesktopLauncher.Find(["a"], _ => false));
 
-        Assert.Equal(["--capataz", @"C:\c\capataz.exe", "--job", "j1", "--hotkey", "Ctrl+Alt+J", "--tray"],
-            DesktopLauncher.Arguments(@"C:\c\capataz.exe", "j1", "Ctrl+Alt+J", tray: true));
+        var exe = Path.Combine(Path.GetTempPath(), "c", "capataz.exe");
+        Assert.Equal(["--capataz", exe, "--job", "j1", "--hotkey", "Ctrl+Alt+J", "--tray"],
+            DesktopLauncher.Arguments(exe, "j1", "Ctrl+Alt+J", tray: true));
         // Under "dotnet capataz.dll" the host is not the server exe: let the desktop look beside itself.
-        Assert.Empty(DesktopLauncher.Arguments(@"C:\Program Files\dotnet\dotnet.exe", null, null, tray: false));
+        Assert.Empty(DesktopLauncher.Arguments(Path.Combine(Path.GetTempPath(), "dotnet", "dotnet.exe"), null, null, tray: false));
     }
 
     [Fact]
@@ -298,15 +299,19 @@ public class DesktopClientTests
     [Fact]
     public void Serve_command_runs_the_exe_or_the_entry_assembly_under_dotnet()
     {
-        var direct = ServerBootstrap.ServeCommand(@"C:\c\capataz.exe", null)!.Value;
-        Assert.Equal(@"C:\c\capataz.exe", direct.Exe);
+        var root = Path.GetTempPath();
+        var exe = Path.Combine(root, "c", "capataz.exe");
+        var dll = Path.Combine(root, "c", "capataz.dll");
+        var dotnet = Path.Combine(root, "dotnet", "dotnet.exe");
+        var direct = ServerBootstrap.ServeCommand(exe, null)!.Value;
+        Assert.Equal(exe, direct.Exe);
         Assert.Equal(["serve"], direct.Args);
 
-        var hosted = ServerBootstrap.ServeCommand(@"C:\dotnet\dotnet.exe", @"C:\c\capataz.dll")!.Value;
-        Assert.Equal(["C:\\c\\capataz.dll", "serve"], hosted.Args);
+        var hosted = ServerBootstrap.ServeCommand(dotnet, dll)!.Value;
+        Assert.Equal([dll, "serve"], hosted.Args);
 
         Assert.Null(ServerBootstrap.ServeCommand(null, null));
-        Assert.Null(ServerBootstrap.ServeCommand(@"C:\dotnet\dotnet.exe", null));
+        Assert.Null(ServerBootstrap.ServeCommand(dotnet, null));
     }
 
     // ---------------------------------------------------------------- server start

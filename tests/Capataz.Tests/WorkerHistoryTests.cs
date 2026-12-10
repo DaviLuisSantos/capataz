@@ -278,6 +278,13 @@ public class WorkerHistoryTests
     [InlineData("c:/Work/REPO/")]
     public async Task Repository_paths_are_compared_normalized(string stored)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            // Drive letters and backslashes are Windows paths; elsewhere only the trailing separator and "." differ.
+            Assert.Equal(ArmStatistics.RepoKey("/work/repo"), ArmStatistics.RepoKey("/work/repo/"));
+            Assert.Equal(ArmStatistics.RepoKey("/work/repo"), ArmStatistics.RepoKey("/work/./repo"));
+            return;
+        }
         using var env = await UsageEnv.CreateAsync(Now);
         await RunAsync(env, Approved, repo: stored);
         await RunAsync(env, new TaskCompleted(false), repo: @"C:\work\repo2");

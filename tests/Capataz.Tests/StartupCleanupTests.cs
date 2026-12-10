@@ -56,6 +56,8 @@ public sealed class StartupCleanupTests : IAsyncLifetime
         var hook = Path.Combine(remote.Path, "hooks", "pre-receive");
         Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
         await File.WriteAllTextAsync(hook, $"#!/bin/sh\necho push >> \"{counter}\"\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         await File.WriteAllTextAsync(Path.Combine(_repo.Path, "local.txt"), "local");
         await git.RunCheckedAsync(_repo.Path, ["add", "-A"]);
