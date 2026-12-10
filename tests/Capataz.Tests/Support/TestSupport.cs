@@ -195,6 +195,8 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
         builder.UseSetting("Capataz:Repro:Mode", "off");
         // The real DeepSeek account must not decide whether dsh is offered in a test.
         builder.UseSetting("Capataz:Dsh:CheckBalance", "false");
+        // Whether the machine has the Copilot CLI installed must not change the registered workers of a test.
+        builder.UseSetting("Capataz:Copilot:Enabled", "false");
         foreach (var (key, value) in Settings)
             builder.UseSetting(key, value);
         builder.ConfigureServices(services =>
