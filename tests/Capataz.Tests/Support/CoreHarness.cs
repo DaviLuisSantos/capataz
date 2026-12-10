@@ -69,6 +69,7 @@ public sealed class CoreHarness : IAsyncDisposable
         var registry = _registry = new WorkerRegistry(workerOptions.Select(o => (IWorker)new FakeWorker(o)));
         Queue = new TaskQueue();
         Options = new CapatazOptions();
+        Options.Critic.Enabled = false; // the product default is on; tests turn it on where they need it
         QuestionWorktrees = new SharedWorktreePool(git, Worktrees, Paths, Microsoft.Extensions.Options.Options.Create(Options));
         var orchestrator = new TaskOrchestrator(
             Store, Hub, registry, Worktrees, new Verifier(Worktrees), Paths, time, NullLogger<TaskOrchestrator>.Instance,

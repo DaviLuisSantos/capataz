@@ -273,7 +273,11 @@ public sealed class StuckDetectionOptions
 
 public sealed class CriticOptions
 {
-    public bool Enabled { get; set; } = false;
+    /// <summary>
+    /// On by default since 10/12/2026: a hand review of 15 approved jobs found 1 wrong and 4 partial deliveries (tests
+    /// green, a stated requirement weakened or missing), which only a review against the request catches.
+    /// </summary>
+    public bool Enabled { get; set; } = true;
     public string Provider { get; set; } = "codex";
     public string FallbackProvider { get; set; } = "claude";
     public string? Executable { get; set; }
