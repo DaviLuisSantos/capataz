@@ -1010,6 +1010,29 @@ Approved/rejected is a weak signal; a duel gives a pairwise one. With idle subsc
 - **Scores**: `BradleyTerry.Fit` fits `P(i beats j) = s_i / (s_i + s_j)` by the MM algorithm (Hunter 2004) over all recorded duels, with `Smoothing` virtual games per worker (half won) against an average worker so that scores stay finite. Scores are scaled to a geometric mean of 1; `s / (s + 1)` is the chance of beating an average worker. See them with `capataz stats --duels` or `GET /stats/duels` (global and per task kind).
 - **Bandit prior**: only while `Enabled` is on, with at least `MinDuels` duels and `PriorStrength > 0`, each arm gets the scores of its worker as pseudo-counts in the bandit's `global` scope: `PriorStrength` runs, `s/(s+1)` of them successes. The narrower scopes (kind, repository and kind) inherit it as their prior, and real runs outweigh it as they accumulate. Used by `Router:Advisor` `bandit` (and recorded in the trace of the other advising modes).
 
+## Linux
+
+Checked on 10/12/2026 on Ubuntu 26.04 (WSL2), .NET SDK 10.0.405, Node.js 26.15.0: `dotnet test tests/Capataz.Tests`
+passes (2200 passed, 9 skipped, 0 failed), and a real job (`capataz run ... --change --skip-plan --workers codex --test
+"python3 test_calc.py"`, codex CLI for Linux) ended approved with the integration verified (US$ 0.05, 14 s).
+
+- Build: `dotnet publish src/Capataz.Server -c Release -r linux-x64` gives a single `capataz` binary (~106 MiB).
+- Without the ICU library (minimal images, WSL Ubuntu without `libicu`) .NET stops at start-up; install `libicu` or set
+  `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` (Capataz uses no culture-specific formatting). A console without a UTF-8
+  locale also breaks the `dotnet` CLI: set `LANG=C.UTF-8`.
+- The port comes from `Capataz:Port` (`Capataz__Port=5318`); `serve --urls` is ignored. The CLI finds the server through
+  `CAPATAZ_URL`.
+- The test suite needs `node` on `PATH`: the fake ACP agents, Copilot, the Codex app-server and the interrupt tests are
+  Node scripts. Fake CLIs are `sh` scripts, made executable by the tests.
+- Workers are the Linux builds of their CLIs (`npm i -g @openai/codex`, etc.), each with its own login. Under WSL a
+  Windows login can be reused in place, without copying it, with a link: `ln -s /mnt/c/Users/<you>/.codex/auth.json
+  ~/.codex/auth.json`.
+- Under WSL, run Capataz and the repositories on the Linux file system (`~`), not on `/mnt/c`: worktrees and builds
+  there are much slower, and Windows and Linux git would share one index.
+- The desktop app is Windows-only; everything else (CLI, server, Web UI) is the same.
+- Repository paths are compared case-insensitively on every OS (`ArmStatistics.RepoKey`), so on Linux two
+  repositories whose paths differ only by case share history statistics.
+
 ## Known limitations
 
 - Paths handed to workers are resolved to their real location (`RealPath`, via `GetFinalPathNameByHandle`
