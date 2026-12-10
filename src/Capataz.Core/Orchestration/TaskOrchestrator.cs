@@ -171,6 +171,7 @@ public sealed class TaskOrchestrator(
         var activities = new WorkerActivityParser();
         var stuckOptions = options?.Value.StuckDetection ?? new StuckDetectionOptions();
         var detector = stuckOptions.Enabled ? new StuckDetector(stuckOptions, time) : null;
+        var trajectory = new TrajectoryTracker(options?.Value.Trajectory, WorkerPrompts.IsReadOnly(state.Prompt), time);
         using var stuckCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var idleTimer = detector is not null && stuckOptions.MaxIdleSeconds > 0
             ? new Timer(_ =>
@@ -212,10 +213,16 @@ public sealed class TaskOrchestrator(
                             {
                                 PublishActivity(state, activity);
                                 tripped = detector?.FeedActivity(activity);
+                                var early = trajectory.FeedActivity(activity);
+                                tripped ??= early;
                             }
                             else if (line.Stream == OutputStream.StdErr || !line.Text.TrimStart().StartsWith('{'))
                             {
                                 tripped = detector?.FeedLine(line.Text);
+                            }
+                            else
+                            {
+                                trajectory.FeedLine(line.Text);
                             }
                             if (tripped is not null)
                                 try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
@@ -223,7 +230,8 @@ public sealed class TaskOrchestrator(
                         runCts.Token,
                         settings).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && detector?.TriggeredReason is not null)
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
+                    && (detector?.TriggeredReason is not null || trajectory.TriggeredReason is not null))
                 {
                     result = new WorkerResult(-1, null, null, TimedOut: false, Cancelled: true, TimeSpan.Zero);
                 }
@@ -254,7 +262,8 @@ public sealed class TaskOrchestrator(
         if (earlier is not null)
             result = Accumulate(earlier, result);
 
-        var stuckReason = !cancellationToken.IsCancellationRequested ? detector?.TriggeredReason : null;
+        var stuckReason = !cancellationToken.IsCancellationRequested ? detector?.TriggeredReason ?? trajectory.TriggeredReason : null;
+        var trajectorySummary = trajectory.Summary();
         if (stuckReason is not null)
             health?.RecordFailure(worker.Name, WorkerFailures.Stuck, state.Model);
         else if (result.TimedOut)
@@ -281,7 +290,10 @@ public sealed class TaskOrchestrator(
             result.FinalMessage,
             result.EstimatedCostUsd,
             result.StepLimitHit,
-            result.Quota)).ConfigureAwait(false);
+            result.Quota,
+            trajectorySummary)).ConfigureAwait(false);
+        if (stuckReason is not null && detector?.TriggeredReason is null && trajectorySummary.Escalated)
+            await AppendAsync(taskId, EventTypes.TrajectoryEscalated, new TrajectoryEscalated(stuckReason, trajectorySummary)).ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
         if (stuckReason is not null)

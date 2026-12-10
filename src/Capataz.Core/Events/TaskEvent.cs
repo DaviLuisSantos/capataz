@@ -29,6 +29,8 @@ public static class EventTypes
     public const string TaskCompleted = "task.completed";
     public const string TaskFailed = "task.failed";
     public const string TaskCancelled = "task.cancelled";
+    /// <summary>The trajectory rule cancelled a run that was not progressing (<c>Capataz:Trajectory:EarlyEscalate</c>).</summary>
+    public const string TrajectoryEscalated = "trajectory.escalated";
     /// <summary>A subscription usage reading, in the stream "quota" (not a task).</summary>
     public const string QuotaRead = "quota.read";
 
@@ -87,7 +89,11 @@ public sealed record WorkerFinished(
     decimal? EstimatedCostUsd = null,
     bool StepLimitHit = false,
     // How the run moved the subscription windows (Claude only, null when its stream had no rate_limit_event).
-    Capataz.Core.Budget.QuotaDelta? Quota = null);
+    Capataz.Core.Budget.QuotaDelta? Quota = null,
+    // Trajectory signals of the run (tool calls, file changes, errors) and the early-escalation rule's verdict.
+    TrajectorySummary? Trajectory = null);
+
+public sealed record TrajectoryEscalated(string Reason, TrajectorySummary Trajectory);
 
 public sealed record ChangesCommitted(string Commit, IReadOnlyList<string> Files);
 
