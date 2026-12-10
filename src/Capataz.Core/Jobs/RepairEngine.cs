@@ -338,7 +338,7 @@ public sealed class RepairEngine(
             {
                 var setup = await WorktreeSetup.RunAsync(
                     request.RepoPath, worktree, repoConfig!.CopyFiles, repoConfig.SetupCommand,
-                    repoConfig.SetupTimeoutSeconds, _clock, ct).ConfigureAwait(false);
+                    repoConfig.SetupTimeoutSeconds, _clock, ct, repoConfig.CopyDirectories).ConfigureAwait(false);
                 if (!setup.Succeeded)
                     reason = $"worktree setup failed: {setup.Error}";
             }
@@ -519,7 +519,7 @@ public sealed class RepairEngine(
             {
                 var setup = await WorktreeSetup.RunAsync(
                     request.RepoPath, worktree, repoConfig!.CopyFiles, repoConfig.SetupCommand,
-                    repoConfig.SetupTimeoutSeconds, _clock, ct).ConfigureAwait(false);
+                    repoConfig.SetupTimeoutSeconds, _clock, ct, repoConfig.CopyDirectories).ConfigureAwait(false);
                 if (!setup.Succeeded)
                 {
                     ct.ThrowIfCancellationRequested();
