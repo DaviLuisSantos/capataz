@@ -61,7 +61,7 @@ public static class WorktreeSetup
         var timeout = TimeSpan.FromSeconds(Math.Max(1, timeoutSeconds ?? DefaultTimeoutSeconds));
         var tail = new Queue<string>();
         var result = await ProcessRunner.RunAsync(
-            Shell.Command(command, worktreePath),
+            Shell.Command(command, worktreePath, ToolEnvironment.Clean),
             line =>
             {
                 tail.Enqueue(line.Text);

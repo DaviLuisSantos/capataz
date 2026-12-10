@@ -376,7 +376,8 @@ public sealed class JobRunner(
                     new LeadRequest(
                         checkout.Directory, leadPrompt, workers, job.BuildCommand, outOfTurns ? null : previousError,
                         choice.Route.Model, repoMap, job.PriorFailure, workerSignals, ReproTest: job.ReproTest,
-                        OnLine: onLine, Memory: memoryBlock, OutOfTurns: outOfTurns, Explorer: explorerHandoff),
+                        OnLine: onLine, Memory: memoryBlock, OutOfTurns: outOfTurns, Explorer: explorerHandoff,
+                        ProtectedPaths: ProtectedFiles.Describe(ProtectedFiles.For(options.Value.ProtectedFiles, job.Prompt))),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -981,9 +982,40 @@ public sealed class JobRunner(
                 }
 
                 await EnsureBranchAtAsync(job.RepoPath, branch, repair.Commit, ct).ConfigureAwait(false);
+                var preRepair = commit;
                 commit = repair.Commit;
                 // A successful repair is one whose commit passed this same command in the repair engine: not run again.
                 await verifier.ReuseAsync(jobId, commit, testCommand, Passed(repair.LastOutput)).ConfigureAwait(false);
+
+                // A green repair can be a false green: it may have undone the worker's change in production code.
+                var undone = await UndoneProductionFilesAsync(job, preRepair, commit, ct).ConfigureAwait(false);
+                if (undone.Count > 0)
+                {
+                    await FailNeedsHumanAsync(jobId, job, result.Completed,
+                        $"o reparo desfez a mudança do worker em {string.Join(", ", undone)}", repair.LastOutput).ConfigureAwait(false);
+                    return;
+                }
+
+                // The repair engine verified its commit with the tests it restored from the base; the final commit may need that too.
+                overlay = await FinalOverlayAsync(job, commit, ct).ConfigureAwait(false);
+            }
+
+            // Whatever was accepted with restored tests must also hold with the branch's own tests.
+            if (overlay is not null)
+            {
+                var own = await verifier.VerifyQuietAsync(jobId, job.RepoPath, commit, testCommand, "own", ct).ConfigureAwait(false);
+                if (own.Cancelled || ct.IsCancellationRequested)
+                {
+                    await AppendCancelledAsync(jobId, job.RepoPath, result.Completed, shutdown).ConfigureAwait(false);
+                    return;
+                }
+
+                if (!own.Passed)
+                {
+                    await FailNeedsHumanAsync(jobId, job, result.Completed,
+                        "a branch falha nos próprios testes (os testes restaurados pela proteção passaram)", own.OutputTail).ConfigureAwait(false);
+                    return;
+                }
             }
         }
 
@@ -1090,6 +1122,54 @@ public sealed class JobRunner(
             return (null, null);
         }
     }
+
+    /// <summary>
+    /// The overlay that bringing the existing tests back to the base needs on <paramref name="commit"/>, or null (also when the
+    /// inspection fails). Writes no event.
+    /// </summary>
+    private async Task<TestOverlay?> FinalOverlayAsync(JobCreated job, string commit, CancellationToken ct)
+    {
+        var o = options.Value;
+        if (!o.TestGuard)
+            return null;
+        try
+        {
+            var report = await TestGuard.InspectAsync(
+                worktrees, job.RepoPath, job.BaseCommit, commit, TestMatcher(job.RepoPath), ct).ConfigureAwait(false);
+            return report.Overlay(job.BaseCommit);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "The test guard could not inspect the repaired commit {Commit}", commit);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The production (non-test) files the workers changed up to <paramref name="beforeRepair"/> that the repair brought back
+    /// to the job's base. Empty when there are none or the comparison fails.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> UndoneProductionFilesAsync(
+        JobCreated job, string beforeRepair, string afterRepair, CancellationToken ct)
+    {
+        try
+        {
+            var isTest = TestMatcher(job.RepoPath);
+            var before = ChangedPaths(await worktrees.DiffNameStatusAsync(job.RepoPath, job.BaseCommit, beforeRepair, ct).ConfigureAwait(false));
+            var after = ChangedPaths(await worktrees.DiffNameStatusAsync(job.RepoPath, job.BaseCommit, afterRepair, ct).ConfigureAwait(false));
+            return [.. before.Where(p => !isTest(p) && !after.Contains(p)).Order(StringComparer.Ordinal)];
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not compare the repair with the commit it started from");
+            return [];
+        }
+    }
+
+    /// <summary>The paths of a <c>git diff --name-status</c> output (the new path of a rename).</summary>
+    private static HashSet<string> ChangedPaths(string nameStatus) =>
+        [.. nameStatus.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(line => line.Split('\t')[^1].Replace('\\', '/'))];
 
     /// <summary>The existing tests the branch modified or deleted since the job's base, for the critic; null when there are none.</summary>
     private async Task<IReadOnlyList<string>?> ModifiedTestsAsync(JobCreated job, string branch, CancellationToken ct)

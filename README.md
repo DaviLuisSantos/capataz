@@ -912,6 +912,17 @@ The lead explores a throwaway checkout of the job's base commit, and receives th
 may use. When Capataz chose the workers (the request named none), a worker at or above `Router:WarnAtPercent` is left
 out of the plan unless no other remains, and the routed worker is listed first.
 
+The lead also receives the paths the workers cannot edit in this job (CI files and lockfiles, according to the effective
+`ProtectedFiles` policy), so it does not plan edits to them.
+
+## Guard, repair and tool environment
+
+- When the job verification or the repair ran with the TestGuard overlay (tests restored), Capataz verifies the final
+  commit again without the overlay. If the branch fails its own tests, the job ends `needs_human`. If the repair
+  reverted a production change the worker had made, the job also ends `needs_human`, naming the files.
+- `NODE_ENV` is removed from the environment of setup, verification and fix commands, so a value inherited from the
+  Capataz process (such as `production`) does not skip dev dependencies or change test behaviour.
+
 ## Desktop app
 
 `capataz-desktop.exe` (`src/Capataz.Desktop`, Windows only) is a native window around the same Web UI, plus a tray
