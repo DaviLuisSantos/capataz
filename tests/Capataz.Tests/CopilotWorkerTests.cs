@@ -199,10 +199,11 @@ public class CopilotWorkerTests
         using var dir = new TempDir("capataz-copilot-reg");
         var exe = await CreateFakeCopilotAsync(dir.Path);
 
-        Assert.Single(ServiceCollectionExtensions.CopilotWorkers(new CopilotOptions { Executable = exe }, TimeProvider.System));
+        Assert.Single(ServiceCollectionExtensions.CopilotWorkers(new CopilotOptions { Executable = exe, Enabled = true }, TimeProvider.System));
         Assert.Empty(ServiceCollectionExtensions.CopilotWorkers(
-            new CopilotOptions { Executable = Path.Combine(dir.Path, "missing-copilot.exe") }, TimeProvider.System));
+            new CopilotOptions { Executable = Path.Combine(dir.Path, "missing-copilot.exe"), Enabled = true }, TimeProvider.System));
         Assert.Empty(ServiceCollectionExtensions.CopilotWorkers(new CopilotOptions { Executable = exe, Enabled = false }, TimeProvider.System));
+        Assert.Empty(ServiceCollectionExtensions.CopilotWorkers(new CopilotOptions { Executable = exe }, TimeProvider.System)); // off by default
     }
 
     [Fact]
