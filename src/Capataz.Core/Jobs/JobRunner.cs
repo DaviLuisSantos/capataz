@@ -54,7 +54,8 @@ public sealed class JobRunner(
     TaskEventHub? hub = null,
     IRepoMemoryStore? memory = null,
     IRaceTieJudge? tieJudge = null,
-    CodexAppServerClient? codexThreads = null)
+    CodexAppServerClient? codexThreads = null,
+    ILeadExplorer? explorer = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -271,6 +272,11 @@ public sealed class JobRunner(
         var (workers, workerSignals) = workersTask.Result;
         await using var checkout = checkoutTask.Result;
 
+        // The explorer arm of the trial: a read-only run in the lead's checkout, whose handoff goes into the lead prompt.
+        var explorerHandoff = job.ExplorerTrial is { Arm: ExplorerTrial.Explorer } trial
+            ? await ExploreAsync(jobId, job, checkout.Directory, trial.Worker, repoMap, ct).ConfigureAwait(false)
+            : null;
+
         // Running out of turns gets one extra attempt per job, told to answer without exploring.
         var replanned = false;
         var outOfTurns = false;
@@ -298,7 +304,7 @@ public sealed class JobRunner(
                     new LeadRequest(
                         checkout.Directory, leadPrompt, workers, job.BuildCommand, outOfTurns ? null : previousError,
                         choice.Route.Model, repoMap, job.PriorFailure, workerSignals, ReproTest: job.ReproTest,
-                        OnLine: LeadLineSink(jobId), Memory: memoryBlock, OutOfTurns: outOfTurns),
+                        OnLine: LeadLineSink(jobId), Memory: memoryBlock, OutOfTurns: outOfTurns, Explorer: explorerHandoff),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -370,6 +376,30 @@ public sealed class JobRunner(
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Job {JobId}: could not look for a plan to reuse", jobId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The rendered handoff of the explorer for the lead prompt; null without an explorer, when it fails (recorded as its
+    /// scout.finished) or when it says nothing. Never fails the job.
+    /// </summary>
+    private async Task<string?> ExploreAsync(
+        string jobId, JobCreated job, string directory, string worker, string? repoMap, CancellationToken ct)
+    {
+        if (explorer is null)
+            return null;
+        try
+        {
+            var handoff = await explorer.ExploreAsync(jobId, job, directory, worker, repoMap, ct).ConfigureAwait(false);
+            if (handoff is null)
+                return null;
+            var text = ExplorerHandoffFormat.Render(handoff, options.Value.Lead.ExplorerMaxHandoffChars);
+            return string.IsNullOrWhiteSpace(text) ? null : text;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Job {JobId}: the explorer failed; the lead plans without it", jobId);
             return null;
         }
     }
