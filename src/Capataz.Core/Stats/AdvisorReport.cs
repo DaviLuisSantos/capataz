@@ -14,7 +14,7 @@ public sealed record AdvisorDivergence(string JobId, DateTimeOffset At, string S
 public sealed record AdvisorReport(int Decisions, int Agreed, double Rate, int ClaudeOverCheap, bool ReadyToEnable,
     IReadOnlyList<RuleAgreement> ByRule, IReadOnlyList<AdvisorDivergence> Divergences, OffPolicyReport? OffPolicy = null,
     IReadOnlyList<PlanTrialArm>? PlanTrial = null, IReadOnlyList<PlanTrialArm>? PlanTrialBySignals = null,
-    IReadOnlyList<ExplorerTrialArm>? ExplorerTrial = null);
+    IReadOnlyList<ExplorerTrialArm>? ExplorerTrial = null, KnnPriorReport? KnnPrior = null);
 
 /// <summary>
 /// One arm of the lead trial ("lead" or "direct") over the jobs that ended. A direct job that failed and was retried
@@ -40,9 +40,11 @@ public interface IAdvisorReportService
 /// Compares the advice recorded on each job created in the period with what was chosen. A choice fixed by the request
 /// (named workers, or no router decision at all) always counts; a routed one counts only if its job completed.
 /// Plan-only jobs and escalations (not a request of their own) never count.
-/// The off-policy block uses only the decisions the bandit applied, and keeps the failed and cancelled jobs.
+/// The off-policy block uses only the decisions the bandit applied, and keeps the failed and cancelled jobs. The kNN
+/// block (<see cref="KnnPriorEvaluation"/>) needs the past runs of <paramref name="arms"/>; without it, it is null.
 /// </summary>
-public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOptions> options) : IAdvisorReportService
+public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOptions> options, IArmStatsSource? arms = null,
+    ITaskEmbedder? embedder = null) : IAdvisorReportService
 {
     public const int MinDecisions = 20;
     public const double MinRate = 0.8;
@@ -104,7 +106,52 @@ public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOpti
             divergences,
             await OffPolicyAsync(created, outcomes, from, ct).ConfigureAwait(false),
             planTrial.ByArm, planTrial.BySignals,
-            await ExplorerTrialAsync(created, from, ct).ConfigureAwait(false));
+            await ExplorerTrialAsync(created, from, ct).ConfigureAwait(false),
+            await KnnPriorAsync(created, outcomes, from, to, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>Null without a source of past runs.</summary>
+    private async Task<KnnPriorReport?> KnnPriorAsync(IReadOnlyList<TaskEvent> created, IReadOnlyList<TaskEvent> outcomes,
+        DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        if (arms is null)
+            return null;
+        var settings = options.Value;
+        var history = await arms.ObservationsAsync(from - TimeSpan.FromDays(Math.Max(0, settings.Router.HistoryDays)), ct)
+            .ConfigureAwait(false);
+        var logged = EndedBanditDecisions(created, outcomes)
+            .Select(x => new ReplayDecision(x.Event.OccurredAt, x.Job.Prompt, x.Trace.TaskKind, x.Trace.RepoKey,
+                x.Trace.EligibleArms, x.Trace.SuggestedArm, x.Trace.SuggestedPropensity, x.Success ? 1 : 0))
+            .ToList();
+        return KnnPriorEvaluation.Evaluate(history, logged, from, to, settings.Router.Bandit, settings.Router.HalfLifeDays,
+            settings.Router.HistoryDays,
+            worker => WorkerDefaults.Resolve(worker, settings).Billing == WorkerBilling.Subscription,
+            embedder ?? HashedTextEmbedder.Default);
+    }
+
+    /// <summary>
+    /// The decisions the bandit applied to a direct job (in a planned job the lead picks the worker of each subtask, so
+    /// the bandit's arm is not what ran) whose job has ended; a job resumed after failing is still running.
+    /// </summary>
+    private static List<(TaskEvent Event, JobCreated Job, BanditTrace Trace, bool Success)> EndedBanditDecisions(
+        IReadOnlyList<TaskEvent> created, IReadOnlyList<TaskEvent> outcomes)
+    {
+        var last = outcomes.GroupBy(e => e.TaskId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.MaxBy(e => e.Id)!.Type, StringComparer.Ordinal);
+
+        var ended = new List<(TaskEvent, JobCreated, BanditTrace, bool)>();
+        foreach (var e in created)
+        {
+            var job = e.GetPayload<JobCreated>();
+            if (job.PlanOnly || !job.SkipPlan || job.EscalatedFrom is not null
+                || job.Decision?.Bandit is not { Applied: true } trace)
+                continue;
+            if (!last.TryGetValue(e.TaskId, out var type) || type == JobEventTypes.JobResumed)
+                continue;
+            ended.Add((e, job, trace, type == JobEventTypes.JobCompleted));
+        }
+
+        return ended;
     }
 
     /// <summary>The arm of a drawn job split by its plan-skip signals: "direct+signals" when every signal fired.</summary>
@@ -264,23 +311,7 @@ public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOpti
     private async Task<OffPolicyReport?> OffPolicyAsync(IReadOnlyList<TaskEvent> created, IReadOnlyList<TaskEvent> outcomes,
         DateTimeOffset from, CancellationToken ct)
     {
-        // A job resumed after failing is still running until it ends again.
-        var last = outcomes.GroupBy(e => e.TaskId, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.MaxBy(e => e.Id)!.Type, StringComparer.Ordinal);
-
-        var ended = new List<(TaskEvent Event, BanditTrace Trace, bool Success)>();
-        foreach (var e in created)
-        {
-            var job = e.GetPayload<JobCreated>();
-            // In a planned job the lead picks the worker of each subtask, so the bandit's arm is not what ran.
-            if (job.PlanOnly || !job.SkipPlan || job.EscalatedFrom is not null
-                || job.Decision?.Bandit is not { Applied: true } trace)
-                continue;
-            if (!last.TryGetValue(e.TaskId, out var type) || type == JobEventTypes.JobResumed)
-                continue;
-            ended.Add((e, trace, type == JobEventTypes.JobCompleted));
-        }
-
+        var ended = EndedBanditDecisions(created, outcomes);
         if (ended.Count == 0)
             return null;
 
@@ -288,7 +319,7 @@ public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOpti
         var log = new List<LoggedDecision>(ended.Count);
         var context = new Dictionary<LoggedDecision, string>(ReferenceEqualityComparer.Instance);
         var observations = new List<ArmObservation>(ended.Count);
-        foreach (var (e, trace, success) in ended)
+        foreach (var (e, _, trace, success) in ended)
         {
             var arm = trace.SuggestedArm.ToLowerInvariant();
             var eligible = trace.EligibleArms.Select(a => a.ToLowerInvariant()).Append(arm)
