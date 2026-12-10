@@ -166,6 +166,34 @@ public class QuotaWeightsTests
     }
 
     [Fact]
+    public async Task The_fit_also_reads_repairs_and_lead_attempts()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        var rng = new Random(5);
+        // 8 worker runs, 8 Claude repairs and 8 lead attempts: none of the three alone reaches the 20 samples.
+        await SeedAsync(env.Store, 8);
+        for (var i = 0; i < 8; i++)
+        {
+            var job = $"job-r{i}";
+            var call = Call(rng);
+            await env.Store.AppendAsync(job, JobEventTypes.RepairFinished,
+                new RepairFinished("subtask:main", 2, 1, true, "claude", call.Tokens, 0.1m, 1000, null, call.Quota),
+                new EventScope(job, null));
+            var lead = Call(rng);
+            await env.Store.AppendAsync(job, JobEventTypes.PlanCreated,
+                new PlanCreated(1, new Plan([]), [],
+                    [new LeadUsage(lead.Tokens, 0.1m, 1000, "claude-sonnet-5-5", true, 5, "claude", lead.Quota)]),
+                new EventScope(job, null));
+        }
+
+        var fit = await new QuotaWeightsService(env.Store, Options.Create(new CapatazOptions()), env.Time)
+            .FitAsync(QuotaWindows.FiveHour, default);
+
+        Assert.Equal(24, fit.Samples);
+        Assert.NotNull(fit.Weights);
+    }
+
+    [Fact]
     public async Task With_fitted_weights_a_claude_run_is_estimated_from_its_mean_tokens()
     {
         using var env = await UsageEnv.CreateAsync(Now);
