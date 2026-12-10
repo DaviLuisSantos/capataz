@@ -20,6 +20,114 @@ public interface IScout
     Task<ScoutHandoff?> ScoutAsync(string jobId, JobCreated job, Subtask subtask, string? repoMap, CancellationToken ct);
 }
 
+/// <summary>What a read-only explorer found before the lead (see <see cref="CapatazOptions"/> Lead:Explorer).</summary>
+public sealed record ExplorerHandoff(
+    IReadOnlyList<string> Files, IReadOnlyList<string> EntryPoints, IReadOnlyList<string> TestCommands,
+    IReadOnlyList<string> Risks, string Notes);
+
+/// <summary>Explores the repository read-only before the lead of a planned job.</summary>
+public interface ILeadExplorer
+{
+    /// <summary>
+    /// Runs <paramref name="worker"/> read-only in <paramref name="directory"/> (the lead's checkout). Null when it fails
+    /// or is not useful; never throws for a failure of the worker.
+    /// </summary>
+    Task<ExplorerHandoff?> ExploreAsync(
+        string jobId, JobCreated job, string directory, string worker, string? repoMap, CancellationToken ct);
+}
+
+public static class ExplorerHandoffFormat
+{
+    private const string Marker = "\n...[truncated]";
+
+    /// <summary>The header of the lead prompt section that carries the handoff.</summary>
+    public const string Header = "## Explorer handoff";
+
+    /// <summary>The "Explorer handoff" section of the lead prompt, cut at <paramref name="maxChars"/>.</summary>
+    public static string Render(ExplorerHandoff h, int maxChars)
+    {
+        if (maxChars <= 0)
+            return "";
+
+        var sb = new StringBuilder();
+        sb.AppendLine(Header);
+        sb.AppendLine("A read-only explorer already looked at the repository for this job. Start from what it found and open only what you still need to confirm; these are hints, not requirements.");
+        void List(string title, IReadOnlyList<string> items)
+        {
+            if (items.Count == 0)
+                return;
+            sb.AppendLine();
+            sb.AppendLine(title);
+            foreach (var item in items)
+                sb.AppendLine($"- {item}");
+        }
+        List("Relevant files:", h.Files);
+        List("Entry points:", h.EntryPoints);
+        List("Test commands:", h.TestCommands);
+        List("Risks:", h.Risks);
+        if (!string.IsNullOrWhiteSpace(h.Notes))
+        {
+            sb.AppendLine();
+            sb.AppendLine("Notes:");
+            sb.AppendLine(h.Notes.Trim());
+        }
+
+        var text = sb.ToString().TrimEnd();
+        if (text.Length <= maxChars)
+            return text;
+        return maxChars <= Marker.Length ? text[..maxChars] : text[..(maxChars - Marker.Length)] + Marker;
+    }
+
+    /// <summary>
+    /// Reads the JSON object of the explorer's answer; text and code fences around it are tolerated. Null when there is
+    /// none or it says nothing.
+    /// </summary>
+    public static ExplorerHandoff? Parse(string output)
+    {
+        if (string.IsNullOrWhiteSpace(output))
+            return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(DshLead.ExtractJson(output));
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return null;
+
+            List<string> Strings(string name, bool path)
+            {
+                var list = new List<string>();
+                if (!root.TryGetProperty(name, out var arr) || arr.ValueKind != JsonValueKind.Array)
+                    return list;
+                foreach (var item in arr.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.String || item.GetString()?.Trim() is not { Length: > 0 } text)
+                        continue;
+                    if (path)
+                        text = text.Replace('\\', '/');
+                    if (!list.Contains(text, StringComparer.OrdinalIgnoreCase))
+                        list.Add(text);
+                }
+                return list;
+            }
+
+            var notes = root.TryGetProperty("notes", out var n) && n.ValueKind == JsonValueKind.String
+                ? n.GetString()?.Trim() ?? ""
+                : "";
+            var handoff = new ExplorerHandoff(
+                Strings("files", path: true), Strings("entryPoints", path: false), Strings("testCommands", path: false),
+                Strings("risks", path: false), notes);
+            return handoff.Files.Count + handoff.EntryPoints.Count + handoff.TestCommands.Count + handoff.Risks.Count == 0
+                && notes.Length == 0
+                    ? null
+                    : handoff;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+}
+
 public static class ScoutHandoffFormat
 {
     private const string Marker = "\n...[truncated]";
@@ -103,6 +211,8 @@ public static class ScoutHandoffFormat
 /// Looks at the repository before a subtask is written: a read-only worker, in the repository folder, that names the
 /// relevant files and how to reproduce the problem. It fails closed: any failure, or a change in the folder while it
 /// ran, gives no handoff. Every run is recorded as <see cref="JobEventTypes.ScoutFinished"/>.
+/// The same read-only run explores a planned job before its lead (<see cref="ILeadExplorer"/>), in the lead's checkout;
+/// that run is recorded with the subtask id <see cref="ExplorerSubtaskId"/>.
 /// </summary>
 public sealed class Scout(
     IEventStore store,
@@ -113,43 +223,67 @@ public sealed class Scout(
     ILogger<Scout> logger,
     IWorkerHealth? health = null,
     IBudgetGuard? budget = null,
-    ProcessSlots? slots = null) : IScout
+    ProcessSlots? slots = null) : IScout, ILeadExplorer
 {
     public const string RepoChangedReason = "o repositório mudou durante o scout";
     public const string NoWorkerReason = "nenhum worker disponível para o scout";
     public const string InvalidOutputReason = "resposta do scout sem JSON válido";
 
+    /// <summary>The subtask id of the explorer's <see cref="ScoutFinished"/>: it runs before there are subtasks.</summary>
+    public const string ExplorerSubtaskId = "explorer";
+
     private readonly GitClient _git = new();
 
     private sealed record Snapshot(string Head, string Status);
 
-    public async Task<ScoutHandoff?> ScoutAsync(
+    public Task<ScoutHandoff?> ScoutAsync(
         string jobId, JobCreated job, Subtask subtask, string? repoMap, CancellationToken ct)
+    {
+        var o = options.Value.Scout;
+        return RunAsync(
+            jobId, job, subtask.Id, new EventScope(jobId, subtask.Id), job.RepoPath, o.Worker, allowFallback: true,
+            BuildPrompt(job, subtask, repoMap), o.TimeoutSeconds, ScoutHandoffFormat.Parse, h => h.Files.Count, ct);
+    }
+
+    public Task<ExplorerHandoff?> ExploreAsync(
+        string jobId, JobCreated job, string directory, string worker, string? repoMap, CancellationToken ct) =>
+        RunAsync(
+            jobId, job, ExplorerSubtaskId, new EventScope(jobId, null), directory, worker, allowFallback: false,
+            BuildExplorerPrompt(job, repoMap), options.Value.Lead.ExplorerTimeoutSeconds, ExplorerHandoffFormat.Parse,
+            h => h.Files.Count, ct);
+
+    /// <summary>
+    /// One read-only run in <paramref name="directory"/>: chooses the worker, runs it, parses its answer and checks the
+    /// folder did not change. Never throws for a failure; every run is recorded.
+    /// </summary>
+    private async Task<T?> RunAsync<T>(
+        string jobId, JobCreated job, string id, EventScope scope, string directory, string? configured, bool allowFallback,
+        string prompt, int timeoutSeconds, Func<string, T?> parse, Func<T, int> count, CancellationToken ct)
+        where T : class
     {
         var started = time.GetTimestamp();
         var workerName = "";
         decimal cost = 0m;
         try
         {
-            var chosen = await ChooseWorkerAsync(jobId, subtask, job, ct).ConfigureAwait(false);
+            var chosen = await ChooseWorkerAsync(jobId, id, job, configured, allowFallback, ct).ConfigureAwait(false);
             if (chosen is null)
             {
-                await RecordAsync(jobId, subtask, workerName, false, 0, cost, started, NoWorkerReason).ConfigureAwait(false);
+                await RecordAsync(jobId, id, scope, workerName, false, 0, cost, started, NoWorkerReason).ConfigureAwait(false);
                 return null;
             }
 
             var (worker, entry) = chosen.Value;
             workerName = worker.Name;
-            var o = options.Value.Scout;
-            var timeout = TimeSpan.FromSeconds(Math.Max(5, o.TimeoutSeconds));
+            var timeout = TimeSpan.FromSeconds(Math.Max(5, timeoutSeconds));
             var settings = entry.Efforts.Contains("low", StringComparer.OrdinalIgnoreCase) ? new WorkerSettings(null, "low") : null;
 
-            var before = await SnapshotAsync(job.RepoPath, ct).ConfigureAwait(false);
+            var before = await SnapshotAsync(directory, ct).ConfigureAwait(false);
             WorkerResult result;
             using (slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false))
             {
                 result = await worker.RunAsync(
-                    job.RepoPath, BuildPrompt(job, subtask, repoMap), timeout,
+                    directory, prompt, timeout,
                     line =>
                     {
                         // Live quota/rate-limit signals open the circuit before the run ends, as in TaskOrchestrator.
@@ -163,18 +297,18 @@ public sealed class Scout(
             cost = result.EstimatedCostUsd ?? 0m;
 
             var failure = FailureOf(result, (int)timeout.TotalSeconds);
-            ScoutHandoff? handoff = null;
+            T? handoff = null;
             if (failure is null)
             {
-                handoff = ScoutHandoffFormat.Parse(WorkerStatus.Parse(result.FinalMessage).Message ?? "");
+                handoff = parse(WorkerStatus.Parse(result.FinalMessage).Message ?? "");
                 if (handoff is null)
                     failure = InvalidOutputReason;
             }
 
-            // Checked after a failed run too: a change in the user's folder matters more than why the worker failed.
+            // Checked after a failed run too: a change in the folder matters more than why the worker failed.
             try
             {
-                if (await SnapshotAsync(job.RepoPath, CancellationToken.None).ConfigureAwait(false) != before)
+                if (await SnapshotAsync(directory, CancellationToken.None).ConfigureAwait(false) != before)
                 {
                     failure = RepoChangedReason;
                     handoff = null;
@@ -182,27 +316,61 @@ public sealed class Scout(
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "Job {JobId}: could not check {Repo} after the scout", jobId, job.RepoPath);
+                logger.LogWarning(ex, "Job {JobId}: could not check {Repo} after the read-only run {Id}", jobId, directory, id);
                 failure = $"could not check the repository after the scout: {ex.Message}";
                 handoff = null;
             }
 
             RecordHealth(worker.Name, failure, result.TimedOut);
-            await RecordAsync(jobId, subtask, worker.Name, failure is null, handoff?.Files.Count ?? 0, cost, started, failure)
+            await RecordAsync(jobId, id, scope, worker.Name, failure is null, handoff is null ? 0 : count(handoff), cost, started, failure)
                 .ConfigureAwait(false);
             return failure is null ? handoff : null;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            await TryRecordAsync(jobId, subtask, workerName, cost, started, "cancelled").ConfigureAwait(false);
+            await TryRecordAsync(jobId, id, scope, workerName, cost, started, "cancelled").ConfigureAwait(false);
             return null;
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Job {JobId}: the scout of subtask {Subtask} failed", jobId, subtask.Id);
-            await TryRecordAsync(jobId, subtask, workerName, cost, started, $"Unexpected error: {ex.Message}").ConfigureAwait(false);
+            logger.LogWarning(ex, "Job {JobId}: the read-only run {Id} failed", jobId, id);
+            await TryRecordAsync(jobId, id, scope, workerName, cost, started, $"Unexpected error: {ex.Message}").ConfigureAwait(false);
             return null;
         }
+    }
+
+    public static string BuildExplorerPrompt(JobCreated job, string? repoMap)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("You are an explorer. Before a technical lead plans the job below, find what the lead needs to know to plan it without exploring again.");
+        sb.AppendLine("Read and search with your file tools (read, grep, glob). Do not change anything.");
+        sb.AppendLine();
+        sb.AppendLine("## Answer format");
+        sb.AppendLine("Your final message must be only one JSON object, with no text or code fences around it:");
+        sb.AppendLine("{\"files\":[\"relative/path\", ...],\"entryPoints\":[\"type, method or command where the change starts\", ...],\"testCommands\":[\"command that tests this part\", ...],\"risks\":[\"what could break or is easy to miss\", ...],\"notes\":\"conventions to follow and anything else the lead needs\"}");
+        sb.AppendLine("- files: the files the job will create, edit or must read (paths relative to the repository root), most important first, at most 20.");
+        sb.AppendLine("- entryPoints: the types, methods, endpoints or commands where the change starts, with their file.");
+        sb.AppendLine("- testCommands: the commands that build and test the affected part; an empty list when you found none.");
+        sb.AppendLine("- risks: callers, overloads, documents and tests that must change together, and traps.");
+        sb.AppendLine("- Keep it short and concrete: no plan and no code.");
+        sb.AppendLine();
+        if (!string.IsNullOrWhiteSpace(repoMap))
+        {
+            sb.AppendLine("## Repository map");
+            sb.AppendLine(repoMap);
+            sb.AppendLine();
+        }
+        sb.AppendLine("## Job");
+        sb.AppendLine(job.Prompt.Trim());
+        if (!string.IsNullOrWhiteSpace(job.Issues))
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Issues");
+            sb.AppendLine(job.Issues.Trim());
+        }
+        sb.AppendLine();
+        sb.Append(WorkerPrompts.ReadOnly);
+        return sb.ToString();
     }
 
     internal static string BuildPrompt(JobCreated job, Subtask subtask, string? repoMap)
@@ -245,11 +413,11 @@ public sealed class Scout(
     /// executable, a closed circuit and budget. Null when none can run.
     /// </summary>
     private async Task<(IWorker Worker, WorkerEntry Entry)?> ChooseWorkerAsync(
-        string jobId, Subtask subtask, JobCreated job, CancellationToken ct)
+        string jobId, string id, JobCreated job, string? configured, bool allowFallback, CancellationToken ct)
     {
-        var configured = options.Value.Scout.Worker;
         IEnumerable<WorkerEntry> candidates = !string.IsNullOrWhiteSpace(configured)
             ? new[] { catalog.Get(configured.Trim()) }
+            : !allowFallback ? []
             : job.AllowedWorkers
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Select(catalog.Get)
@@ -268,7 +436,7 @@ public sealed class Scout(
             {
                 try
                 {
-                    var decision = await budget.CheckWorkerAsync(worker.Name, [worker.Name], jobId, subtask.Id, job.ForceClaude, ct)
+                    var decision = await budget.CheckWorkerAsync(worker.Name, [worker.Name], jobId, id, job.ForceClaude, ct)
                         .ConfigureAwait(false);
                     if (decision.Action == BudgetAction.Refuse)
                         continue;
@@ -324,21 +492,21 @@ public sealed class Scout(
     }
 
     private Task RecordAsync(
-        string jobId, Subtask subtask, string worker, bool ok, int files, decimal cost, long started, string? reason) =>
+        string jobId, string id, EventScope scope, string worker, bool ok, int files, decimal cost, long started, string? reason) =>
         store.AppendAsync(jobId, JobEventTypes.ScoutFinished,
-            new ScoutFinished(subtask.Id, worker, ok, files, cost, (long)time.GetElapsedTime(started).TotalMilliseconds, reason),
-            new EventScope(jobId, subtask.Id), CancellationToken.None);
+            new ScoutFinished(id, worker, ok, files, cost, (long)time.GetElapsedTime(started).TotalMilliseconds, reason),
+            scope, CancellationToken.None);
 
     private async Task TryRecordAsync(
-        string jobId, Subtask subtask, string worker, decimal cost, long started, string reason)
+        string jobId, string id, EventScope scope, string worker, decimal cost, long started, string reason)
     {
         try
         {
-            await RecordAsync(jobId, subtask, worker, false, 0, cost, started, reason).ConfigureAwait(false);
+            await RecordAsync(jobId, id, scope, worker, false, 0, cost, started, reason).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Job {JobId}: could not record the scout of subtask {Subtask}", jobId, subtask.Id);
+            logger.LogWarning(ex, "Job {JobId}: could not record the read-only run {Id}", jobId, id);
         }
     }
 }

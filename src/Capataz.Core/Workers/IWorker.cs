@@ -39,7 +39,11 @@ public static class WorkerValues
 /// Identity of the job the run belongs to. A worker that keeps conversations (Codex app-server) may continue the
 /// previous run of the same session in the same folder instead of starting over; null = always a fresh run.
 /// </param>
-public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null);
+/// <param name="Steering">
+/// Corrections a person sends while the run is going (<c>/corrigir</c>); a worker that can apply them in its running
+/// session accepts them (see <see cref="WorkerSteering"/>), the others are restarted by the orchestrator.
+/// </param>
+public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null, WorkerSteering? Steering = null);
 
 public sealed record WorkerResult(
     int ExitCode,

@@ -306,6 +306,11 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'plan.approved': return mk('plano', 'ok', 'plano aprovado — iniciando execução');
     case 'subtask.scheduled': return mk('fila', 'info', `${sub} em ${workerShort(p.worker)}`.trim());
     case 'subtask.skipped': return mk('ignorada', 'muted', `${sub}: ${p.reason}`.trim());
+    case 'subtask.steered': {
+      const how = p.method === 'restart' ? 'worker reiniciado' : p.method === 'turn_interrupt' ? 'turno interrompido'
+        : p.method === 'session_cancel' ? 'prompt cancelado' : String(p.method || '');
+      return mk('correção', 'warn', `${sub}${how ? ' (' + how + ')' : ''}: ${clip(p.text, 120)}`.trim());
+    }
     case 'worker.started': return mk('worker', 'run', `${sub} ${workerShort(p.worker)} começou`.trim());
     case 'worker.finished': return mk('worker', p.timedOut ? 'bad' : 'ok', `${sub} terminou em ${dur(p.durationMs)}${p.timedOut ? ' (estourou o tempo)' : ''}`.trim());
     case 'changes.committed': return mk('commit', 'ok', `${sub} ${plural((p.files || []).length, 'arquivo alterado', 'arquivos alterados')}`.trim());

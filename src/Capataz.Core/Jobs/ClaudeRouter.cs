@@ -107,7 +107,7 @@ public sealed class ClaudeRouter(
                 request.Candidates, request.ForceClaude, RouteReasons.Router),
             ct).ConfigureAwait(false);
         decision = decision with { Worker = choice.Route.Worker, Model = choice.Route.Model, Effort = choice.Route.Effort };
-        decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker), Random.Shared);
+        decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker), Random.Shared, request.SkipSignals);
         return decision with { Usage = usage, Exit = ExitOf(decision.Question, decision.Plan) };
     }
 
@@ -298,12 +298,16 @@ public sealed class ClaudeRouter(
     /// <remarks>
     /// With <paramref name="rng"/> and <see cref="RouterOptions.PlanTrialRate"/> above 0, that share of those changes
     /// stays direct, and the draw is recorded either way. Without it the rule is applied as it is.
+    /// <paramref name="skipSignals"/> (given only with <see cref="LeadOptions.PlanSkipSignals"/> on) waives the rule,
+    /// without a draw, when every plan-skip signal fired.
     /// </remarks>
     public static RouteDecision WithPlanForCheapWorker(
-        RouteDecision decision, RouterOptions options, WorkerEntry worker, Random? rng = null)
+        RouteDecision decision, RouterOptions options, WorkerEntry worker, Random? rng = null, PlanSignals? skipSignals = null)
     {
         if (!options.PlanForCheapWorkers || decision.Question || decision.Plan
             || !(worker.NeedsPlan || options.PlanForWorkers.Any(w => Is(w, decision.Worker))))
+            return decision;
+        if (skipSignals is { AllowSkip: true })
             return decision;
 
         var rate = Math.Clamp(options.PlanTrialRate, 0, 1);

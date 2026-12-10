@@ -1,5 +1,6 @@
 using Capataz.Core;
 using Capataz.Core.Budget;
+using Capataz.Core.Config;
 using Capataz.Core.Stats;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
@@ -29,6 +30,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(sp =>
             new DataPaths(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DataDirectory ?? DataPaths.DefaultRoot()));
+        services.AddSingleton(sp => new RemoteToken(sp.GetRequiredService<DataPaths>().Root));
         services.AddDbContextFactory<CapatazDbContext>((sp, o) =>
             o.UseSqlite($"Data Source={sp.GetRequiredService<DataPaths>().DatabasePath}"));
 
@@ -61,12 +63,16 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<JobSummaryCache>();
         services.AddSingleton<IEventStore, SqliteEventStore>();
         services.AddSingleton<IQuotaReservations, QuotaReservations>();
+        services.AddSingleton<IQuotaWeights>(sp => new QuotaWeightsService(
+            sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IBudgetGuard>(sp => new BudgetGuard(
             sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(), TimeProvider.System,
-            sp.GetRequiredService<IQuotaReservations>(), sp.GetRequiredService<RateLimitTelemetry>()));
+            sp.GetRequiredService<IQuotaReservations>(), sp.GetRequiredService<RateLimitTelemetry>(),
+            sp.GetRequiredService<IQuotaWeights>()));
         services.AddSingleton<IStatsService, StatsService>();
         services.AddSingleton<IAdvisorReportService, AdvisorReportService>();
         services.AddSingleton<IPairedReportService, PairedReportService>();
+        services.AddSingleton<IGoldenService, GoldenService>();
         services.AddSingleton(sp =>
         {
             var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Lead.Executable;
@@ -91,6 +97,7 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<CapatazOptions>>(), sp.GetRequiredService<IBudgetGuard>(),
             Path.Combine(sp.GetRequiredService<DataPaths>().Root, "lambda.json"), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IDuelSource, DuelHistory>();
+        services.AddSingleton<IApprovedJobs, ApprovedJobs>();
         services.AddSingleton<BanditAdvisor>();
         // The keys are the catalog's quota sources; their order is the order of the quotas shown.
         services.AddSingleton<IRouteSignals>(sp => new RouteSignalsProvider(
@@ -102,7 +109,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IWorkerHistory>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value,
             new QuotaLog(sp.GetRequiredService<IEventStore>()),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<IQuotaReservations>()));
         // The auth/billing openings survive a restart, in a file next to the database.
         services.AddSingleton<IHealthStore>(sp =>
             new FileHealthStore(Path.Combine(sp.GetRequiredService<DataPaths>().Root, "health.json")));
@@ -128,6 +136,8 @@ public static class ServiceCollectionExtensions
             TailLines = Math.Max(40, sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Repair.OutputTailLines),
             MaxConcurrentRuns = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.MaxConcurrentVerifications,
             WarmPool = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.WarmPool,
+            DotnetSharedRestore = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DotnetSharedRestore,
+            DotnetSlotArtifacts = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DotnetSlotArtifacts,
         });
 
         services.AddSingleton<IWorker>(sp =>
@@ -157,6 +167,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(sp => new WorkerRegistry(
         [
             .. sp.GetServices<IWorker>(),
+            // GitHub Copilot CLI over `copilot --acp`, only when enabled and its executable resolves.
+            .. CopilotWorkers(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Copilot, sp.GetRequiredService<TimeProvider>()),
             // Workers declared only by configuration (Workers:<name>:Command); one with a built-in name replaces it.
             .. sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Workers
                 .Where(w => w.Value.Command is not null)
@@ -180,6 +192,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DependencySync, sp.GetRequiredService<WorktreeManager>()));
         services.AddSingleton<SharedWorktreePool>();
         services.AddSingleton<TaskOrchestrator>();
+        services.AddSingleton<WorkerSteeringRegistry>();
+        services.AddSingleton<SubtaskSteerer>();
         services.AddSingleton<TaskService>();
         services.AddSingleton<CapatazInitializer>();
         services.AddSingleton(sp =>
@@ -241,7 +255,7 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
             sp.GetRequiredService<DiffCritic>(),
             sp.GetService<ILogger<RaceTieJudge>>()));
-        services.AddSingleton<IScout>(sp => new Scout(
+        services.AddSingleton(sp => new Scout(
             sp.GetRequiredService<IEventStore>(),
             sp.GetRequiredService<WorkerRegistry>(),
             sp.GetRequiredService<IWorkerCatalog>(),
@@ -251,6 +265,8 @@ public static class ServiceCollectionExtensions
             sp.GetService<IWorkerHealth>(),
             sp.GetService<IBudgetGuard>(),
             sp.GetService<ProcessSlots>()));
+        services.AddSingleton<IScout>(sp => sp.GetRequiredService<Scout>());
+        services.AddSingleton<ILeadExplorer>(sp => sp.GetRequiredService<Scout>());
         services.AddSingleton(sp =>
         {
             var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
@@ -287,7 +303,8 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<TaskEventHub>(),
                 sp.GetRequiredService<IRepoMemoryStore>(),
                 sp.GetService<IRaceTieJudge>(),
-                sp.GetService<CodexAppServerClient>());
+                sp.GetService<CodexAppServerClient>(),
+                sp.GetService<ILeadExplorer>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<JobAdmission>();
@@ -314,6 +331,12 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<RepoMemoryService>();
         return services;
     }
+
+    /// <summary>The Copilot worker when it is enabled and its executable resolves on PATH; otherwise none.</summary>
+    public static IEnumerable<IWorker> CopilotWorkers(CopilotOptions o, TimeProvider time) =>
+        o.Enabled && !string.IsNullOrWhiteSpace(o.Executable) && Capataz.Core.Processes.ExecutableResolver.Resolve(o.Executable) is not null
+            ? [new CopilotWorker(o, time)]
+            : [];
 
     /// <summary>The lead for a provider name ("claude", "codex" or "dsh"); null for an unknown name.</summary>
     private static ILead? CreateLead(CapatazOptions o, string? provider, RateLimitTelemetry? telemetry = null) => provider?.Trim().ToLowerInvariant() switch

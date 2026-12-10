@@ -32,8 +32,12 @@ public sealed class TaskOrchestrator(
     DependencySync? dependencySync = null,
     SharedWorktreePool? sharedWorktrees = null,
     IWorkerHealth? health = null,
-    IOptions<CapatazOptions>? options = null)
+    IOptions<CapatazOptions>? options = null,
+    WorkerSteeringRegistry? steeringRegistry = null)
 {
+    /// <summary>Shortest time limit a run restarted by a correction gets, even when the task's limit is almost used up.</summary>
+    private static readonly TimeSpan MinRestartLimit = TimeSpan.FromSeconds(30);
+
     public async Task RunAsync(string taskId, CancellationToken cancellationToken, CancellationToken shutdownToken)
     {
         var state = TaskProjection.Fold(await store.ReadAsync(taskId, 0, CancellationToken.None).ConfigureAwait(false));
@@ -175,46 +179,80 @@ public sealed class TaskOrchestrator(
                     try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
             }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1))
             : null;
-        await using (var log = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
+        // A correction (/corrigir) goes to the worker's running session when the worker accepts it; otherwise the run is
+        // cancelled and starts again in the same worktree, keeping its changes, with the corrections added to the prompt.
+        var steering = steeringRegistry?.Open(taskId);
+        var settings = SettingsFor(worker, state);
+        if (steering is not null)
+            settings = (settings ?? new WorkerSettings()) with { Steering = steering };
+        var runClock = System.Diagnostics.Stopwatch.StartNew();
+        WorkerResult? earlier = null;
+        try
         {
-            try
+            await using var log = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId));
+            var limit = timeout;
+            while (true)
             {
-                result = await worker.RunAsync(
-                    worktreePath,
-                    state.Prompt,
-                    timeout,
-                    async line =>
-                    {
-                        await log.WriteAsync(line).ConfigureAwait(false);
-                        PublishOutput(state, EventTypes.WorkerOutput, line);
-                        // Live quota/rate-limit signals (Claude api_retry, Codex rate limits) open the circuit before the run ends.
-                        QuotaSignalParser.Report(health, worker.Name, state.Model, line.Text);
-                        string? tripped = null;
-                        if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
+                using var runCts = CancellationTokenSource.CreateLinkedTokenSource(stuckCts.Token);
+                var prompt = steering is null ? state.Prompt : WorkerSteering.WithCorrections(state.Prompt, steering.BeginRun(runCts));
+                try
+                {
+                    result = await worker.RunAsync(
+                        worktreePath,
+                        prompt,
+                        limit,
+                        async line =>
                         {
-                            PublishActivity(state, activity);
-                            tripped = detector?.FeedActivity(activity);
-                        }
-                        else if (line.Stream == OutputStream.StdErr || !line.Text.TrimStart().StartsWith('{'))
-                        {
-                            tripped = detector?.FeedLine(line.Text);
-                        }
-                        if (tripped is not null)
-                            try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
-                    },
-                    stuckCts.Token,
-                    SettingsFor(worker, state)).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && detector?.TriggeredReason is not null)
-            {
-                result = new WorkerResult(-1, null, null, TimedOut: false, Cancelled: true, TimeSpan.Zero);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                health?.RecordFailure(worker.Name, $"worker error: {ex.Message}", state.Model);
-                throw;
+                            await log.WriteAsync(line).ConfigureAwait(false);
+                            PublishOutput(state, EventTypes.WorkerOutput, line);
+                            // Live quota/rate-limit signals (Claude api_retry, Codex rate limits) open the circuit before the run ends.
+                            QuotaSignalParser.Report(health, worker.Name, state.Model, line.Text);
+                            string? tripped = null;
+                            if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
+                            {
+                                PublishActivity(state, activity);
+                                tripped = detector?.FeedActivity(activity);
+                            }
+                            else if (line.Stream == OutputStream.StdErr || !line.Text.TrimStart().StartsWith('{'))
+                            {
+                                tripped = detector?.FeedLine(line.Text);
+                            }
+                            if (tripped is not null)
+                                try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
+                        },
+                        runCts.Token,
+                        settings).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && detector?.TriggeredReason is not null)
+                {
+                    result = new WorkerResult(-1, null, null, TimedOut: false, Cancelled: true, TimeSpan.Zero);
+                }
+                catch (OperationCanceledException) when (!stuckCts.IsCancellationRequested && runCts.IsCancellationRequested)
+                {
+                    // Cancelled by a correction: the run starts again below.
+                    result = new WorkerResult(-1, null, null, TimedOut: false, Cancelled: true, TimeSpan.Zero);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    health?.RecordFailure(worker.Name, $"worker error: {ex.Message}", state.Model);
+                    throw;
+                }
+
+                if (steering is null || !steering.EndRun() || stuckCts.IsCancellationRequested)
+                    break;
+                // The work of the interrupted run stays in the worktree: nothing is reset before the next run.
+                earlier = Accumulate(earlier, result);
+                limit = Max(timeout - runClock.Elapsed, MinRestartLimit);
+                logger.LogInformation("Task {TaskId}: worker restarted with a correction", taskId);
             }
         }
+        finally
+        {
+            if (steering is not null)
+                steeringRegistry!.Close(taskId, steering);
+        }
+        if (earlier is not null)
+            result = Accumulate(earlier, result);
 
         var stuckReason = !cancellationToken.IsCancellationRequested ? detector?.TriggeredReason : null;
         if (stuckReason is not null)
@@ -340,6 +378,18 @@ public sealed class TaskOrchestrator(
         return new Terminal(EventTypes.TaskCompleted,
             new TaskCompleted(passed, true, warning, Partial: passed ? report.Partial : null));
     }
+
+    private static TimeSpan Max(TimeSpan a, TimeSpan b) => a > b ? a : b;
+
+    /// <summary>The later run's result with the tokens, cost and time of the runs a correction restarted added in.</summary>
+    private static WorkerResult Accumulate(WorkerResult? earlier, WorkerResult later) => earlier is null
+        ? later
+        : later with
+        {
+            Tokens = earlier.Tokens is null ? later.Tokens : later.Tokens is null ? earlier.Tokens : earlier.Tokens.Add(later.Tokens),
+            EstimatedCostUsd = earlier.EstimatedCostUsd is null ? later.EstimatedCostUsd : earlier.EstimatedCostUsd + (later.EstimatedCostUsd ?? 0),
+            Duration = earlier.Duration + later.Duration,
+        };
 
     /// <summary>The first line of the worker's message, capped, to keep the failure reason short.</summary>
     private static string Summarize(string message)

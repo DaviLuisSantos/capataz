@@ -21,6 +21,15 @@ public sealed class CapatazOptions
     /// <summary>Keeps prepared verification worktrees ready to reuse.</summary>
     public bool WarmPool { get; set; } = true;
 
+    /// <summary>
+    /// Recognized .NET verification commands (only <c>dotnet build</c>/<c>dotnet test</c> chains) restore once per set of
+    /// restore inputs and then run with <c>--no-restore</c>; other commands run untouched.
+    /// </summary>
+    public bool DotnetSharedRestore { get; set; }
+
+    /// <summary>With <see cref="WarmPool"/>: recognized .NET commands build into a per-slot MSBuild ArtifactsPath.</summary>
+    public bool DotnetSlotArtifacts { get; set; }
+
     /// <summary>Runs a fast verification gate before the full one.</summary>
     public bool FastGate { get; set; } = true;
 
@@ -46,6 +55,9 @@ public sealed class CapatazOptions
 
     /// <summary>Loopback port the server listens on.</summary>
     public int Port { get; set; } = 5317;
+
+    /// <summary>Access from other machines (off by default; see <see cref="RemoteOptions"/>).</summary>
+    public RemoteOptions Remote { get; set; } = new();
 
     public string CodexExecutable { get; set; } = "codex";
 
@@ -101,6 +113,8 @@ public sealed class CapatazOptions
 
     public BudgetOptions Budget { get; set; } = new();
 
+    public GoldenOptions Golden { get; set; } = new();
+
     public DependencySyncOptions DependencySync { get; set; } = new();
 
     public RouterOptions Router { get; set; } = new();
@@ -136,6 +150,8 @@ public sealed class CapatazOptions
 
     public AntigravityOptions Antigravity { get; set; } = new();
 
+    public CopilotOptions Copilot { get; set; } = new();
+
     public Dictionary<string, AcpWorkerOptions> AcpWorkers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public List<WebhookNotifierOptions> Notifiers { get; set; } = [];
@@ -161,6 +177,18 @@ public sealed class CapatazOptions
     /// broken combination fails before the next wave starts instead of at integration. The next wave waits for it.
     /// </summary>
     public bool VerifyEachWave { get; set; } = false;
+}
+
+/// <summary>
+/// Remote access. With <see cref="Listen"/> set, the server also listens on that address and every request that does
+/// not come from loopback must carry the access token (<c>&lt;data&gt;/remote-token</c>) as a Bearer token or cookie.
+/// </summary>
+public sealed class RemoteOptions
+{
+    /// <summary>Extra address to listen on, e.g. <c>0.0.0.0:5317</c>, <c>[::]:5317</c> or <c>100.64.0.5:5317</c>. Null/empty = off.</summary>
+    public string? Listen { get; set; }
+
+    public bool Enabled => !string.IsNullOrWhiteSpace(Listen);
 }
 
 public sealed class TelemetryOptions
@@ -339,6 +367,30 @@ public sealed class AcpWorkerOptions
     public int CostRank { get; set; } = 20;
     public bool CheapRepair { get; set; } = true;
     public string? Description { get; set; }
+
+    /// <summary>Seconds an unpooled agent gets to exit after its input is closed, before it is killed.</summary>
+    public int CloseGraceSeconds { get; set; } = 2;
+}
+
+/// <summary>
+/// The GitHub Copilot CLI worker (<c>copilot --acp</c>, see <see cref="Workers.CopilotWorker"/>). Registered only when
+/// <see cref="Executable"/> resolves on PATH.
+/// </summary>
+public sealed class CopilotOptions
+{
+    public bool Enabled { get; set; } = false;
+    public string Executable { get; set; } = "copilot";
+
+    /// <summary>Passed as <c>--model</c>; null leaves the choice to Copilot (its "auto").</summary>
+    public string? Model { get; set; }
+
+    public int TimeoutSeconds { get; set; } = 600;
+
+    /// <summary>Per-run cap passed as <c>--max-ai-credits</c> (Copilot's minimum is 30); null = no cap.</summary>
+    public int? MaxAiCredits { get; set; }
+
+    /// <summary>Extra arguments after <c>--acp</c>.</summary>
+    public List<string> Arguments { get; set; } = [];
 }
 
 public sealed class WebhookNotifierOptions
@@ -538,11 +590,30 @@ public sealed class BudgetOptions
     public int? ClaudeCallsPerDay { get; set; }
     public int? ClaudeCallsPerWeek { get; set; }
     public double WarnFraction { get; set; } = 0.8;
-    public string[] MoneyWorkers { get; set; } = ["dsh"];
+    public string[] MoneyWorkers { get; set; } = ["dsh", "copilot"];
     public string[] SubscriptionWorkers { get; set; } = ["codex", "claude"];
 
     /// <summary>Fraction of a subscription window (0 to 1) after which the worker is treated as exhausted.</summary>
     public double SubscriptionWindowThreshold { get; set; } = 0.95;
+
+    /// <summary>
+    /// "off" (default) or "fitted": with "fitted", a Claude run in flight holds the share of the 5h and 7d windows its
+    /// tokens are expected to use (token weights fitted by NNLS on <c>worker.finished.quota</c>, see
+    /// <c>capataz stats --quota-weights</c>); the budget guard and the router's paced quota count it.
+    /// </summary>
+    public string QuotaWeights { get; set; } = "off";
+
+    /// <summary>Samples (calls with a quota delta and no concurrent call) below which the token weights are not fitted.</summary>
+    public int QuotaWeightsMinSamples { get; set; } = 20;
+
+    public bool QuotaWeightsFitted => string.Equals(QuotaWeights?.Trim(), "fitted", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>The golden set (<c>capataz golden</c>): fixed real tasks run now and then to catch quality regressions.</summary>
+public sealed class GoldenOptions
+{
+    /// <summary>Approval drop (in percentage points, against the previous run) from which <c>golden report</c> alerts.</summary>
+    public double AlertDropPoints { get; set; } = 10;
 }
 
 public sealed class RepairOptions
@@ -750,6 +821,16 @@ public sealed class LeadOptions
     /// <summary>How far back (days) a plan can be reused from.</summary>
     public int ReusePlanDays { get; set; } = 7;
 
+    /// <summary>
+    /// Claude lead only: the stable part of the prompt (rules, format, repository map) is sent once in a persisted
+    /// primer session per repository commit and flags, and each planning call forks it (`--resume --fork-session`), so
+    /// the prefix is read from the prompt cache instead of written again. The job that creates a primer pays for it.
+    /// </summary>
+    public bool Primer { get; set; }
+
+    /// <summary>How long (minutes) a primer is reused; keep it under the prompt-cache lifetime (1 h on subscriptions).</summary>
+    public int PrimerTtlMinutes { get; set; } = 50;
+
     /// <summary>"claude", "codex" or "dsh".</summary>
     public string Provider { get; set; } = "claude";
 
@@ -774,11 +855,53 @@ public sealed class LeadOptions
     /// <summary>A classifier decides whether to skip planning when the request does not say.</summary>
     public bool AutoSkipPlan { get; set; } = true;
 
+    /// <summary>
+    /// Adds two signals to the plan-skip classifier: the repository is known (at least <see cref="KnownProjectMinJobs"/>
+    /// approved jobs in the last <see cref="KnownProjectDays"/> days) and the prompt asks for no new dependency. With
+    /// it on, a short single-action change is run without a plan only when both fire as well, and then also when the
+    /// cheap-worker rule (<see cref="RouterOptions.PlanForCheapWorkers"/>) would plan it. The signals are recorded on
+    /// every routed change either way (<c>decision.planSignals</c>), so the lead trial measures them before this is on.
+    /// </summary>
+    public bool PlanSkipSignals { get; set; }
+
+    /// <summary>Approved (completed) change jobs a repository needs to count as known.</summary>
+    public int KnownProjectMinJobs { get; set; } = 5;
+
+    /// <summary>How far back (days) approved jobs count for a known repository.</summary>
+    public int KnownProjectDays { get; set; } = 90;
+
+    /// <summary>
+    /// Worker of a read-only exploration run before the lead of a planned job (e.g. "codex", on its subscription): it
+    /// names the relevant files, entry points, test commands and risks, and the lead plans from that handoff. Null = off.
+    /// </summary>
+    public string? Explorer { get; set; }
+
+    /// <summary>
+    /// Share (0 to 1) of the planned jobs that run <see cref="Explorer"/>, drawn at random and recorded on the job
+    /// (<c>explorerTrial</c>, with its propensity) so `capataz stats --advisor` compares lead cost, turns and approval
+    /// with and without it. 1 = always (no trial); 0 = never.
+    /// </summary>
+    public double ExplorerTrialRate { get; set; } = 1;
+
+    public int ExplorerTimeoutSeconds { get; set; } = 240;
+
+    /// <summary>Longest explorer handoff put into the lead prompt.</summary>
+    public int ExplorerMaxHandoffChars { get; set; } = 4000;
+
     public bool EscalateSkipPlanFailures { get; set; } = true;
     public int TimeoutSeconds { get; set; } = 300;
 
     /// <summary>Keeps the start of the lead prompt stable between runs so the provider cache is reused.</summary>
     public bool StablePrefix { get; set; } = true;
+
+    /// <summary>
+    /// Reads the plan while the Claude lead writes it (<c>--include-partial-messages</c>) and starts each root subtask
+    /// (no dependsOn, valid on its own, sharing no file with an earlier subtask) as soon as it is complete, once the plan
+    /// has said it is not atomic and has more than one subtask. The final plan keeps an early subtask that it has
+    /// unchanged and still a root; any other is cancelled and its branch deleted (<c>plan.early_discarded</c>).
+    /// Not for questions or plans to approve. Off by default.
+    /// </summary>
+    public bool StreamPlan { get; set; }
 }
 
 /// <summary>Layout of the data directory, which always lives outside the target repository.</summary>

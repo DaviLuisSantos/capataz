@@ -23,7 +23,8 @@ public sealed record LeadRequest(
     bool ReproTest = false,
     Func<string, ValueTask>? OnLine = null,
     string? Memory = null,
-    bool OutOfTurns = false);
+    bool OutOfTurns = false,
+    string? Explorer = null);
 
 /// <summary>
 /// A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why. <see cref="HitMaxTurns"/>:
