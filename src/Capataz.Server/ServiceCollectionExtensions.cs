@@ -97,6 +97,7 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<CapatazOptions>>(), sp.GetRequiredService<IBudgetGuard>(),
             Path.Combine(sp.GetRequiredService<DataPaths>().Root, "lambda.json"), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IDuelSource, DuelHistory>();
+        services.AddSingleton<IApprovedJobs, ApprovedJobs>();
         services.AddSingleton<BanditAdvisor>();
         // The keys are the catalog's quota sources; their order is the order of the quotas shown.
         services.AddSingleton<IRouteSignals>(sp => new RouteSignalsProvider(
@@ -254,7 +255,7 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
             sp.GetRequiredService<DiffCritic>(),
             sp.GetService<ILogger<RaceTieJudge>>()));
-        services.AddSingleton<IScout>(sp => new Scout(
+        services.AddSingleton(sp => new Scout(
             sp.GetRequiredService<IEventStore>(),
             sp.GetRequiredService<WorkerRegistry>(),
             sp.GetRequiredService<IWorkerCatalog>(),
@@ -264,6 +265,8 @@ public static class ServiceCollectionExtensions
             sp.GetService<IWorkerHealth>(),
             sp.GetService<IBudgetGuard>(),
             sp.GetService<ProcessSlots>()));
+        services.AddSingleton<IScout>(sp => sp.GetRequiredService<Scout>());
+        services.AddSingleton<ILeadExplorer>(sp => sp.GetRequiredService<Scout>());
         services.AddSingleton(sp =>
         {
             var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
@@ -300,7 +303,8 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<TaskEventHub>(),
                 sp.GetRequiredService<IRepoMemoryStore>(),
                 sp.GetService<IRaceTieJudge>(),
-                sp.GetService<CodexAppServerClient>());
+                sp.GetService<CodexAppServerClient>(),
+                sp.GetService<ILeadExplorer>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<JobAdmission>();
