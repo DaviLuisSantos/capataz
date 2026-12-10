@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using Capataz.Client;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
@@ -76,6 +77,9 @@ public sealed class CliRunner(
 
         if (parsed.Command == "remote")
             return RemoteTokenCommand(parsed);
+
+        if (parsed.Command == "desktop")
+            return LaunchDesktop(parsed);
 
         using var client = new CapatazClient(CapatazClient.ResolveBaseUri(), handler, CapatazClient.ResolveToken());
         try
@@ -477,72 +481,82 @@ public sealed class CliRunner(
 
     private async Task<bool> EnsureServerAsync(CapatazClient client, CancellationToken ct)
     {
-        if (await client.TryHealthAsync(ct).ConfigureAwait(false) is not null)
-            return true;
-
-        stderr.WriteLine($"Server not running at {client.BaseUri}; starting it in the background...");
         var launcher = serverLauncher ?? LaunchServerAsync;
-        if (!await launcher(ct).ConfigureAwait(false))
-        {
-            stderr.WriteLine("Could not start the server. Run 'capataz serve' in another terminal.");
-            return false;
-        }
+        var result = await ServerBootstrap.EnsureAsync(
+            async c => await client.TryHealthAsync(c).ConfigureAwait(false) is not null,
+            c =>
+            {
+                stderr.WriteLine($"Server not running at {client.BaseUri}; starting it in the background...");
+                return launcher(c);
+            },
+            ServerStartTimeout,
+            TimeSpan.FromMilliseconds(500),
+            ct).ConfigureAwait(false);
 
-        var deadline = DateTime.UtcNow + ServerStartTimeout;
-        while (DateTime.UtcNow < deadline)
+        switch (result)
         {
-            if (await client.TryHealthAsync(ct).ConfigureAwait(false) is not null)
+            case ServerStartResult.AlreadyRunning or ServerStartResult.Started:
                 return true;
-            await Task.Delay(500, ct).ConfigureAwait(false);
+            case ServerStartResult.LaunchFailed:
+                stderr.WriteLine("Could not start the server. Run 'capataz serve' in another terminal.");
+                return false;
+            default:
+                var serverLog = Path.Combine(Path.GetDirectoryName(Doctor.ConfigPath(DataDirectory))!, "logs", "server.log");
+                stderr.WriteLine($"The server did not become ready in time. See {serverLog} or run 'capataz serve' to see its output.");
+                return false;
         }
-        var serverLog = Path.Combine(Path.GetDirectoryName(Doctor.ConfigPath(DataDirectory))!, "logs", "server.log");
-        stderr.WriteLine($"The server did not become ready in time. See {serverLog} or run 'capataz serve' to see its output.");
-        return false;
     }
 
     /// <summary>Starts <c>&lt;this exe&gt; serve</c> detached, without a window.</summary>
     private static Task<bool> LaunchServerAsync(CancellationToken ct)
     {
+        if (ServerBootstrap.ServeCommand(Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location) is not { } command)
+            return Task.FromResult(false);
+        return Task.FromResult(ServerBootstrap.StartDetached(command.Exe, command.Args, AppContext.BaseDirectory));
+    }
+
+    /// <summary>
+    /// <c>capataz desktop</c>: starts capataz-desktop.exe (shipped next to capataz.exe) and returns; the desktop app
+    /// starts the server itself when /health does not answer.
+    /// </summary>
+    private int LaunchDesktop(CliArgs parsed)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            stderr.WriteLine("The desktop app is Windows only (WebView2). Open the Web UI in a browser instead.");
+            return 2;
+        }
+        var exe = DesktopLauncher.Find(
+            [Path.GetDirectoryName(Environment.ProcessPath), AppContext.BaseDirectory], File.Exists);
+        if (exe is null)
+        {
+            stderr.WriteLine($"{DesktopLauncher.ExeName} was not found next to capataz. Publish src/Capataz.Desktop and put it beside capataz.exe.");
+            return 2;
+        }
+        // Shell execute: the desktop must not inherit this console's handles, or "capataz desktop | x" would wait for it.
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = true,
+            WorkingDirectory = Path.GetDirectoryName(exe)!,
+            Arguments = string.Join(' ', DesktopLauncher.Arguments(Environment.ProcessPath, parsed.Get("job"), parsed.Get("hotkey"), parsed.Has("tray"))
+                .Select(a => a.Length == 0 || a.Contains(' ') || a.Contains('"') ? "\"" + a.Replace("\"", "\\\"") + "\"" : a)),
+        };
         try
         {
-            var exe = Environment.ProcessPath;
-            if (exe is null) return Task.FromResult(false);
-            var args = new List<string>();
-            if (string.Equals(Path.GetFileNameWithoutExtension(exe), "dotnet", StringComparison.OrdinalIgnoreCase))
-            {
-                // Running as "dotnet capataz.dll": relaunch the same entry assembly.
-                var entry = System.Reflection.Assembly.GetEntryAssembly()?.Location;
-                if (string.IsNullOrEmpty(entry)) return Task.FromResult(false);
-                args.Add(entry);
-            }
-            args.Add("serve");
-
-            ProcessStartInfo psi;
-            if (OperatingSystem.IsWindows())
-            {
-                psi = new ProcessStartInfo(exe)
-                {
-                    UseShellExecute = true,
-                    WindowStyle = ProcessWindowStyle.Hidden,
-                    WorkingDirectory = AppContext.BaseDirectory,
-                    Arguments = string.Join(' ', args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a)),
-                };
-            }
-            else
-            {
-                psi = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
-                psi.ArgumentList.Add("-c");
-                psi.ArgumentList.Add("nohup \"$0\" \"$@\" >/dev/null 2>&1 &");
-                psi.ArgumentList.Add(exe);
-                foreach (var a in args) psi.ArgumentList.Add(a);
-            }
             using var process = Process.Start(psi);
-            return Task.FromResult(process is not null);
+            if (process is null)
+            {
+                stderr.WriteLine($"Could not start {exe}.");
+                return 2;
+            }
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            return Task.FromResult(false);
+            stderr.WriteLine($"Could not start {exe}: {ex.Message}");
+            return 2;
         }
+        stdout.WriteLine($"Desktop app started ({exe}).");
+        return 0;
     }
 
     private async Task<int> StopAsync(CapatazClient client, CancellationToken ct)
