@@ -28,7 +28,6 @@ export default defineConfig({
       '/budget': 'http://127.0.0.1:5317',
       '/claude': 'http://127.0.0.1:5317',
       '/codex': 'http://127.0.0.1:5317',
-      '/antigravity': 'http://127.0.0.1:5317',
       '/stats': 'http://127.0.0.1:5317',
     },
   },

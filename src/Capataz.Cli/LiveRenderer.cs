@@ -24,9 +24,9 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         JobEventTypes.BudgetWarning, JobEventTypes.BudgetBlocked,
         JobEventTypes.JobAccepted, JobEventTypes.JobDeferred, JobEventTypes.JobAdmitted, JobEventTypes.JobResumed,
         JobEventTypes.JobSyncStarted, JobEventTypes.JobSynced, JobEventTypes.JobAutoMerge, JobEventTypes.JobMerged,
-        JobEventTypes.JobDiscarded, JobEventTypes.JobReviewed, JobEventTypes.JobRepro,
+        JobEventTypes.JobDiscarded, JobEventTypes.JobReviewed, JobEventTypes.JobRepro, JobEventTypes.AdvisorAnswered,
         JobEventTypes.CriticFinished, JobEventTypes.ScoutFinished, JobEventTypes.WaveReviewed,
-        JobEventTypes.RaceStarted, JobEventTypes.RaceFinished,
+        JobEventTypes.RaceStarted, JobEventTypes.RaceFinished, JobEventTypes.DuelRecorded,
         JobEventTypes.RepairFinished, JobEventTypes.EscalationStarted,
         EventTypes.WorktreeSetup, EventTypes.DependenciesSynced, EventTypes.TestsGuarded,
     };

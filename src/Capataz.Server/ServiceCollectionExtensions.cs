@@ -82,21 +82,6 @@ public static class ServiceCollectionExtensions
             var client = sp.GetService<CodexAppServerClient>();
             return new CodexUsageReader(ct => CodexUsageReader.RunCodexAsync(executable, directory, ct, client), TimeProvider.System);
         });
-        services.AddSingleton(sp =>
-        {
-            // With agy profiles the quota comes from the profiles' executable; otherwise from whichever configured
-            // command worker runs `agy`, under any name.
-            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
-            var executable = o.Antigravity.Profiles.Count > 0
-                ? o.Antigravity.Executable
-                : o.Workers.Values
-                    .Select(w => w.Command?.Executable)
-                    .FirstOrDefault(e => string.Equals(Path.GetFileNameWithoutExtension(e), "agy", StringComparison.OrdinalIgnoreCase));
-            var directory = sp.GetRequiredService<DataPaths>().Root;
-            return new AntigravityUsageReader(
-                async ct => executable is null ? null : await AntigravityUsageReader.RunAgyAsync(executable, directory, ct),
-                TimeProvider.System);
-        });
         // One instance: the signals of the router and the past runs of the bandit come from the same reader.
         services.AddSingleton<WorkerHistory>();
         services.AddSingleton<IWorkerHistory>(sp => sp.GetRequiredService<WorkerHistory>());
@@ -105,6 +90,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ILambdaPacer>(sp => new LambdaPacer(
             sp.GetRequiredService<IOptions<CapatazOptions>>(), sp.GetRequiredService<IBudgetGuard>(),
             Path.Combine(sp.GetRequiredService<DataPaths>().Root, "lambda.json"), sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IDuelSource, DuelHistory>();
         services.AddSingleton<BanditAdvisor>();
         // The keys are the catalog's quota sources; their order is the order of the quotas shown.
         services.AddSingleton<IRouteSignals>(sp => new RouteSignalsProvider(
@@ -112,7 +98,6 @@ public static class ServiceCollectionExtensions
             {
                 ["claude"] = sp.GetRequiredService<ClaudeUsageReader>(),
                 ["codex"] = sp.GetRequiredService<CodexUsageReader>(),
-                ["antigravity"] = sp.GetRequiredService<AntigravityUsageReader>(),
             },
             sp.GetRequiredService<IWorkerHistory>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value,
@@ -179,9 +164,11 @@ public static class ServiceCollectionExtensions
             .. sp.GetRequiredService<IOptions<CapatazOptions>>().Value.AcpWorkers
                 .Where(w => !string.IsNullOrWhiteSpace(w.Value.Executable))
                 .Select(w => new AcpWorker(w.Key, w.Value, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>())),
-            // One Antigravity worker per configured profile (agy-sonnet, agy-gemini...).
+            // One ACP worker (`agy acp`) per configured Antigravity profile (agy-sonnet, agy-gemini...).
             .. sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Antigravity.Profiles
-                .Select(w => new AntigravityWorker(w.Key, sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Antigravity, w.Value)),
+                .Select(w => new AcpWorker(w.Key,
+                    AntigravityAcp.ToAcpOptions(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Antigravity, w.Value),
+                    sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>())),
         ]));
         services.AddSingleton<IWorkerCatalog, WorkerCatalog>();
         // One instance: it holds the Claude call reservations of the running repairs.
@@ -307,9 +294,11 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, sp.GetRequiredService<IWorkerCatalog>(),
             sp.GetService<IBudgetGuard>(), sp.GetService<IRouteSignals>(), sp.GetRequiredService<IModelPolicy>(),
-            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Antigravity,
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh.Price));
         services.AddSingleton<JobService>();
+        services.AddSingleton(sp => new AdvisorService(
+            sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            sp.GetService<IBudgetGuard>(), sp.GetRequiredService<RateLimitTelemetry>()));
         services.AddSingleton<BranchMerger>();
         services.AddSingleton<JobMerger>();
         services.AddSingleton<JobBaseSyncer>();
@@ -326,16 +315,16 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
-    /// <summary>The lead for a provider name ("claude", "codex", "dsh" or "antigravity"); null for an unknown name.</summary>
+    /// <summary>The lead for a provider name ("claude", "codex" or "dsh"); null for an unknown name.</summary>
     private static ILead? CreateLead(CapatazOptions o, string? provider, RateLimitTelemetry? telemetry = null) => provider?.Trim().ToLowerInvariant() switch
     {
         "claude" => new ClaudeLead(o.Lead, telemetry),
-        "antigravity" => new AntigravityLead(o.Lead.Antigravity, o.Antigravity),
         "codex" => new CodexLead(new CodexLeadOptions
         {
             Executable = o.CodexExecutable,
             Model = o.Lead.CodexModel,
             TimeoutSeconds = o.Lead.TimeoutSeconds,
+            Price = o.CodexPrice,
         }),
         "dsh" => new DshLead(new DshLeadOptions
         {
@@ -369,13 +358,12 @@ internal sealed class JobSummaryCacheHostedService : IHostedService
 }
 
 /// <summary>Starts the first reading of the quotas, so the router has it early; it does not hold the startup.</summary>
-internal sealed class UsageWarmUpHostedService(ClaudeUsageReader claude, CodexUsageReader codex, AntigravityUsageReader agy) : IHostedService
+internal sealed class UsageWarmUpHostedService(ClaudeUsageReader claude, CodexUsageReader codex) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
         claude.Peek();
         codex.Peek();
-        agy.Peek();
         return Task.CompletedTask;
     }
 

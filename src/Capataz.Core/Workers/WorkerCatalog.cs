@@ -72,8 +72,8 @@ public static class WorkerDefaults
         var entry = Defaults.FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase))
             ?? (profile is not null
                 ? new WorkerEntry(name, profile.Description ?? "Antigravity profile.", WorkerBilling.Subscription,
-                    Shell: true, Network: false, Models: [], Efforts: profile.Effort is null ? [] : [profile.Effort],
-                    CostRank: profile.CostRank ?? 50, QuotaSource: "antigravity", NeedsPlan: false, Direct: false,
+                    Shell: true, Network: false, Models: [], Efforts: [],
+                    CostRank: profile.CostRank ?? 50, QuotaSource: null, NeedsPlan: false, Direct: false,
                     CheapRepair: profile.CheapRepair ?? false, AnswersInPlace: profile.AnswersInPlace ?? false,
                     QuotaScope: profile.QuotaScope,
                     ModelFamily: profile.ModelFamily ?? ModelFamilies.FromModel(profile.Model),
@@ -88,11 +88,6 @@ public static class WorkerDefaults
         var o = options.Workers.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
         if (o is null) return entry;
 
-        var inferredQuotaSource = o.QuotaSource ?? entry.QuotaSource;
-        if (inferredQuotaSource is null && string.Equals(
-                Path.GetFileNameWithoutExtension(o.Command?.Executable), "agy", StringComparison.OrdinalIgnoreCase))
-            inferredQuotaSource = "antigravity";
-
         return entry with
         {
             Description = o.Description ?? entry.Description,
@@ -102,7 +97,7 @@ public static class WorkerDefaults
             Models = o.Models ?? entry.Models,
             Efforts = o.Efforts ?? entry.Efforts,
             CostRank = o.CostRank ?? entry.CostRank,
-            QuotaSource = inferredQuotaSource,
+            QuotaSource = o.QuotaSource ?? entry.QuotaSource,
             QuotaScope = o.QuotaScope ?? entry.QuotaScope,
             NeedsPlan = o.NeedsPlan ?? entry.NeedsPlan,
             Direct = o.Direct ?? entry.Direct,

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Capataz.Core.Budget;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
+using Capataz.Core.Telemetry;
 using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
@@ -313,6 +314,7 @@ public sealed class RepairEngine(
         if (command is null)
             return null;
 
+        using var span = CapatazTelemetry.StartRepair(request.JobId, request.SubtaskId, target, 0, 1, FixCommands.WorkerName);
         var taskId = "repair-" + Guid.CreateVersion7().ToString("N");
         var worktree = paths.TaskWorktree(taskId);
         var verifyPath = paths.VerifyWorktree(taskId);
@@ -336,7 +338,7 @@ public sealed class RepairEngine(
             {
                 var setup = await WorktreeSetup.RunAsync(
                     request.RepoPath, worktree, repoConfig!.CopyFiles, repoConfig.SetupCommand,
-                    repoConfig.SetupTimeoutSeconds, _clock, ct).ConfigureAwait(false);
+                    repoConfig.SetupTimeoutSeconds, _clock, ct, repoConfig.CopyDirectories).ConfigureAwait(false);
                 if (!setup.Succeeded)
                     reason = $"worktree setup failed: {setup.Error}";
             }
@@ -428,6 +430,8 @@ public sealed class RepairEngine(
         RepairValue? value = null)
     {
         var workerName = route.Worker;
+        using var span = CapatazTelemetry.StartRepair(request.JobId, request.SubtaskId, target, rung, attempt, workerName);
+        span?.SetTag("capataz.model", route.Model);
         await AppendAsync(request, JobEventTypes.RepairStarted, new RepairStarted(target, rung, attempt, workerName, trigger, route, value)).ConfigureAwait(false);
         var started = _clock.GetTimestamp();
 
@@ -515,7 +519,7 @@ public sealed class RepairEngine(
             {
                 var setup = await WorktreeSetup.RunAsync(
                     request.RepoPath, worktree, repoConfig!.CopyFiles, repoConfig.SetupCommand,
-                    repoConfig.SetupTimeoutSeconds, _clock, ct).ConfigureAwait(false);
+                    repoConfig.SetupTimeoutSeconds, _clock, ct, repoConfig.CopyDirectories).ConfigureAwait(false);
                 if (!setup.Succeeded)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -739,7 +743,13 @@ public sealed class RepairEngine(
         return left;
     }
 
-    private Task AppendAsync<T>(RepairRequest request, string type, T payload) =>
+    private Task AppendAsync<T>(RepairRequest request, string type, T payload)
+    {
+        CapatazTelemetry.Record(type, payload);
+        return AppendCoreAsync(request, type, payload);
+    }
+
+    private Task AppendCoreAsync<T>(RepairRequest request, string type, T payload) =>
         store.AppendAsync(request.JobId, type, payload, new EventScope(request.JobId, request.SubtaskId), CancellationToken.None);
 
     private sealed record AttemptResult(

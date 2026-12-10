@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Capataz.Core.Git;
 using Capataz.Core.Workers;
 
 namespace Capataz.Core.Events;
@@ -67,7 +68,8 @@ public sealed record WorktreeSetupFinished(
     string? SetupCommand,
     bool Succeeded,
     long DurationMs,
-    string? Error = null);
+    string? Error = null,
+    IReadOnlyList<DirectoryCloneStats>? Directories = null);
 
 /// <summary>Model and Effort are the ones the run really uses (the task's, else the worker's own default); null when unknown.</summary>
 public sealed record WorkerStarted(string Worker, string? Model = null, string? Effort = null);

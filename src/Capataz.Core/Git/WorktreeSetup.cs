@@ -13,7 +13,8 @@ public static class WorktreeSetup
         string? Command,
         bool Succeeded,
         long DurationMs,
-        string? Error = null);
+        string? Error = null,
+        IReadOnlyList<DirectoryCloneStats>? Directories = null);
 
     public static async Task<Outcome> RunAsync(
         string repoRoot,
@@ -22,11 +23,13 @@ public static class WorktreeSetup
         string? command,
         int? timeoutSeconds,
         TimeProvider? time = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyList<string>? copyDirectories = null)
     {
         var clock = time ?? TimeProvider.System;
         var started = clock.GetTimestamp();
         var copied = new List<string>();
+        IReadOnlyList<DirectoryCloneStats>? dirs = null;
 
         if (copyFiles is { Count: > 0 })
         {
@@ -40,8 +43,20 @@ public static class WorktreeSetup
             }
         }
 
+        if (copyDirectories is { Count: > 0 })
+        {
+            try
+            {
+                dirs = CopyDirectories(repoRoot, worktreePath, copyDirectories, clock);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return new Outcome(copied, command, false, Elapsed(clock, started), ex.Message);
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(command))
-            return new Outcome(copied, null, true, Elapsed(clock, started));
+            return new Outcome(copied, null, true, Elapsed(clock, started), null, dirs);
 
         var timeout = TimeSpan.FromSeconds(Math.Max(1, timeoutSeconds ?? DefaultTimeoutSeconds));
         var tail = new Queue<string>();
@@ -67,7 +82,43 @@ public static class WorktreeSetup
             return new Outcome(copied, command, false, Elapsed(clock, started), err);
         }
 
-        return new Outcome(copied, command, true, Elapsed(clock, started));
+        return new Outcome(copied, command, true, Elapsed(clock, started), null, dirs);
+    }
+
+    /// <summary>
+    /// Carries existing relative directories (node_modules, bin, obj...) from the main checkout into the worktree,
+    /// cloning copy-on-write where the filesystem allows and copying otherwise. Same path rules as <see cref="CopyFiles"/>.
+    /// </summary>
+    public static IReadOnlyList<DirectoryCloneStats> CopyDirectories(
+        string repoRoot, string worktreePath, IReadOnlyList<string> directories, TimeProvider? time = null)
+    {
+        var repoFull = WithTrailingSeparator(Path.GetFullPath(repoRoot));
+        var workFull = WithTrailingSeparator(Path.GetFullPath(worktreePath));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var results = new List<DirectoryCloneStats>();
+
+        foreach (var raw in directories)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+            var rel = raw.Trim();
+            if (Path.IsPathRooted(rel) || rel.StartsWith('/') || rel.StartsWith('\\'))
+                throw new InvalidOperationException($"CopyDirectories path must be relative: '{raw}'.");
+            var segments = rel.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0 || segments.Any(s => s == ".."))
+                throw new InvalidOperationException($"CopyDirectories path escapes repository root: '{raw}'.");
+
+            var src = Path.GetFullPath(Path.Combine(repoFull, rel));
+            var dst = Path.GetFullPath(Path.Combine(workFull, rel));
+            if (!src.StartsWith(repoFull, comparison) || !dst.StartsWith(workFull, comparison))
+                throw new InvalidOperationException($"CopyDirectories path escapes repository boundary: '{raw}'.");
+
+            if (!Directory.Exists(src))
+                continue;
+            results.Add(CowCloner.CloneDirectory(src, dst, rel.Replace('\\', '/'), time));
+        }
+
+        return results;
     }
 
     /// <summary>
@@ -114,6 +165,7 @@ public static class WorktreeSetup
     public static bool HasWork(RepoConfig? config, bool forVerify) =>
         config is not null
         && (config.CopyFiles is { Count: > 0 }
+            || config.CopyDirectories is { Count: > 0 }
             || !string.IsNullOrWhiteSpace(forVerify ? config.BeforeVerifyCommand : config.SetupCommand));
 
     private static string WithTrailingSeparator(string path) =>
