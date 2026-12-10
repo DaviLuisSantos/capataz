@@ -65,9 +65,11 @@ public class RepairEngineTests : IAsyncLifetime
     private RepairEngine Engine(FakeWorkerOptions rung1, FakeWorkerOptions claude, Action<RepairOptions>? configure = null) =>
         Engine(new FakeWorker(rung1), new FakeWorker(claude), configure);
 
-    private RepairEngine Engine(IWorker rung1, IWorker claude, Action<RepairOptions>? configure = null)
+    private RepairEngine Engine(IWorker rung1, IWorker claude, Action<RepairOptions>? configure = null, TrajectoryOptions? trajectory = null)
     {
         var capataz = new CapatazOptions();
+        if (trajectory is not null)
+            capataz.Trajectory = trajectory;
         // The default is on; the tests that do not ask for the reset keep the failed attempt in place.
         capataz.Repair.CleanCrossFamilyReset = false;
         configure?.Invoke(capataz.Repair);
@@ -560,6 +562,26 @@ public class RepairEngineTests : IAsyncLifetime
         var first = (await _store.ReadJobAsync("job-stuck")).First(e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>();
         Assert.False(first.Succeeded);
         Assert.StartsWith(WorkerFailures.Stuck, first.Reason);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
+    public async Task A_worker_without_progress_is_cut_by_the_trajectory_rule_and_the_ladder_goes_on()
+    {
+        // Distinct reads, so the loop detector stays quiet; only the trajectory rule can stop it.
+        var wanderer = new ScriptedWorker("wanderer",
+            [.. Enumerable.Range(0, 6).Select(i => $$$"""{"type":"tool_call","tool":"Read","input":{"file_path":"f{{{i}}}.txt"}}""")],
+            fix: false, hang: true);
+        var engine = Engine(wanderer, new FakeWorker(Fixer("claude")),
+            trajectory: new TrajectoryOptions { EarlyEscalate = true, MaxCallsWithoutFileChange = 4 });
+
+        var outcome = await engine.RepairAsync(Request("job-wander", "wanderer"), null, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(2, outcome.RungUsed);
+        var first = (await _store.ReadJobAsync("job-wander")).First(e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>();
+        Assert.False(first.Succeeded);
+        Assert.StartsWith($"{WorkerFailures.Stuck}: no progress: 4 tool calls", first.Reason);
         await AssertNoWorktreesLeftAsync();
     }
 
