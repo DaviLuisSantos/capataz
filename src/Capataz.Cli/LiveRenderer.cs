@@ -18,6 +18,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     public static readonly IReadOnlySet<string> Milestones = new HashSet<string>(StringComparer.Ordinal)
     {
         JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.PlanApproved, JobEventTypes.PlanReplan, JobEventTypes.WaveVerified,
+        JobEventTypes.PlanEarlyDispatched, JobEventTypes.PlanEarlyDiscarded,
         EventTypes.TaskCompleted, EventTypes.TaskFailed, EventTypes.TaskCancelled,
         JobEventTypes.IntegrationMerged, JobEventTypes.IntegrationConflict, JobEventTypes.JobVerifyFinished,
         JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled,

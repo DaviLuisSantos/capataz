@@ -407,11 +407,25 @@ public static class JobProjection
                     plan = pc.Plan;
                     added = pc.AddedDependencies;
                     attempts = pc.Attempts;
-                    subtasks = pc.Plan.Subtasks.Select(s => new SubtaskState
-                    {
-                        Id = s.Id, Title = s.Title, Worker = s.Worker, DependsOn = s.DependsOn,
-                    }).ToList();
+                    // A subtask started while the plan was streamed keeps what its run already reported.
+                    var startedEarly = subtasks;
+                    var keptEarly = pc.EarlySubtasks ?? [];
+                    subtasks = pc.Plan.Subtasks.Select(s =>
+                        keptEarly.Contains(s.Id) && startedEarly.FirstOrDefault(x => x.Id == s.Id) is { } early
+                            ? early with { Title = s.Title, DependsOn = s.DependsOn }
+                            : new SubtaskState { Id = s.Id, Title = s.Title, Worker = s.Worker, DependsOn = s.DependsOn }).ToList();
                     status = created.PlanOnly ? JobStatus.Planning : JobStatus.Running;
+                    break;
+
+                case JobEventTypes.PlanEarlyDispatched:
+                    var ed = e.GetPayload<EarlySubtaskDispatched>().Subtask;
+                    subtasks.RemoveAll(s => s.Id == ed.Id);
+                    subtasks.Add(new SubtaskState { Id = ed.Id, Title = ed.Title, Worker = ed.Worker, DependsOn = [] });
+                    break;
+
+                case JobEventTypes.PlanEarlyDiscarded:
+                    var dd = e.GetPayload<EarlySubtaskDiscarded>();
+                    subtasks.RemoveAll(s => s.Id == dd.SubtaskId);
                     break;
 
                 case JobEventTypes.PlanRejected:

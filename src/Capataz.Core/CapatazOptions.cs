@@ -893,6 +893,15 @@ public sealed class LeadOptions
 
     /// <summary>Keeps the start of the lead prompt stable between runs so the provider cache is reused.</summary>
     public bool StablePrefix { get; set; } = true;
+
+    /// <summary>
+    /// Reads the plan while the Claude lead writes it (<c>--include-partial-messages</c>) and starts each root subtask
+    /// (no dependsOn, valid on its own, sharing no file with an earlier subtask) as soon as it is complete, once the plan
+    /// has said it is not atomic and has more than one subtask. The final plan keeps an early subtask that it has
+    /// unchanged and still a root; any other is cancelled and its branch deleted (<c>plan.early_discarded</c>).
+    /// Not for questions or plans to approve. Off by default.
+    /// </summary>
+    public bool StreamPlan { get; set; }
 }
 
 /// <summary>Layout of the data directory, which always lives outside the target repository.</summary>

@@ -198,7 +198,17 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    and lead model) reuses that job's plan instead of calling the lead: `plan.created` then has `reusedFrom` (the job
    id) and no lead attempts, so the stats count no lead call. A plan whose job failed is not reused.
    The validator checks ids, dependencies, cycles and allowed workers, and **adds a dependency** between two
-   subtasks that declare the same file (reported in `addedDependencies`).
+   subtasks that declare the same file (reported in `addedDependencies`). `plan.created` has `firstSubtaskMs`: the time
+   from the start of the accepted lead attempt until its first subtask could start.
+   With `Lead:StreamPlan` (off by default), the Claude lead streams its structured output (`--include-partial-messages`)
+   and Capataz reads the plan while it is written: a **root** subtask (no `dependsOn`, valid on its own, sharing no file
+   with an earlier subtask) starts as soon as its JSON object closes (`plan.early_dispatched`), provided the plan
+   already said `atomic: false` and a second subtask has begun. When the final plan arrives, an early subtask it has
+   unchanged and still a root keeps running (`plan.created` lists it in `earlySubtasks`); one it changed, dropped or made
+   wait, or every early one when the attempt gives no valid plan, is cancelled and its branch deleted
+   (`plan.early_discarded` with `changed`, `vanished`, `not_root`, `whole_job` or `plan_invalid`). Questions and
+   `planOnly` jobs never start early. The trade-off: a discarded subtask's worker time is spent for nothing, so it pays off
+   when leads rarely revise subtasks they already wrote.
 2. `planOnly: true` stops there (`job.completed` with `planOnly`, job status `planned`).
 3. Otherwise every subtask whose dependencies succeeded starts. Its branch is
    `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its
@@ -235,7 +245,8 @@ The job state has `status` (`planning`, `planned`, `running`, `completed`, `fail
 and `behind` (see "Conversation context", "Partial delivery" and "Remote behind warning"; the items of `GET /jobs` have
 the last three too).
 
-**Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.replan`, `plan.created`, `plan.rejected`,
+**Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.replan`, `plan.early_dispatched`,
+`plan.early_discarded`, `plan.created`, `plan.rejected`,
 `subtask.scheduled`, `subtask.skipped` and one terminal `job.completed` / `job.failed` / `job.cancelled`.
 Each subtask also writes the usual task events (`task.created` ... `task.completed`) in its own stream, tagged
 with `jobId` and `subtaskId`. `worker.finished` carries `estimatedCostUsd` (DSH, from the price table).
@@ -279,6 +290,7 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Lead:ExplorerMaxHandoffChars` | `4000` | Longest explorer handoff put into the lead prompt |
 | `Capataz:Lead:EscalateSkipPlanFailures` | `true` | A failed job without plan (with `escalateOnFailure`) is rerun as a planned job |
 | `Capataz:Lead:TimeoutSeconds` | `300` | Time limit of one planning call |
+| `Capataz:Lead:StreamPlan` | `false` | Starts root subtasks while the Claude lead is still writing the plan, and reconciles them with the final plan (`plan.early_dispatched`, `plan.early_discarded`; see the job flow) |
 
 **Cheaper lead.** Planning is most of a job's cost, so the lead defaults to Sonnet with medium effort, and Opus is
 used only for retries. With `Provider = claude`, `Fallback = codex` keeps jobs planning when the Claude budget refuses

@@ -56,6 +56,23 @@ public class ClaudeLeadPrefixTests
         Assert.Equal(stable, env.Contains("CLAUDE_CODE_DISABLE_ATTACHMENTS=1"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StreamPlan_asks_for_partial_messages(bool stream)
+    {
+        using var dir = new TempDir("capataz-lead-stream");
+        var exe = await WriteFake(dir);
+        var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
+        var lead = new ClaudeLead(new LeadOptions { Executable = exe, StreamPlan = stream, TimeoutSeconds = 30 });
+
+        var result = await lead.PlanAsync(Request(repo), CancellationToken.None);
+
+        Assert.NotNull(result.Plan);
+        var args = await File.ReadAllTextAsync(Path.Combine(dir.Path, "args.txt"));
+        Assert.Equal(stream, args.Contains("--include-partial-messages"));
+    }
+
     [Fact]
     public async Task OnLine_receives_stdout_lines()
     {

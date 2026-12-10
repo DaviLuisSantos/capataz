@@ -103,6 +103,8 @@ public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetr
             "--disallowedTools", "Edit,Write,NotebookEdit,Bash",
         };
         if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
+        // The structured output then streams as input_json_delta chunks, which PlanStreamParser reads.
+        if (options.StreamPlan) args.Add("--include-partial-messages");
         if (options.Lean) args.Add("--safe-mode");
         if (options.ExcludeDynamicSections) args.Add("--exclude-dynamic-system-prompt-sections");
         if (!string.IsNullOrWhiteSpace(model)) { args.Add("--model"); args.Add(model); }
