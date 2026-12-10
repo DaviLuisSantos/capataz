@@ -34,7 +34,9 @@ public sealed class DiffCritic(
     IWorkerHealth? health = null,
     IBudgetGuard? budget = null,
     ProcessSlots? slots = null,
-    CodexAppServerClient? appServer = null) : IDiffCritic
+    CodexAppServerClient? appServer = null,
+    IOllamaClient? ollama = null,
+    IGeminiClient? gemini = null) : IDiffCritic
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -70,8 +72,7 @@ public sealed class DiffCritic(
     {
         var o = options.Value;
         var critic = o.Critic;
-        var provider = ChooseProvider(request.ExecutedWorker, critic,
-            w => ModelFamilies.Of(WorkerDefaults.Resolve(w, o), null));
+        var provider = ChooseProvider(request.ExecutedWorker, critic, w => FamilyOf(w, o));
         if (string.IsNullOrWhiteSpace(request.Diff))
             return new CriticReview(true, "Nenhuma alteração para revisar.", [], provider, 0);
         if (string.IsNullOrWhiteSpace(FilterDiff(request.Diff, out var omitted)) && omitted.Count > 0)
@@ -86,22 +87,27 @@ public sealed class DiffCritic(
         }
         provider = available;
 
-        var exeName = !string.IsNullOrWhiteSpace(critic.Executable)
-            ? critic.Executable!
-            : provider.ToLowerInvariant() switch
-            {
-                "codex" => o.CodexExecutable,
-                "claude" => o.Lead.Executable,
-                "dsh" => o.Dsh.Executable,
-                _ => provider,
-            };
-
+        var isOllama = provider.Equals("ollama", StringComparison.OrdinalIgnoreCase);
+        var isGemini = provider.Equals("gemini", StringComparison.OrdinalIgnoreCase);
         var viaAppServer = appServer is not null && provider.Equals("codex", StringComparison.OrdinalIgnoreCase);
-        var exe = ExecutableResolver.Resolve(exeName);
-        if (exe is null && !viaAppServer)
+        string? exe = null;
+        if (!isOllama && !isGemini && !viaAppServer)
         {
-            logger?.LogInformation("DiffCritic skipped: executable '{Exe}' for provider '{Provider}' not found.", exeName, provider);
-            return null;
+            var exeName = !string.IsNullOrWhiteSpace(critic.Executable)
+                ? critic.Executable!
+                : provider.ToLowerInvariant() switch
+                {
+                    "codex" => o.CodexExecutable,
+                    "claude" => o.Lead.Executable,
+                    "dsh" => o.Dsh.Executable,
+                    _ => provider,
+                };
+            exe = ExecutableResolver.Resolve(exeName);
+            if (exe is null)
+            {
+                logger?.LogInformation("DiffCritic skipped: executable '{Exe}' for provider '{Provider}' not found.", exeName, provider);
+                return null;
+            }
         }
 
         var prompt = BuildPrompt(request, critic.MaxDiffChars);
@@ -132,6 +138,12 @@ public sealed class DiffCritic(
                     break;
                 case "dsh":
                     (rawJson, tokens, cost) = await RunDshAsync(exe!, request.RepoPath, prompt, ReviewSchema, o.Dsh.Price, timeout, ct).ConfigureAwait(false);
+                    break;
+                case "ollama":
+                    (rawJson, tokens, cost) = await RunOllamaAsync(ollama, prompt, ReviewSchema, critic.Model, timeout, ct).ConfigureAwait(false);
+                    break;
+                case "gemini":
+                    (rawJson, tokens, cost) = await RunGeminiAsync(gemini, prompt, ReviewSchema, critic.Model, timeout, ct).ConfigureAwait(false);
                     break;
                 default:
                     rawJson = null;
@@ -203,10 +215,21 @@ public sealed class DiffCritic(
         return null;
     }
 
+    public static string FamilyOf(string worker, CapatazOptions o) =>
+        string.Equals(worker, "ollama", StringComparison.OrdinalIgnoreCase)
+            ? ModelFamilies.FromModel(o.Ollama.Model) ?? "ollama"
+            : string.Equals(worker, "gemini", StringComparison.OrdinalIgnoreCase)
+                ? ModelFamilies.FromModel(o.Gemini.Model) ?? "google"
+                : ModelFamilies.Of(WorkerDefaults.Resolve(worker, o), null);
+
     private async Task<bool> CanRunAsync(string provider, CancellationToken ct)
     {
         if (health is not null && !health.IsAvailable(provider))
             return false;
+        if (provider == "ollama")
+            return ollama is { IsEnabled: true };
+        if (provider == "gemini")
+            return gemini is { IsAvailable: true };
         if (budget is null)
             return true;
         try
@@ -224,9 +247,9 @@ public sealed class DiffCritic(
     }
 
     /// <summary>
-    /// Runs <paramref name="prompt"/> read-only on one specific provider ("codex", "claude" or "dsh") and returns the
-    /// raw answer asked to match <paramref name="schema"/>. Null when the provider cannot run (circuit open, budget
-    /// spent, executable missing), timed out or failed: it never throws.
+    /// Runs <paramref name="prompt"/> read-only on one specific provider ("codex", "claude", "dsh" or "ollama") and
+    /// returns the raw answer asked to match <paramref name="schema"/>. Null when the provider cannot run (circuit open,
+    /// budget spent, executable missing), timed out or failed: it never throws.
     /// </summary>
     internal async Task<string?> RunReadOnlyAsync(
         string provider, string repoPath, string prompt, string schema, CancellationToken ct)
@@ -241,21 +264,27 @@ public sealed class DiffCritic(
 
             var isCriticProvider = string.Equals(provider, critic.Provider?.Trim(), StringComparison.OrdinalIgnoreCase);
             var model = isCriticProvider ? critic.Model : null;
-            var exeName = isCriticProvider && !string.IsNullOrWhiteSpace(critic.Executable)
-                ? critic.Executable!
-                : provider switch
-                {
-                    "codex" => o.CodexExecutable,
-                    "claude" => o.Lead.Executable,
-                    "dsh" => o.Dsh.Executable,
-                    _ => provider,
-                };
+            var isOllama = provider == "ollama";
+            var isGemini = provider == "gemini";
             var viaAppServer = appServer is not null && provider == "codex";
-            var exe = ExecutableResolver.Resolve(exeName);
-            if (exe is null && !viaAppServer)
+            string? exe = null;
+            if (!isOllama && !isGemini && !viaAppServer)
             {
-                logger?.LogInformation("Read-only run skipped: executable '{Exe}' for provider '{Provider}' not found.", exeName, provider);
-                return null;
+                var exeName = isCriticProvider && !string.IsNullOrWhiteSpace(critic.Executable)
+                    ? critic.Executable!
+                    : provider switch
+                    {
+                        "codex" => o.CodexExecutable,
+                        "claude" => o.Lead.Executable,
+                        "dsh" => o.Dsh.Executable,
+                        _ => provider,
+                    };
+                exe = ExecutableResolver.Resolve(exeName);
+                if (exe is null)
+                {
+                    logger?.LogInformation("Read-only run skipped: executable '{Exe}' for provider '{Provider}' not found.", exeName, provider);
+                    return null;
+                }
             }
 
             var timeout = TimeSpan.FromSeconds(Math.Max(5, critic.TimeoutSeconds));
@@ -270,6 +299,10 @@ public sealed class DiffCritic(
                     return (await RunClaudeAsync(exe!, repoPath, prompt, schema, model ?? o.Lead.Model, timeout, ct).ConfigureAwait(false)).Raw;
                 case "dsh":
                     return (await RunDshAsync(exe!, repoPath, prompt, schema, o.Dsh.Price, timeout, ct).ConfigureAwait(false)).Raw;
+                case "ollama":
+                    return (await RunOllamaAsync(ollama, prompt, schema, model, timeout, ct).ConfigureAwait(false)).Raw;
+                case "gemini":
+                    return (await RunGeminiAsync(gemini, prompt, schema, model, timeout, ct).ConfigureAwait(false)).Raw;
                 default:
                     return null;
             }
@@ -279,6 +312,25 @@ public sealed class DiffCritic(
             logger?.LogWarning(ex, "Read-only run ({Provider}) failed.", provider);
             return null;
         }
+    }
+
+    private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunOllamaAsync(
+        IOllamaClient? ollama, string prompt, string schema, string? model, TimeSpan timeout, CancellationToken ct)
+    {
+        if (ollama is null || !ollama.IsEnabled)
+            return (null, null, null);
+        var resp = await ollama.ChatAsync(prompt, schema, timeout, ct, model: model).ConfigureAwait(false);
+        return (resp.Content, resp.Tokens, 0m);
+    }
+
+    private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunGeminiAsync(
+        IGeminiClient? gemini, string prompt, string schema, string? model, TimeSpan timeout, CancellationToken ct)
+    {
+        if (gemini is null || !gemini.IsAvailable)
+            return (null, null, null);
+        var effectiveModel = string.IsNullOrWhiteSpace(model) ? gemini.CriticModel : model.Trim();
+        var resp = await gemini.GenerateAsync(prompt, schema, timeout, ct, model: effectiveModel, googleSearch: false).ConfigureAwait(false);
+        return (resp.Content, resp.Tokens, resp.CostUsd);
     }
 
     private static readonly string[] GeneratedFileNames =["package-lock.json", "pnpm-lock.yaml", "yarn.lock"];

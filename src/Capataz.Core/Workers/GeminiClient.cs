@@ -1,0 +1,315 @@
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Workers;
+
+public sealed record GeminiGroundingSource(string Title, string Uri);
+
+public sealed record GeminiResponse(
+    string? Content,
+    TokenUsage? Tokens,
+    decimal? CostUsd,
+    long DurationMs,
+    IReadOnlyList<GeminiGroundingSource> Sources,
+    string? Error);
+
+/// <summary>Google Gemini REST API client (<c>generateContent</c>), used for lead planning, routing, diff critique and Google Search grounding.</summary>
+public interface IGeminiClient
+{
+    bool IsAvailable { get; }
+    string DefaultModel { get; }
+    string RouterModel { get; }
+    string CriticModel { get; }
+    string ResearchModel { get; }
+
+    Task<GeminiResponse> GenerateAsync(
+        string prompt,
+        string? jsonSchema,
+        TimeSpan timeout,
+        CancellationToken ct,
+        string? model = null,
+        bool googleSearch = false);
+}
+
+public sealed class GeminiClient(
+    IOptions<CapatazOptions> options,
+    HttpClient? http = null,
+    TimeProvider? time = null,
+    Func<string, string?>? environment = null) : IGeminiClient
+{
+    private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly Func<string, string?> _env = environment ?? Environment.GetEnvironmentVariable;
+
+    public bool IsAvailable => options.Value.Gemini.Enabled && !string.IsNullOrWhiteSpace(ResolveApiKey());
+
+    public string DefaultModel => Clean(options.Value.Gemini.Model) ?? "gemini-4-hydrogen";
+
+    public string RouterModel => Clean(options.Value.Gemini.RouterModel) ?? DefaultModel;
+
+    public string CriticModel => Clean(options.Value.Gemini.CriticModel) ?? DefaultModel;
+
+    public string ResearchModel => Clean(options.Value.Gemini.ResearchModel) ?? "gemini-3.8-flash";
+
+    public async Task<GeminiResponse> GenerateAsync(
+        string prompt,
+        string? jsonSchema,
+        TimeSpan timeout,
+        CancellationToken ct,
+        string? model = null,
+        bool googleSearch = false)
+    {
+        var started = _time.GetTimestamp();
+        var o = options.Value.Gemini;
+        if (!o.Enabled)
+            return new GeminiResponse(null, null, null, ElapsedMs(started), [], "gemini is not enabled");
+
+        var varName = string.IsNullOrWhiteSpace(o.ApiKeyVariable) ? "GEMINI_API_KEY" : o.ApiKeyVariable.Trim();
+        var apiKey = _env(varName)?.Trim();
+        if (string.IsNullOrWhiteSpace(apiKey))
+            return new GeminiResponse(null, null, null, ElapsedMs(started), [],
+                $"gemini API key not found in environment variable '{varName}'");
+
+        var baseUrl = string.IsNullOrWhiteSpace(o.BaseUrl)
+            ? "https://generativelanguage.googleapis.com/v1beta"
+            : o.BaseUrl.Trim().TrimEnd('/');
+        var effectiveModel = Clean(model) ?? DefaultModel;
+        var effectiveTimeout = timeout > TimeSpan.Zero
+            ? timeout
+            : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
+
+        try
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["contents"] = new[]
+                {
+                    new
+                    {
+                        role = "user",
+                        parts = new[] { new { text = prompt } },
+                    },
+                },
+            };
+
+            if (googleSearch)
+            {
+                payload["tools"] = new[]
+                {
+                    new { googleSearch = new { } },
+                };
+            }
+
+            if (!string.IsNullOrWhiteSpace(jsonSchema))
+            {
+                using var schemaDoc = JsonDocument.Parse(jsonSchema);
+                payload["generationConfig"] = new Dictionary<string, object?>
+                {
+                    ["responseMimeType"] = "application/json",
+                    ["responseJsonSchema"] = schemaDoc.RootElement.Clone(),
+                };
+            }
+
+            var jsonBody = JsonSerializer.Serialize(payload);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(effectiveTimeout);
+
+            var endpoint = $"{baseUrl}/models/{Uri.EscapeDataString(effectiveModel)}:generateContent";
+            using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
+            {
+                Content = new StringContent(jsonBody, Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Add("x-goog-api-key", apiKey);
+
+            using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
+            var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            var elapsed = ElapsedMs(started);
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                var errMsg = TryExtractErrorMessage(body) ?? Clip(body);
+                return new GeminiResponse(null, null, null, elapsed, [], $"gemini HTTP {(int)resp.StatusCode}: {errMsg}");
+            }
+
+            return ParseResponse(body, o, effectiveModel, elapsed, _time.GetUtcNow());
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new GeminiResponse(null, null, null, ElapsedMs(started), [],
+                $"gemini timed out after {(int)effectiveTimeout.TotalSeconds}s");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return new GeminiResponse(null, null, null, ElapsedMs(started), [], $"gemini failed: {ex.Message}");
+        }
+    }
+
+    private string? ResolveApiKey()
+    {
+        var varName = string.IsNullOrWhiteSpace(options.Value.Gemini.ApiKeyVariable)
+            ? "GEMINI_API_KEY"
+            : options.Value.Gemini.ApiKeyVariable.Trim();
+        return _env(varName)?.Trim();
+    }
+
+    private static GeminiResponse ParseResponse(
+        string body, GeminiOptions o, string model, long elapsedMs, DateTimeOffset at)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return new GeminiResponse(null, null, null, elapsedMs, [], "gemini returned non-object JSON");
+
+            if (ExtractApiError(root) is { } errMsg)
+                return new GeminiResponse(null, null, null, elapsedMs, [], $"gemini error: {errMsg}");
+
+            TokenUsage? tokens = null;
+            decimal? costUsd = null;
+            if (root.TryGetProperty("usageMetadata", out var usageEl) && usageEl.ValueKind == JsonValueKind.Object)
+            {
+                var input = GetLong(usageEl, "promptTokenCount");
+                var cached = GetLong(usageEl, "cachedContentTokenCount");
+                var candidates = GetLong(usageEl, "candidatesTokenCount");
+                var thoughts = GetLong(usageEl, "thoughtsTokenCount");
+                var output = candidates + thoughts;
+                if (input > 0 || cached > 0 || output > 0)
+                {
+                    tokens = new TokenUsage(input, cached, 0, output, thoughts);
+                    var price = o.ResolvePrice(model);
+                    costUsd = PriceCalculator.Cost(price, cached, Math.Max(0, input - cached), output, at);
+                }
+            }
+
+            string? content = null;
+            List<GeminiGroundingSource> sources = [];
+            if (root.TryGetProperty("candidates", out var candidatesEl)
+                && candidatesEl.ValueKind == JsonValueKind.Array
+                && candidatesEl.GetArrayLength() > 0)
+            {
+                var first = candidatesEl[0];
+                content = ExtractCandidateText(first);
+                sources = ExtractGroundingSources(first);
+            }
+
+            if (string.IsNullOrWhiteSpace(content))
+                return new GeminiResponse(null, tokens, costUsd, elapsedMs, sources, "gemini returned empty content");
+
+            return new GeminiResponse(content, tokens, costUsd, elapsedMs, sources, null);
+        }
+        catch (JsonException)
+        {
+            return new GeminiResponse(null, null, null, elapsedMs, [], "gemini returned unreadable JSON");
+        }
+    }
+
+    private static string? ExtractCandidateText(JsonElement candidate)
+    {
+        if (!candidate.TryGetProperty("content", out var contentEl)
+            || contentEl.ValueKind != JsonValueKind.Object
+            || !contentEl.TryGetProperty("parts", out var partsEl)
+            || partsEl.ValueKind != JsonValueKind.Array)
+            return null;
+
+        var answer = new StringBuilder();
+        var fallbackAll = new StringBuilder();
+        foreach (var part in partsEl.EnumerateArray())
+        {
+            if (part.ValueKind != JsonValueKind.Object
+                || !part.TryGetProperty("text", out var textEl)
+                || textEl.ValueKind != JsonValueKind.String)
+                continue;
+
+            var text = textEl.GetString();
+            if (string.IsNullOrEmpty(text))
+                continue;
+
+            fallbackAll.Append(text);
+            var isThought = part.TryGetProperty("thought", out var thoughtEl)
+                && thoughtEl.ValueKind == JsonValueKind.True;
+            if (!isThought)
+                answer.Append(text);
+        }
+
+        var chosen = answer.Length > 0 ? answer.ToString() : fallbackAll.ToString();
+        return string.IsNullOrWhiteSpace(chosen) ? null : chosen.Trim();
+    }
+
+    private static List<GeminiGroundingSource> ExtractGroundingSources(JsonElement candidate)
+    {
+        var list = new List<GeminiGroundingSource>();
+        if (!candidate.TryGetProperty("groundingMetadata", out var gm)
+            || gm.ValueKind != JsonValueKind.Object
+            || !gm.TryGetProperty("groundingChunks", out var chunks)
+            || chunks.ValueKind != JsonValueKind.Array)
+            return list;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var chunk in chunks.EnumerateArray())
+        {
+            if (chunk.ValueKind != JsonValueKind.Object
+                || !chunk.TryGetProperty("web", out var web)
+                || web.ValueKind != JsonValueKind.Object)
+                continue;
+
+            var uri = web.TryGetProperty("uri", out var uriEl) && uriEl.ValueKind == JsonValueKind.String
+                ? uriEl.GetString()?.Trim()
+                : null;
+            if (string.IsNullOrWhiteSpace(uri) || !seen.Add(uri))
+                continue;
+
+            var title = web.TryGetProperty("title", out var titleEl) && titleEl.ValueKind == JsonValueKind.String
+                ? titleEl.GetString()?.Trim()
+                : null;
+            list.Add(new GeminiGroundingSource(string.IsNullOrWhiteSpace(title) ? uri : title, uri));
+        }
+
+        return list;
+    }
+
+    private static string? TryExtractErrorMessage(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+            return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return ExtractApiError(doc.RootElement);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? ExtractApiError(JsonElement root)
+    {
+        if (!root.TryGetProperty("error", out var err))
+            return null;
+        if (err.ValueKind == JsonValueKind.String)
+            return err.GetString();
+        if (err.ValueKind == JsonValueKind.Object
+            && err.TryGetProperty("message", out var msg)
+            && msg.ValueKind == JsonValueKind.String)
+            return msg.GetString();
+        return null;
+    }
+
+    private long ElapsedMs(long started) => Math.Max(0, (long)_time.GetElapsedTime(started).TotalMilliseconds);
+
+    private static long GetLong(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n)
+            ? Math.Max(0, n)
+            : 0;
+
+    private static string? Clean(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string Clip(string? text)
+    {
+        var t = (text ?? "").Trim();
+        return t.Length > 300 ? t[..300] + "..." : t;
+    }
+}

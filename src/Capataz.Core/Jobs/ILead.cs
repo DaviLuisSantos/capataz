@@ -25,7 +25,9 @@ public sealed record LeadRequest(
     string? Memory = null,
     bool OutOfTurns = false,
     string? Explorer = null,
-    IReadOnlyList<string>? ProtectedPaths = null);
+    IReadOnlyList<string>? ProtectedPaths = null,
+    bool SingleShot = false,
+    string? WebResearch = null);
 
 /// <summary>
 /// A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why. <see cref="HitMaxTurns"/>:

@@ -276,9 +276,15 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Lead:ReusePlanDays` | `7` | How far back a plan can be reused from |
 | `Capataz:Lead:Primer` | `false` | Claude lead only: send the stable part of the prompt (rules, format, repository map) once in a persisted primer session per commit and flags, and fork it (`--resume <id> --fork-session`) for each plan, so the prefix is read from the prompt cache. Measured on 10/12/2026: a fork read 49 056 cached tokens and wrote 22, while a fresh call with the same text wrote 25 487. The job that creates the primer pays for it; a lost session falls back to a plain call |
 | `Capataz:Lead:PrimerTtlMinutes` | `50` | How long a primer is reused; keep it under the prompt-cache lifetime |
-| `Capataz:Lead:Provider` | `claude` | `claude` or `codex` (the lead can be Codex CLI, read-only, strict output schema) |
-| `Capataz:Lead:Fallback` | `codex` | Lead used when the budget refuses the Claude call; unset = no fallback |
+| `Capataz:Lead:Provider` | `claude` | `claude`, `codex`, `dsh` or `gemini` |
+| `Capataz:Lead:Fallback` | `codex` | Lead used when the budget refuses the Claude call (or when Gemini key is unavailable); unset = no fallback |
+| `Capataz:Lead:EscalationProvider` | unset | Provider used from the 2nd planning attempt onwards (or immediately when `EscalatePriorFailure` is on and a direct job failed), e.g. `claude` when `Provider` is `dsh`, `codex` or `gemini` |
+| `Capataz:Lead:EscalatePriorFailure` | `true` | Starts on `EscalationProvider` when planning a job that already failed a direct run |
 | `Capataz:Lead:CodexModel` | unset | Passed as `-m` to the Codex lead |
+| `Capataz:Lead:GeminiModel` | unset | Model override for the Gemini lead (defaults to `Capataz:Gemini:Model`) |
+| `Capataz:Lead:GeminiGoogleSearch` | `true` | Enables Google Search grounding inside the Gemini lead |
+| `Capataz:Lead:WebResearch` | `false` | Runs a pre-plan web research step via Gemini Google Search when a prompt mentions external APIs/SDKs/versions |
+| `Capataz:Lead:WebResearchMaxChars` | `4000` | Maximum characters kept from external web research in the lead prompt |
 | `Capataz:Lead:RepoMap` | `true` | Sends a map of the repository files (at the base commit) in the lead prompt, so it explores less |
 | `Capataz:Lead:RepoMapMaxChars` | `12000` | Size limit of the map (cut with `... (+N files)`) |
 | `Capataz:Lead:RepoMapSymbols` | `true` | When the file list fits, adds a "Public symbols" outline (C#, TS/JS, Python, Go, Rust): per file, one line per public declaration with its signature (body cut, one line, at most 160 chars; C# also lists public methods). Files are ranked by how often other files cite them; a file whose signatures do not fit the remaining budget falls back to its symbol names only |
@@ -290,6 +296,8 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Lead:ExplorerTrialRate` | `1` | Share (0 to 1) of the planned jobs that run the explorer, drawn and recorded in `explorerTrial` (1 = always, 0 = never) |
 | `Capataz:Lead:ExplorerTimeoutSeconds` | `240` | Time limit of the explorer run |
 | `Capataz:Lead:ExplorerMaxHandoffChars` | `4000` | Longest explorer handoff put into the lead prompt |
+| `Capataz:Lead:ExplorerSingleShot` | `true` | When `Explorer` produces a handoff, runs the 1st lead attempt without tools (`--tools ""`) using the handoff and file excerpts; falls back to tools on retry |
+| `Capataz:Lead:ExplorerMaxContextChars` | `24000` | Maximum characters of file excerpts attached from the explorer's `files` list for single-shot planning |
 | `Capataz:Lead:EscalateSkipPlanFailures` | `true` | A failed job without plan (with `escalateOnFailure`) is rerun as a planned job |
 | `Capataz:Lead:TimeoutSeconds` | `300` | Time limit of one planning call |
 | `Capataz:Lead:StreamPlan` | `false` | Starts root subtasks while the Claude lead is still writing the plan, and reconciles them with the final plan (`plan.early_dispatched`, `plan.early_discarded`; see the job flow) |
@@ -586,6 +594,8 @@ worker did recently, and is asked to cite in `reason` the signal that weighed in
 | Setting | Default | Meaning |
 |---|---|---|
 | `Capataz:Router:Enabled` | `true` | `false` turns the router off |
+| `Capataz:Router:Provider` | `claude` | `claude`, `ollama` or `gemini` (HTTP `/models/{model}:generateContent`; neither counts as a Claude call) |
+| `Capataz:Router:Fallback` | unset | Fallback provider when the primary router fails or is refused (`codex`, `dsh`, `ollama`, `gemini`, or `claude`) |
 | `Capataz:Router:Advisor` | `shadow` | `off`, `shadow` or `on` (see "Rule advisor") |
 | `Capataz:Router:Executable` | `claude` | The router CLI |
 | `Capataz:Router:Model` | `haiku` | Passed as `--model` |
@@ -1126,7 +1136,9 @@ passes (2200 passed, 9 skipped, 0 failed), and a real job (`capataz run ... --ch
 - **`Capataz:FastGate`** (default `true`): before the full verification, a task runs a narrowed test command (only the tests that cover the changed files) as a fast gate; when no narrowing is possible the full command runs. `false` always runs the full command.
 - **`Capataz:PrewarmOnPlan`** (default `true`, needs `WarmPool`): readies a verification slot at the base commit while the lead is still planning, so the first verification does not wait for the checkout. It never holds a slot when `MaxConcurrentVerifications` is 1.
 - **`Capataz:Mergiraf`** (default `"auto"`): uses the `mergiraf` structural merge driver in the merges Capataz makes. `"auto"` looks for `mergiraf` on PATH (off when it is not there), any other value is the executable path, `null` or `""` turns it off. The repository's own `.gitattributes` is never written.
-- **`Capataz:Memory`** (`Enabled` default `true`, `MaxItems` `5`, `TtlDays` `60`): after a job ends, what it taught (repairs and blocking critic findings) becomes at most two short repo memories, without an LLM ("evite: ..." and "confirmado: ..."). The most relevant ones for the next prompt and files of the same repo go into the lead and subtask prompts and expire after `TtlDays`. `Enabled = false` stops both saving and using them.
+- **`Capataz:Memory`** (`Enabled` default `true`, `MaxItems` `5`, `TtlDays` `60`, `UseOllama` default `false`): after a job ends, what it taught (repairs and blocking critic findings) becomes at most two short repo memories, without an LLM ("evite: ..." and "confirmado: ..."), or synthesized via local Ollama when `UseOllama` and `Ollama:Enabled` are on (falling back to templates on error). The most relevant ones for the next prompt and files of the same repo go into the lead and subtask prompts and expire after `TtlDays`. `Enabled = false` stops both saving and using them.
+- **`Capataz:Ollama`** (`Enabled` default `false`, `BaseUrl` `http://127.0.0.1:11434`, `Model` `qwen3:8b`, `KeepAlive` `5m`, `NumCtx` `16384`, `Think` `false`, `TimeoutSeconds` `30`): local HTTP integration for single-turn tasks (`Router:Provider`/`Fallback = "ollama"`, 4th family in `RaceTieJudge`, `DiffCritic` provider/fallback, and `Memory:UseOllama`).
+- **`Capataz:Gemini`** (`Enabled` default `false`, `BaseUrl` `https://generativelanguage.googleapis.com/v1beta`, `ApiKeyVariable` `GEMINI_API_KEY`, `Model` `gemini-4-hydrogen`, `RouterModel` `gemini-3.8-flash`, `CriticModel` unset, `ResearchModel` `gemini-3.8-flash`, `TimeoutSeconds` `120`): native Google Gemini REST integration (key read strictly from the environment variable via `x-goog-api-key` header) supporting `Lead:Provider = "gemini"`, `Router:Provider`/`Fallback = "gemini"`, `Critic:Provider`/`FallbackProvider = "gemini"`, `RaceTieJudge`, and optional external pre-plan `Lead:WebResearch` with Google Search grounding. Run `pwsh scripts/benchmark-gemini.ps1` to compare models (`gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`) before choosing `Model`.
 - **`answer.delta`**: an ephemeral event (like `worker.output`) with the answer of a question or direct answer as it is written: `{ "text": "...", "reset": false }`; `reset: true` discards the draft shown so far (a new attempt). The CLI conversation prints it live and does not repeat the answer in the job footer; the Web UI shows it in the job while it is generated.
 - **`Capataz:Lead:StablePrefix`** (default `true`): the lead prompt keeps its fixed part (rules, schema, repo map) first and the request-specific part last, so the provider's prompt cache is reused across jobs. `false` brings back the previous order.
 - **Antigravity profile overrides** (the profile still runs as `agy acp`): each profile in `Capataz:Antigravity:Profiles` can set `CheapRepair` (the profile may take cheap repair attempts), `AnswersInPlace` (it may answer questions in the repository) and `MaxContextTokens`; unset (`null`) keeps the catalog default for that model.

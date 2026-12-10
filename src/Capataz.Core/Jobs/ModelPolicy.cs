@@ -10,7 +10,8 @@ public enum CallRole { Route, Lead, Subtask, Repair }
 
 public sealed record PolicyRequest(CallRole Role, string JobId, string? SubtaskId, int Attempt, int Rung,
     string PlannedWorker, string? PlannedModel, string? PlannedEffort, IReadOnlyList<string> AllowedWorkers,
-    bool ForceClaude, string PlannedReason, IReadOnlyList<string>? ExcludedWorkers = null, RepairKind? Kind = null);
+    bool ForceClaude, string PlannedReason, IReadOnlyList<string>? ExcludedWorkers = null, RepairKind? Kind = null,
+    bool EscalatedFromDirect = false);
 
 /// <param name="Value">The expected-value reckoning behind a rung-1 repair choice, when one was made.</param>
 public sealed record PolicyChoice(bool Proceed, RouteResolution Route, string? StopReason = null, RepairValue? Value = null);
@@ -42,6 +43,7 @@ public sealed class ModelPolicy(
 {
     private const string CodexName = "codex";
     private const string DshName = "dsh";
+    private const string GeminiName = "gemini";
     private const string ClaudeName = "claude";
 
     private readonly CapatazOptions _defaults = new();
@@ -90,9 +92,29 @@ public sealed class ModelPolicy(
     private async Task<PolicyChoice> LeadAsync(PolicyRequest request, CancellationToken ct)
     {
         var lead = Current.Lead;
-        // A Codex or dsh lead never gets a Claude model name.
-        var other = Is(request.PlannedWorker, CodexName) || Is(request.PlannedWorker, DshName);
+        // A Codex, dsh or Gemini lead never gets a Claude model name.
+        var other = Is(request.PlannedWorker, CodexName) || Is(request.PlannedWorker, DshName) || Is(request.PlannedWorker, GeminiName);
         var planned = request with { PlannedModel = other ? null : request.PlannedModel ?? lead.Model };
+
+        // Optional provider cascade: cheap lead on attempt 1 -> escalation provider on attempt > 1 or prior failure.
+        var escProvider = lead.EscalationProvider?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(escProvider)
+            && !Is(escProvider, request.PlannedWorker)
+            && (request.Attempt > 1 || (request.EscalatedFromDirect && lead.EscalatePriorFailure)))
+        {
+            var escIsClaude = Is(escProvider, ClaudeName);
+            var escAllowed = true;
+            if (escIsClaude && budget is not null)
+            {
+                var check = await budget.CheckClaudeCallAsync(request.JobId, request.ForceClaude, ct).ConfigureAwait(false);
+                escAllowed = check.Action != BudgetAction.Refuse;
+            }
+            if (escAllowed)
+            {
+                var escModel = escIsClaude ? lead.Model : null;
+                return Go(planned, escProvider, escModel, request.PlannedEffort, RouteReasons.EscalationProvider);
+            }
+        }
 
         // Only a call to Claude is gated by the budget.
         if (budget is not null && !other)

@@ -1,0 +1,508 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Capataz.Core;
+using Capataz.Core.Budget;
+using Capataz.Core.Events;
+using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
+using Capataz.Core.Stats;
+using Capataz.Core.Verification;
+using Capataz.Core.Workers;
+using Capataz.Tests.Support;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Tests;
+
+public sealed class GeminiIntegrationTests
+{
+    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            handler(request, cancellationToken);
+    }
+
+    private sealed class FakeGeminiClient : IGeminiClient
+    {
+        public bool IsAvailable { get; set; } = true;
+        public string DefaultModel { get; set; } = "gemini-4-hydrogen";
+        public string RouterModel { get; set; } = "gemini-3.8-flash";
+        public string CriticModel { get; set; } = "gemini-4-hydrogen";
+        public string ResearchModel { get; set; } = "gemini-3.8-flash";
+        public Func<string, string?, string?, bool, GeminiResponse>? Handler { get; set; }
+        public List<(string Prompt, string? Schema, string? Model, bool GoogleSearch)> Calls { get; } = [];
+
+        public Task<GeminiResponse> GenerateAsync(
+            string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct,
+            string? model = null, bool googleSearch = false)
+        {
+            Calls.Add((prompt, jsonSchema, model, googleSearch));
+            return Task.FromResult(Handler?.Invoke(prompt, jsonSchema, model, googleSearch)
+                ?? new GeminiResponse(null, null, null, 15, [], "no handler"));
+        }
+    }
+
+    private sealed class CountingBudget(bool refuseClaude = false) : IBudgetGuard
+    {
+        public int ClaudeChecks { get; private set; }
+
+        public Task<BudgetDecision> CheckWorkerAsync(string worker, IReadOnlyList<string> allowedWorkers, string? jobId,
+            string? subtaskId, bool force, CancellationToken ct) =>
+            Task.FromResult(new BudgetDecision(BudgetAction.Allow, worker, null));
+
+        public Task<BudgetDecision> CheckClaudeCallAsync(string? jobId, bool force, CancellationToken ct)
+        {
+            ClaudeChecks++;
+            return Task.FromResult(refuseClaude
+                ? new BudgetDecision(BudgetAction.Refuse, "claude", "claude budget reached")
+                : new BudgetDecision(BudgetAction.Allow, "claude", null));
+        }
+
+        public Task<BudgetStatus> GetStatusAsync(DateTimeOffset? now, CancellationToken ct) =>
+            Task.FromResult(new BudgetStatus("2026-12", 0, null, 0, 0, 40, 0, 150, false, false));
+    }
+
+    private sealed class RecordingLead(string name, Func<LeadRequest, LeadResult> handler) : ILead
+    {
+        public string Name => name;
+        public List<LeadRequest> Requests { get; } = [];
+
+        public Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
+        {
+            Requests.Add(request);
+            return Task.FromResult(handler(request));
+        }
+    }
+
+    private static WorkerCatalog Catalog(IBudgetGuard? budget = null) => new(
+        new WorkerRegistry(new[] { "dsh", "codex", "claude" }.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n }))),
+        Options.Create(new CapatazOptions()), null, budget);
+
+    // ---- GeminiClient ---------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task GeminiClient_sends_header_key_schema_google_search_skips_thoughts_and_prices_tokens()
+    {
+        string? capturedUrl = null;
+        string? capturedKeyHeader = null;
+        string? capturedBody = null;
+
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            capturedUrl = req.RequestUri?.ToString();
+            capturedKeyHeader = req.Headers.TryGetValues("x-goog-api-key", out var vals) ? string.Join(",", vals) : null;
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+
+            var payload = JsonSerializer.Serialize(new
+            {
+                candidates = new[]
+                {
+                    new
+                    {
+                        content = new
+                        {
+                            parts = new object[]
+                            {
+                                new { text = "thinking step should be ignored", thought = true },
+                                new { text = "{\"ok\":true}" },
+                            },
+                        },
+                        groundingMetadata = new
+                        {
+                            groundingChunks = new[]
+                            {
+                                new { web = new { title = "Official Docs", uri = "https://ai.google.dev/docs" } },
+                                new { web = new { title = "Duplicate Docs", uri = "https://ai.google.dev/docs" } },
+                                new { web = new { title = "API Reference", uri = "https://ai.google.dev/api" } },
+                            },
+                        },
+                    },
+                },
+                usageMetadata = new
+                {
+                    promptTokenCount = 1000,
+                    cachedContentTokenCount = 400,
+                    candidatesTokenCount = 100,
+                    thoughtsTokenCount = 100,
+                },
+            });
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json"),
+            };
+        });
+
+        var opts = Options.Create(new CapatazOptions
+        {
+            Gemini = new GeminiOptions
+            {
+                Enabled = true,
+                ApiKeyVariable = "MY_GEMINI_KEY",
+                Model = "gemini-4-hydrogen",
+            },
+        });
+        var client = new GeminiClient(
+            opts,
+            new HttpClient(handler),
+            TimeProvider.System,
+            name => name == "MY_GEMINI_KEY" ? "secret-key-123" : null);
+
+        Assert.True(client.IsAvailable);
+        var resp = await client.GenerateAsync(
+            "Test prompt",
+            "{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"boolean\"}}}",
+            TimeSpan.FromSeconds(10),
+            CancellationToken.None,
+            model: "gemini-4-hydrogen",
+            googleSearch: true);
+
+        Assert.Null(resp.Error);
+        Assert.Equal("{\"ok\":true}", resp.Content);
+        Assert.Equal("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent", capturedUrl);
+        Assert.DoesNotContain("secret-key-123", capturedUrl!);
+        Assert.Equal("secret-key-123", capturedKeyHeader);
+
+        Assert.NotNull(resp.Tokens);
+        Assert.Equal(1000, resp.Tokens.InputTokens);
+        Assert.Equal(400, resp.Tokens.CachedInputTokens);
+        Assert.Equal(200, resp.Tokens.OutputTokens);
+        Assert.Equal(100, resp.Tokens.ReasoningOutputTokens);
+        // Cost: (400 * 0.15 + 600 * 1.50 + 200 * 7.50) / 1_000_000 = (60 + 900 + 1500) / 1e6 = 0.002460m
+        Assert.Equal(0.002460m, resp.CostUsd);
+
+        Assert.Equal(2, resp.Sources.Count);
+        Assert.Equal("https://ai.google.dev/docs", resp.Sources[0].Uri);
+        Assert.Equal("https://ai.google.dev/api", resp.Sources[1].Uri);
+
+        using var sent = JsonDocument.Parse(capturedBody!);
+        var genCfg = sent.RootElement.GetProperty("generationConfig");
+        Assert.Equal("application/json", genCfg.GetProperty("responseMimeType").GetString());
+        Assert.Equal(JsonValueKind.Object, genCfg.GetProperty("responseJsonSchema").ValueKind);
+        Assert.True(sent.RootElement.GetProperty("tools")[0].TryGetProperty("googleSearch", out _));
+    }
+
+    [Fact]
+    public async Task GeminiClient_returns_errors_gracefully_without_throwing()
+    {
+        var disabledClient = new GeminiClient(
+            Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = false } }),
+            new HttpClient(new StubHttpMessageHandler((_, _) => throw new InvalidOperationException("should not send"))),
+            environment: _ => "secret");
+        Assert.False(disabledClient.IsAvailable);
+        var disabledResp = await disabledClient.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.Contains("not enabled", disabledResp.Error);
+
+        var enabledOpts = Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } });
+        var noKeyClient = new GeminiClient(
+            enabledOpts,
+            new HttpClient(new StubHttpMessageHandler((_, _) => throw new InvalidOperationException("should not send"))),
+            environment: _ => null);
+        Assert.False(noKeyClient.IsAvailable);
+        var noKeyResp = await noKeyClient.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.Contains("GEMINI_API_KEY", noKeyResp.Error);
+
+        var httpErrHandler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = new StringContent("{\"error\":{\"message\":\"API key not valid\"}}", Encoding.UTF8, "application/json"),
+            }));
+        var httpErrResp = await new GeminiClient(enabledOpts, new HttpClient(httpErrHandler), environment: _ => "bad")
+            .GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.Null(httpErrResp.Content);
+        Assert.Contains("401", httpErrResp.Error);
+        Assert.Contains("API key not valid", httpErrResp.Error);
+    }
+
+    // ---- GeminiLead, ModelPolicy & Stats -------------------------------------------------------------------
+
+    [Fact]
+    public async Task GeminiLead_plans_valid_json_and_reports_unavailable_without_key()
+    {
+        var opts = Options.Create(new CapatazOptions
+        {
+            Gemini = new GeminiOptions { Enabled = true, Model = "gemini-4-hydrogen" },
+            Lead = new LeadOptions { Provider = "gemini", GeminiGoogleSearch = true },
+        });
+        var gemini = new FakeGeminiClient
+        {
+            Handler = (_, _, model, search) =>
+            {
+                Assert.Equal("gemini-4-hydrogen", model);
+                Assert.True(search);
+                return new GeminiResponse(
+                    "{\"summary\":\"ok\",\"atomic\":true,\"subtasks\":[{\"id\":\"s1\",\"title\":\"Edit\",\"description\":\"Do x\",\"files\":[\"a.cs\"],\"dependsOn\":[],\"acceptance\":\"passes\",\"worker\":\"codex\",\"verifyAlone\":true,\"decisions\":[]}]}",
+                    new TokenUsage(800, 0, 0, 120, 0),
+                    0.0021m,
+                    250,
+                    [],
+                    null);
+            },
+        };
+
+        var lead = new GeminiLead(gemini, opts);
+        var res = await lead.PlanAsync(new LeadRequest("/repo", "Edit a.cs", ["codex", "claude"], "dotnet test", null), CancellationToken.None);
+
+        Assert.Null(res.Error);
+        Assert.NotNull(res.Plan);
+        Assert.Single(res.Plan.Subtasks);
+        Assert.Equal("gemini", res.Usage.Provider);
+        Assert.Equal("gemini-4-hydrogen", res.Usage.Model);
+        Assert.Equal(0.0021m, res.Usage.CostUsd);
+
+        var unavailableLead = new GeminiLead(new FakeGeminiClient { IsAvailable = false }, opts);
+        var missing = await unavailableLead.PlanAsync(
+            new LeadRequest("/repo", "Edit a.cs", ["codex"], null, null), CancellationToken.None);
+        Assert.Null(missing.Plan);
+        Assert.Contains("not available", missing.Error);
+    }
+
+    [Fact]
+    public async Task ModelPolicy_and_StatsService_treat_gemini_lead_as_non_claude_money_provider()
+    {
+        var opts = new CapatazOptions
+        {
+            Lead = new LeadOptions
+            {
+                Provider = "gemini",
+                Model = "sonnet",
+                EscalationProvider = "claude",
+                EscalatePriorFailure = true,
+            },
+        };
+        var budget = new CountingBudget();
+        var policy = new ModelPolicy(options: Options.Create(opts), budget: budget);
+
+        var attempt1 = await policy.ChooseAsync(
+            new PolicyRequest(CallRole.Lead, "j1", null, 1, 0, "gemini", null, null, ["codex"], false, RouteReasons.Plan),
+            CancellationToken.None);
+        Assert.Equal(("gemini", null, RouteReasons.Plan), (attempt1.Route.Worker, attempt1.Route.Model, attempt1.Route.Reason));
+        Assert.Equal(0, budget.ClaudeChecks);
+
+        var attempt2 = await policy.ChooseAsync(
+            new PolicyRequest(CallRole.Lead, "j1", null, 2, 0, "gemini", null, null, ["codex"], false, RouteReasons.Plan),
+            CancellationToken.None);
+        Assert.Equal(("claude", "sonnet", RouteReasons.EscalationProvider),
+            (attempt2.Route.Worker, attempt2.Route.Model, attempt2.Route.Reason));
+        Assert.Equal(1, budget.ClaudeChecks);
+
+        await using var h = await CoreHarness.CreateAsync();
+        var usage = new LeadUsage(new TokenUsage(500, 0, 0, 100, 0), 0.0015m, 200, "gemini-4-hydrogen", false, null, "gemini");
+        await h.Store.AppendAsync(
+            "j1",
+            JobEventTypes.PlanCreated,
+            new PlanCreated(1, new Plan([new Subtask("s1", "T", "D", ["a.cs"], [], "ok", "codex")]), [], [usage]),
+            new EventScope("j1", null));
+
+        var report = await new StatsService(h.Store, Options.Create(opts))
+            .GetAsync(DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1), CancellationToken.None);
+        var geminiStats = Assert.Single(report.ByWorker, w => w.Worker == "gemini-lead");
+        Assert.True(geminiStats.Paid);
+        Assert.Equal(0.0015m, geminiStats.Totals.Cost.MoneyUsd);
+        var status = await h.Guard.GetStatusAsync(null, CancellationToken.None);
+        Assert.Equal(0, status.ClaudeCallsToday);
+    }
+
+    // ---- ClaudeRouter, DiffCritic & RaceTieJudge -----------------------------------------------------------
+
+    [Fact]
+    public async Task Router_supports_gemini_as_primary_and_as_fallback_with_cost_recorded()
+    {
+        var budget = new CountingBudget(refuseClaude: true);
+        var gemini = new FakeGeminiClient
+        {
+            Handler = (_, _, model, search) =>
+            {
+                Assert.Equal("gemini-3.8-flash", model);
+                Assert.False(search);
+                return new GeminiResponse(
+                    "{\"question\":false,\"worker\":\"codex\",\"effort\":\"medium\",\"plan\":false,\"confident\":true,\"reason\":\"small fix\"}",
+                    new TokenUsage(300, 0, 0, 25, 0),
+                    0.000319m,
+                    110,
+                    [],
+                    null);
+            },
+        };
+
+        var primaryRouter = new ClaudeRouter(
+            new RouterOptions { Provider = "gemini", Executable = "missing-claude" },
+            Catalog(budget), budget, gemini: gemini);
+        var decision1 = await primaryRouter.DecideAsync(
+            new RouteRequest("Fix typo", "/repo", ["dsh", "codex"], false), CancellationToken.None);
+
+        Assert.Equal(0, budget.ClaudeChecks);
+        Assert.Equal(ClaudeRouter.GeminiSource, decision1.Source);
+        Assert.Equal("codex", decision1.Worker);
+        Assert.Equal(0.000319m, decision1.Usage?.CostUsd);
+        Assert.Equal("gemini", decision1.Usage?.Provider);
+
+        var fallbackRouter = new ClaudeRouter(
+            new RouterOptions { Provider = "claude", Fallback = "gemini" },
+            Catalog(budget), budget, gemini: gemini);
+        var decision2 = await fallbackRouter.DecideAsync(
+            new RouteRequest("Fix typo", "/repo", ["dsh", "codex"], false), CancellationToken.None);
+
+        Assert.Equal(1, budget.ClaudeChecks);
+        Assert.Equal(ClaudeRouter.GeminiSource, decision2.Source);
+        Assert.Equal(0.000319m, decision2.Usage?.CostUsd);
+    }
+
+    [Fact]
+    public async Task DiffCritic_uses_gemini_with_google_family_and_falls_back_when_unavailable()
+    {
+        var opts = new CapatazOptions
+        {
+            Gemini = new GeminiOptions { Enabled = true, Model = "gemini-4-hydrogen" },
+            Critic = new CriticOptions { Enabled = true, Provider = "gemini", FallbackProvider = "codex" },
+        };
+        Assert.Equal("google", DiffCritic.FamilyOf("gemini", opts));
+
+        var gemini = new FakeGeminiClient
+        {
+            Handler = (_, _, model, search) =>
+            {
+                Assert.Equal("gemini-4-hydrogen", model);
+                Assert.False(search);
+                return new GeminiResponse(
+                    "{\"approved\":false,\"summary\":\"Bug found.\",\"findings\":[{\"severity\":\"blocking\",\"file\":\"a.cs\",\"message\":\"NPE\"}]}",
+                    new TokenUsage(600, 0, 0, 50, 0),
+                    0.001275m,
+                    190,
+                    [],
+                    null);
+            },
+        };
+
+        var critic = new DiffCritic(Options.Create(opts), gemini: gemini);
+        var review = await critic.ReviewAsync(
+            new CriticRequest("/repo", "Fix bug", "diff --git a/a.cs b/a.cs\n+x\n", "codex"), CancellationToken.None);
+
+        Assert.NotNull(review);
+        Assert.False(review.Approved);
+        Assert.Equal("gemini", review.Provider);
+        Assert.Equal(0.001275m, review.CostUsd);
+        Assert.Equal(600, review.Tokens?.InputTokens);
+
+        // When Gemini is unavailable and fallback executable is also missing, critic skips cleanly (returns null).
+        var unavailableCritic = new DiffCritic(
+            Options.Create(new CapatazOptions
+            {
+                Gemini = new GeminiOptions { Enabled = true },
+                Critic = new CriticOptions { Enabled = true, Provider = "gemini", FallbackProvider = "missing-cli" },
+            }),
+            gemini: new FakeGeminiClient { IsAvailable = false });
+        Assert.Null(await unavailableCritic.ReviewAsync(
+            new CriticRequest("/repo", "Fix bug", "diff --git a/a.cs b/a.cs\n+x\n", "codex"), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task RaceTieJudge_picks_gemini_when_enabled_and_excludes_when_disabled()
+    {
+        var seenProviders = new List<string>();
+        Task<string?> Runner(string provider, string repo, string prompt, string schema, CancellationToken ct)
+        {
+            seenProviders.Add(provider);
+            return Task.FromResult<string?>("{\"winner\":\"A\",\"reason\":\"handles edge case\"}");
+        }
+
+        var request = new RaceTieRequest(
+            "/repo", "Fix",
+            [new("c1", "codex", "D1"), new("c2", "claude", "D2"), new("c3", "dsh", "D3")],
+            ["codex", "claude", "dsh"]);
+
+        var disabled = new RaceTieJudge(Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = false } }), Runner);
+        Assert.Null(await disabled.PickAsync(request, CancellationToken.None));
+        Assert.Empty(seenProviders);
+
+        var enabled = new RaceTieJudge(Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } }), Runner);
+        var verdict = await enabled.PickAsync(request, CancellationToken.None);
+
+        Assert.NotNull(verdict);
+        Assert.Equal("gemini", verdict.Judge);
+        Assert.Equal("c1", verdict.WinnerId);
+        Assert.Equal(["gemini"], seenProviders);
+    }
+
+    // ---- WebResearcher & JobRunner fallback -----------------------------------------------------------------
+
+    [Fact]
+    public async Task GeminiWebResearcher_triggers_on_external_cues_skips_internal_refactors_and_keeps_stable_prefix()
+    {
+        Assert.True(GeminiWebResearcher.NeedsExternalResearch("Integrate latest Gemini generateContent API docs"));
+        Assert.True(GeminiWebResearcher.NeedsExternalResearch("Check https://example.com/spec and add webhook header"));
+        Assert.False(GeminiWebResearcher.NeedsExternalResearch("Rename private helper ParseTokens inside JsonHelper.cs"));
+
+        var gemini = new FakeGeminiClient
+        {
+            Handler = (_, schema, model, search) =>
+            {
+                Assert.Null(schema);
+                Assert.Equal("gemini-3.8-flash", model);
+                Assert.True(search);
+                return new GeminiResponse(
+                    "- Use x-goog-api-key header.",
+                    new TokenUsage(100, 0, 0, 20, 0),
+                    0.00015m,
+                    80,
+                    [new GeminiGroundingSource("Gemini REST Docs", "https://ai.google.dev/api")],
+                    null);
+            },
+        };
+        var opts = Options.Create(new CapatazOptions
+        {
+            Gemini = new GeminiOptions { Enabled = true, ResearchModel = "gemini-3.8-flash" },
+            Lead = new LeadOptions { WebResearch = true, WebResearchMaxChars = 2000 },
+        });
+        var researcher = new GeminiWebResearcher(gemini, opts);
+
+        Assert.Null(await researcher.ResearchAsync("Rename private method Foo to Bar in Worker.cs", CancellationToken.None));
+        Assert.Empty(gemini.Calls);
+
+        var notes = await researcher.ResearchAsync("Update Google Gemini SDK authentication header", CancellationToken.None);
+        Assert.NotNull(notes);
+        Assert.Contains("External web research", notes);
+        Assert.Contains("x-goog-api-key", notes);
+        Assert.Contains("https://ai.google.dev/api", notes);
+        Assert.Single(gemini.Calls);
+
+        var reqWithout = new LeadRequest("/repo", "Job", ["codex"], null, null, RepoMap: "a.cs");
+        var reqWith = reqWithout with { WebResearch = notes };
+        Assert.Equal(LeadPrompt.StablePrefix(reqWithout), LeadPrompt.StablePrefix(reqWith));
+        Assert.Contains("External web research", LeadPrompt.JobPart(reqWith));
+    }
+
+    [Fact]
+    public async Task JobRunner_falls_back_to_codex_when_gemini_lead_is_unavailable()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        h.Options.Gemini.Enabled = true;
+        h.Options.Lead.ReusePlans = false;
+        h.Options.Lead.Provider = "gemini";
+        h.Options.Lead.Fallback = "codex";
+
+        var unavailableGeminiLead = new GeminiLead(
+            new GeminiClient(Options.Create(h.Options), environment: _ => null),
+            Options.Create(h.Options));
+        var fallbackCodexLead = new RecordingLead("codex", _ =>
+            new LeadResult(new Plan([new Subtask("main", "T", "D", ["a.txt"], [], "ok", "fake")]),
+                null, new LeadUsage(null, 0m, 40, "gpt-6-luna", false, null, "codex")));
+
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { PlanOnly = true });
+        var options = Options.Create(h.Options);
+        var runner = new JobRunner(
+            unavailableGeminiLead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
+            new JobIntegrator(h.Worktrees, h.Paths, h.Store),
+            new JobVerifier(new Verifier(h.Worktrees), h.Store, options, h.Paths),
+            h.Repair, h.Worktrees, h.Paths, h.Guard,
+            fallbackLead: fallbackCodexLead);
+
+        await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
+
+        var state = JobProjection.Fold(await h.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow);
+        Assert.Equal(JobStatus.Planned, state.Status);
+        Assert.Single(fallbackCodexLead.Requests);
+    }
+}

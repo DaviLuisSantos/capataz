@@ -1,22 +1,39 @@
 using System.Text;
+using System.Text.Json;
 using Capataz.Core.Events;
+using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Stats;
+using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Memory;
 
 /// <summary>
-/// Turns what a finished job taught (repairs, blocking critic findings) into at most two repo memories, without an LLM:
-/// a negative one (what failed) and a positive one (what fixed it). Running it again for the same job adds nothing.
+/// Turns what a finished job taught (repairs, blocking critic findings) into at most two repo memories:
+/// a negative one (what failed) and a positive one (what fixed it). Uses deterministic templates by default, or
+/// local Ollama synthesis when <c>Memory:UseOllama</c> and <c>Ollama:Enabled</c> are on (falling back cleanly on error).
 /// </summary>
 public sealed class RepoMemoryConsolidator(
-    IEventStore store, IRepoMemoryStore memory, IOptions<CapatazOptions> options, TimeProvider time)
+    IEventStore store, IRepoMemoryStore memory, IOptions<CapatazOptions> options, TimeProvider time,
+    IOllamaClient? ollama = null)
 {
     private const int MaxFiles = 10;
     private const int MaxFindings = 2;
     private const int MaxMessageLength = 160;
     private const int MaxTextLength = 400;
+
+    private static readonly string MemorySchema = JsonSerializer.Serialize(new
+    {
+        type = "object",
+        additionalProperties = false,
+        properties = new Dictionary<string, object>
+        {
+            ["negative"] = new { type = new[] { "string", "null" } },
+            ["positive"] = new { type = new[] { "string", "null" } },
+        },
+        required = new[] { "negative", "positive" },
+    });
 
     public async Task ConsolidateAsync(string jobId, CancellationToken ct)
     {
@@ -81,23 +98,85 @@ public sealed class RepoMemoryConsolidator(
 
         // Negative: blocking critic findings first, else the failure that needed a repair.
         var negative = NegativeFromFindings(blocking) ?? NegativeFromRepairs(repairs, triggers, scheduled, committed);
+        var fixedBy = repairs.FirstOrDefault(r => r.Succeeded);
+        IReadOnlyList<string> positiveFiles = [];
+        string? positiveText = null;
+        if (fixedBy is not null)
+        {
+            positiveFiles = FilesOfTarget(fixedBy.Target, scheduled, committed);
+            if (positiveFiles.Count == 0)
+                positiveFiles = Distinct(blocking.Select(f => f.File));
+            var reason = triggers.TryGetValue((fixedBy.Target, fixedBy.Rung, fixedBy.Attempt), out var t) ? t : "falha";
+            positiveText = Cap($"{Prefix(positiveFiles)}{reason} corrigido por {fixedBy.Worker}", MaxTextLength);
+        }
+
+        if (options.Value.Memory.UseOllama && ollama is { IsEnabled: true })
+        {
+            var synthesized = await TrySynthesizeAsync(
+                created.Prompt, negative?.Text, positiveText, repairs, blocking, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(synthesized.Negative) && negative is { } neg)
+                negative = (Cap(synthesized.Negative.Trim(), MaxTextLength), neg.Files);
+            if (!string.IsNullOrWhiteSpace(synthesized.Positive) && fixedBy is not null)
+                positiveText = Cap(synthesized.Positive.Trim(), MaxTextLength);
+        }
+
         if (negative is { } n)
             items.Add(new RepoMemoryItem(repoKey, "negative", n.Text, n.Files, jobId, now, expires));
 
-        // Positive: the first repair that worked.
-        var fixedBy = repairs.FirstOrDefault(r => r.Succeeded);
-        if (fixedBy is not null)
-        {
-            var files = FilesOfTarget(fixedBy.Target, scheduled, committed);
-            if (files.Count == 0)
-                files = Distinct(blocking.Select(f => f.File));
-            var reason = triggers.TryGetValue((fixedBy.Target, fixedBy.Rung, fixedBy.Attempt), out var t) ? t : "falha";
-            var text = $"{Prefix(files)}{reason} corrigido por {fixedBy.Worker}";
-            items.Add(new RepoMemoryItem(repoKey, "positive", Cap(text, MaxTextLength), files, jobId, now, expires));
-        }
+        if (fixedBy is not null && !string.IsNullOrWhiteSpace(positiveText))
+            items.Add(new RepoMemoryItem(repoKey, "positive", positiveText, positiveFiles, jobId, now, expires));
 
         foreach (var item in items)
             await memory.AddAsync(item, ct).ConfigureAwait(false);
+    }
+
+    private async Task<(string? Negative, string? Positive)> TrySynthesizeAsync(
+        string jobPrompt,
+        string? fallbackNegative,
+        string? fallbackPositive,
+        IReadOnlyList<RepairFinished> repairs,
+        IReadOnlyList<CriticFinding> blocking,
+        CancellationToken ct)
+    {
+        try
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("Extraia até duas lições curtas e acionáveis para futuros agentes neste repositório, respondendo apenas JSON.");
+            sb.AppendLine("negative: causa raiz ou erro concreto a evitar (<= 300 chars), ou null se não houver.");
+            sb.AppendLine("positive: o que corrigiu ou padrão confirmado (<= 300 chars), ou null se não houve reparo bem-sucedido.");
+            sb.AppendLine();
+            sb.AppendLine($"Pedido: {Short(jobPrompt)}");
+            if (fallbackNegative is not null)
+                sb.AppendLine($"Falha/bloqueio: {fallbackNegative}");
+            foreach (var f in blocking.Take(MaxFindings))
+                sb.AppendLine($"- Critic [{f.File}]: {Short(f.Message)}");
+            foreach (var r in repairs.Take(4))
+                sb.AppendLine($"- Repair rung {r.Rung} ({r.Worker}) ok={r.Succeeded}: {Short(r.Reason)}");
+            if (fallbackPositive is not null)
+                sb.AppendLine($"Correção observada: {fallbackPositive}");
+
+            var timeout = TimeSpan.FromSeconds(Math.Max(5, options.Value.Ollama.TimeoutSeconds));
+            var resp = await ollama!.ChatAsync(sb.ToString(), MemorySchema, timeout, ct, think: false).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(resp.Content))
+                return (null, null);
+
+            using var doc = JsonDocument.Parse(DshLead.ExtractJson(resp.Content));
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return (null, null);
+
+            string? ReadField(string name) =>
+                root.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String
+                && el.GetString()?.Trim() is { Length: > 0 } val
+                    ? val
+                    : null;
+
+            return (ReadField("negative"), ReadField("positive"));
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return (null, null);
+        }
     }
 
     private static (string Text, IReadOnlyList<string> Files)? NegativeFromFindings(IReadOnlyList<CriticFinding> blocking)

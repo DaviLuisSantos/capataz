@@ -155,6 +155,10 @@ public sealed class CapatazOptions
 
     public CopilotOptions Copilot { get; set; } = new();
 
+    public OllamaOptions Ollama { get; set; } = new();
+
+    public GeminiOptions Gemini { get; set; } = new();
+
     public Dictionary<string, AcpWorkerOptions> AcpWorkers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public List<WebhookNotifierOptions> Notifiers { get; set; } = [];
@@ -421,6 +425,75 @@ public sealed class CopilotOptions
     public List<string> Arguments { get; set; } = [];
 }
 
+/// <summary>Local Ollama HTTP endpoint used for low-cost single-turn tasks (router, tie judge, critic fallback, memory).</summary>
+public sealed class OllamaOptions
+{
+    public bool Enabled { get; set; }
+    public string BaseUrl { get; set; } = "http://127.0.0.1:11434";
+    public string Model { get; set; } = "qwen3:8b";
+    public string KeepAlive { get; set; } = "5m";
+    public int NumCtx { get; set; } = 16384;
+    public bool Think { get; set; }
+    public int TimeoutSeconds { get; set; } = 30;
+}
+
+/// <summary>Google Gemini REST API integration (API key read from environment variable; used for lead, router, critic, tie judge and Google Search grounding).</summary>
+public sealed class GeminiOptions
+{
+    private static readonly (string Prefix, ModelPrice Price)[] KnownPrices =
+    [
+        ("gemini-3.5-flash-lite", FlatPrice(0.03m, 0.30m, 2.50m)),
+        ("gemini-3.8-flash", FlatPrice(0.075m, 0.75m, 3.75m)),
+        ("gemini-4-hydrogen", FlatPrice(0.15m, 1.50m, 7.50m)),
+        ("gemini-4-neon", FlatPrice(0.25m, 2.50m, 12.50m)),
+        ("gemini-4-carbon", FlatPrice(0.40m, 4.00m, 20.00m)),
+    ];
+
+    public bool Enabled { get; set; }
+    public string BaseUrl { get; set; } = "https://generativelanguage.googleapis.com/v1beta";
+    public string ApiKeyVariable { get; set; } = "GEMINI_API_KEY";
+    public string Model { get; set; } = "gemini-4-hydrogen";
+    public string RouterModel { get; set; } = "gemini-3.8-flash";
+    public string? CriticModel { get; set; }
+    public string ResearchModel { get; set; } = "gemini-3.8-flash";
+    public int TimeoutSeconds { get; set; } = 120;
+
+    public ModelPrice Price { get; set; } = FlatPrice(0.15m, 1.50m, 7.50m);
+
+    public Dictionary<string, ModelPrice> ModelPrices { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public ModelPrice ResolvePrice(string? model)
+    {
+        var name = model?.Trim();
+        if (!string.IsNullOrEmpty(name))
+        {
+            if (ModelPrices.TryGetValue(name, out var exact))
+                return exact;
+            foreach (var (key, custom) in ModelPrices)
+            {
+                if (!string.IsNullOrWhiteSpace(key) && name.StartsWith(key.Trim(), StringComparison.OrdinalIgnoreCase))
+                    return custom;
+            }
+            foreach (var (prefix, known) in KnownPrices)
+            {
+                if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    return known;
+            }
+        }
+        return Price;
+    }
+
+    private static ModelPrice FlatPrice(decimal cached, decimal input, decimal output) => new()
+    {
+        CachedInputPerMillion = cached,
+        InputPerMillion = input,
+        OutputPerMillion = output,
+        PeakMultiplier = 1m,
+        PeakWindowsUtc = [],
+        PeakDays = [],
+    };
+}
+
 public sealed class WebhookNotifierOptions
 {
     public string Name { get; set; } = "webhook";
@@ -477,6 +550,8 @@ public sealed class CommandWorkerOptions
 public sealed class RouterOptions
 {
     public bool Enabled { get; set; } = true;
+    /// <summary>"claude" (default), "ollama" or "gemini".</summary>
+    public string Provider { get; set; } = "claude";
     public string Executable { get; set; } = "claude";
     public string Model { get; set; } = "haiku";
 
@@ -545,7 +620,7 @@ public sealed class RouterOptions
 
     public BanditOptions Bandit { get; set; } = new();
 
-    /// <summary>Optional fallback CLI when the Claude router is blocked or fails (e.g. "codex" or "dsh").</summary>
+    /// <summary>Optional fallback provider when the primary router is blocked or fails ("codex", "dsh", "ollama", "gemini", or "claude").</summary>
     public string? Fallback { get; set; }
 
     /// <summary>Optional executable override for <see cref="Fallback"/> (defaults to the provider name on PATH).</summary>
@@ -803,6 +878,9 @@ public sealed class RepoMemoryOptions
     public bool Enabled { get; set; } = true;
     public int MaxItems { get; set; } = 5;
     public int TtlDays { get; set; } = 60;
+
+    /// <summary>Uses the local Ollama model to synthesize root-cause repo lessons after a job ends, falling back to deterministic templates.</summary>
+    public bool UseOllama { get; set; }
 }
 
 /// <summary>Price per million tokens in USD, with a multiplier during peak windows.</summary>
@@ -888,13 +966,34 @@ public sealed class LeadOptions
     /// <summary>How long (minutes) a primer is reused; keep it under the prompt-cache lifetime (1 h on subscriptions).</summary>
     public int PrimerTtlMinutes { get; set; } = 50;
 
-    /// <summary>"claude", "codex" or "dsh".</summary>
+    /// <summary>"claude", "codex", "dsh" or "gemini".</summary>
     public string Provider { get; set; } = "claude";
 
     /// <summary>Lead used when the budget refuses the Claude call; null = no fallback.</summary>
     public string? Fallback { get; set; } = "codex";
 
+    /// <summary>
+    /// Optional provider used from the 2nd planning attempt onwards (or immediately when <see cref="EscalatePriorFailure"/>
+    /// is true and a direct job already failed), e.g. "claude" when <see cref="Provider"/> is "dsh", "codex" or "gemini".
+    /// </summary>
+    public string? EscalationProvider { get; set; }
+
+    /// <summary>Starts directly on <see cref="EscalationProvider"/> when planning a job that already failed a direct run.</summary>
+    public bool EscalatePriorFailure { get; set; } = true;
+
     public string? CodexModel { get; set; }
+
+    /// <summary>Optional model override for the Gemini lead (defaults to <see cref="GeminiOptions.Model"/>).</summary>
+    public string? GeminiModel { get; set; }
+
+    /// <summary>Allows the Gemini lead to invoke Google Search grounding when needed.</summary>
+    public bool GeminiGoogleSearch { get; set; } = true;
+
+    /// <summary>Runs an external web research pre-step via Gemini Google Search when a prompt mentions external APIs/SDKs/versions.</summary>
+    public bool WebResearch { get; set; }
+
+    /// <summary>Maximum characters kept from external web research before injecting into the lead prompt.</summary>
+    public int WebResearchMaxChars { get; set; } = 4000;
 
     /// <summary>DeepSeek model of the dsh lead.</summary>
     public string DshModel { get; set; } = "deepseek-v4-pro";
@@ -944,6 +1043,15 @@ public sealed class LeadOptions
 
     /// <summary>Longest explorer handoff put into the lead prompt.</summary>
     public int ExplorerMaxHandoffChars { get; set; } = 4000;
+
+    /// <summary>
+    /// When <see cref="Explorer"/> produces a handoff, runs the 1st lead attempt without tools (<c>--tools ""</c>) using
+    /// the handoff and relevant file excerpts; falls back to tools on the 2nd attempt if planning fails.
+    /// </summary>
+    public bool ExplorerSingleShot { get; set; } = true;
+
+    /// <summary>Maximum characters of file excerpts read from the explorer's file list for single-shot planning.</summary>
+    public int ExplorerMaxContextChars { get; set; } = 24000;
 
     public bool EscalateSkipPlanFailures { get; set; } = true;
     public int TimeoutSeconds { get; set; } = 300;

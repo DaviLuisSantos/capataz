@@ -89,6 +89,10 @@ public sealed class RaceTieJudge : IRaceTieJudge
     private string? ChooseJudge(IReadOnlyList<string> excludedWorkers)
     {
         var o = _options.Value;
+        var knownList = new List<string>(KnownProviders);
+        if (o.Gemini.Enabled) knownList.Add("gemini");
+        if (o.Ollama.Enabled) knownList.Add("ollama");
+        var known = knownList.ToArray();
         var excluded = excludedWorkers
             .Where(w => !string.IsNullOrWhiteSpace(w))
             .Select(w =>
@@ -99,14 +103,14 @@ public sealed class RaceTieJudge : IRaceTieJudge
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var order = new[] { o.Critic.Provider, o.Critic.FallbackProvider }
-            .Concat(KnownProviders)
+            .Concat(known)
             .Where(p => !string.IsNullOrWhiteSpace(p))
             .Select(p => p.Trim().ToLowerInvariant())
-            .Where(p => KnownProviders.Contains(p))
+            .Where(p => known.Contains(p))
             .Distinct();
 
         foreach (var provider in order)
-            if (!excluded.Contains(ModelFamilies.Of(WorkerDefaults.Resolve(provider, o), null)))
+            if (!excluded.Contains(DiffCritic.FamilyOf(provider, o)))
                 return provider;
         return null;
     }
