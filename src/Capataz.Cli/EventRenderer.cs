@@ -52,7 +52,7 @@ public sealed class EventRenderer(TextWriter output)
                     + (Count(p, "mergedBranches") > 0 ? $" (merged {string.Join(", ", Strings(p, "mergedBranches"))})" : "");
             case EventTypes.WorktreeSetup:
                 return Bool(p, "succeeded")
-                    ? $"worktree setup done ({Count(p, "copiedFiles")} file(s) copied, {Duration(Long(p, "durationMs"))})"
+                    ? $"worktree setup done ({Count(p, "copiedFiles")} file(s) copied{(Count(p, "directories") > 0 ? $", {Count(p, "directories")} dir(s) cloned/copied" : "")}, {Duration(Long(p, "durationMs"))})"
                     : $"worktree setup failed: {Str(p, "error").ReplaceLineEndings(" ")}";
             case EventTypes.DependenciesSynced:
                 return Bool(p, "succeeded")
