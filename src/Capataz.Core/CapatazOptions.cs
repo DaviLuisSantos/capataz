@@ -378,7 +378,7 @@ public sealed class AcpWorkerOptions
 /// </summary>
 public sealed class CopilotOptions
 {
-    public bool Enabled { get; set; } = true;
+    public bool Enabled { get; set; } = false;
     public string Executable { get; set; } = "copilot";
 
     /// <summary>Passed as <c>--model</c>; null leaves the choice to Copilot (its "auto").</summary>
