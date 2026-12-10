@@ -20,13 +20,17 @@ public sealed record ClassifiedFailure(FailureClass Class, TimeSpan? RetryAfter 
 public static partial class FailureClassifier
 {
     private static readonly string[] AuthOrBilling =
-        ["billing", "invalid api key", "auth_failed", "unauthorized", "not found on PATH"];
+        ["billing", "invalid api key", "auth_failed", "unauthorized", "not found on PATH",
+            // GitHub Copilot CLI refusing a session without sign-in.
+            "copilot login", "not authenticated", "authentication required"];
 
     /// <summary>The account's balance, spend cap or subscription window is used up: it comes back by itself or by a top-up, not by retrying.</summary>
     private static readonly string[] Quota =
     [
         "billing_error", "account_on_hold", "enforced_spend_limit_reached", "spend limit",
         "insufficient balance", "sem saldo", WorkerFailures.OutOfCredit,
+        // GitHub Copilot: the weekly usage limit and a plan budget used up ("Plan: 100% used").
+        "weekly rate limit", "100% used",
     ];
 
     /// <summary>
@@ -43,6 +47,10 @@ public static partial class FailureClassifier
     [GeneratedRegex(@"\b(?:HTTP/?[\d.]*\s+|status[:=\s]+|QUOTA\s*\(|code[:=\s]+)(401|402|403|429|5\d\d)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HttpStatus();
+
+    /// <summary>GitHub Copilot: the account cannot use the model it was given or picked.</summary>
+    [GeneratedRegex(@"\bmodel\s+""?[\w.:/-]+""?\s+is not available", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ModelNotAvailable();
 
     [GeneratedRegex(@"\bretry-after-ms[""']?\s*[:=]\s*[""']?(\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RetryAfterMs();
@@ -120,7 +128,7 @@ public static partial class FailureClassifier
             || (status is "429" && reason.Contains("enforced_spend_limit", StringComparison.OrdinalIgnoreCase)
                 && ParseRetryAfter(reason) is null))
             return FailureClass.QuotaExhausted;
-        if (status is "401" or "402" or "403" || Has(reason, AuthOrBilling))
+        if (status is "401" or "402" or "403" || Has(reason, AuthOrBilling) || ModelNotAvailable().IsMatch(reason))
             return FailureClass.ProviderAuthOrBilling;
         if (status is "429" || reason.Contains("rate limit", StringComparison.OrdinalIgnoreCase))
             return FailureClass.RateLimited;
