@@ -125,7 +125,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 }
                 else if (!pooled)
                 {
-                    await connection.CloseGracefullyAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                    await connection.CloseGracefullyAsync(TimeSpan.FromSeconds(Math.Max(1, options.CloseGraceSeconds))).ConfigureAwait(false);
                 }
             }
 
@@ -301,6 +301,9 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
             }, _ct).ConfigureAwait(false);
             var sessionResp = await ReadUntilIdAsync(newId).ConfigureAwait(false)
                 ?? throw new AcpConnectionLostException("ACP agent exited before answering session/new.");
+            // A refused session (not signed in, no plan) says why; the failure classifier reads that text.
+            if (sessionResp.ValueKind == JsonValueKind.Object && sessionResp.TryGetProperty("error", out var newErr))
+                throw new InvalidOperationException($"ACP session/new failed: {newErr.GetRawText()}");
             if (sessionResp is not { ValueKind: JsonValueKind.Object } sr
                 || !sr.TryGetProperty("result", out var sres)
                 || !sres.TryGetProperty("sessionId", out var sidEl)
@@ -558,9 +561,11 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
             {
                 case "session/request_permission":
                 {
-                    var (allow, optionId) = DecidePermission(@params, realWorkDir);
+                    var (allow, optionId) = DecidePermission(@params, realWorkDir, readOnly);
                     if (!allow)
-                        state.DeniedReason ??= "ACP worker requested permission outside worktree or unsafe command.";
+                        state.DeniedReason ??= readOnly && IsEditRequest(@params)
+                            ? "ACP worker asked to change a file during a read-only task."
+                            : "ACP worker requested permission outside worktree or unsafe command.";
                     await connection.SendAsync(new
                     {
                         jsonrpc = "2.0",
@@ -709,9 +714,10 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         return full;
     }
 
-    public static (bool Allow, string OptionId) DecidePermission(JsonElement @params, string realWorkDir)
+    /// <param name="readOnly">A read-only task: requests to edit, delete or move files are rejected as well.</param>
+    public static (bool Allow, string OptionId) DecidePermission(JsonElement @params, string realWorkDir, bool readOnly = false)
     {
-        var allowed = IsInsideBoundary(@params, realWorkDir);
+        var allowed = IsInsideBoundary(@params, realWorkDir) && !(readOnly && IsEditRequest(@params));
         string? allowId = null;
         string? rejectId = null;
 
@@ -737,6 +743,13 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
             ? (true, allowId ?? "allow_once")
             : (false, rejectId ?? "reject_once");
     }
+
+    /// <summary>The tool call asks to change files (ACP tool kinds <c>edit</c>, <c>delete</c> and <c>move</c>).</summary>
+    public static bool IsEditRequest(JsonElement @params) =>
+        @params.ValueKind == JsonValueKind.Object
+        && @params.TryGetProperty("toolCall", out var tc) && tc.ValueKind == JsonValueKind.Object
+        && tc.TryGetProperty("kind", out var k) && k.ValueKind == JsonValueKind.String
+        && k.GetString() is "edit" or "delete" or "move";
 
     public static bool IsInsideBoundary(JsonElement @params, string realWorkDir)
     {

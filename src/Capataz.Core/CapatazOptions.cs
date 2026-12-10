@@ -150,6 +150,8 @@ public sealed class CapatazOptions
 
     public AntigravityOptions Antigravity { get; set; } = new();
 
+    public CopilotOptions Copilot { get; set; } = new();
+
     public Dictionary<string, AcpWorkerOptions> AcpWorkers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public List<WebhookNotifierOptions> Notifiers { get; set; } = [];
@@ -365,6 +367,30 @@ public sealed class AcpWorkerOptions
     public int CostRank { get; set; } = 20;
     public bool CheapRepair { get; set; } = true;
     public string? Description { get; set; }
+
+    /// <summary>Seconds an unpooled agent gets to exit after its input is closed, before it is killed.</summary>
+    public int CloseGraceSeconds { get; set; } = 2;
+}
+
+/// <summary>
+/// The GitHub Copilot CLI worker (<c>copilot --acp</c>, see <see cref="Workers.CopilotWorker"/>). Registered only when
+/// <see cref="Executable"/> resolves on PATH.
+/// </summary>
+public sealed class CopilotOptions
+{
+    public bool Enabled { get; set; } = true;
+    public string Executable { get; set; } = "copilot";
+
+    /// <summary>Passed as <c>--model</c>; null leaves the choice to Copilot (its "auto").</summary>
+    public string? Model { get; set; }
+
+    public int TimeoutSeconds { get; set; } = 600;
+
+    /// <summary>Per-run cap passed as <c>--max-ai-credits</c> (Copilot's minimum is 30); null = no cap.</summary>
+    public int? MaxAiCredits { get; set; }
+
+    /// <summary>Extra arguments after <c>--acp</c>.</summary>
+    public List<string> Arguments { get; set; } = [];
 }
 
 public sealed class WebhookNotifierOptions
@@ -564,7 +590,7 @@ public sealed class BudgetOptions
     public int? ClaudeCallsPerDay { get; set; }
     public int? ClaudeCallsPerWeek { get; set; }
     public double WarnFraction { get; set; } = 0.8;
-    public string[] MoneyWorkers { get; set; } = ["dsh"];
+    public string[] MoneyWorkers { get; set; } = ["dsh", "copilot"];
     public string[] SubscriptionWorkers { get; set; } = ["codex", "claude"];
 
     /// <summary>Fraction of a subscription window (0 to 1) after which the worker is treated as exhausted.</summary>
