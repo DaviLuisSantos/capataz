@@ -369,7 +369,6 @@ public sealed class JobRunner(
     {
         "codex" => o.CodexModel,
         "dsh" => o.DshModel,
-        "antigravity" => o.Antigravity.Model,
         _ => o.Model,
     };
 

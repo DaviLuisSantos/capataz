@@ -231,7 +231,7 @@ public class WorkerCatalogTests
     }
 
     [Fact]
-    public void InfersAntigravityQuotaSourceFromAgyExecutable()
+    public void AgyExecutableDoesNotInferAQuotaSource()
     {
         var options = new CapatazOptions
         {
@@ -245,8 +245,33 @@ public class WorkerCatalogTests
             },
         };
         var entry = Catalog(options).Get("antigravity");
-        Assert.Equal("antigravity", entry.QuotaSource);
+        Assert.Null(entry.QuotaSource);
         Assert.Equal("Claude", entry.QuotaScope);
+    }
+
+    [Fact]
+    public void AntigravityProfile_BecomesAnAcpWorkerOverAgyAcpWithTheProfileModel()
+    {
+        var options = new AntigravityOptions { Executable = "agy-custom", TimeoutSeconds = 120 };
+        var profile = new AntigravityProfileOptions
+            { Model = " gemini-3-pro ", CostRank = 40, CheapRepair = true, Description = "Gemini via ACP" };
+
+        var acp = AntigravityAcp.ToAcpOptions(options, profile);
+        var worker = new AcpWorker("agy-gemini", acp);
+
+        Assert.Equal("agy-custom", acp.Executable);
+        Assert.Equal(["acp"], acp.Arguments);
+        Assert.Equal("gemini-3-pro", acp.Model);
+        Assert.Equal(120, acp.TimeoutSeconds);
+        Assert.Equal(40, acp.CostRank);
+        Assert.True(acp.CheapRepair);
+        Assert.Equal("agy-custom", worker.Executable);
+        Assert.Equal("gemini-3-pro", worker.DefaultModel);
+
+        var unset = AntigravityAcp.ToAcpOptions(options, new AntigravityProfileOptions());
+        Assert.Null(unset.Model);
+        Assert.Equal(50, unset.CostRank);
+        Assert.False(unset.CheapRepair);
     }
 
     [Fact]
@@ -298,7 +323,7 @@ public class WorkerCatalogTests
         };
         var entry = WorkerDefaults.Resolve("agy-sonnet", options);
         Assert.Equal(WorkerBilling.Subscription, entry.Billing);
-        Assert.Equal("antigravity", entry.QuotaSource);
+        Assert.Null(entry.QuotaSource);
         Assert.Equal("Claude", entry.QuotaScope);
         Assert.Equal("anthropic", entry.ModelFamily);
         Assert.Contains("agy-sonnet", WorkerDefaults.KnownNames(options));
