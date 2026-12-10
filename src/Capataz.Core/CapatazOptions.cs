@@ -88,6 +88,8 @@ public sealed class CapatazOptions
 
     public LeadOptions Lead { get; set; } = new();
 
+    public AdvisorOptions Advisor { get; set; } = new();
+
     public AdmissionOptions Admission { get; set; } = new();
 
     public RepairOptions Repair { get; set; } = new();
@@ -651,6 +653,20 @@ public sealed class AdmissionOptions
 
     /// <summary>A deferred job that waited this long runs as soon as no other job is running. 0 = it waits for idle quota forever.</summary>
     public double MaxWaitHours { get; set; } = 24;
+}
+
+/// <summary>The `capataz_ask_advisor` call: a worker asks Claude Opus for advice in one read-only turn.</summary>
+public sealed class AdvisorOptions
+{
+    public bool Enabled { get; set; } = true;
+    public string Executable { get; set; } = "claude";
+    public string Model { get; set; } = "opus";
+
+    /// <summary>`--max-budget-usd` of one call; null or 0 = no cap.</summary>
+    public decimal? MaxBudgetUsd { get; set; } = 0.5m;
+
+    public int MaxTurns { get; set; } = 8;
+    public int TimeoutSeconds { get; set; } = 300;
 }
 
 public sealed class LeadOptions
