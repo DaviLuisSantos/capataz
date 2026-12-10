@@ -1,5 +1,5 @@
 // Subscription quotas as rings: the arc is what is left, the outer ring the long window and the inner one the short.
-import { antigravityUsage, budget, claudeUsage, codexUsage, workers } from './store';
+import { budget, claudeUsage, codexUsage, workers } from './store';
 import { usd2, whenAhead, whenLong, workerShort } from './fmt';
 import type { ClaudeUsageStatus, ClaudeUsageWindow, WorkerInfo } from './types';
 
@@ -81,23 +81,12 @@ function pausedWorkers(): { card: string; text: string }[] {
 function quotas(): Quota[] {
   const claude = claudeUsage.value;
   const codex = codexUsage.value;
-  const agy = antigravityUsage.value;
   const claudeWindows = claude?.windows ?? [];
   const list: Quota[] = [
     // A weekly limit of one model is listed in the card, but it is not one of the rings.
     quota('claude', 'Claude', 'Claude', 'claude', claude, claudeWindows, claudeWindows.filter((w) => !w.scope)),
     quota('codex', 'Codex', 'Codex', 'codex', codex, codex?.windows ?? []),
   ];
-  // Without Antigravity configured there are no windows and no error: nothing to show.
-  if (agy && agy.windows.length > 0) {
-    for (const scope of new Set(agy.windows.map((w) => w.scope ?? ''))) {
-      const gemini = scope.startsWith('Gemini');
-      list.push(quota(`agy:${scope}`, `Antigravity · ${scope}`, gemini ? 'agy Gem' : 'agy 3P',
-        gemini ? 'gemini' : 'thirdparty', agy, agy.windows.filter((w) => (w.scope ?? '') === scope)));
-    }
-  } else if (agy?.error) {
-    list.push(quota('agy', 'Antigravity', 'agy', 'gemini', agy, []));
-  }
   const money = moneyQuota();
   if (money) list.push(money);
   const paused = pausedWorkers();
