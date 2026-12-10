@@ -21,6 +21,15 @@ public sealed class CapatazOptions
     /// <summary>Keeps prepared verification worktrees ready to reuse.</summary>
     public bool WarmPool { get; set; } = true;
 
+    /// <summary>
+    /// Recognized .NET verification commands (only <c>dotnet build</c>/<c>dotnet test</c> chains) restore once per set of
+    /// restore inputs and then run with <c>--no-restore</c>; other commands run untouched.
+    /// </summary>
+    public bool DotnetSharedRestore { get; set; }
+
+    /// <summary>With <see cref="WarmPool"/>: recognized .NET commands build into a per-slot MSBuild ArtifactsPath.</summary>
+    public bool DotnetSlotArtifacts { get; set; }
+
     /// <summary>Runs a fast verification gate before the full one.</summary>
     public bool FastGate { get; set; } = true;
 
