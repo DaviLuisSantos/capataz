@@ -32,7 +32,38 @@ public static class JobEndpoints
         jobs.MapPost("/{id}/merge", MergeAsync);
         jobs.MapPost("/{id}/sync-base", SyncBaseAsync);
         jobs.MapPost("/{id}/subtasks/{subtaskId}/advice", AdviceAsync);
+        jobs.MapPost("/{id}/subtasks/{subtaskId}/steer", SteerAsync);
+        jobs.MapPost("/{id}/steer", SteerLatestAsync);
         return app;
+    }
+
+    /// <summary>The body of <c>POST /jobs/{id}/subtasks/{subtaskId}/steer</c>.</summary>
+    public sealed record SteerRequest(string? Text);
+
+    /// <summary>
+    /// Sends a correction to the worker of a running subtask without cancelling the job: 202 with the subtask, its task
+    /// and how the correction reaches the worker; 404 for an unknown job or subtask; 409 when the subtask is not running.
+    /// </summary>
+    private static Task<IResult> SteerAsync(
+        string id, string subtaskId, [FromBody] SteerRequest? body, SubtaskSteerer steerer, CancellationToken ct) =>
+        SteerCoreAsync(id, subtaskId, body, steerer, ct);
+
+    /// <summary>The same for the running subtask scheduled last (<c>POST /jobs/{id}/steer</c>).</summary>
+    private static Task<IResult> SteerLatestAsync(string id, [FromBody] SteerRequest? body, SubtaskSteerer steerer, CancellationToken ct) =>
+        SteerCoreAsync(id, null, body, steerer, ct);
+
+    private static async Task<IResult> SteerCoreAsync(
+        string id, string? subtaskId, SteerRequest? body, SubtaskSteerer steerer, CancellationToken ct)
+    {
+        var r = await steerer.SteerAsync(id, subtaskId, body?.Text, ct);
+        return r.Status switch
+        {
+            SteerStatus.Ok => Results.Accepted(value: new { subtaskId = r.SubtaskId, taskId = r.TaskId, method = r.Method }),
+            SteerStatus.EmptyText => Results.ValidationProblem(new Dictionary<string, string[]> { ["text"] = ["A correction text is required."] }),
+            SteerStatus.JobNotFound => JobNotFound(id),
+            SteerStatus.SubtaskNotFound => Results.Problem(statusCode: 404, title: "Subtask not found.", detail: r.Detail),
+            _ => Results.Problem(statusCode: 409, title: "Subtask not running.", detail: r.Detail),
+        };
     }
 
     /// <summary>

@@ -325,6 +325,31 @@ public class AcpCancelTests : IDisposable
     }
 
     [Fact]
+    public async Task A_correction_cancels_the_prompt_and_continues_in_the_same_session()
+    {
+        using var dir = new TempDir("capataz-acp-cancel");
+        var (exe, marker) = await CreateAgentAsync(dir.Path);
+        var worker = new AcpWorker("plain", new AcpWorkerOptions { Executable = exe });
+        var steering = new WorkerSteering();
+        string? method = null;
+
+        var result = await worker.RunAsync(dir.Path, "hang", TimeSpan.FromSeconds(60), line =>
+        {
+            if (method is null && line.Stream == OutputStream.StdOut && line.Text.Contains("\"working\""))
+                method = steering.Post("use the new API");
+            return ValueTask.CompletedTask;
+        }, CancellationToken.None, new WorkerSettings(Steering: steering));
+
+        Assert.Equal(SteerMethods.SessionCancel, method);
+        Assert.False(result.Cancelled);
+        Assert.False(result.TimedOut);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("sess-1", (await File.ReadAllTextAsync(marker)).Trim());
+        // The correction went as a new prompt of the same session, which the agent answered.
+        Assert.Equal("sess-1", FakeAcpAgent.Report(result).GetProperty("session").GetString());
+    }
+
+    [Fact]
     public async Task Timed_out_run_sends_session_cancel_before_closing_the_agent()
     {
         using var dir = new TempDir("capataz-acp-cancel");
