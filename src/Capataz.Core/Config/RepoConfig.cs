@@ -12,7 +12,8 @@ public sealed record RepoConfig(
     string? BeforeVerifyCommand = null,
     int? SetupTimeoutSeconds = null,
     IReadOnlyList<string>? TestFilePatterns = null,
-    string? FixCommand = null)
+    string? FixCommand = null,
+    IReadOnlyList<string>? CopyDirectories = null)
 {
     public const string FileName = ".capataz.json";
 

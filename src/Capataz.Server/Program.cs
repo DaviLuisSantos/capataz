@@ -43,6 +43,7 @@ var port = builder.Configuration.GetValue($"{CapatazOptions.Section}:{nameof(Cap
 builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, port));
 
 builder.Services.AddCapataz(builder.Configuration);
+builder.Services.AddCapatazTelemetry(builder.Configuration);
 builder.Services.AddProblemDetails();
 builder.Services.ConfigureHttpJsonOptions(o => CapatazJson.Apply(o.SerializerOptions));
 

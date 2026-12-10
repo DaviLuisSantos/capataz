@@ -39,6 +39,7 @@ public sealed class CliArgs
         ["no-scout"] = ["run"],
         ["advisor"] = ["stats"],
         ["repairs"] = ["stats"],
+        ["duels"] = ["stats"],
         ["now"] = ["paired"],
         ["again"] = ["paired"],
         ["help"] = ["*"],
@@ -190,6 +191,7 @@ public sealed class CliArgs
           stats [--from D] [--to D]  Usage and cost report (default: this month, UTC)
           stats --repairs            Repairs of the last days by worker and trigger: success and cost per working repair
           stats --advisor            How often the rule advisor agreed with the choices made (same period options)
+          stats --duels              Duels (two-way races on idle quota): Bradley-Terry score per worker
           paired init <file>         Write a paired set from the tested changes of the past (--name <set>)
           paired run <file>          Run every task of the set in every arm, as deferrable jobs (--now: at once;
                                      --again: also the pairs that already have a job)

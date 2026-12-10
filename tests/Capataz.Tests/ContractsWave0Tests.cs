@@ -154,7 +154,6 @@ public class ContractsWave0Tests
         Assert.True(o.WarmPool); // T21 turns the warm pool on by default.
         Assert.Empty(o.Antigravity.Profiles);
         Assert.Equal("agy", o.Antigravity.Executable);
-        Assert.Equal("claude-sonnet-5-5-low", o.Lead.Antigravity.Model);
         Assert.True(o.ClaudeWorker.StablePrefix);
         Assert.False(new AcpWorkerOptions().Pooled);
     }

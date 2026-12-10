@@ -52,7 +52,7 @@ public sealed class EventRenderer(TextWriter output)
                     + (Count(p, "mergedBranches") > 0 ? $" (merged {string.Join(", ", Strings(p, "mergedBranches"))})" : "");
             case EventTypes.WorktreeSetup:
                 return Bool(p, "succeeded")
-                    ? $"worktree setup done ({Count(p, "copiedFiles")} file(s) copied, {Duration(Long(p, "durationMs"))})"
+                    ? $"worktree setup done ({Count(p, "copiedFiles")} file(s) copied{(Count(p, "directories") > 0 ? $", {Count(p, "directories")} dir(s) cloned/copied" : "")}, {Duration(Long(p, "durationMs"))})"
                     : $"worktree setup failed: {Str(p, "error").ReplaceLineEndings(" ")}";
             case EventTypes.DependenciesSynced:
                 return Bool(p, "succeeded")
@@ -121,6 +121,8 @@ public sealed class EventRenderer(TextWriter output)
                     + (Str(p, "fromWorker") is { Length: > 0 } source ? $" {source} -> {Str(p, "toWorker")}" : "");
             case JobEventTypes.RaceStarted:
                 return $"race started: {string.Join(", ", Items(p, "contestants").Select(c => $"{Str(c, "worker")} ({Str(c, "family")})"))}";
+            case JobEventTypes.DuelRecorded:
+                return $"duel: {Str(p, "winner")} beat {Str(p, "loser")}";
             case JobEventTypes.RaceFinished:
                 return (Str(p, "winner") is { Length: > 0 } winner
                     ? $"race finished: winner {winner}"
@@ -178,6 +180,8 @@ public sealed class EventRenderer(TextWriter output)
                     : $"discarded: {string.Join(", ", Strings(p, "deleted"))}";
             case JobEventTypes.JobReviewed:
                 return $"reviewed: {Str(p, "verdict")}{(Str(p, "note") is { Length: > 0 } reviewNote ? $" - {reviewNote.ReplaceLineEndings(" ")}" : "")}";
+            case JobEventTypes.AdvisorAnswered:
+                return $"advisor asked by {Str(p, "subtaskId")}: " + (Str(p, "answer") is { Length: > 0 } ? "answered" : $"no answer - {Str(p, "error")}");
             case JobEventTypes.PlanApproved:
                 return DescribeApproval(p);
             case JobEventTypes.CriticStarted:
