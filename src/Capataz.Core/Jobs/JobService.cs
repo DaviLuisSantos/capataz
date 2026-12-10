@@ -390,7 +390,7 @@ public sealed class JobService(
         var conversationTask = ConversationBuilder.BuildAsync(store, previous?.Id, settings.ContextMaxChars, ct);
         var behindTask = remote is null ? Task.FromResult<RemoteBehind?>(null) : remote.CheckAsync(repoRoot, ct);
         var issuesTask = issueReader is null ? Task.FromResult<string?>(null) : issueReader.ReadAsync(repoRoot, cited, ct);
-        var signalsTask = advising || settings.Router.WorkerByRules ? ReadSignalsAsync(repoRoot, ct) : Task.FromResult(RouteSignals.Empty);
+        var signalsTask = advising || settings.Router.WorkerByRules || settings.Duel.Enabled ? ReadSignalsAsync(repoRoot, ct) : Task.FromResult(RouteSignals.Empty);
         await Task.WhenAll(conversationTask, behindTask, issuesTask, signalsTask).ConfigureAwait(false);
         var conversation = await conversationTask.ConfigureAwait(false);
         var behind = await behindTask.ConfigureAwait(false);
@@ -562,6 +562,20 @@ public sealed class JobService(
                 allowed = [decision.Worker];
         }
 
+        // Duel mode: a plain change that would run on one worker, while a subscription of another family has idle quota,
+        // becomes (with the chance of Duel.Rate) a two-way race. Nothing named by the request is overridden.
+        var duel = false;
+        if (settings.Duel.Enabled && !racing && !planOnly && !question && skipPlan && given is null && model is null
+            && effort is null && previous is null && !forceClaude && allowed.Count == 1)
+        {
+            var (candidates, _) = await Eligible([.. catalog.All.Select(e => e.Name)], promptTokens).ConfigureAwait(false);
+            if (DuelPlanner.Pick(settings.Duel, candidates, catalog.Get(allowed[0]), read.Quotas, Random.Shared.NextDouble()) is { } pair)
+            {
+                (race, duel, decision, escalateOnFailure) = (2, true, null, false);
+                allowed = [.. pair.Select(e => e.Name)];
+            }
+        }
+
         var testCommand = string.IsNullOrWhiteSpace(request.TestCommand) ? previous?.TestCommand : request.TestCommand.Trim();
         var buildCommand = string.IsNullOrWhiteSpace(request.BuildCommand) ? previous?.BuildCommand : request.BuildCommand.Trim();
         // A thread that started with a question has no commands to inherit: a change in it takes the project's.
@@ -604,7 +618,8 @@ public sealed class JobService(
             PromptTokens: promptTokens,
             ReproTest: reproTest,
             Scout: scout,
-            Paired: request.Paired);
+            Paired: request.Paired,
+            Duel: duel);
     }
 
     /// <summary>

@@ -655,6 +655,8 @@ public sealed class JobRunner(
             verifier, worktrees, store, options, critic, logger,
             tieJudge, new ReproChecker(worktrees, verifier, paths, logger), Random.Shared);
         var outcome = await arbiter.JudgeAsync(jobId, job, plan, result, originalPrompt, ct).ConfigureAwait(false);
+        if (job.Duel && DuelPlanner.Result(outcome.Finished) is { } duel)
+            await AppendAsync(jobId, JobEventTypes.DuelRecorded, duel).ConfigureAwait(false);
         if (outcome.WinnerId is not { } winnerId)
         {
             var summary = string.Join("; ", outcome.Finished.Entries.Select(e =>
