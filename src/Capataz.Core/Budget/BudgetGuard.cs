@@ -9,7 +9,7 @@ namespace Capataz.Core.Budget;
 
 public sealed class BudgetGuard(
     IEventStore store, IOptions<CapatazOptions> options, TimeProvider time,
-    IQuotaReservations? reservations = null, RateLimitTelemetry? telemetry = null) : IBudgetGuard
+    IQuotaReservations? reservations = null, RateLimitTelemetry? telemetry = null, IQuotaWeights? quotaWeights = null) : IBudgetGuard
 {
     private const string ExceededReason = "budget_exceeded";
     private const string WindowReason = "janela de assinatura";
@@ -84,9 +84,25 @@ public sealed class BudgetGuard(
 
         var now = time.GetUtcNow();
         var threshold = options.Value.Budget.SubscriptionWindowThreshold;
-        var utilization = Math.Max(
-            LiveUtilization(snapshot.FiveHourUtilization, snapshot.FiveHourResetsAt, now),
-            LiveUtilization(snapshot.SevenDayUtilization, snapshot.SevenDayResetsAt, now));
+        var five = LiveUtilization(snapshot.FiveHourUtilization, snapshot.FiveHourResetsAt, now);
+        var seven = LiveUtilization(snapshot.SevenDayUtilization, snapshot.SevenDayResetsAt, now);
+        // With fitted token weights, the runs in flight and this one count against the same windows.
+        if (reservations is not null && quotaWeights is not null && options.Value.Budget.QuotaWeightsFitted)
+        {
+            var held = QuotaScopes.HeldQuota(reservations, options.Value, source);
+            QuotaEstimate? own = null;
+            try
+            {
+                own = await quotaWeights.EstimateAsync(worker, ct).ConfigureAwait(false);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                // The reservations already held still count.
+            }
+            five += (held.FiveHourPoints + (own?.FiveHourPoints ?? 0)) / 100;
+            seven += (held.SevenDayPoints + (own?.SevenDayPoints ?? 0)) / 100;
+        }
+        var utilization = Math.Max(five, seven);
         if (utilization < threshold)
             return allow;
 

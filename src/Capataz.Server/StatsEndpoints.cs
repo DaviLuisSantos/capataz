@@ -15,6 +15,20 @@ public static class StatsEndpoints
         app.MapGet("/paired/candidates", (string? name, IPairedReportService paired, CancellationToken ct) =>
             paired.CandidatesAsync(string.IsNullOrWhiteSpace(name) ? "conjunto" : name.Trim(), ct));
         app.MapGet("/paired/{set}", (string set, IPairedReportService paired, CancellationToken ct) => paired.GetAsync(set, ct));
+        app.MapGet("/golden", (IGoldenService golden) =>
+            golden.Load() is { } set ? Results.Ok(set) : Results.NotFound());
+        app.MapGet("/golden/candidates", (int? limit, IGoldenService golden, CancellationToken ct) =>
+            golden.CandidatesAsync(limit is > 0 ? limit.Value : GoldenService.DefaultCandidates, ct));
+        app.MapPost("/golden/init", async (int? limit, bool? force, IGoldenService golden, CancellationToken ct) =>
+            await golden.InitAsync(limit is > 0 ? limit.Value : GoldenService.DefaultCandidates, force == true, ct) is { } result
+                ? Results.Ok(result)
+                : Results.Problem($"{golden.FilePath} already exists (curated tasks would be lost); use force to replace it.",
+                    statusCode: StatusCodes.Status409Conflict));
+        app.MapGet("/golden/report", (IGoldenService golden, CancellationToken ct) => golden.ReportAsync(ct));
+        app.MapGet("/stats/quota-weights", async (string? window, IQuotaWeights weights, CancellationToken ct) =>
+            QuotaWindows.TryParse(window, out var w)
+                ? Results.Ok(await weights.FitAsync(w, ct))
+                : Results.ValidationProblem(new Dictionary<string, string[]> { ["window"] = ["Use 5h or 7d."] }));
         app.MapGet("/stats/repairs", async (IRepairStats repairs, CancellationToken ct) => (await repairs.GetAsync(ct)).Arms);
         app.MapGet("/stats/duels", async (IDuelSource duels, IOptions<CapatazOptions> options, CancellationToken ct) =>
             DuelReport.Build(await duels.ResultsAsync(ct), options.Value.Duel.Smoothing));

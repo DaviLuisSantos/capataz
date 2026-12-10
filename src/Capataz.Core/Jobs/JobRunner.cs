@@ -54,7 +54,8 @@ public sealed class JobRunner(
     TaskEventHub? hub = null,
     IRepoMemoryStore? memory = null,
     IRaceTieJudge? tieJudge = null,
-    CodexAppServerClient? codexThreads = null)
+    CodexAppServerClient? codexThreads = null,
+    ILeadExplorer? explorer = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -92,6 +93,9 @@ public sealed class JobRunner(
         Conversation? conversation)
     {
         IReadOnlyList<string> completed = resume?.Succeeded ?? [];
+        // Subtasks started while the lead streamed the plan and kept by it; handed to the scheduler, or stopped below.
+        var early = new List<EarlySubtask>();
+        var earlyHanded = false;
         try
         {
             if (job.GitSync is not null)
@@ -133,7 +137,8 @@ public sealed class JobRunner(
 
             // What earlier jobs learned about the repository; read while the plan is made. Never throws.
             var memoryTask = MemoryAsync(work, ct);
-            var plan = resume?.Plan ?? await PlanAsync(jobId, work, context, memoryTask, ct).ConfigureAwait(false);
+            var plan = resume?.Plan
+                ?? await PlanAsync(jobId, work, context, memoryTask, ct, resume is null ? early : null).ConfigureAwait(false);
             if (plan is null)
                 return; // plan.rejected and job.failed are already written
 
@@ -147,7 +152,7 @@ public sealed class JobRunner(
             var result = await scheduler.RunAsync(
                 jobId, job.Question ? plan : await WithCitedIssuesAsync(job, plan, ct).ConfigureAwait(false),
                 work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context,
-                await memoryTask.ConfigureAwait(false)).ConfigureAwait(false);
+                await memoryTask.ConfigureAwait(false), StartedEarly()).ConfigureAwait(false);
             completed = result.Completed;
             if (job.Question)
                 await DeleteSubtaskBranchesAsync(jobId, job.RepoPath, plan).ConfigureAwait(false);
@@ -181,8 +186,18 @@ public sealed class JobRunner(
         }
         finally
         {
+            // Early subtasks the scheduler never got (the job stopped between the plan and the run) must not keep running.
+            if (!earlyHanded)
+                foreach (var started in early)
+                    await started.StopAsync().ConfigureAwait(false);
             // The Codex threads kept for this job's runs are not continued by any other job.
             codexThreads?.ForgetSession(jobId);
+        }
+
+        IReadOnlyCollection<EarlySubtask>? StartedEarly()
+        {
+            earlyHanded = true;
+            return early.Count == 0 ? null : early;
         }
     }
 
@@ -217,8 +232,30 @@ public sealed class JobRunner(
     }
 
     /// <summary>Returns the validated plan, or null after writing plan.rejected and job.failed.</summary>
+    /// <param name="early">
+    /// Receives the subtasks started while the plan was streamed and kept by the final plan (see
+    /// <see cref="LeadOptions.StreamPlan"/>); null = the plan is not streamed.
+    /// </param>
     private async Task<Plan?> PlanAsync(
-        string jobId, JobCreated job, string? context, Task<string?> memoryTask, CancellationToken ct)
+        string jobId, JobCreated job, string? context, Task<string?> memoryTask, CancellationToken ct,
+        List<EarlySubtask>? early = null)
+    {
+        // Subtasks started early by the attempt under way; the final plan keeps or discards them.
+        var live = new List<EarlySubtask>();
+        try
+        {
+            return await PlanCoreAsync(jobId, job, context, memoryTask, ct, early, live).ConfigureAwait(false);
+        }
+        catch
+        {
+            await DiscardEarlyAsync(jobId, job.RepoPath, live, EarlyDiscardReasons.Stopped).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task<Plan?> PlanCoreAsync(
+        string jobId, JobCreated job, string? context, Task<string?> memoryTask, CancellationToken ct,
+        List<EarlySubtask>? early, List<EarlySubtask> live)
     {
         // A race does not ask the lead: every contestant gets the whole request.
         if (job.Race is > 1)
@@ -270,6 +307,31 @@ public sealed class JobRunner(
         var memoryBlock = memoryTask.Result;
         var (workers, workerSignals) = workersTask.Result;
         await using var checkout = checkoutTask.Result;
+        // With StreamPlan, root subtasks start while the lead writes the plan (a question or a plan to approve runs nothing).
+        var streamPlan = early is not null && options.Value.Lead.StreamPlan && !job.Question && !job.PlanOnly;
+
+        async Task StartEarlyAsync(Subtask streamed, int attempt, long elapsedMs, int known)
+        {
+            try
+            {
+                var subtask = await WithCitedIssuesAsync(job, streamed, ct).ConfigureAwait(false);
+                await AppendAsync(jobId, JobEventTypes.PlanEarlyDispatched, new EarlySubtaskDispatched(attempt, streamed, elapsedMs))
+                    .ConfigureAwait(false);
+                live.Add(scheduler.StartEarly(
+                    jobId, subtask, streamed, job, options.Value.SubtaskTimeoutSeconds, attempt, elapsedMs, known, ct,
+                    context, memoryBlock));
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // The subtask then starts with the final plan, as without streaming.
+                logger.LogWarning(ex, "Job {JobId}: could not start subtask {Subtask} early", jobId, streamed.Id);
+            }
+        }
+
+        // The explorer arm of the trial: a read-only run in the lead's checkout, whose handoff goes into the lead prompt.
+        var explorerHandoff = job.ExplorerTrial is { Arm: ExplorerTrial.Explorer } trial
+            ? await ExploreAsync(jobId, job, checkout.Directory, trial.Worker, repoMap, ct).ConfigureAwait(false)
+            : null;
 
         // Running out of turns gets one extra attempt per job, told to answer without exploring.
         var replanned = false;
@@ -291,6 +353,22 @@ public sealed class JobRunner(
 
             await AppendAsync(jobId, JobEventTypes.PlanRequested, new PlanRequested(attempt, active.Name, lean, previousError, choice.Route)).ConfigureAwait(false);
 
+            var clock = Stopwatch.StartNew();
+            var onLine = LeadLineSink(jobId, quietDeltas: streamPlan);
+            if (streamPlan)
+            {
+                var picker = new EarlySubtaskPicker(workers);
+                var sink = onLine;
+                var number = attempt;
+                onLine = async line =>
+                {
+                    if (sink is not null)
+                        await sink(line).ConfigureAwait(false);
+                    foreach (var subtask in picker.Feed(line))
+                        await StartEarlyAsync(subtask, number, clock.ElapsedMilliseconds, Math.Max(2, picker.Started)).ConfigureAwait(false);
+                };
+            }
+
             LeadResult result;
             try
             {
@@ -298,7 +376,7 @@ public sealed class JobRunner(
                     new LeadRequest(
                         checkout.Directory, leadPrompt, workers, job.BuildCommand, outOfTurns ? null : previousError,
                         choice.Route.Model, repoMap, job.PriorFailure, workerSignals, ReproTest: job.ReproTest,
-                        OnLine: LeadLineSink(jobId), Memory: memoryBlock, OutOfTurns: outOfTurns),
+                        OnLine: onLine, Memory: memoryBlock, OutOfTurns: outOfTurns, Explorer: explorerHandoff),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -314,6 +392,7 @@ public sealed class JobRunner(
 
             if (result.Plan is null)
             {
+                await DiscardEarlyAsync(jobId, job.RepoPath, live, EarlyDiscardReasons.PlanInvalid).ConfigureAwait(false);
                 previousError = result.Error ?? "the lead returned no plan";
                 if (result.HitMaxTurns && !replanned && options.Value.Lead.ReplanOnMaxTurns)
                 {
@@ -328,10 +407,24 @@ public sealed class JobRunner(
             var validation = PlanValidator.Validate(result.Plan, workers);
             if (validation.IsValid && validation.Plan is { } valid)
             {
+                var kept = new List<EarlySubtask>();
+                foreach (var started in live)
+                {
+                    if (EarlyDiscardReasons.Verdict(started.Subtask, valid) is { } why)
+                        await DiscardEarlyAsync(jobId, job.RepoPath, [started], why).ConfigureAwait(false);
+                    else
+                        kept.Add(started);
+                }
+                live.Clear();
+                early?.AddRange(kept);
+                var firstMs = kept.Count > 0 ? kept.Min(k => k.ElapsedMs) : clock.ElapsedMilliseconds;
                 await AppendAsync(jobId, JobEventTypes.PlanCreated,
-                    new PlanCreated(attempt, valid, validation.AddedDependencies, attempts, cacheKey)).ConfigureAwait(false);
+                    new PlanCreated(attempt, valid, validation.AddedDependencies, attempts, cacheKey,
+                        EarlySubtasks: kept.Count > 0 ? kept.Select(k => k.Subtask.Id).ToList() : null,
+                        FirstSubtaskMs: firstMs)).ConfigureAwait(false);
                 return valid;
             }
+            await DiscardEarlyAsync(jobId, job.RepoPath, live, EarlyDiscardReasons.PlanInvalid).ConfigureAwait(false);
             previousError = string.Join("; ", validation.Errors);
         }
 
@@ -339,6 +432,49 @@ public sealed class JobRunner(
         await AppendAsync(jobId, JobEventTypes.PlanRejected, new PlanRejected(reason, attempts)).ConfigureAwait(false);
         await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"plan rejected: {reason}", [])).ConfigureAwait(false);
         return null;
+    }
+
+    /// <summary>
+    /// Stops subtasks started early, deletes their branches and writes plan.early_discarded for each; empties the list.
+    /// A branch that cannot be deleted is only logged.
+    /// </summary>
+    private async Task DiscardEarlyAsync(string jobId, string repo, List<EarlySubtask> started, string reason)
+    {
+        foreach (var handle in started)
+        {
+            await handle.StopAsync().ConfigureAwait(false);
+            var branch = JobScheduler.BranchName(jobId, handle.Subtask.Id);
+            // The branch must be gone before the final plan's run of the same subtask creates it again. Another git command
+            // on the repository (the other subtasks, the cancelled task's own cleanup) can hold a ref lock for a moment, and
+            // `git branch -D` then fails without throwing: a few tries are made.
+            for (var tries = 1; ; tries++)
+            {
+                try
+                {
+                    await worktrees.DeleteBranchAsync(repo, branch, CancellationToken.None).ConfigureAwait(false);
+                    if (!await worktrees.BranchExistsAsync(repo, branch, CancellationToken.None).ConfigureAwait(false))
+                        break;
+                }
+                catch (Exception ex) when (tries < 5)
+                {
+                    logger.LogDebug(ex, "Job {JobId}: deleting the branch {Branch} failed; trying again", jobId, branch);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Job {JobId} could not delete the branch {Branch} of an early subtask", jobId, branch);
+                    break;
+                }
+                if (tries >= 5)
+                {
+                    logger.LogWarning("Job {JobId} could not delete the branch {Branch} of an early subtask", jobId, branch);
+                    break;
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(200 * tries)).ConfigureAwait(false);
+            }
+            await AppendAsync(jobId, JobEventTypes.PlanEarlyDiscarded, new EarlySubtaskDiscarded(handle.Attempt, handle.Subtask.Id, reason))
+                .ConfigureAwait(false);
+        }
+        started.Clear();
     }
 
     /// <summary>
@@ -370,6 +506,30 @@ public sealed class JobRunner(
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Job {JobId}: could not look for a plan to reuse", jobId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The rendered handoff of the explorer for the lead prompt; null without an explorer, when it fails (recorded as its
+    /// scout.finished) or when it says nothing. Never fails the job.
+    /// </summary>
+    private async Task<string?> ExploreAsync(
+        string jobId, JobCreated job, string directory, string worker, string? repoMap, CancellationToken ct)
+    {
+        if (explorer is null)
+            return null;
+        try
+        {
+            var handoff = await explorer.ExploreAsync(jobId, job, directory, worker, repoMap, ct).ConfigureAwait(false);
+            if (handoff is null)
+                return null;
+            var text = ExplorerHandoffFormat.Render(handoff, options.Value.Lead.ExplorerMaxHandoffChars);
+            return string.IsNullOrWhiteSpace(text) ? null : text;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Job {JobId}: the explorer failed; the lead plans without it", jobId);
             return null;
         }
     }
@@ -443,13 +603,19 @@ public sealed class JobRunner(
     /// Publishes each stdout line of the lead as worker.output and, when it is a tool call, as worker.activity, on the
     /// job's live stream with the subtask id "lead". Null without a hub. A new sink per attempt: the parser keeps the step.
     /// </summary>
-    private Func<string, ValueTask>? LeadLineSink(string jobId)
+    /// <param name="quietDeltas">
+    /// Leaves out the <c>stream_event</c> lines of <c>--include-partial-messages</c>: they are chunks of messages that also
+    /// arrive whole.
+    /// </param>
+    private Func<string, ValueTask>? LeadLineSink(string jobId, bool quietDeltas = false)
     {
         if (hub is null)
             return null;
         var activities = new WorkerActivityParser();
         return line =>
         {
+            if (quietDeltas && line.StartsWith("{\"type\":\"stream_event\"", StringComparison.Ordinal))
+                return ValueTask.CompletedTask;
             try
             {
                 var now = DateTimeOffset.UtcNow;
@@ -627,6 +793,10 @@ public sealed class JobRunner(
 
         return plan with { Subtasks = subtasks };
     }
+
+    /// <summary>One subtask with the text of the issues it cites, as the plan overload does.</summary>
+    private async Task<Subtask> WithCitedIssuesAsync(JobCreated job, Subtask subtask, CancellationToken ct) =>
+        (await WithCitedIssuesAsync(job, new Plan([subtask]), ct).ConfigureAwait(false)).Subtasks[0];
 
     /// <summary>The job's prompt followed by the earlier conversation, for the lead and the integration repair.</summary>
     private static string WithConversation(string prompt, string? context) =>

@@ -280,6 +280,9 @@ public sealed class InteractiveSession(
                     stdout.WriteLine($"Job {cancelId}: cancelamento pedido.");
                 }
                 break;
+            case "corrigir" or "steer":
+                await SteerAsync(arg).ConfigureAwait(false);
+                break;
             case "jobs":
                 Reports.WriteJobList(stdout, await client.ListJobsAsync(20, CancellationToken.None).ConfigureAwait(false));
                 break;
@@ -306,6 +309,7 @@ public sealed class InteractiveSession(
         stdout.WriteLine("  /merge [id]       faz o merge da integracao na branch atual do repositorio (so quando voce pede)");
         stdout.WriteLine("  /descartar [id]   apaga as branches do job");
         stdout.WriteLine("  /cancelar [id]    cancela um job em andamento");
+        stdout.WriteLine("  /corrigir [@sub] <texto>  corrige o rumo do worker em andamento do ultimo job, sem cancelar");
         stdout.WriteLine("  /planejar [texto] forca o lead a planejar o proximo pedido");
         stdout.WriteLine("  /pergunta [texto] o proximo pedido e uma pergunta (so leitura, responde na tela)");
         stdout.WriteLine("  /alterar [texto]  o proximo pedido e uma alteracao (sem /pergunta nem /alterar, o servidor decide)");
@@ -329,6 +333,45 @@ public sealed class InteractiveSession(
         if (id is null)
             stderr.WriteLine($"/{command} precisa de um id de job (ainda nao ha um job nesta sessao).");
         return id;
+    }
+
+    /// <summary>/corrigir [@subtarefa] texto: corrects the running worker of the session's last job.</summary>
+    private async Task SteerAsync(string? arg)
+    {
+        var (subtask, text) = ParseSteer(arg);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            stderr.WriteLine("Uso: /corrigir [@subtarefa] <texto>, ex.: /corrigir use a API nova em vez da antiga");
+            return;
+        }
+        if (_lastJobId is not { } jobId)
+        {
+            stderr.WriteLine("/corrigir precisa de um job em andamento nesta sessao.");
+            return;
+        }
+
+        var result = await client.SteerAsync(jobId, subtask, text, CancellationToken.None).ConfigureAwait(false);
+        var sub = result.TryGetProperty("subtaskId", out var s) ? s.GetString() : subtask;
+        var how = result.TryGetProperty("method", out var m) ? m.GetString() : null;
+        stdout.WriteLine($"Correcao enviada para {sub}: " + how switch
+        {
+            "turn_interrupt" => "o turno foi interrompido e segue com a correcao.",
+            "session_cancel" => "o prompt foi cancelado e segue com a correcao.",
+            "restart" => "o worker recomeca na mesma worktree com a correcao, mantendo o que ja fez.",
+            _ => "enviada.",
+        });
+    }
+
+    /// <summary>Splits "@sub texto" into the subtask and the text; without "@" the subtask is null.</summary>
+    public static (string? Subtask, string? Text) ParseSteer(string? arg)
+    {
+        if (string.IsNullOrWhiteSpace(arg))
+            return (null, null);
+        arg = arg.Trim();
+        if (!arg.StartsWith('@'))
+            return (null, arg);
+        var parts = arg[1..].Split([' ', '\t'], 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return (parts.Length > 0 ? parts[0] : null, parts.Length > 1 ? parts[1] : null);
     }
 
     private async Task StatusAsync(string? arg)

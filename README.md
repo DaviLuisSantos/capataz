@@ -24,12 +24,14 @@ dotnet run --project src/Capataz.Server -c Release -- serve
 The server project is the same binary as the CLI, so running it from source needs the `serve` argument: without
 arguments in a terminal it opens the interactive CLI session instead (see "Conversation UI" below).
 
-The server listens on `http://127.0.0.1:5317` only (loopback, whatever `--urls` says).
+The server listens on `http://127.0.0.1:5317` only (loopback, whatever `--urls` says), unless remote mode is on
+(see "Remote access" below).
 Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `Capataz:Port` | `5317` | Loopback port |
+| `Capataz:Remote:Listen` | off | Extra address for other machines, e.g. `0.0.0.0:5317`, `[::]:5317` or the address of one interface; requests not from loopback then need the access token (see "Remote access") |
 | `Capataz:MaxConcurrency` | `6` | Tasks running at once; capped at startup by the free RAM when `AutoConcurrency` is on (a DSH worker uses ~1.3 GB, a Codex run ~1 GB) |
 | `Capataz:MaxConcurrentVerifications` | `3` | Build/test verifications at once across tasks, repairs and integration (`0` = no limit); waiting for a slot does not count against the timeout |
 | `Capataz:AutoConcurrency` | `true` | Limit `MaxConcurrency` to `(free RAM - ConcurrencyReserveMb) / ConcurrencyPerWorkerMb` (minimum 1) |
@@ -50,10 +52,60 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 | `Capataz:InterruptGraceSeconds` | `5` | On cancel or timeout a process is interrupted (Ctrl+C / SIGINT) and given this long to exit by itself before its tree is killed (`0` = kill at once) |
 | `Capataz:CircuitBreaker:QuotaExhaustedMaxSeconds` | `18000` | Upper bound of the circuit opening after a quota exhaustion (the cooldown is the reset time the provider reported, never longer than this) |
 | `Capataz:Budget:SubscriptionWindowThreshold` | `0.95` | Fraction of a subscription window (5 h / weekly) above which the budget guard stops routing to that worker |
+| `Capataz:Budget:QuotaWeights` | `off` | `fitted`: a Claude run in flight holds the share of the 5 h and 7 d windows its tokens are expected to use (see "Quota weights by token kind"); the budget guard and the router's paced quota count it |
+| `Capataz:Budget:QuotaWeightsMinSamples` | `20` | Usable samples (Claude calls with a quota delta and no concurrent call) below which the token weights are not fitted |
+| `Capataz:Golden:AlertDropPoints` | `10` | Approval drop, in percentage points against the previous run, from which `capataz golden report` warns and exits 1 |
 
 Data directory layout: `capataz.db` (event log), `logs/{taskId}.jsonl` (raw worker stdout),
 `logs/{taskId}.stderr.log`, `worktrees/{taskId}` and `verify/{taskId}` (both removed when the task ends), and
 `qworktrees/{hash}` (the shared question worktree of each repository, kept between runs).
+
+### Remote access
+
+Off by default. To send tasks from another machine, set `Capataz:Remote:Listen` (for example in
+`<data>/config.json`: `{"Capataz": {"Remote": {"Listen": "100.64.0.5:5317"}}}`) and restart the server. It keeps
+listening on loopback and also listens on that address (`0.0.0.0:<Port>` or `[::]:<Port>` replaces the loopback
+binding, which it covers).
+
+- **Token.** Every request that does not come from loopback must carry the access token, a random 32-byte value
+  (base64url) created on first use in `<data>/remote-token` (mode `0600` on Linux/macOS; on Windows the data
+  directory is in the user profile). Without it, or with a wrong one, the answer is `401`. Loopback requests need no
+  token. On the server machine, `capataz remote token` prints it and `capataz remote token --rotate` replaces it;
+  the running server picks up the new token at once and the old one stops working.
+- **CLI and MCP.** On the other machine set `CAPATAZ_URL=http://<server>:5317` and `CAPATAZ_TOKEN=<token>`; both are
+  sent with every request (`Authorization: Bearer <token>`), including `capataz mcp`. Any other client does the same.
+- **Web UI.** Open `http://<server>:5317/?token=<token>` once: the server answers with a cookie (`HttpOnly`,
+  `SameSite=Strict`, 30 days, `Secure` over HTTPS) and redirects to the same address without the token. Live
+  updates (SSE) use the cookie too. Rotating the token logs the browser out.
+- **Paths.** `repoPath` and every other path are paths of the server machine; nothing is synced between machines.
+  Picking a folder in the Web UI (`/ui/folders`, `/ui/pick-folder`, `/ui/repositories`) stays local-only.
+- **DNS rebinding.** A loopback connection addressed to a name other than `localhost`/`127.0.0.1`/`[::1]` is still
+  answered `421` unless it carries the token (as a local reverse proxy would); with remote mode off, everything that
+  is not loopback is answered `421`.
+
+Prefer a private network or a tunnel to exposing plain HTTP: Tailscale or WireGuard (listen on the tunnel address,
+e.g. `100.x.y.z:5317`), or SSH port forwarding, which needs no remote mode at all since the request arrives on
+loopback (`ssh -L 5317:127.0.0.1:5317 server`, then `CAPATAZ_URL=http://127.0.0.1:5317` with no token). The token
+travels in clear over HTTP. There is no TLS code of its own: for HTTPS, add an endpoint with your certificate through
+Kestrel's standard configuration (here the plain endpoint stays on loopback, and `Remote:Listen` set to it only turns
+remote mode on; keep the certificate password in the environment, `Kestrel__Endpoints__Https__Certificate__Password`):
+
+```json
+{
+  "Kestrel": {
+    "Endpoints": {
+      "Https": {
+        "Url": "https://0.0.0.0:5318",
+        "Certificate": { "Path": "C:/certs/capataz.pfx" }
+      }
+    }
+  },
+  "Capataz": { "Remote": { "Listen": "127.0.0.1:5317" } }
+}
+```
+
+Any endpoint configured this way gets the same rules: requests from other machines need the token, and remote mode
+must be on (`Remote:Listen` set) for them to be accepted.
 
 ## API
 
@@ -146,7 +198,17 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    and lead model) reuses that job's plan instead of calling the lead: `plan.created` then has `reusedFrom` (the job
    id) and no lead attempts, so the stats count no lead call. A plan whose job failed is not reused.
    The validator checks ids, dependencies, cycles and allowed workers, and **adds a dependency** between two
-   subtasks that declare the same file (reported in `addedDependencies`).
+   subtasks that declare the same file (reported in `addedDependencies`). `plan.created` has `firstSubtaskMs`: the time
+   from the start of the accepted lead attempt until its first subtask could start.
+   With `Lead:StreamPlan` (off by default), the Claude lead streams its structured output (`--include-partial-messages`)
+   and Capataz reads the plan while it is written: a **root** subtask (no `dependsOn`, valid on its own, sharing no file
+   with an earlier subtask) starts as soon as its JSON object closes (`plan.early_dispatched`), provided the plan
+   already said `atomic: false` and a second subtask has begun. When the final plan arrives, an early subtask it has
+   unchanged and still a root keeps running (`plan.created` lists it in `earlySubtasks`); one it changed, dropped or made
+   wait, or every early one when the attempt gives no valid plan, is cancelled and its branch deleted
+   (`plan.early_discarded` with `changed`, `vanished`, `not_root`, `whole_job` or `plan_invalid`). Questions and
+   `planOnly` jobs never start early. The trade-off: a discarded subtask's worker time is spent for nothing, so it pays off
+   when leads rarely revise subtasks they already wrote.
 2. `planOnly: true` stops there (`job.completed` with `planOnly`, job status `planned`).
 3. Otherwise every subtask whose dependencies succeeded starts. Its branch is
    `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its
@@ -165,6 +227,15 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
 | `GET` | `/jobs/{id}` | State, folded from the events (404 if unknown) |
 | `GET` | `/jobs/{id}/events` | SSE of the whole job: its own events plus every subtask's task events and live worker output |
 | `POST` | `/jobs/{id}/cancel` | `202` cancelling, `200` cancelled before start, `409` already finished, `404` unknown |
+| `POST` | `/jobs/{id}/subtasks/{sid}/steer` | Body `{ text }`: corrects the running worker without cancelling the job (`/corrigir`). `202 { subtaskId, taskId, method }`, `409` subtask not running, `404` unknown job or subtask. `POST /jobs/{id}/steer` targets the running subtask scheduled last |
+
+**Correcting a running worker (`/corrigir`).** Codex through the app-server gets `turn/interrupt` and then a new
+`turn/start` with the correction on the same thread (`method: "turn_interrupt"`); an ACP worker gets `session/cancel`
+and a new `session/prompt` in the same session (`"session_cancel"`); any other worker is stopped and runs the same
+subtask again in the same worktree, keeping what it already changed, with the original prompt plus a
+"Correction from the user:" section (`"restart"`). Each correction writes `subtask.steered` (text and method).
+Web UI and `capataz chat`: `/corrigir <text>` (or `/corrigir @<subtask> <text>`); CLI: `capataz steer <jobId>
+[--subtask <sid>] "<text>"`; MCP: `capataz_steer_job`.
 
 The job state has `status` (`planning`, `planned`, `running`, `completed`, `failed`, `cancelled`), `plan`,
 `addedDependencies`, `planAttempts`, `subtasks[]` (`status`: `pending`, `queued`, `running`, `verifying`,
@@ -174,7 +245,8 @@ The job state has `status` (`planning`, `planned`, `running`, `completed`, `fail
 and `behind` (see "Conversation context", "Partial delivery" and "Remote behind warning"; the items of `GET /jobs` have
 the last three too).
 
-**Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.replan`, `plan.created`, `plan.rejected`,
+**Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.replan`, `plan.early_dispatched`,
+`plan.early_discarded`, `plan.created`, `plan.rejected`,
 `subtask.scheduled`, `subtask.skipped` and one terminal `job.completed` / `job.failed` / `job.cancelled`.
 Each subtask also writes the usual task events (`task.created` ... `task.completed`) in its own stream, tagged
 with `jobId` and `subtaskId`. `worker.finished` carries `estimatedCostUsd` (DSH, from the price table).
@@ -202,6 +274,8 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Lead:MaxBudgetUsd` | `2.00` | `--max-budget-usd` of one planning call (null or 0 = no cap). Plans cost US$ 0.05 to 0.50 on Sonnet, so it only stops a runaway call |
 | `Capataz:Lead:ReusePlans` | `true` | Reuses the plan of an earlier job with the same request, repository, base commit, schema version, allowed workers and lead model (`plan.created` with `reusedFrom`) |
 | `Capataz:Lead:ReusePlanDays` | `7` | How far back a plan can be reused from |
+| `Capataz:Lead:Primer` | `false` | Claude lead only: send the stable part of the prompt (rules, format, repository map) once in a persisted primer session per commit and flags, and fork it (`--resume <id> --fork-session`) for each plan, so the prefix is read from the prompt cache. Measured on 10/12/2026: a fork read 49 056 cached tokens and wrote 22, while a fresh call with the same text wrote 25 487. The job that creates the primer pays for it; a lost session falls back to a plain call |
+| `Capataz:Lead:PrimerTtlMinutes` | `50` | How long a primer is reused; keep it under the prompt-cache lifetime |
 | `Capataz:Lead:Provider` | `claude` | `claude` or `codex` (the lead can be Codex CLI, read-only, strict output schema) |
 | `Capataz:Lead:Fallback` | `codex` | Lead used when the budget refuses the Claude call; unset = no fallback |
 | `Capataz:Lead:CodexModel` | unset | Passed as `-m` to the Codex lead |
@@ -209,14 +283,27 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Lead:RepoMapMaxChars` | `12000` | Size limit of the map (cut with `... (+N files)`) |
 | `Capataz:Lead:RepoMapSymbols` | `true` | When the file list fits, adds a "Public symbols" outline (C#, TS/JS, Python, Go, Rust): per file, one line per public declaration with its signature (body cut, one line, at most 160 chars; C# also lists public methods). Files are ranked by how often other files cite them; a file whose signatures do not fit the remaining budget falls back to its symbol names only |
 | `Capataz:Lead:AutoSkipPlan` | `true` | With the router disabled, a local classifier decides whether to skip the plan when the request does not say |
+| `Capataz:Lead:PlanSkipSignals` | `false` | Adds two signals to the plan-skip classifier: a known project (at least `KnownProjectMinJobs` approved jobs in the last `KnownProjectDays` days) and a request that adds no dependency. On: a short change skips the plan only when both also fire, and then even when `Router:PlanForCheapWorkers` would plan it. The signals are recorded either way in `decision.planSignals` |
+| `Capataz:Lead:KnownProjectMinJobs` | `5` | Approved (completed) change jobs a repository needs to count as known |
+| `Capataz:Lead:KnownProjectDays` | `90` | How far back approved jobs count |
+| `Capataz:Lead:Explorer` | unset | Worker (e.g. `codex`) of a read-only exploration before the lead of a planned job; its handoff goes into the lead prompt. Unset = off |
+| `Capataz:Lead:ExplorerTrialRate` | `1` | Share (0 to 1) of the planned jobs that run the explorer, drawn and recorded in `explorerTrial` (1 = always, 0 = never) |
+| `Capataz:Lead:ExplorerTimeoutSeconds` | `240` | Time limit of the explorer run |
+| `Capataz:Lead:ExplorerMaxHandoffChars` | `4000` | Longest explorer handoff put into the lead prompt |
 | `Capataz:Lead:EscalateSkipPlanFailures` | `true` | A failed job without plan (with `escalateOnFailure`) is rerun as a planned job |
 | `Capataz:Lead:TimeoutSeconds` | `300` | Time limit of one planning call |
+| `Capataz:Lead:StreamPlan` | `false` | Starts root subtasks while the Claude lead is still writing the plan, and reconciles them with the final plan (`plan.early_dispatched`, `plan.early_discarded`; see the job flow) |
 
 **Cheaper lead.** Planning is most of a job's cost, so the lead defaults to Sonnet with medium effort, and Opus is
 used only for retries. With `Provider = claude`, `Fallback = codex` keeps jobs planning when the Claude budget refuses
 the call (`plan.requested` records which lead ran). With the router disabled, the classifier (`AutoSkipPlan`) skips the
 plan for short, single-action requests (up to 300 characters, no list markers, no broad-change words such as rename, refactor,
-migrate, "whole project", "and then", at most 2 files cited). A change job skipped this way, run directly by the
+migrate, "whole project", "and then", at most 2 files cited). With `PlanSkipSignals` on, it also needs a known
+project (enough approved jobs in the repository, counted from the event log and cached for 5 minutes) and a request that
+adds no dependency (`npm i`, `dotnet add package`, `pip install`, "add the X library", "adicionar dependência"...); the
+same three signals then let a change routed to a cheap worker run without the plan the cheap-worker rule would add. Every
+routed change records the signals (`decision.planSignals`: `shortPrompt`, `knownProject`, `approvedJobs`,
+`noNewDependency`), so the lead trial (`Router:PlanTrialRate`) measures them before the option is turned on. A change job skipped this way, run directly by the
 router, or sent with `skipPlan: true` and `escalateOnFailure: true`, that fails is escalated: Capataz creates a new planned job linked to it
 (`escalatedTo` / `escalatedFrom`), passing the failure reason and the last output lines to the lead. When the router
 had chosen the workers, the new job uses the default ones (`dsh`, `codex`) without its model or effort.
@@ -322,6 +409,7 @@ is packed or published yet.
 | `stats --advisor [--from --to]` | Agreement of the rule advisor with the choices made (see "Rule advisor") |
 | `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists; for claude, `claude auth status` when the CLI has it: logged in or not, method and plan, never the account) |
 | `stop` | `POST /admin/stop` |
+| `desktop [--job <id>] [--hotkey <keys>] [--tray]` | Opens the desktop app (Windows; see "Desktop app") |
 
 `--include-uncommitted` snapshots tracked and untracked (not ignored) files into a temporary commit built with a
 temporary index, without touching your worktree, index or branches.
@@ -567,7 +655,7 @@ or change request receives the earlier conversation (see "Conversation context")
 Screenshots: [`docs/ui/conversa-vazia.png`](docs/ui/conversa-vazia.png), [`docs/ui/conversa-fio.png`](docs/ui/conversa-fio.png).
 
 **Budget** (`Capataz:Budget`, no limit by default): `MonthlyMoneyUsd` (workers and leads in `MoneyWorkers`, default
-`dsh`; a paid lead adds to the spend but is never refused by it),
+`dsh` and `copilot`; a paid lead adds to the spend but is never refused by it),
 `ClaudeCallsPerDay`, `ClaudeCallsPerWeek` (router, lead and Claude worker calls), `WarnFraction` (0.8). At the money limit a paid worker is swapped for
 the first allowed `SubscriptionWorkers` entry (`budget.blocked`, `swapped`) or refused (`budget_exceeded`). At a
 Claude-call limit the lead and the rung 2 escalation are refused unless the job has `forceClaude`; the money limit
@@ -628,21 +716,8 @@ stdout. Tokens are read only from Antigravity's `stream-json` events (the `resul
 the run ends before it); cost is not read, and Capataz adds no sandbox of its own. A run that neither changes a file nor
 answers fails with the last 5 lines of stderr in the reason.
 
-Example with GitHub Copilot CLI (illustrative: not run against the real CLI, so check the flags of your version):
-
-```json
-{
-  "Capataz": {
-    "Workers": {
-      "copilot": {
-        "Description": "flat subscription. For ordinary changes.",
-        "CostRank": 30,
-        "Command": { "Executable": "copilot", "Args": ["--allow-all-tools", "--model={model}"], "PromptOnStdin": true }
-      }
-    }
-  }
-}
-```
+GitHub Copilot CLI needs no `Command` worker: it is built in (see "GitHub Copilot worker" below). A `Command` worker
+named `copilot` replaces the built-in one.
 
 Google Antigravity is not run through a `Command` worker: wrapping `agy -p` in a third-party app is not supported on
 consumer plans. Configure it with `Capataz:Antigravity:Profiles`, which runs `agy acp` (see "Antigravity profiles"
@@ -714,6 +789,8 @@ Usage and cost come from the event log. The period defaults to the current month
 |---|---|---|
 | `capataz stats [--from D] [--to D]` | `GET /stats?from=&to=` | Requests and approval; totals by role, worker and day; lead and routes |
 | `capataz stats --advisor [--from D] [--to D]` | `GET /stats/advisor?from=&to=` | Advisor agreement (see "Rule advisor") |
+| `capataz stats --quota-weights [--window 5h\|7d]` | `GET /stats/quota-weights?window=` | Token weights of the Claude quota by NNLS (see "Quota weights by token kind") |
+| `capataz golden init\|run\|report` | `POST /golden/init`, `GET /golden`, `GET /golden/report` | Golden set (see "Golden set") |
 | `capataz review <id> <verdict> [--note T]` | `POST /jobs/{id}/review` | Records a person's check of an approved job (`job.reviewed`) |
 | `capataz budget` | `GET /budget` | Money for the month, subscription equivalent and Claude calls for the day and the week, with the limits |
 | (Web UI sidebar) | `GET /claude/usage`, `GET /codex/usage` | Subscription quotas |
@@ -826,6 +903,48 @@ The lead explores a throwaway checkout of the job's base commit, and receives th
 may use. When Capataz chose the workers (the request named none), a worker at or above `Router:WarnAtPercent` is left
 out of the plan unless no other remains, and the routed worker is listed first.
 
+## Desktop app
+
+`capataz-desktop.exe` (`src/Capataz.Desktop`, Windows only) is a native window around the same Web UI, plus a tray
+icon and a global hotkey. It is not a second interface: the window is WebView2 showing the server's own page.
+
+- **Server.** At start it asks `/health` (on `CAPATAZ_URL`, as the CLI); when nothing answers it runs
+  `capataz.exe serve` in the background, the same logic as `capataz run` (`ServerBootstrap` in `src/Capataz.Client`),
+  and waits up to 30 s. `capataz.exe` is looked up beside the desktop exe, or given with `--capataz <path>`.
+- **Tray.** It polls `GET /jobs?limit=50` every 3 s (served from the job summary cache). The icon is amber when
+  something needs you (plan ready, failed, partial delivery, step limit: the Web UI's "Precisa de você" inbox), blue
+  while a job runs, green when a job finished since you last looked at the window, gray when idle and dull red while
+  the server is down; the tooltip has the counts. Left click opens the window on the job that most needs you; the
+  menu has "Abrir Capataz", the command palette and "Sair".
+- **Notifications.** A native notification (tray balloon, shown as a toast on Windows 10/11) when a job finishes,
+  fails, has its plan ready for approval or needs a human. Clicking it opens that job (`#/job/<id>`). Nothing already
+  finished at startup is announced, cancelled and replanned jobs are not, and none is shown while the window is in
+  front.
+- **Hotkey.** `Ctrl+Alt+K` (global) shows the window and opens the `Ctrl+K` palette. Change it with
+  `--hotkey "Ctrl+Shift+Space"` or `CAPATAZ_DESKTOP_HOTKEY`; `off` disables it. Modifiers: Ctrl, Alt, Shift, Win;
+  keys: A-Z, 0-9, F1-F24, Space, Enter, Tab, Esc, Home, End, Insert, Pause. If another program holds it, a
+  notification says so.
+- **Window.** Closing it sends it to the tray; "Sair" (or `capataz-desktop --quit`) quits. One instance per user: a
+  second start (`capataz desktop --job <id>`) brings the running one to front on that job. `--tray` starts hidden.
+  Links to other sites open in the default browser. The WebView2 profile lives in
+  `%LOCALAPPDATA%\Capataz\desktop\webview2`.
+
+**Build and run.**
+
+```
+dotnet build src/Capataz.Desktop
+dotnet publish src/Capataz.Desktop -c Release -r win-x64 -o <folder of capataz.exe>
+capataz desktop
+```
+
+**Distribution.** A separate exe, not a `capataz desktop` mode inside `capataz.exe`: WebView2 and WinForms need
+`net10.0-windows`, which would make the main exe Windows-only and add the Windows Desktop runtime to its 109 MiB.
+The default publish is a framework-dependent single file of about 1.2 MiB (needs the .NET 10 Desktop Runtime);
+`-p:SelfContained=true` gives a compressed self-contained file of about 50 MiB that needs nothing. Both need the
+WebView2 Runtime, which ships with Windows 10/11 (Edge). `capataz desktop` starts the exe found beside `capataz.exe`.
+The desktop exe references only `src/Capataz.Client` (no EF Core or SQLite); its logic (tray state, notification
+decisions, hotkey parsing, server start) is unit-tested there (`DesktopClientTests`).
+
 ## Layout
 
 - `src/Capataz.Core` — domain: events and fold, workers (`IWorker`: `dsh`, `codex`, `claude`, fake), router, lead,
@@ -833,6 +952,9 @@ out of the plan unless no other remains, and the routed worker is listed first.
   dependency.
 - `src/Capataz.Server` — ASP.NET Core Minimal API, hosted services and the embedded Web UI; builds `capataz.exe`.
 - `src/Capataz.Cli` — command line and interactive session.
+- `src/Capataz.Client` — dependency-free client helpers shared by the CLI and the desktop app (server start, job
+  polling, tray state, notifications, hotkey).
+- `src/Capataz.Desktop` — `capataz-desktop.exe`: WebView2 window, tray and global hotkey (Windows).
 - `src/Capataz.Web` — Web UI source (Preact + TypeScript).
 - `tests/Capataz.Tests` — xUnit: fold, Codex JSONL parser (uses `%TEMP%\capataz-m0\wt-codex.jsonl` when
   present), process-tree kill, worktree manager, event store, full API flow with the fake worker.
@@ -864,6 +986,7 @@ so the question is how much of the other two it has:
 | `claude` | no (edit and read tools only, `acceptEdits`; read-only runs get read tools) | no tools for it | its own subscription login; files it can read through its read tools | API keys are removed from its environment (`ClaudeEnvironment`), so it bills the subscription |
 | `codex` | inside its sandbox (`workspace-write`, or `read-only` for questions) | blocked by the sandbox | files the sandbox lets it read; its login | commands run, but writes stay in the worktree |
 | `dsh` | yes (`workspace-write`, approval `never`) | not offered, but a shell can reach it | anything your user can read | the most exposed: pay-per-use and a shell |
+| `copilot` | yes (each command goes through the ACP permission answer: allowed unless it names a path outside the worktree or is plainly destructive) | its web tools, after the same permission answer | anything your user can read; its GitHub login | pay-per-use and a shell, like `dsh`; read-only runs get `--deny-tool write` and edit requests are rejected |
 | ACP workers (Antigravity, others) | as the agent decides | as the agent decides | as the agent decides | configure them with the narrowest permissions the agent offers |
 
 What follows from it: do not give Capataz repositories or issues you do not trust while `dsh` (or an ACP agent with
@@ -936,8 +1059,25 @@ Approved/rejected is a weak signal; a duel gives a pairwise one. With idle subsc
 - **`Capataz:CodexUseAppServer`** (default `false`, `Capataz:CodexAppServerIdleSeconds` `600`): Codex workers and the quota reading share one warm `codex app-server` process (one ephemeral thread per run) instead of spawning `codex exec` each time.
   - **`Capataz:CodexAppServerReuseThreads`** (default `true`, only with the app-server): consecutive Codex runs of the same job in the same worktree, sandbox and model continue one thread instead of starting a new one, so the provider's prompt cache stays warm. A thread is continued only after a turn that completed, never by two runs at once, and is forgotten when the job ends (at most 64 kept per process). Runs in another folder (each subtask and each repair has its own worktree) always start a fresh thread, as does every run without the app-server.
   - **Codex models**: the built-in `codex` entry offers no models to the router (`Models: []`, so Codex uses the model of its own `config.toml`), because the model names depend on the account and the CLI version. To let the router and the policy pick a cheaper one, list them in `Capataz:Workers:codex:Models` (e.g. the names `codex` shows in its model picker or in `~/.codex/models_cache.json`); the chosen one is passed as `-m` to `codex exec` (and as `model` to the app-server).
-- **`Capataz:AcpWorkers:<name>:Pooled`** (default `false`, `IdleSeconds` `600`, `Model`): keeps the ACP agent process alive between runs, one `session/new` per run.
+- **`Capataz:AcpWorkers:<name>:Pooled`** (default `false`, `IdleSeconds` `600`, `Model`): keeps the ACP agent process alive between runs, one `session/new` per run. `CloseGraceSeconds` (default `2`): how long an unpooled agent gets to exit after its input is closed before it is killed. In a read-only run (a question), every ACP worker now also rejects the agent's permission requests to edit, delete or move files.
+- **GitHub Copilot worker (`copilot`)**: built in and opt-in: registered only when `Capataz:Copilot:Enabled` is `true` (default `false`) and `Capataz:Copilot:Executable` resolves on `PATH`. Each run starts `copilot --acp` and goes through the ACP worker (worktree confinement, permission answers, tool activity, the answer as it is written). It uses the Copilot CLI login (`copilot login`); a signed-out CLI refuses the session and the run fails as an auth problem. Catalog defaults: `Billing: Money` (Copilot bills per use in AI credits since Jun/2026; `copilot` is also in the default `Budget:MoneyWorkers`), `CostRank: 25`, `Shell: true`, `Network: true`, no `CheapRepair`, no `AnswersInPlace`, model family from `Capataz:Copilot:Model` (none for "auto"). Tokens are read from the ACP prompt answer when Copilot sends them; Copilot does not accept `--usage-output-file` with `--acp`, so AI credits and cost are not read. A turn that Copilot ends with `Error: Execution failed: ...` as its answer fails the run with that text: an unavailable model, `copilot login`/"not authenticated" are auth problems, the weekly rate limit and "100% used" (plan budget) are quota, other rate limits are rate limits.
+
+  | Setting | Default | Meaning |
+  |---|---|---|
+  | `Capataz:Copilot:Enabled` | `false` | Off by default (opt-in): `true` registers the worker when the executable resolves. Set `Capataz:Copilot:Model` to a model your Copilot plan can use; with none available every run fails as an auth problem |
+  | `Capataz:Copilot:Executable` | `copilot` | Resolved through `PATH`/`PATHEXT` |
+  | `Capataz:Copilot:Model` | `null` | Passed as `--model` when the task asks for no model (the task's model wins); `null` = Copilot's own choice ("auto"). Copilot's ACP session lists only "auto", so the model always goes on the command line |
+  | `Capataz:Copilot:TimeoutSeconds` | `600` | Per-run time limit (`0` = the task's) |
+  | `Capataz:Copilot:MaxAiCredits` | `null` | Per-run cap passed as `--max-ai-credits` (Copilot's minimum is 30); a soft cap: Copilot ends the turn without tools once it is reached |
+  | `Capataz:Copilot:Arguments` | `[]` | Extra arguments after `--acp` (e.g. `--disable-builtin-mcps`) |
+
+  A task's effort is passed as `--reasoning-effort`; a read-only run adds `--deny-tool write`.
 - **`Capataz:WarmPool`** (default `true`): verification runs in persistent slots (`verify-pool/<repo>/<slot>`), reset to the commit under test; dependencies are installed again only when a lockfile changed. `false` brings back one fresh worktree per verification.
+- **`Capataz:DotnetSharedRestore`** and **`Capataz:DotnetSlotArtifacts`** (both default `false`): .NET verification tuning for large solutions.
+  - Only a **recognized** command is touched: one or more `dotnet build` / `dotnet test` joined by `&&`, with at most one project/solution argument, only known options (`-c`, `-f`, `--filter`, `--logger`, `-o`, `-v`, `--no-build`, `--nologo`, `--blame*`, MSBuild switches such as `-v:m`, ...; anything after `--` is passed through) and no other shell syntax (pipes, redirects, `;`, `||`, variables, globs). Options that change what a restore produces or that already handle it (`-p`/`/p`/`--property`, `-r`/`--runtime`, `--os`, `--arch`, `--self-contained`, `--source`, `--configfile`, `--packages`, `--settings`, `--no-restore`, `--artifacts-path`, `@file.rsp`, `-restore`...) leave the command untouched. Any other command (npm, `make`, `cd x && dotnet test`, `dotnet run`...) always runs exactly as written.
+  - `DotnetSharedRestore`: the recognized command first runs `dotnet restore [target]` (once per distinct target) and then every segment with `--no-restore`. In a `WarmPool` slot the restore is skipped while the restore inputs are the ones it ran from: a SHA-256 of the restore commands, every `*.csproj`/`*.fsproj`/`*.vbproj`/`*.proj`/`*.props`/`*.targets`/`*.sln`/`*.slnx`/`*.slnf`/`*.rsp`, `global.json`, `nuget.config` and `packages.lock.json` outside `bin`, `obj`, `node_modules` and dot-folders, and the SDK versions installed next to the `dotnet` on PATH (stamp in `.capataz-deps/dotnet-restore.sha256`). The packages themselves come from the NuGet global packages folder, already shared by every slot. A failed restore fails the verification as a dependency install failure.
+  - `DotnetSlotArtifacts` (needs `WarmPool`): the recognized command (and its restore) gets `-p:ArtifactsPath=<slot>/.capataz-artifacts`, so build output lives in one per-slot folder that survives the reset. Tests that look for their files under `bin/<Configuration>/<tfm>` will not find them there.
+  - Measured on this repository (two slots in parallel, `dotnet test tests/Capataz.Tests --filter ...`, peak working set of the process trees, on a machine kept at 100% CPU by other builds, so times are noisy): today, cold slots 83 s / 2.1 GB, warm slot with a new commit 33-84 s / ~1.1 GB, warm slot on the same commit 14-50 s / ~1.0 GB. With both options, interleaved pairs on the same commit went 27.9 → 21.2 s, 49.7 → 40.2 s and 46.4 → 33.9 s (the skipped no-op restore, about 7-12 s); with a new commit the pairs were mixed (49 → 28 s, 35 → 61 s, 84 → 75 s), as compilation dominates; peak memory did not change (~1.0-1.1 GB), and cold slots took 132 s / 0.9 GB in one noisy run. The artifacts folder gives no measurable gain over the `obj`/`bin` a slot already keeps (it only gathers the outputs of a slot in one folder). Hence both stay off by default.
 - **Defaults turned on**: `Router:Advisor = "hybrid"`, `Repair:CleanCrossFamilyReset = true`, `WarmPool = true`, `FastGate = true`, `PrewarmOnPlan = true`, `Memory:Enabled = true` and `Mergiraf = "auto"`. Set `"shadow"`, `false`, `false`, `false`, `false`, `false` and `null` to go back.
 - **`Capataz:FastGate`** (default `true`): before the full verification, a task runs a narrowed test command (only the tests that cover the changed files) as a fast gate; when no narrowing is possible the full command runs. `false` always runs the full command.
 - **`Capataz:PrewarmOnPlan`** (default `true`, needs `WarmPool`): readies a verification slot at the base commit while the lead is still planning, so the first verification does not wait for the checkout. It never holds a slot when `MaxConcurrentVerifications` is 1.
@@ -951,11 +1091,14 @@ Approved/rejected is a weak signal; a duel gives a pairwise one. With idle subsc
 - **MCP tools** (`capataz mcp`): `capataz_wait_job`, `capataz_cancel_job`, `capataz_resume_job`, `capataz_discard_job` and `capataz_execute_plan` (with `workers`); `capataz_create_job` also takes `continuesFrom`, `race`, `reproTest`, `model`, `effort` and `forceClaude`. Calls run concurrently, so `ping` answers while a slow tool runs.
 - **Advisor (`capataz_ask_advisor`)**: see [Advisor for workers](#advisor-for-workers). MCP tool with `jobId`, `subtaskId` and `question`; it returns the advice text. HTTP: `POST /jobs/{id}/subtasks/{subtaskId}/advice` with `{ "question": "..." }`.
 - **Decision data**: `worker.started` carries the `model` and `effort` the run really uses (the task's, else the worker's own default), and the worker history reads them. Each new subscription usage reading the router consumes is written once as a `quota.read` event in the stream `quota` (`source`, `windows` with `kind`, `scope`, `usedPercent`, `resetsAt`, and `fetchedAt`); nothing asks for extra readings. A bandit arm `worker:model` with no run of its own reads the runs of its worker whose model was not recorded. Runs in a repository under the system's temporary folder count only for that repository. When `Router:WarnAtPercent` is not below `Router:AvoidAtPercent`, the warn level used is 15 points below the avoid level.
-- **Lead trial (`Capataz:Router:PlanTrialRate`, default `0`)**: the share (0 to 1) of the changes that `PlanForCheapWorkers` would send to the lead that run directly instead, drawn at random. The draw is recorded in the job's `decision.planTrial` (`arm`: `lead` or `direct`, and its `propensity`); a request that fixes `skipPlan` is never drawn, and a direct job that fails still gets its planned retry. `capataz stats --advisor` and `GET /stats/advisor` show, per arm, the jobs that ended, the success rate with its Wilson interval, the mean cost (worker runs, repairs and lead calls), the median time and how many were retried through the lead; a direct job and its retry count as one.
+- **Lead trial (`Capataz:Router:PlanTrialRate`, default `0`)**: the share (0 to 1) of the changes that `PlanForCheapWorkers` would send to the lead that run directly instead, drawn at random. The draw is recorded in the job's `decision.planTrial` (`arm`: `lead` or `direct`, and its `propensity`); a request that fixes `skipPlan` is never drawn, and a direct job that fails still gets its planned retry. `capataz stats --advisor` and `GET /stats/advisor` show, per arm, the jobs that ended, the success rate with its Wilson interval, the mean cost (worker runs, repairs and lead calls), the median time and how many were retried through the lead; a direct job and its retry count as one. The same arms are also split by the plan-skip signals (`direct+signals` / `direct-signals`, `lead+signals` / `lead-signals`; `+` = short prompt, known project and no new dependency all fired) over the drawn jobs that recorded them.
+- **Explorer before the lead (`Capataz:Lead:Explorer`, default unset)**: in a planned job, a read-only run of that worker (e.g. `codex`, on its subscription) in the lead's checkout lists the relevant files, entry points, test commands and risks, and the lead gets them as an "Explorer handoff" section after its stable prompt prefix (so the cached prefix does not change). It reuses the scout: it fails closed (no handoff when it fails, answers no JSON or changes the checkout), is recorded as `scout.finished` with subtask `explorer` and its cost enters `costByRole.scout`. A reused plan skips it. For the A/B, `Lead:ExplorerTrialRate` draws per planned job whether it runs, recorded in the job's `explorerTrial` (`arm`: `explorer` or `none`, `propensity`, `worker`); `capataz stats --advisor` and `GET /stats/advisor` show, per arm, the planned jobs that ended with a lead call, the approval rate with its Wilson interval, the mean lead cost, turns and input tokens, and the mean explorer cost.
 - **Quota by pace (`Capataz:Router:QuotaPacing`, default `true`)**: each subscription window is judged by its pace, not by its level alone, because quota left at the reset is lost. The warn and avoid levels rise linearly with the share of the window already gone, from the configured ones at its start up to `PaceCeilingPercent` (default `95`) at its reset; a worker's signal is the window that presses most for its pace, not the fullest one. A window with no known reset or length gets no slack. `Capataz:Router:PreferIdleSubscription` (default `false`) makes the rule advisor put a subscription worker whose windows are all more than 10 points under their pace ahead of the pay-per-use workers.
 - **Deferrable jobs (`deferrable: true` in `POST /jobs` and in the MCP tool, `capataz run --defer`)**: the job is accepted and waits, without running anything, until no other job is preparing or running and a subscription it may use is under the pace of every one of its windows (quota that would be lost at the reset; needs `Router:QuotaPacing`). One deferred job is let in at a time, so an interactive job never runs beside one that was let in after it started. The wait writes `job.deferred` and `job.admitted` (with the reason and the seconds waited); the job shows `deferred: true` while it waits, can be cancelled, and goes back to the wait after a server restart. `Capataz:Admission:PollSeconds` (default `120`) is the interval between looks; after `Capataz:Admission:MaxWaitHours` (default `24`, `0` = never) the job runs as soon as nothing else is running, with or without idle quota, except while every worker the request names is at or above the warn level for its pace (`quota_near_limit`): the longest wait never spends a subscription that is nearly gone. `capataz run --defer` returns at once instead of following the job.
 - **Paired sets (`capataz paired`)**: the same tasks run once in every arm, to compare workers, models, efforts and lead against direct on equal ground. A set is a JSON file: `name`, `arms` (`name`, `worker`, optional `model` and `effort`, `skipPlan`, default `true`; `false` = through the lead) and `tasks` (`id`, `repo`, `baseRef`, `prompt`, `testCommand`, `buildCommand`). `capataz paired init <file>` writes one from the past: every tested change that was a request of its own, once per repository and prompt, on the commit it was made on, with one direct arm per worker. `capataz paired run <file>` creates one job per task and arm, marked `paired` and deferrable (they run one at a time, on idle quota; an arm whose worker has no subscription window only waits for the other jobs); `--now` runs them at once and `--again` repeats the pairs that already have a job. A paired job is never merged on its own, is not retried through the lead and is left out of the advisor report; its branches stay until discarded. `capataz paired report <set|file>` and `GET /paired/{set}` show each arm (success with its Wilson interval, mean cost, median time), the paired differences between arms with bootstrap 95% intervals over the tasks, and the gap between the best single arm and the oracle (a task solved by any arm) over the tasks that ended in every arm.
 - **A worker without credit stays out**: an empty balance (for example DeepSeek's 402) opens the worker's circuit for `Capataz:CircuitBreaker:OutOfCreditCooldownSeconds` (default 6 hours), doubling each time a probe finds the account still empty, up to four times that; the opening survives a restart. Meanwhile the router, the advisor, the bandit and the in-job fallback leave it out and use the other workers. A deferrable job that names only workers that are out keeps waiting (`worker_unavailable`) instead of running to fail, `capataz paired init` offers no arm for them, and a paired run that ended without credit, cancelled or interrupted counts in no rate and is run again by `capataz paired run`.
+- **Golden set (`capataz golden`)**: a fixed set of real tasks with an acceptance criterion each, run now and then to catch a quality regression after a change of model, prompt or routing. The set is `golden.json` in the data directory: `tasks` with `id`, `repo`, `baseRef` (the commit), `prompt`, `testCommand`, optional `buildCommand`, `checkCommand` (a second command that must also pass on the result; the job runs `testCommand && checkCommand` as its test command), `workers` (pins the allowed workers; empty = the router decides, as it would today), `sourceJob` and `acceptance` (free text). `capataz golden init [--from-history N]` (`POST /golden/init?limit=N`) proposes up to N candidates (default 50) from the history: changes that ended approved and were not reviewed as wrong, with a test command and their base commit, a request of their own (no question, plan, race, duel, continuation or paired run), in a repository that still exists, once per repository and request; those reviewed as correct come first, then the merged ones, each newest first. It does not replace an existing file without `--force`. **Curating is for you**: keep 30 to 50 varied tasks, drop the trivial ones, and tighten each criterion with `checkCommand`. `capataz golden run` creates one job per task on its base commit, deferrable (they run one at a time, on idle quota; `--now` runs them at once), tagged as a paired run of the set `golden-<UTC time>` with arm `golden`, so they are never merged, never escalated and stay out of the advisor report; it refuses while the last run still has jobs going (`--force` to start anyway). `capataz golden report` (`GET /golden/report`) compares the last run with the previous one over the tasks that ended in both (voided jobs, see paired sets, count in neither), lists the tasks that changed (regressed, fixed, new, missing, pending) and, when approval fell by more than `Golden:AlertDropPoints` points, prints a warning and exits 1.
+- **Quota weights by token kind (`capataz stats --quota-weights [--window 5h|7d]`)**: every Claude call records on `worker.finished.quota` how far the 5 h and 7 d windows moved. The command (`GET /stats/quota-weights?window=5h`) fits `Δutilization ≈ w_out·output + w_cw·cacheWrite + w_cr·cacheRead + w_in·input` by non-negative least squares (Lawson-Hanson active set, no intercept; input is the fresh input, without the cache) over the calls that ran alone (`concurrent == 0`), with a reading before and after no further apart than the window and no reset in between. It shows the weights in points of the window per million tokens, their ratio to output, n and R² (around the mean), and refuses with a message below `Budget:QuotaWeightsMinSamples` samples. Use from interactive sessions of the same account (the TUI) between the readings is unseen and shows up as noise. With `Budget:QuotaWeights` = `fitted` (default `off`), each Claude subtask holds, besides its cost estimate, the points of each window its worker's mean tokens of the last 30 days are expected to use (fits cached 10 minutes); the budget guard adds the points held by runs in flight and this run's estimate to the window it checks against `SubscriptionWindowThreshold`, and the router's paced quota (the 5 h "session" and 7 d "week" windows) adds the points held. Without a fit (too few samples) nothing is held.
 - **Repair ladder by cost per working repair (`Capataz:Repair:ByCostPerSuccess`, default `true`)**: the repair attempts are decided from the repairs of the last `Repair:HistoryDays` days (default 30), by worker and trigger (`build_failed`, `test_failed`, `no_changes`, `max_steps`, `merge_conflict`, `critic_feedback`). A worker with at least `Repair:MinRunsToJudge` repairs (default 4) after the trigger at hand whose success is under one half even at the top of its Wilson interval is not tried again: on rung 1 another worker takes the attempt (or the rung is skipped), and on rung 2 the escalation is skipped without spending a Claude call. The cross-model worker of rung 1 is the one with the lowest expected cost per working repair (cost of an attempt over its chance of working; a worker that reports no cost uses its `CostRank` as cents), another family still first. `Repair:HandCostUsd` (default `0`, off) is what solving the failure by hand is worth: an attempt whose expected cost per working repair is above it is not made. Repairs that ended without credit or cancelled do not count, and because the history is a window, a worker left out is tried again in time. `capataz stats --repairs` and `GET /stats/repairs` show the history.
 - **Expected value of rung 1 (`Capataz:Repair:HandCostUsd` > 0 with a repair history)**: before a cheap repair attempt, the policy weighs trying it against escalating at once. With V = `HandCostUsd` (what a fixed task is worth), P1 and C1 the chance and mean cost per attempt of the cheap worker after the trigger at hand, P2 and C2 those of the escalation worker (`claude`), from the repair history (pulled towards the worker's rate over every trigger and one half when there are few runs; a worker that reports no cost uses its `CostRank` as cents) and `Repair:DelayCostUsd` (default `0.02`) the cost of a wasted attempt: `Escalate = P2·V − C2` (0 when rung 2 is off) and `TryRung1 = P1·V − C1 + (1 − P1)·(Escalate − DelayCostUsd)`. When `Escalate` is the larger, another cheap worker worth trying takes the attempt (with `CrossModelRung1`), else rung 1 is skipped. The numbers are recorded in `repair.started` (`value`) of each rung-1 attempt, and in `escalation.started` (`value`) when they skipped rung 1. Without a history, or with `HandCostUsd` at `0` (the default), rung 1 is decided as before.
 - **Race after a failed escalation (`Capataz:Repair:RaceAfterRung2`, default `false`)**: when the repairs of a subtask run out (rung 2 failed or was not made), the cheapest eligible worker of each of two model families (not the escalation worker, not Claude, both allowed by the budget) repairs it again, in parallel, each on a branch of its own (`<branch>-race-1`, `-race-2`) from the branch as it is; each attempt takes a process slot. Only work that passes the verification can win; with two, the race ranking decides (existing tests left alone, then fewer changed lines, then lower cost), the winner's commit becomes the tip of the subtask's branch and both race branches are deleted. It is recorded as `escalation.started` (`toRung` 3, `worker` `a+b`) and `repair.started`/`repair.finished` with `rung` 3 (route reason `repair_race`); its cost counts as repair, not escalation, and spends no Claude call. Not for integration repairs, and not with fewer than two families eligible. This is a narrow form of `--race` at the level of one subtask: it reuses `RaceRoster.Pick` and `RaceJudge.Rank`, not the job-level `RaceArbiter`.

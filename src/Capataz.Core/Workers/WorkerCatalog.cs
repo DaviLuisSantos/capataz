@@ -59,6 +59,10 @@ public static class WorkerDefaults
         new("codex", "flat subscription. For harder changes. Has no network access.",
             WorkerBilling.Subscription, Shell: false, Network: false, Models: [], Efforts: Efforts, CostRank: 20, QuotaSource: "codex",
             NeedsPlan: false, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "openai", MaxContextTokens: 272_000),
+        // Billed per use in AI credits since Jun/2026; the model family follows Capataz:Copilot:Model (see Resolve).
+        new(CopilotWorker.WorkerName, "GitHub Copilot CLI (pay per use in AI credits since Jun/2026). For ordinary changes. Has a shell.",
+            WorkerBilling.Money, Shell: true, Network: true, Models: [], Efforts: [], CostRank: 25, QuotaSource: null,
+            NeedsPlan: false, Direct: false, CheapRepair: false, AnswersInPlace: false),
         new("claude", "expensive. Only for difficult or risky work. Has no shell and no network access.",
             WorkerBilling.Subscription, Shell: false, Network: false, Models: ["sonnet", "opus"], Efforts: Efforts, CostRank: 90, QuotaSource: "claude",
             NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: true, ModelFamily: "anthropic", MaxContextTokens: 1_000_000),
@@ -84,6 +88,8 @@ public static class WorkerDefaults
                     CheapRepair: acp.CheapRepair, AnswersInPlace: false)
                 : new WorkerEntry(name, "another worker.", WorkerBilling.Subscription, false, false, [], [], 50, null,
                     false, false, false, false));
+        if (string.Equals(entry.Name, CopilotWorker.WorkerName, StringComparison.OrdinalIgnoreCase))
+            entry = entry with { ModelFamily = ModelFamilies.FromModel(options.Copilot.Model) };
 
         var o = options.Workers.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
         if (o is null) return entry;

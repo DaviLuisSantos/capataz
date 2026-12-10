@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using Capataz.Client;
+using Capataz.Core.Budget;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
@@ -74,7 +76,13 @@ public sealed class CliRunner(
         if (parsed.Command == "doctor")
             return await Doctor.RunAsync(stdout, DataDirectory, ct).ConfigureAwait(false);
 
-        using var client = new CapatazClient(CapatazClient.ResolveBaseUri(), handler);
+        if (parsed.Command == "remote")
+            return RemoteTokenCommand(parsed);
+
+        if (parsed.Command == "desktop")
+            return LaunchDesktop(parsed);
+
+        using var client = new CapatazClient(CapatazClient.ResolveBaseUri(), handler, CapatazClient.ResolveToken());
         try
         {
             return parsed.Command switch
@@ -86,12 +94,14 @@ public sealed class CliRunner(
                 "status" => await StatusAsync(parsed, client, ct).ConfigureAwait(false),
                 "diff" => await DiffAsync(parsed, client, ct).ConfigureAwait(false),
                 "cancel" => await CancelAsync(parsed, client, ct).ConfigureAwait(false),
+                "steer" => await SteerAsync(parsed, client, ct).ConfigureAwait(false),
                 "resume" => await ResumeAsync(parsed, client, ct).ConfigureAwait(false),
                 "review" => await ReviewAsync(parsed, client, ct).ConfigureAwait(false),
                 "sync" => await SyncAsync(parsed, client, ct).ConfigureAwait(false),
                 "mcp" => await McpAsync(client, ct).ConfigureAwait(false),
                 "stats" => await StatsAsync(parsed, client, ct).ConfigureAwait(false),
                 "paired" => await PairedAsync(parsed, client, ct).ConfigureAwait(false),
+                "golden" => await GoldenAsync(parsed, client, ct).ConfigureAwait(false),
                 "budget" => await BudgetAsync(client, ct).ConfigureAwait(false),
                 _ => Usage($"Unknown command '{parsed.Command}'."),
             };
@@ -132,6 +142,22 @@ public sealed class CliRunner(
             stderr.WriteLine($"Error: {ex.Message}");
             return 2;
         }
+    }
+
+    /// <summary>
+    /// <c>remote token [--rotate]</c>: reads (or creates) the token file in the local data directory, so it only makes
+    /// sense on the server machine; the server picks up a rotation without restarting.
+    /// </summary>
+    private int RemoteTokenCommand(CliArgs parsed)
+    {
+        if (parsed.Positionals is not ["token"])
+            return Usage("Usage: capataz remote token [--rotate]");
+        var directory = DataDirectory
+                        ?? Environment.GetEnvironmentVariable("Capataz__DataDirectory")
+                        ?? Capataz.Core.DataPaths.DefaultRoot();
+        var store = new RemoteToken(directory);
+        stdout.WriteLine(parsed.Has("rotate") ? store.Rotate() : store.GetOrCreate());
+        return 0;
     }
 
     private int Usage(string message)
@@ -457,72 +483,82 @@ public sealed class CliRunner(
 
     private async Task<bool> EnsureServerAsync(CapatazClient client, CancellationToken ct)
     {
-        if (await client.TryHealthAsync(ct).ConfigureAwait(false) is not null)
-            return true;
-
-        stderr.WriteLine($"Server not running at {client.BaseUri}; starting it in the background...");
         var launcher = serverLauncher ?? LaunchServerAsync;
-        if (!await launcher(ct).ConfigureAwait(false))
-        {
-            stderr.WriteLine("Could not start the server. Run 'capataz serve' in another terminal.");
-            return false;
-        }
+        var result = await ServerBootstrap.EnsureAsync(
+            async c => await client.TryHealthAsync(c).ConfigureAwait(false) is not null,
+            c =>
+            {
+                stderr.WriteLine($"Server not running at {client.BaseUri}; starting it in the background...");
+                return launcher(c);
+            },
+            ServerStartTimeout,
+            TimeSpan.FromMilliseconds(500),
+            ct).ConfigureAwait(false);
 
-        var deadline = DateTime.UtcNow + ServerStartTimeout;
-        while (DateTime.UtcNow < deadline)
+        switch (result)
         {
-            if (await client.TryHealthAsync(ct).ConfigureAwait(false) is not null)
+            case ServerStartResult.AlreadyRunning or ServerStartResult.Started:
                 return true;
-            await Task.Delay(500, ct).ConfigureAwait(false);
+            case ServerStartResult.LaunchFailed:
+                stderr.WriteLine("Could not start the server. Run 'capataz serve' in another terminal.");
+                return false;
+            default:
+                var serverLog = Path.Combine(Path.GetDirectoryName(Doctor.ConfigPath(DataDirectory))!, "logs", "server.log");
+                stderr.WriteLine($"The server did not become ready in time. See {serverLog} or run 'capataz serve' to see its output.");
+                return false;
         }
-        var serverLog = Path.Combine(Path.GetDirectoryName(Doctor.ConfigPath(DataDirectory))!, "logs", "server.log");
-        stderr.WriteLine($"The server did not become ready in time. See {serverLog} or run 'capataz serve' to see its output.");
-        return false;
     }
 
     /// <summary>Starts <c>&lt;this exe&gt; serve</c> detached, without a window.</summary>
     private static Task<bool> LaunchServerAsync(CancellationToken ct)
     {
+        if (ServerBootstrap.ServeCommand(Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location) is not { } command)
+            return Task.FromResult(false);
+        return Task.FromResult(ServerBootstrap.StartDetached(command.Exe, command.Args, AppContext.BaseDirectory));
+    }
+
+    /// <summary>
+    /// <c>capataz desktop</c>: starts capataz-desktop.exe (shipped next to capataz.exe) and returns; the desktop app
+    /// starts the server itself when /health does not answer.
+    /// </summary>
+    private int LaunchDesktop(CliArgs parsed)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            stderr.WriteLine("The desktop app is Windows only (WebView2). Open the Web UI in a browser instead.");
+            return 2;
+        }
+        var exe = DesktopLauncher.Find(
+            [Path.GetDirectoryName(Environment.ProcessPath), AppContext.BaseDirectory], File.Exists);
+        if (exe is null)
+        {
+            stderr.WriteLine($"{DesktopLauncher.ExeName} was not found next to capataz. Publish src/Capataz.Desktop and put it beside capataz.exe.");
+            return 2;
+        }
+        // Shell execute: the desktop must not inherit this console's handles, or "capataz desktop | x" would wait for it.
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = true,
+            WorkingDirectory = Path.GetDirectoryName(exe)!,
+            Arguments = string.Join(' ', DesktopLauncher.Arguments(Environment.ProcessPath, parsed.Get("job"), parsed.Get("hotkey"), parsed.Has("tray"))
+                .Select(a => a.Length == 0 || a.Contains(' ') || a.Contains('"') ? "\"" + a.Replace("\"", "\\\"") + "\"" : a)),
+        };
         try
         {
-            var exe = Environment.ProcessPath;
-            if (exe is null) return Task.FromResult(false);
-            var args = new List<string>();
-            if (string.Equals(Path.GetFileNameWithoutExtension(exe), "dotnet", StringComparison.OrdinalIgnoreCase))
-            {
-                // Running as "dotnet capataz.dll": relaunch the same entry assembly.
-                var entry = System.Reflection.Assembly.GetEntryAssembly()?.Location;
-                if (string.IsNullOrEmpty(entry)) return Task.FromResult(false);
-                args.Add(entry);
-            }
-            args.Add("serve");
-
-            ProcessStartInfo psi;
-            if (OperatingSystem.IsWindows())
-            {
-                psi = new ProcessStartInfo(exe)
-                {
-                    UseShellExecute = true,
-                    WindowStyle = ProcessWindowStyle.Hidden,
-                    WorkingDirectory = AppContext.BaseDirectory,
-                    Arguments = string.Join(' ', args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a)),
-                };
-            }
-            else
-            {
-                psi = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
-                psi.ArgumentList.Add("-c");
-                psi.ArgumentList.Add("nohup \"$0\" \"$@\" >/dev/null 2>&1 &");
-                psi.ArgumentList.Add(exe);
-                foreach (var a in args) psi.ArgumentList.Add(a);
-            }
             using var process = Process.Start(psi);
-            return Task.FromResult(process is not null);
+            if (process is null)
+            {
+                stderr.WriteLine($"Could not start {exe}.");
+                return 2;
+            }
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            return Task.FromResult(false);
+            stderr.WriteLine($"Could not start {exe}: {ex.Message}");
+            return 2;
         }
+        stdout.WriteLine($"Desktop app started ({exe}).");
+        return 0;
     }
 
     private async Task<int> StopAsync(CapatazClient client, CancellationToken ct)
@@ -592,6 +628,31 @@ public sealed class CliRunner(
         return 0;
     }
 
+    private async Task<int> SteerAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count < 2) return Usage("steer needs a job id and the correction text.");
+        var text = string.Join(' ', args.Positionals.Skip(1));
+        var result = await client.SteerAsync(args.Positionals[0], args.Get("subtask"), text, ct).ConfigureAwait(false);
+        stdout.WriteLine($"Job {args.Positionals[0]}: {DescribeSteer(result)}");
+        return 0;
+    }
+
+    /// <summary>One line for the answer of a steer: which subtask got the correction and how.</summary>
+    internal static string DescribeSteer(System.Text.Json.JsonElement result)
+    {
+        static string? Str(System.Text.Json.JsonElement e, string name) =>
+            e.ValueKind == System.Text.Json.JsonValueKind.Object && e.TryGetProperty(name, out var v)
+            && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
+        var how = Str(result, "method") switch
+        {
+            "turn_interrupt" => "the turn was interrupted and continues with the correction",
+            "session_cancel" => "the prompt was cancelled and continues with the correction",
+            "restart" => "the worker restarts in the same worktree with the correction",
+            var other => other ?? "sent",
+        };
+        return $"correction sent to subtask {Str(result, "subtaskId")}: {how}.";
+    }
+
     private async Task<int> ReviewAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count != 2) return Usage("review needs a job id and a verdict (correct, wrong or partial).");
@@ -621,6 +682,12 @@ public sealed class CliRunner(
         }
         else if (args.Has("duels"))
             WriteDuels(await client.GetDuelReportAsync(ct).ConfigureAwait(false));
+        else if (args.Has("quota-weights"))
+        {
+            if (!QuotaWindows.TryParse(args.Get("window"), out var window))
+                return Usage($"Invalid --window '{args.Get("window")}' (use 5h or 7d).");
+            return WriteQuotaWeights(await client.GetQuotaWeightsAsync(window, ct).ConfigureAwait(false));
+        }
         else if (args.Has("advisor"))
             WriteAdvisor(await client.GetAdvisorReportAsync(from, to, ct).ConfigureAwait(false));
         else
@@ -673,6 +740,22 @@ public sealed class CliRunner(
                     $"  {arm.Arm}: n={arm.N}, {Percent(arm.Rate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], US$ {arm.MeanCostUsd:0.0000}, {arm.MedianSeconds:0} s, {arm.Escalated} reescalados"));
             if (trial.Sum(a => a.N) < 60)
                 stdout.WriteLine("  aviso: menos de 60 jobs sorteados; diferenças abaixo de uns 20 pontos ainda não se distinguem do acaso");
+        }
+        if (r.PlanTrialBySignals is { Count: > 0 } bySignals)
+        {
+            stdout.WriteLine("  por sinais de pular plano (+signals = pedido curto, projeto conhecido e sem dependência nova):");
+            foreach (var arm in bySignals)
+                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                    $"    {arm.Arm}: n={arm.N}, {Percent(arm.Rate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], US$ {arm.MeanCostUsd:0.0000}, {arm.MedianSeconds:0} s, {arm.Escalated} reescalados"));
+        }
+        if (r.ExplorerTrial is { Count: > 0 } explorer)
+        {
+            stdout.WriteLine("Teste do explorador antes do lead (aprovação, intervalo de Wilson, custo e turnos médios do lead, tokens de entrada, custo do explorador):");
+            foreach (var arm in explorer)
+                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                    $"  {arm.Arm}: n={arm.N}, {Percent(arm.ApprovedRate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], lead US$ {arm.MeanLeadCostUsd:0.0000}, {arm.MeanLeadTurns:0.0} turnos, {arm.MeanLeadInputTokens:0} tokens, explorador US$ {arm.MeanExplorerCostUsd:0.0000} (propensão média {arm.MeanPropensity:0.00})"));
+            if (explorer.Sum(a => a.N) < 20)
+                stdout.WriteLine("  aviso: menos de 20 jobs planejados no teste; ainda é cedo para comparar os braços");
         }
     }
 
@@ -801,6 +884,141 @@ public sealed class CliRunner(
             if (r.CompleteTasks < 30)
                 stdout.WriteLine("  aviso: menos de 30 tarefas completas; a distância ao oráculo ainda não decide nada");
         }
+    }
+
+    /// <summary>The fitted token weights, in points of the window per million tokens; exit 1 when the fit was refused.</summary>
+    private int WriteQuotaWeights(QuotaWeightsFit f)
+    {
+        var c = CultureInfo.InvariantCulture;
+        stdout.WriteLine($"Pesos de cota por tipo de token (Claude, janela {f.Window}, NNLS sem intercepto):");
+        stdout.WriteLine($"  chamadas com 'quota': {f.WithQuota}; fora: {f.Concurrent} com chamada concorrente, {f.Unusable} sem leitura antes, com reset no meio ou sem tokens");
+        if (f.Weights is not { } w)
+        {
+            stdout.WriteLine($"  sem ajuste: {f.Refused}");
+            return 1;
+        }
+        string Points(double perToken) => (perToken * 100 * 1_000_000).ToString("0.0000", c);
+        stdout.WriteLine($"  n = {f.Samples}, R² = {(f.RSquared is { } r ? r.ToString("0.000", c) : "n/d")}");
+        stdout.WriteLine("  pontos percentuais da janela por milhão de tokens:");
+        stdout.WriteLine($"    saída        {Points(w.Output)}");
+        stdout.WriteLine($"    cache write  {Points(w.CacheWrite)}");
+        stdout.WriteLine($"    cache read   {Points(w.CacheRead)}");
+        stdout.WriteLine($"    entrada      {Points(w.Input)}");
+        if (w.Output > 0)
+            stdout.WriteLine(string.Create(c,
+                $"  relativo à saída: cache write {w.CacheWrite / w.Output:0.000}, cache read {w.CacheRead / w.Output:0.000}, entrada {w.Input / w.Output:0.000}"));
+        return 0;
+    }
+
+    private async Task<int> GoldenAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 1 || args.Positionals[0] is not ("init" or "run" or "report"))
+            return Usage("Use: golden init [--from-history N] [--force] | golden run [--now] [--force] | golden report.");
+        int? limit = null;
+        if (args.Get("from-history") is { } raw)
+        {
+            if (args.Positionals[0] != "init")
+                return Usage("--from-history only applies to 'golden init'.");
+            if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n <= 0)
+                return Usage($"Invalid --from-history '{raw}' (a positive number of candidates).");
+            limit = n;
+        }
+        if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
+            return 2;
+
+        switch (args.Positionals[0])
+        {
+            case "init":
+                GoldenInitResult result;
+                try
+                {
+                    result = await client.InitGoldenAsync(limit, args.Has("force"), ct).ConfigureAwait(false);
+                }
+                catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.Conflict)
+                {
+                    return Usage(ex.Message);
+                }
+                stdout.WriteLine($"{result.Set.Tasks.Count} tarefas candidatas em {result.Path}.");
+                stdout.WriteLine("Cure o arquivo antes de 'capataz golden run': fique com 30 a 50 tarefas variadas, ajuste o critério de cada uma");
+                stdout.WriteLine("(testCommand; checkCommand opcional, um comando a mais que precisa passar no resultado) e tire as triviais.");
+                return 0;
+            case "report":
+                return WriteGolden(await client.GetGoldenReportAsync(ct).ConfigureAwait(false));
+        }
+
+        var set = await client.GetGoldenAsync(ct).ConfigureAwait(false);
+        if (set is null || set.Tasks is not { Count: > 0 })
+            return Usage("There is no golden set yet: run 'capataz golden init' and curate the file first.");
+        if (set.Tasks.Select(t => t.Id).Distinct(StringComparer.Ordinal).Count() != set.Tasks.Count)
+            return Usage("Golden task ids must be unique.");
+        if (set.Tasks.FirstOrDefault(t => t.AcceptanceCommand is null) is { } untested)
+            return Usage($"Golden task {untested.Id} has no testCommand nor checkCommand: it would have no acceptance criterion.");
+        if (!args.Has("force") && (await client.GetGoldenReportAsync(ct).ConfigureAwait(false)).Current is { Pending: > 0 } going)
+            return Usage($"The last golden run ({going.Run}) still has {going.Pending} jobs going; wait for it or use --force.");
+
+        var run = GoldenService.RunName(DateTimeOffset.UtcNow);
+        int started = 0, refused = 0;
+        foreach (var task in set.Tasks)
+        {
+            try
+            {
+                var job = await client.CreateJobAsync(new CreateJobRequest(
+                    task.Repo, task.Prompt, task.AcceptanceCommand, task.BuildCommand,
+                    task.Workers is { Count: > 0 } workers ? workers : null, task.BaseRef, null,
+                    EscalateOnFailure: false, Question: false, Deferrable: args.Has("now") ? null : true,
+                    Paired: new PairedRun(run, task.Id, GoldenService.Arm)), ct).ConfigureAwait(false);
+                started++;
+                stdout.WriteLine($"{task.Id}: job {job.Id}");
+            }
+            catch (ApiException ex)
+            {
+                refused++;
+                stderr.WriteLine($"{task.Id}: recusado - {ex.Message}");
+            }
+        }
+
+        stdout.WriteLine($"Rodada {run}: {started} jobs criados, {refused} recusados.");
+        if (started > 0 && !args.Has("now"))
+            stdout.WriteLine("São adiáveis: rodam um por vez, quando não houver outro job e houver cota ociosa. Depois: 'capataz golden report'.");
+        return refused > 0 ? 1 : 0;
+    }
+
+    /// <summary>The golden report; exit 1 (with a warning) when approval fell more than the alert threshold.</summary>
+    private int WriteGolden(GoldenReport r)
+    {
+        var c = CultureInfo.InvariantCulture;
+        if (r.Current is not { } current)
+        {
+            stdout.WriteLine("Nenhuma rodada do golden set ainda ('capataz golden run').");
+            return 0;
+        }
+        string Run(GoldenRun g) => $"{g.Run}: {g.Approved}/{g.Ended} aprovadas ({Percent(g.Rate)})"
+            + (g.Pending > 0 ? $", {g.Pending} sem fim" : "") + (g.Voided > 0 ? $", {g.Voided} anuladas" : "");
+        stdout.WriteLine($"Golden set, última rodada {Run(current)}");
+        if (r.Previous is not { } previous)
+        {
+            stdout.WriteLine("  primeira rodada: nada a comparar ainda");
+            return 0;
+        }
+        stdout.WriteLine($"  rodada anterior {Run(previous)}");
+        if (r.CurrentRate is { } cr && r.PreviousRate is { } pr)
+            stdout.WriteLine(string.Create(c,
+                $"  nas {r.Common} tarefas com fim nas duas: {Percent(pr)} -> {Percent(cr)} ({-(r.DropPoints ?? 0):+0;-0;0} pts)"));
+        else
+            stdout.WriteLine("  nenhuma tarefa com fim nas duas rodadas ainda");
+        string Mark(bool? ok) => ok switch { true => "ok", false => "falha", null => "-" };
+        foreach (var t in r.Tasks.Where(t => t.Change is not "passed" and not "failed"))
+            stdout.WriteLine($"    {t.Task}: {Mark(t.Previous)} -> {Mark(t.Current)} ({t.Change}){(t.JobId is { } id ? $" job {id}" : "")}");
+        var same = r.Tasks.Count(t => t.Change is "passed" or "failed");
+        if (same > 0)
+            stdout.WriteLine($"    {same} tarefas sem mudança");
+        if (!r.Alert)
+            return 0;
+        var warning = string.Create(c,
+            $"ALERTA: a aprovação do golden set caiu {r.DropPoints:0} pts (limite Golden:AlertDropPoints = {r.AlertDropPoints:0})");
+        stdout.WriteLine("  " + warning);
+        stderr.WriteLine(warning);
+        return 1;
     }
 
     private async Task<int> BudgetAsync(CapatazClient client, CancellationToken ct)

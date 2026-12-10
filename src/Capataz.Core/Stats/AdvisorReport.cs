@@ -13,7 +13,8 @@ public sealed record AdvisorDivergence(string JobId, DateTimeOffset At, string S
 /// <summary>ReadyToEnable = Decisions >= 20 &amp;&amp; Rate >= 0.8 &amp;&amp; ClaudeOverCheap == 0.</summary>
 public sealed record AdvisorReport(int Decisions, int Agreed, double Rate, int ClaudeOverCheap, bool ReadyToEnable,
     IReadOnlyList<RuleAgreement> ByRule, IReadOnlyList<AdvisorDivergence> Divergences, OffPolicyReport? OffPolicy = null,
-    IReadOnlyList<PlanTrialArm>? PlanTrial = null);
+    IReadOnlyList<PlanTrialArm>? PlanTrial = null, IReadOnlyList<PlanTrialArm>? PlanTrialBySignals = null,
+    IReadOnlyList<ExplorerTrialArm>? ExplorerTrial = null);
 
 /// <summary>
 /// One arm of the lead trial ("lead" or "direct") over the jobs that ended. A direct job that failed and was retried
@@ -21,6 +22,14 @@ public sealed record AdvisorReport(int Decisions, int Agreed, double Rate, int C
 /// </summary>
 public sealed record PlanTrialArm(string Arm, int N, double Rate, double WilsonLow, double WilsonHigh, double MeanCostUsd,
     double MedianSeconds, int Escalated);
+
+/// <summary>
+/// One arm of the explorer trial (<see cref="LeadOptions.ExplorerTrialRate"/>: "explorer" or "none") over the planned
+/// jobs that ended and whose lead ran (a reused plan has none). Approved = the job completed. Lead cost, turns and input
+/// tokens are the sum over its planning attempts; the explorer cost is that of its read-only run.
+/// </summary>
+public sealed record ExplorerTrialArm(string Arm, int N, double ApprovedRate, double WilsonLow, double WilsonHigh,
+    double MeanLeadCostUsd, double MeanLeadTurns, double MeanLeadInputTokens, double MeanExplorerCostUsd, double MeanPropensity);
 
 public interface IAdvisorReportService
 {
@@ -88,16 +97,94 @@ public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOpti
         }
 
         var rate = decisions == 0 ? 0 : (double)agreed / decisions;
+        var planTrial = await PlanTrialAsync(created, from, ct).ConfigureAwait(false);
         return new AdvisorReport(decisions, agreed, rate, claudeOverCheap,
             decisions >= MinDecisions && rate >= MinRate && claudeOverCheap == 0,
             byRule.Select(r => new RuleAgreement(r.Key, r.Value.Decisions, r.Value.Agreed)).ToList(),
             divergences,
             await OffPolicyAsync(created, outcomes, from, ct).ConfigureAwait(false),
-            await PlanTrialAsync(created, from, ct).ConfigureAwait(false));
+            planTrial.ByArm, planTrial.BySignals,
+            await ExplorerTrialAsync(created, from, ct).ConfigureAwait(false));
     }
 
-    /// <summary>Null without any drawn job that has ended.</summary>
-    private async Task<IReadOnlyList<PlanTrialArm>?> PlanTrialAsync(
+    /// <summary>The arm of a drawn job split by its plan-skip signals: "direct+signals" when every signal fired.</summary>
+    public static string SignalsArm(string arm, PlanSignals signals) => arm + (signals.AllowSkip ? "+signals" : "-signals");
+
+    /// <summary>Null without any planned job of the explorer trial whose lead ran and that has ended.</summary>
+    private async Task<IReadOnlyList<ExplorerTrialArm>?> ExplorerTrialAsync(
+        IReadOnlyList<TaskEvent> created, DateTimeOffset from, CancellationToken ct)
+    {
+        var drawn = created
+            .Select(e => (Event: e, Job: e.GetPayload<JobCreated>()))
+            .Where(x => x.Job.ExplorerTrial is not null && x.Job.EscalatedFrom is null)
+            .ToList();
+        if (drawn.Count == 0)
+            return null;
+
+        var events = await store.ReadByTypesAsync(
+            [JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled, JobEventTypes.JobResumed,
+                JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.ScoutFinished],
+            from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+        var lead = new Dictionary<string, (decimal Cost, int Turns, long Input, bool Ran)>(StringComparer.Ordinal);
+        var explorer = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        var ends = new Dictionary<string, TaskEvent>(StringComparer.Ordinal);
+        foreach (var e in events)
+        {
+            switch (e.Type)
+            {
+                case JobEventTypes.PlanCreated or JobEventTypes.PlanRejected:
+                    var attempts = e.Type == JobEventTypes.PlanCreated
+                        ? e.GetPayload<PlanCreated>().Attempts
+                        : e.GetPayload<PlanRejected>().Attempts;
+                    var sum = lead.GetValueOrDefault(e.TaskId);
+                    lead[e.TaskId] = (sum.Cost + attempts.Sum(a => a.CostUsd ?? 0), sum.Turns + attempts.Sum(a => a.Turns ?? 0),
+                        sum.Input + attempts.Sum(a => a.Tokens is { } t ? t.InputTokens + t.CachedInputTokens + t.CacheWriteInputTokens : 0),
+                        sum.Ran || attempts.Count > 0);
+                    break;
+                case JobEventTypes.ScoutFinished:
+                    var run = e.GetPayload<ScoutFinished>();
+                    if (run.SubtaskId == Scout.ExplorerSubtaskId)
+                        explorer[e.TaskId] = explorer.GetValueOrDefault(e.TaskId) + run.CostUsd;
+                    break;
+                default:
+                    if (!ends.TryGetValue(e.TaskId, out var last) || e.Id > last.Id)
+                        ends[e.TaskId] = e;
+                    break;
+            }
+        }
+
+        var runs = new List<(string Arm, bool Approved, decimal LeadCost, int Turns, long Input, decimal ExplorerCost, double Propensity)>();
+        foreach (var (e, job) in drawn)
+        {
+            // Still running, resumed and not ended again, or planned from a reused plan (no lead ran).
+            if (!ends.TryGetValue(e.TaskId, out var end) || end.Type == JobEventTypes.JobResumed
+                || !lead.TryGetValue(e.TaskId, out var usage) || !usage.Ran)
+                continue;
+            runs.Add((job.ExplorerTrial!.Arm, end.Type == JobEventTypes.JobCompleted, usage.Cost, usage.Turns, usage.Input,
+                explorer.GetValueOrDefault(e.TaskId), job.ExplorerTrial.Propensity));
+        }
+
+        if (runs.Count == 0)
+            return null;
+        return runs.GroupBy(r => r.Arm, StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g =>
+            {
+                var n = g.Count();
+                var approved = g.Count(r => r.Approved);
+                var (low, high) = ArmStatistics.Wilson(approved, n);
+                return new ExplorerTrialArm(g.Key, n, (double)approved / n, low, high, g.Average(r => (double)r.LeadCost),
+                    g.Average(r => (double)r.Turns), g.Average(r => (double)r.Input), g.Average(r => (double)r.ExplorerCost),
+                    g.Average(r => r.Propensity));
+            })
+            .ToList();
+    }
+
+    /// <summary>
+    /// Each arm null without any drawn job that has ended; <c>BySignals</c> only over the drawn jobs that recorded their
+    /// plan-skip signals.
+    /// </summary>
+    private async Task<(IReadOnlyList<PlanTrialArm>? ByArm, IReadOnlyList<PlanTrialArm>? BySignals)> PlanTrialAsync(
         IReadOnlyList<TaskEvent> created, DateTimeOffset from, CancellationToken ct)
     {
         var drawn = created
@@ -105,7 +192,7 @@ public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOpti
             .Where(x => x.Job.Decision?.PlanTrial is not null && x.Job.EscalatedFrom is null)
             .ToList();
         if (drawn.Count == 0)
-            return null;
+            return (null, null);
 
         var events = await store.ReadByTypesAsync(
             [JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled, JobEventTypes.JobResumed,
@@ -128,7 +215,7 @@ public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOpti
             .GroupBy(e => e.TaskId, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Last().GetPayload<JobEscalated>().NewJobId, StringComparer.Ordinal);
 
-        var runs = new List<(string Arm, bool Success, double Cost, double Seconds, bool Escalated)>();
+        var runs = new List<(string Arm, string? Signals, bool Success, double Cost, double Seconds, bool Escalated)>();
         foreach (var (e, job) in drawn)
         {
             var last = e.TaskId;
@@ -145,13 +232,21 @@ public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOpti
             // Still running, or resumed and not ended again.
             if (!ends.TryGetValue(last, out var end) || end.Type == JobEventTypes.JobResumed)
                 continue;
-            runs.Add((job.Decision!.PlanTrial!.Arm, end.Type == JobEventTypes.JobCompleted, (double)cost,
+            var arm = job.Decision!.PlanTrial!.Arm;
+            runs.Add((arm, job.Decision.PlanSignals is { } signals ? SignalsArm(arm, signals) : null,
+                end.Type == JobEventTypes.JobCompleted, (double)cost,
                 Math.Max(0, (end.OccurredAt - e.OccurredAt).TotalSeconds), escalated));
         }
 
         if (runs.Count == 0)
-            return null;
-        return runs.GroupBy(r => r.Arm, StringComparer.Ordinal)
+            return (null, null);
+        var withSignals = runs.Where(r => r.Signals is not null).Select(r => r with { Arm = r.Signals! }).ToList();
+        return (Summarize(runs), withSignals.Count == 0 ? null : Summarize(withSignals));
+    }
+
+    private static IReadOnlyList<PlanTrialArm> Summarize(
+        IEnumerable<(string Arm, string? Signals, bool Success, double Cost, double Seconds, bool Escalated)> runs) =>
+        runs.GroupBy(r => r.Arm, StringComparer.Ordinal)
             .OrderBy(g => g.Key, StringComparer.Ordinal)
             .Select(g =>
             {
@@ -164,7 +259,6 @@ public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOpti
                     g.Count(r => r.Escalated));
             })
             .ToList();
-    }
 
     /// <summary>Null without any applied bandit decision whose job has ended.</summary>
     private async Task<OffPolicyReport?> OffPolicyAsync(IReadOnlyList<TaskEvent> created, IReadOnlyList<TaskEvent> outcomes,

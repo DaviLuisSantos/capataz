@@ -71,6 +71,10 @@ public sealed class EventRenderer(TextWriter output)
                 return DescribePlan(p);
             case JobEventTypes.PlanRejected:
                 return $"plan rejected: {Str(p, "reason")}";
+            case JobEventTypes.PlanEarlyDispatched:
+                return $"started {(p.ValueKind == JsonValueKind.Object && p.TryGetProperty("subtask", out var early) ? Str(early, "id") : "")} early, {Long(p, "elapsedMs")} ms into the plan";
+            case JobEventTypes.PlanEarlyDiscarded:
+                return $"discarded early subtask {Str(p, "subtaskId")} ({Str(p, "reason")})";
             case JobEventTypes.PlanReplan:
                 return $"lead ran out of turns (attempt {Int(p, "attempt")}); asking for the plan without more exploration";
             case JobEventTypes.SubtaskScheduled:
@@ -130,9 +134,10 @@ public sealed class EventRenderer(TextWriter output)
                     + (Str(p, "reason") is { Length: > 0 } why ? $" ({why})" : "")
                     + (Str(p, "layer") is { Length: > 0 } layer ? $" [layer: {layer}]" : "");
             case JobEventTypes.ScoutFinished:
+                var scoutRole = Str(p, "subtaskId") == Capataz.Core.Jobs.Scout.ExplorerSubtaskId ? "explorer" : "scout";
                 return Bool(p, "ok")
-                    ? $"scout {Str(p, "worker")}: {Int(p, "files")} file(s){Cost(p, "costUsd")}, {Duration(Long(p, "durationMs"))}"
-                    : $"scout {Str(p, "worker")} failed{(Str(p, "reason") is { Length: > 0 } scoutWhy ? $": {scoutWhy.ReplaceLineEndings(" ")}" : "")}";
+                    ? $"{scoutRole} {Str(p, "worker")}: {Int(p, "files")} file(s){Cost(p, "costUsd")}, {Duration(Long(p, "durationMs"))}"
+                    : $"{scoutRole} {Str(p, "worker")} failed{(Str(p, "reason") is { Length: > 0 } scoutWhy ? $": {scoutWhy.ReplaceLineEndings(" ")}" : "")}";
             case JobEventTypes.WaveReviewed:
                 return $"wave review{(Str(p, "critic") is { Length: > 0 } waveCritic ? $" ({waveCritic})" : "")}: {Int(p, "blocking")} blocking"
                     + (Bool(p, "repaired") ? ", repaired" : "")
@@ -182,6 +187,15 @@ public sealed class EventRenderer(TextWriter output)
                 return $"reviewed: {Str(p, "verdict")}{(Str(p, "note") is { Length: > 0 } reviewNote ? $" - {reviewNote.ReplaceLineEndings(" ")}" : "")}";
             case JobEventTypes.AdvisorAnswered:
                 return $"advisor asked by {Str(p, "subtaskId")}: " + (Str(p, "answer") is { Length: > 0 } ? "answered" : $"no answer - {Str(p, "error")}");
+            case JobEventTypes.SubtaskSteered:
+                return $"correction sent to {Str(p, "subtaskId")}" + (Str(p, "method") switch
+                {
+                    "turn_interrupt" => " (turn interrupted)",
+                    "session_cancel" => " (prompt cancelled)",
+                    "restart" => " (worker restarted)",
+                    { Length: > 0 } other => $" ({other})",
+                    _ => "",
+                }) + (Str(p, "text") is { Length: > 0 } steerText ? $": {Clip(steerText.ReplaceLineEndings(" "))}" : "");
             case JobEventTypes.PlanApproved:
                 return DescribeApproval(p);
             case JobEventTypes.CriticStarted:

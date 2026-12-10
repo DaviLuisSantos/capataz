@@ -25,6 +25,29 @@ public static partial class PlanHeuristic
     [GeneratedRegex(@"(?<![\w.])[\w./\\-]*\w\.[A-Za-z][A-Za-z0-9]{0,5}\b(?![\w(])")]
     private static partial Regex FileRef();
 
+    // Package-manager commands, and "install/add/adicionar/instalar ... package/dependency/library/pacote/dependência/
+    // biblioteca/nuget/npm/crate/gem" in English or Portuguese.
+    [GeneratedRegex(
+        @"\b(?:npm\s+(?:i|install|add)|yarn\s+add|pnpm\s+(?:add|i|install)|bun\s+add|dotnet\s+add\s+(?:\S+\s+)?(?:package|reference)|nuget\s+install|install-package|pip3?\s+install|poetry\s+add|uv\s+(?:add|pip\s+install)|cargo\s+add|go\s+get|gem\s+install|bundle\s+add|composer\s+require|apt(?:-get)?\s+install|brew\s+install)\b"
+        + @"|\b(?:install|instal[ae]r?|instale|add|adicion[ae]r?|adicione|inclu[ai]r?|inclua)\b[^.;\n]{0,40}?\b(?:packages?|dependenc(?:y|ies)|librar(?:y|ies)|pacotes?|depend[eê]ncias?|bibliotecas?|nuget|npm|pypi|crates?|gems?)\b"
+        + @"|\b(?:new|nova|novo)\s+(?:dependenc(?:y|ies)|depend[eê]ncias?|packages?|pacotes?|librar(?:y|ies)|bibliotecas?)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DependencyRequest();
+
+    /// <summary>
+    /// Whether the prompt asks to add or install a package (npm i, dotnet add package, pip install, "adicionar
+    /// dependência", "add the X library"...): a new dependency is a change the plan-skip signals never skip.
+    /// </summary>
+    public static bool AddsDependency(string? prompt) =>
+        !string.IsNullOrWhiteSpace(prompt) && DependencyRequest().IsMatch(prompt);
+
+    /// <summary>
+    /// The plan-skip signals of a prompt: <see cref="ShouldSkipPlan"/>, a repository with at least
+    /// <paramref name="minApproved"/> (at least 1) approved jobs, and no new dependency.
+    /// </summary>
+    public static PlanSignals Signals(string prompt, int approvedJobs, int minApproved) =>
+        new(ShouldSkipPlan(prompt, out _), approvedJobs >= Math.Max(1, minApproved), approvedJobs, !AddsDependency(prompt));
+
     public static bool ShouldSkipPlan(string prompt, out string reason)
     {
         var text = (prompt ?? "").Trim();
