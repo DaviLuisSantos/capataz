@@ -15,37 +15,44 @@ public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetr
     /// <summary>The error of an answer cut by <c>--max-turns</c>.</summary>
     public const string MaxTurnsError = "Lead hit max turns before producing a plan.";
 
-    public async Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
+    public Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct) => PlanAsync(request, ct, skipPrimer: false);
+
+    private async Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct, bool skipPrimer)
     {
         var exe = ExecutableResolver.Resolve(options.Executable);
         if (exe is null)
             return Fail($"Lead executable '{options.Executable}' was not found on PATH.", 0, request.Model ?? options.Model);
 
-        var args = new List<string>
-        {
-            "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "plan",
-            "--json-schema", PlanSchema.For(request.AllowedWorkers),
-            "--disallowedTools", "Edit,Write,NotebookEdit,Bash",
-            "--no-session-persistence",
-        };
-        if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
-        if (options.Lean) args.Add("--safe-mode");
-        if (options.ExcludeDynamicSections) args.Add("--exclude-dynamic-system-prompt-sections");
         var model = !string.IsNullOrWhiteSpace(request.Model) ? request.Model : options.Model;
-        if (!string.IsNullOrWhiteSpace(model)) { args.Add("--model"); args.Add(model); }
-        if (!string.IsNullOrWhiteSpace(options.FallbackModel)
-            && !string.Equals(options.FallbackModel, model, StringComparison.OrdinalIgnoreCase))
-        { args.Add("--fallback-model"); args.Add(options.FallbackModel); }
-        if (!string.IsNullOrWhiteSpace(options.Effort)) { args.Add("--effort"); args.Add(options.Effort); }
-        if (options.MaxTurns > 0) { args.Add("--max-turns"); args.Add(options.MaxTurns.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
-        if (options.MaxBudgetUsd is { } budget && budget > 0) { args.Add("--max-budget-usd"); args.Add(budget.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+        var args = BaseArgs(request, model);
+        var stdin = LeadPrompt.Build(request);
+        var workDir = RealPath.Resolve(request.RepoPath);
+
+        // Primer (Lead:Primer): the stable prefix lives in a session of its own; this call forks it, so the prefix is
+        // read from the prompt cache instead of written again.
+        LeadPrimers.Entry? primer = null;
+        var createdPrimer = false;
+        if (options.Primer && !skipPrimer && !string.IsNullOrWhiteSpace(request.RepoMap))
+        {
+            var prefix = LeadPrompt.StablePrefix(request);
+            (primer, createdPrimer) = await _primers.GetOrCreateAsync(
+                LeadPrimers.Key(exe, args, prefix),
+                () => CreatePrimerAsync(exe, args, prefix, workDir, ct),
+                TimeSpan.FromMinutes(Math.Max(1, options.PrimerTtlMinutes))).ConfigureAwait(false);
+            if (primer is not null)
+            {
+                args.AddRange(["--resume", primer.SessionId, "--fork-session"]);
+                stdin = LeadPrompt.JobPart(request);
+            }
+        }
+        args.Add("--no-session-persistence");
 
         var spec = new ProcessSpec
         {
             FileName = exe,
             Arguments = args,
-            WorkingDirectory = RealPath.Resolve(request.RepoPath),
-            StandardInput = LeadPrompt.Build(request),
+            WorkingDirectory = workDir,
+            StandardInput = stdin,
             Environment = ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix),
         };
 
@@ -69,7 +76,70 @@ public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetr
         if (result.Cancelled) return WithQuota(Fail("Lead was cancelled.", ms, model), quota);
         if (result.TimedOut) return WithQuota(Fail($"Lead timed out after {options.TimeoutSeconds}s.", ms, model), quota);
 
-        return WithQuota(Parse(stdout.ToString(), result.ExitCode, stderr.ToString(), ms, options.Lean, model), quota);
+        var parsed = Parse(stdout.ToString(), result.ExitCode, stderr.ToString(), ms, options.Lean, model);
+        if (primer is not null)
+        {
+            if (parsed.Plan is null && LeadPrimers.IsMissingSession(stdout.ToString() + stderr))
+            {
+                // The primer session is gone (deleted, expired on the CLI side): forget it and plan without it.
+                _primers.Forget(primer);
+                return await PlanAsync(request, ct, skipPrimer: true).ConfigureAwait(false);
+            }
+            // total_cost_usd of a forked session includes the primer's cost: it is charged once, to the job that made it.
+            if (!createdPrimer && parsed.Usage.CostUsd is { } total)
+                parsed = parsed with { Usage = parsed.Usage with { CostUsd = Math.Max(0m, total - primer.CostUsd) } };
+        }
+        return WithQuota(parsed, quota);
+    }
+
+    private readonly LeadPrimers _primers = new();
+
+    private List<string> BaseArgs(LeadRequest request, string? model)
+    {
+        var args = new List<string>
+        {
+            "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "plan",
+            "--json-schema", PlanSchema.For(request.AllowedWorkers),
+            "--disallowedTools", "Edit,Write,NotebookEdit,Bash",
+        };
+        if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
+        // The structured output then streams as input_json_delta chunks, which PlanStreamParser reads.
+        if (options.StreamPlan) args.Add("--include-partial-messages");
+        if (options.Lean) args.Add("--safe-mode");
+        if (options.ExcludeDynamicSections) args.Add("--exclude-dynamic-system-prompt-sections");
+        if (!string.IsNullOrWhiteSpace(model)) { args.Add("--model"); args.Add(model); }
+        if (!string.IsNullOrWhiteSpace(options.FallbackModel)
+            && !string.Equals(options.FallbackModel, model, StringComparison.OrdinalIgnoreCase))
+        { args.Add("--fallback-model"); args.Add(options.FallbackModel); }
+        if (!string.IsNullOrWhiteSpace(options.Effort)) { args.Add("--effort"); args.Add(options.Effort); }
+        if (options.MaxTurns > 0) { args.Add("--max-turns"); args.Add(options.MaxTurns.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+        if (options.MaxBudgetUsd is { } budget && budget > 0) { args.Add("--max-budget-usd"); args.Add(budget.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+        return args;
+    }
+
+    /// <summary>
+    /// Sends the stable prefix alone, with the same flags as the planning call (tools and system prompt must match for
+    /// the cache), in a persisted session. Null when the call fails or returns no session id.
+    /// </summary>
+    private async Task<LeadPrimers.Entry?> CreatePrimerAsync(string exe, List<string> args, string prefix, string workDir, CancellationToken ct)
+    {
+        var primerArgs = args.Where((a, i) => a != "--max-turns" && (i == 0 || args[i - 1] != "--max-turns")).ToList();
+        primerArgs.AddRange(["--max-turns", "1"]);
+        var stdout = new StringBuilder();
+        var result = await ProcessRunner.RunAsync(
+            new ProcessSpec
+            {
+                FileName = exe,
+                Arguments = primerArgs,
+                WorkingDirectory = workDir,
+                StandardInput = prefix + LeadPrimers.PrimerInstruction,
+                Environment = ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix),
+            },
+            line => { if (line.Stream == OutputStream.StdOut) stdout.AppendLine(line.Text); return ValueTask.CompletedTask; },
+            TimeSpan.FromSeconds(options.TimeoutSeconds),
+            ct).ConfigureAwait(false);
+        if (result.Cancelled || result.TimedOut) return null;
+        return LeadPrimers.ParseEntry(stdout.ToString());
     }
 
     /// <summary>Parses the result line of `claude -p --output-format stream-json` or the single JSON of `json`.</summary>

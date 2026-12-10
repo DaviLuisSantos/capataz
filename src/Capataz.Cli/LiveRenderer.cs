@@ -18,13 +18,14 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     public static readonly IReadOnlySet<string> Milestones = new HashSet<string>(StringComparer.Ordinal)
     {
         JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.PlanApproved, JobEventTypes.PlanReplan, JobEventTypes.WaveVerified,
+        JobEventTypes.PlanEarlyDispatched, JobEventTypes.PlanEarlyDiscarded,
         EventTypes.TaskCompleted, EventTypes.TaskFailed, EventTypes.TaskCancelled,
         JobEventTypes.IntegrationMerged, JobEventTypes.IntegrationConflict, JobEventTypes.JobVerifyFinished,
         JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled,
         JobEventTypes.BudgetWarning, JobEventTypes.BudgetBlocked,
         JobEventTypes.JobAccepted, JobEventTypes.JobDeferred, JobEventTypes.JobAdmitted, JobEventTypes.JobResumed,
         JobEventTypes.JobSyncStarted, JobEventTypes.JobSynced, JobEventTypes.JobAutoMerge, JobEventTypes.JobMerged,
-        JobEventTypes.JobDiscarded, JobEventTypes.JobReviewed, JobEventTypes.JobRepro, JobEventTypes.AdvisorAnswered,
+        JobEventTypes.JobDiscarded, JobEventTypes.JobReviewed, JobEventTypes.JobRepro, JobEventTypes.AdvisorAnswered, JobEventTypes.SubtaskSteered,
         JobEventTypes.CriticFinished, JobEventTypes.ScoutFinished, JobEventTypes.WaveReviewed,
         JobEventTypes.RaceStarted, JobEventTypes.RaceFinished, JobEventTypes.DuelRecorded,
         JobEventTypes.RepairFinished, JobEventTypes.EscalationStarted,

@@ -30,12 +30,19 @@ public sealed class CapatazClient : IDisposable
 
     private readonly HttpClient _http;
 
-    public CapatazClient(Uri baseUri, HttpMessageHandler? handler = null)
+    /// <param name="token">Access token of a server in remote mode, sent as <c>Authorization: Bearer</c>; null = none.</param>
+    public CapatazClient(Uri baseUri, HttpMessageHandler? handler = null, string? token = null)
     {
         _http = handler is null
             ? new HttpClient { BaseAddress = baseUri, Timeout = Timeout.InfiniteTimeSpan }
             : new HttpClient(handler, disposeHandler: false) { BaseAddress = baseUri, Timeout = Timeout.InfiniteTimeSpan };
+        if (!string.IsNullOrWhiteSpace(token))
+            _http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token.Trim());
     }
+
+    /// <summary>CAPATAZ_TOKEN, the access token of a remote server; null when unset.</summary>
+    public static string? ResolveToken() =>
+        Environment.GetEnvironmentVariable("CAPATAZ_TOKEN") is { Length: > 0 } token && !string.IsNullOrWhiteSpace(token) ? token.Trim() : null;
 
     public Uri BaseUri => _http.BaseAddress!;
 
@@ -174,6 +181,17 @@ public sealed class CapatazClient : IDisposable
         SendAsync<JsonElement>(HttpMethod.Post,
             $"jobs/{Uri.EscapeDataString(jobId)}/subtasks/{Uri.EscapeDataString(subtaskId)}/advice", new { question }, ct);
 
+    /// <summary>
+    /// POST /jobs/{id}/subtasks/{subtaskId}/steer (or /jobs/{id}/steer without a subtask: the running one scheduled
+    /// last): corrects a running worker without cancelling the job; returns subtaskId, taskId and method.
+    /// </summary>
+    public Task<JsonElement> SteerAsync(string jobId, string? subtaskId, string text, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Post,
+            string.IsNullOrWhiteSpace(subtaskId)
+                ? $"jobs/{Uri.EscapeDataString(jobId)}/steer"
+                : $"jobs/{Uri.EscapeDataString(jobId)}/subtasks/{Uri.EscapeDataString(subtaskId)}/steer",
+            new { text }, ct);
+
     public Task<string> GetJobDiffAsync(string id, CancellationToken ct) =>
         SendTextAsync(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(id)}/diff", null, ct);
 
@@ -261,6 +279,29 @@ public sealed class CapatazClient : IDisposable
 
     public Task<PairedReport> GetPairedReportAsync(string set, CancellationToken ct) =>
         SendAsync<PairedReport>(HttpMethod.Get, $"paired/{Uri.EscapeDataString(set)}", null, ct);
+
+    /// <summary>GET /golden: the golden set; null when there is none yet.</summary>
+    public async Task<GoldenSet?> GetGoldenAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await SendAsync<GoldenSet>(HttpMethod.Get, "golden", null, ct).ConfigureAwait(false);
+        }
+        catch (ApiException ex) when (ex.Status == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    public Task<GoldenInitResult> InitGoldenAsync(int? limit, bool force, CancellationToken ct) =>
+        SendAsync<GoldenInitResult>(HttpMethod.Post,
+            $"golden/init?force={(force ? "true" : "false")}{(limit is { } n ? $"&limit={n}" : "")}", null, ct);
+
+    public Task<GoldenReport> GetGoldenReportAsync(CancellationToken ct) =>
+        SendAsync<GoldenReport>(HttpMethod.Get, "golden/report", null, ct);
+
+    public Task<QuotaWeightsFit> GetQuotaWeightsAsync(string window, CancellationToken ct) =>
+        SendAsync<QuotaWeightsFit>(HttpMethod.Get, $"stats/quota-weights?window={Uri.EscapeDataString(window)}", null, ct);
 
     public Task<IReadOnlyList<RepairArm>> GetRepairStatsAsync(CancellationToken ct) =>
         SendAsync<IReadOnlyList<RepairArm>>(HttpMethod.Get, "stats/repairs", null, ct);

@@ -6,8 +6,13 @@ namespace Capataz.Core.Jobs;
 /// The worker already chosen by rule (<see cref="RouterOptions.WorkerByRules"/>): when it is among the candidates that
 /// can run, the router only classifies the request and keeps it.
 /// </param>
+/// <param name="SkipSignals">
+/// The plan-skip signals of the request, given only with <see cref="Capataz.Core.LeadOptions.PlanSkipSignals"/> on: when
+/// they all fire, the cheap-worker rule does not force a plan (see <see cref="ClaudeRouter.WithPlanForCheapWorker"/>).
+/// </param>
 public sealed record RouteRequest(string Prompt, string RepoPath, IReadOnlyList<string> Candidates, bool ForceClaude, string? PreviousPrompt = null,
-    bool AutoWorkers = true, string? Conversation = null, string? PreviousWorker = null, string? RuleWorker = null);
+    bool AutoWorkers = true, string? Conversation = null, string? PreviousWorker = null, string? RuleWorker = null,
+    PlanSignals? SkipSignals = null);
 
 /// <summary>
 /// The most pressing of a worker's subscription limits. <see cref="Paced"/> is its usage less the slack of the time
@@ -54,9 +59,61 @@ public sealed record PlanTrial(string Arm, double Propensity)
     public const string Lead = "lead", Direct = "direct";
 }
 
+/// <summary>
+/// What the plan-skip classifier saw in a change request (see <see cref="PlanHeuristic"/>): the prompt is short and
+/// single-action, the repository is known (at least the configured number of approved jobs; <see cref="ApprovedJobs"/>
+/// of them) and the prompt asks for no new dependency. Recorded on the decision so the lead trial
+/// (<see cref="RouterOptions.PlanTrialRate"/>) can be split by the signals that fired.
+/// </summary>
+public sealed record PlanSignals(bool ShortPrompt, bool KnownProject, int ApprovedJobs, bool NoNewDependency)
+{
+    public const string ShortPromptName = "short_prompt", KnownProjectName = "known_project", NoNewDependencyName = "no_new_dependency";
+
+    /// <summary>Every signal fired: the plan may be skipped when <see cref="Capataz.Core.LeadOptions.PlanSkipSignals"/> is on.</summary>
+    public bool AllowSkip => ShortPrompt && KnownProject && NoNewDependency;
+
+    /// <summary>The names of the signals that fired, in a fixed order.</summary>
+    public IReadOnlyList<string> Fired =>
+    [
+        .. ShortPrompt ? [ShortPromptName] : Array.Empty<string>(),
+        .. KnownProject ? [KnownProjectName] : Array.Empty<string>(),
+        .. NoNewDependency ? [NoNewDependencyName] : Array.Empty<string>(),
+    ];
+}
+
+/// <summary>
+/// The draw of <see cref="Capataz.Core.LeadOptions.ExplorerTrialRate"/> for a planned job: whether a read-only explorer
+/// (<see cref="Worker"/>) ran before the lead ("explorer") or not ("none"), and the probability of that arm.
+/// </summary>
+public sealed record ExplorerTrial(string Arm, double Propensity, string Worker)
+{
+    public const string Explorer = "explorer", None = "none";
+
+    /// <summary>
+    /// The draw for a planned job; null when the explorer is off (<see cref="Capataz.Core.LeadOptions.Explorer"/> empty or
+    /// a rate of 0) or the job does not go through the lead.
+    /// </summary>
+    public static ExplorerTrial? Draw(Capataz.Core.LeadOptions options, bool planned, Random rng)
+    {
+        if (!planned || string.IsNullOrWhiteSpace(options.Explorer))
+            return null;
+        var worker = options.Explorer.Trim();
+        var rate = double.IsNaN(options.ExplorerTrialRate) ? 0 : Math.Clamp(options.ExplorerTrialRate, 0, 1);
+        if (rate <= 0)
+            return null;
+        if (rate >= 1)
+            return new ExplorerTrial(Explorer, 1, worker);
+        return rng.NextDouble() < rate
+            ? new ExplorerTrial(Explorer, rate, worker)
+            : new ExplorerTrial(None, 1 - rate, worker);
+    }
+}
+
+/// <param name="PlanSignals">What the plan-skip classifier saw in a change request; null for older or non-change jobs.</param>
 public sealed record RouteDecision(bool Question, string Worker, string? Model, string? Effort, bool Plan,
     string Reason, string Source /* "haiku" | "rules" */, bool AutoWorkers = true, LeadUsage? Usage = null,
-    string? Exit = null /* "answer" | "direct" | "plan" */, BanditTrace? Bandit = null, PlanTrial? PlanTrial = null);
+    string? Exit = null /* "answer" | "direct" | "plan" */, BanditTrace? Bandit = null, PlanTrial? PlanTrial = null,
+    PlanSignals? PlanSignals = null);
 
 public interface IRouter
 {

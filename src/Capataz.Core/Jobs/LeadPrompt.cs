@@ -16,7 +16,13 @@ public static class LeadPrompt
     public const string OutOfTurnsInstruction =
         "You ran out of turns on the previous attempt. Do not explore any further and call no tools: produce the plan now from what you already know and the repository map, naming the files you are confident about.";
 
-    public static string Build(LeadRequest request)
+    public static string Build(LeadRequest request) => StablePrefix(request) + JobPart(request);
+
+    /// <summary>
+    /// Sections 1 to 3 (rules, answer format, repository map): the same for every job of one repository at one commit.
+    /// <see cref="ClaudeLead"/> sends it alone in a primer session (<see cref="LeadOptions.Primer"/>).
+    /// </summary>
+    public static string StablePrefix(LeadRequest request)
     {
         var sb = new StringBuilder();
 
@@ -54,6 +60,13 @@ public static class LeadPrompt
             sb.AppendLine(request.RepoMap);
             sb.AppendLine();
         }
+        return sb.ToString();
+    }
+
+    /// <summary>Sections 4 onwards: everything that changes per job, sent after <see cref="StablePrefix"/>.</summary>
+    public static string JobPart(LeadRequest request)
+    {
+        var sb = new StringBuilder();
 
         // 4. Earlier failure of a direct attempt.
         if (!string.IsNullOrWhiteSpace(request.PriorFailure))
@@ -92,11 +105,18 @@ public static class LeadPrompt
         }
         sb.AppendLine();
 
-        // 6. The request.
+        // 6. What a read-only explorer found before the lead (Lead:Explorer): per job, so after the stable prefix.
+        if (!string.IsNullOrWhiteSpace(request.Explorer))
+        {
+            sb.AppendLine(request.Explorer.TrimEnd());
+            sb.AppendLine();
+        }
+
+        // 7. The request.
         sb.AppendLine("Job:");
         sb.AppendLine(request.Prompt);
 
-        // 7. Error of the previous attempt, always last.
+        // 8. Error of the previous attempt, always last.
         if (!string.IsNullOrWhiteSpace(request.PreviousError))
         {
             sb.AppendLine();
@@ -104,7 +124,7 @@ public static class LeadPrompt
             sb.AppendLine(request.PreviousError);
         }
 
-        // 8. The previous attempt ran out of turns while exploring: this one must answer straight away.
+        // 9. The previous attempt ran out of turns while exploring: this one must answer straight away.
         if (request.OutOfTurns)
         {
             sb.AppendLine();

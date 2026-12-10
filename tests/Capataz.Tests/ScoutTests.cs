@@ -251,4 +251,57 @@ public class ScoutTests
         Assert.False(finished.Ok);
         Assert.Equal(Scout.NoWorkerReason, finished.Reason);
     }
+
+    private const string ExplorerAnswer =
+        "{\"files\":[\"src/A.cs\"],\"entryPoints\":[\"A.Run\"],\"testCommands\":[\"dotnet test\"],\"risks\":[],\"notes\":\"\"}";
+
+    [Fact]
+    public async Task The_explorer_runs_the_named_worker_read_only_in_the_given_folder_and_records_its_run()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var explorer = new ScoutWorker("fake-explorer", ExplorerAnswer);
+        var cheaper = new ScoutWorker("fake-scout", ExplorerAnswer);
+        var store = new RecordingStore();
+
+        var handoff = await NewScout(store, new CapatazOptions(), cheaper, explorer)
+            .ExploreAsync("job-1", JobAt(repo, "fake-scout"), repo.Path, "fake-explorer", "map", CancellationToken.None);
+
+        Assert.NotNull(handoff);
+        Assert.Equal(["src/A.cs"], handoff.Files);
+        Assert.Equal(["dotnet test"], handoff.TestCommands);
+        Assert.Equal((1, 0), (explorer.Calls, cheaper.Calls));
+        Assert.True(WorkerPrompts.IsReadOnly(explorer.Prompt!));
+        var finished = store.Finished();
+        Assert.Equal((Scout.ExplorerSubtaskId, "fake-explorer", true, 1, 0.05m),
+            (finished.SubtaskId, finished.Worker, finished.Ok, finished.Files, finished.CostUsd));
+        Assert.Equal(new EventScope("job-1", null), Assert.Single(store.Appended).Scope);
+    }
+
+    [Fact]
+    public async Task The_explorer_never_falls_back_to_another_worker()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var cheaper = new ScoutWorker("fake-scout", ExplorerAnswer);
+        var store = new RecordingStore();
+
+        var handoff = await NewScout(store, new CapatazOptions(), cheaper)
+            .ExploreAsync("job-1", JobAt(repo, "fake-scout"), repo.Path, "missing", null, CancellationToken.None);
+
+        Assert.Null(handoff);
+        Assert.Equal(0, cheaper.Calls);
+        Assert.Equal(Scout.NoWorkerReason, store.Finished().Reason);
+    }
+
+    [Fact]
+    public async Task An_explorer_that_changes_the_folder_gives_no_handoff()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var store = new RecordingStore();
+
+        var handoff = await NewScout(store, new CapatazOptions(), new ScoutWorker("fake-explorer", ExplorerAnswer, writes: "oops.txt"))
+            .ExploreAsync("job-1", JobAt(repo), repo.Path, "fake-explorer", null, CancellationToken.None);
+
+        Assert.Null(handoff);
+        Assert.Equal(Scout.RepoChangedReason, store.Finished().Reason);
+    }
 }
