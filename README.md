@@ -767,9 +767,10 @@ count in `calls` but add zero tokens, so the totals may be underestimated). In `
 
 **Codex cost** (`Capataz:CodexPrice`). The `codex` worker uses a subscription; Capataz estimates the cost of each run
 that reports tokens and adds it to the subscription equivalent, not to money. The default, in USD per million tokens,
-is `CachedInputPerMillion` 0.10, `InputPerMillion` 2 and `OutputPerMillion` 10, with no peak multiplier. **This is an
-estimate to be confirmed** (price taken from GPT-6.2 Sol): adjust it to the current value. The estimate does not cover
-the Codex lead.
+is `CachedInputPerMillion` 0.10, `InputPerMillion` 2 and `OutputPerMillion` 10, with no peak multiplier: the standard
+API price of GPT-6.2 Sol, checked on the OpenAI pricing page on 2026-12-10 (cache writes, fast mode and long-context
+rates are not modelled). Change it if Codex runs another model for you. The same price estimates the Codex lead and the
+Codex critic.
 
 **False green.** Nothing in Capataz can tell that an approved job was wrong, so a person checks a sample by hand and
 records the verdict with `capataz review <id> correct|wrong|partial` (`POST /jobs/{id}/review` with
@@ -849,6 +850,32 @@ out of the plan unless no other remains, and the routed worker is listed first.
 - **Wave review (`Capataz:WaveReview`)**: with `Enabled` (default `false`) and plans of at least `MinSubtasks` (default 2) subtasks, each successful subtask has its own diff (limited to its `files`) reviewed by the diff critic with a clean context (title, description and acceptance only). Blocking findings go to a `critic_feedback` repair on the subtask branch; a repair that fails leaves the subtask failed with `needs_human`. Not used in races or questions. Event: `wave.reviewed`.
 - **Brief**: the plan schema has a required `decisions` array (decisions already made, passed to each subtask; plans without it still parse). The write prompt now states the closed list of files to edit, the verification command, the finish criterion, the time limit and a final report of up to 5 lines. The lead prompt adds effort rules (small request, 1 subtask; medium, 2 to 3; large, up to 6; never split sequential work).
 - **Overlap between folders**: `PlanValidator.Overlaps` treats a folder (path ending in `/`) as overlapping any file or folder under it, so such subtasks get a dependency.
+
+## Worker isolation
+
+Decision (#37, 2026-12-10): **no sandbox beyond what each CLI brings.** Workers run on your machine, as you, in a
+worktree of the repository. Capataz does not put them in WSL or a container; what it does is listed below. The
+"rule of two" says no agent should have all three at once: **untrusted input** (the repository, cited issues, earlier
+output), **secrets** (your files, environment, logins) and **a way out** (network). Every worker reads untrusted input,
+so the question is how much of the other two it has:
+
+| Worker | Shell | Network | Secrets it can reach | Notes |
+|---|---|---|---|---|
+| `claude` | no (edit and read tools only, `acceptEdits`; read-only runs get read tools) | no tools for it | its own subscription login; files it can read through its read tools | API keys are removed from its environment (`ClaudeEnvironment`), so it bills the subscription |
+| `codex` | inside its sandbox (`workspace-write`, or `read-only` for questions) | blocked by the sandbox | files the sandbox lets it read; its login | commands run, but writes stay in the worktree |
+| `dsh` | yes (`workspace-write`, approval `never`) | not offered, but a shell can reach it | anything your user can read | the most exposed: pay-per-use and a shell |
+| ACP workers (Antigravity, others) | as the agent decides | as the agent decides | as the agent decides | configure them with the narrowest permissions the agent offers |
+
+What follows from it: do not give Capataz repositories or issues you do not trust while `dsh` (or an ACP agent with
+a shell) is allowed; keep secrets out of the repository and the environment the server starts in; Capataz verifies
+every change itself (build, tests, the test-tamper guard), so a worker cannot claim success it did not earn, but that
+does not stop a shell from reading a file.
+
+**`claude --bare` was evaluated and not adopted.** It would skip hooks, plugins, auto-memory and `CLAUDE.md`
+discovery, but in bare mode Claude Code authenticates only with `ANTHROPIC_API_KEY` (or an `apiKeyHelper`) and never
+reads the OAuth login. That would bill the API instead of the subscription, which is exactly what `ClaudeEnvironment`
+prevents. `--strict-mcp-config` and `--disable-slash-commands` (with `Lead:StablePrefix`) already cut part of what bare
+mode cuts.
 
 ## Known limitations
 
