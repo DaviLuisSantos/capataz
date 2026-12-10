@@ -40,7 +40,7 @@ public sealed class JobScheduler(
     public async Task<ScheduleResult> RunAsync(
         string jobId, Plan plan, JobCreated job, int timeoutSeconds, CancellationToken ct,
         IReadOnlyCollection<string>? alreadySucceeded = null, string? repoMap = null, string? context = null,
-        string? memory = null)
+        string? memory = null, IReadOnlyCollection<EarlySubtask>? early = null)
     {
         var order = plan.Subtasks.Select(s => s.Id).ToList();
         var byId = plan.Subtasks.ToDictionary(s => s.Id);
@@ -57,6 +57,14 @@ public sealed class JobScheduler(
                 succeeded.Add(kept);
         }
         var running = new Dictionary<Task<Attempt>, string>();
+        // Subtasks started while the plan was streamed, and kept by it, are already running.
+        foreach (var started in early ?? [])
+        {
+            if (!pending.Remove(started.Subtask.Id))
+                continue;
+            started.SubtaskCount = plan.Subtasks.Count;
+            running[started.Run] = started.Subtask.Id;
+        }
         string? failureReason = null;
         string? firstFailed = null;
         string? failureKind = null;
@@ -145,7 +153,8 @@ public sealed class JobScheduler(
                         WholeJob: plan.Subtasks.Count == 1,
                         ReproTest: job.ReproTest,
                         Memory: memory);
-                    running[StartAsync(request, job, plan.Subtasks.Count, repoMap, ct)] = id;
+                    var count = plan.Subtasks.Count;
+                    running[StartAsync(request, job, () => count, repoMap, ct)] = id;
                 }
             }
 
@@ -193,7 +202,37 @@ public sealed class JobScheduler(
         return new ScheduleResult(firstFailed is null, false, completed, branches, failureReason, failureKind);
     }
 
-    private sealed record Attempt(SubtaskOutcome? Outcome, string? Error, string? Kind = null);
+    internal sealed record Attempt(SubtaskOutcome? Outcome, string? Error, string? Kind = null);
+
+    /// <summary>
+    /// Starts a root subtask of a plan the lead is still writing (see <see cref="LeadOptions.StreamPlan"/>). The run is
+    /// handed to <see cref="RunAsync"/> through its <c>early</c> argument when the final plan keeps it, or stopped with
+    /// <see cref="EarlySubtask.StopAsync"/> when it does not. Its branch is the one the scheduler would give it.
+    /// </summary>
+    /// <param name="subtask">The subtask to run, already with the text of the issues it cites.</param>
+    /// <param name="streamed">The subtask as the stream gave it, compared with the final plan.</param>
+    /// <param name="subtaskCount">Subtasks known so far; the final plan updates it.</param>
+    public EarlySubtask StartEarly(
+        string jobId, Subtask subtask, Subtask streamed, JobCreated job, int timeoutSeconds, int attempt, long elapsedMs,
+        int subtaskCount, CancellationToken ct, string? context = null, string? memory = null)
+    {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var handle = new EarlySubtask(streamed, attempt, elapsedMs, cts, subtaskCount);
+        var request = new SubtaskRunRequest(
+            jobId, subtask, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
+            BranchName(jobId, subtask.Id),
+            [],
+            subtask.VerifyAlone ? job.BuildCommand : null,
+            timeoutSeconds,
+            job.Question,
+            null,
+            Context: context,
+            WholeJob: false,
+            ReproTest: job.ReproTest,
+            Memory: memory);
+        handle.Run = StartAsync(request, job, () => handle.SubtaskCount, null, cts.Token);
+        return handle;
+    }
 
     public const string NeedsHuman = "needs_human";
     public const string BudgetExceeded = "budget_exceeded";
@@ -285,7 +324,7 @@ public sealed class JobScheduler(
     }
 
     private async Task<Attempt> StartAsync(
-        SubtaskRunRequest request, JobCreated job, int subtaskCount, string? repoMap, CancellationToken ct)
+        SubtaskRunRequest request, JobCreated job, Func<int> subtaskCount, string? repoMap, CancellationToken ct)
     {
         try
         {
@@ -375,7 +414,7 @@ public sealed class JobScheduler(
                 ? outcome
                 : await RepairAsync(request, job, outcome, ct).ConfigureAwait(false);
             if (final.Succeeded && !race && !job.Question && !ct.IsCancellationRequested)
-                final = await WaveReviewAsync(request, job, final, subtaskCount, ct).ConfigureAwait(false);
+                final = await WaveReviewAsync(request, job, final, subtaskCount(), ct).ConfigureAwait(false);
             return new Attempt(final, null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
