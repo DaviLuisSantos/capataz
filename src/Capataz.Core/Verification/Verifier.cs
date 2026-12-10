@@ -294,7 +294,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         {
             var hook = await WorktreeSetup.RunAsync(
                 repo, workdir, repoConfig!.CopyFiles, repoConfig.BeforeVerifyCommand,
-                repoConfig.SetupTimeoutSeconds, ct: cancellationToken).ConfigureAwait(false);
+                repoConfig.SetupTimeoutSeconds, ct: cancellationToken, copyDirectories: repoConfig.CopyDirectories).ConfigureAwait(false);
             installTime += TimeSpan.FromMilliseconds(hook.DurationMs);
             if (!hook.Succeeded)
             {

@@ -145,9 +145,9 @@ public sealed class TaskOrchestrator(
             {
                 var setup = await WorktreeSetup.RunAsync(
                     state.RepoPath, worktreePath, repoConfig!.CopyFiles, repoConfig.SetupCommand,
-                    repoConfig.SetupTimeoutSeconds, time, cancellationToken).ConfigureAwait(false);
+                    repoConfig.SetupTimeoutSeconds, time, cancellationToken, repoConfig.CopyDirectories).ConfigureAwait(false);
                 await AppendAsync(taskId, EventTypes.WorktreeSetup,
-                    new WorktreeSetupFinished(setup.CopiedFiles, setup.Command, setup.Succeeded, setup.DurationMs, setup.Error)).ConfigureAwait(false);
+                    new WorktreeSetupFinished(setup.CopiedFiles, setup.Command, setup.Succeeded, setup.DurationMs, setup.Error, setup.Directories)).ConfigureAwait(false);
                 if (!setup.Succeeded)
                     return Failed($"worktree setup failed: {setup.Error}");
             }
