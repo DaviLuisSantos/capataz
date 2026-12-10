@@ -9,7 +9,7 @@ namespace Capataz.Core.Jobs;
 /// </summary>
 public sealed class RouteSignalsProvider(
     IReadOnlyDictionary<string, IUsageSource> sources, IWorkerHistory history, CapatazOptions options,
-    QuotaLog? quotaLog = null, TimeProvider? time = null) : IRouteSignals
+    QuotaLog? quotaLog = null, TimeProvider? time = null, IQuotaReservations? reservations = null) : IRouteSignals
 {
     private const string ClaudeSource = "claude";
 
@@ -29,8 +29,12 @@ public sealed class RouteSignalsProvider(
                 ? w => w.Kind
                 : w => w.Scope is { Length: > 0 } s ? $"{s} ({w.Kind})" : w.ResetsText ?? w.Kind;
             var users = workers.Where(w => string.Equals(w.QuotaSource, sourceName, StringComparison.OrdinalIgnoreCase));
+            // With fitted token weights, the share of the windows held by runs in flight counts in the paced usage.
+            var held = reservations is not null && options.Budget.QuotaWeightsFitted
+                ? QuotaScopes.HeldQuota(reservations, options, sourceName)
+                : null;
             foreach (var worker in users)
-                Add(quotas, worker.Name, worker.QuotaScope, source, name);
+                Add(quotas, worker.Name, worker.QuotaScope, source, name, held);
             if (quotaLog is not null)
                 await quotaLog.RecordAsync(sourceName, PeekOrNull(source), ct).ConfigureAwait(false);
         }
@@ -55,13 +59,19 @@ public sealed class RouteSignalsProvider(
 
     /// <summary>Adds the most used window matching <paramref name="scope"/>, or unscoped when omitted.</summary>
     private void Add(
-        List<QuotaSignal> quotas, string worker, string? scope, IUsageSource source, Func<ClaudeUsageWindow, string> name)
+        List<QuotaSignal> quotas, string worker, string? scope, IUsageSource source, Func<ClaudeUsageWindow, string> name,
+        QuotaEstimate? held = null)
     {
         var router = options.Router;
         var now = (time ?? TimeProvider.System).GetUtcNow();
+        // The 5h ("session") and 7d ("week") windows shared by every model carry what the runs in flight hold.
+        ClaudeUsageWindow Held(ClaudeUsageWindow w) => held is null || w.Scope is not null ? w
+            : w.Kind == "session" ? w with { UsedPercent = w.UsedPercent + held.FiveHourPoints }
+            : w.Kind == "week" ? w with { UsedPercent = w.UsedPercent + held.SevenDayPoints }
+            : w;
         double Paced(ClaudeUsageWindow w) => router.QuotaPacing
-            ? QuotaPace.PacedPercent(w, now, router.AvoidAtPercent, router.PaceCeilingPercent)
-            : w.UsedPercent;
+            ? QuotaPace.PacedPercent(Held(w), now, router.AvoidAtPercent, router.PaceCeilingPercent)
+            : Held(w).UsedPercent;
 
         try
         {
@@ -86,7 +96,7 @@ public sealed class RouteSignalsProvider(
             if (set.OrderByDescending(Paced).ThenByDescending(w => w.UsedPercent).FirstOrDefault() is { } window)
                 quotas.Add(new QuotaSignal(worker, window.UsedPercent, name(window), window.ResetsAt,
                     Paced(window) is var paced && paced != window.UsedPercent ? paced : null,
-                    router.QuotaPacing && set.All(w => QuotaPace.UnderPace(w, now))));
+                    router.QuotaPacing && set.All(w => QuotaPace.UnderPace(Held(w), now))));
         }
         catch (Exception)
         {
