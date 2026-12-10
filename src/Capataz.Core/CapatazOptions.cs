@@ -821,6 +821,16 @@ public sealed class LeadOptions
     /// <summary>How far back (days) a plan can be reused from.</summary>
     public int ReusePlanDays { get; set; } = 7;
 
+    /// <summary>
+    /// Claude lead only: the stable part of the prompt (rules, format, repository map) is sent once in a persisted
+    /// primer session per repository commit and flags, and each planning call forks it (`--resume --fork-session`), so
+    /// the prefix is read from the prompt cache instead of written again. The job that creates a primer pays for it.
+    /// </summary>
+    public bool Primer { get; set; }
+
+    /// <summary>How long (minutes) a primer is reused; keep it under the prompt-cache lifetime (1 h on subscriptions).</summary>
+    public int PrimerTtlMinutes { get; set; } = 50;
+
     /// <summary>"claude", "codex" or "dsh".</summary>
     public string Provider { get; set; } = "claude";
 
