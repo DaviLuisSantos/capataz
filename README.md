@@ -629,7 +629,7 @@ or change request receives the earlier conversation (see "Conversation context")
 Screenshots: [`docs/ui/conversa-vazia.png`](docs/ui/conversa-vazia.png), [`docs/ui/conversa-fio.png`](docs/ui/conversa-fio.png).
 
 **Budget** (`Capataz:Budget`, no limit by default): `MonthlyMoneyUsd` (workers and leads in `MoneyWorkers`, default
-`dsh`; a paid lead adds to the spend but is never refused by it),
+`dsh` and `copilot`; a paid lead adds to the spend but is never refused by it),
 `ClaudeCallsPerDay`, `ClaudeCallsPerWeek` (router, lead and Claude worker calls), `WarnFraction` (0.8). At the money limit a paid worker is swapped for
 the first allowed `SubscriptionWorkers` entry (`budget.blocked`, `swapped`) or refused (`budget_exceeded`). At a
 Claude-call limit the lead and the rung 2 escalation are refused unless the job has `forceClaude`; the money limit
@@ -690,21 +690,8 @@ stdout. Tokens are read only from Antigravity's `stream-json` events (the `resul
 the run ends before it); cost is not read, and Capataz adds no sandbox of its own. A run that neither changes a file nor
 answers fails with the last 5 lines of stderr in the reason.
 
-Example with GitHub Copilot CLI (illustrative: not run against the real CLI, so check the flags of your version):
-
-```json
-{
-  "Capataz": {
-    "Workers": {
-      "copilot": {
-        "Description": "flat subscription. For ordinary changes.",
-        "CostRank": 30,
-        "Command": { "Executable": "copilot", "Args": ["--allow-all-tools", "--model={model}"], "PromptOnStdin": true }
-      }
-    }
-  }
-}
-```
+GitHub Copilot CLI needs no `Command` worker: it is built in (see "GitHub Copilot worker" below). A `Command` worker
+named `copilot` replaces the built-in one.
 
 Google Antigravity is not run through a `Command` worker: wrapping `agy -p` in a third-party app is not supported on
 consumer plans. Configure it with `Capataz:Antigravity:Profiles`, which runs `agy acp` (see "Antigravity profiles"
@@ -973,6 +960,7 @@ so the question is how much of the other two it has:
 | `claude` | no (edit and read tools only, `acceptEdits`; read-only runs get read tools) | no tools for it | its own subscription login; files it can read through its read tools | API keys are removed from its environment (`ClaudeEnvironment`), so it bills the subscription |
 | `codex` | inside its sandbox (`workspace-write`, or `read-only` for questions) | blocked by the sandbox | files the sandbox lets it read; its login | commands run, but writes stay in the worktree |
 | `dsh` | yes (`workspace-write`, approval `never`) | not offered, but a shell can reach it | anything your user can read | the most exposed: pay-per-use and a shell |
+| `copilot` | yes (each command goes through the ACP permission answer: allowed unless it names a path outside the worktree or is plainly destructive) | its web tools, after the same permission answer | anything your user can read; its GitHub login | pay-per-use and a shell, like `dsh`; read-only runs get `--deny-tool write` and edit requests are rejected |
 | ACP workers (Antigravity, others) | as the agent decides | as the agent decides | as the agent decides | configure them with the narrowest permissions the agent offers |
 
 What follows from it: do not give Capataz repositories or issues you do not trust while `dsh` (or an ACP agent with
@@ -1045,7 +1033,19 @@ Approved/rejected is a weak signal; a duel gives a pairwise one. With idle subsc
 - **`Capataz:CodexUseAppServer`** (default `false`, `Capataz:CodexAppServerIdleSeconds` `600`): Codex workers and the quota reading share one warm `codex app-server` process (one ephemeral thread per run) instead of spawning `codex exec` each time.
   - **`Capataz:CodexAppServerReuseThreads`** (default `true`, only with the app-server): consecutive Codex runs of the same job in the same worktree, sandbox and model continue one thread instead of starting a new one, so the provider's prompt cache stays warm. A thread is continued only after a turn that completed, never by two runs at once, and is forgotten when the job ends (at most 64 kept per process). Runs in another folder (each subtask and each repair has its own worktree) always start a fresh thread, as does every run without the app-server.
   - **Codex models**: the built-in `codex` entry offers no models to the router (`Models: []`, so Codex uses the model of its own `config.toml`), because the model names depend on the account and the CLI version. To let the router and the policy pick a cheaper one, list them in `Capataz:Workers:codex:Models` (e.g. the names `codex` shows in its model picker or in `~/.codex/models_cache.json`); the chosen one is passed as `-m` to `codex exec` (and as `model` to the app-server).
-- **`Capataz:AcpWorkers:<name>:Pooled`** (default `false`, `IdleSeconds` `600`, `Model`): keeps the ACP agent process alive between runs, one `session/new` per run.
+- **`Capataz:AcpWorkers:<name>:Pooled`** (default `false`, `IdleSeconds` `600`, `Model`): keeps the ACP agent process alive between runs, one `session/new` per run. `CloseGraceSeconds` (default `2`): how long an unpooled agent gets to exit after its input is closed before it is killed. In a read-only run (a question), every ACP worker now also rejects the agent's permission requests to edit, delete or move files.
+- **GitHub Copilot worker (`copilot`)**: built in and registered only when `Capataz:Copilot:Enabled` is `true` and `Capataz:Copilot:Executable` resolves on `PATH`. Each run starts `copilot --acp` and goes through the ACP worker (worktree confinement, permission answers, tool activity, the answer as it is written). It uses the Copilot CLI login (`copilot login`); a signed-out CLI refuses the session and the run fails as an auth problem. Catalog defaults: `Billing: Money` (Copilot bills per use in AI credits since Jun/2026; `copilot` is also in the default `Budget:MoneyWorkers`), `CostRank: 25`, `Shell: true`, `Network: true`, no `CheapRepair`, no `AnswersInPlace`, model family from `Capataz:Copilot:Model` (none for "auto"). Tokens are read from the ACP prompt answer when Copilot sends them; Copilot does not accept `--usage-output-file` with `--acp`, so AI credits and cost are not read. A turn that Copilot ends with `Error: Execution failed: ...` as its answer fails the run with that text: an unavailable model, `copilot login`/"not authenticated" are auth problems, the weekly rate limit and "100% used" (plan budget) are quota, other rate limits are rate limits.
+
+  | Setting | Default | Meaning |
+  |---|---|---|
+  | `Capataz:Copilot:Enabled` | `true` | `false` never registers the worker |
+  | `Capataz:Copilot:Executable` | `copilot` | Resolved through `PATH`/`PATHEXT` |
+  | `Capataz:Copilot:Model` | `null` | Passed as `--model` when the task asks for no model (the task's model wins); `null` = Copilot's own choice ("auto"). Copilot's ACP session lists only "auto", so the model always goes on the command line |
+  | `Capataz:Copilot:TimeoutSeconds` | `600` | Per-run time limit (`0` = the task's) |
+  | `Capataz:Copilot:MaxAiCredits` | `null` | Per-run cap passed as `--max-ai-credits` (Copilot's minimum is 30); a soft cap: Copilot ends the turn without tools once it is reached |
+  | `Capataz:Copilot:Arguments` | `[]` | Extra arguments after `--acp` (e.g. `--disable-builtin-mcps`) |
+
+  A task's effort is passed as `--reasoning-effort`; a read-only run adds `--deny-tool write`.
 - **`Capataz:WarmPool`** (default `true`): verification runs in persistent slots (`verify-pool/<repo>/<slot>`), reset to the commit under test; dependencies are installed again only when a lockfile changed. `false` brings back one fresh worktree per verification.
 - **`Capataz:DotnetSharedRestore`** and **`Capataz:DotnetSlotArtifacts`** (both default `false`): .NET verification tuning for large solutions.
   - Only a **recognized** command is touched: one or more `dotnet build` / `dotnet test` joined by `&&`, with at most one project/solution argument, only known options (`-c`, `-f`, `--filter`, `--logger`, `-o`, `-v`, `--no-build`, `--nologo`, `--blame*`, MSBuild switches such as `-v:m`, ...; anything after `--` is passed through) and no other shell syntax (pipes, redirects, `;`, `||`, variables, globs). Options that change what a restore produces or that already handle it (`-p`/`/p`/`--property`, `-r`/`--runtime`, `--os`, `--arch`, `--self-contained`, `--source`, `--configfile`, `--packages`, `--settings`, `--no-restore`, `--artifacts-path`, `@file.rsp`, `-restore`...) leave the command untouched. Any other command (npm, `make`, `cd x && dotnet test`, `dotnet run`...) always runs exactly as written.
