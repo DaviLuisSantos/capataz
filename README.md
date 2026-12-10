@@ -274,6 +274,8 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Lead:MaxBudgetUsd` | `2.00` | `--max-budget-usd` of one planning call (null or 0 = no cap). Plans cost US$ 0.05 to 0.50 on Sonnet, so it only stops a runaway call |
 | `Capataz:Lead:ReusePlans` | `true` | Reuses the plan of an earlier job with the same request, repository, base commit, schema version, allowed workers and lead model (`plan.created` with `reusedFrom`) |
 | `Capataz:Lead:ReusePlanDays` | `7` | How far back a plan can be reused from |
+| `Capataz:Lead:Primer` | `false` | Claude lead only: send the stable part of the prompt (rules, format, repository map) once in a persisted primer session per commit and flags, and fork it (`--resume <id> --fork-session`) for each plan, so the prefix is read from the prompt cache. Measured on 10/12/2026: a fork read 49 056 cached tokens and wrote 22, while a fresh call with the same text wrote 25 487. The job that creates the primer pays for it; a lost session falls back to a plain call |
+| `Capataz:Lead:PrimerTtlMinutes` | `50` | How long a primer is reused; keep it under the prompt-cache lifetime |
 | `Capataz:Lead:Provider` | `claude` | `claude` or `codex` (the lead can be Codex CLI, read-only, strict output schema) |
 | `Capataz:Lead:Fallback` | `codex` | Lead used when the budget refuses the Claude call; unset = no fallback |
 | `Capataz:Lead:CodexModel` | unset | Passed as `-m` to the Codex lead |
