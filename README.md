@@ -235,6 +235,16 @@ reuses the saved plan (no new lead call) and keeps every subtask whose branch st
 start over, after their leftover branches (and a half-built integration branch) are deleted. A job interrupted before
 its plan was ready is planned again. Only jobs interrupted by the server can be resumed (`409` otherwise).
 
+**Nothing is done twice.** The key of each step that changes git is written into git itself, so a crash between the step
+and its event does not repeat it:
+
+- **Subtask commit:** it carries the `Capataz-Task` and `Capataz-Subtask` trailers, so a commit with those trailers whose
+  task was verified is kept on resume even when its `succeeded` event never landed.
+- **Merge into your branch:** its message carries `(Capataz job <id>)`. A merge of the same job whose merged side has the
+  same files as the branch is not made again: the merge answers `merged` with the earlier commit. This covers the
+  rebuilt integration branch of a resumed job: another commit with the same files.
+- **Push:** it is already idempotent in git, since pushing a commit the remote has changes nothing.
+
 **Limitations.** Parallel subtasks must not touch the same files; the validator serializes them when the lead declares it,
 but an undeclared overlap fails the dependent subtask with a merge conflict. Costs are estimates: the lead's
 cost is what the CLI reports, a DSH cost comes from the configured price table.
