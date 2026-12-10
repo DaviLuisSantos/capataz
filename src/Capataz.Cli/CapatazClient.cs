@@ -174,6 +174,17 @@ public sealed class CapatazClient : IDisposable
         SendAsync<JsonElement>(HttpMethod.Post,
             $"jobs/{Uri.EscapeDataString(jobId)}/subtasks/{Uri.EscapeDataString(subtaskId)}/advice", new { question }, ct);
 
+    /// <summary>
+    /// POST /jobs/{id}/subtasks/{subtaskId}/steer (or /jobs/{id}/steer without a subtask: the running one scheduled
+    /// last): corrects a running worker without cancelling the job; returns subtaskId, taskId and method.
+    /// </summary>
+    public Task<JsonElement> SteerAsync(string jobId, string? subtaskId, string text, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Post,
+            string.IsNullOrWhiteSpace(subtaskId)
+                ? $"jobs/{Uri.EscapeDataString(jobId)}/steer"
+                : $"jobs/{Uri.EscapeDataString(jobId)}/subtasks/{Uri.EscapeDataString(subtaskId)}/steer",
+            new { text }, ct);
+
     public Task<string> GetJobDiffAsync(string id, CancellationToken ct) =>
         SendTextAsync(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(id)}/diff", null, ct);
 

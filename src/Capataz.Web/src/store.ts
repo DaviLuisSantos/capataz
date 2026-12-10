@@ -282,7 +282,7 @@ const TYPES = [
   'task.completed', 'task.failed', 'task.cancelled',
   'worker.output', 'verify.output', 'worker.activity', 'answer.delta',
   'job.accepted', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro',
-  'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started',
+  'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started', 'subtask.steered',
 ];
 const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
 // Events after which a subtask's last activity is stale.
@@ -891,6 +891,7 @@ export const CMDS = [
   { name: 'merge', desc: 'Juntar o último pedido na sua branch' },
   { name: 'descartar', desc: 'Apagar as branches do último pedido' },
   { name: 'retomar', desc: 'Retomar o pedido que o servidor interrompeu' },
+  { name: 'corrigir', desc: 'Corrigir o rumo do worker em andamento sem cancelar (/corrigir texto ou /corrigir @T2 texto)', arg: true },
   { name: 'cancelar', desc: 'Cancelar o pedido em andamento' },
   { name: 'novo', desc: 'Nova sessão (Alt+N)' },
 ] as const;
@@ -956,6 +957,18 @@ export async function sendPrompt(
   // A race and a reproduction test are for one request; the next message starts without them.
   if (panePrefs.value[root]?.options?.race || panePrefs.value[root]?.options?.reproTest) setPaneOptions(root, { race: 0, reproTest: false });
   refreshHeader();
+}
+
+/** What the server answers to a correction: the subtask it went to and how (turn_interrupt, session_cancel or restart). */
+export interface SteerResult { subtaskId: string; taskId: string; method: string }
+
+/** Sends a correction to a running worker without cancelling the job; without a subtask, the one scheduled last. */
+export async function steerJob(id: string, text: string, subtaskId?: string): Promise<SteerResult> {
+  const path = '/jobs/' + encodeURIComponent(id)
+    + (subtaskId ? '/subtasks/' + encodeURIComponent(subtaskId) : '') + '/steer';
+  const res = await postJson<SteerResult>(path, { text });
+  refreshJob(id).catch(() => { /* the event stream catches up */ });
+  return res;
 }
 
 export async function cancelJob(id: string) {
