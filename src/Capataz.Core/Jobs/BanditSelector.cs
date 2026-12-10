@@ -14,8 +14,9 @@ public sealed record BanditSelection(ArmCandidate Chosen, IReadOnlyDictionary<st
 
 /// <summary>
 /// Hierarchical Beta Thompson sampling (global, then kind, then repository and kind): each scope's posterior mean is the
-/// prior of the next, with the strength of <c>priorKappa</c> observations. Utility is the sampled success rate less
-/// cost, duration and quota pressure.
+/// prior of the next, with the strength of <c>priorKappa</c> observations. An optional contextual prior (the kNN
+/// pseudo-counts of <see cref="KnnPriorIndex"/>) is added to the last scope's Beta. Utility is the sampled success rate
+/// less cost, duration and quota pressure.
 /// </summary>
 public sealed class HierarchicalBanditSelector(
     double priorKappa = 6.0,
@@ -36,29 +37,20 @@ public sealed class HierarchicalBanditSelector(
         Func<string, string, (double S, double F)> statsForScope,
         string repoKey,
         string taskKind,
-        Random rng)
+        Random rng,
+        IReadOnlyDictionary<string, (double S, double F)>? contextPrior = null)
     {
         if (arms.Count == 0)
             throw new ArgumentException("No arm to choose from.", nameof(arms));
 
-        string[] scopes = ["global", $"kind:{taskKind}", $"repo:{repoKey}|kind:{taskKind}"];
         var posteriors = new (double A, double B)[arms.Count];
         var penalties = new double[arms.Count];
         var diagnostics = new Dictionary<string, (double, double, double)>(arms.Count);
 
         for (var i = 0; i < arms.Count; i++)
         {
-            double mean = 0.5, kappa = 2.0, a = 1, b = 1, effective = 0;
-            foreach (var scope in scopes)
-            {
-                var (s, f) = statsForScope(arms[i].ArmId, scope);
-                a = Math.Max(MinShape, mean * kappa + s);
-                b = Math.Max(MinShape, (1 - mean) * kappa + f);
-                mean = a / (a + b);
-                kappa = priorKappa;
-                effective = s + f;
-            }
-
+            var (a, b, mean, effective) = Posterior(arms[i].ArmId, statsForScope, repoKey, taskKind, priorKappa,
+                contextPrior?.GetValueOrDefault(arms[i].ArmId) ?? default);
             posteriors[i] = (a, b);
             penalties[i] = lambdaPerUsd * arms[i].EstimatedCostUsd
                 + muPerSec * arms[i].EstimatedDurationSec
@@ -95,6 +87,35 @@ public sealed class HierarchicalBanditSelector(
         }
 
         return new BanditSelection(arms[SampleCategorical(probabilities, rng)], propensities, diagnostics);
+    }
+
+    /// <summary>
+    /// The Beta of an arm through the scopes, plus <paramref name="contextPrior"/> in the last one. Effective: the
+    /// arm's own (decayed) runs in the last scope.
+    /// </summary>
+    public static (double A, double B, double Mean, double Effective) Posterior(string armId,
+        Func<string, string, (double S, double F)> statsForScope, string repoKey, string taskKind, double priorKappa,
+        (double S, double F) contextPrior = default)
+    {
+        string[] scopes = ["global", $"kind:{taskKind}", $"repo:{repoKey}|kind:{taskKind}"];
+        double mean = 0.5, kappa = 2.0, a = 1, b = 1, effective = 0;
+        for (var i = 0; i < scopes.Length; i++)
+        {
+            var (s, f) = statsForScope(armId, scopes[i]);
+            effective = s + f;
+            if (i == scopes.Length - 1)
+            {
+                s += Math.Max(0, contextPrior.S);
+                f += Math.Max(0, contextPrior.F);
+            }
+
+            a = Math.Max(MinShape, mean * kappa + s);
+            b = Math.Max(MinShape, (1 - mean) * kappa + f);
+            mean = a / (a + b);
+            kappa = priorKappa;
+        }
+
+        return (a, b, mean, effective);
     }
 
     private static double SampleBeta(double a, double b, Random rng)
@@ -145,11 +166,15 @@ public sealed class HierarchicalBanditSelector(
 /// </summary>
 public sealed class BanditAdvisor(
     IArmStatsSource source, IOptions<CapatazOptions> options, TimeProvider time, Capataz.Core.Budget.ILambdaPacer? pacer = null,
-    IDuelSource? duels = null)
+    IDuelSource? duels = null, ITaskEmbedder? embedder = null)
 {
-    /// <summary>Null when no worker can be an arm. Workers with Direct are never one.</summary>
+    /// <summary>
+    /// Null when no worker can be an arm. Workers with Direct are never one. With <c>Router:Bandit:KnnPrior</c> and a
+    /// <paramref name="prompt"/>, the arms also get the kNN prior of the past runs most like it, and the trace's policy
+    /// version ends in "+knn".
+    /// </summary>
     public async Task<BanditTrace?> SuggestAsync(IReadOnlyList<WorkerEntry> eligible, RouteSignals signals, string repoKey,
-        string taskKind, int promptChars, bool apply, Random rng, CancellationToken ct)
+        string taskKind, int promptChars, bool apply, Random rng, CancellationToken ct, string? prompt = null)
     {
         var arms = eligible
             .Where(w => !w.Direct)
@@ -175,10 +200,33 @@ public sealed class BanditAdvisor(
         var lambda = (pacer is null ? null : await pacer.PacedAsync(ct).ConfigureAwait(false)) ?? bandit.LambdaPerUsd;
         var selector = new HierarchicalBanditSelector(bandit.PriorKappa, lambda, bandit.MuPerSec,
             bandit.QuotaPenalty, bandit.ExploreFloor, bandit.Samples);
-        var selection = selector.Select(candidates, await WithDuelPriorAsync(stats, ct).ConfigureAwait(false), repoKey, taskKind, rng);
+        var knn = KnnPrior(observations, candidates, prompt, repoKey, taskKind);
+        var selection = selector.Select(candidates, await WithDuelPriorAsync(stats, ct).ConfigureAwait(false), repoKey, taskKind,
+            rng, knn);
 
-        return new BanditTrace(bandit.PolicyVersion, candidates.Select(c => c.ArmId).ToList(), selection.Propensities,
+        var policy = knn is null ? bandit.PolicyVersion : bandit.PolicyVersion + KnnPolicySuffix;
+        return new BanditTrace(policy, candidates.Select(c => c.ArmId).ToList(), selection.Propensities,
             selection.Chosen.ArmId, selection.Propensities[selection.Chosen.ArmId], apply, taskKind, repoKey, promptChars);
+    }
+
+    public const string KnnPolicySuffix = "+knn";
+
+    /// <summary>Null when the option is off, without a prompt, or when the prior cannot be built (never stops the bandit).</summary>
+    private IReadOnlyDictionary<string, (double S, double F)>? KnnPrior(IReadOnlyList<ArmObservation> observations,
+        IReadOnlyList<ArmCandidate> candidates, string? prompt, string repoKey, string taskKind)
+    {
+        var bandit = options.Value.Router.Bandit;
+        if (!bandit.KnnPrior || string.IsNullOrWhiteSpace(prompt))
+            return null;
+        try
+        {
+            var index = KnnPriorIndex.Build(observations, embedder ?? HashedTextEmbedder.Default, [prompt]);
+            return index.PseudoCounts(prompt, taskKind, repoKey, candidates.Select(c => c.ArmId), bandit.KnnSettings());
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     /// <summary>
