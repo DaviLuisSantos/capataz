@@ -46,10 +46,23 @@ public sealed class Verifier(WorktreeManager worktrees)
     /// is skipped while the lockfile is the one the slot was installed from. Off = a new worktree per run, as before.
     /// </summary>
     /// <remarks>
-    /// Build output stays per slot because each slot is its own checkout; a separate MSBuild <c>ArtifactsPath</c> would
-    /// only matter to a repository that opts into the artifacts layout, and the Verifier does not touch repository files.
+    /// Build output stays per slot because each slot is its own checkout; <see cref="DotnetSlotArtifacts"/> also moves
+    /// it into a per-slot MSBuild artifacts folder without touching repository files.
     /// </remarks>
     public bool WarmPool { get; init; }
+
+    /// <summary>
+    /// A recognized .NET command (<see cref="DotnetVerify"/>) gets an explicit <c>dotnet restore</c> first and runs
+    /// with <c>--no-restore</c>; in a <see cref="WarmPool"/> slot the restore is skipped while the restore inputs
+    /// (projects, props, lockfiles...) are the ones it ran from. Other commands run untouched.
+    /// </summary>
+    public bool DotnetSharedRestore { get; init; }
+
+    /// <summary>
+    /// In a <see cref="WarmPool"/> slot, a recognized .NET command builds with
+    /// <c>-p:ArtifactsPath=&lt;slot&gt;/.capataz-artifacts</c>, so its outputs persist per slot across verifications.
+    /// </summary>
+    public bool DotnetSlotArtifacts { get; init; }
 
     /// <summary>
     /// Folder of the pool. Null = <c>verify-pool</c> next to the per-run folders, that is, inside the folder that
@@ -140,6 +153,21 @@ public sealed class Verifier(WorktreeManager worktrees)
                 if (installed.TimedOut || installed.Cancelled || installed.ExitCode != 0)
                     return;
                 DependencyInstall.WriteStamp(slotPath, step);
+            }
+
+            if (DotnetPlan(command, slotPath, pooled: true) is { RestoreCommands.Count: > 0 } plan
+                && !DotnetVerify.IsRestoreUpToDate(slotPath, plan.RestoreCommands, ArtifactsFor(slotPath, pooled: true)))
+            {
+                DotnetVerify.ClearRestoreStamp(slotPath);
+                foreach (var restore in plan.RestoreCommands)
+                {
+                    var restored = await ProcessRunner.RunAsync(
+                        Shell.Command(restore, slotPath, Environment), _ => ValueTask.CompletedTask, TimeSpan.FromMinutes(10), ct)
+                        .ConfigureAwait(false);
+                    if (restored.TimedOut || restored.Cancelled || restored.ExitCode != 0)
+                        return;
+                }
+                DotnetVerify.WriteRestoreStamp(slotPath, plan.RestoreCommands);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -233,6 +261,13 @@ public sealed class Verifier(WorktreeManager worktrees)
             await worktrees.RemoveWorktreeAsync(repo, slotPath, CancellationToken.None).ConfigureAwait(false);
         await worktrees.CreateDetachedWorktreeAsync(repo, slotPath, commit, ct).ConfigureAwait(false);
     }
+
+    private string? ArtifactsFor(string workdir, bool pooled) =>
+        pooled && DotnetSlotArtifacts ? DotnetVerify.ArtifactsPathFor(workdir) : null;
+
+    /// <summary>The .NET rewrite of <paramref name="command"/> under the current options, or null (run it as given).</summary>
+    private DotnetVerify.Plan? DotnetPlan(string? command, string workdir, bool pooled) =>
+        string.IsNullOrWhiteSpace(command) ? null : DotnetVerify.Rewrite(command, DotnetSharedRestore, ArtifactsFor(workdir, pooled));
 
     private static string RepoHash(string repo)
     {
@@ -370,6 +405,31 @@ public sealed class Verifier(WorktreeManager worktrees)
         {
             lock (tail)
                 tail.Clear();
+        }
+
+        if (DotnetPlan(command, workdir, pooled) is { } dotnet)
+        {
+            if (dotnet.RestoreCommands.Count > 0
+                && !(pooled && DotnetVerify.IsRestoreUpToDate(workdir, dotnet.RestoreCommands, ArtifactsFor(workdir, pooled))))
+            {
+                if (pooled)
+                    DotnetVerify.ClearRestoreStamp(workdir);
+                foreach (var restore in dotnet.RestoreCommands)
+                {
+                    var restored = await RunAsync(restore, workdir).ConfigureAwait(false);
+                    installTime += restored.Duration;
+                    if (restored.TimedOut || restored.Cancelled || restored.ExitCode != 0)
+                    {
+                        Keep($"Dependency install failed: `{restore}`; the tests did not run.");
+                        return new VerificationResult(false, restored.ExitCode, restored.TimedOut, restored.Cancelled, installTime, Output(false));
+                    }
+                }
+                if (pooled)
+                    DotnetVerify.WriteRestoreStamp(workdir, dotnet.RestoreCommands);
+                lock (tail)
+                    tail.Clear();
+            }
+            command = dotnet.Command;
         }
 
         var result = await RunAsync(command, workdir).ConfigureAwait(false);
