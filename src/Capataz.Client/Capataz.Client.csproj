@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Client-side helpers with no package dependencies (no EF Core, no SQLite): starting the server, polling job state,
+    tray state and notification decisions, hotkey parsing. Shared by the CLI and the desktop app (capataz-desktop.exe),
+    so the desktop exe stays small and its logic is testable without WinForms.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>
