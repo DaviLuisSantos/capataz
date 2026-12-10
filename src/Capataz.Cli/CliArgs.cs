@@ -22,6 +22,8 @@ public sealed class CliArgs
         ["subtask"] = ["steer"],
         ["job"] = ["desktop"],
         ["hotkey"] = ["desktop"],
+        ["from-history"] = ["golden"],
+        ["window"] = ["stats"],
     };
 
     /// <summary>Boolean flags, with the commands that accept them ("*" = all).</summary>
@@ -43,15 +45,17 @@ public sealed class CliArgs
         ["advisor"] = ["stats"],
         ["repairs"] = ["stats"],
         ["duels"] = ["stats"],
-        ["now"] = ["paired"],
+        ["quota-weights"] = ["stats"],
+        ["now"] = ["paired", "golden"],
         ["again"] = ["paired"],
         ["rotate"] = ["remote"],
         ["tray"] = ["desktop"],
+        ["force"] = ["golden"],
         ["help"] = ["*"],
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "budget", "doctor", "desktop", "remote", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "golden", "budget", "doctor", "desktop", "remote", "help"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -199,10 +203,17 @@ public sealed class CliArgs
           stats --repairs            Repairs of the last days by worker and trigger: success and cost per working repair
           stats --advisor            How often the rule advisor agreed with the choices made (same period options)
           stats --duels              Duels (two-way races on idle quota): Bradley-Terry score per worker
+          stats --quota-weights      Fit by NNLS how much each token kind moves the Claude quota (--window 5h|7d)
           paired init <file>         Write a paired set from the tested changes of the past (--name <set>)
           paired run <file>          Run every task of the set in every arm, as deferrable jobs (--now: at once;
                                      --again: also the pairs that already have a job)
           paired report <set|file>   Compare the arms of a paired set, task by task
+          golden init                Write golden.json (data directory) from approved jobs of the past, to curate
+                                     (--from-history N: at most N candidates, default 50; --force: replace it)
+          golden run                 Run every golden task as a deferrable job on its base commit (--now: at once;
+                                     --force: even while the last run has jobs going)
+          golden report              Approval of the last golden run against the previous one, task by task;
+                                     exit 1 when it fell more than Golden:AlertDropPoints
           budget                     Show the monthly budget and Claude call limits
           doctor                     Check git, codex, dsh and claude
           remote token [--rotate]    Print the access token of remote mode (Capataz:Remote:Listen), creating it
