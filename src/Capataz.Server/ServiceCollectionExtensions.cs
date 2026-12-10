@@ -128,6 +128,13 @@ public static class ServiceCollectionExtensions
             Mergiraf = WorktreeManager.ResolveMergiraf(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Mergiraf),
         });
         services.AddSingleton<IRepoMemoryStore, SqliteRepoMemoryStore>();
+        services.AddSingleton<IOllamaClient>(sp => new OllamaClient(
+            sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            time: sp.GetService<TimeProvider>()));
+        services.AddSingleton<IGeminiClient>(sp => new GeminiClient(
+            sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            time: sp.GetService<TimeProvider>()));
+        services.AddSingleton<IWebResearcher, GeminiWebResearcher>();
         services.AddSingleton<RepoMemoryConsolidator>();
         services.AddSingleton(new IssueReader());
         services.AddSingleton(sp => new RemoteChecker(sp.GetRequiredService<TimeProvider>()));
@@ -211,9 +218,11 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<ILead>(sp =>
         {
-            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            var opts = sp.GetRequiredService<IOptions<CapatazOptions>>();
             var telemetry = sp.GetRequiredService<RateLimitTelemetry>();
-            return CreateLead(o, o.Lead.Provider, telemetry) ?? CreateLead(o, "claude", telemetry)!;
+            var gemini = sp.GetService<IGeminiClient>();
+            return CreateLead(opts, opts.Value.Lead.Provider, telemetry, gemini)
+                ?? CreateLead(opts, "claude", telemetry, gemini)!;
         });
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
         // The escalation worker is the registry's "claude" under its own key, so it can be replaced separately.
@@ -252,7 +261,9 @@ public static class ServiceCollectionExtensions
             sp.GetService<IWorkerHealth>(),
             sp.GetService<IBudgetGuard>(),
             sp.GetService<ProcessSlots>(),
-            sp.GetService<CodexAppServerClient>()));
+            sp.GetService<CodexAppServerClient>(),
+            sp.GetService<IOllamaClient>(),
+            sp.GetService<IGeminiClient>()));
         services.AddSingleton<IDiffCritic>(sp => sp.GetRequiredService<DiffCritic>());
         services.AddSingleton<IRaceTieJudge>(sp => new RaceTieJudge(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
@@ -272,13 +283,17 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ILeadExplorer>(sp => sp.GetRequiredService<Scout>());
         services.AddSingleton(sp =>
         {
-            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            var opts = sp.GetRequiredService<IOptions<CapatazOptions>>();
+            var o = opts.Value;
             var lead = sp.GetRequiredService<ILead>();
+            var telemetry = sp.GetRequiredService<RateLimitTelemetry>();
+            var gemini = sp.GetService<IGeminiClient>();
             // The fallback must be the other provider: a Claude lead falls back to Codex and the reverse.
             var fallback = o.Lead.Fallback is { } name && !string.IsNullOrWhiteSpace(name)
                 && !string.Equals(name.Trim(), lead.Name, StringComparison.OrdinalIgnoreCase)
-                    ? CreateLead(o, name.Trim(), sp.GetRequiredService<RateLimitTelemetry>())
+                    ? CreateLead(opts, name.Trim(), telemetry, gemini)
                     : null;
+            var extraLeads = new System.Collections.Concurrent.ConcurrentDictionary<string, ILead?>(StringComparer.OrdinalIgnoreCase);
             return new JobRunner(
                 lead,
                 sp.GetRequiredService<JobScheduler>(),
@@ -307,14 +322,25 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<IRepoMemoryStore>(),
                 sp.GetService<IRaceTieJudge>(),
                 sp.GetService<CodexAppServerClient>(),
-                sp.GetService<ILeadExplorer>());
+                sp.GetService<ILeadExplorer>(),
+                providerName =>
+                {
+                    if (string.Equals(providerName, lead.Name, StringComparison.OrdinalIgnoreCase))
+                        return lead;
+                    if (fallback is not null && string.Equals(providerName, fallback.Name, StringComparison.OrdinalIgnoreCase))
+                        return fallback;
+                    return extraLeads.GetOrAdd(providerName, n => CreateLead(opts, n, telemetry, gemini));
+                },
+                sp.GetService<IWebResearcher>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<JobAdmission>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, sp.GetRequiredService<IWorkerCatalog>(),
             sp.GetService<IBudgetGuard>(), sp.GetService<IRouteSignals>(), sp.GetRequiredService<IModelPolicy>(),
-            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh.Price));
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh.Price,
+            sp.GetService<IOllamaClient>(),
+            sp.GetService<IGeminiClient>()));
         services.AddSingleton<JobService>();
         services.AddSingleton(sp => new AdvisorService(
             sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(),
@@ -341,26 +367,32 @@ public static class ServiceCollectionExtensions
             ? [new CopilotWorker(o, time)]
             : [];
 
-    /// <summary>The lead for a provider name ("claude", "codex" or "dsh"); null for an unknown name.</summary>
-    private static ILead? CreateLead(CapatazOptions o, string? provider, RateLimitTelemetry? telemetry = null) => provider?.Trim().ToLowerInvariant() switch
+    /// <summary>The lead for a provider name ("claude", "codex", "dsh" or "gemini"); null for an unknown name.</summary>
+    private static ILead? CreateLead(
+        IOptions<CapatazOptions> options, string? provider, RateLimitTelemetry? telemetry = null, IGeminiClient? gemini = null)
     {
-        "claude" => new ClaudeLead(o.Lead, telemetry),
-        "codex" => new CodexLead(new CodexLeadOptions
+        var o = options.Value;
+        return provider?.Trim().ToLowerInvariant() switch
         {
-            Executable = o.CodexExecutable,
-            Model = o.Lead.CodexModel,
-            TimeoutSeconds = o.Lead.TimeoutSeconds,
-            Price = o.CodexPrice,
-        }),
-        "dsh" => new DshLead(new DshLeadOptions
-        {
-            Executable = o.Dsh.Executable,
-            Model = o.Lead.DshModel,
-            TimeoutSeconds = o.Lead.TimeoutSeconds,
-            Price = o.Lead.DshPrice,
-        }),
-        _ => null,
-    };
+            "claude" => new ClaudeLead(o.Lead, telemetry),
+            "codex" => new CodexLead(new CodexLeadOptions
+            {
+                Executable = o.CodexExecutable,
+                Model = o.Lead.CodexModel,
+                TimeoutSeconds = o.Lead.TimeoutSeconds,
+                Price = o.CodexPrice,
+            }),
+            "dsh" => new DshLead(new DshLeadOptions
+            {
+                Executable = o.Dsh.Executable,
+                Model = o.Lead.DshModel,
+                TimeoutSeconds = o.Lead.TimeoutSeconds,
+                Price = o.Lead.DshPrice,
+            }),
+            "gemini" => gemini is null ? null : new GeminiLead(gemini, options),
+            _ => null,
+        };
+    }
 }
 
 internal sealed class InitializerHostedService(CapatazInitializer initializer) : IHostedService

@@ -45,6 +45,7 @@ internal static class UsageCollector
     {
         if (options.Budget.MoneyWorkers.Contains(worker, StringComparer.OrdinalIgnoreCase)) return true;
         if (options.Budget.SubscriptionWorkers.Contains(worker, StringComparer.OrdinalIgnoreCase)) return false;
+        if (string.Equals(worker, "gemini", StringComparison.OrdinalIgnoreCase)) return true;
         return WorkerDefaults.Resolve(worker, options).Billing == WorkerBilling.Money;
     }
 

@@ -55,7 +55,9 @@ public sealed class JobRunner(
     IRepoMemoryStore? memory = null,
     IRaceTieJudge? tieJudge = null,
     CodexAppServerClient? codexThreads = null,
-    ILeadExplorer? explorer = null)
+    ILeadExplorer? explorer = null,
+    Func<string, ILead?>? resolveLead = null,
+    IWebResearcher? webResearcher = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -286,16 +288,17 @@ public sealed class JobRunner(
         // map and the checkout start after the lookup.
         var workersTask = LeadWorkersAsync(job, ct);
         var cacheKey = PlanCache.Key(
-            leadPrompt, job.BaseCommit, job.AllowedWorkers, lead.Name, LeadModel(options.Value.Lead, lead.Name),
+            leadPrompt, job.BaseCommit, job.AllowedWorkers, lead.Name, LeadModel(options.Value, lead.Name),
             job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath));
         if (await ReusedPlanAsync(jobId, cacheKey, workersTask, ct).ConfigureAwait(false) is { } reused)
             return reused;
         var mapTask = RepoMapAsync(job, ct);
         // The lead explores the commit the job starts from, which may differ from what the repository has checked out.
         var checkoutTask = LeadCheckoutAsync(jobId, job, ct);
+        var webResearchTask = WebResearchAsync(jobId, job, ct);
         try
         {
-            await Task.WhenAll(mapTask, workersTask, checkoutTask, memoryTask).ConfigureAwait(false);
+            await Task.WhenAll(mapTask, workersTask, checkoutTask, memoryTask, webResearchTask).ConfigureAwait(false);
         }
         catch
         {
@@ -305,6 +308,7 @@ public sealed class JobRunner(
         }
         var repoMap = mapTask.Result;
         var memoryBlock = memoryTask.Result;
+        var webResearch = webResearchTask.Result;
         var (workers, workerSignals) = workersTask.Result;
         await using var checkout = checkoutTask.Result;
         // With StreamPlan, root subtasks start while the lead writes the plan (a question or a plan to approve runs nothing).
@@ -337,11 +341,13 @@ public sealed class JobRunner(
         var replanned = false;
         var outOfTurns = false;
         var maxAttempts = MaxPlanAttempts;
+        var escalatedFromDirect = !string.IsNullOrWhiteSpace(job.PriorFailure);
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
             var choice = await _policy.ChooseAsync(
                 new PolicyRequest(CallRole.Lead, jobId, null, attempt, 0, lead.Name, null, null,
-                    fallbackLead is null ? [] : [fallbackLead.Name], job.ForceClaude, RouteReasons.Plan),
+                    fallbackLead is null ? [] : [fallbackLead.Name], job.ForceClaude, RouteReasons.Plan,
+                    EscalatedFromDirect: escalatedFromDirect),
                 ct).ConfigureAwait(false);
             if (!choice.Proceed)
             {
@@ -349,7 +355,12 @@ public sealed class JobRunner(
                     new JobFailed($"plan not requested: {choice.StopReason}", [], JobScheduler.BudgetExceeded)).ConfigureAwait(false);
                 return null;
             }
-            var active = choice.Route.Reason == RouteReasons.LeadFallback ? fallbackLead! : lead;
+            var active = choice.Route.Reason == RouteReasons.LeadFallback ? fallbackLead!
+                : string.Equals(choice.Route.Worker, lead.Name, StringComparison.OrdinalIgnoreCase) ? lead
+                : string.Equals(choice.Route.Worker, fallbackLead?.Name, StringComparison.OrdinalIgnoreCase) ? fallbackLead!
+                : resolveLead?.Invoke(choice.Route.Worker) ?? lead;
+            if (active is GeminiLead { IsAvailable: false } && fallbackLead is not null)
+                active = fallbackLead;
 
             await AppendAsync(jobId, JobEventTypes.PlanRequested, new PlanRequested(attempt, active.Name, lean, previousError, choice.Route)).ConfigureAwait(false);
 
@@ -369,6 +380,8 @@ public sealed class JobRunner(
                 };
             }
 
+            var singleShot = outOfTurns
+                || (attempt == 1 && !string.IsNullOrWhiteSpace(explorerHandoff) && options.Value.Lead.ExplorerSingleShot);
             LeadResult result;
             try
             {
@@ -377,7 +390,9 @@ public sealed class JobRunner(
                         checkout.Directory, leadPrompt, workers, job.BuildCommand, outOfTurns ? null : previousError,
                         choice.Route.Model, repoMap, job.PriorFailure, workerSignals, ReproTest: job.ReproTest,
                         OnLine: onLine, Memory: memoryBlock, OutOfTurns: outOfTurns, Explorer: explorerHandoff,
-                        ProtectedPaths: ProtectedFiles.Describe(ProtectedFiles.For(options.Value.ProtectedFiles, job.Prompt))),
+                        ProtectedPaths: ProtectedFiles.Describe(ProtectedFiles.For(options.Value.ProtectedFiles, job.Prompt)),
+                        SingleShot: singleShot,
+                        WebResearch: webResearch),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -525,7 +540,11 @@ public sealed class JobRunner(
             var handoff = await explorer.ExploreAsync(jobId, job, directory, worker, repoMap, ct).ConfigureAwait(false);
             if (handoff is null)
                 return null;
-            var text = ExplorerHandoffFormat.Render(handoff, options.Value.Lead.ExplorerMaxHandoffChars);
+            var leadOptions = options.Value.Lead;
+            var text = leadOptions.ExplorerSingleShot && leadOptions.ExplorerMaxContextChars > 0
+                ? ExplorerHandoffFormat.RenderWithContext(
+                    handoff, directory, leadOptions.ExplorerMaxHandoffChars, leadOptions.ExplorerMaxContextChars)
+                : ExplorerHandoffFormat.Render(handoff, leadOptions.ExplorerMaxHandoffChars);
             return string.IsNullOrWhiteSpace(text) ? null : text;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -535,12 +554,28 @@ public sealed class JobRunner(
         }
     }
 
-    /// <summary>The model the configured lead plans with on its first attempt; part of the key of a reused plan.</summary>
-    private static string? LeadModel(LeadOptions o, string leadName) => leadName.ToLowerInvariant() switch
+    private async Task<string?> WebResearchAsync(string jobId, JobCreated job, CancellationToken ct)
     {
-        "codex" => o.CodexModel,
-        "dsh" => o.DshModel,
-        _ => o.Model,
+        if (webResearcher is null || !options.Value.Lead.WebResearch)
+            return null;
+        try
+        {
+            return await webResearcher.ResearchAsync(job.Prompt, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Job {JobId}: web research failed; continuing without it", jobId);
+            return null;
+        }
+    }
+
+    /// <summary>The model the configured lead plans with on its first attempt; part of the key of a reused plan.</summary>
+    private static string? LeadModel(CapatazOptions root, string leadName) => leadName.ToLowerInvariant() switch
+    {
+        "codex" => root.Lead.CodexModel,
+        "dsh" => root.Lead.DshModel,
+        "gemini" => string.IsNullOrWhiteSpace(root.Lead.GeminiModel) ? root.Gemini.Model : root.Lead.GeminiModel,
+        _ => root.Lead.Model,
     };
 
     /// <summary>

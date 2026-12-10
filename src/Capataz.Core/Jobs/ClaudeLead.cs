@@ -32,7 +32,7 @@ public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetr
         // read from the prompt cache instead of written again.
         LeadPrimers.Entry? primer = null;
         var createdPrimer = false;
-        if (options.Primer && !skipPrimer && !string.IsNullOrWhiteSpace(request.RepoMap))
+        if (options.Primer && !skipPrimer && !request.OutOfTurns && !string.IsNullOrWhiteSpace(request.RepoMap))
         {
             var prefix = LeadPrompt.StablePrefix(request);
             (primer, createdPrimer) = await _primers.GetOrCreateAsync(
@@ -100,19 +100,23 @@ public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetr
         {
             "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "plan",
             "--json-schema", PlanSchema.For(request.AllowedWorkers),
-            "--disallowedTools", "Edit,Write,NotebookEdit,Bash",
         };
+        if (request.SingleShot)
+            args.AddRange(["--tools", ""]);
+        else
+            args.AddRange(["--disallowedTools", "Edit,Write,NotebookEdit,Bash"]);
         if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
         // The structured output then streams as input_json_delta chunks, which PlanStreamParser reads.
         if (options.StreamPlan) args.Add("--include-partial-messages");
         if (options.Lean) args.Add("--safe-mode");
-        if (options.ExcludeDynamicSections) args.Add("--exclude-dynamic-system-prompt-sections");
+        // Omit --exclude-dynamic-system-prompt-sections when Primer is on to avoid cache breaks on --resume (#78720).
+        if (options.ExcludeDynamicSections && !options.Primer) args.Add("--exclude-dynamic-system-prompt-sections");
         if (!string.IsNullOrWhiteSpace(model)) { args.Add("--model"); args.Add(model); }
         if (!string.IsNullOrWhiteSpace(options.FallbackModel)
             && !string.Equals(options.FallbackModel, model, StringComparison.OrdinalIgnoreCase))
         { args.Add("--fallback-model"); args.Add(options.FallbackModel); }
         if (!string.IsNullOrWhiteSpace(options.Effort)) { args.Add("--effort"); args.Add(options.Effort); }
-        if (options.MaxTurns > 0) { args.Add("--max-turns"); args.Add(options.MaxTurns.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+        if (!request.SingleShot && options.MaxTurns > 0) { args.Add("--max-turns"); args.Add(options.MaxTurns.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
         if (options.MaxBudgetUsd is { } budget && budget > 0) { args.Add("--max-budget-usd"); args.Add(budget.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
         return args;
     }
