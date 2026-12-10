@@ -135,7 +135,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 : keep && !healthy ? -1 // interrupted run whose agent stopped cleanly after session/cancel
                 : connection?.ExitCode ?? -1;
             var msg = state.FinalMessage.ToString().Trim();
-            return new WorkerResult(
+            return WithQuotaFailure(new WorkerResult(
                 exitCode,
                 state.Tokens,
                 msg.Length == 0 ? null : msg,
@@ -143,7 +143,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 cancelled,
                 elapsed,
                 FailureReason: state.DeniedReason,
-                ErrorTail: errText);
+                ErrorTail: errText));
         }
         finally
         {
@@ -670,6 +670,49 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 : null;
     }
 
+    private static readonly string[] QuotaMessageCues =
+    [
+        "quota reached", "quota exceeded", "usage limit", "hit your limit", "upgrade your subscription",
+    ];
+
+    /// <summary>
+    /// Converts a short provider quota/auth error returned as a normal ACP message (<c>exitCode: 0</c>) into a failure
+    /// so the scheduler opens the circuit breaker and fails over to another worker.
+    /// </summary>
+    public static WorkerResult WithQuotaFailure(WorkerResult result)
+    {
+        if (result.FailureReason is not null || result.TimedOut || result.Cancelled || string.IsNullOrWhiteSpace(result.FinalMessage))
+            return result;
+
+        var msg = result.FinalMessage.Trim();
+        if (msg.Length > 600 || msg.Contains("```", StringComparison.Ordinal))
+            return result;
+
+        var looksLikeNotice = msg.StartsWith('⚠')
+            || QuotaMessageCues.Any(c => msg.Contains(c, StringComparison.OrdinalIgnoreCase));
+        if (!looksLikeNotice)
+            return result;
+
+        var classified = FailureClassifier.Classify(msg);
+        if (classified.Class is not (FailureClass.QuotaExhausted or FailureClass.RateLimited or FailureClass.ProviderAuthOrBilling))
+            return result;
+
+        var singleLine = string.Join(' ', msg.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        return result with
+        {
+            FailureReason = singleLine,
+            ExitCode = result.ExitCode == 0 ? 1 : result.ExitCode,
+        };
+    }
+
+    private static string NormalizeCandidatePath(string candidate)
+    {
+        var t = candidate.Trim();
+        if (OperatingSystem.IsWindows() && t.Length >= 3 && t[0] == '/' && char.IsLetter(t[1]) && t[2] == ':')
+            return t[1..];
+        return t;
+    }
+
     /// <summary>
     /// Full path of <paramref name="candidate"/> (relative paths resolve against the worktree) when it stays inside
     /// <paramref name="realWorkDir"/>, also after following a symlink or junction; null when it escapes or is empty.
@@ -678,6 +721,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
     {
         if (string.IsNullOrWhiteSpace(candidate))
             return null;
+        candidate = NormalizeCandidatePath(candidate);
 
         var workFull = realWorkDir.EndsWith(Path.DirectorySeparatorChar) ? realWorkDir : realWorkDir + Path.DirectorySeparatorChar;
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -763,7 +807,8 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         {
             if (string.IsNullOrWhiteSpace(candidate))
                 return true;
-            var full = Path.GetFullPath(Path.IsPathRooted(candidate) ? candidate : Path.Combine(workFull, candidate));
+            var normalized = NormalizeCandidatePath(candidate);
+            var full = Path.GetFullPath(Path.IsPathRooted(normalized) ? normalized : Path.Combine(workFull, normalized));
             return full.Equals(realWorkDir, cmp) || full.StartsWith(workFull, cmp);
         }
 
@@ -819,7 +864,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 await onProgress(new OutputLine(OutputStream.StdOut, chunkJson)).ConfigureAwait(false);
             }
         }
-        else if (kind is "tool_call" or "tool_call_update")
+        else if (kind == "tool_call")
         {
             var tool = (update.TryGetProperty("title", out var t) ? t.GetString() : null)
                 ?? (update.TryGetProperty("kind", out var k) ? k.GetString() : null)
