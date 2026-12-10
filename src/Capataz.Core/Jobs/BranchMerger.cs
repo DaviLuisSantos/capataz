@@ -27,6 +27,12 @@ public sealed class BranchMerger(GitClient git)
                 return new MergeResponse(MergeStatuses.Detached, branch, null, "The repository is on a detached HEAD; check out a branch first.");
             var current = head.StdOut.Trim();
 
+            // A merge of this job already in the branch, of the same content: after a crash between the merge and its
+            // event, a resumed job rebuilds its integration branch (another commit, same files) and is merged once only.
+            if (await EarlierMergeAsync(repo, branch, jobId, ct).ConfigureAwait(false) is { } earlier)
+                return new MergeResponse(MergeStatuses.Merged, branch, earlier,
+                    $"{branch} was already merged into {current} ({earlier[..Math.Min(10, earlier.Length)]}); nothing was changed.");
+
             // Untracked files do not block a merge of other paths; git itself refuses if one would be overwritten.
             var status = await git.RunCheckedAsync(repo, ["status", "--porcelain", "--untracked-files=no"], ct).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(status))
@@ -36,7 +42,7 @@ public sealed class BranchMerger(GitClient git)
                 return new MergeResponse(MergeStatuses.Skipped, branch, null,
                     $"'{current}' is not where this job started: it has new commits, or earlier work of the thread is not merged.");
 
-            var message = $"Merge {branch} (Capataz job {jobId})";
+            var message = $"Merge {branch} {JobKey(jobId)}";
             var merge = await git.RunAsync(repo, [.. await IdentityAsync(repo, ct).ConfigureAwait(false),
                 "merge", "--no-ff", "-m", message, "--end-of-options", branch], ct).ConfigureAwait(false);
             if (merge.Success)
@@ -59,6 +65,24 @@ public sealed class BranchMerger(GitClient git)
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>The message every merge of a job writes; also the key that finds an earlier merge of the job.</summary>
+    internal static string JobKey(string jobId) => $"(Capataz job {jobId})";
+
+    /// <summary>
+    /// The newest merge commit in HEAD's history written for <paramref name="jobId"/> whose merged side has the same
+    /// files as <paramref name="branch"/>; null when there is none.
+    /// </summary>
+    private async Task<string?> EarlierMergeAsync(string repo, string branch, string jobId, CancellationToken ct)
+    {
+        var found = await git.RunAsync(repo,
+            ["log", "--merges", "--fixed-strings", $"--grep={JobKey(jobId)}", "--format=%H", "-n", "1", "HEAD", "--"], ct).ConfigureAwait(false);
+        var commit = found.Success ? found.StdOut.Trim() : "";
+        if (commit.Length == 0)
+            return null;
+        var same = await git.RunAsync(repo, ["diff", "--quiet", "--end-of-options", $"{commit}^2", branch, "--"], ct).ConfigureAwait(false);
+        return same.Success ? commit : null;
     }
 
     /// <summary>HEAD contains <paramref name="commit"/> and has the same files.</summary>
