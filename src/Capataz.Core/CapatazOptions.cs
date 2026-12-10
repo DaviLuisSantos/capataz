@@ -32,6 +32,9 @@ public sealed class CapatazOptions
 
     public RepoMemoryOptions Memory { get; set; } = new();
 
+    /// <summary>OpenTelemetry export of job, task and repair spans; off unless an OTLP endpoint is set.</summary>
+    public TelemetryOptions Telemetry { get; set; } = new();
+
     /// <summary>Limits MaxConcurrency at startup to what the free RAM supports.</summary>
     public bool AutoConcurrency { get; set; } = true;
 
@@ -154,6 +157,30 @@ public sealed class CapatazOptions
     /// broken combination fails before the next wave starts instead of at integration. The next wave waits for it.
     /// </summary>
     public bool VerifyEachWave { get; set; } = false;
+}
+
+public sealed class TelemetryOptions
+{
+    public OtlpOptions Otlp { get; set; } = new();
+}
+
+/// <summary>
+/// Where the spans go (a local Jaeger or Tempo, for instance). Without <see cref="Endpoint"/> nothing is exported and no
+/// exporter is registered.
+/// </summary>
+public sealed class OtlpOptions
+{
+    /// <summary>OTLP endpoint, e.g. <c>http://localhost:4317</c> (grpc) or <c>http://localhost:4318</c> (http). Null/empty = off.</summary>
+    public string? Endpoint { get; set; }
+
+    /// <summary><c>grpc</c> (default) or <c>http</c> (http/protobuf; <c>/v1/traces</c> is appended to the endpoint when missing).</summary>
+    public string Protocol { get; set; } = "grpc";
+
+    /// <summary>Headers sent with every export, as <c>name=value,name2=value2</c> (an API key for a hosted backend, for example).</summary>
+    public string? Headers { get; set; }
+
+    /// <summary>The <c>service.name</c> resource attribute.</summary>
+    public string ServiceName { get; set; } = "capataz";
 }
 
 /// <summary>
