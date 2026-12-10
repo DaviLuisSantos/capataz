@@ -182,6 +182,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DependencySync, sp.GetRequiredService<WorktreeManager>()));
         services.AddSingleton<SharedWorktreePool>();
         services.AddSingleton<TaskOrchestrator>();
+        services.AddSingleton<WorkerSteeringRegistry>();
+        services.AddSingleton<SubtaskSteerer>();
         services.AddSingleton<TaskService>();
         services.AddSingleton<CapatazInitializer>();
         services.AddSingleton(sp =>

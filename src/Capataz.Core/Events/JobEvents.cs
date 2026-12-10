@@ -51,6 +51,8 @@ public static class JobEventTypes
     public const string JobSyncStarted = "job.sync.started";
     /// <summary>A worker asked the advisor (Claude Opus) a question: see <see cref="Events.AdvisorAnswered"/>.</summary>
     public const string AdvisorAnswered = "advisor.answered";
+    /// <summary>A person corrected a running worker without cancelling the job: see <see cref="Events.SubtaskSteered"/>.</summary>
+    public const string SubtaskSteered = "subtask.steered";
 
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
@@ -314,3 +316,9 @@ public sealed record AdvisorAnswered(
     decimal? CostUsd,
     long DurationMs,
     Capataz.Core.Budget.QuotaDelta? Quota = null);
+
+/// <summary>
+/// A correction (<c>/corrigir</c>) sent to the worker of a running subtask. <paramref name="Method"/> says how it reached
+/// the worker (<see cref="Capataz.Core.Workers.SteerMethods"/>): turn_interrupt, session_cancel or restart.
+/// </summary>
+public sealed record SubtaskSteered(string SubtaskId, string TaskId, string Text, string Method);

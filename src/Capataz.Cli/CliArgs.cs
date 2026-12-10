@@ -19,6 +19,7 @@ public sealed class CliArgs
         ["to"] = ["stats"],
         ["name"] = ["paired"],
         ["note"] = ["review"],
+        ["subtask"] = ["steer"],
     };
 
     /// <summary>Boolean flags, with the commands that accept them ("*" = all).</summary>
@@ -47,7 +48,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "resume", "review", "sync", "mcp", "stats", "paired", "budget", "doctor", "remote", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "budget", "doctor", "remote", "help"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -184,6 +185,8 @@ public sealed class CliArgs
           status [id]                Show a job (or the server health when no id)
           diff <id>                  Print the integration diff of a job
           cancel <id>                Cancel a job
+          steer <id> "<text>"        Correct the running worker of a job without cancelling it (--subtask <sid>;
+                                     default: the running subtask scheduled last)
           resume <id>                Resume a job the server interrupted, keeping finished subtasks
           review <id> <verdict>      Record your check of an approved job: correct, wrong or partial (also certo,
                                      errado, parcial; --note <text>); counts in the false green rate of stats

@@ -84,7 +84,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                         }
 
                         connection.BeginRun(onProgress);
-                        session = new AcpSession(connection, realWorkDir, readOnly, onProgress, state, linked.Token);
+                        session = new AcpSession(connection, realWorkDir, readOnly, onProgress, state, linked.Token, settings?.Steering);
                         await session.ExecuteAsync(prompt, model).ConfigureAwait(false);
                         break;
                     }
@@ -176,6 +176,15 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
             Tokens = null;
             PromptAnswered = false;
         }
+
+        /// <summary>A correction starts another prompt in the session: its answer starts over, the usage adds up.</summary>
+        public void NextPrompt()
+        {
+            FinalMessage = new StringBuilder();
+            PromptAnswered = false;
+        }
+
+        public void AddTokens(TokenUsage usage) => Tokens = Tokens is null ? usage : Tokens.Add(usage);
     }
 
     /// <summary>One run's conversation with the agent: handshake, session, prompt and the agent's requests to us.</summary>
@@ -185,8 +194,12 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         bool readOnly,
         Func<OutputLine, ValueTask> onProgress,
         RunState state,
-        CancellationToken ct)
+        CancellationToken ct,
+        WorkerSteering? steering = null)
     {
+        /// <summary>What <see cref="ReadUntilIdAsync"/> returns when a correction arrived before the awaited answer.</summary>
+        private static readonly JsonElement Steered = JsonDocument.Parse("\"steered\"").RootElement.Clone();
+
         private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
         private string? _sessionId;
         private int? _promptId;
@@ -310,7 +323,33 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                     throw new AcpConnectionLostException("ACP agent exited before answering session/set_model.");
             }
 
-            // 3. session/prompt
+            // 3. session/prompt; a correction sent meanwhile cancels it (session/cancel) and is sent as the next prompt
+            // in the same session.
+            var promptId = await SendPromptAsync(sessionId, prompt).ConfigureAwait(false);
+            steering?.Accept(SteerMethods.SessionCancel);
+            while (true)
+            {
+                var promptResp = await ReadUntilIdAsync(promptId, steering).ConfigureAwait(false);
+                if (promptResp is { ValueKind: JsonValueKind.String })
+                {
+                    await CancelForCorrectionAsync(sessionId, promptId).ConfigureAwait(false);
+                }
+                else
+                {
+                    ReadPromptAnswer(promptResp);
+                    if (steering is null || promptResp is null || steering.TryFinish())
+                        return;
+                }
+
+                if (!steering!.Corrections.TryRead(out var correction))
+                    continue;
+                state.NextPrompt();
+                promptId = await SendPromptAsync(sessionId, WorkerSteering.CorrectionTurn(correction, readOnly)).ConfigureAwait(false);
+            }
+        }
+
+        private async Task<int> SendPromptAsync(string sessionId, string text)
+        {
             var promptId = connection.NextId();
             await connection.SendAsync(new
             {
@@ -320,26 +359,56 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 @params = new
                 {
                     sessionId,
-                    prompt = new[] { new { type = "text", text = prompt } },
+                    prompt = new[] { new { type = "text", text } },
                 },
             }, _ct).ConfigureAwait(false);
             _promptId = promptId;
-            var promptResp = await ReadUntilIdAsync(promptId).ConfigureAwait(false);
-            if (promptResp is { ValueKind: JsonValueKind.Object } pr)
+            return promptId;
+        }
+
+        private void ReadPromptAnswer(JsonElement? promptResp)
+        {
+            if (promptResp is not { ValueKind: JsonValueKind.Object } pr)
+                return;
+            if (pr.TryGetProperty("result", out var pres))
             {
-                if (pr.TryGetProperty("result", out var pres))
+                state.PromptAnswered = true;
+                if (pres.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+                    state.AddTokens(ReadUsage(u));
+                if (state.FinalMessage.Length == 0 && pres.TryGetProperty("text", out var pt) && pt.ValueKind == JsonValueKind.String)
+                    state.FinalMessage.Append(pt.GetString());
+            }
+            else if (pr.TryGetProperty("error", out var perr))
+            {
+                state.PromptAnswered = true;
+                state.DeniedReason ??= $"ACP prompt error: {perr.GetRawText()}";
+            }
+        }
+
+        /// <summary>
+        /// Stops the prompt in flight for a correction: <c>session/cancel</c>, then waits for the agent to answer the
+        /// prompt (stopReason <c>cancelled</c>), refusing its requests for the cancelled turn meanwhile.
+        /// </summary>
+        private async Task CancelForCorrectionAsync(string sessionId, int promptId)
+        {
+            _cancelling = true;
+            try
+            {
+                await connection.SendAsync(new
                 {
-                    state.PromptAnswered = true;
-                    if (pres.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
-                        state.Tokens = ReadUsage(u);
-                    if (state.FinalMessage.Length == 0 && pres.TryGetProperty("text", out var pt) && pt.ValueKind == JsonValueKind.String)
-                        state.FinalMessage.Append(pt.GetString());
-                }
-                else if (pr.TryGetProperty("error", out var perr))
-                {
-                    state.PromptAnswered = true;
-                    state.DeniedReason ??= $"ACP prompt error: {perr.GetRawText()}";
-                }
+                    jsonrpc = "2.0",
+                    method = "session/cancel",
+                    @params = new { sessionId },
+                }, _ct).ConfigureAwait(false);
+                var resp = await ReadUntilIdAsync(promptId).ConfigureAwait(false)
+                    ?? throw new AcpConnectionLostException("ACP agent exited before answering the cancelled prompt.");
+                if (resp.ValueKind == JsonValueKind.Object && resp.TryGetProperty("result", out var res)
+                    && res.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+                    state.AddTokens(ReadUsage(u));
+            }
+            finally
+            {
+                _cancelling = false;
             }
         }
 
@@ -378,11 +447,47 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 Num(u, "thoughtTokens", "reasoningTokens"));
         }
 
-        private async Task<JsonElement?> ReadUntilIdAsync(int targetId)
+        /// <summary>The next line from the agent, or (true, null) when a correction arrived first. A line is never lost.</summary>
+        private async Task<(bool Steered, string? Line)> ReadLineOrCorrectionAsync(WorkerSteering corrections)
+        {
+            if (corrections.Corrections.TryPeek(out _))
+                return (true, null);
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+            var read = connection.ReadLineAsync(wait.Token).AsTask();
+            var correction = corrections.Corrections.WaitToReadAsync(wait.Token).AsTask();
+            var first = await Task.WhenAny(read, correction).ConfigureAwait(false);
+            await wait.CancelAsync().ConfigureAwait(false);
+            if (first == read)
+                return (false, await read.ConfigureAwait(false));
+            try
+            {
+                // The line may have arrived meanwhile; a cancelled read keeps it for the next call.
+                return (false, await read.ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (!_ct.IsCancellationRequested)
+            {
+                return (true, null);
+            }
+        }
+
+        /// <summary>
+        /// Reads until the answer to <paramref name="targetId"/>, serving the agent's requests meanwhile. With
+        /// <paramref name="corrections"/>, returns <see cref="Steered"/> as soon as a correction waits.
+        /// </summary>
+        private async Task<JsonElement?> ReadUntilIdAsync(int targetId, WorkerSteering? corrections = null)
         {
             while (true)
             {
-                var line = await connection.ReadLineAsync(_ct).ConfigureAwait(false);
+                string? line;
+                if (corrections is null)
+                    line = await connection.ReadLineAsync(_ct).ConfigureAwait(false);
+                else
+                {
+                    var (steered, read) = await ReadLineOrCorrectionAsync(corrections).ConfigureAwait(false);
+                    if (steered)
+                        return Steered;
+                    line = read;
+                }
                 if (line is null)
                     return null;
                 if (string.IsNullOrWhiteSpace(line))
