@@ -43,6 +43,9 @@ public sealed record QuotaSample(double Output, double CacheWrite, double CacheR
 }
 
 /// <summary>Window utilization (a fraction of 0 to 1) used by one token of each kind.</summary>
+/// <summary>One Claude call as the fit sees it: its tokens and how it moved the windows.</summary>
+public sealed record QuotaCall(TokenUsage? Tokens, QuotaDelta? Quota);
+
 public sealed record QuotaTokenWeights(double Output, double CacheWrite, double CacheRead, double Input)
 {
     public double Estimate(QuotaSample tokens) =>
@@ -88,13 +91,50 @@ public sealed class QuotaWeightsService(IEventStore store, IOptions<CapatazOptio
 
     public async Task<QuotaWeightsFit> FitAsync(string window, CancellationToken ct)
     {
-        var finished = await store.ReadByTypesAsync([EventTypes.WorkerFinished], DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct)
+        var events = await store.ReadByTypesAsync(
+                [EventTypes.WorkerFinished, JobEventTypes.RepairFinished, JobEventTypes.PlanCreated, JobEventTypes.AdvisorAnswered],
+                DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct)
             .ConfigureAwait(false);
-        return Fit(finished.Select(e => e.GetPayload<WorkerFinished>()), window, options.Value.Budget.QuotaWeightsMinSamples);
+        return Fit(Calls(events), window, options.Value.Budget.QuotaWeightsMinSamples);
     }
 
+    /// <summary>
+    /// Every Claude call that recorded its tokens and quota delta: workers (<c>worker.finished</c>), repairs
+    /// (<c>repair.finished</c>), the lead's attempts (<c>plan.created</c>) and the advisor (<c>advisor.answered</c>).
+    /// Workers alone are rare when the router keeps Claude for planning and escalation.
+    /// </summary>
+    public static IEnumerable<QuotaCall> Calls(IEnumerable<TaskEvent> events)
+    {
+        foreach (var e in events)
+        {
+            switch (e.Type)
+            {
+                case EventTypes.WorkerFinished:
+                    var w = e.GetPayload<WorkerFinished>();
+                    yield return new QuotaCall(w.Tokens, w.Quota);
+                    break;
+                case JobEventTypes.RepairFinished:
+                    var r = e.GetPayload<RepairFinished>();
+                    yield return new QuotaCall(r.Tokens, r.Quota);
+                    break;
+                case JobEventTypes.PlanCreated:
+                    foreach (var a in e.GetPayload<PlanCreated>().Attempts ?? [])
+                        yield return new QuotaCall(a.Tokens, a.Quota);
+                    break;
+                case JobEventTypes.AdvisorAnswered:
+                    var q = e.GetPayload<AdvisorAnswered>();
+                    yield return new QuotaCall(q.Tokens, q.Quota);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>The fit over the given worker runs; refused below <paramref name="minSamples"/> usable samples.</summary>
+    public static QuotaWeightsFit Fit(IEnumerable<WorkerFinished> finished, string window, int minSamples) =>
+        Fit(finished.Select(f => new QuotaCall(f.Tokens, f.Quota)), window, minSamples);
+
     /// <summary>The fit over the given calls; refused below <paramref name="minSamples"/> usable samples.</summary>
-    public static QuotaWeightsFit Fit(IEnumerable<WorkerFinished> finished, string window, int minSamples)
+    public static QuotaWeightsFit Fit(IEnumerable<QuotaCall> finished, string window, int minSamples)
     {
         var (samples, withQuota, concurrent, unusable) = Samples(finished, window);
         minSamples = Math.Max(1, minSamples);
@@ -114,7 +154,11 @@ public sealed class QuotaWeightsService(IEventStore store, IOptions<CapatazOptio
     /// down (it reset).
     /// </summary>
     public static (List<QuotaSample> Samples, int WithQuota, int Concurrent, int Unusable) Samples(
-        IEnumerable<WorkerFinished> finished, string window)
+        IEnumerable<WorkerFinished> finished, string window) =>
+        Samples(finished.Select(f => new QuotaCall(f.Tokens, f.Quota)), window);
+
+    public static (List<QuotaSample> Samples, int WithQuota, int Concurrent, int Unusable) Samples(
+        IEnumerable<QuotaCall> finished, string window)
     {
         var samples = new List<QuotaSample>();
         int withQuota = 0, concurrent = 0, unusable = 0;
