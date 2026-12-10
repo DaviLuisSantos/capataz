@@ -165,6 +165,15 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
 | `GET` | `/jobs/{id}` | State, folded from the events (404 if unknown) |
 | `GET` | `/jobs/{id}/events` | SSE of the whole job: its own events plus every subtask's task events and live worker output |
 | `POST` | `/jobs/{id}/cancel` | `202` cancelling, `200` cancelled before start, `409` already finished, `404` unknown |
+| `POST` | `/jobs/{id}/subtasks/{sid}/steer` | Body `{ text }`: corrects the running worker without cancelling the job (`/corrigir`). `202 { subtaskId, taskId, method }`, `409` subtask not running, `404` unknown job or subtask. `POST /jobs/{id}/steer` targets the running subtask scheduled last |
+
+**Correcting a running worker (`/corrigir`).** Codex through the app-server gets `turn/interrupt` and then a new
+`turn/start` with the correction on the same thread (`method: "turn_interrupt"`); an ACP worker gets `session/cancel`
+and a new `session/prompt` in the same session (`"session_cancel"`); any other worker is stopped and runs the same
+subtask again in the same worktree, keeping what it already changed, with the original prompt plus a
+"Correction from the user:" section (`"restart"`). Each correction writes `subtask.steered` (text and method).
+Web UI and `capataz chat`: `/corrigir <text>` (or `/corrigir @<subtask> <text>`); CLI: `capataz steer <jobId>
+[--subtask <sid>] "<text>"`; MCP: `capataz_steer_job`.
 
 The job state has `status` (`planning`, `planned`, `running`, `completed`, `failed`, `cancelled`), `plan`,
 `addedDependencies`, `planAttempts`, `subtasks[]` (`status`: `pending`, `queued`, `running`, `verifying`,

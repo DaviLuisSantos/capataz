@@ -49,6 +49,11 @@ public class CodexAppServerClientTests
               break;
             case 'turn/start':
               log('turns.txt', JSON.stringify(msg.params));
+              if (flag('hang-once.flag') && !flag('hung.txt')) {
+                log('hung.txt', '1');
+                out(JSON.stringify({ id: msg.id, result: { turn: { id: 'hung-turn' } } }));
+                break;
+              }
               out(withId(3, msg.id));
               if (flag('account.flag')) out(JSON.stringify({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 100, resetsAt: 1900000000 } } } }));
               if (flag('hang.flag')) break;
@@ -60,6 +65,8 @@ public class CodexAppServerClientTests
             case 'turn/interrupt':
               log('interrupts.txt', JSON.stringify(msg.params));
               out(JSON.stringify({ id: msg.id, result: {} }));
+              if (msg.params.turnId === 'hung-turn')
+                out(JSON.stringify({ method: 'turn/completed', params: { threadId: msg.params.threadId, turn: { id: 'hung-turn', status: 'interrupted' } } }));
               break;
             case 'account/rateLimits/read': out(withId(69, msg.id)); break;
           }
@@ -192,6 +199,34 @@ public class CodexAppServerClientTests
         Assert.True(result.TimedOut);
         Assert.False(result.Completed);
         Assert.Contains("\"turnId\":\"01a2585c-6a62-7713-8186-25cc629b30bf\"", Assert.Single(Lines(dir, "interrupts.txt")));
+    }
+
+    [Fact]
+    public async Task A_correction_interrupts_the_turn_and_starts_another_on_the_same_thread()
+    {
+        using var dir = new TempDir("capataz-appsrv");
+        var exe = await WriteFakeAsync(dir);
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "hang-once.flag"), "");
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        var steering = new WorkerSteering();
+
+        var run = RunAsync(client, dir.Path, settings: new WorkerSettings(Steering: steering));
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+        while (steering.AcceptedMethod is null && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
+
+        Assert.Equal(SteerMethods.TurnInterrupt, steering.Post("use upper case only"));
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.True(result.Completed, result.Error);
+        Assert.Equal(FinalText, result.FinalMessage);
+        Assert.Contains("\"turnId\":\"hung-turn\"", Assert.Single(Lines(dir, "interrupts.txt")));
+        var turns = Lines(dir, "turns.txt");
+        Assert.Equal(2, turns.Length);
+        Assert.Contains("Correction from the user", turns[1]);
+        Assert.Contains("use upper case only", turns[1]);
+        // The correction continues the same thread: no second thread/start.
+        Assert.Single(Lines(dir, "threads.txt"));
     }
 
     [Fact]

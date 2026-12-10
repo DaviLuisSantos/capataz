@@ -157,6 +157,7 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
                 await client.MergeAsync(RequiredString(args, "jobId"), ct, "mcp").ConfigureAwait(false), CapatazJson.Options),
             "capataz_wait_job" => await ToolWaitJobAsync(args, ct).ConfigureAwait(false),
             "capataz_cancel_job" => (await client.CancelJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false)).GetRawText(),
+            "capataz_steer_job" => (await client.SteerAsync(RequiredString(args, "jobId"), OptionalString(args, "subtaskId"), RequiredString(args, "text"), ct).ConfigureAwait(false)).GetRawText(),
             "capataz_resume_job" => JsonSerializer.Serialize(
                 await client.ResumeJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), CapatazJson.Options),
             "capataz_discard_job" => JsonSerializer.Serialize(
@@ -333,6 +334,22 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
                 type = "object",
                 properties = new Dictionary<string, object> { ["jobId"] = new { type = "string" } },
                 required = new[] { "jobId" },
+            },
+        },
+        new
+        {
+            name = "capataz_steer_job",
+            description = "Correct the course of a running worker without cancelling the job: the correction interrupts the worker's turn and continues it (Codex app-server, ACP) or restarts the worker in the same worktree keeping its changes. Without subtaskId, the running subtask scheduled last. Returns subtaskId, taskId and method.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new Dictionary<string, object>
+                {
+                    ["jobId"] = new { type = "string" },
+                    ["subtaskId"] = new { type = "string", description = "Optional: the running subtask to correct, e.g. T1." },
+                    ["text"] = new { type = "string", description = "The correction." },
+                },
+                required = new[] { "jobId", "text" },
             },
         },
         new

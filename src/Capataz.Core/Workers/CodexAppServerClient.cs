@@ -34,6 +34,7 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
 {
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan InterruptTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan SteerSettleTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>Most reusable threads kept per process; the least recently used idle one goes first.</summary>
     public const int MaxSessionThreads = 64;
@@ -103,7 +104,7 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
                     await StartTurnAsync(conn, threadId, prompt, settings, state, limited.Token).ConfigureAwait(false);
                 }
 
-                await state.Done.Task.WaitAsync(limited.Token).ConfigureAwait(false);
+                await WaitTurnAsync(conn, threadId, settings, state, limited.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -134,6 +135,55 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
                     conn.ReturnSession(kept, threadId, keep: state.Completed && !conn.Dead);
                 await ReleaseAsync(conn).ConfigureAwait(false);
             }
+        }
+    }
+
+    /// <summary>
+    /// Waits for the turn to end. A correction sent meanwhile (<see cref="WorkerSettings.Steering"/>) interrupts the
+    /// turn (<c>turn/interrupt</c>) and starts a new one on the same thread with the correction (<c>turn/start</c>).
+    /// </summary>
+    private async Task WaitTurnAsync(
+        Connection conn, string threadId, WorkerSettings? settings, TurnState state, CancellationToken ct)
+    {
+        var steering = settings?.Steering;
+        if (steering is null)
+        {
+            await state.Done.Task.WaitAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        steering.Accept(SteerMethods.TurnInterrupt);
+        while (true)
+        {
+            using (var wait = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                var correction = steering.Corrections.WaitToReadAsync(wait.Token).AsTask();
+                var first = await Task.WhenAny(state.Done.Task, correction).ConfigureAwait(false);
+                await wait.CancelAsync().ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                if (first == state.Done.Task && steering.TryFinish())
+                    return;
+            }
+
+            if (!steering.Corrections.TryRead(out var text))
+                continue;
+            if (!state.Done.Task.IsCompleted)
+            {
+                await InterruptAsync(conn, threadId, state.TurnId).ConfigureAwait(false);
+                try
+                {
+                    await state.Done.Task.WaitAsync(SteerSettleTimeout, ct).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    // The interrupted turn did not report its end in time; its late end is ignored (see NextTurn).
+                }
+            }
+
+            log?.LogInformation("codex app-server: turn interrupted by a correction, starting a new turn");
+            state.NextTurn();
+            await StartTurnAsync(conn, threadId, WorkerSteering.CorrectionTurn(text, state.ReadOnly), settings, state, ct)
+                .ConfigureAwait(false);
         }
     }
 
@@ -678,7 +728,7 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
     {
         public bool ReadOnly { get; } = readOnly;
         public Func<string, ValueTask> OnLine { get; } = onLine;
-        public TaskCompletionSource<bool> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> Done { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string? TurnId { get; set; }
         public TokenUsage? Usage { get; private set; }
         public string? FinalAnswer { get; private set; }
@@ -686,13 +736,31 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
         public string? Error { get; set; }
         public bool Completed { get; private set; }
 
+        /// <summary>The turn a correction interrupted: its late notices must not end the next turn.</summary>
+        private string? _interruptedTurnId;
+
+        /// <summary>A correction starts another turn on the thread: the per-turn state starts over, the usage adds up.</summary>
+        public void NextTurn()
+        {
+            _interruptedTurnId = TurnId;
+            TurnId = null;
+            FinalAnswer = null;
+            LastMessage = null;
+            Error = null;
+            Completed = false;
+            Done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        private bool IsInterruptedTurn(JsonElement turn) =>
+            _interruptedTurnId is not null && Str(turn, "id") == _interruptedTurnId;
+
         /// <summary>Folds one notification into the state; true when the turn is over.</summary>
         public bool Apply(string method, JsonElement p)
         {
             switch (method)
             {
                 case "turn/started":
-                    if (p.TryGetProperty("turn", out var started) && Str(started, "id") is { } turnId)
+                    if (p.TryGetProperty("turn", out var started) && Str(started, "id") is { } turnId && !IsInterruptedTurn(started))
                         TurnId ??= turnId;
                     return false;
 
@@ -732,6 +800,8 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
                 case "turn/completed":
                     if (p.TryGetProperty("turn", out var turn) && turn.ValueKind == JsonValueKind.Object)
                     {
+                        if (IsInterruptedTurn(turn))
+                            return false;
                         Completed = Str(turn, "status") == "completed";
                         if (!Completed
                             && turn.TryGetProperty("error", out var turnError) && turnError.ValueKind == JsonValueKind.Object)

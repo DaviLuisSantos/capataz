@@ -192,7 +192,7 @@ public class NoChangesTests
         }
 
         Assert.True(state.Status == JobStatus.Completed, state.Reason);
-        Assert.Equal(new WorkerSettings("sonnet", "low"), worker.Settings);
+        Assert.Equal(new WorkerSettings("sonnet", "low"), worker.Settings! with { Steering = null });
     }
 
     private sealed class SettingsWorker : IWorker
