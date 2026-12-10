@@ -345,10 +345,10 @@ used. Claude's 5-hour and weekly limits are served by `GET /claude/usage`: the s
 until the next restart. Codex's windows are served by `GET /codex/usage`, in the same format
 (`{ windows, fetchedAt, error }`; `kind` is `primary` or `secondary` and `resetsText` is the window length): the server
 reads them from `codex app-server` (`account/rateLimits/read`, no model call) and caches them for a minute. A failed
-read keeps the last windows and reports `error`. DSH has no quota. When a `Command` worker runs `agy`, the sidebar and
-the statistics screen also show the Antigravity account quotas, from `GET /antigravity/usage` (same format; `kind` is
-`session`, 5 hours, or `week`, and `scope` is the model group): the server reads them with `agy usage --json` (no model
-call), with the same cache. They are only shown: the router does not read them.
+read keeps the last windows and reports `error`. DSH has no quota. Antigravity has none either: Capataz no longer runs
+`agy usage` (Google does not support that for third-party apps on consumer plans), so there is no
+`GET /antigravity/usage`, no Antigravity card in the sidebar, and Antigravity usage never feeds quota pacing, worker
+exclusion or the admission queue.
 
 **Web UI endpoints.** The screen remembers folders and per-project commands in `<DataDirectory>/ui-state.json`
 (never in your repository).
@@ -644,52 +644,9 @@ Example with GitHub Copilot CLI (illustrative: not run against the real CLI, so 
 }
 ```
 
-Example with Google Antigravity CLI (`agy` 1.5.21, on Windows):
-
-```json
-{
-  "Capataz": {
-    "Workers": {
-      "antigravity": {
-        "Description": "Google Antigravity CLI, flat subscription. For ordinary changes.",
-        "Billing": "Subscription",
-        "CostRank": 30,
-        "Command": {
-          "Executable": "agy",
-          "Args": [
-            "--mode",
-            "accept-edits",
-            "--model={model}",
-            "--effort={effort}",
-            "--output-format",
-            "stream-json",
-            "--settings",
-            "{\"permissions\":{\"allow\":[\"command(regex:(Get-ChildItem|Get-Content|Select-String|Select-Object|Sort-Object|Measure-Object|Group-Object|Get-Item|Resolve-Path|Split-Path|Join-Path|Format-List|Format-Table|Out-String|Test-Path|Get-Location|ls|dir|cat|type)( ('[^'\\\\r\\\\n\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]*'|\\\\\\\"[^\\\\\\\"$`\\\\r\\\\n\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]*\\\\\\\"|\\\\$(?:true|false|null)|[^;|&<>`$(){}'\\\\\\\"\\\\r\\\\n\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e])*)?( ?[|;] ?(Get-ChildItem|Get-Content|Select-String|Select-Object|Sort-Object|Measure-Object|Group-Object|Get-Item|Resolve-Path|Split-Path|Join-Path|Format-List|Format-Table|Out-String|Test-Path|Get-Location|ls|dir|cat|type)( ('[^'\\\\r\\\\n\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]*'|\\\\\\\"[^\\\\\\\"$`\\\\r\\\\n\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]*\\\\\\\"|\\\\$(?:true|false|null)|[^;|&<>`$(){}'\\\\\\\"\\\\r\\\\n\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e])*)?)*)\"]}}"
-          ],
-          "PromptOnStdin": true,
-          "Model": "claude-sonnet-5-5-low",
-          "Instructions": "Shell rules for this session: run_command accepts only Get-ChildItem, Get-Content, Select-String, Select-Object, Sort-Object, Measure-Object, Group-Object, Get-Item, Resolve-Path, Split-Path, Join-Path, Format-List, Format-Table, Out-String, Test-Path and Get-Location, joined by | or ;. Anything else is denied and ends the session at once: no rg, git or dotnet, no Where-Object or ForEach-Object, and no parentheses, script blocks, variables (except $true, $false and $null), redirections or line breaks outside quotes. To search file contents use: Get-ChildItem -Recurse -File -Include *.cs | Select-String -Pattern 'text'",
-          "FailOnOutput": "\"state\":\"ERROR\".*?(?<reason>permission check failed for .{0,300})|\"denied_actions\":\\[\\{"
-        }
-      }
-    }
-  }
-}
-```
-
-Headless `agy` denies every command it cannot ask about, and one denial ends the session: it exits `0`, may print
-only a first sentence and leaves the files alone. `--output-format stream-json` makes the denial visible as a line, and
-`FailOnOutput` turns it into a failed run (`worker_denied: ...`, with the command), which goes to the repair ladder.
-In the runs below the model also had no working search or list tool, so it needs the shell to find files. The
-`--settings` rule allows read-only PowerShell commands joined by `|` or `;`, with quoted arguments and the literals
-`$true`, `$false` and `$null`; writes, script blocks, parentheses, other variables, line breaks and other commands (`rg`
-included: its `--pre` runs programs) stay denied. The rule does not limit which paths those commands read.
-`Instructions` tells the model those limits.
-
-With `claude-sonnet-5-5-low`, called directly (not through Capataz), a real change in this repository passed the tests
-in 2 of 2 runs with the instructions and this rule; 2 runs without the instructions changed
-nothing. The Gemini models failed the same change with an older rule and had no quota left for a rerun. List the model
-names with `agy models`.
+Google Antigravity is not run through a `Command` worker: wrapping `agy -p` in a third-party app is not supported on
+consumer plans. Configure it with `Capataz:Antigravity:Profiles`, which runs `agy acp` (see "Antigravity profiles"
+below).
 
 ### Routes
 
@@ -749,7 +706,7 @@ Usage and cost come from the event log. The period defaults to the current month
 | `capataz stats --advisor [--from D] [--to D]` | `GET /stats/advisor?from=&to=` | Advisor agreement (see "Rule advisor") |
 | `capataz review <id> <verdict> [--note T]` | `POST /jobs/{id}/review` | Records a person's check of an approved job (`job.reviewed`) |
 | `capataz budget` | `GET /budget` | Money for the month, subscription equivalent and Claude calls for the day and the week, with the limits |
-| (Web UI sidebar) | `GET /claude/usage`, `GET /codex/usage`, `GET /antigravity/usage` | Subscription quotas |
+| (Web UI sidebar) | `GET /claude/usage`, `GET /codex/usage` | Subscription quotas |
 
 `D` is a `yyyy-MM-dd` date. A cancelled repair attempt also counts in the totals: it writes `repair.finished`
 with `succeeded: false`, `reason: "cancelled"` and the partial tokens and cost known so far.
@@ -865,7 +822,7 @@ out of the plan unless no other remains, and the routed worker is listed first.
 
 ## Orchestration, Routing & Connectivity Additions
 
-- **Scoped quotas & circuit breaker (`Capataz:CircuitBreaker`, `Workers:<name>:QuotaScope`)**: Antigravity usage (`agy`) and other quota-scoped providers report per-window/per-model usage (`QuotaSource = "antigravity"`), while `WorkerHealthTracker` temporarily excludes unhealthy workers after repeated timeouts/denials.
+- **Scoped quotas & circuit breaker (`Capataz:CircuitBreaker`, `Workers:<name>:QuotaScope`)**: Quota-scoped providers (Claude, Codex) report per-window/per-model usage, while `WorkerHealthTracker` temporarily excludes unhealthy workers after repeated timeouts/denials.
 - **Hybrid routing, affinity & fallback (`Capataz:Router`)**: `Repair:CrossModelRung1` tries another cheap eligible worker in rung 1 when an attempt fails or is denied; `Router:Advisor = "hybrid"` decides high-confidence prompts locally; thread continuations pass `PreviousWorker` affinity; `Router:Fallback` delegates to `"codex"` or `"dsh"` when Claude routing is unavailable.
 - **Loop guard, condensation & worktree hooks (`Capataz:StuckDetection`, `.capataz.json`)**: `StuckDetector` interrupts repeated tool/output loops (`stuck_loop`); `ConversationBuilder` condenses middle turns in 3+ turn threads while keeping root and latest turns; `.capataz.json` supports `copyFiles`, `setupCommand`, `beforeVerifyCommand`, and `setupTimeoutSeconds`.
 - **Base sync & auto-resume (`POST /jobs/{id}/sync-base`, `capataz sync`, `Capataz:AutoResumeInterrupted`)**: merges current `HEAD` into a completed job's integration branch, re-runs tests, repairs conflicts/failures automatically, and optionally resumes interrupted jobs at startup.
@@ -874,7 +831,9 @@ out of the plan unless no other remains, and the routed worker is listed first.
 
 ### Antigravity profiles, app server, pools and defaults
 
-- **`Capataz:Antigravity:Profiles`**: one worker per profile, with no `Command` to write. `Executable` (`agy`), `PermissionsJson`, `Instructions`, `FailOnOutput` and `TimeoutSeconds` are shared; each profile sets `Model`, `ModelFamily`, `QuotaScope`, `Description`, `CostRank` and `Effort`. `Capataz:Lead:Provider` (and `Lead:Fallback`) also accept `"antigravity"` (`Lead:Antigravity`: `Executable`, `Model`, `TimeoutSeconds`), and `Router:Fallback` accepts `"antigravity"`.
+- **`Capataz:Antigravity:Profiles`**: one worker per profile, with no `Command` to write. Each profile runs through the generic ACP worker (see `Capataz:AcpWorkers`) as `agy acp`: executable `Capataz:Antigravity:Executable` (`agy`), arguments `["acp"]`, model = the profile's `Model`, per-run timeout `Capataz:Antigravity:TimeoutSeconds`. Each profile sets `Model`, `ModelFamily`, `QuotaScope`, `Description` and `CostRank`; the catalog properties (model family, quota scope, cost rank, `CheapRepair`, `AnswersInPlace`, `MaxContextTokens`, description) still apply to the routing of the profile.
+
+  **Why ACP.** A Google employee stated that wrapping `agy -p` or `agy usage` in a third-party app is not supported on consumer plans and pointed to the ACP protocol (`agy acp`). So Capataz stopped doing both: the former `agy -p` worker and `Instructions`, `PermissionsJson`, `FailOnOutput` and `Effort` options (which only fit that path) are gone, and the permission handling is the ACP worker's (it confines the worker to its worktree). The `"antigravity"` lead and the `"antigravity"` router fallback were removed: `Capataz:Lead:Provider` or `Lead:Fallback` set to `"antigravity"` is an unknown provider, so the server falls back to the Claude lead (and ignores that fallback), and `Router:Fallback` accepts only `"codex"` or `"dsh"`; anything else makes the rules decide, with the reason `fallback '<name>' is not supported`. There is no Antigravity quota reading: its use does not count for pacing, exclusion or the admission queue, and only the circuit breaker (timeouts, denials) and cost rank steer work away from a profile.
 
   ```json
   {
@@ -901,7 +860,7 @@ out of the plan unless no other remains, and the routed worker is listed first.
 - **`Capataz:Memory`** (`Enabled` default `true`, `MaxItems` `5`, `TtlDays` `60`): after a job ends, what it taught (repairs and blocking critic findings) becomes at most two short repo memories, without an LLM ("evite: ..." and "confirmado: ..."). The most relevant ones for the next prompt and files of the same repo go into the lead and subtask prompts and expire after `TtlDays`. `Enabled = false` stops both saving and using them.
 - **`answer.delta`**: an ephemeral event (like `worker.output`) with the answer of a question or direct answer as it is written: `{ "text": "...", "reset": false }`; `reset: true` discards the draft shown so far (a new attempt). The CLI conversation prints it live and does not repeat the answer in the job footer; the Web UI shows it in the job while it is generated.
 - **`Capataz:Lead:StablePrefix`** (default `true`): the lead prompt keeps its fixed part (rules, schema, repo map) first and the request-specific part last, so the provider's prompt cache is reused across jobs. `false` brings back the previous order.
-- **Antigravity profile overrides**: each profile in `Capataz:Antigravity:Profiles` can set `CheapRepair` (the profile may take cheap repair attempts), `AnswersInPlace` (it may answer questions in the repository) and `MaxContextTokens`; unset (`null`) keeps the catalog default for that model.
+- **Antigravity profile overrides** (the profile still runs as `agy acp`): each profile in `Capataz:Antigravity:Profiles` can set `CheapRepair` (the profile may take cheap repair attempts), `AnswersInPlace` (it may answer questions in the repository) and `MaxContextTokens`; unset (`null`) keeps the catalog default for that model.
 - **Process slots**: repairs, direct answers and the diff critic run their processes under the same limit as the task runner (`MaxConcurrency` after `AutoConcurrency`).
 - **HTTP**: `POST /jobs` answers `202` at once with `status: "preparing"` (the preparation, routing included, goes on in the background); `POST /jobs/{id}/sync-base` answers `202 {"status":"started"}` and the result arrives as `job.synced` (`?wait=true` keeps the old synchronous answer); `POST /jobs/{id}/execute` accepts `{ "workers": { "<subtaskId>": "<worker>" } }`; `GET /jobs` is served from an in-memory cache.
 - **MCP tools** (`capataz mcp`): `capataz_wait_job`, `capataz_cancel_job`, `capataz_resume_job`, `capataz_discard_job` and `capataz_execute_plan` (with `workers`); `capataz_create_job` also takes `continuesFrom`, `race`, `reproTest`, `model`, `effort` and `forceClaude`. Calls run concurrently, so `ping` answers while a slow tool runs.
