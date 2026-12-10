@@ -51,13 +51,18 @@ public static class WorkerDefaults
 {
     private static readonly string[] Efforts = ["low", "medium", "high"];
 
+    /// <summary>The default <c>Workers:codex:Models</c>; the later ones are for harder work.</summary>
+    public static readonly IReadOnlyList<string> CodexModels = ["gpt-6-luna", "gpt-5.6-terra"];
+
     private static readonly WorkerEntry[] Defaults =
     [
         new("dsh", "cheap (pay per use). Default for questions and ordinary changes. Has a shell.",
             WorkerBilling.Money, Shell: true, Network: false, Models: ["deepseek-flash", "deepseek-v4-pro"], Efforts: [], CostRank: 10, QuotaSource: null,
             NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "deepseek", MaxContextTokens: 1_000_000),
+        // Models checked on a ChatGPT account with codex-cli 0.169 (Dec/2026): the current fast one first, then the
+        // balanced one for harder work. Override with Workers:codex:Models when the account offers others.
         new("codex", "flat subscription. For harder changes. Has no network access.",
-            WorkerBilling.Subscription, Shell: false, Network: false, Models: [], Efforts: Efforts, CostRank: 20, QuotaSource: "codex",
+            WorkerBilling.Subscription, Shell: false, Network: false, Models: CodexModels, Efforts: Efforts, CostRank: 20, QuotaSource: "codex",
             NeedsPlan: false, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "openai", MaxContextTokens: 272_000),
         // Billed per use in AI credits since Jun/2026; the model family follows Capataz:Copilot:Model (see Resolve).
         new(CopilotWorker.WorkerName, "GitHub Copilot CLI (pay per use in AI credits since Jun/2026). For ordinary changes. Has a shell.",

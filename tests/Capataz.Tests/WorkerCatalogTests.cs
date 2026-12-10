@@ -275,6 +275,24 @@ public class WorkerCatalogTests
     }
 
     [Fact]
+    public void AntigravityProfiles_ArePooledByDefault_GenericAcpWorkersAreNot()
+    {
+        // Issue #40 benchmark: the pool halved agy's time to first output with no failures.
+        var options = new AntigravityOptions();
+        var acp = AntigravityAcp.ToAcpOptions(options, new AntigravityProfileOptions());
+        Assert.True(acp.Pooled);
+        Assert.Equal(600, acp.IdleSeconds);
+
+        options.Pooled = false;
+        options.IdleSeconds = 30;
+        var off = AntigravityAcp.ToAcpOptions(options, new AntigravityProfileOptions());
+        Assert.False(off.Pooled);
+        Assert.Equal(30, off.IdleSeconds);
+
+        Assert.False(new AcpWorkerOptions().Pooled);
+    }
+
+    [Fact]
     public void AntigravityProfile_UsesItsCapabilityOverrides()
     {
         var options = new CapatazOptions();
