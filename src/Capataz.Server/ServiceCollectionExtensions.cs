@@ -128,6 +128,8 @@ public static class ServiceCollectionExtensions
             TailLines = Math.Max(40, sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Repair.OutputTailLines),
             MaxConcurrentRuns = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.MaxConcurrentVerifications,
             WarmPool = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.WarmPool,
+            DotnetSharedRestore = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DotnetSharedRestore,
+            DotnetSlotArtifacts = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DotnetSlotArtifacts,
         });
 
         services.AddSingleton<IWorker>(sp =>
