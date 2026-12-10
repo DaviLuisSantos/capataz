@@ -1,5 +1,6 @@
 using Capataz.Core;
 using Capataz.Core.Budget;
+using Capataz.Core.Config;
 using Capataz.Core.Stats;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
@@ -29,6 +30,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(sp =>
             new DataPaths(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DataDirectory ?? DataPaths.DefaultRoot()));
+        services.AddSingleton(sp => new RemoteToken(sp.GetRequiredService<DataPaths>().Root));
         services.AddDbContextFactory<CapatazDbContext>((sp, o) =>
             o.UseSqlite($"Data Source={sp.GetRequiredService<DataPaths>().DatabasePath}"));
 

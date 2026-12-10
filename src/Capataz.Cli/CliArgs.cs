@@ -42,11 +42,12 @@ public sealed class CliArgs
         ["duels"] = ["stats"],
         ["now"] = ["paired"],
         ["again"] = ["paired"],
+        ["rotate"] = ["remote"],
         ["help"] = ["*"],
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "resume", "review", "sync", "mcp", "stats", "paired", "budget", "doctor", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "resume", "review", "sync", "mcp", "stats", "paired", "budget", "doctor", "remote", "help"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -198,6 +199,8 @@ public sealed class CliArgs
           paired report <set|file>   Compare the arms of a paired set, task by task
           budget                     Show the monthly budget and Claude call limits
           doctor                     Check git, codex, dsh and claude
+          remote token [--rotate]    Print the access token of remote mode (Capataz:Remote:Listen), creating it
+                                     when missing; --rotate replaces it (the old one stops working at once)
 
         Options for run (--test, --build, --workers and --force-claude also apply to chat):
           --test <cmd>               Test command (default: .capataz.json testCommand, else detected)
@@ -230,6 +233,6 @@ public sealed class CliArgs
                                      (default: the server setting; never with --race or --question)
           --no-scout                 Never run the scout (not with --scout)
 
-        Environment: CAPATAZ_URL (default http://127.0.0.1:5317)
+        Environment: CAPATAZ_URL (default http://127.0.0.1:5317), CAPATAZ_TOKEN (sent as a Bearer token when set)
         """;
 }

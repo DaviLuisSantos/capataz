@@ -1,0 +1,105 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Capataz.Core.Config;
+
+/// <summary>
+/// The access token of remote mode: 32 random bytes, base64url, kept in <c>&lt;data&gt;/remote-token</c> (readable only
+/// by the user on Unix; on Windows the data directory already lives in the user's profile). Created on first use.
+/// Reads are cached by the file's write time, so a rotation from the CLI takes effect without restarting the server.
+/// </summary>
+public sealed class RemoteToken(string dataDirectory)
+{
+    public const string FileName = "remote-token";
+
+    private readonly Lock _lock = new();
+    private string? _cached;
+    private DateTime _cachedStamp;
+
+    public string FilePath { get; } = Path.Combine(dataDirectory, FileName);
+
+    /// <summary>The current token, creating the file when it does not exist yet.</summary>
+    public string GetOrCreate()
+    {
+        lock (_lock)
+        {
+            if (Read() is { } existing)
+                return existing;
+            return WriteNew();
+        }
+    }
+
+    /// <summary>Replaces the token with a new one; the old one stops working at once.</summary>
+    public string Rotate()
+    {
+        lock (_lock)
+            return WriteNew();
+    }
+
+    /// <summary>Whether <paramref name="candidate"/> is the current token (constant-time; false when there is no token).</summary>
+    public bool Matches(string? candidate)
+    {
+        if (string.IsNullOrEmpty(candidate))
+            return false;
+        string? current;
+        lock (_lock)
+            current = Read();
+        if (current is null)
+            return false;
+        // Hashing first gives both sides the same length, so the comparison leaks nothing, not even the length.
+        return CryptographicOperations.FixedTimeEquals(
+            SHA256.HashData(Encoding.UTF8.GetBytes(candidate)),
+            SHA256.HashData(Encoding.UTF8.GetBytes(current)));
+    }
+
+    private string? Read()
+    {
+        try
+        {
+            if (!File.Exists(FilePath))
+                return null;
+            var stamp = File.GetLastWriteTimeUtc(FilePath);
+            if (_cached is not null && stamp == _cachedStamp)
+                return _cached;
+            var text = File.ReadAllText(FilePath).Trim();
+            if (text.Length == 0)
+                return null;
+            _cached = text;
+            _cachedStamp = stamp;
+            return text;
+        }
+        catch (IOException)
+        {
+            return _cached;
+        }
+    }
+
+    private string WriteNew()
+    {
+        var token = Base64Url(RandomNumberGenerator.GetBytes(32));
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        var temp = FilePath + ".tmp";
+        if (OperatingSystem.IsWindows())
+        {
+            File.WriteAllText(temp, token);
+        }
+        else
+        {
+            // Created with mode 0600 from the start, so the token is never readable by others, even briefly.
+            using var stream = new FileStream(temp, new FileStreamOptions
+            {
+                Mode = FileMode.Create,
+                Access = FileAccess.Write,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            });
+            stream.Write(Encoding.UTF8.GetBytes(token));
+        }
+        File.Move(temp, FilePath, overwrite: true);
+        _cached = token;
+        _cachedStamp = File.GetLastWriteTimeUtc(FilePath);
+        return token;
+    }
+
+    private static string Base64Url(byte[] bytes) =>
+        Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+}
