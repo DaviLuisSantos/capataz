@@ -551,6 +551,25 @@ public sealed class BanditOptions
 
     /// <summary>The floor of the paced λ.</summary>
     public double LambdaMinPerUsd { get; set; } = 0.1;
+
+    /// <summary>
+    /// Contextual prior from the nearest past tasks (<see cref="Capataz.Core.Stats.KnnPriorIndex"/>): for each arm, the
+    /// <see cref="KnnK"/> past runs of that arm on the same kind of task whose prompt is most similar to this one (cosine
+    /// of a local hashed TF-IDF embedding, at least <see cref="KnnMinSimilarity"/>) add their similarity as Beta
+    /// pseudo-successes or pseudo-failures to the arm's hierarchical posterior, scaled to at most
+    /// <see cref="KnnMaxWeight"/> runs in all. Off by default: <c>capataz stats --advisor</c> compares the bandit with and
+    /// without it over the history before it is turned on.
+    /// </summary>
+    public bool KnnPrior { get; set; }
+
+    public int KnnK { get; set; } = 10;
+
+    /// <summary>Cap on the pseudo-counts of one arm, in runs (the hierarchy's own prior weighs <see cref="PriorKappa"/>).</summary>
+    public double KnnMaxWeight { get; set; } = 3;
+
+    public double KnnMinSimilarity { get; set; } = 0.2;
+
+    public Capataz.Core.Stats.KnnSettings KnnSettings() => new(KnnK, KnnMaxWeight, KnnMinSimilarity);
 }
 
 /// <summary>

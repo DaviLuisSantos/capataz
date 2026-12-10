@@ -32,7 +32,7 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
     ];
 
     private sealed record Run(string RepoKey, string Worker, string? Model, bool Question, bool Succeeded, long? DurationMs,
-        decimal? CostUsd, DateTimeOffset At);
+        decimal? CostUsd, DateTimeOffset At, string Prompt);
 
     private sealed record Snapshot(DateTimeOffset At, IReadOnlyList<Run> Runs);
 
@@ -60,7 +60,7 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
         [
             .. runs.Where(r => r.At >= since).Select(r => new ArmObservation(
                 ArmIds.Of(r.Worker, r.Model), r.Worker, r.Model, r.Question ? "question" : "change", r.RepoKey,
-                r.Succeeded, r.CostUsd, r.DurationMs ?? 0, r.At)),
+                r.Succeeded, r.CostUsd, r.DurationMs ?? 0, r.At, r.Prompt)),
         ];
     }
 
@@ -147,7 +147,7 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
                 ?? (string.Equals(worker, created.Worker, StringComparison.OrdinalIgnoreCase) ? created.Model : null);
             var result = threw ? null : finished?.GetPayload<WorkerFinished>();
             runs.Add(new Run(ArmStatistics.RepoKey(created.RepoPath), worker, model, question, succeeded,
-                result?.DurationMs, result?.EstimatedCostUsd, end.OccurredAt));
+                result?.DurationMs, result?.EstimatedCostUsd, end.OccurredAt, created.Prompt));
         }
         return runs;
     }
