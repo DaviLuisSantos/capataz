@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
+using Capataz.Core.Telemetry;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
@@ -39,6 +40,7 @@ public sealed class TaskOrchestrator(
         if (state is null || state.IsTerminal)
             return;
 
+        using var span = CapatazTelemetry.StartTask(state);
         var worktreePath = paths.TaskWorktree(taskId);
         Terminal terminal;
         try
@@ -87,6 +89,12 @@ public sealed class TaskOrchestrator(
             }
         }
 
+        CapatazTelemetry.FinishTask(span, terminal.Type, terminal.Payload switch
+        {
+            TaskFailed f => f.Reason,
+            TaskCancelled c => c.Reason,
+            _ => null,
+        });
         await AppendAsync(taskId, terminal.Type, terminal.Payload).ConfigureAwait(false);
     }
 
@@ -434,8 +442,11 @@ public sealed class TaskOrchestrator(
         return verification.Passed;
     }
 
-    private Task AppendAsync<T>(string taskId, string type, T payload) =>
-        store.AppendAsync(taskId, type, payload, CancellationToken.None);
+    private Task AppendAsync<T>(string taskId, string type, T payload)
+    {
+        CapatazTelemetry.Record(type, payload);
+        return store.AppendAsync(taskId, type, payload, CancellationToken.None);
+    }
 
     private Task FailAsync(string taskId, string reason) =>
         AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(reason));
