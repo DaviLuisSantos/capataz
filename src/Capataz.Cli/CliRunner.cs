@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Capataz.Client;
+using Capataz.Core.Budget;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
@@ -100,6 +101,7 @@ public sealed class CliRunner(
                 "mcp" => await McpAsync(client, ct).ConfigureAwait(false),
                 "stats" => await StatsAsync(parsed, client, ct).ConfigureAwait(false),
                 "paired" => await PairedAsync(parsed, client, ct).ConfigureAwait(false),
+                "golden" => await GoldenAsync(parsed, client, ct).ConfigureAwait(false),
                 "budget" => await BudgetAsync(client, ct).ConfigureAwait(false),
                 _ => Usage($"Unknown command '{parsed.Command}'."),
             };
@@ -680,6 +682,12 @@ public sealed class CliRunner(
         }
         else if (args.Has("duels"))
             WriteDuels(await client.GetDuelReportAsync(ct).ConfigureAwait(false));
+        else if (args.Has("quota-weights"))
+        {
+            if (!QuotaWindows.TryParse(args.Get("window"), out var window))
+                return Usage($"Invalid --window '{args.Get("window")}' (use 5h or 7d).");
+            return WriteQuotaWeights(await client.GetQuotaWeightsAsync(window, ct).ConfigureAwait(false));
+        }
         else if (args.Has("advisor"))
             WriteAdvisor(await client.GetAdvisorReportAsync(from, to, ct).ConfigureAwait(false));
         else
@@ -860,6 +868,141 @@ public sealed class CliRunner(
             if (r.CompleteTasks < 30)
                 stdout.WriteLine("  aviso: menos de 30 tarefas completas; a distância ao oráculo ainda não decide nada");
         }
+    }
+
+    /// <summary>The fitted token weights, in points of the window per million tokens; exit 1 when the fit was refused.</summary>
+    private int WriteQuotaWeights(QuotaWeightsFit f)
+    {
+        var c = CultureInfo.InvariantCulture;
+        stdout.WriteLine($"Pesos de cota por tipo de token (Claude, janela {f.Window}, NNLS sem intercepto):");
+        stdout.WriteLine($"  chamadas com 'quota': {f.WithQuota}; fora: {f.Concurrent} com chamada concorrente, {f.Unusable} sem leitura antes, com reset no meio ou sem tokens");
+        if (f.Weights is not { } w)
+        {
+            stdout.WriteLine($"  sem ajuste: {f.Refused}");
+            return 1;
+        }
+        string Points(double perToken) => (perToken * 100 * 1_000_000).ToString("0.0000", c);
+        stdout.WriteLine($"  n = {f.Samples}, R² = {(f.RSquared is { } r ? r.ToString("0.000", c) : "n/d")}");
+        stdout.WriteLine("  pontos percentuais da janela por milhão de tokens:");
+        stdout.WriteLine($"    saída        {Points(w.Output)}");
+        stdout.WriteLine($"    cache write  {Points(w.CacheWrite)}");
+        stdout.WriteLine($"    cache read   {Points(w.CacheRead)}");
+        stdout.WriteLine($"    entrada      {Points(w.Input)}");
+        if (w.Output > 0)
+            stdout.WriteLine(string.Create(c,
+                $"  relativo à saída: cache write {w.CacheWrite / w.Output:0.000}, cache read {w.CacheRead / w.Output:0.000}, entrada {w.Input / w.Output:0.000}"));
+        return 0;
+    }
+
+    private async Task<int> GoldenAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 1 || args.Positionals[0] is not ("init" or "run" or "report"))
+            return Usage("Use: golden init [--from-history N] [--force] | golden run [--now] [--force] | golden report.");
+        int? limit = null;
+        if (args.Get("from-history") is { } raw)
+        {
+            if (args.Positionals[0] != "init")
+                return Usage("--from-history only applies to 'golden init'.");
+            if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n <= 0)
+                return Usage($"Invalid --from-history '{raw}' (a positive number of candidates).");
+            limit = n;
+        }
+        if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
+            return 2;
+
+        switch (args.Positionals[0])
+        {
+            case "init":
+                GoldenInitResult result;
+                try
+                {
+                    result = await client.InitGoldenAsync(limit, args.Has("force"), ct).ConfigureAwait(false);
+                }
+                catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.Conflict)
+                {
+                    return Usage(ex.Message);
+                }
+                stdout.WriteLine($"{result.Set.Tasks.Count} tarefas candidatas em {result.Path}.");
+                stdout.WriteLine("Cure o arquivo antes de 'capataz golden run': fique com 30 a 50 tarefas variadas, ajuste o critério de cada uma");
+                stdout.WriteLine("(testCommand; checkCommand opcional, um comando a mais que precisa passar no resultado) e tire as triviais.");
+                return 0;
+            case "report":
+                return WriteGolden(await client.GetGoldenReportAsync(ct).ConfigureAwait(false));
+        }
+
+        var set = await client.GetGoldenAsync(ct).ConfigureAwait(false);
+        if (set is null || set.Tasks is not { Count: > 0 })
+            return Usage("There is no golden set yet: run 'capataz golden init' and curate the file first.");
+        if (set.Tasks.Select(t => t.Id).Distinct(StringComparer.Ordinal).Count() != set.Tasks.Count)
+            return Usage("Golden task ids must be unique.");
+        if (set.Tasks.FirstOrDefault(t => t.AcceptanceCommand is null) is { } untested)
+            return Usage($"Golden task {untested.Id} has no testCommand nor checkCommand: it would have no acceptance criterion.");
+        if (!args.Has("force") && (await client.GetGoldenReportAsync(ct).ConfigureAwait(false)).Current is { Pending: > 0 } going)
+            return Usage($"The last golden run ({going.Run}) still has {going.Pending} jobs going; wait for it or use --force.");
+
+        var run = GoldenService.RunName(DateTimeOffset.UtcNow);
+        int started = 0, refused = 0;
+        foreach (var task in set.Tasks)
+        {
+            try
+            {
+                var job = await client.CreateJobAsync(new CreateJobRequest(
+                    task.Repo, task.Prompt, task.AcceptanceCommand, task.BuildCommand,
+                    task.Workers is { Count: > 0 } workers ? workers : null, task.BaseRef, null,
+                    EscalateOnFailure: false, Question: false, Deferrable: args.Has("now") ? null : true,
+                    Paired: new PairedRun(run, task.Id, GoldenService.Arm)), ct).ConfigureAwait(false);
+                started++;
+                stdout.WriteLine($"{task.Id}: job {job.Id}");
+            }
+            catch (ApiException ex)
+            {
+                refused++;
+                stderr.WriteLine($"{task.Id}: recusado - {ex.Message}");
+            }
+        }
+
+        stdout.WriteLine($"Rodada {run}: {started} jobs criados, {refused} recusados.");
+        if (started > 0 && !args.Has("now"))
+            stdout.WriteLine("São adiáveis: rodam um por vez, quando não houver outro job e houver cota ociosa. Depois: 'capataz golden report'.");
+        return refused > 0 ? 1 : 0;
+    }
+
+    /// <summary>The golden report; exit 1 (with a warning) when approval fell more than the alert threshold.</summary>
+    private int WriteGolden(GoldenReport r)
+    {
+        var c = CultureInfo.InvariantCulture;
+        if (r.Current is not { } current)
+        {
+            stdout.WriteLine("Nenhuma rodada do golden set ainda ('capataz golden run').");
+            return 0;
+        }
+        string Run(GoldenRun g) => $"{g.Run}: {g.Approved}/{g.Ended} aprovadas ({Percent(g.Rate)})"
+            + (g.Pending > 0 ? $", {g.Pending} sem fim" : "") + (g.Voided > 0 ? $", {g.Voided} anuladas" : "");
+        stdout.WriteLine($"Golden set, última rodada {Run(current)}");
+        if (r.Previous is not { } previous)
+        {
+            stdout.WriteLine("  primeira rodada: nada a comparar ainda");
+            return 0;
+        }
+        stdout.WriteLine($"  rodada anterior {Run(previous)}");
+        if (r.CurrentRate is { } cr && r.PreviousRate is { } pr)
+            stdout.WriteLine(string.Create(c,
+                $"  nas {r.Common} tarefas com fim nas duas: {Percent(pr)} -> {Percent(cr)} ({-(r.DropPoints ?? 0):+0;-0;0} pts)"));
+        else
+            stdout.WriteLine("  nenhuma tarefa com fim nas duas rodadas ainda");
+        string Mark(bool? ok) => ok switch { true => "ok", false => "falha", null => "-" };
+        foreach (var t in r.Tasks.Where(t => t.Change is not "passed" and not "failed"))
+            stdout.WriteLine($"    {t.Task}: {Mark(t.Previous)} -> {Mark(t.Current)} ({t.Change}){(t.JobId is { } id ? $" job {id}" : "")}");
+        var same = r.Tasks.Count(t => t.Change is "passed" or "failed");
+        if (same > 0)
+            stdout.WriteLine($"    {same} tarefas sem mudança");
+        if (!r.Alert)
+            return 0;
+        var warning = string.Create(c,
+            $"ALERTA: a aprovação do golden set caiu {r.DropPoints:0} pts (limite Golden:AlertDropPoints = {r.AlertDropPoints:0})");
+        stdout.WriteLine("  " + warning);
+        stderr.WriteLine(warning);
+        return 1;
     }
 
     private async Task<int> BudgetAsync(CapatazClient client, CancellationToken ct)

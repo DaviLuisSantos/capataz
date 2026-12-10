@@ -63,12 +63,16 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<JobSummaryCache>();
         services.AddSingleton<IEventStore, SqliteEventStore>();
         services.AddSingleton<IQuotaReservations, QuotaReservations>();
+        services.AddSingleton<IQuotaWeights>(sp => new QuotaWeightsService(
+            sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IBudgetGuard>(sp => new BudgetGuard(
             sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(), TimeProvider.System,
-            sp.GetRequiredService<IQuotaReservations>(), sp.GetRequiredService<RateLimitTelemetry>()));
+            sp.GetRequiredService<IQuotaReservations>(), sp.GetRequiredService<RateLimitTelemetry>(),
+            sp.GetRequiredService<IQuotaWeights>()));
         services.AddSingleton<IStatsService, StatsService>();
         services.AddSingleton<IAdvisorReportService, AdvisorReportService>();
         services.AddSingleton<IPairedReportService, PairedReportService>();
+        services.AddSingleton<IGoldenService, GoldenService>();
         services.AddSingleton(sp =>
         {
             var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Lead.Executable;
@@ -104,7 +108,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IWorkerHistory>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value,
             new QuotaLog(sp.GetRequiredService<IEventStore>()),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<IQuotaReservations>()));
         // The auth/billing openings survive a restart, in a file next to the database.
         services.AddSingleton<IHealthStore>(sp =>
             new FileHealthStore(Path.Combine(sp.GetRequiredService<DataPaths>().Root, "health.json")));
