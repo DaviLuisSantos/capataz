@@ -74,7 +74,10 @@ public sealed class CliRunner(
         if (parsed.Command == "doctor")
             return await Doctor.RunAsync(stdout, DataDirectory, ct).ConfigureAwait(false);
 
-        using var client = new CapatazClient(CapatazClient.ResolveBaseUri(), handler);
+        if (parsed.Command == "remote")
+            return RemoteTokenCommand(parsed);
+
+        using var client = new CapatazClient(CapatazClient.ResolveBaseUri(), handler, CapatazClient.ResolveToken());
         try
         {
             return parsed.Command switch
@@ -132,6 +135,22 @@ public sealed class CliRunner(
             stderr.WriteLine($"Error: {ex.Message}");
             return 2;
         }
+    }
+
+    /// <summary>
+    /// <c>remote token [--rotate]</c>: reads (or creates) the token file in the local data directory, so it only makes
+    /// sense on the server machine; the server picks up a rotation without restarting.
+    /// </summary>
+    private int RemoteTokenCommand(CliArgs parsed)
+    {
+        if (parsed.Positionals is not ["token"])
+            return Usage("Usage: capataz remote token [--rotate]");
+        var directory = DataDirectory
+                        ?? Environment.GetEnvironmentVariable("Capataz__DataDirectory")
+                        ?? Capataz.Core.DataPaths.DefaultRoot();
+        var store = new RemoteToken(directory);
+        stdout.WriteLine(parsed.Has("rotate") ? store.Rotate() : store.GetOrCreate());
+        return 0;
     }
 
     private int Usage(string message)

@@ -24,12 +24,14 @@ dotnet run --project src/Capataz.Server -c Release -- serve
 The server project is the same binary as the CLI, so running it from source needs the `serve` argument: without
 arguments in a terminal it opens the interactive CLI session instead (see "Conversation UI" below).
 
-The server listens on `http://127.0.0.1:5317` only (loopback, whatever `--urls` says).
+The server listens on `http://127.0.0.1:5317` only (loopback, whatever `--urls` says), unless remote mode is on
+(see "Remote access" below).
 Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `Capataz:Port` | `5317` | Loopback port |
+| `Capataz:Remote:Listen` | off | Extra address for other machines, e.g. `0.0.0.0:5317`, `[::]:5317` or the address of one interface; requests not from loopback then need the access token (see "Remote access") |
 | `Capataz:MaxConcurrency` | `6` | Tasks running at once; capped at startup by the free RAM when `AutoConcurrency` is on (a DSH worker uses ~1.3 GB, a Codex run ~1 GB) |
 | `Capataz:MaxConcurrentVerifications` | `3` | Build/test verifications at once across tasks, repairs and integration (`0` = no limit); waiting for a slot does not count against the timeout |
 | `Capataz:AutoConcurrency` | `true` | Limit `MaxConcurrency` to `(free RAM - ConcurrencyReserveMb) / ConcurrencyPerWorkerMb` (minimum 1) |
@@ -54,6 +56,53 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 Data directory layout: `capataz.db` (event log), `logs/{taskId}.jsonl` (raw worker stdout),
 `logs/{taskId}.stderr.log`, `worktrees/{taskId}` and `verify/{taskId}` (both removed when the task ends), and
 `qworktrees/{hash}` (the shared question worktree of each repository, kept between runs).
+
+### Remote access
+
+Off by default. To send tasks from another machine, set `Capataz:Remote:Listen` (for example in
+`<data>/config.json`: `{"Capataz": {"Remote": {"Listen": "100.64.0.5:5317"}}}`) and restart the server. It keeps
+listening on loopback and also listens on that address (`0.0.0.0:<Port>` or `[::]:<Port>` replaces the loopback
+binding, which it covers).
+
+- **Token.** Every request that does not come from loopback must carry the access token, a random 32-byte value
+  (base64url) created on first use in `<data>/remote-token` (mode `0600` on Linux/macOS; on Windows the data
+  directory is in the user profile). Without it, or with a wrong one, the answer is `401`. Loopback requests need no
+  token. On the server machine, `capataz remote token` prints it and `capataz remote token --rotate` replaces it;
+  the running server picks up the new token at once and the old one stops working.
+- **CLI and MCP.** On the other machine set `CAPATAZ_URL=http://<server>:5317` and `CAPATAZ_TOKEN=<token>`; both are
+  sent with every request (`Authorization: Bearer <token>`), including `capataz mcp`. Any other client does the same.
+- **Web UI.** Open `http://<server>:5317/?token=<token>` once: the server answers with a cookie (`HttpOnly`,
+  `SameSite=Strict`, 30 days, `Secure` over HTTPS) and redirects to the same address without the token. Live
+  updates (SSE) use the cookie too. Rotating the token logs the browser out.
+- **Paths.** `repoPath` and every other path are paths of the server machine; nothing is synced between machines.
+  Picking a folder in the Web UI (`/ui/folders`, `/ui/pick-folder`, `/ui/repositories`) stays local-only.
+- **DNS rebinding.** A loopback connection addressed to a name other than `localhost`/`127.0.0.1`/`[::1]` is still
+  answered `421` unless it carries the token (as a local reverse proxy would); with remote mode off, everything that
+  is not loopback is answered `421`.
+
+Prefer a private network or a tunnel to exposing plain HTTP: Tailscale or WireGuard (listen on the tunnel address,
+e.g. `100.x.y.z:5317`), or SSH port forwarding, which needs no remote mode at all since the request arrives on
+loopback (`ssh -L 5317:127.0.0.1:5317 server`, then `CAPATAZ_URL=http://127.0.0.1:5317` with no token). The token
+travels in clear over HTTP. There is no TLS code of its own: for HTTPS, add an endpoint with your certificate through
+Kestrel's standard configuration (here the plain endpoint stays on loopback, and `Remote:Listen` set to it only turns
+remote mode on; keep the certificate password in the environment, `Kestrel__Endpoints__Https__Certificate__Password`):
+
+```json
+{
+  "Kestrel": {
+    "Endpoints": {
+      "Https": {
+        "Url": "https://0.0.0.0:5318",
+        "Certificate": { "Path": "C:/certs/capataz.pfx" }
+      }
+    }
+  },
+  "Capataz": { "Remote": { "Listen": "127.0.0.1:5317" } }
+}
+```
+
+Any endpoint configured this way gets the same rules: requests from other machines need the token, and remote mode
+must be on (`Remote:Listen` set) for them to be accepted.
 
 ## API
 
