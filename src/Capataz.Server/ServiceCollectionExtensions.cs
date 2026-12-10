@@ -295,6 +295,9 @@ public static class ServiceCollectionExtensions
             sp.GetService<IBudgetGuard>(), sp.GetService<IRouteSignals>(), sp.GetRequiredService<IModelPolicy>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh.Price));
         services.AddSingleton<JobService>();
+        services.AddSingleton(sp => new AdvisorService(
+            sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            sp.GetService<IBudgetGuard>(), sp.GetRequiredService<RateLimitTelemetry>()));
         services.AddSingleton<BranchMerger>();
         services.AddSingleton<JobMerger>();
         services.AddSingleton<JobBaseSyncer>();
