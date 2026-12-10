@@ -202,6 +202,9 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
             // The router would call the real Claude CLI; RoutingFlowTests turns it on with a fake.
             services.Configure<CapatazOptions>(o => o.Router.Enabled = false);
             services.Configure<CapatazOptions>(o => ConfigureBudget?.Invoke(o.Budget));
+            // A DSH peak window (01:00-04:00 and 06:00-10:00 UTC on weekdays) makes the advisor prefer a subscription
+            // worker: the tests must not depend on the hour they run at.
+            services.Configure<CapatazOptions>(o => o.Dsh.Price.PeakWindowsUtc = []);
             // The usage readers would run the real CLIs, also at startup: these answer nothing readable.
             services.AddSingleton(new ClaudeUsageReader(_ => Task.FromResult(""), TimeProvider.System));
             services.AddSingleton(new CodexUsageReader(_ => Task.FromResult(""), TimeProvider.System));
