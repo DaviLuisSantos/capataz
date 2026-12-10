@@ -20,19 +20,10 @@ public static class PlanValidator
                 errors.Add($"Subtask #{i + 1} is null.");
                 continue;
             }
-            var label = string.IsNullOrWhiteSpace(s.Id) ? $"#{i + 1}" : s.Id;
-            if (string.IsNullOrWhiteSpace(s.Id)) errors.Add($"Subtask {label}: id is empty.");
-            else if (string.Equals(s.Id, "integration", StringComparison.OrdinalIgnoreCase))
-                errors.Add("Subtask id 'integration' is reserved.");
-            else if (!ids.Add(s.Id)) errors.Add($"Duplicate subtask id '{s.Id}'.");
-            if (string.IsNullOrWhiteSpace(s.Title)) errors.Add($"Subtask {label}: title is empty.");
-            if (string.IsNullOrWhiteSpace(s.Description)) errors.Add($"Subtask {label}: description is empty.");
-            if (string.IsNullOrWhiteSpace(s.Acceptance)) errors.Add($"Subtask {label}: acceptance is empty.");
-            if (s.Files is null) errors.Add($"Subtask {label}: files is missing.");
-            if (s.DependsOn is null) errors.Add($"Subtask {label}: dependsOn is missing.");
-            if (string.IsNullOrWhiteSpace(s.Worker)) errors.Add($"Subtask {label}: worker is empty.");
-            else if (!allowedWorkers.Contains(s.Worker, StringComparer.OrdinalIgnoreCase))
-                errors.Add($"Subtask {label}: worker '{s.Worker}' is not allowed (allowed: {string.Join(", ", allowedWorkers)}).");
+            if (!string.IsNullOrWhiteSpace(s.Id) && !string.Equals(s.Id, "integration", StringComparison.OrdinalIgnoreCase)
+                && !ids.Add(s.Id))
+                errors.Add($"Duplicate subtask id '{s.Id}'.");
+            errors.AddRange(SubtaskErrors(s, i, allowedWorkers));
         }
         if (plan.Atomic && subtasks.Count != 1)
             errors.Add($"The plan is atomic but has {subtasks.Count} subtasks; an atomic (coupled) change must be exactly one subtask listing every file.");
@@ -79,6 +70,29 @@ public static class PlanValidator
             plan.Summary,
             plan.Atomic);
         return new(true, result, [], added);
+    }
+
+    /// <summary>
+    /// The errors of one subtask that can be told without the rest of the plan: empty fields, a reserved id, a worker that
+    /// is not allowed. Uniqueness of the id, dependencies, cycles and shared files need the whole plan.
+    /// </summary>
+    /// <param name="index">Position of the subtask in the plan (0-based), used to name a subtask without an id.</param>
+    public static IReadOnlyList<string> SubtaskErrors(Subtask s, int index, IReadOnlyCollection<string> allowedWorkers)
+    {
+        var errors = new List<string>();
+        var label = string.IsNullOrWhiteSpace(s.Id) ? $"#{index + 1}" : s.Id;
+        if (string.IsNullOrWhiteSpace(s.Id)) errors.Add($"Subtask {label}: id is empty.");
+        else if (string.Equals(s.Id, "integration", StringComparison.OrdinalIgnoreCase))
+            errors.Add("Subtask id 'integration' is reserved.");
+        if (string.IsNullOrWhiteSpace(s.Title)) errors.Add($"Subtask {label}: title is empty.");
+        if (string.IsNullOrWhiteSpace(s.Description)) errors.Add($"Subtask {label}: description is empty.");
+        if (string.IsNullOrWhiteSpace(s.Acceptance)) errors.Add($"Subtask {label}: acceptance is empty.");
+        if (s.Files is null) errors.Add($"Subtask {label}: files is missing.");
+        if (s.DependsOn is null) errors.Add($"Subtask {label}: dependsOn is missing.");
+        if (string.IsNullOrWhiteSpace(s.Worker)) errors.Add($"Subtask {label}: worker is empty.");
+        else if (!allowedWorkers.Contains(s.Worker, StringComparer.OrdinalIgnoreCase))
+            errors.Add($"Subtask {label}: worker '{s.Worker}' is not allowed (allowed: {string.Join(", ", allowedWorkers)}).");
+        return errors;
     }
 
     private static int IndexOf(IReadOnlyList<Subtask> list, string id)

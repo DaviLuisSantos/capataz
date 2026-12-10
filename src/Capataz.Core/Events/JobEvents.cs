@@ -12,6 +12,10 @@ public static class JobEventTypes
     public const string PlanRejected = "plan.rejected";
     public const string PlanReplan = "plan.replan";
     public const string PlanApproved = "plan.approved";
+    /// <summary>A root subtask started while the lead was still writing the plan: see <see cref="Events.EarlySubtaskDispatched"/>.</summary>
+    public const string PlanEarlyDispatched = "plan.early_dispatched";
+    /// <summary>A subtask started early was stopped and its branch deleted: see <see cref="Events.EarlySubtaskDiscarded"/>.</summary>
+    public const string PlanEarlyDiscarded = "plan.early_discarded";
     public const string SubtaskScheduled = "subtask.scheduled";
     public const string SubtaskSkipped = "subtask.skipped";
     public const string JobCompleted = "job.completed";
@@ -112,13 +116,32 @@ public sealed record LeadUsage(TokenUsage? Tokens, decimal? CostUsd, long Durati
 /// <param name="ReusedFrom">
 /// The job whose plan was reused instead of calling the lead; <paramref name="Attempts"/> is then empty.
 /// </param>
+/// <param name="EarlySubtasks">Subtasks started while the plan was streamed and kept by the final plan; null when none.</param>
+/// <param name="FirstSubtaskMs">
+/// Time from the start of the accepted lead attempt until its first subtask could start: the first early start, or the
+/// moment the plan was accepted. Null for a plan that did not come from the lead.
+/// </param>
 public sealed record PlanCreated(
     int Attempt,
     Plan Plan,
     IReadOnlyList<AddedDependency> AddedDependencies,
     IReadOnlyList<LeadUsage> Attempts,
     string? CacheKey = null,
-    string? ReusedFrom = null);
+    string? ReusedFrom = null,
+    IReadOnlyList<string>? EarlySubtasks = null,
+    long? FirstSubtaskMs = null);
+
+/// <summary>
+/// A root subtask of a plan still being streamed was started (see <c>Capataz:Lead:StreamPlan</c>).
+/// <paramref name="ElapsedMs"/> is the time from the start of the plan attempt to this start.
+/// </summary>
+public sealed record EarlySubtaskDispatched(int Attempt, Subtask Subtask, long ElapsedMs);
+
+/// <summary>
+/// A subtask started early was cancelled and its branch deleted, because the final plan changed it, dropped it, made it wait
+/// for another, or was not valid (see <see cref="Jobs.EarlyDiscardReasons"/>).
+/// </summary>
+public sealed record EarlySubtaskDiscarded(int Attempt, string SubtaskId, string Reason);
 
 /// <summary>The lead ran out of turns on <paramref name="Attempt"/>; the next attempt answers without exploring.</summary>
 public sealed record PlanReplan(int Attempt, string Reason);
