@@ -30,12 +30,19 @@ public sealed class CapatazClient : IDisposable
 
     private readonly HttpClient _http;
 
-    public CapatazClient(Uri baseUri, HttpMessageHandler? handler = null)
+    /// <param name="token">Access token of a server in remote mode, sent as <c>Authorization: Bearer</c>; null = none.</param>
+    public CapatazClient(Uri baseUri, HttpMessageHandler? handler = null, string? token = null)
     {
         _http = handler is null
             ? new HttpClient { BaseAddress = baseUri, Timeout = Timeout.InfiniteTimeSpan }
             : new HttpClient(handler, disposeHandler: false) { BaseAddress = baseUri, Timeout = Timeout.InfiniteTimeSpan };
+        if (!string.IsNullOrWhiteSpace(token))
+            _http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token.Trim());
     }
+
+    /// <summary>CAPATAZ_TOKEN, the access token of a remote server; null when unset.</summary>
+    public static string? ResolveToken() =>
+        Environment.GetEnvironmentVariable("CAPATAZ_TOKEN") is { Length: > 0 } token && !string.IsNullOrWhiteSpace(token) ? token.Trim() : null;
 
     public Uri BaseUri => _http.BaseAddress!;
 

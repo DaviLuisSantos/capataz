@@ -47,6 +47,9 @@ public sealed class CapatazOptions
     /// <summary>Loopback port the server listens on.</summary>
     public int Port { get; set; } = 5317;
 
+    /// <summary>Access from other machines (off by default; see <see cref="RemoteOptions"/>).</summary>
+    public RemoteOptions Remote { get; set; } = new();
+
     public string CodexExecutable { get; set; } = "codex";
 
     /// <summary>Runs Codex workers and the quota reading through one warm `codex app-server` process.</summary>
@@ -161,6 +164,18 @@ public sealed class CapatazOptions
     /// broken combination fails before the next wave starts instead of at integration. The next wave waits for it.
     /// </summary>
     public bool VerifyEachWave { get; set; } = false;
+}
+
+/// <summary>
+/// Remote access. With <see cref="Listen"/> set, the server also listens on that address and every request that does
+/// not come from loopback must carry the access token (<c>&lt;data&gt;/remote-token</c>) as a Bearer token or cookie.
+/// </summary>
+public sealed class RemoteOptions
+{
+    /// <summary>Extra address to listen on, e.g. <c>0.0.0.0:5317</c>, <c>[::]:5317</c> or <c>100.64.0.5:5317</c>. Null/empty = off.</summary>
+    public string? Listen { get; set; }
+
+    public bool Enabled => !string.IsNullOrWhiteSpace(Listen);
 }
 
 public sealed class TelemetryOptions

@@ -1,6 +1,6 @@
-using System.Net;
 using Capataz.Cli;
 using Capataz.Core;
+using Capataz.Core.Config;
 using Capataz.Core.Persistence;
 using Capataz.Server;
 
@@ -38,9 +38,15 @@ var dshKey = $"{CapatazOptions.Section}:{nameof(CapatazOptions.Dsh)}:{nameof(Dsh
 if (builder.Configuration[dshKey] is not { Length: > 0 } && Environment.GetEnvironmentVariable("CAPATAZ_DSH") is { Length: > 0 } dshEnv)
     builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { [dshKey] = dshEnv });
 
-// Loopback only, whatever --urls or ASPNETCORE_URLS say.
+// Loopback only, whatever --urls or ASPNETCORE_URLS say, plus Capataz:Remote:Listen when set (remote mode, token required).
 var port = builder.Configuration.GetValue($"{CapatazOptions.Section}:{nameof(CapatazOptions.Port)}", new CapatazOptions().Port);
-builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, port));
+var remoteListen = builder.Configuration[$"{CapatazOptions.Section}:{nameof(CapatazOptions.Remote)}:{nameof(RemoteOptions.Listen)}"];
+var endpoints = RemoteAccess.Endpoints(port, remoteListen);
+builder.WebHost.ConfigureKestrel(k =>
+{
+    foreach (var endpoint in endpoints)
+        k.Listen(endpoint);
+});
 
 builder.Services.AddCapataz(builder.Configuration);
 builder.Services.AddCapatazTelemetry(builder.Configuration);
@@ -49,7 +55,16 @@ builder.Services.ConfigureHttpJsonOptions(o => CapatazJson.Apply(o.SerializerOpt
 
 var app = builder.Build();
 
-app.UseHostGuard();
+if (!string.IsNullOrWhiteSpace(remoteListen))
+{
+    // Created now, so `capataz remote token` has something to print before the first remote request.
+    var token = app.Services.GetRequiredService<RemoteToken>();
+    token.GetOrCreate();
+    app.Logger.LogWarning("Remote mode: also listening on {Listen}; requests not from loopback need the token in {TokenFile}.",
+        remoteListen, token.FilePath);
+}
+
+app.UseAccessGuard();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.MapUi();
