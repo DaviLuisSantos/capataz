@@ -71,6 +71,10 @@ public sealed class EventRenderer(TextWriter output)
                 return DescribePlan(p);
             case JobEventTypes.PlanRejected:
                 return $"plan rejected: {Str(p, "reason")}";
+            case JobEventTypes.PlanEarlyDispatched:
+                return $"started {(p.ValueKind == JsonValueKind.Object && p.TryGetProperty("subtask", out var early) ? Str(early, "id") : "")} early, {Long(p, "elapsedMs")} ms into the plan";
+            case JobEventTypes.PlanEarlyDiscarded:
+                return $"discarded early subtask {Str(p, "subtaskId")} ({Str(p, "reason")})";
             case JobEventTypes.PlanReplan:
                 return $"lead ran out of turns (attempt {Int(p, "attempt")}); asking for the plan without more exploration";
             case JobEventTypes.SubtaskScheduled:
