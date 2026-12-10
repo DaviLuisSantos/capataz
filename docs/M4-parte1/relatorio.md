@@ -220,3 +220,69 @@ As duas rodaram ao mesmo tempo.
 - Soma: Sonnet 0,85 × Opus 0,89. O ganho do preço de lista se perdeu em turnos e saída na T2.
 - Cota (Max, claude.ai › Usage, informada pelo dono): antes 26% (5 h) / 17% (semana); depois 28% / 17%.
   Inclui a conversa de controle. Patches: `t2-capataz-sonnet.patch`, `t4-capataz-sonnet.patch`.
+
+## A/B das configurações do lead (issue #2, 10/12/2026, Capataz `e7c6d10`)
+
+Braços: **A** = padrão atual (`sonnet`, effort `low`, `MaxTurns` 15); **B** = padrão antigo (`sonnet`, effort `medium`,
+`MaxTurns` 30); **C** = `Lead:Provider=codex`. Mesmos textos e comandos de T2 e T4 da 1ª rodada, mesmos commits de
+partida (Ocelo `01c5959`, Arco `83e3636`), clones locais sem `origin` em pasta temporária. Servidor publicado desta
+branch, uma instância por braço (portas 5391–5396, pasta de dados própria, `Lead:ReusePlans=false`), `--plan --change
+--workers codex` (o `dsh` não estava no PATH do servidor de teste; na 1ª rodada os planos também escolheram codex).
+Os números de B de 24/11 não foram reaproveitados: o Capataz mudou desde `5319dbe` (mapa com símbolos, guarda de CI,
+sync de dependências), então B foi rodado de novo.
+
+| Tarefa | Braço | Estado | Entrega (testes) | Tempo job | Lead: custo (US$) / turnos / duração | Lead: tokens in (cache lido / escrito) / out | Total job (US$)¹ |
+|---|---|---|---|---|---|---|---|
+| T2 | A (1ª) | ❌ failed | barrada pela guarda de CI² | 8m48s | 0,1559 / 6 / 31 s | 109.729 (83.296 / 26.427) / 4.183 | 0,6286 |
+| T2 | A | ✅ completed | 132 + 471 = 603 passam; nomes de runtime mantidos | 7m59s | 0,1684 / 5 / 27 s | 78.272 (47.046 / 31.222) / 3.877 | 0,5790 (sem reparo) |
+| T2 | B | ✅ completed | 603 passam; trocou o `ServiceName` do serviço Windows para `Ocelo` | 15m49s | 0,2633 / 12 / 48 s | 223.800 (176.991 / 46.799) / 5.836 | 0,7610 (reparo codex 0,0744 + escalonamento Claude 0,1982) |
+| T2 | C (1ª) | ❌ `needs_human` | worker parou: plano com lista fechada de arquivos e "pare se não couber" | 14m52s | 0,0900³ / — / 87 s | 135.577 (102.784 / 0) / 1.416 | 0,1704 |
+| T2 | C | ✅ completed | 603 passam, mas **mudou comportamento**: `SetApplicationName`, propósitos do Data Protection e `ServiceName` viraram `Ocelo` | 11m15s | 0,1246³ / — / 108 s | 118.299 (82.560 / 0) / 4.482 | 0,3808 (reparo codex 0,1167) |
+| T4 | A (1ª) | ❌ failed | barrada pela guarda de CI² | 5m33s | 0,1211 / 9 / 21 s | 68.982 (47.397 / 21.581) / 3.002 | 0,3518 |
+| T4 | A (2ª) | ❌ `needs_human` | ambiente⁴ (`NODE_ENV=production`) | 12m31s | 0,1580 / 13 / 30 s | 113.849 (86.383 / 27.460) / 3.954 | 0,5267 |
+| T4 | A (3ª) | ❌ `needs_human` | ambiente⁵ (npm quebra no lockfile) | 17m27s | 0,2191 / 9 / 49 s | 107.238 (66.710 / 40.522) / 5.029 | 0,8600 |
+| T4 | B | ❌ `needs_human` | worker não pôs as devDependencies que o plano pedia; reparos falharam | 17m59s | 0,1935 / 17 / 32 s | 119.249 (85.223 / 34.020) / 4.890 | 0,6941 |
+| T4 | C (1ª) | ❌ `needs_human` | ambiente⁴ | 14m47s | 0,0724³ / — / 48 s | 80.671 (50.688 / 0) / 734 | 0,3960 |
+| T4 | C (2ª) | ❌ `needs_human` | ambiente⁵ | 12m53s | 0,0646³ / — / 28 s | 50.568 (22.912 / 0) / 701 | 0,4862 |
+
+1. Total do job pelo Capataz: inclui o codex (worker, reparo degrau 1 e lead C) a preço de tabela
+   (`CodexPrice`), que é assinatura e não sai em dólar. Dinheiro de verdade só no lead Claude e no escalonamento
+   (degrau 2, Claude).
+2. Os dois planos de A mandaram mexer em `.github/workflows/*.yml` (T2: referências ao `.slnx`; T4: passo `npm test`
+   no CI) e a guarda nova (`ProtectedFiles:Ci`, `9d7a1f4`) recusou, porque o pedido não fala de CI. **O prompt do lead
+   não diz que CI é protegido**: qualquer braço cairia nisso. As rodadas seguintes usaram `ProtectedFiles:Ci=false`
+   nos três braços, para comparar só o lead.
+3. Lead Codex: custo equivalente de assinatura (US$ 0 real); o Codex não informa turnos.
+4. O ambiente desta sessão exporta `NODE_ENV=production`, que chegou ao servidor: `npm ci` pulou as devDependencies e
+   o `tsc -b` não achou `vite/client`. Corrigido nas rodadas seguintes (`NODE_ENV` removido ao subir o servidor).
+5. `npm install --package-lock-only` e `npm ci` (npm 10.9.3) quebram com `Cannot read properties of null (reading
+   'edgesOut')` (`#loadPeerSet` do arborist) assim que o `package.json` ganha vitest 4 + Testing Library + jsdom;
+   reproduzido à mão fora do Capataz. Não depende do lead: A e C caíram no mesmo erro com planos equivalentes.
+
+- **T4 não mede entrega hoje.** Nenhum braço entregou, e as causas são de ambiente (4, 5) ou do worker (B); os quatro
+  planos Claude/Codex da T4 eram equivalentes (Vitest + Testing Library + jsdom, `renderWithProviders`, testes de
+  `dates`/`quantity`/`HabitCheckInCard`/`LoginPage`), exceto A (2ª), que escolheu um runner sem dependências
+  (`node:test`). Da T4 só valem custo, turnos e tokens do lead.
+- **T2 é o dado de qualidade.** A: plano de 1 subtarefa que lista os nomes de runtime a manter (serviço Windows,
+  `SetApplicationName`, propósitos do Data Protection), entregou sem reparo. B: o plano também listava esses nomes, mas
+  gastou 12 turnos, quase 3× os tokens de entrada de A, e a entrega precisou de reparo e escalonamento (os testes renomeados
+  foram restaurados pela guarda de testes e a integração falhou antes); trocou o nome do serviço. C: plano curto (790
+  caracteres contra ~2.300 de A e B), sem nenhuma proteção de runtime; na 1ª vez travou o worker, na 2ª entregou com
+  testes verdes mas trocou o nome de aplicação e os propósitos do Data Protection, o que deixa ilegíveis os segredos
+  já cifrados numa instalação existente. Pelo critério do pedido ("Behavior must not change"), C não passa.
+- **Custo do lead (Claude), média por tarefa:** A 0,1645 (5 execuções, 5–13 turnos, média 8,4) contra B 0,2284
+  (2 execuções, 12–17 turnos, média 14,5): B custa ~40% mais e usa ~1,7× os turnos, sem planos melhores. A 24/11, B (então padrão) fez 18 e 15
+  turnos, US$ 0,60 e 0,25 por job.
+- **Cota Claude:** não mensurável. A conta estava em uso por outras sessões: a janela de 5 h foi de 59% a 104% entre
+  15:00 e 15:26 UTC com só ~US$ 0,60 deste teste; dois degraus 2 (Claude) de C rodaram com a cota estourada e voltaram
+  sem tokens. `planAttempts[].quota` só traz o "depois" na primeira chamada de cada servidor. Depois do reset (19:40
+  UTC), A (3ª) e B saíram em 18–19% (5 h) e 14% (semana).
+- **Tempos:** só indicativos. Até 5 jobs rodaram ao mesmo tempo, e nas rodadas da tarde o `AutoConcurrency` limitou
+  cada servidor a 1 worker por falta de RAM (o T2 de C esperou 11 min pela vaga).
+- Gasto real (Claude): leads US$ 1,28 + escalonamentos US$ 0,50 = **US$ 1,78** (mais o roteador haiku, não somado).
+
+**Decisão:** manter o padrão `LeadOptions` (`sonnet`, effort `low`, `MaxTurns` 15). Effort `medium` com 30 turnos
+custou mais, explorou o dobro e não planejou melhor; o lead Codex é o mais barato (assinatura), mas omitiu os
+cuidados que a tarefa exigia e entregou uma mudança de comportamento — fica como `Lead:Fallback`, não como padrão.
+Achados para corrigir à parte: o prompt do lead não avisa que CI é protegido (A falhou nas duas tarefas por isso) e o
+servidor repassa `NODE_ENV` do ambiente aos comandos de verificação.
