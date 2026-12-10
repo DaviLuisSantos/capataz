@@ -29,6 +29,8 @@ public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetr
             "--no-session-persistence",
         };
         if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
+        // The structured output then streams as input_json_delta chunks, which PlanStreamParser reads.
+        if (options.StreamPlan) args.Add("--include-partial-messages");
         if (options.Lean) args.Add("--safe-mode");
         if (options.ExcludeDynamicSections) args.Add("--exclude-dynamic-system-prompt-sections");
         var model = !string.IsNullOrWhiteSpace(request.Model) ? request.Model : options.Model;
