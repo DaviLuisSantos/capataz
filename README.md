@@ -850,6 +850,16 @@ out of the plan unless no other remains, and the routed worker is listed first.
 - **Brief**: the plan schema has a required `decisions` array (decisions already made, passed to each subtask; plans without it still parse). The write prompt now states the closed list of files to edit, the verification command, the finish criterion, the time limit and a final report of up to 5 lines. The lead prompt adds effort rules (small request, 1 subtask; medium, 2 to 3; large, up to 6; never split sequential work).
 - **Overlap between folders**: `PlanValidator.Overlaps` treats a folder (path ending in `/`) as overlapping any file or folder under it, so such subtasks get a dependency.
 
+## Duel mode and Bradley-Terry scores (`Capataz:Duel`)
+
+Approved/rejected is a weak signal; a duel gives a pairwise one. With idle subscription quota (quota that would be lost at the reset: every window of the worker is under pace, the `UnderPace` signal also used by `Admission` and `Router:PreferIdleSubscription`), a share of the plain changes runs as a 2-way race between the worker chosen for the job and an idle-quota subscription worker of another model family. Quota costs nothing in that case, so the extra run is free. It reuses the race path (`RaceRoster.Plan`, `RaceArbiter`, `RaceJudge`) unchanged.
+
+- **Off by default.** Options: `Enabled` (`false`), `Rate` (`0.1`, share of the eligible jobs), `MinDuels` (`20`), `PriorStrength` (`4`) and `Smoothing` (`1`). With `Enabled` off nothing changes: no extra signal read, no duel, no prior.
+- **Eligible jobs**: a change that would run direct (no plan) on one worker chosen by Capataz. Never a job that names workers, a model, an effort or `--force-claude`, a continuation, a plan-only job, a question or a race.
+- **Result**: after the arbiter picks the winner, `duel.recorded` (winner, loser, task kind `change`, the arbiter's reason and layer) is written to the job. A duel whose other contestant never ran (`no_changes`, `not_run`) or without a winner records nothing.
+- **Scores**: `BradleyTerry.Fit` fits `P(i beats j) = s_i / (s_i + s_j)` by the MM algorithm (Hunter 2004) over all recorded duels, with `Smoothing` virtual games per worker (half won) against an average worker so that scores stay finite. Scores are scaled to a geometric mean of 1; `s / (s + 1)` is the chance of beating an average worker. See them with `capataz stats --duels` or `GET /stats/duels` (global and per task kind).
+- **Bandit prior**: only while `Enabled` is on, with at least `MinDuels` duels and `PriorStrength > 0`, each arm gets the scores of its worker as pseudo-counts in the bandit's `global` scope: `PriorStrength` runs, `s/(s+1)` of them successes. The narrower scopes (kind, repository and kind) inherit it as their prior, and real runs outweigh it as they accumulate. Used by `Router:Advisor` `bandit` (and recorded in the trace of the other advising modes).
+
 ## Known limitations
 
 - Paths handed to workers are resolved to their real location (`RealPath`, via `GetFinalPathNameByHandle`
