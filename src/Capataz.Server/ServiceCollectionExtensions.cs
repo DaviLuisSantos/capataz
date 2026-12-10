@@ -336,6 +336,7 @@ public static class ServiceCollectionExtensions
             Executable = o.CodexExecutable,
             Model = o.Lead.CodexModel,
             TimeoutSeconds = o.Lead.TimeoutSeconds,
+            Price = o.CodexPrice,
         }),
         "dsh" => new DshLead(new DshLeadOptions
         {
