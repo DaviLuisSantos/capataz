@@ -123,6 +123,36 @@ public class BaseConfigTests
     }
 
     [Fact]
+    public void Machine_empty_list_clears_the_base_list()
+    {
+        using var data = new TempDir();
+        File.WriteAllText(Path.Combine(data.Path, "config.json"), """{"Capataz":{"Router":{"PlanForWorkers":[]}}}""");
+        var located = BaseConfig.Locate(null, null, _ => false);
+        var embedded = Embedded("""{"Capataz":{"Router":{"PlanForWorkers":["opencode"],"Multidimensional":{"ActiveActions":["Plan"]}}}}""");
+
+        var (merged, _) = LayeredConfig.Build(data.Path, new JsonObject(), located, embedded);
+        var options = Bind(merged);
+
+        Assert.Empty(options.Router.PlanForWorkers);
+        // A list no layer mentions keeps what the base said; the code default stays where no layer has one.
+        Assert.Equal(["Plan"], options.Router.Multidimensional.ActiveActions);
+        Assert.Equal(new OpenRouterOptions().Models, options.OpenRouter.Models);
+    }
+
+    [Fact]
+    public void Machine_null_list_removes_the_base_value_and_keeps_the_code_default()
+    {
+        using var data = new TempDir();
+        File.WriteAllText(Path.Combine(data.Path, "config.json"), """{"Capataz":{"Router":{"PlanForWorkers":null}}}""");
+        var located = BaseConfig.Locate(null, null, _ => false);
+        var embedded = Embedded("""{"Capataz":{"Router":{"PlanForWorkers":["opencode"]}}}""");
+
+        var (merged, _) = LayeredConfig.Build(data.Path, new JsonObject(), located, embedded);
+
+        Assert.Equal(new RouterOptions().PlanForWorkers, Bind(merged).Router.PlanForWorkers);
+    }
+
+    [Fact]
     public void Without_machine_config_the_base_alone_is_merged()
     {
         using var data = new TempDir();

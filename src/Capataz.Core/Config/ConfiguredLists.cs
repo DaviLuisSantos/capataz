@@ -25,8 +25,12 @@ public static class ConfiguredLists
 
             if (type == typeof(List<string>))
             {
-                if (property.CanWrite && Items(child) is { Count: > 0 } items)
+                if (!property.CanWrite)
+                    continue;
+                if (Items(child) is { Count: > 0 } items)
                     property.SetValue(target, items);
+                else if (IsEmptyList(section, child))
+                    property.SetValue(target, new List<string>());
                 continue;
             }
             if (!child.GetChildren().Any() || property.GetValue(target) is not { } value)
@@ -52,6 +56,15 @@ public static class ConfiguredLists
             return null;
         return children.OrderBy(c => int.Parse(c.Key)).Select(c => c.Value!).ToList();
     }
+
+    /// <summary>
+    /// An explicit <c>[]</c>: the JSON provider keeps the key with an empty value and no children. An absent key is not
+    /// listed by the parent; an explicit null never gets here, because <see cref="ConfigLayers.Merge"/> removes it.
+    /// </summary>
+    private static bool IsEmptyList(IConfiguration parent, IConfigurationSection child) =>
+        string.IsNullOrEmpty(child.Value)
+        && !child.GetChildren().Any()
+        && parent.GetChildren().Any(c => string.Equals(c.Key, child.Key, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsOptionsType(Type type) =>
         type.IsClass && type != typeof(string) && type.Namespace?.StartsWith("Capataz", StringComparison.Ordinal) == true;
