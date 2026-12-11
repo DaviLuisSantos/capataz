@@ -83,6 +83,7 @@ export const projectInfos = signal<Record<string, ProjectInfo>>({});
 
 const DEFAULT_WORKERS: WorkerInfo[] = [
   { name: 'dsh', description: 'DeepSeek (pago por uso)', billing: 'money', costRank: 10, direct: false, needsPlan: true, answersInPlace: false },
+  { name: 'opencode', description: 'OpenCode (modelos free do OpenRouter)', billing: 'subscription', costRank: 15, direct: false, needsPlan: true, answersInPlace: false },
   { name: 'codex', description: 'Codex CLI (assinatura)', billing: 'subscription', costRank: 20, direct: false, needsPlan: false, answersInPlace: true },
   { name: 'claude', description: 'Claude (assinatura)', billing: 'subscription', costRank: 90, direct: true, needsPlan: false, answersInPlace: false },
 ];

@@ -239,6 +239,50 @@ public class WorkerCatalogTests
         Assert.Equal(["gemini", "codex"], result.Eligible.Select(w => w.Name));
     }
 
+    private static WorkerCatalog OpenCodeCatalog(bool enabled, string? key) => new(
+        new WorkerRegistry([new Fake("opencode"), new Fake("codex")]),
+        Options.Create(new CapatazOptions { OpenCode = { Enabled = enabled } }),
+        env: name => name == "OPENROUTER_API_KEY" ? key : null);
+
+    [Theory]
+    [InlineData(false, "k")]
+    [InlineData(true, "")]
+    [InlineData(true, null)]
+    public async Task OpenCodeWithoutEnableOrKeyIsDisabled(bool enabled, string? key)
+    {
+        var result = await OpenCodeCatalog(enabled, key).EligibleAsync(["opencode", "codex"], false, CancellationToken.None);
+
+        Assert.Equal(["codex"], result.Eligible.Select(w => w.Name));
+        Assert.Contains(new WorkerExclusion("opencode", WorkerExclusions.Disabled), result.Excluded);
+    }
+
+    [Fact]
+    public async Task OpenCodeWithKeyAndEnabledIsEligible()
+    {
+        var result = await OpenCodeCatalog(true, "k").EligibleAsync(["opencode", "codex"], false, CancellationToken.None);
+
+        Assert.Equal(["opencode", "codex"], result.Eligible.Select(w => w.Name));
+    }
+
+    [Fact]
+    public void OpenCodeEntryFollowsItsOptions()
+    {
+        var options = new CapatazOptions { OpenCode = { Enabled = true, MaxContextTokens = 64_000 } };
+
+        var entry = WorkerDefaults.Resolve("opencode", options);
+
+        Assert.Equal(WorkerBilling.Subscription, entry.Billing);
+        Assert.Equal("opencode", entry.QuotaSource);
+        Assert.Equal(12, entry.CostRank);
+        Assert.Equal(options.OpenCode.Models, entry.Models);
+        Assert.Equal("nvidia", entry.ModelFamily);
+        Assert.Equal(64_000, entry.MaxContextTokens);
+        Assert.True(entry.Shell && entry.Network && entry.NeedsPlan && entry.CheapRepair && entry.AnswersInPlace && entry.Enabled);
+        Assert.False(entry.Direct);
+        Assert.False(WorkerDefaults.IsEnabled("opencode", new CapatazOptions()));
+        Assert.Contains("opencode", WorkerDefaults.KnownNames(options));
+    }
+
     [Fact]
     public void AntigravityProfileDefaultsToTheAntigravityQuotaSourceAndAllowsOverride()
     {

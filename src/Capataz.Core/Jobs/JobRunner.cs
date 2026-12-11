@@ -611,6 +611,8 @@ public sealed class JobRunner(
         "codex" => root.Lead.CodexModel,
         "dsh" => root.Lead.DshModel,
         "gemini" => string.IsNullOrWhiteSpace(root.Lead.GeminiModel) ? root.Gemini.Model : root.Lead.GeminiModel,
+        "openrouter" => root.OpenRouter.Models.FirstOrDefault(),
+        "opencode" => root.OpenCode.Models.FirstOrDefault(),
         _ => root.Lead.Model,
     };
 
@@ -721,6 +723,7 @@ public sealed class JobRunner(
         ?? o.AcpWorkers.GetValueOrDefault(worker)?.Model
         ?? (string.Equals(worker, "dsh", StringComparison.OrdinalIgnoreCase) ? o.Dsh.Model
             : string.Equals(worker, "claude", StringComparison.OrdinalIgnoreCase) ? o.ClaudeWorker.Model
+            : string.Equals(worker, "opencode", StringComparison.OrdinalIgnoreCase) ? o.OpenCode.Models.FirstOrDefault()
             : null);
 
     /// <summary>

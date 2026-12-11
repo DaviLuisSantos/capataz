@@ -14,11 +14,13 @@ namespace Capataz.Core.Jobs;
 /// </summary>
 public sealed class ClaudeRouter(
     RouterOptions options, IWorkerCatalog catalog, IBudgetGuard? budget = null, IRouteSignals? signals = null,
-    IModelPolicy? policy = null, ModelPrice? dshPrice = null, IOllamaClient? ollama = null, IGeminiClient? gemini = null) : IRouter
+    IModelPolicy? policy = null, ModelPrice? dshPrice = null, IOllamaClient? ollama = null, IGeminiClient? gemini = null,
+    string? openRouterModel = null, IOpenRouterClient? openRouter = null) : IRouter
 {
     public const string Source = "haiku";
     public const string OllamaSource = "ollama";
     public const string GeminiSource = "gemini";
+    public const string OpenRouterSource = "openrouter";
 
     private const int MaxPromptChars = 8000;
     private const int MaxConversationChars = 12000;
@@ -61,6 +63,16 @@ public sealed class ClaudeRouter(
                     return await FallbackOrRulesAsync(request, candidates, signalled, error, usage, ct).ConfigureAwait(false);
 
                 return await FinalizeAsync(decision with { Source = GeminiSource }, request, usage, ct).ConfigureAwait(false);
+            }
+
+            if (primary == OpenRouterSource)
+            {
+                var (decision, openRouterUsage, error) = await RunOpenRouterAsync(prompt, candidates, ct).ConfigureAwait(false);
+                usage = openRouterUsage;
+                if (decision is null)
+                    return await FallbackOrRulesAsync(request, candidates, signalled, error, usage, ct).ConfigureAwait(false);
+
+                return await FinalizeAsync(decision with { Source = OpenRouterSource }, request, usage, ct).ConfigureAwait(false);
             }
 
             var (claudeDecision, claudeUsage, claudeError) = await RunClaudePrimaryAsync(request, prompt, candidates, ct).ConfigureAwait(false);
@@ -150,8 +162,8 @@ public sealed class ClaudeRouter(
         if (string.IsNullOrEmpty(fb))
             return Rules(candidates, primaryReason, primaryUsage, request.Prompt, signalled);
         // `agy -p` is not a supported way to wrap Antigravity (see the ACP workers), so it is no router fallback.
-        if (fb is not ("codex" or "dsh" or OllamaSource or GeminiSource or "claude"))
-            return Rules(candidates, $"{primaryReason}; fallback '{fb}' is not supported (use codex, dsh, ollama, gemini or claude)", primaryUsage, request.Prompt, signalled);
+        if (fb is not ("codex" or "dsh" or OllamaSource or GeminiSource or OpenRouterSource or "claude"))
+            return Rules(candidates, $"{primaryReason}; fallback '{fb}' is not supported (use codex, dsh, ollama, gemini, openrouter or claude)", primaryUsage, request.Prompt, signalled);
         if (fb is "codex" or "dsh" or "claude" && !catalog.Get(fb).Enabled)
             return Rules(candidates, $"{primaryReason}; fallback '{fb}' is disabled", primaryUsage, request.Prompt, signalled);
 
@@ -168,6 +180,10 @@ public sealed class ClaudeRouter(
             else if (fb == GeminiSource)
             {
                 (decision, fbUsage, fbError) = await RunGeminiAsync(prompt, candidates, ct).ConfigureAwait(false);
+            }
+            else if (fb == OpenRouterSource)
+            {
+                (decision, fbUsage, fbError) = await RunOpenRouterAsync(prompt, candidates, ct).ConfigureAwait(false);
             }
             else if (fb == "claude")
             {
@@ -225,6 +241,19 @@ public sealed class ClaudeRouter(
             model: gemini.RouterModel, googleSearch: false)
             .ConfigureAwait(false);
         var usage = new LeadUsage(resp.Tokens, resp.CostUsd ?? 0m, resp.DurationMs, gemini.RouterModel, false, null, GeminiSource);
+        return ParseJsonDecision(resp.Content, resp.Error, usage, candidates);
+    }
+
+    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunOpenRouterAsync(
+        string prompt, IReadOnlyList<WorkerEntry> candidates, CancellationToken ct)
+    {
+        if (openRouter is null || !openRouter.IsEnabled)
+            return (null, null, "openrouter is not enabled");
+
+        var resp = await openRouter.ChatAsync(
+            prompt, Schema(candidates), TimeSpan.FromSeconds(Math.Max(1, options.TimeoutSeconds)), ct, model: openRouterModel)
+            .ConfigureAwait(false);
+        var usage = new LeadUsage(resp.Tokens, 0m, resp.DurationMs, resp.Model ?? openRouterModel ?? openRouter.Model, false, null, OpenRouterSource);
         return ParseJsonDecision(resp.Content, resp.Error, usage, candidates);
     }
 

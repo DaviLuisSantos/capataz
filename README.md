@@ -1210,3 +1210,30 @@ Candidates are ranked by `ProviderRanking`: non-direct workers first, then worke
 - `Capataz:CircuitBreaker:QuotaKnownResetMaxSeconds` (default `691200`): see the circuit breaker table.
 - `Capataz:Repair:HalfLifeDays` (default `7`) and `Capataz:Repair:RetestAfterDays` (default `3`): see the repair ladder.
 - `gemini` is registered only with `Capataz:Gemini:Enabled`, and is listed as unable to run when its API key variable is empty.
+
+## OpenRouter free / OpenCode
+
+Free OpenRouter models can be used in two ways, both off by default: `openrouter` for single-turn calls (router, critic, repo memory) and `opencode`, a worker that runs the OpenCode CLI. The API key is read from the environment variable `OPENROUTER_API_KEY`. `capataz doctor` says whether the `opencode` executable and the key are present.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Capataz:OpenRouter:Enabled` | `false` | Turns on the single-turn client (also needs the key) |
+| `Capataz:OpenRouter:BaseUrl` | `https://openrouter.ai/api/v1` | API address |
+| `Capataz:OpenRouter:ApiKeyVariable` | `OPENROUTER_API_KEY` | Environment variable that holds the key |
+| `Capataz:OpenRouter:Models` | `nvidia/nemotron-3-ultra-550b-a55b:free`, `google/gemma-4-31b-it:free`, `nvidia/nemotron-3.5-lightning:free`, `openrouter/free` | Models, tried in order |
+| `Capataz:OpenRouter:RouterModel` | unset | Model the router tries first |
+| `Capataz:OpenRouter:CriticModel` | unset | Model the critic tries first |
+| `Capataz:OpenRouter:MaxRequestsPerMinute` | `20` | Requests per minute |
+| `Capataz:OpenRouter:TimeoutSeconds` | `60` | Timeout of a call |
+| `Capataz:OpenCode:Enabled` | `false` | Turns on the `opencode` worker |
+| `Capataz:OpenCode:Executable` | `opencode` | CLI executable |
+| `Capataz:OpenCode:Models` | `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`, `openrouter/google/gemma-4-31b-it:free`, `openrouter/openrouter/free` | Models, tried in order |
+| `Capataz:OpenCode:TimeoutSeconds` | `900` | Timeout of a run |
+| `Capataz:OpenCode:MaxContextTokens` | `128000` | Context limit of the worker |
+| `Capataz:OpenCode:Arguments` | `[]` | Extra CLI arguments |
+
+To use OpenRouter for single-turn work, set `Capataz:Router:Provider` to `openrouter`, `Capataz:Critic:Provider` to `openrouter`, or `Capataz:Memory:UseOpenRouter` to `true`.
+
+**Limits**: free models allow 20 requests per minute and 50 requests per day, or 1000 per day on an account that has bought at least 10 credits. Free runs are recorded with cost 0.
+
+**Failover**: when a model is rate limited (429) or unavailable, the next one in the list is tried. When all of them fail that way, OpenRouter is reported as exhausted.

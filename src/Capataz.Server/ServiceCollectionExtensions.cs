@@ -27,6 +27,14 @@ public static class ServiceCollectionExtensions
         // The interrupt grace is process-wide: applied as soon as the options are first resolved.
         services.PostConfigure<CapatazOptions>(o =>
             Capataz.Core.Processes.ProcessRunner.InterruptGrace = TimeSpan.FromSeconds(Math.Max(0, o.InterruptGraceSeconds)));
+        // The binder appends to a list that has defaults: a configured model list replaces them instead.
+        services.PostConfigure<CapatazOptions>(o =>
+        {
+            if (ConfiguredList(configuration, "OpenRouter:Models") is { } openRouterModels)
+                o.OpenRouter.Models = openRouterModels;
+            if (ConfiguredList(configuration, "OpenCode:Models") is { } openCodeModels)
+                o.OpenCode.Models = openCodeModels;
+        });
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(sp =>
             new DataPaths(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DataDirectory ?? DataPaths.DefaultRoot()));
@@ -155,6 +163,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IGeminiClient>(sp => new GeminiClient(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
             time: sp.GetService<TimeProvider>()));
+        services.AddSingleton<IOpenRouterClient>(sp => new OpenRouterClient(
+            sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            time: sp.GetService<TimeProvider>()));
         services.AddSingleton<IWebResearcher, GeminiWebResearcher>();
         services.AddSingleton<RepoMemoryConsolidator>();
         services.AddSingleton(new IssueReader());
@@ -206,6 +217,8 @@ public static class ServiceCollectionExtensions
                 .. sp.GetServices<IWorker>(),
                 // GitHub Copilot CLI over `copilot --acp`, only when enabled and its executable resolves.
                 .. CopilotWorkers(o.Copilot, sp.GetRequiredService<TimeProvider>()),
+                // OpenCode CLI over the free OpenRouter models, under the same condition.
+                .. OpenCodeWorkers(o.OpenCode, sp.GetRequiredService<TimeProvider>()),
                 // Workers declared only by configuration (Workers:<name>:Command); one with a built-in name replaces it.
                 .. o.Workers
                     .Where(w => w.Value.Command is not null)
@@ -296,7 +309,8 @@ public static class ServiceCollectionExtensions
             sp.GetService<ProcessSlots>(),
             sp.GetService<CodexAppServerClient>(),
             sp.GetService<IOllamaClient>(),
-            sp.GetService<IGeminiClient>()));
+            sp.GetService<IGeminiClient>(),
+            sp.GetService<IOpenRouterClient>()));
         services.AddSingleton<IDiffCritic>(sp => sp.GetRequiredService<DiffCritic>());
         services.AddSingleton<IRaceTieJudge>(sp => new RaceTieJudge(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
@@ -374,7 +388,9 @@ public static class ServiceCollectionExtensions
             sp.GetService<IBudgetGuard>(), sp.GetService<IRouteSignals>(), sp.GetRequiredService<IModelPolicy>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh.Price,
             sp.GetService<IOllamaClient>(),
-            sp.GetService<IGeminiClient>()));
+            sp.GetService<IGeminiClient>(),
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.OpenRouter.RouterModel,
+            sp.GetService<IOpenRouterClient>()));
         services.AddSingleton<JobService>();
         services.AddSingleton(sp => new AdvisorService(
             sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(),
@@ -401,6 +417,16 @@ public static class ServiceCollectionExtensions
         o.Enabled && !string.IsNullOrWhiteSpace(o.Executable) && Capataz.Core.Processes.ExecutableResolver.Resolve(o.Executable) is not null
             ? [new CopilotWorker(o, time)]
             : [];
+
+    /// <summary>The OpenCode worker when it is enabled and its executable resolves on PATH; otherwise none.</summary>
+    public static IEnumerable<IWorker> OpenCodeWorkers(OpenCodeOptions o, TimeProvider time) =>
+        o.Enabled && !string.IsNullOrWhiteSpace(o.Executable) && Capataz.Core.Processes.ExecutableResolver.Resolve(o.Executable) is not null
+            ? [new OpenCodeWorker(o, time)]
+            : [];
+
+    /// <summary>The list the configuration sets under the Capataz section; null when it sets none.</summary>
+    private static List<string>? ConfiguredList(IConfiguration configuration, string key) =>
+        configuration.GetSection($"{CapatazOptions.Section}:{key}").Get<List<string>>() is { Count: > 0 } list ? list : null;
 
     /// <summary>The lead for a provider name ("claude", "codex", "dsh" or "gemini"); null for an unknown name.</summary>
     private static ILead? CreateLead(
