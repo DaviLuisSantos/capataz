@@ -550,6 +550,20 @@ export async function saveCommands(path: string, testCommand: string, buildComma
   projectInfos.value = { ...projectInfos.value, [norm(info.path)]: info };
 }
 
+/** Toggles per-project automatic merge while preserving the saved test and build commands. */
+export async function setProjectAutoMerge(path: string, autoMerge: boolean): Promise<ProjectInfo | null> {
+  const current = projectInfo(path) ?? await ensureProject(path);
+  const info = (await (await sendJson('PUT', '/ui/project', {
+    path,
+    testCommand: current?.testCommand ?? null,
+    buildCommand: current?.buildCommand ?? null,
+    autoMerge,
+  })).json()) as ProjectInfo;
+  projectInfos.value = { ...projectInfos.value, [norm(info.path)]: info };
+  announce(autoMerge ? 'Merge automático ativado para este projeto' : 'Merge automático desativado para este projeto');
+  return info;
+}
+
 export interface ProjectEntry {
   path: string;
   name: string;
