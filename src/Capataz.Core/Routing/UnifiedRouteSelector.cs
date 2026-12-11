@@ -128,14 +128,18 @@ public sealed class UnifiedRouteSelector(
             var pressure = pressures[entry.Name];
 
             var peak = string.Equals(entry.Name, "dsh", StringComparison.OrdinalIgnoreCase) ? dshPeak : 1.0;
-            var baseCost = entry.CostRank / 100.0 * peak * (modelIndex == 0 ? 1.0 : AdvancedModelCost);
+            // A free model costs nothing, and a list of free models is in order of preference, not a cheap and an
+            // advanced tier: every free model weighs as the first one, so the order of the list breaks the tie.
+            var free = IsFreeModel(candidate.Model);
+            var tier = free ? 0 : modelIndex;
+            var baseCost = free ? 0.0 : entry.CostRank / 100.0 * peak * (tier == 0 ? 1.0 : AdvancedModelCost);
             var effortMultiplier = ShadowPriceCalculator.EffortMultiplier(candidate.Effort, md);
             var effectiveCost = baseCost * effortMultiplier;
             if (entry.NeedsPlan && !request.PlanSkipSignals && request.Action is RouteAction.Direct or RouteAction.Subtask)
                 effectiveCost += ProviderRanking.LeadPlanPenalty / 100.0;
 
             var history = History(entry, request, routeSignals, router);
-            var quality = Quality(candidate, modelIndex, history, o.Router.Bandit.PriorKappa)
+            var quality = Quality(candidate, tier, history, o.Router.Bandit.PriorKappa)
                           + RepairAdjustment(request, policy, candidate, previousFamily);
 
             var cacheHit = Same(candidate.Provider, request.PreviousProvider)
@@ -323,6 +327,14 @@ public sealed class UnifiedRouteSelector(
     }
 
     /// <summary>Prior by the tier of model and effort, moved toward the observed success rate by the weight of the runs.</summary>
+    /// <summary>
+    /// An OpenRouter free model: a <c>:free</c> variant or the free router <c>openrouter/free</c>, with or without the
+    /// provider prefix.
+    /// </summary>
+    public static bool IsFreeModel(string? model) =>
+        model?.Trim() is { Length: > 0 } m
+        && (m.EndsWith(":free", StringComparison.OrdinalIgnoreCase) || m.EndsWith("openrouter/free", StringComparison.OrdinalIgnoreCase));
+
     private static double Quality(RouteCandidate candidate, int modelIndex, HistorySignal? history, double kappa)
     {
         var prior = BasePrior + (modelIndex > 0 ? AdvancedModelPrior : 0) + EffortPrior(candidate.Effort);

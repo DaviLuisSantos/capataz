@@ -62,6 +62,24 @@ public class RoutingSelectorTests
     private static RouteSelectionRequest Request(RouteAction action, params string[] candidates) =>
         new(action, "repo", candidates);
 
+    [Theory]
+    [InlineData(RouteAction.Triage)]
+    [InlineData(RouteAction.Subtask)]
+    public async Task Free_models_cost_nothing_and_keep_the_order_of_the_list(RouteAction action)
+    {
+        // The opencode list is all :free models in order of preference; the second is not an "advanced" tier.
+        var opencode = Real("opencode");
+        Assert.True(opencode.Models.Count >= 2);
+        Assert.All(opencode.Models, m => Assert.True(UnifiedRouteSelector.IsFreeModel(m)));
+
+        var result = await Selector(new Catalog([opencode]))
+            .SelectAsync(Request(action, "opencode"), CancellationToken.None);
+
+        Assert.True(result.Found);
+        Assert.Equal(opencode.Models[0], result.Selected!.Model);
+        Assert.All(result.Ranked, r => Assert.Equal(0, r.BaseCost));
+    }
+
     [Fact]
     public async Task Open_circuit_never_comes_back_even_when_nothing_else_is_left()
     {

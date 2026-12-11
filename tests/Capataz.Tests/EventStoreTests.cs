@@ -87,6 +87,20 @@ public class EventStoreTests
     }
 
     [Fact]
+    public async Task ListTaskIdsAsync_excludes_the_route_shadow_stream()
+    {
+        // A shadow record without a job lands in its own stream; read as a task, it stopped the server at start.
+        using var dir = new TempDir();
+        var (_, store, _) = await CreateAsync(dir);
+
+        await store.AppendAsync(Capataz.Core.Routing.EventStoreRouteShadowSink.StreamId,
+            Capataz.Core.Routing.EventStoreRouteShadowSink.EventType, new TaskFailed("shadow"));
+        await store.AppendAsync("t1", EventTypes.TaskCreated, new TaskCreated("r", "p", "fake", "t", 1, "HEAD", "c"));
+
+        Assert.Equal(["t1"], await store.ListTaskIdsAsync());
+    }
+
+    [Fact]
     public async Task ListTaskIdsAsync_excludes_job_streams_and_ListJobIdsAsync_lists_them()
     {
         using var dir = new TempDir();
