@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.0.0",
+    "@fontsource/jetbrains-mono": "^5.0.0",
     "@preact/signals": "^2.0.0",
     "dompurify": "^3.5.0",
     "marked": "^18.3.0",
