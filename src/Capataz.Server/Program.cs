@@ -4,6 +4,39 @@ using Capataz.Core.Config;
 using Capataz.Core.Persistence;
 using Capataz.Server;
 
+// A replacement started by "apply" waits for the server it replaces to exit before it opens the port. The old server
+// drains its running jobs on shutdown (about 30 s), so the wait is far longer; if it still runs after that, this one
+// gives up instead of starting on a busy port.
+if (int.TryParse(Environment.GetEnvironmentVariable(ServerRestart.WaitPidVariable), out var waitPid) && waitPid > 0)
+{
+    // Not passed on to the jobs or to a later restart of this server.
+    Environment.SetEnvironmentVariable(ServerRestart.WaitPidVariable, null);
+    try
+    {
+        using var previous = System.Diagnostics.Process.GetProcessById(waitPid);
+        if (!previous.WaitForExit(120_000))
+        {
+            var message = $"{DateTimeOffset.Now:O} [Error] The server being replaced (pid {waitPid}) did not exit within 120 s; this replacement is not starting.";
+            Console.Error.WriteLine(message);
+            try
+            {
+                var logFile = Path.Combine(DataPaths.DefaultRoot(), "logs", "server.log");
+                Directory.CreateDirectory(Path.GetDirectoryName(logFile)!);
+                File.AppendAllText(logFile, message + Environment.NewLine);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The console line above is all that is left.
+            }
+            return 1;
+        }
+    }
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+    {
+        // Already gone.
+    }
+}
+
 // Any subcommand other than "serve", or a help option, is the command-line client; everything else starts the server.
 // No arguments in a real terminal opens the interactive session (`capataz chat`); redirected or hosted runs still serve.
 var interactive = args.Length == 0 && !Console.IsInputRedirected && !Console.IsOutputRedirected;
@@ -18,15 +51,28 @@ if (interactive || CliArgs.IsClientCommand(args))
 var serverArgs = args.Length > 0 && string.Equals(args[0], "serve", StringComparison.OrdinalIgnoreCase) ? args[1..] : args;
 var builder = WebApplication.CreateBuilder(serverArgs);
 
-// Optional global config: <DataDirectory>/config.json ({"Capataz": {...}}); environment and command line still win.
+// Layered config ({"Capataz": {...}} each): the versioned base (<repo>/config/base.json, else the embedded copy), then
+// this machine's exceptions (<DataDirectory>/config.json), pre-merged so lists replace; environment and command line still win.
 var dataDirectory = builder.Configuration[$"{CapatazOptions.Section}:{nameof(CapatazOptions.DataDirectory)}"] ?? DataPaths.DefaultRoot();
-var globalConfig = Path.Combine(dataDirectory, "config.json");
-if (File.Exists(globalConfig))
+// The detected layer sits between them: it switches off what this machine lacks (Ollama down, no key, no executable).
+// An empty base (test hosts) has nothing to switch off, so nothing is probed.
+var capabilities = new MachineCapabilities(true, true, true, null, null, new Dictionary<string, string>());
+var (mergedConfig, configLayers) = LayeredConfig.Build(dataDirectory, (baseLayer, machineLayer) =>
 {
-    builder.Configuration.AddJsonFile(globalConfig, optional: true, reloadOnChange: false);
-    builder.Configuration.AddEnvironmentVariables();
-    builder.Configuration.AddCommandLine(serverArgs);
-}
+    if (baseLayer.Count == 0)
+        return new System.Text.Json.Nodes.JsonObject();
+    capabilities = CapabilityProbe.ProbeLocal(ConfigLayers.Merge(baseLayer, machineLayer));
+    return DetectedLayer.Build(baseLayer, machineLayer, capabilities);
+});
+builder.Configuration.AddJsonStream(mergedConfig);
+builder.Configuration.AddEnvironmentVariables();
+builder.Configuration.AddCommandLine(serverArgs);
+builder.Services.AddSingleton(configLayers);
+builder.Services.AddSingleton(capabilities);
+builder.Services.AddSingleton<ConfigState>();
+builder.Services.AddSingleton(sp => new ServerRestart(
+    sp.GetRequiredService<Capataz.Core.Jobs.JobRunnerHost>(), sp.GetRequiredService<IHostApplicationLifetime>(),
+    ServerRestart.LaunchReplacement, serverArgs));
 
 // A server started in the background has no console: it also logs to <DataDirectory>/logs/server.log.
 // Registered through a factory so the container disposes it and releases the file.
@@ -55,6 +101,9 @@ builder.Services.ConfigureHttpJsonOptions(o => CapatazJson.Apply(o.SerializerOpt
 
 var app = builder.Build();
 
+if (configLayers.BaseSource.Error is { } baseError)
+    app.Logger.LogWarning("Base config ({Origin}): {Error}", configLayers.BaseSource.Origin, baseError);
+
 if (!string.IsNullOrWhiteSpace(remoteListen))
 {
     // Created now, so `capataz remote token` has something to print before the first remote request.
@@ -73,6 +122,7 @@ app.MapJobEndpoints();
 app.MapProjectEndpoints();
 app.MapStatsEndpoints();
 app.MapAdminEndpoints();
+app.MapConfigEndpoints();
 
 app.Run();
 return 0;

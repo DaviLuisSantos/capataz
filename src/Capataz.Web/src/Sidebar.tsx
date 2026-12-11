@@ -4,7 +4,7 @@ import { statusOf } from './derive';
 import { baseName, clip, norm, whenShort } from './fmt';
 import { QuotaRings } from './Quotas';
 import {
-  BOARD_HASH, MAX_PANES, STATS_HASH, THEME_LABELS, activeProject, addToGrid, attentionMap, attentionThreads, boardOpen,
+  BOARD_HASH, MAX_PANES, SETTINGS_HASH, STATS_HASH, settingsOpen, THEME_LABELS, activeProject, addToGrid, attentionMap, attentionThreads, boardOpen,
   closeProjectPanel, createGroup, cycleTheme, deleteGroup, dialog, ensureProject, escalatedFrom, focused, groupOf, groups, health, isMerged,
   liveSummary, moveToGroup, newSession, notifyEnabled, openPicker, openSession, paletteOpen, panes, projectInfo,
   projectList, projectPanel, renameGroup, saveCommands, statsOpen, theme, toggleNotify, toggleProjectPanel, unread, type ProjectEntry,
@@ -45,7 +45,7 @@ const dropTarget = (name: string) => ({
 function ThreadRow({ t }: { t: Thread }) {
   const last = liveSummary(t.last);
   const st = statusOf(last, !!escalatedFrom.value[last.id]);
-  const screenOpen = statsOpen.value || boardOpen.value;
+  const screenOpen = statsOpen.value || boardOpen.value || settingsOpen.value;
   const visible = panes.value.includes(t.rootId);
   const sel = !screenOpen && focused.value === t.rootId;
   const canAdd = !visible && panes.value.length < MAX_PANES;
@@ -392,6 +392,10 @@ export function Sidebar() {
         <a class={`side-link${statsOpen.value ? ' sel' : ''}`} href={STATS_HASH} aria-current={statsOpen.value ? 'page' : undefined}
           onClick={() => (sideOpen.value = false)}>
           <Icon name="chart" /> <span>Estatísticas</span>
+        </a>
+        <a class={`side-link${settingsOpen.value ? ' sel' : ''}`} href={SETTINGS_HASH} aria-current={settingsOpen.value ? 'page' : undefined}
+          onClick={() => (sideOpen.value = false)}>
+          <Icon name="gear" /> <span>Configurações</span>
         </a>
         <QuotaRings />
         <div class="foot-line">

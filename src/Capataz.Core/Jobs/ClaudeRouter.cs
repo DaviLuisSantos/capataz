@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -30,7 +31,6 @@ public sealed class ClaudeRouter(
 
     public async Task<RouteDecision> DecideAsync(RouteRequest request, CancellationToken ct)
     {
-        LeadUsage? usage = null;
         var signalled = await ReadSignalsAsync(request.RepoPath, ct).ConfigureAwait(false);
         // Filtered first, so the schema, the prompt and every fallback see the same candidates.
         var candidates = await CandidatesAsync(request, ct).ConfigureAwait(false);
@@ -43,49 +43,104 @@ public sealed class ClaudeRouter(
             candidates = [kept];
         else
             request = request with { RuleWorker = null };
+        string prompt;
         try
         {
-            var prompt = BuildPrompt(request, candidates, signalled, options.EffectiveWarnAtPercent);
-            var primary = options.Provider?.Trim().ToLowerInvariant();
-            if (primary == OllamaSource)
-            {
-                var (decision, ollamaUsage, error) = await RunOllamaAsync(prompt, candidates, ct).ConfigureAwait(false);
-                usage = ollamaUsage;
-                if (decision is null)
-                    return await FallbackOrRulesAsync(request, candidates, signalled, error, usage, ct).ConfigureAwait(false);
-
-                return await FinalizeAsync(decision with { Source = OllamaSource }, request, usage, ct).ConfigureAwait(false);
-            }
-            if (primary == GeminiSource)
-            {
-                var (decision, geminiUsage, error) = await RunGeminiAsync(prompt, candidates, ct).ConfigureAwait(false);
-                usage = geminiUsage;
-                if (decision is null)
-                    return await FallbackOrRulesAsync(request, candidates, signalled, error, usage, ct).ConfigureAwait(false);
-
-                return await FinalizeAsync(decision with { Source = GeminiSource }, request, usage, ct).ConfigureAwait(false);
-            }
-
-            if (primary == OpenRouterSource)
-            {
-                var (decision, openRouterUsage, error) = await RunOpenRouterAsync(prompt, candidates, ct).ConfigureAwait(false);
-                usage = openRouterUsage;
-                if (decision is null)
-                    return await FallbackOrRulesAsync(request, candidates, signalled, error, usage, ct).ConfigureAwait(false);
-
-                return await FinalizeAsync(decision with { Source = OpenRouterSource }, request, usage, ct).ConfigureAwait(false);
-            }
-
-            var (claudeDecision, claudeUsage, claudeError) = await RunClaudePrimaryAsync(request, prompt, candidates, ct).ConfigureAwait(false);
-            usage = claudeUsage;
-            if (claudeDecision is null)
-                return await FallbackOrRulesAsync(request, candidates, signalled, claudeError, usage, ct).ConfigureAwait(false);
-
-            return await FinalizeAsync(claudeDecision, request, usage, ct).ConfigureAwait(false);
+            prompt = BuildPrompt(request, candidates, signalled, options.EffectiveWarnAtPercent);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            return await FallbackOrRulesAsync(request, candidates, signalled, $"router failed: {e.Message}", usage, ct).ConfigureAwait(false);
+            return Rules(candidates, $"router failed: {e.Message}", null, request.Prompt, signalled);
+        }
+
+        // The providers are tried in order; the first valid decision wins and every call made is recorded.
+        var providers = options.EffectiveProviders;
+        var attempts = new List<RouteAttempt>();
+        LeadUsage? carried = null;
+        for (var i = 0; i < providers.Count; i++)
+        {
+            var provider = providers[i];
+            var clock = Stopwatch.StartNew();
+            RouteDecision? decision;
+            LeadUsage? usage;
+            string error;
+            try
+            {
+                (decision, usage, error) = await RunProviderAsync(provider, i, request, prompt, candidates, ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                (decision, usage, error) = (null, null, $"router failed: {e.Message}");
+            }
+
+            attempts.Add(new RouteAttempt(provider, usage?.Model, usage?.DurationMs ?? clock.ElapsedMilliseconds,
+                usage?.CostUsd, decision is null ? error : null));
+            if (decision is not null)
+            {
+                try
+                {
+                    decision = decision with
+                    {
+                        Source = provider == "claude" ? Source : provider,
+                        Reason = i > 0 && string.IsNullOrWhiteSpace(decision.Reason) ? RouteReasons.RouterFallback : decision.Reason,
+                    };
+                    var final = await FinalizeAsync(decision, request, usage ?? carried, ct).ConfigureAwait(false);
+                    return final with { Attempts = attempts.ToArray() };
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    attempts[^1] = attempts[^1] with { Error = $"router failed: {e.Message}" };
+                }
+            }
+
+            carried ??= usage;
+        }
+
+        var reason = attempts.Count == 0
+            ? "no router provider is configured"
+            : string.Join("; ", attempts.Select(Describe));
+        return Rules(candidates, reason, carried, request.Prompt, signalled)
+            with { Attempts = attempts.Count == 0 ? null : attempts.ToArray() };
+    }
+
+    /// <summary>The error of a failed attempt, led by the provider unless the text already names it.</summary>
+    private static string Describe(RouteAttempt attempt) =>
+        attempt.Error is null || attempt.Error.Contains(attempt.Provider, StringComparison.OrdinalIgnoreCase)
+            ? attempt.Error ?? ""
+            : $"{attempt.Provider}: {attempt.Error}";
+
+    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunProviderAsync(
+        string provider, int position, RouteRequest request, string prompt, IReadOnlyList<WorkerEntry> candidates,
+        CancellationToken ct)
+    {
+        switch (provider)
+        {
+            case OllamaSource:
+                return await RunOllamaAsync(prompt, candidates, ct).ConfigureAwait(false);
+            case GeminiSource:
+                return await RunGeminiAsync(prompt, candidates, ct).ConfigureAwait(false);
+            case OpenRouterSource:
+                return await RunOpenRouterAsync(prompt, candidates, ct).ConfigureAwait(false);
+            case "claude":
+                if (position > 0 && !catalog.Get(provider).Enabled)
+                    return (null, null, "fallback 'claude' is disabled");
+                return await RunClaudePrimaryAsync(request, prompt, candidates, ct).ConfigureAwait(false);
+            case "codex" or "dsh":
+                if (!catalog.Get(provider).Enabled)
+                    return (null, null, $"fallback '{provider}' is disabled");
+                // The executable override belongs to the fallback position, as before.
+                var exeName = position > 0 && !string.IsNullOrWhiteSpace(options.FallbackExecutable)
+                    ? options.FallbackExecutable! : provider;
+                var exe = ExecutableResolver.Resolve(exeName);
+                if (exe is null)
+                    return (null, null, $"fallback '{exeName}' not found");
+                return provider == "codex"
+                    ? await RunCodexFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false)
+                    : await RunDshFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false);
+            default:
+                // `agy -p` is not a supported way to wrap Antigravity (see the ACP workers), so it is no router provider.
+                return (null, null,
+                    $"{(position > 0 ? "fallback" : "provider")} '{provider}' is not supported (use codex, dsh, ollama, gemini, openrouter or claude)");
         }
     }
 
@@ -153,69 +208,6 @@ public sealed class ClaudeRouter(
         decision = decision with { Worker = choice.Route.Worker, Model = choice.Route.Model, Effort = choice.Route.Effort };
         decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker), Random.Shared, request.SkipSignals);
         return decision with { Usage = usage, Exit = ExitOf(decision.Question, decision.Plan) };
-    }
-
-    private async Task<RouteDecision> FallbackOrRulesAsync(
-        RouteRequest request, IReadOnlyList<WorkerEntry> candidates, RouteSignals signalled,
-        string primaryReason, LeadUsage? primaryUsage, CancellationToken ct)
-    {
-        var fb = options.Fallback?.Trim().ToLowerInvariant();
-        if (string.IsNullOrEmpty(fb))
-            return Rules(candidates, primaryReason, primaryUsage, request.Prompt, signalled);
-        // `agy -p` is not a supported way to wrap Antigravity (see the ACP workers), so it is no router fallback.
-        if (fb is not ("codex" or "dsh" or OllamaSource or GeminiSource or OpenRouterSource or "claude"))
-            return Rules(candidates, $"{primaryReason}; fallback '{fb}' is not supported (use codex, dsh, ollama, gemini, openrouter or claude)", primaryUsage, request.Prompt, signalled);
-        if (fb is "codex" or "dsh" or "claude" && !catalog.Get(fb).Enabled)
-            return Rules(candidates, $"{primaryReason}; fallback '{fb}' is disabled", primaryUsage, request.Prompt, signalled);
-
-        try
-        {
-            var prompt = BuildPrompt(request, candidates, signalled, options.EffectiveWarnAtPercent);
-            RouteDecision? decision;
-            LeadUsage? fbUsage;
-            string fbError;
-            if (fb == OllamaSource)
-            {
-                (decision, fbUsage, fbError) = await RunOllamaAsync(prompt, candidates, ct).ConfigureAwait(false);
-            }
-            else if (fb == GeminiSource)
-            {
-                (decision, fbUsage, fbError) = await RunGeminiAsync(prompt, candidates, ct).ConfigureAwait(false);
-            }
-            else if (fb == OpenRouterSource)
-            {
-                (decision, fbUsage, fbError) = await RunOpenRouterAsync(prompt, candidates, ct).ConfigureAwait(false);
-            }
-            else if (fb == "claude")
-            {
-                (decision, fbUsage, fbError) = await RunClaudePrimaryAsync(request, prompt, candidates, ct).ConfigureAwait(false);
-            }
-            else
-            {
-                var exeName = !string.IsNullOrWhiteSpace(options.FallbackExecutable) ? options.FallbackExecutable! : fb;
-                var exe = ExecutableResolver.Resolve(exeName);
-                if (exe is null)
-                    return Rules(candidates, $"{primaryReason}; fallback '{exeName}' not found", primaryUsage, request.Prompt, signalled);
-
-                (decision, fbUsage, fbError) = fb == "codex"
-                    ? await RunCodexFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false)
-                    : await RunDshFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false);
-            }
-
-            if (decision is null)
-                return Rules(candidates, $"{primaryReason}; fallback ({fb}): {fbError}", primaryUsage ?? fbUsage, request.Prompt, signalled);
-
-            decision = decision with
-            {
-                Source = fb == "claude" ? Source : fb,
-                Reason = string.IsNullOrWhiteSpace(decision.Reason) ? RouteReasons.RouterFallback : decision.Reason,
-            };
-            return await FinalizeAsync(decision, request, fbUsage ?? primaryUsage, ct).ConfigureAwait(false);
-        }
-        catch (Exception e) when (!ct.IsCancellationRequested)
-        {
-            return Rules(candidates, $"{primaryReason}; fallback ({fb}) failed: {e.Message}", primaryUsage, request.Prompt, signalled);
-        }
     }
 
     private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunOllamaAsync(

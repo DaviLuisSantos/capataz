@@ -657,7 +657,27 @@ public sealed class RouterOptions
     public MultidimensionalRoutingOptions Multidimensional { get; set; } = new();
 
     public bool Enabled { get; set; } = true;
-    /// <summary>"claude" (default), "ollama" or "gemini".</summary>
+    /// <summary>
+    /// Ordered providers the router tries ("claude", "gemini", "openrouter", "ollama", "codex" or "dsh"); the first that
+    /// answers wins. Empty = the legacy <see cref="Provider"/> and <see cref="Fallback"/> pair.
+    /// </summary>
+    public List<string> Providers { get; set; } = [];
+
+    /// <summary><see cref="Providers"/>, or the legacy <see cref="Provider"/> followed by <see cref="Fallback"/>; no blanks or repeats.</summary>
+    public IReadOnlyList<string> EffectiveProviders
+    {
+        get
+        {
+            IEnumerable<string?> source = Providers.Count > 0 ? Providers : new[] { Provider, Fallback };
+            return source
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p!.Trim().ToLowerInvariant())
+                .Distinct()
+                .ToList();
+        }
+    }
+
+    /// <summary>Legacy: "claude" (default), "ollama" or "gemini". Prefer <see cref="Providers"/>.</summary>
     public string Provider { get; set; } = "claude";
     public string Executable { get; set; } = "claude";
     public string Model { get; set; } = "haiku";
@@ -733,10 +753,10 @@ public sealed class RouterOptions
 
     public BanditOptions Bandit { get; set; } = new();
 
-    /// <summary>Optional fallback provider when the primary router is blocked or fails ("codex", "dsh", "ollama", "gemini", or "claude").</summary>
+    /// <summary>Legacy: optional fallback provider when the primary router is blocked or fails. Prefer <see cref="Providers"/>.</summary>
     public string? Fallback { get; set; }
 
-    /// <summary>Optional executable override for <see cref="Fallback"/> (defaults to the provider name on PATH).</summary>
+    /// <summary>Optional executable override for "codex"/"dsh" in <see cref="Providers"/> after the first (defaults to the provider name on PATH).</summary>
     public string? FallbackExecutable { get; set; }
 }
 
@@ -1000,10 +1020,36 @@ public sealed class RepoMemoryOptions
     public int MaxItems { get; set; } = 5;
     public int TtlDays { get; set; } = 60;
 
-    /// <summary>Uses the local Ollama model to synthesize root-cause repo lessons after a job ends, falling back to deterministic templates.</summary>
+    /// <summary>
+    /// Ordered providers that synthesize root-cause repo lessons after a job ends ("ollama" or "openrouter"); the first
+    /// whose client is enabled and answers wins, an error tries the next, and the deterministic template is the last
+    /// resort. Empty = the legacy <see cref="UseOpenRouter"/> and <see cref="UseOllama"/> flags.
+    /// </summary>
+    public List<string> Providers { get; set; } = [];
+
+    /// <summary>
+    /// <see cref="Providers"/>, or the legacy flags (OpenRouter first, then Ollama); no blanks or repeats.
+    /// </summary>
+    public IReadOnlyList<string> EffectiveProviders
+    {
+        get
+        {
+            IEnumerable<string> source = Providers.Count > 0
+                ? Providers
+                : (UseOpenRouter ? new[] { "openrouter" } : [])
+                    .Concat(UseOllama ? new[] { "ollama" } : []);
+            return source
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.Trim().ToLowerInvariant())
+                .Distinct()
+                .ToList();
+        }
+    }
+
+    /// <summary>Legacy: uses the local Ollama model to synthesize lessons. Prefer <see cref="Providers"/>.</summary>
     public bool UseOllama { get; set; }
 
-    /// <summary>Same as <see cref="UseOllama"/>, with an OpenRouter model.</summary>
+    /// <summary>Legacy: same as <see cref="UseOllama"/>, with an OpenRouter model. Prefer <see cref="Providers"/>.</summary>
     public bool UseOpenRouter { get; set; }
 }
 

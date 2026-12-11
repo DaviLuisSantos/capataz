@@ -1,0 +1,325 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Capataz.Core;
+using Capataz.Core.Config;
+using Capataz.Server;
+using Capataz.Tests.Support;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Capataz.Tests;
+
+/// <summary>The /config API through the real HTTP pipeline: layers per field, validated patches, backups, loopback only.</summary>
+public class ConfigEndpointsTests
+{
+    private const string BaseJson = """
+        {
+          "Capataz": {
+            "Gemini": { "RouterModel": "gemini-3.8-flash", "Model": "gemini-4-carbon" },
+            "Ollama": { "BaseUrl": "http://127.0.0.1:9" },
+            "Router": { "Providers": [ "gemini", "openrouter", "ollama" ] }
+          }
+        }
+        """;
+
+    /// <summary>The TestServer has no remote address; requests carrying X-Test-Local pretend to come from loopback.</summary>
+    private sealed class LocalStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, nxt) =>
+            {
+                if (context.Request.Headers.ContainsKey("X-Test-Local"))
+                    context.Connection.RemoteIpAddress = IPAddress.Loopback;
+                await nxt();
+            });
+            next(app);
+        };
+    }
+
+    /// <summary>A server with its own data directory, its own base file (through Capataz:BaseConfigPath) and machine file.</summary>
+    private sealed class Host : IDisposable
+    {
+        private readonly TempDir _files = new("capataz-cfg");
+        private readonly CapatazFactory _root = new();
+        private readonly WebApplicationFactory<Program> _factory;
+
+        public Host(bool withBase = true, string? machineExtra = null, Action<IServiceCollection>? configureServices = null)
+        {
+            BasePath = Path.Combine(_files.Path, "base.json");
+            var machine = new JsonObject();
+            var section = new JsonObject();
+            if (withBase)
+            {
+                File.WriteAllText(BasePath, BaseJson);
+                section["BaseConfigPath"] = BasePath;
+            }
+            if (machineExtra is not null && JsonNode.Parse(machineExtra) is JsonObject extra)
+                foreach (var (key, value) in extra)
+                    section[key] = value?.DeepClone();
+            machine["Capataz"] = section;
+            File.WriteAllText(MachinePath, machine.ToJsonString());
+
+            _factory = _root.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<IStartupFilter, LocalStartupFilter>();
+                configureServices?.Invoke(services);
+            }));
+            Client = _factory.CreateClient();
+        }
+
+        public string BasePath { get; }
+        public string MachinePath => Path.Combine(_root.DataDirectory, "config.json");
+        public HttpClient Client { get; }
+
+        public HttpRequestMessage Local(HttpMethod method, string url, object? body = null)
+        {
+            var request = new HttpRequestMessage(method, url);
+            request.Headers.Add("X-Test-Local", "1");
+            if (body is not null)
+                request.Content = JsonContent.Create(body);
+            return request;
+        }
+
+        public async Task<JsonElement> ViewAsync()
+        {
+            var response = await Client.GetAsync("/config");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return await response.Content.ReadFromJsonAsync<JsonElement>(CapatazJson.Options);
+        }
+
+        public static JsonElement Field(JsonElement view, string path) =>
+            view.GetProperty("fields").EnumerateArray().First(f => f.GetProperty("path").GetString() == path);
+
+        public void Dispose()
+        {
+            Client.Dispose();
+            _factory.Dispose();
+            _root.Dispose();
+            _files.Dispose();
+        }
+    }
+
+    private static object Patch(Dictionary<string, object?> set, params string[] remove) => new { set, remove };
+
+    [Fact]
+    public async Task Get_config_reports_origin_per_layer()
+    {
+        using var host = new Host();
+
+        var view = await host.ViewAsync();
+        var routerModel = Host.Field(view, "Gemini.RouterModel");
+        Assert.Equal("base", routerModel.GetProperty("origin").GetString());
+        Assert.Equal("gemini-3.8-flash", routerModel.GetProperty("effective").GetString());
+        Assert.Equal("override", view.GetProperty("baseOrigin").GetString());
+        Assert.False(view.GetProperty("pendingRestart").GetBoolean());
+
+        var put = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine",
+            Patch(new Dictionary<string, object?> { ["Gemini.RouterModel"] = "x" })));
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+
+        view = await host.ViewAsync();
+        routerModel = Host.Field(view, "Gemini.RouterModel");
+        Assert.Equal("machine", routerModel.GetProperty("origin").GetString());
+        Assert.Equal("x", routerModel.GetProperty("machine").GetString());
+        Assert.Equal("gemini-3.8-flash", routerModel.GetProperty("base").GetString());
+        Assert.True(view.GetProperty("pendingRestart").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Put_machine_writes_patch_and_backup()
+    {
+        using var host = new Host();
+
+        var response = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine",
+            Patch(new Dictionary<string, object?> { ["Lead.ExplorerTrialRate"] = 0.25, ["Router.Providers"] = new[] { "gemini", "ollama" } })));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var written = JsonNode.Parse(await File.ReadAllTextAsync(host.MachinePath))!["Capataz"]!;
+        Assert.Equal(0.25, written["Lead"]!["ExplorerTrialRate"]!.GetValue<double>());
+        Assert.Equal(new[] { "gemini", "ollama" }, written["Router"]!["Providers"]!.AsArray().Select(n => n!.GetValue<string>()));
+        Assert.Equal(host.BasePath, written["BaseConfigPath"]!.GetValue<string>());
+        Assert.NotEmpty(Directory.GetFiles(Path.GetDirectoryName(host.MachinePath)!, "config.json.bak-*"));
+    }
+
+    [Fact]
+    public async Task Invalid_patch_is_rejected_and_file_unchanged()
+    {
+        using var host = new Host();
+        var before = await File.ReadAllBytesAsync(host.MachinePath);
+
+        var response = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine",
+            Patch(new Dictionary<string, object?> { ["Lead.ExplorerTrialRate"] = "abc" })));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("Lead.ExplorerTrialRate", await response.Content.ReadAsStringAsync());
+        Assert.Equal(before, await File.ReadAllBytesAsync(host.MachinePath));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(host.MachinePath)!, "config.json.bak-*"));
+    }
+
+    [Fact]
+    public async Task Unknown_provider_is_rejected()
+    {
+        using var host = new Host();
+        var before = await File.ReadAllBytesAsync(host.MachinePath);
+
+        var response = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine",
+            Patch(new Dictionary<string, object?> { ["Router.Providers"] = new[] { "gemini", "foo" } })));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("foo", await response.Content.ReadAsStringAsync());
+        Assert.Equal(before, await File.ReadAllBytesAsync(host.MachinePath));
+    }
+
+    [Fact]
+    public async Task Remote_write_is_forbidden()
+    {
+        using var host = new Host();
+        var before = await File.ReadAllBytesAsync(host.MachinePath);
+
+        var request = new HttpRequestMessage(HttpMethod.Put, "/config/machine")
+        {
+            Content = JsonContent.Create(Patch(new Dictionary<string, object?> { ["Gemini.RouterModel"] = "x" })),
+        };
+        var response = await host.Client.SendAsync(request);
+        var prune = await host.Client.PostAsync("/config/machine/prune", null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, prune.StatusCode);
+        Assert.Equal(before, await File.ReadAllBytesAsync(host.MachinePath));
+    }
+
+    [Fact]
+    public async Task Remote_base_edit_and_apply_are_forbidden()
+    {
+        using var host = new Host();
+        var before = await File.ReadAllBytesAsync(host.BasePath);
+
+        var put = await host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Put, "/config/base")
+        {
+            Content = JsonContent.Create(Patch(new Dictionary<string, object?> { ["Gemini.RouterModel"] = "x" })),
+        });
+        var apply = await host.Client.PostAsync("/config/apply", null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, put.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, apply.StatusCode);
+        Assert.Equal(before, await File.ReadAllBytesAsync(host.BasePath));
+    }
+
+    [Theory]
+    [InlineData("/config/apply")]
+    [InlineData("/config/machine/prune")]
+    public async Task Cross_site_post_without_body_is_forbidden(string url)
+    {
+        using var host = new Host(machineExtra: """
+            { "Gemini": { "RouterModel": "gemini-3.8-flash" } }
+            """);
+        var before = await File.ReadAllBytesAsync(host.MachinePath);
+
+        var request = host.Local(HttpMethod.Post, url);
+        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+        var response = await host.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(before, await File.ReadAllBytesAsync(host.MachinePath));
+    }
+
+    [Fact]
+    public async Task Apply_with_failed_launch_answers_500_and_keeps_the_restart_pending()
+    {
+        using var host = new Host(configureServices: services => services.AddSingleton(sp => new ServerRestart(
+            () => 0, sp.GetRequiredService<IHostApplicationLifetime>(), (_, _) => false, TimeSpan.FromMilliseconds(10),
+            TimeSpan.FromMilliseconds(10))));
+        var put = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine",
+            Patch(new Dictionary<string, object?> { ["Gemini.RouterModel"] = "x" })));
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+
+        var response = await host.Client.SendAsync(host.Local(HttpMethod.Post, "/config/apply"));
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(CapatazJson.Options);
+        Assert.Equal("launch_failed", body.GetProperty("status").GetString());
+        Assert.True((await host.ViewAsync()).GetProperty("pendingRestart").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("same-origin")]
+    [InlineData("none")]
+    public async Task Same_origin_post_without_body_is_accepted(string site)
+    {
+        using var host = new Host();
+
+        var request = host.Local(HttpMethod.Post, "/config/machine/prune");
+        request.Headers.Add("Sec-Fetch-Site", site);
+        var response = await host.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Put_base_without_repo_is_conflict()
+    {
+        using var host = new Host(withBase: false);
+
+        var response = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/base",
+            Patch(new Dictionary<string, object?> { ["Gemini.RouterModel"] = "x" })));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.False(File.Exists(host.BasePath));
+    }
+
+    [Fact]
+    public async Task Prune_removes_values_equal_to_base()
+    {
+        using var host = new Host(machineExtra: """
+            { "Gemini": { "RouterModel": "gemini-3.8-flash", "Model": "outro" } }
+            """);
+
+        var response = await host.Client.SendAsync(host.Local(HttpMethod.Post, "/config/machine/prune"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(CapatazJson.Options);
+        var removed = body.GetProperty("removed").EnumerateArray().Select(e => e.GetString()).ToList();
+        Assert.Equal(new[] { "Gemini.RouterModel" }, removed);
+
+        var written = JsonNode.Parse(await File.ReadAllTextAsync(host.MachinePath))!["Capataz"]!;
+        Assert.Null(written["Gemini"]!["RouterModel"]);
+        Assert.Equal("outro", written["Gemini"]!["Model"]!.GetValue<string>());
+        Assert.Equal(host.BasePath, written["BaseConfigPath"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Api_key_values_are_never_returned()
+    {
+        const string variable = "GEMINI_API_KEY";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        Environment.SetEnvironmentVariable(variable, "segredo");
+        try
+        {
+            using var host = new Host();
+
+            var config = await host.Client.GetAsync("/config");
+            var capabilities = await host.Client.GetAsync("/config/capabilities");
+            var text = await config.Content.ReadAsStringAsync();
+
+            Assert.Equal(HttpStatusCode.OK, config.StatusCode);
+            Assert.DoesNotContain("segredo", text);
+            Assert.DoesNotContain("segredo", await capabilities.Content.ReadAsStringAsync());
+
+            var key = Host.Field(JsonDocument.Parse(text).RootElement, "Gemini.ApiKeyVariable");
+            Assert.Equal(variable, key.GetProperty("effective").GetString());
+            Assert.Contains("definida", key.GetProperty("description").GetString());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
+        }
+    }
+}

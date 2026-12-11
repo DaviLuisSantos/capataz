@@ -11,9 +11,9 @@ namespace Capataz.Core.Memory;
 
 /// <summary>
 /// Turns what a finished job taught (repairs, blocking critic findings) into at most two repo memories:
-/// a negative one (what failed) and a positive one (what fixed it). Uses deterministic templates by default, or
-/// OpenRouter synthesis when <c>Memory:UseOpenRouter</c> is on and the client is enabled, or else local Ollama
-/// synthesis when <c>Memory:UseOllama</c> and <c>Ollama:Enabled</c> are on (falling back cleanly on error).
+/// a negative one (what failed) and a positive one (what fixed it). Uses deterministic templates by default, or the
+/// synthesis of the first provider of <c>Memory:Providers</c> (ollama, openrouter) whose client is enabled; an error
+/// tries the next one and finally keeps the templates.
 /// </summary>
 public sealed class RepoMemoryConsolidator(
     IEventStore store, IRepoMemoryStore memory, IOptions<CapatazOptions> options, TimeProvider time,
@@ -111,15 +111,25 @@ public sealed class RepoMemoryConsolidator(
             positiveText = Cap($"{Prefix(positiveFiles)}{reason} corrigido por {fixedBy.Worker}", MaxTextLength);
         }
 
-        var useOpenRouter = options.Value.Memory.UseOpenRouter && openRouter is { IsEnabled: true };
-        if (useOpenRouter || (options.Value.Memory.UseOllama && ollama is { IsEnabled: true }))
+        foreach (var provider in options.Value.Memory.EffectiveProviders)
         {
+            var useOpenRouter = provider == "openrouter";
+            var enabled = useOpenRouter
+                ? openRouter is { IsEnabled: true }
+                : provider == "ollama" && ollama is { IsEnabled: true };
+            if (!enabled)
+                continue;
+
             var synthesized = await TrySynthesizeAsync(
                 useOpenRouter, created.Prompt, negative?.Text, positiveText, repairs, blocking, ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(synthesized.Negative) && string.IsNullOrWhiteSpace(synthesized.Positive))
+                continue;
+
             if (!string.IsNullOrWhiteSpace(synthesized.Negative) && negative is { } neg)
                 negative = (Cap(synthesized.Negative.Trim(), MaxTextLength), neg.Files);
             if (!string.IsNullOrWhiteSpace(synthesized.Positive) && fixedBy is not null)
                 positiveText = Cap(synthesized.Positive.Trim(), MaxTextLength);
+            break;
         }
 
         if (negative is { } n)
