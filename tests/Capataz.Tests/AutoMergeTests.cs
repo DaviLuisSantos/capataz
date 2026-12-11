@@ -157,6 +157,7 @@ public class AutoMergeTests : IClassFixture<AutoMergeTests.Host>
         var next = await RunAsync(new { prompt = "Agora execute o plano", continuesFrom = first.Id });
 
         Assert.False(next.SkipPlan);
+        Assert.True(next.ExecutesPlan);
     }
 
     [Fact]

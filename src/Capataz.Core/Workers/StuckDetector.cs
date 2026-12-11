@@ -13,9 +13,9 @@ public sealed partial class StuckDetector
     private readonly TimeProvider _time;
     private readonly Lock _gate = new();
 
-    private (string Tool, string? Target, string? Scope)? _lastActivity;
+    private (string Tool, string? Target, string? Scope, string? Input)? _lastActivity;
     private int _activityRepeats;
-    private readonly Queue<(string Tool, string? Target, string? Scope)> _recentActivities = new();
+    private readonly Queue<(string Tool, string? Target, string? Scope, string? Input)> _recentActivities = new();
 
     private string? _lastLine;
     private int _lineRepeats;
@@ -40,7 +40,9 @@ public sealed partial class StuckDetector
         var key = (
             Tool: activity.Tool.Trim(),
             Target: Normalize(activity.Target),
-            Scope: Normalize(activity.Scope));
+            Scope: Normalize(activity.Scope),
+            // Different text for the same file (several edits that build it up) is progress, not a loop.
+            activity.Input);
         if (string.IsNullOrEmpty(key.Tool))
             return null;
 
@@ -73,7 +75,7 @@ public sealed partial class StuckDetector
     }
 
     /// <summary>Trips when the last <c>PingPongWindow</c> activities strictly alternate between two signatures.</summary>
-    private string? DetectPingPong((string Tool, string? Target, string? Scope) key)
+    private string? DetectPingPong((string Tool, string? Target, string? Scope, string? Input) key)
     {
         var size = _options.PingPongWindow;
         if (size <= 0)
@@ -96,7 +98,7 @@ public sealed partial class StuckDetector
         return $"ping-pong: {Describe(window[0])} <-> {Describe(window[1])}";
     }
 
-    private static string Describe((string Tool, string? Target, string? Scope) key)
+    private static string Describe((string Tool, string? Target, string? Scope, string? Input) key)
     {
         var detail = key.Target ?? key.Scope;
         return detail is null ? key.Tool : $"{key.Tool} '{detail}'";

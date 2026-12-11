@@ -432,7 +432,7 @@ public sealed class JobService(
         // that names only direct workers cannot be planned.
         var executesPlan = !planOnly && !racing && request.SkipPlan is null && request.Question != true && previous is not null
             && (given is null || allowed.Any(name => !catalog.Get(name).Direct))
-            && PlanExecutionRequest.Matches(request.Prompt!, previous.Prompt);
+            && PlanExecutionRequest.Matches(request.Prompt!, previous.Prompt, previous.Answer);
         var askedSkipPlan = executesPlan ? false : request.SkipPlan;
 
         // The plan-skip signals of a change whose plan nobody asked for: recorded on the decision either way, used to
@@ -635,7 +635,8 @@ public sealed class JobService(
             Scout: scout,
             Paired: request.Paired,
             Duel: duel,
-            ExplorerTrial: explorerTrial);
+            ExplorerTrial: explorerTrial,
+            ExecutesPlan: executesPlan && !skipPlan);
     }
 
     /// <summary>
@@ -950,7 +951,10 @@ public sealed class JobService(
         state.Status == JobStatus.Cancelled
         || (state.Status == JobStatus.Failed
             && (state.Reason?.StartsWith("interrupted", StringComparison.Ordinal) == true
-                || state.FailureKind is JobRunner.NeedsHuman or WorkerFailures.OutOfCredit));
+                || state.FailureKind is JobRunner.NeedsHuman or WorkerFailures.OutOfCredit
+                // Jobs whose subtask needed a human were recorded without the kind before it was passed on.
+                || (state.FailureKind is null
+                    && state.Reason?.Contains($" failed: {JobScheduler.NeedsHuman};", StringComparison.Ordinal) == true)));
 
     /// <summary>
     /// Runs again, in the same job, a job that was interrupted, cancelled, ran out of credit or needs a human: the saved

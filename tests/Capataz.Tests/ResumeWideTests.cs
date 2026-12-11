@@ -132,6 +132,23 @@ public sealed class ResumeWideTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_job_recorded_before_the_kind_was_passed_on_can_be_resumed_by_its_reason()
+    {
+        _factory.Lead.Reset();
+        _factory.Lead.Enqueue(new Plan([S("A", "fake-a")], "A plan"));
+        var store = _host!.Services.GetRequiredService<IEventStore>();
+        var jobId = Guid.CreateVersion7().ToString("N");
+        var scope = new EventScope(jobId, null);
+        await store.AppendAsync(jobId, JobEventTypes.JobCreated,
+            new JobCreated(_repo.Path, "Build the thing", PassingBuild, null, ["fake-a"], "HEAD", _repo.InitialCommit, false), scope);
+        await store.AppendAsync(jobId, JobEventTypes.JobFailed,
+            new JobFailed("subtask options failed: needs_human; completed: [monitor]", ["monitor"]), scope);
+
+        Assert.Equal(JobResumeStatus.Resumed, (await Service.ResumeAsync(jobId)).Status);
+        await _client.WaitForJobAsync(jobId, j => j.IsTerminal && j.Reason?.Contains("needs_human") != true);
+    }
+
+    [Fact]
     public async Task A_completed_job_cannot_be_resumed()
     {
         var store = _host!.Services.GetRequiredService<IEventStore>();
