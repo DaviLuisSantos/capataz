@@ -12,8 +12,18 @@ import { Stats } from './Stats';
 import { TabBar } from './TabBar';
 import {
   BOARD_HASH, STATS_HASH, activeDiff, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen,
-  panes, setSplitRatio, sidebarCollapsed, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
+  panes, resetSplitRatios, setGridCols, setGridRows, setSidebarWidth, setSplitRatio, setSpotlightRows,
+  sidebarCollapsed, sidebarWidth, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
 } from './store';
+import { startPointerResize } from './ui';
+
+const weightsOf = (w: number[] | undefined, len: number) =>
+  Array.from({ length: len }, (_, i) => {
+    const v = w?.[i];
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 1;
+  });
+const tracksOf = (weights: number[]) => weights.map((w) => `minmax(0,${w}fr)`).join(' 8px ');
+const clampShare = (v: number) => Math.min(0.85, Math.max(0.15, v));
 
 export function App() {
   const panesRef = useRef<HTMLElement>(null);
@@ -82,45 +92,159 @@ export function App() {
   const hasMax = !!maximizedPane.value && panes.value.includes(maximizedPane.value);
   const mode = panes.value.length <= 1 ? 'single' : layoutMode.value;
   const hasSplit = !hasMax && panes.value.length > 1 && (mode === 'split' || mode === 'spotlight');
+  const isSpotlight = !hasMax && panes.value.length > 1 && mode === 'spotlight';
+  const isGrid = !hasMax && panes.value.length > 1 && mode === 'grid';
   const ratio = mode === 'spotlight' ? splitRatios.value.spotlight : splitRatios.value.split;
+  const paneCount = panes.value.length;
+  const spotlightRowWeights = weightsOf(splitRatios.value.spotlightRows, Math.max(1, paneCount - 1));
+  const gridColsCount = paneCount >= 5 ? 3 : 2;
+  const gridRowsCount = paneCount >= 3 ? 2 : 1;
+  const gridColWeights = weightsOf(splitRatios.value.gridCols, gridColsCount);
+  const gridRowWeights = weightsOf(splitRatios.value.gridRows, gridRowsCount);
 
-  const startResize = (e: PointerEvent) => {
-    if (!hasSplit || !panesRef.current) return;
-    e.preventDefault();
-    const target = e.currentTarget as HTMLElement;
-    target.setPointerCapture?.(e.pointerId);
-    const resizeMode = mode as 'split' | 'spotlight';
-    const onMove = (ev: PointerEvent) => {
-      const rect = panesRef.current?.getBoundingClientRect();
-      if (!rect || rect.width <= 0) return;
-      setSplitRatio(resizeMode, (ev.clientX - rect.left) / rect.width);
-    };
-    const onUp = () => {
-      document.removeEventListener('pointermove', onMove);
-      document.removeEventListener('pointerup', onUp);
-      document.removeEventListener('pointercancel', onUp);
-    };
-    document.addEventListener('pointermove', onMove);
-    document.addEventListener('pointerup', onUp);
-    document.addEventListener('pointercancel', onUp);
+  const dragTargetOf = (e: PointerEvent) =>
+    (e.currentTarget as HTMLElement | null)?.closest('.app') ?? null;
+
+  const startSidebarResize = (e: PointerEvent) => {
+    if (sidebarCollapsed.value) return;
+    startPointerResize(e, {
+      axis: 'x',
+      initial: sidebarWidth.value,
+      min: 200,
+      max: 420,
+      collapseBelow: 130,
+      dragTarget: (e.currentTarget as HTMLElement | null)?.parentElement ?? null,
+      onMove: (v) => setSidebarWidth(v),
+      onCollapse: () => { if (!sidebarCollapsed.value) toggleSidebar(); },
+      onReset: () => {
+        setSidebarWidth(276);
+        if (sidebarCollapsed.value) toggleSidebar();
+      },
+    });
   };
 
+  const startPrimaryResize = (e: PointerEvent) => {
+    if (!hasSplit || !panesRef.current) return;
+    const rect = panesRef.current.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const resizeMode = mode as 'split' | 'spotlight';
+    startPointerResize(e, {
+      axis: 'x',
+      initial: ratio * rect.width,
+      min: 0.3 * rect.width,
+      max: 0.78 * rect.width,
+      dragTarget: dragTargetOf(e),
+      onMove: (px) => setSplitRatio(resizeMode, px / rect.width),
+      onReset: () => resetSplitRatios(resizeMode),
+    });
+  };
+
+  // Resizes the pair of weights either side of one splitter, preserving their sum.
+  const startPairResize = (
+    e: PointerEvent,
+    axis: 'x' | 'y',
+    aIdx: number,
+    bIdx: number,
+    weights: number[],
+    pairIndex: number,
+    apply: (next: number[]) => void,
+    onReset: () => void,
+  ) => {
+    if (!panesRef.current) return;
+    const els = panesRef.current.querySelectorAll(':scope > .pane');
+    const a = els[aIdx]?.getBoundingClientRect();
+    const b = els[bIdx]?.getBoundingClientRect();
+    if (!a || !b) return;
+    const start = axis === 'x' ? a.left : a.top;
+    const end = axis === 'x' ? b.right : b.bottom;
+    const total = end - start;
+    if (total <= 72) return;
+    const initial = ((axis === 'x' ? a.right + b.left : a.bottom + b.top) / 2) - start;
+    const pairSum = weights[pairIndex] + weights[pairIndex + 1];
+    if (!(pairSum > 0)) return;
+    startPointerResize(e, {
+      axis,
+      initial,
+      min: 36,
+      max: total - 36,
+      dragTarget: dragTargetOf(e),
+      onMove: (px) => {
+        const share = clampShare(px / total);
+        const next = [...weights];
+        next[pairIndex] = pairSum * share;
+        next[pairIndex + 1] = pairSum * (1 - share);
+        apply(next);
+      },
+      onReset,
+    });
+  };
+
+  const panesStyle: Record<string, string> | undefined = (() => {
+    if (hasMax) return undefined;
+    if (isGrid) {
+      return {
+        gridTemplateColumns: tracksOf(gridColWeights),
+        gridTemplateRows: tracksOf(gridRowWeights),
+        gap: '0px',
+      };
+    }
+    if (hasSplit) {
+      const style: Record<string, string> = { '--split': `${(ratio * 100).toFixed(2)}%` };
+      if (isSpotlight && paneCount > 2) style.gridTemplateRows = tracksOf(spotlightRowWeights);
+      return style;
+    }
+    return undefined;
+  })();
+
   return (
-    <div class={`app${sidebarCollapsed.value ? ' side-collapsed' : ''}`}>
+    <div class={`app${sidebarCollapsed.value ? ' side-collapsed' : ''}`}
+      style={{ '--side-w': `${sidebarWidth.value}px`, '--sidebar-width': `${sidebarWidth.value}px` } as any}>
       <Sidebar />
+      {!sidebarCollapsed.value && (
+        <div class="side-resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar barra lateral"
+          style={{ gridColumn: 2, gridRow: 1, cursor: 'col-resize', touchAction: 'none' } as any}
+          onPointerDown={startSidebarResize}
+          onDoubleClick={() => {
+            setSidebarWidth(276);
+            if (sidebarCollapsed.value) toggleSidebar();
+          }} />
+      )}
       {sideOpen.value && <div class="scrim" onClick={() => (sideOpen.value = false)} />}
       <div class="main">
         <TabBar />
         {/* Hidden, not removed: what was typed in a pane survives a visit to the statistics or board. */}
         <main ref={panesRef}
           class={`panes n${panes.value.length} mode-${mode}${hasMax ? ' has-max' : ''}`}
-          style={hasSplit ? ({ '--split': `${(ratio * 100).toFixed(2)}%` } as any) : undefined}
+          style={panesStyle as any}
           aria-label="Sessões" hidden={statsOpen.value || boardOpen.value}>
           {panes.value.map((k) => <Pane key={k} k={k} />)}
           {hasSplit && (
             <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar painéis"
-              onPointerDown={startResize} />
+              onPointerDown={startPrimaryResize}
+              onDoubleClick={() => resetSplitRatios(mode as 'split' | 'spotlight')} />
           )}
+          {/* Explicit grid placement on the row splitters keeps the panes' :first-of-type placement intact. */}
+          {isSpotlight && spotlightRowWeights.slice(0, -1).map((_, i) => (
+            <div key={`spotlight-row-${i}`} class="resizer splitter-row resizer-row" role="separator" aria-orientation="horizontal"
+              aria-label="Redimensionar painéis"
+              style={{ gridColumn: 3, gridRow: 2 * i + 2, cursor: 'row-resize', touchAction: 'none' } as any}
+              onPointerDown={(e) => startPairResize(e, 'y', 1 + i, 2 + i, spotlightRowWeights, i, setSpotlightRows, () => resetSplitRatios('spotlightRows'))}
+              onDoubleClick={() => resetSplitRatios('spotlightRows')} />
+          ))}
+          {isGrid && gridColWeights.slice(0, -1).map((_, j) => (
+            <div key={`grid-col-${j}`} class="resizer splitter-col resizer-col" role="separator" aria-orientation="vertical"
+              aria-label="Redimensionar painéis"
+              style={{ gridColumn: 2 * j + 2, gridRow: '1 / -1', cursor: 'col-resize', touchAction: 'none' } as any}
+              onPointerDown={(e) => startPairResize(e, 'x', j, j + 1, gridColWeights, j, setGridCols, () => resetSplitRatios('gridCols'))}
+              onDoubleClick={() => resetSplitRatios('gridCols')} />
+          ))}
+          {isGrid && gridRowWeights.slice(0, -1).map((_, i) => (
+            <div key={`grid-row-${i}`} class="resizer splitter-row resizer-row" role="separator" aria-orientation="horizontal"
+              aria-label="Redimensionar painéis"
+              style={{ gridColumn: '1 / -1', gridRow: 2 * i + 2, cursor: 'row-resize', touchAction: 'none' } as any}
+              onPointerDown={(e) => startPairResize(e, 'y', i * gridColsCount, (i + 1) * gridColsCount, gridRowWeights, i, setGridRows, () => resetSplitRatios('gridRows'))}
+              onDoubleClick={() => resetSplitRatios('gridRows')} />
+          ))}
         </main>
         {boardOpen.value && <Board />}
         {statsOpen.value && <Stats />}
