@@ -1,4 +1,5 @@
 // Subscription quotas as rings: the arc is what is left, the outer ring the long window and the inner one the short.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { antigravityUsage, budget, claudeUsage, codexUsage, workers } from './store';
 import { usd2, whenAhead, whenLong, workerShort } from './fmt';
 import type { ClaudeUsageStatus, ClaudeUsageWindow, WorkerInfo } from './types';
@@ -143,7 +144,7 @@ function MarkIcon({ mark }: { mark: Mark }) {
 
 function Ring({ q }: { q: Quota }) {
   return (
-    <svg class="ring" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+    <svg class="ring" width="36" height="36" viewBox="0 0 44 44" aria-hidden="true">
       {(q.rings.length > 0 ? q.rings : [null]).map((w, i) => {
         const r = i === 0 ? 20 : 15;
         return (
@@ -193,23 +194,148 @@ const summary = (q: Quota) => (q.windows.length === 0
   : `${q.name}: ${q.windows.map((w) => `${windowName(w)} ${Math.round(left(w))}% livre`).join(', ')}`)
   + (q.cooldowns.length ? `. ${q.cooldowns.join('; ')}` : '');
 
+const POP_MARGIN = 8;
+const POP_GAP = 6;
+
+interface PopPos {
+  top: number;
+  left: number;
+}
+
+/** Computes viewport-clamped fixed coordinates for a popover anchored to a trigger button. */
+function computePopoverPos(trigger: HTMLElement, pop: HTMLElement): PopPos {
+  const tr = trigger.getBoundingClientRect();
+  const pr = pop.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+
+  const maxLeft = Math.max(POP_MARGIN, Math.floor(vw - pr.width - POP_MARGIN));
+  const left = Math.min(Math.max(POP_MARGIN, Math.round(tr.left + tr.width / 2 - pr.width / 2)), maxLeft);
+
+  const above = tr.top - pr.height - POP_GAP;
+  const below = tr.bottom + POP_GAP;
+  let rawTop: number;
+  if (above >= POP_MARGIN) {
+    rawTop = above;
+  } else if (below + pr.height <= vh - POP_MARGIN) {
+    rawTop = below;
+  } else {
+    rawTop = vh - tr.bottom > tr.top ? below : above;
+  }
+  const maxTop = Math.max(POP_MARGIN, Math.floor(vh - pr.height - POP_MARGIN));
+  const top = Math.min(Math.max(POP_MARGIN, Math.round(rawTop)), maxTop);
+
+  return { top, left };
+}
+
+function QuotaItem({ q }: { q: Quota }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [pos, setPos] = useState<PopPos | null>(null);
+
+  const open = hovered || focused || pinned;
+  const close = useCallback(() => {
+    setHovered(false);
+    setFocused(false);
+    setPinned(false);
+  }, []);
+
+  const updatePos = useCallback(() => {
+    const trigger = triggerRef.current;
+    const pop = popRef.current;
+    if (!trigger || !pop) return;
+    const next = computePopoverPos(trigger, pop);
+    pop.style.top = `${next.top}px`;
+    pop.style.left = `${next.left}px`;
+    pop.style.visibility = '';
+    setPos((prev) => (prev && prev.top === next.top && prev.left === next.left ? prev : next));
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    updatePos();
+  }, [open, updatePos, q.windows.length, q.cooldowns.length, q.note, q.status?.error]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) close();
+    };
+    window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', updatePos, { capture: true, passive: true });
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', updatePos, true);
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [open, close, updatePos]);
+
+  const worst = q.rings.length > 0 ? tightest(q.rings) : null;
+
+  return (
+    <div
+      ref={wrapRef}
+      class="quota"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        class="quota-btn"
+        aria-label={summary(q)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => { setFocused(false); setPinned(false); }}
+        onClick={() => setPinned(true)}
+      >
+        <Ring q={q} />
+        <span class={`quota-pct${worst ? ` left-${tone(worst)}` : ''}`}>{worst ? `${Math.round(left(worst))}%` : '—'}</span>
+        <span class="quota-name">{q.short}</span>
+      </button>
+      {open && (
+        <div
+          ref={popRef}
+          class="quota-pop"
+          role="tooltip"
+          style={{
+            position: 'fixed',
+            top: `${pos?.top ?? 0}px`,
+            left: `${pos?.left ?? 0}px`,
+            right: 'auto',
+            bottom: 'auto',
+            display: 'flex',
+            zIndex: 35,
+            width: 'min(248px, calc(100vw - 16px))',
+            maxHeight: 'calc(100vh - 16px)',
+            overflowY: 'auto',
+            visibility: pos ? undefined : 'hidden',
+          }}
+        >
+          <Details q={q} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Compact row for the sidebar; hovering, focusing or clicking a ring shows its windows. */
 export function QuotaRings() {
   return (
     <div class="quotas" role="group" aria-label="Cotas">
-      {quotas().map((q) => {
-        const worst = q.rings.length > 0 ? tightest(q.rings) : null;
-        return (
-          <div class="quota" key={q.id}>
-            <button type="button" class="quota-btn" aria-label={summary(q)}>
-              <Ring q={q} />
-              <span class={`quota-pct${worst ? ` left-${tone(worst)}` : ''}`}>{worst ? `${Math.round(left(worst))}%` : '—'}</span>
-              <span class="quota-name">{q.short}</span>
-            </button>
-            <div class="quota-pop" role="tooltip"><Details q={q} /></div>
-          </div>
-        );
-      })}
+      {quotas().map((q) => <QuotaItem key={q.id} q={q} />)}
     </div>
   );
 }
