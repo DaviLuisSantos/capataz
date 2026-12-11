@@ -57,6 +57,8 @@ public sealed class JobScheduler(
                 succeeded.Add(kept);
         }
         var running = new Dictionary<Task<Attempt>, string>();
+        // Final messages of the subtasks that succeeded in this run, handed to their dependents.
+        var reports = new Dictionary<string, string>();
         // Subtasks started while the plan was streamed, and kept by it, are already running.
         foreach (var started in early ?? [])
         {
@@ -152,7 +154,8 @@ public sealed class JobScheduler(
                         Context: context,
                         WholeJob: plan.Subtasks.Count == 1,
                         ReproTest: job.ReproTest,
-                        Memory: memory);
+                        Memory: memory,
+                        DependencyReports: DependencyReportsFor(s, byId, reports));
                     var count = plan.Subtasks.Count;
                     running[StartAsync(request, job, () => count, repoMap, ct)] = id;
                 }
@@ -174,6 +177,8 @@ public sealed class JobScheduler(
             if (attempt.Outcome is { Succeeded: true })
             {
                 succeeded.Add(subtaskId);
+                if (!string.IsNullOrWhiteSpace(attempt.Outcome.Report))
+                    reports[subtaskId] = attempt.Outcome.Report;
                 continue;
             }
 
@@ -619,7 +624,8 @@ public sealed class JobScheduler(
         if (fixedUp.Succeeded)
         {
             await Record(review.Provider, blocking.Count, true, null).ConfigureAwait(false);
-            return new SubtaskOutcome(outcome.SubtaskId, outcome.TaskId, true, null, fixedUp.Commit ?? outcome.Commit);
+            return new SubtaskOutcome(outcome.SubtaskId, outcome.TaskId, true, null, fixedUp.Commit ?? outcome.Commit,
+                Report: outcome.Report);
         }
 
         await Record(review.Provider, blocking.Count, false, fixedUp.Reason ?? NeedsHuman).ConfigureAwait(false);
@@ -654,7 +660,7 @@ public sealed class JobScheduler(
             SubtaskPrompt.Build(request),
             request.Subtask.Worker,
             request.BuildCommand ?? "",
-            [],
+            failed.ChangedFiles ?? [],
             tail,
             [],
             null,
@@ -675,6 +681,27 @@ public sealed class JobScheduler(
     /// </summary>
     public static string BranchName(string jobId, string subtaskId) =>
         $"capataz/job-{jobId[^Math.Min(8, jobId.Length)..]}/{subtaskId}";
+
+    private const int MaxDependencyReportChars = 800;
+
+    /// <summary>What the direct dependencies reported when they finished; null when none did.</summary>
+    private static string? DependencyReportsFor(
+        Subtask subtask, Dictionary<string, Subtask> byId, Dictionary<string, string> reports)
+    {
+        var blocks = subtask.DependsOn
+            .Distinct()
+            .Where(reports.ContainsKey)
+            .Select(id =>
+            {
+                var text = reports[id].Trim();
+                // The report closes the message, so a long one keeps its end.
+                if (text.Length > MaxDependencyReportChars)
+                    text = "..." + text[^MaxDependencyReportChars..];
+                return $"### {id}: {byId[id].Title}\n{text}";
+            })
+            .ToList();
+        return blocks.Count == 0 ? null : string.Join("\n\n", blocks);
+    }
 
     /// <summary>Branches of all direct and transitive dependencies, in topological order.</summary>
     private static IReadOnlyList<string> MergeBranchesFor(
