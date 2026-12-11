@@ -5,16 +5,17 @@ import { baseName, clip, norm, whenShort } from './fmt';
 import { QuotaRings } from './Quotas';
 import {
   BOARD_HASH, MAX_PANES, STATS_HASH, THEME_LABELS, activeProject, addToGrid, attentionMap, attentionThreads, boardOpen,
-  createGroup, cycleTheme, deleteGroup, dialog, ensureProject, escalatedFrom, focused, groupOf, groups, health, isMerged,
+  closeProjectPanel, createGroup, cycleTheme, deleteGroup, dialog, ensureProject, escalatedFrom, focused, groupOf, groups, health, isMerged,
   liveSummary, moveToGroup, newSession, notifyEnabled, openPicker, openSession, paletteOpen, panes, projectInfo,
-  projectList, renameGroup, saveCommands, statsOpen, theme, toggleNotify, unread, type ProjectEntry,
+  projectList, projectPanel, renameGroup, saveCommands, statsOpen, theme, toggleNotify, toggleProjectPanel, unread, type ProjectEntry,
 } from './store';
 import type { AttentionKind, Thread } from './types';
 import { Dot, Icon } from './ui';
 
 const collapsed = signal<Record<string, boolean>>(JSON.parse(localStorage.getItem('capataz.collapsed') || '{}'));
-const toggle = (path: string) => {
-  collapsed.value = { ...collapsed.value, [path]: !collapsed.value[path] };
+/** Flips the stored collapsed flag for `path`. When the effective open state is known (projects, whose default depends on their threads), pass it: the new collapsed flag is the previous open state. */
+const toggle = (path: string, currentOpen?: boolean) => {
+  collapsed.value = { ...collapsed.value, [path]: currentOpen ?? !collapsed.value[path] };
   try { localStorage.setItem('capataz.collapsed', JSON.stringify(collapsed.value)); } catch { /* ignore */ }
 };
 
@@ -160,13 +161,14 @@ function GroupChooser({ path, onDone }: { path: string; onDone: () => void }) {
   );
 }
 
-type Panel = { path: string; kind: 'commands' | 'group' } | null;
-
-function ProjectItem({ p, panel, setPanel }: { p: ProjectEntry; panel: Panel; setPanel: (v: Panel) => void }) {
-  const open = !collapsed.value[p.path];
+function ProjectItem({ p, searching = false }: { p: ProjectEntry; searching?: boolean }) {
+  const savedCollapsed = collapsed.value[p.path];
   const active = activeProject.value === p.path;
+  const defaultOpen = p.threads.length > 0 || active;
+  const open = searching || !(savedCollapsed ?? !defaultOpen);
+  const panel = projectPanel.value;
   const shown = panel?.path === p.path ? panel.kind : null;
-  const flip = (kind: 'commands' | 'group') => setPanel(shown === kind ? null : { path: p.path, kind });
+  const flip = (kind: 'commands' | 'group') => toggleProjectPanel(p.path, kind);
   return (
     <div class="project">
       <div class={`project-row${active ? ' active' : ''}`} draggable={!!groups.value} onDragEnd={endDrag}
@@ -176,34 +178,36 @@ function ProjectItem({ p, panel, setPanel }: { p: ProjectEntry; panel: Panel; se
         }}>
         <button type="button" class="project-main" aria-expanded={open}
           title={p.path}
-          onClick={() => { activeProject.value = p.path; ensureProject(p.path); toggle(p.path); }}>
+          onClick={() => { activeProject.value = p.path; ensureProject(p.path); toggle(p.path, open); }}>
           <span class={`chev${open ? ' open' : ''}`}><Icon name="chevron" size={14} /></span>
           <Icon name="folder" />
           <span class="project-name">{p.name}</span>
           <span class="count">{p.threads.length}</span>
         </button>
-        {groups.value && (
-          <button type="button" class="icon-btn" title="Mover para um grupo" aria-label={`Mover ${p.name} para um grupo`}
-            aria-expanded={shown === 'group'} onClick={() => flip('group')}><Icon name="move" size={14} /></button>
-        )}
-        <button type="button" class="icon-btn" title="Comandos de build, teste e merge automático" aria-label={`Comandos de ${p.name}`}
-          onClick={() => { ensureProject(p.path); flip('commands'); }}><Icon name="gear" size={14} /></button>
-        <button type="button" class="icon-btn" title="Nova sessão neste projeto" aria-label={`Nova sessão em ${p.name}`}
-          onClick={() => { activeProject.value = p.path; newSession(p.path); sideOpen.value = false; }}><Icon name="plus" size={14} /></button>
+        <span class="side-actions">
+          {groups.value && (
+            <button type="button" class="icon-btn" title="Mover para um grupo" aria-label={`Mover ${p.name} para um grupo`}
+              aria-expanded={shown === 'group'} onClick={() => flip('group')}><Icon name="move" size={14} /></button>
+          )}
+          <button type="button" class="icon-btn" title="Comandos de build, teste e merge automático" aria-label={`Comandos de ${p.name}`}
+            onClick={() => { ensureProject(p.path); flip('commands'); }}><Icon name="gear" size={14} /></button>
+          <button type="button" class="icon-btn" title="Nova sessão neste projeto" aria-label={`Nova sessão em ${p.name}`}
+            onClick={() => { activeProject.value = p.path; newSession(p.path); sideOpen.value = false; }}><Icon name="plus" size={14} /></button>
+        </span>
       </div>
-      {shown === 'commands' && <CommandsEditor path={p.path} onDone={() => setPanel(null)} />}
-      {shown === 'group' && groups.value && <GroupChooser path={p.path} onDone={() => setPanel(null)} />}
+      {shown === 'commands' && <CommandsEditor path={p.path} onDone={() => closeProjectPanel()} />}
+      {shown === 'group' && groups.value && <GroupChooser path={p.path} onDone={() => closeProjectPanel()} />}
       {open && p.threads.map((t) => <ThreadRow key={t.rootId} t={t} />)}
       {open && p.threads.length === 0 && <p class="thread-empty">Sem sessões.</p>}
     </div>
   );
 }
 
-function GroupSection({ name, items, panel, setPanel }: {
-  name: string; items: ProjectEntry[]; panel: Panel; setPanel: (v: Panel) => void;
+function GroupSection({ name, items, searching = false }: {
+  name: string; items: ProjectEntry[]; searching?: boolean;
 }) {
   const [renaming, setRenaming] = useState(false);
-  const open = !collapsed.value[groupKey(name)];
+  const open = searching || !collapsed.value[groupKey(name)];
   const remove = () => deleteGroup(name).catch(() => { /* announced by the store */ });
   const rename = async (to: string) => {
     const wasClosed = !open;
@@ -221,18 +225,20 @@ function GroupSection({ name, items, panel, setPanel }: {
             <span class="project-name">{name}</span>
             <span class="count">{items.length}</span>
           </button>
-          <button type="button" class="icon-btn" title="Renomear grupo" aria-label={`Renomear o grupo ${name}`}
-            onClick={() => setRenaming(true)}><Icon name="pencil" size={14} /></button>
-          <button type="button" class="icon-btn" title="Excluir grupo" aria-label={`Excluir o grupo ${name}`}
-            onClick={() => {
-              if (!items.length) remove();
-              else dialog.value = { text: `Excluir o grupo "${name}"? Os projetos continuam na lista, sem grupo.`, okLabel: 'Excluir grupo', danger: true, onOk: remove };
-            }}><Icon name="close" size={14} /></button>
+          <span class="side-actions">
+            <button type="button" class="icon-btn" title="Renomear grupo" aria-label={`Renomear o grupo ${name}`}
+              onClick={() => setRenaming(true)}><Icon name="pencil" size={14} /></button>
+            <button type="button" class="icon-btn" title="Excluir grupo" aria-label={`Excluir o grupo ${name}`}
+              onClick={() => {
+                if (!items.length) remove();
+                else dialog.value = { text: `Excluir o grupo "${name}"? Os projetos continuam na lista, sem grupo.`, okLabel: 'Excluir grupo', danger: true, onOk: remove };
+              }}><Icon name="close" size={14} /></button>
+          </span>
         </div>
       )}
       {open && (
         <div class="group-body">
-          {items.map((p) => <ProjectItem key={p.path} p={p} panel={panel} setPanel={setPanel} />)}
+          {items.map((p) => <ProjectItem key={p.path} p={p} searching={searching} />)}
           {items.length === 0 && <p class="side-empty">Arraste um projeto para cá.</p>}
         </div>
       )}
@@ -304,7 +310,6 @@ function InboxSection({ filter, onFilter }: { filter: InboxFilter; onFilter: (f:
 }
 
 export function Sidebar() {
-  const [panel, setPanel] = useState<Panel>(null);
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState('');
   const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all');
@@ -337,12 +342,15 @@ export function Sidebar() {
         <span class="brand-tag">HARNESS</span>
       </div>
 
-      <button type="button" class="new-btn" onClick={() => { newSession(); sideOpen.value = false; }}>
-        <Icon name="plus" /> <span>Nova sessão</span> <kbd aria-hidden="true">Alt+N</kbd>
-      </button>
-      <button type="button" class="palette-btn" onClick={() => { sideOpen.value = false; paletteOpen.value = true; }}>
-        <Icon name="search" size={14} /> <span>Buscar / comandos…</span> <kbd aria-hidden="true">Ctrl+K</kbd>
-      </button>
+      <div class="side-new-row">
+        <button type="button" class="new-btn" onClick={() => { newSession(); sideOpen.value = false; }}>
+          <Icon name="plus" /> <span>Nova sessão</span> <kbd aria-hidden="true">Alt+N</kbd>
+        </button>
+        <button type="button" class="icon-btn palette-shortcut" title="Buscar / comandos (Ctrl+K)" aria-label="Buscar / comandos (Ctrl+K)"
+          onClick={() => { sideOpen.value = false; paletteOpen.value = true; }}>
+          <kbd aria-hidden="true">Ctrl+K</kbd>
+        </button>
+      </div>
 
       <InboxSection filter={inboxFilter} onFilter={setInboxFilter} />
 
@@ -368,9 +376,9 @@ export function Sidebar() {
         {list.length === 0 && sections.length === 0 && (
           <p class="side-empty">{words.length ? 'Nenhum projeto ou sessão encontrada.' : 'Nenhum projeto ainda. Adicione uma pasta com o +.'}</p>
         )}
-        {sections.map((s) => <GroupSection key={s.name} name={s.name} items={s.items} panel={panel} setPanel={setPanel} />)}
+        {sections.map((s) => <GroupSection key={s.name} name={s.name} items={s.items} searching={words.length > 0} />)}
         <div class={`ungrouped${over.value === '' ? ' drop' : ''}`} {...dropTarget('')}>
-          {loose.map((p) => <ProjectItem key={p.path} p={p} panel={panel} setPanel={setPanel} />)}
+          {loose.map((p) => <ProjectItem key={p.path} p={p} searching={words.length > 0} />)}
           {draggingGrouped && <p class="drop-hint">Solte aqui para tirar do grupo</p>}
         </div>
       </nav>
