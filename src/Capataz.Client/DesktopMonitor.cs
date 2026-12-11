@@ -6,7 +6,14 @@ public enum JobAttention { Idle, Running, NeedsYou, ReadyMerge }
 /// <summary>The tray icon's state, by priority: NeedsYou over Running over Done over Idle.</summary>
 public enum TrayStatus { Offline, Idle, Done, Running, NeedsYou }
 
-public sealed record TrayState(TrayStatus Status, int Running, int NeedsYou, int Done, string Tooltip, string? FocusJobId);
+public sealed record TrayState(TrayStatus Status, int Running, int NeedsYou, int Done, string Tooltip, string? FocusJobId)
+{
+    /// <summary>The jobs to list in the tray menu: those that need the user, then the running ones.</summary>
+    public IReadOnlyList<TrayItem> Items { get; init; } = [];
+}
+
+/// <summary>A job in the tray menu: <see cref="Label"/> is the menu text and a click opens <see cref="JobId"/>.</summary>
+public sealed record TrayItem(string JobId, string Title, JobAttention Attention, string Label);
 
 public enum NotificationKind { Finished, Failed, NeedsYou }
 
@@ -25,6 +32,9 @@ public sealed class DesktopMonitor
 {
     /// <summary>NotifyIcon.Text is limited to 127 characters.</summary>
     public const int MaxTooltip = 127;
+
+    /// <summary>How many jobs <see cref="TrayState.Items"/> holds at most.</summary>
+    public const int MaxTrayItems = 5;
 
     private Dictionary<string, JobSnapshot>? _previous;
     private readonly List<string> _unseenDone = [];
@@ -130,8 +140,24 @@ public sealed class DesktopMonitor
         if (tooltip.Length > MaxTooltip) tooltip = tooltip[..(MaxTooltip - 1)] + "…";
 
         var focus = needs.FirstOrDefault()?.Id ?? done.FirstOrDefault()?.Id ?? running.FirstOrDefault()?.Id;
-        return new TrayState(status, running.Count, needs.Count, done.Count, tooltip, focus);
+        var items = needs.Select(j => Item(j, JobAttention.NeedsYou))
+            .Concat(running.Select(j => Item(j, JobAttention.Running)))
+            .Take(MaxTrayItems)
+            .ToList();
+        return new TrayState(status, running.Count, needs.Count, done.Count, tooltip, focus) { Items = items };
     }
+
+    private static TrayItem Item(JobSnapshot job, JobAttention attention)
+    {
+        var title = Title(job.Prompt);
+        // A job can need the user without deserving a notification (e.g. merged with a warning).
+        var headline = attention == JobAttention.Running ? "Rodando" : NotificationFor(job)?.Title ?? "Precisa de você";
+        return new TrayItem(job.Id, title, attention, Headline(headline, title));
+    }
+
+    /// <summary>"Plano pronto: precisa de você" + subject becomes "Plano pronto: subject".</summary>
+    internal static string Headline(string notificationTitle, string subject) =>
+        $"{notificationTitle.Split(':', 2)[0]}: {subject}";
 
     private static bool Is(JobSnapshot job, string status) => string.Equals(job.Status, status, StringComparison.OrdinalIgnoreCase);
 
