@@ -71,7 +71,7 @@ public sealed class ModelPolicy(
         if (budget is null || request.ForceClaude || !Entry(request.PlannedWorker).Direct)
             return unchanged;
         // `codex` may be out because of its own quota; `dsh` has none.
-        var others = request.AllowedWorkers.Where(w => !Entry(w).Direct).ToList();
+        var others = request.AllowedWorkers.Where(w => !Entry(w).Direct && Entry(w).Enabled).ToList();
         var other = others.FirstOrDefault(w => Is(w, CodexName))
             ?? others.FirstOrDefault(w => Is(w, DshName))
             ?? others.FirstOrDefault();

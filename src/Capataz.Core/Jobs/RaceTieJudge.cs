@@ -110,7 +110,7 @@ public sealed class RaceTieJudge : IRaceTieJudge
             .Distinct();
 
         foreach (var provider in order)
-            if (!excluded.Contains(DiffCritic.FamilyOf(provider, o)))
+            if (WorkerDefaults.IsEnabled(provider, o) && !excluded.Contains(DiffCritic.FamilyOf(provider, o)))
                 return provider;
         return null;
     }

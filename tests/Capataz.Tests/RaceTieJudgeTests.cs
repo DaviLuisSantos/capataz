@@ -132,4 +132,24 @@ public class RaceTieJudgeTests
 
         Assert.Equal("c2", verdict?.WinnerId);
     }
+
+    [Fact]
+    public async Task Disabled_provider_is_skipped_by_tie_judge()
+    {
+        var runner = new FakeRunner("{\"winner\":\"A\",\"reason\":\"ok\"}");
+        var options = new CapatazOptions
+        {
+            Workers = { ["codex"] = new WorkerEntryOptions { Enabled = false } },
+        };
+        options.Critic.Provider = "codex";
+        options.Critic.FallbackProvider = "dsh";
+        var judge = new RaceTieJudge(Options.Create(options), runner.Run);
+
+        // Neither codex nor dsh is in excluded, yet disabled codex must be skipped in favor of dsh.
+        var verdict = await judge.PickAsync(Request("claude"), CancellationToken.None);
+
+        Assert.NotNull(verdict);
+        Assert.Equal("dsh", Assert.Single(runner.Calls).Provider);
+        Assert.Equal("dsh", verdict.Judge);
+    }
 }

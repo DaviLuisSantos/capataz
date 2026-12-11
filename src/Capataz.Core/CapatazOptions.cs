@@ -387,6 +387,7 @@ public sealed class ReproOptions
 
 public sealed class AcpWorkerOptions
 {
+    public bool Enabled { get; set; } = true;
     public string Executable { get; set; } = "";
     public List<string> Arguments { get; set; } = [];
     public Dictionary<string, string> Environment { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -508,6 +509,7 @@ public sealed class WebhookNotifierOptions
 /// <summary>Everything null = the catalog default.</summary>
 public sealed class WorkerEntryOptions
 {
+    public bool? Enabled { get; set; }
     public string? Description { get; set; }
     public string? Billing { get; set; }
     public bool? Shell { get; set; }
@@ -529,6 +531,7 @@ public sealed class WorkerEntryOptions
 /// <summary>Placeholders in Args: {dir} {model} {effort} {prompt}.</summary>
 public sealed class CommandWorkerOptions
 {
+    public bool Enabled { get; set; } = true;
     public string Executable { get; set; } = "";
     public List<string> Args { get; set; } = [];
     public bool PromptOnStdin { get; set; } = true;
@@ -861,6 +864,7 @@ public sealed class AntigravityOptions
 
 public sealed class AntigravityProfileOptions
 {
+    public bool Enabled { get; set; } = true;
     public string? Model { get; set; }
     public string? ModelFamily { get; set; }
     public string? QuotaScope { get; set; }
