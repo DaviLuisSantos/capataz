@@ -366,6 +366,98 @@ public class ModelPolicyTests : IAsyncLifetime
         Assert.Equal(("dsh", RouteReasons.Repair), (choice.Route.Worker, choice.Route.Reason));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task An_unavailable_lead_hands_the_attempt_to_the_reserve_instead_of_escalating(int attempt)
+    {
+        _options.Lead.Model = "sonnet";
+        _options.Lead.EscalationModel = "opus";
+        _options.Lead.EscalationProvider = "claude";
+        var health = new ScriptedHealth("codex");
+        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, health: health);
+
+        var choice = await policy.ChooseAsync(Lead("codex", attempt, reserve: "dsh"), CancellationToken.None);
+
+        Assert.True(choice.Proceed);
+        Assert.Equal(("dsh", null, RouteReasons.LeadFallback),
+            (choice.Route.Worker, choice.Route.Model, choice.Route.Reason));
+    }
+
+    [Fact]
+    public async Task An_unavailable_lead_without_an_available_reserve_goes_on_as_planned()
+    {
+        var health = new ScriptedHealth("claude", "codex");
+        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, health: health);
+
+        var noReserve = await policy.ChooseAsync(Lead("claude"), CancellationToken.None);
+        var reserveDown = await policy.ChooseAsync(Lead("claude", reserve: "codex"), CancellationToken.None);
+
+        Assert.Equal(("claude", RouteReasons.Plan), (noReserve.Route.Worker, noReserve.Route.Reason));
+        Assert.Equal(("claude", RouteReasons.Plan), (reserveDown.Route.Worker, reserveDown.Route.Reason));
+    }
+
+    [Fact]
+    public async Task An_available_lead_is_not_replaced()
+    {
+        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, health: new ScriptedHealth("dsh"));
+
+        var choice = await policy.ChooseAsync(Lead("claude", reserve: "dsh"), CancellationToken.None);
+
+        Assert.Equal(("claude", RouteReasons.Plan), (choice.Route.Worker, choice.Route.Reason));
+    }
+
+    private static Capataz.Core.Stats.RepairHistory HistoryWhereFails(string worker, string trigger, string? repo = null) =>
+        new([new Capataz.Core.Stats.RepairArm(worker, trigger, 2, 10, 0, 0, 0, 0.2, 0.1, null, repo, DateTimeOffset.UtcNow)], 3);
+
+    [Fact]
+    public async Task Rung_2_never_cuts_claude_on_the_history_but_still_cuts_another_worker()
+    {
+        var history = new Capataz.Core.Stats.RepairHistory(
+            [.. HistoryWhereFails("claude", "build_failed").Arms, .. HistoryWhereFails("codex", "build_failed").Arms], 3);
+        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, repairStats: new FixedStats(history));
+
+        var claude = await policy.ChooseAsync(Repair(2, "claude"), CancellationToken.None);
+        var codex = await policy.ChooseAsync(Repair(2, "codex"), CancellationToken.None);
+
+        Assert.True(claude.Proceed);
+        Assert.Equal("claude", claude.Route.Worker);
+        Assert.False(codex.Proceed);
+        Assert.NotNull(codex.StopReason);
+    }
+
+    [Fact]
+    public async Task Rung_1_reads_the_history_of_the_repository_of_the_job()
+    {
+        await CreateJobAsync("job", new RouteDecision(false, "dsh", null, null, true, "r", "rules"));
+        // Only the arm of this job's repository ("repo") says dsh fails, and it has enough runs of its own.
+        var stats = new FixedStats(HistoryWhereFails("dsh", "build_failed", repo: Capataz.Core.Stats.ArmStatistics.RepoKey("repo")));
+        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, repairStats: stats);
+
+        var choice = await policy.ChooseAsync(Repair(1, "dsh"), CancellationToken.None);
+
+        Assert.False(choice.Proceed);
+    }
+
+    private sealed class FixedStats(Capataz.Core.Stats.RepairHistory history) : Capataz.Core.Stats.IRepairStats
+    {
+        public Task<Capataz.Core.Stats.RepairHistory> GetAsync(CancellationToken ct) => Task.FromResult(history);
+    }
+
+    /// <summary>Every worker is available except the ones given.</summary>
+    private sealed class ScriptedHealth(params string[] down) : IWorkerHealth
+    {
+        public bool IsAvailable(string worker, string? model = null) =>
+            !down.Contains(worker, StringComparer.OrdinalIgnoreCase);
+
+        public WorkerHealthStatus GetStatus(string worker, string? model = null) =>
+            new(worker, IsAvailable(worker, model), 0, null, null, model);
+
+        public bool TryAcquire(string worker, string? model = null) => IsAvailable(worker, model);
+        public void RecordSuccess(string worker, string? model = null) { }
+        public void RecordFailure(string worker, string reason, string? model = null) { }
+    }
+
     /// <summary>Answers what the test sets; by default everything is allowed.</summary>
     private sealed class ScriptedBudget : IBudgetGuard
     {

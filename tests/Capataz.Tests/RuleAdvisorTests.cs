@@ -13,7 +13,8 @@ public class RuleAdvisorTests
         names.Select(n => WorkerDefaults.Resolve(n, Options)).ToList();
 
     private static AdvisorSuggestion Suggest(string prompt, RouteSignals? signals = null) =>
-        RuleAdvisor.Suggest(new AdvisorInput(prompt, null, Workers("claude", "codex", "dsh"), signals ?? RouteSignals.Empty));
+        RuleAdvisor.Suggest(new AdvisorInput(prompt, null, Workers("claude", "codex", "dsh"), signals ?? RouteSignals.Empty,
+            PlanSkipSignals: true));
 
     [Theory]
     [InlineData("explain how the router works")]
@@ -129,10 +130,34 @@ public class RuleAdvisorTests
         var workers = new[] { WorkerDefaults.Resolve("codex", options), WorkerDefaults.Resolve("dsh", options) };
         var signals = new RouteSignals([new QuotaSignal("codex", 75, "week", null)], []);
 
-        var suggestion = RuleAdvisor.Suggest(new AdvisorInput("fix the typo", null, workers, signals));
+        var suggestion = RuleAdvisor.Suggest(new AdvisorInput("fix the typo", null, workers, signals, PlanSkipSignals: true));
 
         Assert.Equal("dsh", suggestion.Worker);
         Assert.EndsWith("+worker.quota", suggestion.Rule);
+    }
+
+    [Fact]
+    public void A_worker_that_needs_a_plan_loses_to_codex_unless_signals_skip_the_plan()
+    {
+        var workers = Workers("codex", "dsh");
+
+        var withPlan = RuleAdvisor.Suggest(new AdvisorInput("fix the typo", null, workers, RouteSignals.Empty));
+        var skipped = RuleAdvisor.Suggest(new AdvisorInput("fix the typo", null, workers, RouteSignals.Empty, PlanSkipSignals: true));
+
+        Assert.Equal("codex", withPlan.Worker);
+        Assert.Equal("dsh", skipped.Worker);
+    }
+
+    [Fact]
+    public void The_dsh_peak_does_not_affect_other_paid_workers()
+    {
+        var workers = Workers("gemini", "copilot", "dsh");
+        var peak = new DateTimeOffset(2026, 12, 8, 2, 0, 0, TimeSpan.Zero);
+
+        var suggestion = RuleAdvisor.Suggest(new AdvisorInput("fix the typo", null, workers, RouteSignals.Empty,
+            At: peak, Price: new ModelPrice(), PlanSkipSignals: true));
+
+        Assert.Equal("gemini", suggestion.Worker);
     }
 
     [Fact]
@@ -143,8 +168,10 @@ public class RuleAdvisorTests
         var off = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
         var peak = new DateTimeOffset(2026, 12, 8, 2, 0, 0, TimeSpan.Zero);
 
-        var offPeak = RuleAdvisor.Suggest(new AdvisorInput("fix the typo", null, workers, RouteSignals.Empty, At: off, Price: price));
-        var atPeak = RuleAdvisor.Suggest(new AdvisorInput("fix the typo", null, workers, RouteSignals.Empty, At: peak, Price: price));
+        var offPeak = RuleAdvisor.Suggest(new AdvisorInput("fix the typo", null, workers, RouteSignals.Empty, At: off, Price: price,
+            PlanSkipSignals: true));
+        var atPeak = RuleAdvisor.Suggest(new AdvisorInput("fix the typo", null, workers, RouteSignals.Empty, At: peak, Price: price,
+            PlanSkipSignals: true));
 
         Assert.Equal("dsh", offPeak.Worker);
         Assert.Equal("codex", atPeak.Worker);

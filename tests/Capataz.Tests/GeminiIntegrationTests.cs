@@ -215,6 +215,31 @@ public sealed class GeminiIntegrationTests
         Assert.Contains("API key not valid", httpErrResp.Error);
     }
 
+    [Fact]
+    public async Task GeminiWorker_http_error_is_classified_as_rate_limit_and_network_error_as_transient()
+    {
+        var opts = Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } });
+        var dir = Path.GetTempPath();
+
+        var tooMany = new HttpClient(new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Content = new StringContent("{\"error\":{\"message\":\"slow down\"}}", Encoding.UTF8, "application/json"),
+            })));
+        var limited = await new GeminiWorker(opts, tooMany, environment: _ => "key")
+            .RunAsync(dir, "hi", TimeSpan.FromSeconds(5), _ => ValueTask.CompletedTask, CancellationToken.None);
+        Assert.Contains("Gemini API HTTP 429", limited.FailureReason);
+        Assert.Equal(FailureClass.RateLimited, FailureClassifier.Classify(limited.FailureReason).Class);
+        Assert.Equal(FailureClass.RateLimited, FailureClassifier.Classify("worker_denied: " + limited.FailureReason).Class);
+
+        var down = new HttpClient(new StubHttpMessageHandler((_, _) => throw new HttpRequestException("name resolution failed")));
+        var network = await new GeminiWorker(opts, down, environment: _ => "key")
+            .RunAsync(dir, "hi", TimeSpan.FromSeconds(5), _ => ValueTask.CompletedTask, CancellationToken.None);
+        Assert.StartsWith("Gemini worker error:", network.FailureReason);
+        Assert.False(network.Cancelled);
+        Assert.Equal(FailureClass.TransientInfra, FailureClassifier.Classify(network.FailureReason).Class);
+    }
+
     // ---- GeminiLead, ModelPolicy & Stats -------------------------------------------------------------------
 
     [Fact]

@@ -99,5 +99,53 @@ public class QuotaSignalParserTests
     [InlineData("""{"type":"system","subtype":"init"}""")]
     [InlineData("""{"method":"item/completed","params":{"threadId":"t1"}}""")]
     [InlineData("""{"method":"error","params":{"error":{"message":"file not found"}}}""")]
+    [InlineData("plain log line")]
+    [InlineData("AGY_ERROR: something else broke")]
+    [InlineData("""{"state":"ERROR","message":"file not found"}""")]
     public void IrrelevantLines_ReturnNull(string line) => Assert.Null(QuotaSignalParser.TryParse(line));
+
+    [Fact]
+    public void AgyText_ThirdPartyQuota_GivesQuotaExhaustedWithRetryAfter()
+    {
+        var s = QuotaSignalParser.TryParse("AGY_ERROR: ⚠ Third-party quota reached for gemini-3. Resets in 114h59m23s.");
+        Assert.NotNull(s);
+        Assert.Equal(FailureClass.QuotaExhausted, s.Class);
+        Assert.StartsWith("agy: ", s.Reason);
+        Assert.Equal(new TimeSpan(114, 59, 23), s.RetryAfter);
+        Assert.Null(s.ResetsAt);
+    }
+
+    [Fact]
+    public void AgyText_QuotaReachedWithoutAgyMarkerNeedsAResetHint()
+    {
+        var s = QuotaSignalParser.TryParse("Third-party quota reached. Resets in 123h");
+        Assert.NotNull(s);
+        Assert.Equal(TimeSpan.FromHours(123), s.RetryAfter);
+
+        Assert.Null(QuotaSignalParser.TryParse("the quota reached in this test"));
+    }
+
+    [Fact]
+    public void AgyJson_StateError_WithQuotaText_GivesQuotaExhausted()
+    {
+        var s = QuotaSignalParser.TryParse("""{"state":"ERROR","message":"Third-party quota reached. Resets in 30m"}""");
+        Assert.NotNull(s);
+        Assert.Equal(FailureClass.QuotaExhausted, s.Class);
+        Assert.Equal(TimeSpan.FromMinutes(30), s.RetryAfter);
+    }
+
+    [Theory]
+    [InlineData("Resets in 114h59m23s", 114 * 3600 + 59 * 60 + 23)]
+    [InlineData("resets in 123h", 123 * 3600)]
+    [InlineData("Resets in 45m", 45 * 60)]
+    [InlineData("Resets in 90s", 90)]
+    public void ParseResetsIn_ReadsCompactDurations(string text, int seconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(seconds), QuotaSignalParser.ParseResetsIn(text));
+
+    [Fact]
+    public void ParseResetsIn_IgnoresTextWithoutADuration()
+    {
+        Assert.Null(QuotaSignalParser.ParseResetsIn("Resets in a while"));
+        Assert.Null(QuotaSignalParser.ParseResetsIn(null));
+    }
 }

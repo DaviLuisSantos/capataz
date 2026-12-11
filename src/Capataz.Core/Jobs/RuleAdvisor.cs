@@ -4,7 +4,8 @@ using Capataz.Core.Workers;
 namespace Capataz.Core.Jobs;
 
 public sealed record AdvisorInput(string Prompt, string? Conversation, IReadOnlyList<WorkerEntry> Eligible, RouteSignals Signals,
-    string? PreviousWorker = null, DateTimeOffset? At = null, ModelPrice? Price = null, bool PreferIdle = false);
+    string? PreviousWorker = null, DateTimeOffset? At = null, ModelPrice? Price = null, bool PreferIdle = false,
+    bool PlanSkipSignals = false);
 
 public sealed record AdvisorSuggestion(string Exit, string Worker, string? Effort, string Rule, string Confidence = "medium");
 
@@ -94,16 +95,10 @@ public static partial class RuleAdvisor
     /// <summary>The cheapest worker (or matching thread worker affinity), after leaving out those near quota and then failing ones.</summary>
     private static (string Worker, string? Rule) PickWorker(AdvisorInput input, bool question, double warnAtPercent)
     {
-        // Inside a peak window a pay-per-use worker costs more (its price's multiplier), so a subscription one is preferred.
-        var peak = input.At is { } at && input.Price is { } price ? (double)PriceCalculator.PeakMultiplier(price, at) : 1;
-        var all = input.Eligible
-            .Where(w => !w.Direct)
-            // Quota that would be lost at the reset costs nothing to use.
-            .OrderBy(w => input.PreferIdle && IdleQuota(w, input.Signals.Quotas) ? 0 : 1)
-            .ThenBy(w => w.Billing == WorkerBilling.Money ? w.CostRank * peak : w.CostRank)
-            .ThenBy(w => w.Billing == WorkerBilling.Money ? 1 : 0)
-            .ThenBy(w => w.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        // Inside a peak window "dsh" costs more (its price's multiplier); quota that would be lost at the reset costs nothing.
+        var all = ProviderRanking.Rank(input.Eligible.Where(w => !w.Direct),
+            new RankContext(DshPrice: input.Price, At: input.At, Quotas: input.Signals.Quotas, PreferIdle: input.PreferIdle,
+                PlanSkipSignals: input.PlanSkipSignals)).ToList();
         if (all.Count == 0)
             return ("", null);
 
@@ -125,16 +120,6 @@ public static partial class RuleAdvisor
     {
         var passed = workers.Where(passes).ToList();
         return passed.Count > 0 ? passed : workers;
-    }
-
-    private static bool IdleQuota(WorkerEntry worker, IReadOnlyList<QuotaSignal> quotas)
-    {
-        if (worker.Billing != WorkerBilling.Subscription || worker.QuotaSource is not { } source)
-            return false;
-        var own = quotas.Where(q => Is(q.Worker, worker.Name)).ToList();
-        if (own.Count == 0)
-            own = quotas.Where(q => Is(q.Worker, source)).ToList();
-        return own.Count > 0 && own.All(q => q.UnderPace);
     }
 
     private static bool NearQuota(WorkerEntry worker, IReadOnlyList<QuotaSignal> quotas, double warnAtPercent) =>

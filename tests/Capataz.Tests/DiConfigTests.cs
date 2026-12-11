@@ -100,11 +100,17 @@ public sealed class DiConfigTests : IDisposable
         Assert.NotNull(sp.GetRequiredService<IBudgetGuard>());
         Assert.NotNull(sp.GetRequiredService<IWorkerHealth>());
         Assert.NotNull(sp.GetRequiredService<JobScheduler>());
+        Assert.NotNull(sp.GetRequiredService<JobRunner>());
+        Assert.NotNull(sp.GetRequiredService<IModelPolicy>());
 
         var options = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
         Assert.True(options.TestGuard);
         Assert.Equal(5, options.InterruptGraceSeconds);
         Assert.Equal(18000, options.CircuitBreaker.QuotaExhaustedMaxSeconds);
+        Assert.Equal(691200, options.CircuitBreaker.QuotaKnownResetMaxSeconds);
+        Assert.Equal(["dsh", "copilot", "gemini"], options.Budget.MoneyWorkers);
+        Assert.Equal(7, options.Repair.HalfLifeDays);
+        Assert.Equal(3, options.Repair.RetestAfterDays);
         Assert.Equal(0.95, options.Budget.SubscriptionWindowThreshold);
         Assert.Equal(TimeSpan.FromSeconds(5), Capataz.Core.Processes.ProcessRunner.InterruptGrace);
     }

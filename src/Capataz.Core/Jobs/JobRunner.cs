@@ -57,7 +57,8 @@ public sealed class JobRunner(
     CodexAppServerClient? codexThreads = null,
     ILeadExplorer? explorer = null,
     Func<string, ILead?>? resolveLead = null,
-    IWebResearcher? webResearcher = null)
+    IWebResearcher? webResearcher = null,
+    IWorkerHealth? health = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -342,6 +343,7 @@ public sealed class JobRunner(
         var replanned = false;
         var outOfTurns = false;
         var maxAttempts = MaxPlanAttempts;
+        string? failedLead = null;
         var escalatedFromDirect = !string.IsNullOrWhiteSpace(job.PriorFailure);
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
@@ -362,6 +364,18 @@ public sealed class JobRunner(
                 : resolveLead?.Invoke(choice.Route.Worker) ?? lead;
             if (active is GeminiLead { IsAvailable: false } && fallbackLead is not null)
                 active = fallbackLead;
+
+            // A lead that failed on the provider (quota, rate limit, auth, infrastructure) or whose circuit is open does not
+            // get the next attempt: the reserve lead takes it, with a model of its own.
+            var planModel = choice.Route.Model;
+            if (fallbackLead is not null && !SameLead(active, fallbackLead)
+                && ((failedLead is not null && string.Equals(active.Name, failedLead, StringComparison.OrdinalIgnoreCase))
+                    || health?.IsAvailable(active.Name) == false)
+                && health?.IsAvailable(fallbackLead.Name) != false)
+            {
+                active = fallbackLead;
+                planModel = null;
+            }
 
             await AppendAsync(jobId, JobEventTypes.PlanRequested, new PlanRequested(attempt, active.Name, lean, previousError, choice.Route)).ConfigureAwait(false);
 
@@ -389,7 +403,7 @@ public sealed class JobRunner(
                 result = await active.PlanAsync(
                     new LeadRequest(
                         checkout.Directory, leadPrompt, workers, job.BuildCommand, outOfTurns ? null : previousError,
-                        choice.Route.Model, repoMap, job.PriorFailure, workerSignals, ReproTest: job.ReproTest,
+                        planModel, repoMap, job.PriorFailure, workerSignals, ReproTest: job.ReproTest,
                         OnLine: onLine, Memory: memoryBlock, OutOfTurns: outOfTurns, Explorer: explorerHandoff,
                         ProtectedPaths: ProtectedFiles.Describe(ProtectedFiles.For(options.Value.ProtectedFiles, job.Prompt)),
                         SingleShot: singleShot,
@@ -407,6 +421,18 @@ public sealed class JobRunner(
             }
             attempts.Add(result.Usage);
             outOfTurns = false;
+
+            if (result.Plan is not null)
+            {
+                health?.RecordSuccess(active.Name);
+                if (string.Equals(failedLead, active.Name, StringComparison.OrdinalIgnoreCase))
+                    failedLead = null;
+            }
+            else if (IsProviderFailure(result.Error))
+            {
+                failedLead = active.Name;
+                health?.RecordFailure(active.Name, result.Error!);
+            }
 
             if (result.Plan is null)
             {
@@ -451,6 +477,14 @@ public sealed class JobRunner(
         await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"plan rejected: {reason}", [])).ConfigureAwait(false);
         return null;
     }
+
+    private static bool SameLead(ILead a, ILead b) => ReferenceEquals(a, b);
+
+    /// <summary>Does the lead's error come from the provider (quota, rate limit, auth or billing, infrastructure)?</summary>
+    private static bool IsProviderFailure(string? error) =>
+        !string.IsNullOrWhiteSpace(error)
+        && FailureClassifier.Classify(error).Class is FailureClass.QuotaExhausted or FailureClass.RateLimited
+            or FailureClass.ProviderAuthOrBilling or FailureClass.TransientInfra;
 
     /// <summary>
     /// Stops subtasks started early, deletes their branches and writes plan.early_discarded for each; empties the list.

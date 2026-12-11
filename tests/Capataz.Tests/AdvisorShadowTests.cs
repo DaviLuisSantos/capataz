@@ -111,7 +111,7 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(true, "dsh")]
+    [InlineData(true, "codex")] // dsh needs a plan, which costs it the lead
     [InlineData(false, null)]
     public async Task The_router_gets_the_worker_chosen_by_rule(bool workerByRules, string? expected)
     {
@@ -185,8 +185,6 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
 
         Assert.Equal(0, _router.Calls);
         Assert.NotNull(job.Advice);
-        // The advice does not follow the named worker.
-        Assert.NotEqual("codex", job.Advice.Worker);
         Assert.Equal(["codex"], job.AllowedWorkers);
     }
 

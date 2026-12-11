@@ -147,6 +147,46 @@ public sealed class QuotaTaxonomyTests
     }
 
     [Fact]
+    public void An_explicit_reset_of_115_hours_blocks_for_115_hours_not_for_the_5h_ceiling()
+    {
+        var clock = Clock();
+        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var resets = clock.Now.AddHours(115);
+
+        tracker.RecordQuotaSignal("codex", new QuotaFailureSignal(FailureClass.QuotaExhausted, "codex: weekly", null, resets));
+        Assert.Equal(resets, tracker.GetStatus("codex").CircuitOpenUntil);
+
+        tracker.RecordQuotaSignal("dsh", new QuotaFailureSignal(FailureClass.QuotaExhausted, "dsh: weekly", TimeSpan.FromHours(115), null));
+        Assert.Equal(clock.Now.AddHours(115), tracker.GetStatus("dsh").CircuitOpenUntil);
+    }
+
+    [Fact]
+    public void An_explicit_reset_is_capped_by_the_known_reset_ceiling_and_an_unknown_one_keeps_the_5h_ceiling()
+    {
+        var clock = Clock();
+        var tracker = new WorkerHealthTracker(Settings(o => o.CircuitBreaker.QuotaKnownResetMaxSeconds = 86400), clock);
+
+        tracker.RecordQuotaSignal("codex", new QuotaFailureSignal(FailureClass.QuotaExhausted, "codex", TimeSpan.FromDays(3), null));
+        Assert.Equal(clock.Now.AddDays(1), tracker.GetStatus("codex").CircuitOpenUntil);
+
+        // Unknown reset: the fatal cooldown (30 min), never beyond the 5h ceiling.
+        tracker.RecordQuotaSignal("dsh", new QuotaFailureSignal(FailureClass.QuotaExhausted, "dsh", null, null));
+        Assert.Equal(clock.Now.AddSeconds(1800), tracker.GetStatus("dsh").CircuitOpenUntil);
+    }
+
+    [Fact]
+    public void A_failure_reason_with_resets_in_opens_the_circuit_for_that_time()
+    {
+        var clock = Clock();
+        var tracker = new WorkerHealthTracker(Settings(), clock);
+
+        tracker.RecordFailure("agy", "Third-party quota reached. Resets in 114h59m23s.");
+
+        Assert.False(tracker.IsAvailable("agy"));
+        Assert.Equal(clock.Now + new TimeSpan(114, 59, 23), tracker.GetStatus("agy").CircuitOpenUntil);
+    }
+
+    [Fact]
     public void A_rate_limit_signal_only_throttles_and_other_classes_are_ignored()
     {
         var clock = Clock();

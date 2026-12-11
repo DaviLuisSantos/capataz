@@ -6,7 +6,7 @@ using Capataz.Tests.Support;
 namespace Capataz.Tests;
 
 /// <summary>
-/// A worker whose provider account has no balance, with no other worker to take over, stops the job: no repair (which
+/// A worker whose provider account has no balance, with no other enabled worker to take over (the tests disable them), stops the job: no repair (which
 /// would reach Claude for a subtask that never ran) and no planned retry.
 /// </summary>
 public class OutOfCreditTests
@@ -20,6 +20,13 @@ public class OutOfCreditTests
 
     private static Subtask S(string id, string worker) =>
         new(id, $"Title {id}", $"Do {id}", [$"{id}.txt"], [], "done", worker);
+
+    /// <summary>Leaves the broke worker alone in the catalog: a provider refusal opens the pool to every enabled worker.</summary>
+    private static void NoOtherWorker(CoreHarness h)
+    {
+        foreach (var worker in new[] { "fake", "fake-noop", "fake-slow" })
+            h.Options.Workers[worker] = new Capataz.Core.WorkerEntryOptions { Enabled = false };
+    }
 
     [Theory]
     [InlineData("Worker exited with code 1 without changing any file. Worker stderr: dsh: QUOTA: Insufficient Balance (request_id: 1)", true)]
@@ -37,6 +44,7 @@ public class OutOfCreditTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync(2, Broke);
+        NoOtherWorker(h);
         var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { AllowedWorkers = ["fake-broke"] });
 
         var result = await h.Scheduler.RunAsync(jobId, new Plan([S("A", "fake-broke")]), job, 60, CancellationToken.None)
@@ -53,6 +61,7 @@ public class OutOfCreditTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync(2, Broke);
+        NoOtherWorker(h);
         var escalator = new RecordingEscalator();
         var runner = h.CreateJobRunner(new FakeLead(), escalator: escalator);
         var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with

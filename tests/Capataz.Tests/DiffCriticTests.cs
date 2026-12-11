@@ -1,6 +1,7 @@
 using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
+using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
@@ -173,6 +174,48 @@ public class DiffCriticTests
         var review = await critic.ReviewAsync(new CriticRequest(dir.Path, "Fix it", CodeSection, "dsh"), CancellationToken.None);
 
         Assert.Null(review);
+    }
+
+    [Fact]
+    public async Task Provider_exception_records_failure_in_health()
+    {
+        using var dir = new TempDir("capataz-critic-health");
+        var options = new CapatazOptions();
+        options.Critic.Provider = "ollama";
+        options.Critic.FallbackProvider = "";
+        var health = new FakeHealth();
+        var critic = new DiffCritic(
+            Microsoft.Extensions.Options.Options.Create(options),
+            health: health,
+            ollama: new ThrowingOllama());
+
+        var review = await critic.ReviewAsync(new CriticRequest(dir.Path, "Fix it", CodeSection, "dsh"), CancellationToken.None);
+
+        Assert.Null(review);
+        Assert.Contains(health.Failures, f => f.Worker == "ollama");
+        Assert.Empty(health.Successes);
+    }
+
+    private sealed class ThrowingOllama : IOllamaClient
+    {
+        public bool IsEnabled => true;
+        public string Model => "x";
+
+        public Task<OllamaResponse> ChatAsync(
+            string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null, bool? think = null) =>
+            throw new InvalidOperationException("429 rate limit");
+    }
+
+    private sealed class FakeHealth : IWorkerHealth
+    {
+        public List<(string Worker, string Reason)> Failures { get; } = [];
+        public List<string> Successes { get; } = [];
+
+        public bool IsAvailable(string worker, string? model = null) => true;
+        public WorkerHealthStatus GetStatus(string worker, string? model = null) => new(worker, true, 0, null, null);
+        public bool TryAcquire(string worker, string? model = null) => true;
+        public void RecordSuccess(string worker, string? model = null) => Successes.Add(worker);
+        public void RecordFailure(string worker, string reason, string? model = null) => Failures.Add((worker, reason));
     }
 
     private sealed class FakeCritic(CriticReview review) : IDiffCritic
