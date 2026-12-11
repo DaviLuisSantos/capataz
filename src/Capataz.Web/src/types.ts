@@ -314,9 +314,20 @@ export interface AdvisorReport {
   divergences: { jobId: string; at: string; suggested: string; chosen: string; rule: string }[];
 }
 
+export interface WorkerMemoryInfo {
+  name: string;
+  pid: number;
+  bytes: number;
+}
+
 export interface HealthInfo {
   status: string;
   workingSetBytes: number;
+  workersBytes?: number;
+  totalBytes?: number;
+  systemTotalBytes?: number | null;
+  systemAvailableBytes?: number | null;
+  workers?: WorkerMemoryInfo[] | null;
 }
 
 export interface AutoMergeResult {

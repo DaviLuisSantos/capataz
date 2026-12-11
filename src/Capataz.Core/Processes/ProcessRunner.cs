@@ -74,6 +74,7 @@ public static class ProcessRunner
         using var process = new Process { StartInfo = psi };
         var stopwatch = Stopwatch.StartNew();
         process.Start();
+        using var tracked = ActiveProcessRegistry.Track(process.Id, Path.GetFileNameWithoutExtension(spec.FileName));
 
         var gate = new SemaphoreSlim(1, 1);
         var stdout = PumpAsync(process.StandardOutput, OutputStream.StdOut, onOutput, gate);

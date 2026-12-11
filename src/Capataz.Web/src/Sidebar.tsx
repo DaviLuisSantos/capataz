@@ -9,8 +9,47 @@ import {
   liveSummary, moveToGroup, newSession, notifyEnabled, openPicker, openSession, paletteOpen, panes, projectInfo,
   projectList, projectPanel, renameGroup, saveCommands, statsOpen, theme, toggleNotify, toggleProjectPanel, unread, type ProjectEntry,
 } from './store';
-import type { AttentionKind, Thread } from './types';
+import type { AttentionKind, HealthInfo, Thread } from './types';
 import { Dot, Icon } from './ui';
+
+const GB = 1073741824;
+const MB = 1048576;
+
+function fmtRam(bytes: number): string {
+  if (bytes >= GB) return `${(bytes / GB).toFixed(1).replace('.', ',')} GB`;
+  return `${Math.round(bytes / MB)} MB`;
+}
+
+function healthLabel(h: HealthInfo | 'down' | null): string {
+  if (h === 'down') return 'servidor fora do ar';
+  if (!h) return 'verificando';
+  const parts = [`servidor ${fmtRam(h.workingSetBytes)}`];
+  const workerCount = h.workers?.length ?? 0;
+  if (workerCount > 0 || (h.workersBytes ?? 0) > 0) {
+    parts.push(`workers ${fmtRam(h.workersBytes ?? 0)} (${workerCount})`);
+  }
+  if (h.systemTotalBytes && h.systemAvailableBytes != null) {
+    const usedGb = ((h.systemTotalBytes - h.systemAvailableBytes) / GB).toFixed(1).replace('.', ',');
+    const totalGb = Math.round(h.systemTotalBytes / GB);
+    parts.push(`sistema ${usedGb}/${totalGb} GB`);
+  }
+  return parts.join(' · ');
+}
+
+function healthTooltip(h: HealthInfo | 'down' | null): string | undefined {
+  if (!h || h === 'down') return undefined;
+  const lines = [`Servidor: ${fmtRam(h.workingSetBytes)}`];
+  if (h.workersBytes != null) lines.push(`Workers: ${fmtRam(h.workersBytes)}`);
+  if (h.totalBytes != null) lines.push(`Total processo: ${fmtRam(h.totalBytes)}`);
+  if (h.systemTotalBytes && h.systemAvailableBytes != null) {
+    lines.push(`Sistema: ${fmtRam(h.systemTotalBytes - h.systemAvailableBytes)} / ${fmtRam(h.systemTotalBytes)} (${fmtRam(h.systemAvailableBytes)} livre)`);
+  }
+  if (h.workers && h.workers.length > 0) {
+    lines.push('---');
+    for (const w of h.workers) lines.push(`${w.name} (pid ${w.pid}): ${fmtRam(w.bytes)}`);
+  }
+  return lines.join('\n');
+}
 
 const collapsed = signal<Record<string, boolean>>(JSON.parse(localStorage.getItem('capataz.collapsed') || '{}'));
 /** Flips the stored collapsed flag for `path`. When the effective open state is known (projects, whose default depends on their threads), pass it: the new collapsed flag is the previous open state. */
@@ -399,7 +438,7 @@ export function Sidebar() {
         </a>
         <QuotaRings />
         <div class="foot-line">
-          <span><span class={`dot ${h === 'down' ? 't-bad' : h ? 't-ok' : 't-muted'}`} /> {h === 'down' ? 'servidor fora do ar' : h ? `servidor no ar · ${Math.round(h.workingSetBytes / 1048576)} MB` : 'verificando'}</span>
+          <span title={healthTooltip(h)}><span class={`dot ${h === 'down' ? 't-bad' : h ? 't-ok' : 't-muted'}`} /> {healthLabel(h)}</span>
           <span class="side-actions">
             <button type="button" class="icon-btn"
               title={`Tema: ${THEME_LABELS[theme.value]} (clique para trocar)`}
