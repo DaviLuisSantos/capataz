@@ -360,7 +360,8 @@ public sealed class DiffCritic(
         if (gemini is null || !gemini.IsAvailable)
             return (null, null, null);
         var effectiveModel = string.IsNullOrWhiteSpace(model) ? gemini.CriticModel : model.Trim();
-        var resp = await gemini.GenerateAsync(prompt, schema, timeout, ct, model: effectiveModel, googleSearch: false).ConfigureAwait(false);
+        var resp = await gemini.GenerateAsync(prompt, schema, timeout, ct, model: effectiveModel, googleSearch: false,
+            thinkingLevel: gemini.CriticEffort).ConfigureAwait(false);
         return (resp.Content, resp.Tokens, resp.CostUsd);
     }
 

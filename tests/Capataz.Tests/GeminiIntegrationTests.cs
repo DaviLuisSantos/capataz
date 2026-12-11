@@ -36,7 +36,7 @@ public sealed class GeminiIntegrationTests
 
         public Task<GeminiResponse> GenerateAsync(
             string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct,
-            string? model = null, bool googleSearch = false)
+            string? model = null, bool googleSearch = false, string? thinkingLevel = null)
         {
             Calls.Add((prompt, jsonSchema, model, googleSearch));
             return Task.FromResult(Handler?.Invoke(prompt, jsonSchema, model, googleSearch)
@@ -81,6 +81,33 @@ public sealed class GeminiIntegrationTests
         Options.Create(new CapatazOptions()), null, budget);
 
     // ---- GeminiClient ---------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("low", null)]
+    [InlineData("high", "{\"type\":\"object\"}")]
+    [InlineData(null, null)]
+    public async Task GeminiClient_sends_the_thinking_level_only_when_given(string? level, string? schema)
+    {
+        string? body = null;
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            body = await req.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+        });
+        var client = new GeminiClient(
+            Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } }),
+            new HttpClient(handler), TimeProvider.System, _ => "key");
+
+        await client.GenerateAsync("hi", schema, TimeSpan.FromSeconds(5), CancellationToken.None, thinkingLevel: level);
+
+        using var doc = JsonDocument.Parse(body!);
+        var hasConfig = doc.RootElement.TryGetProperty("generationConfig", out var config);
+        Assert.Equal(level is not null || schema is not null, hasConfig);
+        if (level is not null)
+            Assert.Equal(level, config.GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
+        if (schema is not null)
+            Assert.True(config.TryGetProperty("responseJsonSchema", out _));
+    }
 
     [Fact]
     public async Task GeminiClient_sends_header_key_schema_google_search_skips_thoughts_and_prices_tokens()

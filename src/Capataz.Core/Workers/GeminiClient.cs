@@ -22,6 +22,8 @@ public interface IGeminiClient
     string RouterModel { get; }
     string CriticModel { get; }
     string ResearchModel { get; }
+    string? RouterEffort => null;
+    string? CriticEffort => null;
 
     Task<GeminiResponse> GenerateAsync(
         string prompt,
@@ -29,7 +31,8 @@ public interface IGeminiClient
         TimeSpan timeout,
         CancellationToken ct,
         string? model = null,
-        bool googleSearch = false);
+        bool googleSearch = false,
+        string? thinkingLevel = null);
 }
 
 public sealed class GeminiClient(
@@ -52,13 +55,18 @@ public sealed class GeminiClient(
 
     public string ResearchModel => Clean(options.Value.Gemini.ResearchModel) ?? "gemini-3.8-flash";
 
+    public string? RouterEffort => Clean(options.Value.Gemini.RouterEffort);
+
+    public string? CriticEffort => Clean(options.Value.Gemini.CriticEffort);
+
     public async Task<GeminiResponse> GenerateAsync(
         string prompt,
         string? jsonSchema,
         TimeSpan timeout,
         CancellationToken ct,
         string? model = null,
-        bool googleSearch = false)
+        bool googleSearch = false,
+        string? thinkingLevel = null)
     {
         var started = _time.GetTimestamp();
         var o = options.Value.Gemini;
@@ -101,15 +109,17 @@ public sealed class GeminiClient(
                 };
             }
 
+            var generationConfig = new Dictionary<string, object?>();
             if (!string.IsNullOrWhiteSpace(jsonSchema))
             {
                 using var schemaDoc = JsonDocument.Parse(jsonSchema);
-                payload["generationConfig"] = new Dictionary<string, object?>
-                {
-                    ["responseMimeType"] = "application/json",
-                    ["responseJsonSchema"] = schemaDoc.RootElement.Clone(),
-                };
+                generationConfig["responseMimeType"] = "application/json";
+                generationConfig["responseJsonSchema"] = schemaDoc.RootElement.Clone();
             }
+            if (Clean(thinkingLevel) is { } level)
+                generationConfig["thinkingConfig"] = new { thinkingLevel = level };
+            if (generationConfig.Count > 0)
+                payload["generationConfig"] = generationConfig;
 
             var jsonBody = JsonSerializer.Serialize(payload);
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
