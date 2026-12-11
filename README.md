@@ -405,6 +405,14 @@ real DSH subtask left no live child process and no worktree. Peak RAM was not me
 `capataz serve` runs the server; any other subcommand is the CLI, talking to `CAPATAZ_URL` (default
 `http://127.0.0.1:5317`). `run` starts `serve` in the background when nothing answers `/health`.
 
+**Update and restart.** `scripts/Update-Capataz.ps1` publishes `capataz.exe` and `capataz-desktop.exe` into the
+installed folder (default `%LOCALAPPDATA%\Programs\Capataz`) and restarts what was running: it stops the server
+(`POST /admin/stop`) and the desktop app (`--quit`), then starts the desktop app again if it was open, or
+`capataz.exe serve` in the background otherwise, and waits for `/health`. If the publish fails, nothing is stopped.
+With a job still running it asks first, since a restart marks the job `interrupted` (resume it with
+`capataz resume <id>`). `-RestartOnly` restarts without publishing, and `-Force` skips the question. Publishing over
+a running exe works because `Directory.Build.targets` renames the old one to `<name>.exe.old-<ticks>` first.
+
 **NuGet package ID.** For a future `dotnet tool`, the ID is `Capataz` (command `capataz`). On 2026-12-09 it was free
 on NuGet.org, and so were `Capataz.Cli`, `Capataz.Tool` and `dotnet-capataz` (the fallbacks, in that order). Nothing
 is packed or published yet.
