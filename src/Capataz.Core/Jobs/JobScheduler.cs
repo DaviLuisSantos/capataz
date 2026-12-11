@@ -290,13 +290,19 @@ public sealed class JobScheduler(
     /// permission is worth repairing;
     /// timeouts, unknown workers and cancellation are not.
     /// </summary>
-    private static bool IsRepairable(SubtaskOutcome outcome) =>
-        outcome.Reason is { } reason
-        && (reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal)
+    private static bool IsRepairable(SubtaskOutcome outcome)
+    {
+        if (outcome.Reason is not { } reason)
+            return false;
+        if (!reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal)
+            && FailureClassifier.Classify(reason).Class is FailureClass.QuotaExhausted or FailureClass.RateLimited or FailureClass.ProviderAuthOrBilling)
+            return false;
+        return reason.StartsWith(BuildFailedPrefix, StringComparison.Ordinal)
             || reason.StartsWith(WorkerFailures.MaxSteps, StringComparison.Ordinal)
             || reason.StartsWith(WorkerFailures.Stuck, StringComparison.Ordinal)
             || reason.StartsWith(WorkerFailures.Denied, StringComparison.Ordinal)
-            || reason.Contains(NoChangesMarker, StringComparison.Ordinal));
+            || reason.Contains(NoChangesMarker, StringComparison.Ordinal);
+    }
 
     /// <summary>A rejected build is the user's code, whatever its output says.</summary>
     private static bool IsOutOfCredit(SubtaskOutcome outcome) =>

@@ -189,6 +189,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IWorker>(sp =>
             new DshWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, sp.GetRequiredService<TimeProvider>(),
                 sp.GetRequiredService<IWorkerBalance>()));
+        services.AddSingleton<IWorker>(sp =>
+            new GeminiWorker(sp.GetRequiredService<IOptions<CapatazOptions>>(), time: sp.GetRequiredService<TimeProvider>()));
         if (configuration.GetValue<bool>($"{CapatazOptions.Section}:{nameof(CapatazOptions.EnableFakeWorker)}"))
             services.AddSingleton<IWorker>(new FakeWorker());
         // Claude as a subtask worker: only a routed or explicit choice puts it in a job's allowed workers.

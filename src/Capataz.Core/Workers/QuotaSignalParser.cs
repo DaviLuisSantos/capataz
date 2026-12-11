@@ -38,6 +38,9 @@ public static class QuotaSignalParser
             if (Str(root, "type") == "system" && Str(root, "subtype") == "api_retry")
                 return ParseClaudeRetry(root);
 
+            if (Str(root, "type") == "rate_limit_event")
+                return ParseClaudeRateLimitEvent(root);
+
             var method = Str(root, "method");
             if (method == "account/rateLimits/updated")
                 return ParseRateLimitsUpdated(root);
@@ -68,6 +71,24 @@ public static class QuotaSignalParser
             default:
                 return null;
         }
+    }
+
+    private static QuotaFailureSignal? ParseClaudeRateLimitEvent(JsonElement root)
+    {
+        if (!root.TryGetProperty("rate_limit_info", out var info) || info.ValueKind != JsonValueKind.Object)
+            return null;
+        if (!string.Equals(Str(info, "status"), "rejected", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        DateTimeOffset? resets = null;
+        if (info.TryGetProperty("resetsAt", out var r) && r.ValueKind == JsonValueKind.Number && r.TryGetInt64(out var epoch) && epoch > 0)
+            resets = DateTimeOffset.FromUnixTimeSeconds(epoch);
+
+        var limitType = Str(info, "rateLimitType");
+        var reason = string.IsNullOrWhiteSpace(limitType)
+            ? "claude: rate_limit_event"
+            : $"claude: rate_limit_event ({limitType})";
+        return new QuotaFailureSignal(FailureClass.QuotaExhausted, reason, null, resets);
     }
 
     private static QuotaFailureSignal? ParseRateLimitsUpdated(JsonElement root)
