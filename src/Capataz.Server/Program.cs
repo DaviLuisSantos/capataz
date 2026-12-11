@@ -36,6 +36,7 @@ builder.Configuration.AddEnvironmentVariables();
 builder.Configuration.AddCommandLine(serverArgs);
 builder.Services.AddSingleton(configLayers);
 builder.Services.AddSingleton(capabilities);
+builder.Services.AddSingleton<ConfigState>();
 
 // A server started in the background has no console: it also logs to <DataDirectory>/logs/server.log.
 // Registered through a factory so the container disposes it and releases the file.
@@ -85,6 +86,7 @@ app.MapJobEndpoints();
 app.MapProjectEndpoints();
 app.MapStatsEndpoints();
 app.MapAdminEndpoints();
+app.MapConfigEndpoints();
 
 app.Run();
 return 0;
