@@ -1210,6 +1210,7 @@ Candidates are ranked by `ProviderRanking`: non-direct workers first, then worke
 - `Capataz:CircuitBreaker:QuotaKnownResetMaxSeconds` (default `691200`): see the circuit breaker table.
 - `Capataz:Repair:HalfLifeDays` (default `7`) and `Capataz:Repair:RetestAfterDays` (default `3`): see the repair ladder.
 - `gemini` is registered only with `Capataz:Gemini:Enabled`, and is listed as unable to run when its API key variable is empty.
+- With `Router:Provider` or `Critic:Provider` set to `gemini`, the router uses `Capataz:Gemini:RouterModel` (default `gemini-3.8-flash`) at thinking level `Capataz:Gemini:RouterEffort` (`low`), and the critic uses `Capataz:Gemini:CriticModel` (default: `Capataz:Gemini:Model`) at `Capataz:Gemini:CriticEffort` (`high`). An empty effort leaves the model's default.
 
 ## OpenRouter free / OpenCode
 
