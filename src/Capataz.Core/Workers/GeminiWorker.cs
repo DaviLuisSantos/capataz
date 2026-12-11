@@ -51,6 +51,7 @@ public sealed class GeminiWorker(
             ? "https://generativelanguage.googleapis.com/v1beta"
             : o.BaseUrl.Trim().TrimEnd('/');
         var model = WorkerValues.Clean(settings?.Model) ?? DefaultModel ?? "gemini-4-hydrogen";
+        var thinkingLevel = ThinkingLevel(settings?.Effort);
         var effectiveLimit = timeLimit > TimeSpan.Zero ? timeLimit : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         var rootDir = Path.GetFullPath(workingDirectory);
 
@@ -91,6 +92,8 @@ public sealed class GeminiWorker(
                     ["contents"] = contents,
                     ["tools"] = new[] { new { functionDeclarations = ToolDeclarations } }
                 };
+                if (thinkingLevel is not null)
+                    payload["generationConfig"] = new { thinkingConfig = new { thinkingLevel } };
 
                 var url = $"{baseUrl}/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(apiKey)}";
                 using var req = new HttpRequestMessage(HttpMethod.Post, url)
@@ -203,6 +206,17 @@ public sealed class GeminiWorker(
                 ErrorTail: err, FailureReason: err);
         }
     }
+
+    /// <summary>Maps the router effort to a Gemini thinking level (minimal/low/medium/high); null leaves the model default.</summary>
+    internal static string? ThinkingLevel(string? effort) =>
+        WorkerValues.Clean(effort)?.ToLowerInvariant() switch
+        {
+            "none" or "minimal" => "minimal",
+            "low" => "low",
+            "medium" => "medium",
+            "high" or "xhigh" or "max" => "high",
+            _ => null
+        };
 
     private static async Task<string> ExecuteToolAsync(string rootDir, string name, JsonElement args, CancellationToken ct)
     {

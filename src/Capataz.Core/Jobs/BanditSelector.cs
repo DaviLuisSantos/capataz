@@ -265,13 +265,18 @@ public sealed class BanditAdvisor(
     /// A subscription worker costs nothing per call (its price is the quota pressure); a pay-per-use worker costs its
     /// mean, times the peak multiplier of its price when it runs inside a peak window.
     /// </summary>
+    private const string DshName = "dsh";
+
     private double CostOf(WorkerEntry worker, string? model, double meanCostUsd, DateTimeOffset now)
     {
         if (worker.Billing == WorkerBilling.Subscription)
             return 0;
         var dsh = options.Value.Dsh;
         var price = model is not null && dsh.ModelPrices.TryGetValue(model, out var modelPrice) ? modelPrice : dsh.Price;
-        return meanCostUsd * (double)PriceCalculator.PeakMultiplier(price, now);
+        // Only dsh has a peak window; the other paid workers (OpenRouter, OpenCode) are not repriced by it.
+        return string.Equals(worker.Name, DshName, StringComparison.OrdinalIgnoreCase)
+            ? meanCostUsd * (double)PriceCalculator.PeakMultiplier(price, now)
+            : meanCostUsd;
     }
 
     /// <summary>0 up to WarnAtPercent, 1 from AvoidAtPercent on, linear between; 0 without a quota reading.</summary>

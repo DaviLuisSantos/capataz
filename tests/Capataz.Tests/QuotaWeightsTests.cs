@@ -280,7 +280,7 @@ public class QuotaWeightsTests
     }
 
     [Fact]
-    public async Task The_router_paced_quota_counts_the_held_share_only_when_fitted()
+    public async Task The_router_quota_counts_the_held_share_fitted_or_not()
     {
         var now = DateTimeOffset.UtcNow;
         var status = new ClaudeUsageStatus([new ClaudeUsageWindow("session", null, 60, now.AddHours(4), null)], now);
@@ -295,10 +295,12 @@ public class QuotaWeightsTests
             return Assert.Single((await provider.GetAsync("C:\\repo", default)).Quotas, q => q.Worker == "claude");
         }
 
+        // The share held by runs in flight always counts, with or without fitted token weights.
         var off = await SignalAsync("off");
-        Assert.Equal(60, off.PacedPercent);
+        Assert.Equal(75, off.PacedPercent);
+        Assert.Equal(15, off.HeldPoints);
         var fitted = await SignalAsync("fitted");
-        Assert.Equal(60, fitted.UsedPercent);
+        Assert.Equal(75, fitted.UsedPercent);
         Assert.Equal(75, fitted.PacedPercent);
     }
 

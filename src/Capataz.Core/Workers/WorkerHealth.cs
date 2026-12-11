@@ -246,7 +246,7 @@ public sealed class WorkerHealthTracker : IWorkerHealth
     /// <summary>
     /// Opens the quota circuit until the window renews: the reset the signal names, else the nearest 5h/7d reset the
     /// provider reported, else the fatal cooldown. Never longer than <c>QuotaKnownResetMaxSeconds</c> when the reset is
-    /// explicit (resetsAt/retryAfter) and <c>QuotaExhaustedMaxSeconds</c> otherwise.
+    /// known (explicit resetsAt/retryAfter or reliable telemetry) and <c>QuotaExhaustedMaxSeconds</c> otherwise.
     /// </summary>
     private void OpenQuota(
         Circuit circuit, string worker, string reason, DateTimeOffset? resetsAt, TimeSpan? retryAfter,
@@ -259,7 +259,8 @@ public sealed class WorkerHealthTracker : IWorkerHealth
         Count(circuit, failed: true, now, cfg);
 
         var explicitReset = (resetsAt is { } at && at > now ? at - now : (TimeSpan?)null) ?? retryAfter;
-        var known = explicitReset ?? NearestReset(worker, now);
+        var nearest = explicitReset is null ? NearestReset(worker, now) : null;
+        var known = explicitReset ?? nearest;
         // An empty balance does not come back by itself as a window does: the worker stays out for much longer, and
         // longer each time a probe finds the account still empty.
         var emptyAccount = known is null && WorkerFailures.SaysOutOfCredit(reason);
@@ -268,7 +269,7 @@ public sealed class WorkerHealthTracker : IWorkerHealth
             : Ceiling(cfg));
         var max = emptyAccount
             ? TimeSpan.FromSeconds(Math.Max(1, cfg.OutOfCreditCooldownSeconds) * 4d)
-            : TimeSpan.FromSeconds(Math.Max(1, explicitReset is not null
+            : TimeSpan.FromSeconds(Math.Max(1, known is not null
                 ? Math.Max(cfg.QuotaKnownResetMaxSeconds, cfg.QuotaExhaustedMaxSeconds)
                 : cfg.QuotaExhaustedMaxSeconds));
         var until = now + (wait < max ? wait : max);

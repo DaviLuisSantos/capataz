@@ -20,7 +20,7 @@ public sealed record RouteRequest(string Prompt, string RepoPath, IReadOnlyList<
 /// window of the worker would leave quota unused at its reset.
 /// </summary>
 public sealed record QuotaSignal(string Worker, double UsedPercent, string Window, DateTimeOffset? ResetsAt,
-    double? Paced = null, bool UnderPace = false)
+    double? Paced = null, bool UnderPace = false, double? Elapsed = null, double? HeldPoints = null)
 {
     /// <summary>What the warn and avoid levels are compared with.</summary>
     public double PacedPercent => Paced ?? UsedPercent;
