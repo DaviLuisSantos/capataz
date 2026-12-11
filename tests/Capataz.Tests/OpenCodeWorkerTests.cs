@@ -24,7 +24,13 @@ public class OpenCodeWorkerTests
         let input = '';
         process.stdin.on('data', (d) => (input += d));
         process.stdin.on('end', () => {
-          if (model.includes('limited')) {
+          const log = (service, status) => console.error('ERROR 2026-12-11T15:33:54 +1ms service=' + service +
+            ' error={"statusCode":' + status + ',"requestBodyValues":"secret prompt"}');
+          if (model.includes('retrying')) {
+            // OpenCode on a 429: logs it, retries and never exits.
+            for (let i = 0; i < 3; i++) log('llm providerID=openrouter', 429);
+            setInterval(() => {}, 1000);
+          } else if (model.includes('limited')) {
             console.error('AI_APICallError: Rate limit exceeded: free-models-per-day (status 429)');
             console.error('    at handler (provider.js:10:5)');
             process.exitCode = 1;
@@ -36,6 +42,7 @@ public class OpenCodeWorkerTests
             console.error('AI_APICallError: Unauthorized (status 401)');
             process.exitCode = 1;
           } else {
+            log('mcp key=ai-memory', 500);
             console.log('plain progress line');
             out('step_start', {});
             out('text', { text: JSON.stringify({ args, input, key: process.env.OPENROUTER_API_KEY }) });
@@ -94,7 +101,8 @@ public class OpenCodeWorkerTests
         var args = answer.GetProperty("args").EnumerateArray().Select(a => a.GetString()!).ToList();
         Assert.Equal(new[] { "run", "--format", "json", "-m", "openrouter/google/gemma:free", "--dir" }, args.Take(6).ToArray());
         Assert.Equal("--dangerously-skip-permissions", args[7]);
-        Assert.Equal(8, args.Count);
+        Assert.Equal(new[] { "--title", "capataz", "--print-logs", "--log-level", "ERROR" }, args.Skip(8).ToArray());
+        Assert.DoesNotContain(lines, l => l.Text.Contains("secret prompt"));
         var input = answer.GetProperty("input").GetString()!;
         Assert.StartsWith("Fix soma & keep \"quotes\"", input);
         Assert.Contains(WorkerPrompts.EditOnly, input);
@@ -113,6 +121,20 @@ public class OpenCodeWorkerTests
         Assert.Null(result.FailureReason);
         Assert.Contains("openrouter/c/good:free", result.FinalMessage);
         Assert.Equal(new[] { "openrouter/a/limited:free", "openrouter/b/missing:free", "openrouter/c/good:free" }, Calls(dir.Path));
+    }
+
+    [Fact]
+    public async Task A_model_that_keeps_retrying_a_rate_limit_is_stopped_and_the_next_one_runs()
+    {
+        using var dir = new TempDir("capataz-opencode-retrying");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/retrying:free", "openrouter/c/good:free"), dir.Path);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.False(result.Cancelled);
+        Assert.False(result.TimedOut);
+        Assert.Equal(new[] { "openrouter/a/retrying:free", "openrouter/c/good:free" }, Calls(dir.Path));
     }
 
     [Fact]
