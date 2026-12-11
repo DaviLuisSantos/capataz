@@ -1,5 +1,5 @@
 export class ApiError extends Error {
-  constructor(message: string, public status: number) {
+  constructor(message: string, public status: number, public body: string = '') {
     super(message);
   }
 }
@@ -9,7 +9,10 @@ function messageOf(status: number, text: string): string {
   try {
     const j = JSON.parse(text);
     if (j.detail) return String(j.detail);
-    if (j.errors) return Object.values(j.errors as Record<string, string[] | string>).map((v) => [].concat(v as never).join(', ')).join('; ');
+    if (j.errors) {
+      return Object.entries(j.errors as Record<string, string[] | string>)
+        .map(([k, v]) => `${k ? k + ': ' : ''}${[].concat(v as never).join(', ')}`).join('; ');
+    }
     if (j.title) return String(j.title);
   } catch {
     /* not JSON */
@@ -20,7 +23,8 @@ function messageOf(status: number, text: string): string {
 export async function api(path: string, init?: RequestInit): Promise<Response> {
   const r = await fetch(path, init);
   if (r.ok) return r;
-  throw new ApiError(messageOf(r.status, await r.text()), r.status);
+  const text = await r.text();
+  throw new ApiError(messageOf(r.status, text), r.status, text);
 }
 
 export async function getJson<T>(path: string): Promise<T> {

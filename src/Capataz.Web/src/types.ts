@@ -449,6 +449,6 @@ export interface MachineCapabilities {
 }
 
 export interface ApplyResult {
-  status: 'restarting' | 'waiting' | string;
+  status: 'restarting' | 'waiting' | 'launch_failed' | string;
   runningJobs: number;
 }
