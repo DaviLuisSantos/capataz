@@ -7,7 +7,7 @@ import {
 } from './fmt';
 import {
   announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, isDiscarded, isMerged, jobData, mergeJob, planWorkers,
-  resumeJob, setPlanWorker, syncJobBase, workers,
+  projectInfo, resumeJob, setPlanWorker, setProjectAutoMerge, syncJobBase, workers,
 } from './store';
 import type { JobBaseSyncResult, JobState, JobSummary, MergeResponse, PlanChoice, SubtaskState, Tone } from './types';
 import { Dot, Elapsed, Icon } from './ui';
@@ -674,6 +674,7 @@ interface FinalProps {
 
 function FinalCard({ j, merge, sync, executing, discardErr, onDiff, onSync, onExecutePlan, onAdjustPlan, onMerge, onDiscard, onCancel, onResume, onRetryWithPlan, onEditPrompt }: FinalProps) {
   const [branchCopied, setBranchCopied] = useState(false);
+  const [autoMergeBusy, setAutoMergeBusy] = useState(false);
   const cost = usd4(j.estimatedCostUsd);
   const time = dur(j.durationMs);
 
@@ -721,6 +722,7 @@ function FinalCard({ j, merge, sync, executing, discardErr, onDiff, onSync, onEx
     }
     const files = unique(j.subtasks.flatMap((s) => s.files));
     const merged = j.merged || isMerged(j.id) || merge?.res?.status === 'merged';
+    const autoMergeOn = !!projectInfo(j.repoPath)?.autoMerge;
     const warn = limited || !!j.unverified || !!j.partial;
     const title = j.partial ? 'Entregue parcialmente' : limited ? 'Entregue com aviso' : j.unverified ? 'Concluído sem verificação' : 'Entregue';
     const mt = merge?.res ? mergeText(merge.res) : null;
@@ -747,12 +749,25 @@ function FinalCard({ j, merge, sync, executing, discardErr, onDiff, onSync, onEx
         </div>
         <div class="card-meta">{merged ? 'Sua branch recebeu este pedido.' : 'Sua branch não foi tocada. O merge junta com git merge --no-ff.'}</div>
         {!merged && j.autoMerge && <div class="card-meta t-warn">Merge automático não feito. {j.autoMerge.message}</div>}
+        {!merged && !j.autoMerge && autoMergeOn && <div class="card-meta">Merge automático ativado para os próximos pedidos.</div>}
         <div class="row-btns">
           <button type="button" class="btn" onClick={onDiff}>Ver diff</button>
           {!merged && (
             <>
               <button type="button" class="btn" disabled={!!sync?.busy || !!j.syncing} onClick={onSync}>{sync?.busy || j.syncing ? 'Sincronizando…' : 'Atualizar base'}</button>
               <button type="button" class="btn btn-green" disabled={!!merge?.busy} onClick={onMerge}>{merge?.busy ? 'Juntando…' : 'Merge'}</button>
+              {!autoMergeOn && (
+                <button type="button" class="btn" disabled={autoMergeBusy}
+                  title="Ativa o merge automático para os próximos pedidos deste projeto (quando os testes passarem e a entrega estiver completa)"
+                  onClick={async () => {
+                    setAutoMergeBusy(true);
+                    try { await setProjectAutoMerge(j.repoPath, true); }
+                    catch (e) { announce((e as Error).message); }
+                    finally { setAutoMergeBusy(false); }
+                  }}>
+                  {autoMergeBusy ? 'Ativando…' : 'Ativar merge automático'}
+                </button>
+              )}
             </>
           )}
           <button type="button" class="btn" onClick={onDiscard}>Descartar</button>
