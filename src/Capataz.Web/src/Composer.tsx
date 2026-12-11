@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { clip, dur, plural, tokensLabel, upstreamLabel, usd4, workerShort } from './fmt';
 import {
-  CMDS, activeProject, announce, checkRemote, drafts, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList,
-  setProjectAutoMerge, workers, type QueuedPrompt,
+  CMDS, activeProject, checkRemote, drafts, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList,
+  workers, type QueuedPrompt,
 } from './store';
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
-import { Icon } from './ui';
+import { Icon, MenuPill, startPointerResize } from './ui';
 
 const REMOTE_DEBOUNCE_MS = 30_000;
 
@@ -39,10 +39,11 @@ export function Composer({
   queued, onEditQueued, onClearQueued, onPickProject,
 }: Props) {
   const ta = useRef<HTMLTextAreaElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const [idx, setIdx] = useState(0);
   const [slashOff, setSlashOff] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [autoMergeBusy, setAutoMergeBusy] = useState(false);
+  const [manualH, setManualH] = useState<number | null>(null);
 
   const m = /^\/([^\s]*)$/.exec(value);
   const items = m && !slashOff ? CMDS.filter((c) => c.name.startsWith(m[1].toLowerCase())) : [];
@@ -52,9 +53,19 @@ export function Composer({
   useEffect(() => {
     const n = ta.current;
     if (!n) return;
+    if (manualH != null) { n.style.height = manualH + 'px'; return; }
     n.style.height = 'auto';
-    n.style.height = Math.min(n.scrollHeight, 200) + 'px';
-  }, [value]);
+    n.style.height = Math.min(n.scrollHeight, Math.min(window.innerHeight * 0.38, 340)) + 'px';
+  }, [value, manualH]);
+
+  const onComposerResize = (e: PointerEvent) => {
+    const cur = manualH ?? ta.current?.getBoundingClientRect().height ?? 60;
+    startPointerResize(e, {
+      axis: 'y', initial: cur, min: 48, max: Math.min(window.innerHeight * 0.38, 340),
+      invert: true, dragTarget: boxRef.current,
+      onMove: (h) => setManualH(h), onReset: () => setManualH(null),
+    });
+  };
 
   useEffect(() => { if (!thread) ta.current?.focus(); }, [k]);
 
@@ -106,11 +117,12 @@ export function Composer({
   else if (thread) placeholder = 'Continue esta sessão: peça o próximo ajuste. Enter envia, / mostra os comandos';
 
   const workerList = workers.value;
-  const workerOpts: [WorkerChoice, string][] = [
-    ['auto', 'executor: auto'],
-    ...workerList.map((w): [WorkerChoice, string] => [
+  const workerOpts: [WorkerChoice, string, string?][] = [
+    ['auto', 'executor: auto', 'O Capataz escolhe o executor'],
+    ...workerList.map((w): [WorkerChoice, string, string?] => [
       w.name,
       `${workerShort(w.name)}${w.billing === 'money' ? ' ($)' : ''}${w.healthy === false ? ' (indisponível)' : ''}`,
+      `${w.description} (${w.billing === 'money' ? 'pago por uso' : 'assinatura'})`,
     ]),
   ];
   if (worker !== 'auto' && !workerList.some((w) => w.name === worker)) {
@@ -148,53 +160,40 @@ export function Composer({
           {onClearQueued && <button type="button" class="link-btn t-bad" onClick={onClearQueued}>Cancelar</button>}
         </div>
       )}
-      <div class="composer">
+      <div class="composer" ref={boxRef}>
+        <div class="composer-resizer" role="separator" aria-orientation="horizontal" aria-label="Redimensionar caixa de texto"
+          title="Arraste para redimensionar a caixa de texto · duplo-clique restaura o tamanho automático"
+          onPointerDown={onComposerResize} />
         <label class="sr-only" for={`ta-${k}`}>Pedido</label>
         <textarea id={`ta-${k}`} ref={ta} rows={1} value={value} placeholder={placeholder} spellcheck={false}
           aria-expanded={open} onKeyDown={onKey} onFocus={() => askRemote(true)}
           onInput={(e) => { setSlashOff(false); setIdx(0); onValue(e.currentTarget.value); }} />
         <div class="composer-row">
+          <div class="composer-controls">
           {thread ? (
             <span class="pill" title={projectPath ?? ''}><Icon name="folder" size={13} /> {info?.name ?? projectPath?.split(/[\\/]/).pop()}</span>
           ) : (
-            <select class="pill select" aria-label="Projeto desta sessão" value={projectPath ?? ''}
-              onChange={(e) => {
-                if (e.currentTarget.value === '__add') {
-                  e.currentTarget.value = projectPath ?? '';
-                  openPicker(onPickProject);
-                } else onPickProject(e.currentTarget.value);
-              }}>
-              {!projectPath && <option value="">Escolher projeto…</option>}
-              {projectList.value.map((p) => <option key={p.path} value={p.path}>{p.name}</option>)}
-              <option value="__add">+ Adicionar pasta…</option>
-            </select>
+            <MenuPill label="Projeto desta sessão" value={projectPath ?? ''} placeholder="Escolher projeto…"
+              options={[
+                ...projectList.value.map((p) => ({ value: p.path, label: p.name })),
+                { value: '__add', label: '+ Adicionar pasta…' },
+              ]}
+              onChange={(v) => {
+                if (v === '__add') openPicker(onPickProject);
+                else onPickProject(v);
+              }} />
           )}
           <Choice label="Modo do pedido" value={mode} onChange={onMode}
             title={mode === 'read' ? 'Só responde, sem alterar arquivos' : mode === 'change' ? 'O pedido altera arquivos' : 'O Capataz decide se o pedido só lê ou altera'}
-            options={[['auto', 'modo: auto'], ['read', 'só leitura'], ['change', 'alterar']]} />
+            options={[['auto', 'modo: auto', 'O Capataz decide se só lê ou altera'], ['read', 'só leitura', 'Sem alterar arquivos'], ['change', 'alterar', 'O pedido altera arquivos']]} />
           <Choice<PlanChoice> label="Plano" value={mode === 'read' ? 'auto' : plan} onChange={onPlan} disabled={mode === 'read'}
             title={mode === 'read' ? 'Leitura não usa essa escolha' : plan === 'plan-only' ? 'O Claude monta um plano e aguarda sua aprovação antes de executar' : plan === 'plan' ? 'O Claude monta um plano e já executa em seguida' : plan === 'direct' ? 'Execução direta, sem plano (mais barato)' : 'O Capataz decide se há plano'}
-            options={[['auto', 'plano: auto'], ['plan-only', 'só planejar'], ['plan', 'planejar e executar'], ['direct', 'sem plano']]} />
+            options={[['auto', 'plano: auto', 'O Capataz decide se há plano'], ['plan-only', 'só planejar', 'Aguarda sua aprovação antes de executar'], ['plan', 'planejar e executar', 'Monta o plano e já executa em seguida'], ['direct', 'sem plano', 'Execução direta, sem plano (mais barato)']]} />
           <Choice<WorkerChoice> label="Executor" value={worker} onChange={onWorker}
             title={workerTitle}
             options={workerOpts} />
-          {mode !== 'read' && info && !info.testCommand && info.isRepo && <span class="pill warn" title="Sem comando de teste: o pedido termina sem verificação">sem testes</span>}
+          {mode !== 'read' && info && !info.testCommand && info.isRepo && <span class="composer-hint" title="Sem comando de teste: o pedido termina sem verificação">sem testes</span>}
           {info && !info.isRepo && <span class="pill bad">não é um repositório git</span>}
-          {mode !== 'read' && projectPath && info?.isRepo !== false && (
-            <button type="button" class={`pill select${info?.autoMerge ? ' on' : ''}`}
-              aria-pressed={!!info?.autoMerge} disabled={autoMergeBusy}
-              title={info?.autoMerge
-                ? 'Merge automático ativado neste projeto (faz merge ao concluir com testes passando e entrega completa). Clique para desativar.'
-                : 'Merge automático desativado (você precisa clicar em Merge ao terminar). Clique para ativar neste projeto.'}
-              onClick={async () => {
-                setAutoMergeBusy(true);
-                try { await setProjectAutoMerge(projectPath, !info?.autoMerge); }
-                catch (e) { announce((e as Error).message); }
-                finally { setAutoMergeBusy(false); }
-              }}>
-              merge: {info?.autoMerge ? 'auto' : 'manual'}
-            </button>
-          )}
           {onOptions && (
             <button type="button" class={`pill select${optionsOn ? ' on' : ''}`} aria-expanded={moreOpen}
               title="Corrida entre famílias de modelo, teste de reprodução, modelo e esforço"
@@ -202,7 +201,7 @@ export function Composer({
               opções{optionsOn ? ' •' : ''}
             </button>
           )}
-          <span class="grow" />
+          </div>
           <button type="button" class={`send${willQueue ? ' queue' : ''}`}
             title={willQueue ? 'Enfileirar mensagem para enviar ao terminar' : 'Enviar'}
             aria-label={willQueue ? 'Enfileirar mensagem' : 'Enviar'}
@@ -212,14 +211,17 @@ export function Composer({
         </div>
         {onOptions && moreOpen && (
           <div class="composer-row" role="group" aria-label="Opções do pedido">
-            <select class={`pill select${options.race ? ' on' : ''}`} aria-label="Corrida entre modelos" disabled={raceBlocked || !!options.model?.trim()}
+            <MenuPill label="Corrida entre modelos" disabled={raceBlocked || !!options.model?.trim()}
+              className={options.race ? 'on' : undefined}
               title={raceBlocked ? 'A corrida não planeja: use plano automático ou sem plano, e um pedido que altera arquivos'
                 : options.model?.trim() ? 'A corrida escolhe os modelos: tire o modelo fixo' : 'Roda o pedido em 2 ou 3 famílias de modelo ao mesmo tempo e fica com a melhor'}
-              value={String(options.race ?? 0)} onChange={(e) => onOptions({ race: Number(e.currentTarget.value) })}>
-              <option value="0">corrida: não</option>
-              <option value="2">corrida de 2</option>
-              <option value="3">corrida de 3</option>
-            </select>
+              value={String(options.race ?? 0)}
+              options={[
+                { value: '0', label: 'corrida: não' },
+                { value: '2', label: 'corrida de 2', hint: 'Duas famílias de modelo em paralelo; fica a melhor' },
+                { value: '3', label: 'corrida de 3', hint: 'Três famílias de modelo em paralelo; fica a melhor' },
+              ]}
+              onChange={(v) => onOptions({ race: Number(v) })} />
             <button type="button" class={`pill select${options.reproTest ? ' on' : ''}`} aria-pressed={!!options.reproTest} disabled={mode === 'read'}
               title="Primeiro escreve um teste que reproduz o problema e confere que ele falha antes da correção"
               onClick={() => onOptions({ reproTest: !options.reproTest })}>
@@ -241,13 +243,13 @@ export function Composer({
 
 /** A pill-shaped selector; highlighted when the choice is not "auto". */
 function Choice<T extends string>({ label, title, value, options, onChange, disabled }: {
-  label: string; title: string; value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean;
+  label: string; title: string; value: T; options: readonly (readonly [T, string, string?])[]; onChange: (v: T) => void; disabled?: boolean;
 }) {
   return (
-    <select class={`pill select${value !== 'auto' ? ' on' : ''}`} aria-label={label} title={title} value={value} disabled={disabled}
-      onChange={(e) => onChange(e.currentTarget.value as T)}>
-      {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
-    </select>
+    <MenuPill<T> label={label} title={title} value={value} disabled={disabled}
+      className={value !== 'auto' ? 'on' : undefined}
+      options={options.map(([v, text, hint]) => ({ value: v, label: text, hint }))}
+      onChange={onChange} />
   );
 }
 
