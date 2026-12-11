@@ -2,7 +2,7 @@ namespace Capataz.Core.Workers;
 
 /// <summary>
 /// An Antigravity profile runs as an ACP worker over <c>agy acp</c>, the integration Google supports for third-party
-/// apps. Capataz no longer wraps <c>agy -p</c> or reads <c>agy usage</c>, which Google does not support on consumer plans.
+/// apps. Capataz no longer wraps <c>agy -p</c>.
 /// </summary>
 public static class AntigravityAcp
 {
