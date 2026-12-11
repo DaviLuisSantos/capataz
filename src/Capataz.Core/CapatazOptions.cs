@@ -47,6 +47,9 @@ public sealed class CapatazOptions
     /// <summary>Limits MaxConcurrency at startup to what the free RAM supports.</summary>
     public bool AutoConcurrency { get; set; } = true;
 
+    /// <summary>Seconds between recalculations of the limit while running, with AutoConcurrency on; 0 = only at startup.</summary>
+    public int ConcurrencyRecheckSeconds { get; set; } = 30;
+
     /// <summary>RAM (MB) kept free for the system when AutoConcurrency is on.</summary>
     public long ConcurrencyReserveMb { get; set; } = 2048;
 

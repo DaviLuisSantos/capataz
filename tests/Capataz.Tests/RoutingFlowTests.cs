@@ -115,7 +115,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Add the thing" });
 
         Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        Assert.Equal(["dsh", "codex", "claude"], Real(Assert.Single(_router.Requests).Candidates));
+        Assert.Equal(["dsh", "gemini", "codex", "claude"], Real(Assert.Single(_router.Requests).Candidates));
         Assert.True(_router.Requests[0].AutoWorkers);
         Assert.Equal(["codex"], job.AllowedWorkers);
         Assert.True(job.SkipPlan);
@@ -156,7 +156,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Do the broad thing" });
 
         Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        Assert.Equal(["dsh", "codex"], Real(job.AllowedWorkers));
+        Assert.Equal(["dsh", "gemini", "codex"], Real(job.AllowedWorkers));
         Assert.False(job.SkipPlan);
         Assert.False(job.EscalateOnFailure);
         Assert.Equal(1, _factory.Lead.Calls);
@@ -171,7 +171,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
 
         var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Look at it", skipPlan = false });
 
-        Assert.Equal(["dsh", "codex"], Real(Assert.Single(_router.Requests).Candidates));
+        Assert.Equal(["dsh", "gemini", "codex"], Real(Assert.Single(_router.Requests).Candidates));
         Assert.False(job.Question);
         Assert.False(job.SkipPlan);
         Assert.True(job.Decision!.Plan);
@@ -249,7 +249,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         Assert.Equal(["claude"], failed.AllowedWorkers);
         Assert.NotNull(failed.EscalatedTo);
         var next = await client.WaitForJobTerminalAsync(failed.EscalatedTo!);
-        Assert.Equal(["dsh", "codex"], Real(next.AllowedWorkers));
+        Assert.Equal(["dsh", "gemini", "codex"], Real(next.AllowedWorkers));
         Assert.False(next.SkipPlan);
         Assert.Equal("dsh", next.Decision!.Worker);
         Assert.Null(next.Decision.Model);
@@ -358,7 +358,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         _router.Handler = _ => Route("codex");
         var next = await RunAsync(client, new { prompt = "Add more", continuesFrom = first.Id });
 
-        Assert.Equal(["dsh", "codex", "claude"], Real(_router.Requests[1].Candidates));
+        Assert.Equal(["dsh", "gemini", "codex", "claude"], Real(_router.Requests[1].Candidates));
         Assert.Equal(["codex"], next.AllowedWorkers);
         Assert.Equal(first.IntegrationBranch, next.BaseRef);
     }

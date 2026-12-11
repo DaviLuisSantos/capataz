@@ -31,6 +31,38 @@ public class ConcurrencyPlannerTests
     public void Unknown_ram_keeps_configured_value()
         => Assert.Equal(4, ConcurrencyPlanner.Decide(4, true, null, 2048, 1536));
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(6)]
+    [InlineData(16)]
+    public void Running_with_no_active_workers_matches_startup_decision(long freeGb)
+        => Assert.Equal(
+            ConcurrencyPlanner.Decide(4, true, freeGb * Gb, 2048, 1536),
+            ConcurrencyPlanner.DecideRunning(4, true, freeGb * Gb, 2048, 1536, 0));
+
+    [Fact]
+    public void Running_does_not_count_active_workers_ram_against_the_limit()
+        // 3 GB free + 3 workers * 1536 MB - 2 GB reserve = 5632 MB / 1536 = 3
+        => Assert.Equal(3, ConcurrencyPlanner.DecideRunning(4, true, 3 * Gb, 2048, 1536, 3));
+
+    [Fact]
+    public void Running_never_exceeds_configured_value()
+        => Assert.Equal(4, ConcurrencyPlanner.DecideRunning(4, true, 16 * Gb, 2048, 1536, 4));
+
+    [Fact]
+    public void Running_never_goes_below_one()
+    {
+        Assert.Equal(1, ConcurrencyPlanner.DecideRunning(4, true, 0, 2048, 1536, 0));
+        Assert.Equal(1, ConcurrencyPlanner.DecideRunning(0, true, 16 * Gb, 2048, 1536, 0));
+    }
+
+    [Fact]
+    public void Running_with_auto_off_or_unknown_ram_keeps_configured_value()
+    {
+        Assert.Equal(4, ConcurrencyPlanner.DecideRunning(4, false, 1 * Gb, 2048, 1536, 2));
+        Assert.Equal(4, ConcurrencyPlanner.DecideRunning(4, true, null, 2048, 1536, 2));
+    }
+
     [Fact]
     public void Available_memory_is_positive_on_supported_platforms()
     {
