@@ -174,7 +174,7 @@ internal sealed class MainForm : Form
     protected override async void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        DesktopTheme.ApplyTitleBar(Handle, _theme.Dark);
+        DesktopTheme.ApplyTitleBar(Handle, _theme);
         RegisterHotkey();
         await StartAsync();
     }
@@ -475,7 +475,7 @@ internal sealed class MainForm : Form
         _status.ApplyTheme(theme);
         _banner.ApplyTheme(theme);
         if (!_webBroken) _web.DefaultBackgroundColor = theme.Background;
-        if (IsHandleCreated) DesktopTheme.ApplyTitleBar(Handle, theme.Dark);
+        if (IsHandleCreated) DesktopTheme.ApplyTitleBar(Handle, theme);
     }
 
     private bool IsOwnOrigin(string uri) =>
