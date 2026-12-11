@@ -543,7 +543,12 @@ work of the thread does not go along. Otherwise it is left for you. The job reco
 (event `job.automerge`).
 
 **Carrying out a plan.** A follow-up such as "agora execute o plano" is sent to the lead, unless the request sets
-`skipPlan` or `question`. A continuation also takes the project's test and build commands when it has none to inherit.
+`skipPlan` or `question`. So is a short go-ahead that points back at the previous answer ("pode fazer as 3", "faz
+tudo", "vai com o recomendado") when that answer lists at least 3 numbered steps, phases or waves. Such a job has
+`executesPlan: true`, and its lead plans in parallel waves instead of using the fewest subtasks: it covers every step of
+the plan, splits phases by disjoint files (up to 5 subtasks per wave, a longest chain of 3), puts shared contracts in a
+first subtask and the registration files (DI, routes, project files) in one final integration subtask. A continuation
+also takes the project's test and build commands when it has none to inherit.
 
 **Interactive CLI.** `capataz` with no arguments in a terminal opens a session (it starts the server in the
 background if needed and uses the folder's `.capataz.json` or detected commands). Text without `/` creates a job;

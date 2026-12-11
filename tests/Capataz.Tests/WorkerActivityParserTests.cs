@@ -18,7 +18,7 @@ public class WorkerActivityParserTests
             .OfType<WorkerActivity>()
             .ToList();
 
-        Assert.Equal(new WorkerActivity(1, "glob", "**/*.cs", null, null), Assert.Single(activities));
+        Assert.Equal(new WorkerActivity(1, "glob", "**/*.cs", null, null), Assert.Single(activities) with { Input = null });
     }
 
     [Fact]
@@ -30,7 +30,7 @@ public class WorkerActivityParserTests
         Assert.Null(parser.Feed(call)!.Step);
         Assert.Null(parser.Feed("""{"type":"status","phase":"step_start","turn":1,"step":12}"""));
         Assert.Null(parser.Feed("""{"type":"status","phase":"step_end","turn":1,"step":13}"""));
-        Assert.Equal(new WorkerActivity(12, "read", "a.cs", null, null), parser.Feed(call));
+        Assert.Equal(new WorkerActivity(12, "read", "a.cs", null, null), parser.Feed(call)! with { Input = null });
     }
 
     [Fact]
@@ -39,9 +39,9 @@ public class WorkerActivityParserTests
         var parser = new WorkerActivityParser();
 
         Assert.Equal(new WorkerActivity(null, "grep", "TODO", "src", null),
-            parser.Feed(ToolCall("grep", new { pattern = "TODO", path = "src" })));
+            parser.Feed(ToolCall("grep", new { pattern = "TODO", path = "src" }))! with { Input = null });
         Assert.Equal(new WorkerActivity(null, "pwsh", "git log -1", null, "Shows the last commit"),
-            parser.Feed(ToolCall("pwsh", new { command = "git log -1\r\ngit status", description = "Shows the last commit" })));
+            parser.Feed(ToolCall("pwsh", new { command = "git log -1\r\ngit status", description = "Shows the last commit" }))! with { Input = null });
     }
 
     [Fact]
@@ -61,6 +61,24 @@ public class WorkerActivityParserTests
     [InlineData("""{"type":"tool_call","callId":"c1"}""")]
     public void Anything_else_is_ignored(string line) =>
         Assert.Null(new WorkerActivityParser().Feed(line));
+
+    [Fact]
+    public void Two_edits_of_one_file_with_different_text_have_different_inputs()
+    {
+        var parser = new WorkerActivityParser();
+        var first = parser.Feed(ToolCall("edit", new { file_path = "a.cs", old_string = "x", new_string = "y" }))!;
+        var second = parser.Feed(ToolCall("edit", new { file_path = "a.cs", old_string = "y", new_string = "z" }))!;
+        var again = parser.Feed(ToolCall("edit", new { file_path = "a.cs", old_string = "y", new_string = "z" }))!;
+
+        Assert.NotNull(first.Input);
+        Assert.NotEqual(first.Input, second.Input);
+        Assert.Equal(second.Input, again.Input);
+    }
+
+    [Fact]
+    public void The_input_hash_is_not_sent_to_clients() =>
+        Assert.DoesNotContain("Input", System.Text.Json.JsonSerializer.Serialize(
+            new WorkerActivity(1, "Edit", "a.cs", null, null, "abc")));
 
     [Fact]
     public void A_tool_call_without_input_keeps_the_tool_name() =>

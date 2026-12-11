@@ -83,7 +83,7 @@ public class ActivityFormatsTests
     {
         var parser = new WorkerActivityParser();
         var file = parser.Feed("""{"method":"item/started","params":{"item":{"type":"fileChange","id":"x","changes":[{"path":"b.txt","kind":"add"}]}}}""");
-        Assert.Equal(new WorkerActivity(null, "file_change", "b.txt", null, null), file);
+        Assert.Equal(new WorkerActivity(null, "file_change", "b.txt", null, null), file! with { Input = null });
         Assert.Null(parser.Feed("""{"method":"item/started","params":{"item":{"type":"agentMessage","id":"y"}}}"""));
     }
 

@@ -358,6 +358,8 @@ public class JobSchedulerTests
         Assert.False(result.Succeeded);
         Assert.Empty(result.Completed);
         Assert.Equal("subtask A failed: needs_human", result.FailureReason);
+        // The job carries the kind, so that it can be resumed.
+        Assert.Equal(JobScheduler.NeedsHuman, result.FailureKind);
         Assert.Single(h.Repair.Calls);
         var skipped = (await h.JobStreamEventsAsync(jobId)).Single(e => e.Type == JobEventTypes.SubtaskSkipped).GetPayload<SubtaskSkipped>();
         Assert.Equal(("B", "dependency A failed"), (skipped.SubtaskId, skipped.Reason));

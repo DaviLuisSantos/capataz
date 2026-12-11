@@ -21,6 +21,27 @@ public class StuckDetectorTests
     }
 
     [Fact]
+    public void Edits_of_one_file_with_different_text_are_progress_not_a_loop()
+    {
+        var detector = new StuckDetector(new StuckDetectionOptions { RepeatToolThreshold = 4 });
+
+        for (var i = 0; i < 8; i++)
+            Assert.Null(detector.FeedActivity(new WorkerActivity(i, "Edit", "src/DesktopOptions.cs", null, null, $"edit-{i}")));
+        Assert.Null(detector.TriggeredReason);
+    }
+
+    [Fact]
+    public void The_same_edit_repeated_is_still_a_loop()
+    {
+        var detector = new StuckDetector(new StuckDetectionOptions { RepeatToolThreshold = 4 });
+        var edit = new WorkerActivity(1, "Edit", "src/DesktopOptions.cs", null, null, "same");
+
+        for (var i = 0; i < 3; i++)
+            Assert.Null(detector.FeedActivity(edit));
+        Assert.NotNull(detector.FeedActivity(edit));
+    }
+
+    [Fact]
     public void Non_consecutive_tool_calls_reset_the_counter()
     {
         var detector = new StuckDetector(new StuckDetectionOptions { RepeatToolThreshold = 3 });
