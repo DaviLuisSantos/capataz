@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capataz.Core;
 using Capataz.Core.Config;
+using Capataz.Server;
 using Capataz.Tests.Support;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -11,6 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Capataz.Tests;
 
@@ -49,7 +51,7 @@ public class ConfigEndpointsTests
         private readonly CapatazFactory _root = new();
         private readonly WebApplicationFactory<Program> _factory;
 
-        public Host(bool withBase = true, string? machineExtra = null)
+        public Host(bool withBase = true, string? machineExtra = null, Action<IServiceCollection>? configureServices = null)
         {
             BasePath = Path.Combine(_files.Path, "base.json");
             var machine = new JsonObject();
@@ -66,7 +68,10 @@ public class ConfigEndpointsTests
             File.WriteAllText(MachinePath, machine.ToJsonString());
 
             _factory = _root.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-                services.AddSingleton<IStartupFilter, LocalStartupFilter>()));
+            {
+                services.AddSingleton<IStartupFilter, LocalStartupFilter>();
+                configureServices?.Invoke(services);
+            }));
             Client = _factory.CreateClient();
         }
 
@@ -189,6 +194,73 @@ public class ConfigEndpointsTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, prune.StatusCode);
         Assert.Equal(before, await File.ReadAllBytesAsync(host.MachinePath));
+    }
+
+    [Fact]
+    public async Task Remote_base_edit_and_apply_are_forbidden()
+    {
+        using var host = new Host();
+        var before = await File.ReadAllBytesAsync(host.BasePath);
+
+        var put = await host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Put, "/config/base")
+        {
+            Content = JsonContent.Create(Patch(new Dictionary<string, object?> { ["Gemini.RouterModel"] = "x" })),
+        });
+        var apply = await host.Client.PostAsync("/config/apply", null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, put.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, apply.StatusCode);
+        Assert.Equal(before, await File.ReadAllBytesAsync(host.BasePath));
+    }
+
+    [Theory]
+    [InlineData("/config/apply")]
+    [InlineData("/config/machine/prune")]
+    public async Task Cross_site_post_without_body_is_forbidden(string url)
+    {
+        using var host = new Host(machineExtra: """
+            { "Gemini": { "RouterModel": "gemini-3.8-flash" } }
+            """);
+        var before = await File.ReadAllBytesAsync(host.MachinePath);
+
+        var request = host.Local(HttpMethod.Post, url);
+        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+        var response = await host.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(before, await File.ReadAllBytesAsync(host.MachinePath));
+    }
+
+    [Fact]
+    public async Task Apply_with_failed_launch_answers_500_and_keeps_the_restart_pending()
+    {
+        using var host = new Host(configureServices: services => services.AddSingleton(sp => new ServerRestart(
+            () => 0, sp.GetRequiredService<IHostApplicationLifetime>(), (_, _) => false, TimeSpan.FromMilliseconds(10),
+            TimeSpan.FromMilliseconds(10))));
+        var put = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine",
+            Patch(new Dictionary<string, object?> { ["Gemini.RouterModel"] = "x" })));
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+
+        var response = await host.Client.SendAsync(host.Local(HttpMethod.Post, "/config/apply"));
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(CapatazJson.Options);
+        Assert.Equal("launch_failed", body.GetProperty("status").GetString());
+        Assert.True((await host.ViewAsync()).GetProperty("pendingRestart").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("same-origin")]
+    [InlineData("none")]
+    public async Task Same_origin_post_without_body_is_accepted(string site)
+    {
+        using var host = new Host();
+
+        var request = host.Local(HttpMethod.Post, "/config/machine/prune");
+        request.Headers.Add("Sec-Fetch-Site", site);
+        var response = await host.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     [Fact]

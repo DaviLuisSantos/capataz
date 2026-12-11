@@ -4,13 +4,32 @@ using Capataz.Core.Config;
 using Capataz.Core.Persistence;
 using Capataz.Server;
 
-// A replacement started by "apply" waits for the server it replaces to exit (at most 30 s) before it opens the port.
+// A replacement started by "apply" waits for the server it replaces to exit before it opens the port. The old server
+// drains its running jobs on shutdown (about 30 s), so the wait is far longer; if it still runs after that, this one
+// gives up instead of starting on a busy port.
 if (int.TryParse(Environment.GetEnvironmentVariable(ServerRestart.WaitPidVariable), out var waitPid) && waitPid > 0)
 {
+    // Not passed on to the jobs or to a later restart of this server.
+    Environment.SetEnvironmentVariable(ServerRestart.WaitPidVariable, null);
     try
     {
         using var previous = System.Diagnostics.Process.GetProcessById(waitPid);
-        previous.WaitForExit(30_000);
+        if (!previous.WaitForExit(120_000))
+        {
+            var message = $"{DateTimeOffset.Now:O} [Error] The server being replaced (pid {waitPid}) did not exit within 120 s; this replacement is not starting.";
+            Console.Error.WriteLine(message);
+            try
+            {
+                var logFile = Path.Combine(DataPaths.DefaultRoot(), "logs", "server.log");
+                Directory.CreateDirectory(Path.GetDirectoryName(logFile)!);
+                File.AppendAllText(logFile, message + Environment.NewLine);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The console line above is all that is left.
+            }
+            return 1;
+        }
     }
     catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
     {
@@ -52,7 +71,8 @@ builder.Services.AddSingleton(configLayers);
 builder.Services.AddSingleton(capabilities);
 builder.Services.AddSingleton<ConfigState>();
 builder.Services.AddSingleton(sp => new ServerRestart(
-    sp.GetRequiredService<Capataz.Core.Jobs.JobRunnerHost>(), sp.GetRequiredService<IHostApplicationLifetime>(), ServerRestart.LaunchReplacement));
+    sp.GetRequiredService<Capataz.Core.Jobs.JobRunnerHost>(), sp.GetRequiredService<IHostApplicationLifetime>(),
+    ServerRestart.LaunchReplacement, serverArgs));
 
 // A server started in the background has no console: it also logs to <DataDirectory>/logs/server.log.
 // Registered through a factory so the container disposes it and releases the file.
