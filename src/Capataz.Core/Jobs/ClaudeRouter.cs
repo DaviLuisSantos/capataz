@@ -238,7 +238,7 @@ public sealed class ClaudeRouter(
 
         var resp = await gemini.GenerateAsync(
             prompt, Schema(candidates), TimeSpan.FromSeconds(Math.Max(1, options.TimeoutSeconds)), ct,
-            model: gemini.RouterModel, googleSearch: false)
+            model: gemini.RouterModel, googleSearch: false, thinkingLevel: gemini.RouterEffort)
             .ConfigureAwait(false);
         var usage = new LeadUsage(resp.Tokens, resp.CostUsd ?? 0m, resp.DurationMs, gemini.RouterModel, false, null, GeminiSource);
         return ParseJsonDecision(resp.Content, resp.Error, usage, candidates);

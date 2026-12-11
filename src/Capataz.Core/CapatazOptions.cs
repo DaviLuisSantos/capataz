@@ -466,6 +466,12 @@ public sealed class GeminiOptions
     public string Model { get; set; } = "gemini-4-hydrogen";
     public string RouterModel { get; set; } = "gemini-3.8-flash";
     public string? CriticModel { get; set; }
+
+    /// <summary>Thinking level of router calls ("low", "medium", "high"); empty = the model's default.</summary>
+    public string? RouterEffort { get; set; } = "low";
+
+    /// <summary>Thinking level of critic calls; empty = the model's default.</summary>
+    public string? CriticEffort { get; set; } = "high";
     public string ResearchModel { get; set; } = "gemini-3.8-flash";
     public int TimeoutSeconds { get; set; } = 120;
 
