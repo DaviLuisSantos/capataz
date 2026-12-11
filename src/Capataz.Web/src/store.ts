@@ -50,6 +50,8 @@ if (typeof document !== 'undefined') document.documentElement.dataset.theme = th
 effect(() => {
   if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme.value;
   lsSet('capataz.theme', theme.value);
+  // The desktop app paints its window frame to match; in a browser there is no `webview`.
+  if (typeof window !== 'undefined') window.chrome?.webview?.postMessage({ type: 'theme', value: theme.value });
 });
 export function setTheme(t: ThemeName) { theme.value = t; }
 export function cycleTheme() {
@@ -729,8 +731,8 @@ export function openSession(key: string, side = false) {
     const i = Math.max(0, panes.value.indexOf(focused.value));
     const old = panes.value[i];
     panes.value = panes.value.map((k, n) => (n === i ? key : k));
-    // A draft that gets replaced has nothing to keep: drop its tab too.
-    if (old && isDraft(old) && old !== key) {
+    // A replaced draft with nothing typed has nothing to keep: drop its tab too.
+    if (old && isDraft(old) && old !== key && !getDraftText(old).trim()) {
       tabs.value = tabs.value.filter((k) => k !== old);
       const { [old]: _, ...rest } = drafts.value;
       drafts.value = rest;
