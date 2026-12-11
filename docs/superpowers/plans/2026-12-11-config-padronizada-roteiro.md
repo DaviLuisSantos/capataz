@@ -68,6 +68,11 @@ Abra a tela Configurações (menu lateral ou paleta de comandos) e use "Limpar r
 `%LOCALAPPDATA%\Capataz\config.json` o que já é igual à base ou à detecção. O arquivo anterior fica como
 `config.json.bak-yyyyMMdd-HHmmss`. Depois, "Aplicar" se a tela pedir reinício.
 
+Atenção: a limpeza não remove chaves legadas. Se o `config.json` tiver `Router.Provider`, `Router.Fallback`,
+`Memory.UseOllama` ou `Memory.UseOpenRouter`, elas são ignoradas quando a base define `Router.Providers` /
+`Memory.Providers`. Remova essas chaves à mão (o `capataz doctor` avisa uma linha por chave: "aviso: Router.Provider no
+config.json é ignorado; a base define Router.Providers").
+
 ## 9. Exceções que ficam na máquina
 
 Casa: só `Budget.MonthlyMoneyUsd: 25`.

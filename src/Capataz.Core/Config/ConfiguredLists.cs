@@ -6,7 +6,8 @@ namespace Capataz.Core.Config;
 
 /// <summary>
 /// The configuration binder appends configured items to a list that already has defaults. This makes every configured
-/// <c>List&lt;string&gt;</c> replace the list instead, in the options and in their sub-options and dictionaries.
+/// <c>List&lt;string&gt;</c> or <c>string[]</c> replace the list instead (an explicit <c>[]</c> too), in the options, their
+/// sub-options, dictionaries and lists of objects.
 /// </summary>
 public static class ConfiguredLists
 {
@@ -23,14 +24,24 @@ public static class ConfiguredLists
             var child = section.GetSection(property.Name);
             var type = property.PropertyType;
 
-            if (type == typeof(List<string>))
+            if (type == typeof(List<string>) || type == typeof(string[]))
             {
-                if (!property.CanWrite)
+                var replacement = Items(child) ?? (IsEmptyList(section, child) ? new List<string>() : null);
+                if (replacement is null)
                     continue;
-                if (Items(child) is { Count: > 0 } items)
-                    property.SetValue(target, items);
-                else if (IsEmptyList(section, child))
-                    property.SetValue(target, new List<string>());
+                if (type == typeof(string[]))
+                {
+                    if (property.CanWrite)
+                        property.SetValue(target, replacement.ToArray());
+                }
+                else if (property.CanWrite)
+                    property.SetValue(target, replacement);
+                else if (property.GetValue(target) is List<string> existing)
+                {
+                    // A get-only list: replace its content in place.
+                    existing.Clear();
+                    existing.AddRange(replacement);
+                }
                 continue;
             }
             if (!child.GetChildren().Any() || property.GetValue(target) is not { } value)
@@ -41,6 +52,21 @@ public static class ConfiguredLists
                 {
                     if (entry.Key is string key && entry.Value is { } item && IsOptionsType(item.GetType()))
                         Apply(item, child.GetSection(key), depth + 1);
+                }
+            }
+            else if (value is IList list && type.IsGenericType && IsOptionsType(type.GetGenericArguments()[0]))
+            {
+                // Lists of objects (e.g. Notifiers[].Events): element i is matched with section i. Limitation: only when
+                // the bound list and the configuration have the same number of items, which is the case when the list had
+                // no code defaults; otherwise the pairing is ambiguous and the elements are left as the binder made them.
+                var elements = child.GetChildren().ToList();
+                if (elements.Count == list.Count)
+                {
+                    for (var i = 0; i < list.Count; i++)
+                    {
+                        if (list[i] is { } element && IsOptionsType(element.GetType()))
+                            Apply(element, elements[i], depth + 1);
+                    }
                 }
             }
             else if (IsOptionsType(type))
