@@ -261,9 +261,16 @@ public sealed class WorkerCatalog(
         if (health is not null && !health.IsAvailable(entry.Name))
             return WorkerExclusions.CircuitOpen;
 
-        if (entry.QuotaSource is { } source
-            && (QuotaOf(quotas, entry.Name) ?? QuotaOf(quotas, source)) >= options.Value.Router.AvoidAtPercent)
-            return WorkerExclusions.Quota;
+        if (entry.QuotaSource is { } source)
+        {
+            var router = options.Value.Router;
+            if ((QuotaOf(quotas, entry.Name) ?? QuotaOf(quotas, source)) >= router.AvoidAtPercent)
+                return WorkerExclusions.Quota;
+            // The pace credit never lets a nearly empty window through: the real use decides here.
+            if (router.MinRemainingPercent > 0
+                && (UsedOf(quotas, entry.Name) ?? UsedOf(quotas, source)) >= 100 - router.MinRemainingPercent)
+                return WorkerExclusions.Quota;
+        }
 
         if (status is null)
             return null;
@@ -278,6 +285,11 @@ public sealed class WorkerCatalog(
     private static double? QuotaOf(IReadOnlyList<QuotaSignal> quotas, string name) => quotas
         .Where(q => string.Equals(q.Worker, name, StringComparison.OrdinalIgnoreCase))
         .Max(q => (double?)q.PacedPercent);
+
+    /// <summary>Highest real (not paced) usage reported under the name; null without a signal.</summary>
+    private static double? UsedOf(IReadOnlyList<QuotaSignal> quotas, string name) => quotas
+        .Where(q => string.Equals(q.Worker, name, StringComparison.OrdinalIgnoreCase))
+        .Max(q => (double?)q.UsedPercent);
 
     /// <summary>Quotas do not depend on a repository; failing to read them excludes nobody.</summary>
     private async Task<IReadOnlyList<QuotaSignal>> ReadQuotasAsync(CancellationToken ct)

@@ -91,6 +91,23 @@ public class WorkerCatalogTests
     }
 
     [Fact]
+    public async Task PaceCreditNeverLetsANearlyEmptyWindowThrough()
+    {
+        // 92% really used, but 73% of the week gone: the pace credit brings it to 87, under the avoid level of 88.
+        var options = new CapatazOptions { Router = { AvoidAtPercent = 88 } };
+        var pacedDown = new QuotaSignal("codex", 92.1, "week", null, 87.0);
+        var catalog = Catalog(options, new Signals(pacedDown));
+
+        var result = await Eligible(catalog, ["codex", "dsh"]);
+
+        Assert.Equal([new WorkerExclusion("codex", WorkerExclusions.Quota)], result.Excluded);
+
+        options.Router.MinRemainingPercent = 0;
+        var off = await Eligible(Catalog(options, new Signals(pacedDown)), ["codex", "dsh"]);
+        Assert.Contains(off.Eligible, w => w.Name == "codex");
+    }
+
+    [Fact]
     public async Task QuotaFollowsTheQuotaSource()
     {
         var options = new CapatazOptions { Workers = { ["other"] = new WorkerEntryOptions { QuotaSource = "codex" } } };
