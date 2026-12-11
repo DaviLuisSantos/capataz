@@ -186,7 +186,7 @@ function ProjectItem({ p, panel, setPanel }: { p: ProjectEntry; panel: Panel; se
           <button type="button" class="icon-btn" title="Mover para um grupo" aria-label={`Mover ${p.name} para um grupo`}
             aria-expanded={shown === 'group'} onClick={() => flip('group')}><Icon name="move" size={14} /></button>
         )}
-        <button type="button" class="icon-btn" title="Comandos de build e teste" aria-label={`Comandos de ${p.name}`}
+        <button type="button" class="icon-btn" title="Comandos de build, teste e merge automático" aria-label={`Comandos de ${p.name}`}
           onClick={() => { ensureProject(p.path); flip('commands'); }}><Icon name="gear" size={14} /></button>
         <button type="button" class="icon-btn" title="Nova sessão neste projeto" aria-label={`Nova sessão em ${p.name}`}
           onClick={() => { activeProject.value = p.path; newSession(p.path); sideOpen.value = false; }}><Icon name="plus" size={14} /></button>
