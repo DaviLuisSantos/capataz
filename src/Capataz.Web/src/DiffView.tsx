@@ -3,11 +3,11 @@ import { buildSideBySide, mergeText, parseDiff } from './derive';
 import { clip, plural } from './fmt';
 import { fileExt, highlightLine } from './highlight';
 import {
-  activeDiff, announce, closeDiff, dialog, discardJob, fetchDiff, getDraftText, isDiscarded, isMerged,
-  jobData, liveSummary, mergeJob, openSession, setDraftText, syncJobBase, threadOfJob,
+  activeDiff, announce, closeDiff, dialog, diffSidebarWidth, discardJob, fetchDiff, getDraftText, isDiscarded, isMerged,
+  jobData, liveSummary, mergeJob, openSession, setDiffSidebarWidth, setDraftText, syncJobBase, threadOfJob,
 } from './store';
 import type { DiffFile, DiffLine } from './types';
-import { Icon } from './ui';
+import { Icon, startPointerResize } from './ui';
 
 type Load = { state: 'loading' } | { state: 'error'; msg: string } | { state: 'ready'; raw: string; files: DiffFile[] };
 type ViewMode = 'unified' | 'split';
@@ -42,6 +42,9 @@ function DiffModal({ paneKey, id }: { paneKey: string; id: string }) {
   const [mode, setMode] = useState<ViewMode>(() => {
     try { return localStorage.getItem('capataz.diffMode') === 'split' ? 'split' : 'unified'; } catch { return 'unified'; }
   });
+  const [stacked, setStacked] = useState(
+    () => typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 780px)').matches,
+  );
   const closeRef = useRef<HTMLButtonElement>(null);
   const prevFocus = useRef<Element | null>(null);
 
@@ -53,6 +56,27 @@ function DiffModal({ paneKey, id }: { paneKey: string; id: string }) {
   const setViewMode = (m: ViewMode) => {
     setMode(m);
     try { localStorage.setItem('capataz.diffMode', m); } catch { /* ignore */ }
+  };
+
+  useEffect(() => {
+    const mq = window.matchMedia?.('(max-width: 780px)');
+    if (!mq) return;
+    const onChange = () => setStacked(mq.matches);
+    onChange();
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  const startDiffResize = (e: PointerEvent) => {
+    startPointerResize(e, {
+      axis: 'x',
+      initial: diffSidebarWidth.value,
+      min: 200,
+      max: 480,
+      onMove: setDiffSidebarWidth,
+      onReset: () => setDiffSidebarWidth(268),
+      dragTarget: (e.currentTarget as HTMLElement | null)?.closest('.diff-body') ?? null,
+    });
   };
 
   useEffect(() => {
@@ -175,7 +199,8 @@ function DiffModal({ paneKey, id }: { paneKey: string; id: string }) {
 
     body = (
       <>
-        <aside class="diff-sidebar" aria-label="Arquivos alterados">
+        <aside class="diff-sidebar" aria-label="Arquivos alterados"
+          style={stacked ? undefined : { width: `${diffSidebarWidth.value}px` }}>
           <div class="diff-filter">
             <input class="field" value={filter} placeholder="Filtrar arquivos…" aria-label="Filtrar arquivos no diff"
               onInput={(e) => { setFilter(e.currentTarget.value); setSel(0); }} />
@@ -207,6 +232,13 @@ function DiffModal({ paneKey, id }: { paneKey: string; id: string }) {
             ))}
           </div>
         </aside>
+
+        {!stacked && (
+          <div class="diff-resizer" role="separator" aria-orientation="vertical"
+            aria-label="Redimensionar lista de arquivos" title="Arraste para redimensionar; duplo-clique restaura 268px"
+            style={{ width: '5px', flex: 'none', cursor: 'col-resize', touchAction: 'none' }}
+            onPointerDown={startDiffResize} />
+        )}
 
         <div class="diff-main" tabIndex={0} aria-label={curFile ? `Alterações de ${curFile.name}` : 'Alterações'}>
           {!curFile ? (
