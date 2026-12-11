@@ -27,14 +27,8 @@ public static class ServiceCollectionExtensions
         // The interrupt grace is process-wide: applied as soon as the options are first resolved.
         services.PostConfigure<CapatazOptions>(o =>
             Capataz.Core.Processes.ProcessRunner.InterruptGrace = TimeSpan.FromSeconds(Math.Max(0, o.InterruptGraceSeconds)));
-        // The binder appends to a list that has defaults: a configured model list replaces them instead.
-        services.PostConfigure<CapatazOptions>(o =>
-        {
-            if (ConfiguredList(configuration, "OpenRouter:Models") is { } openRouterModels)
-                o.OpenRouter.Models = openRouterModels;
-            if (ConfiguredList(configuration, "OpenCode:Models") is { } openCodeModels)
-                o.OpenCode.Models = openCodeModels;
-        });
+        // The binder appends to a list that has defaults: every configured list replaces them instead.
+        services.PostConfigure<CapatazOptions>(o => ConfiguredLists.Apply(o, configuration.GetSection(CapatazOptions.Section)));
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(sp =>
             new DataPaths(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DataDirectory ?? DataPaths.DefaultRoot()));
@@ -431,9 +425,6 @@ public static class ServiceCollectionExtensions
             : [];
 
     /// <summary>The list the configuration sets under the Capataz section; null when it sets none.</summary>
-    private static List<string>? ConfiguredList(IConfiguration configuration, string key) =>
-        configuration.GetSection($"{CapatazOptions.Section}:{key}").Get<List<string>>() is { Count: > 0 } list ? list : null;
-
     /// <summary>The lead for a provider name ("claude", "codex", "dsh" or "gemini"); null for an unknown name.</summary>
     private static ILead? CreateLead(
         IOptions<CapatazOptions> options, string? provider, RateLimitTelemetry? telemetry = null, IGeminiClient? gemini = null)

@@ -24,6 +24,9 @@ export const BOARD_HASH = '#/quadro';
 /** The statistics or board screen is shown instead of the sessions. Read from the address at load, before anything rewrites it. */
 export const statsOpen = signal(location.hash === STATS_HASH);
 export const boardOpen = signal(location.hash === BOARD_HASH);
+export const SETTINGS_HASH = '#/config';
+/** The settings screen is shown instead of the sessions. */
+export const settingsOpen = signal(location.hash === SETTINGS_HASH);
 export const paletteOpen = signal(false);
 export const activeDiff = signal<{ key: string; id: string } | null>(null);
 
@@ -61,12 +64,20 @@ export function cycleTheme() {
 
 export function openStats() {
   boardOpen.value = false;
+  settingsOpen.value = false;
   statsOpen.value = true;
 }
 
 export function openBoard() {
   statsOpen.value = false;
+  settingsOpen.value = false;
   boardOpen.value = true;
+}
+
+export function openSettings() {
+  statsOpen.value = false;
+  boardOpen.value = false;
+  settingsOpen.value = true;
 }
 
 // ---------------------------------------------------------------- server state
@@ -764,6 +775,7 @@ export function newSession(projectPath?: string | null) {
 export function setLayoutMode(mode: LayoutMode) {
   statsOpen.value = false;
   boardOpen.value = false;
+  settingsOpen.value = false;
   maximizedPane.value = null;
   const cur = (focused.value && panes.value.includes(focused.value) ? focused.value : panes.value[0]) ?? '';
   if (mode === 'single') {
@@ -814,6 +826,7 @@ export function addToGrid(key: string) {
 export function openSession(key: string, side = false) {
   statsOpen.value = false;
   boardOpen.value = false;
+  settingsOpen.value = false;
   markRead(key);
   if (maximizedPane.value && maximizedPane.value !== key) maximizedPane.value = null;
   if (!tabs.value.includes(key)) tabs.value = [...tabs.value, key];
@@ -926,9 +939,11 @@ export async function restoreLayout() {
     // The empty session made at startup must not leave the screen the address asked for.
     const stats = statsOpen.value;
     const board = boardOpen.value;
+    const settings = settingsOpen.value;
     newSession();
     statsOpen.value = stats;
     boardOpen.value = board;
+    settingsOpen.value = settings;
   }
 }
 

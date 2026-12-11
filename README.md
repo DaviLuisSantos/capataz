@@ -484,6 +484,33 @@ follows the planned job when the first one escalates ("Escalated to planned job 
 
 Optional `<DataDirectory>/config.json` has the same shape as `appsettings.json`.
 
+### Configuration
+
+Settings come in three layers, each one overriding the one below it:
+
+1. **Base** (`config/base.json` in the repo, also embedded in the binary as a fallback): the defaults shared by every
+   machine. It holds no machine paths, no `Budget.MonthlyMoneyUsd`, no `Dsh.Executable` and no API key values. A
+   different base file can be pointed to with `Capataz:BaseConfigPath`.
+2. **Detected**: what this machine has (Antigravity, `dsh`, Ollama reachable, OpenRouter key present). Detection can
+   only switch things off, never on.
+3. **Machine** (`<DataDirectory>/config.json`): the exceptions of this machine. It wins over the other two.
+
+Objects merge key by key, arrays and scalars replace, and `null` deletes. A list written as `[]` on a higher layer
+replaces the lower list (it does not merge). The provider order is a list (`Capataz:Router:Providers`,
+`Capataz:Memory:Providers`); the old `Provider`/`Fallback` and `UseOllama`/`UseOpenRouter` options still work and are
+read as lists.
+
+**Settings screen.** The web UI has a Configurações screen (sidebar, or the command palette). It shows each field with
+the layer its value comes from, saves a change to the machine file after validating it (the previous file is kept as
+`config.json.bak-yyyyMMdd-HHmmss`), and has "Limpar redundâncias", which removes from the machine file what already
+equals the base or the detection. API key values are never returned or shown. "Aplicar" restarts the server (waiting
+for running jobs when asked). The endpoints are `GET /config`, `GET /config/capabilities`, `POST /config/machine/prune`
+and `POST /config/apply`; writes are accepted from loopback only (remote callers get 403).
+
+**Exceptions per machine.** Keep in `config.json` only what differs on that machine, such as
+`Budget.MonthlyMoneyUsd` and `Dsh.Executable`. `capataz doctor` prints the base in use (`base:`, with its origin:
+repo, embedded or override) and how many keys the machine file holds (`exceções:`).
+
 ### Conversation UI, continuation and merge
 
 **Web UI as a conversation.** Each request is a thread: your message, then live cards (plan, subtasks, integration,
