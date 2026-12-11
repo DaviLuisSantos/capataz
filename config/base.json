@@ -10,6 +10,7 @@
       "Primer": true,
       "ReusePlans": true,
       "PlanSkipSignals": true,
+      "Explorer": "gemini",
       "ExplorerTrialRate": 1.0,
       "ExplorerSingleShot": true,
       "ExplorerMaxContextChars": 40000
