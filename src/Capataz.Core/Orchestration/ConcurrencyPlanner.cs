@@ -15,6 +15,13 @@ public static class ConcurrencyPlanner
         return (int)Math.Max(1, Math.Min(configured, fit));
     }
 
+    /// <summary>
+    /// Same as <see cref="Decide"/> for a running instance: the RAM the active workers already occupy counts as
+    /// available, so they do not lower the limit by themselves.
+    /// </summary>
+    public static int DecideRunning(int configured, bool auto, long? availableBytes, long reserveMb, long perWorkerMb, int inUse)
+        => Decide(configured, auto, availableBytes + inUse * perWorkerMb * 1024 * 1024, reserveMb, perWorkerMb);
+
     /// <summary>Free physical memory in bytes, or null when it cannot be read on this platform.</summary>
     public static long? AvailableMemoryBytes()
     {

@@ -32,9 +32,10 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 |---|---|---|
 | `Capataz:Port` | `5317` | Loopback port |
 | `Capataz:Remote:Listen` | off | Extra address for other machines, e.g. `0.0.0.0:5317`, `[::]:5317` or the address of one interface; requests not from loopback then need the access token (see "Remote access") |
-| `Capataz:MaxConcurrency` | `6` | Tasks running at once; capped at startup by the free RAM when `AutoConcurrency` is on (a DSH worker uses ~1.3 GB, a Codex run ~1 GB) |
+| `Capataz:MaxConcurrency` | `6` | Tasks running at once; with `AutoConcurrency` on, this is the ceiling of a limit that follows the free RAM (a DSH worker uses ~1.3 GB, a Codex run ~1 GB) |
 | `Capataz:MaxConcurrentVerifications` | `3` | Build/test verifications at once across tasks, repairs and integration (`0` = no limit); waiting for a slot does not count against the timeout |
-| `Capataz:AutoConcurrency` | `true` | Limit `MaxConcurrency` to `(free RAM - ConcurrencyReserveMb) / ConcurrencyPerWorkerMb` (minimum 1) |
+| `Capataz:AutoConcurrency` | `true` | Limit `MaxConcurrency` to `(free RAM - ConcurrencyReserveMb) / ConcurrencyPerWorkerMb` (minimum 1), recalculated every `ConcurrencyRecheckSeconds` with the RAM of the active workers counted as available; lowering the limit does not interrupt running tasks, it only makes new ones wait |
+| `Capataz:ConcurrencyRecheckSeconds` | `30` | Seconds between recalculations of the auto limit (`0` = only at startup) |
 | `Capataz:ConcurrencyReserveMb` | `2048` | RAM kept free for the system by the auto limit |
 | `Capataz:ConcurrencyPerWorkerMb` | `1536` | RAM assumed per concurrent worker by the auto limit |
 | `Capataz:DataDirectory` | `%LOCALAPPDATA%\Capataz` / `~/.local/share/capataz` | Database, logs, worktrees |
@@ -1174,7 +1175,7 @@ passes (2200 passed, 9 skipped, 0 failed), and a real job (`capataz run ... --ch
 - **`answer.delta`**: an ephemeral event (like `worker.output`) with the answer of a question or direct answer as it is written: `{ "text": "...", "reset": false }`; `reset: true` discards the draft shown so far (a new attempt). The CLI conversation prints it live and does not repeat the answer in the job footer; the Web UI shows it in the job while it is generated.
 - **`Capataz:Lead:StablePrefix`** (default `true`): the lead prompt keeps its fixed part (rules, schema, repo map) first and the request-specific part last, so the provider's prompt cache is reused across jobs. `false` brings back the previous order.
 - **Antigravity profile overrides** (the profile still runs as `agy acp`): each profile in `Capataz:Antigravity:Profiles` can set `Enabled` (`false` disables the profile; also supported on `Capataz:AcpWorkers:<name>`), `CheapRepair` (the profile may take cheap repair attempts), `AnswersInPlace` (it may answer questions in the repository) and `MaxContextTokens`; unset (`null`) keeps the catalog default for that model.
-- **Process slots**: repairs, direct answers and the diff critic run their processes under the same limit as the task runner (`MaxConcurrency` after `AutoConcurrency`).
+- **Process slots**: repairs, direct answers and the diff critic run their processes under the same limit as the task runner (`MaxConcurrency` after `AutoConcurrency`, recalculated every `ConcurrencyRecheckSeconds`).
 - **HTTP**: `POST /jobs` answers `202` at once with `status: "preparing"` (the preparation, routing included, goes on in the background); `POST /jobs/{id}/sync-base` answers `202 {"status":"started"}` and the result arrives as `job.synced` (`?wait=true` keeps the old synchronous answer); `POST /jobs/{id}/execute` accepts `{ "workers": { "<subtaskId>": "<worker>" } }`; `GET /jobs` is served from an in-memory cache.
 - **MCP tools** (`capataz mcp`): `capataz_wait_job`, `capataz_cancel_job`, `capataz_resume_job`, `capataz_discard_job` and `capataz_execute_plan` (with `workers`); `capataz_create_job` also takes `continuesFrom`, `race`, `reproTest`, `model`, `effort` and `forceClaude`. Calls run concurrently, so `ping` answers while a slow tool runs.
 - **Advisor (`capataz_ask_advisor`)**: see [Advisor for workers](#advisor-for-workers). MCP tool with `jobId`, `subtaskId` and `question`; it returns the advice text. HTTP: `POST /jobs/{id}/subtasks/{subtaskId}/advice` with `{ "question": "..." }`.

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Processes;
 using Capataz.Core.Tasks;
@@ -25,6 +26,7 @@ public class TaskRunnerSlotsTests
         private int _peak;
 
         public string Name => "fake";
+        public ConcurrentQueue<string> Prompts { get; } = new();
         public int Started => Volatile.Read(ref _started);
         public int Peak => Volatile.Read(ref _peak);
 
@@ -32,6 +34,7 @@ public class TaskRunnerSlotsTests
             string workingDirectory, string prompt, TimeSpan timeLimit, Func<OutputLine, ValueTask> onProgress,
             CancellationToken cancellationToken, WorkerSettings? settings = null)
         {
+            Prompts.Enqueue(prompt);
             Interlocked.Increment(ref _started);
             var now = Interlocked.Increment(ref _running);
             int seen;
@@ -61,6 +64,9 @@ public class TaskRunnerSlotsTests
         public required TaskService Tasks { get; init; }
         public required TaskRunner Runner { get; init; }
         public required ProcessSlots Slots { get; init; }
+        public required TaskQueue Queue { get; init; }
+        /// <summary>Records tasks without handing them to the runner, so a test can enqueue them with a priority.</summary>
+        public required TaskService Unqueued { get; init; }
 
         public static async Task<Rig> CreateAsync(CoreHarness harness, int slots, int loops, bool waitForPeer = false)
         {
@@ -77,6 +83,8 @@ public class TaskRunnerSlotsTests
                 Harness = harness,
                 Worker = worker,
                 Slots = processSlots,
+                Queue = queue,
+                Unqueued = new TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard),
                 Tasks = new TaskService(harness.Store, queue, registry, harness.Worktrees, harness.Guard),
                 Runner = new TaskRunner(queue, orchestrator, loops, NullLogger<TaskRunner>.Instance, processSlots),
             };
@@ -88,6 +96,13 @@ public class TaskRunnerSlotsTests
         public async Task<string> CreateTaskAsync(TempGitRepo repo)
         {
             var created = await Tasks.CreateAsync(new CreateTaskRequest(repo.Path, "Do it", "fake", "git status", 60, null));
+            return created.Id;
+        }
+
+        public async Task<string> EnqueueTaskAsync(TempGitRepo repo, string prompt, TaskPriority priority)
+        {
+            var created = await Unqueued.CreateAsync(new CreateTaskRequest(repo.Path, prompt, "fake", "git status", 60, null));
+            Queue.Enqueue(created.Id, priority);
             return created.Id;
         }
 
@@ -141,6 +156,30 @@ public class TaskRunnerSlotsTests
         auxiliary.Dispose();
         Assert.True(await rig.TerminalAsync(id));
         Assert.Equal(1, rig.Worker.Started);
+    }
+
+    [Fact]
+    public async Task An_interactive_task_runs_before_batch_tasks_that_were_already_waiting_for_a_slot()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var harness = await CoreHarness.CreateAsync();
+        await using var rig = await Rig.CreateAsync(harness, slots: 1, loops: 3);
+
+        var auxiliary = await rig.Slots.AcquireAsync(CancellationToken.None);
+        var ids = new List<string>
+        {
+            await rig.EnqueueTaskAsync(repo, "batch one", TaskPriority.Batch),
+            await rig.EnqueueTaskAsync(repo, "batch two", TaskPriority.Batch),
+            await rig.EnqueueTaskAsync(repo, "batch three", TaskPriority.Batch),
+        };
+        await Task.Delay(600);
+        ids.Add(await rig.EnqueueTaskAsync(repo, "interactive", TaskPriority.Interactive));
+
+        auxiliary.Dispose();
+        foreach (var id in ids)
+            Assert.True(await rig.TerminalAsync(id));
+
+        Assert.Contains("interactive", rig.Worker.Prompts.First());
     }
 
     [Fact]
