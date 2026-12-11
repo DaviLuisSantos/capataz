@@ -1,0 +1,389 @@
+using Capataz.Core.Budget;
+using Capataz.Core.Jobs;
+using Capataz.Core.Workers;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Routing;
+
+/// <summary>
+/// One decision over (provider, model, effort) for an action, by the phases A–D of the spec (section 4): hard gates,
+/// expansion of the matrix, continuous shadow price of each provider's quota, and the final score
+/// <c>Q̂ − λ·Ĉ + cache − latency</c>. It ranks and explains; it reserves nothing and changes no state.
+/// </summary>
+public sealed class UnifiedRouteSelector(
+    IWorkerCatalog catalog,
+    IOptions<CapatazOptions> options,
+    IRouteSignals? signals = null,
+    IQuotaReservations? reservations = null,
+    IWorkerHealth? health = null,
+    TimeProvider? time = null) : IRouteSelector
+{
+    private static readonly string[] EffortOrder = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+    /// <summary>Failure reasons that tell an open circuit is about quota (so the caller can wait for the reset).</summary>
+    private static readonly string[] QuotaMarkers = ["quota", "rate limit", "rate_limit", "ratelimit", "429", "usage limit"];
+
+    /// <summary>Quality prior of an ordinary candidate, before the tier of its model and effort and its history.</summary>
+    private const double BasePrior = 0.6;
+    private const double AdvancedModelPrior = 0.08;
+    private const double AdvancedModelCost = 1.6;
+
+    /// <summary>A repair on its first attempt that keeps the family and raises the effort.</summary>
+    private const double EscalationBonus = 0.3;
+
+    /// <summary>A repair on its first attempt that repeats the family at the same (or a lower) effort.</summary>
+    private const double RepeatPenalty = 0.15;
+
+    /// <summary>A repair from its second attempt in the family that already failed (or wrote the code).</summary>
+    private const double FailedFamilyPenalty = 0.5;
+
+    public async Task<RouteSelectionResult> SelectAsync(RouteSelectionRequest request, CancellationToken ct)
+    {
+        var o = options.Value;
+        var router = o.Router;
+        var md = router.Multidimensional;
+        var policy = ActionRoutingPolicies.For(request.Action, md);
+        var now = (time ?? TimeProvider.System).GetUtcNow();
+
+        // Phase A: hard eligibility gates.
+        var eligibility = await catalog.EligibleAsync(request.Candidates, request.ForceClaude, ct, request.PromptTokens)
+            .ConfigureAwait(false);
+        var excluded = eligibility.Excluded.ToList();
+        var hardOut = new HashSet<string>(
+            excluded.Where(e => WorkerExclusions.CannotRun(e.Reason)
+                                || e.Reason is WorkerExclusions.ContextTooSmall or WorkerExclusions.CircuitOpen)
+                .Select(e => e.Name),
+            StringComparer.OrdinalIgnoreCase);
+        var userOut = new HashSet<string>(request.ExcludedProviders ?? [], StringComparer.OrdinalIgnoreCase);
+
+        var entries = new List<WorkerEntry>();
+        foreach (var entry in eligibility.Eligible.DistinctBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            if (hardOut.Contains(entry.Name) || userOut.Contains(entry.Name))
+                continue;
+            // An open circuit never comes back, not even when nothing else is left.
+            if (health is not null && !health.IsAvailable(entry.Name))
+            {
+                hardOut.Add(entry.Name);
+                if (!excluded.Any(e => string.Equals(e.Name, entry.Name, StringComparison.OrdinalIgnoreCase)
+                                       && e.Reason == WorkerExclusions.CircuitOpen))
+                    excluded.Add(new WorkerExclusion(entry.Name, WorkerExclusions.CircuitOpen));
+                continue;
+            }
+            entries.Add(entry);
+        }
+
+        var routeSignals = await ReadSignalsAsync(request.RepoPath, ct).ConfigureAwait(false);
+
+        if (entries.Count == 0)
+            return Blocked(request, excluded, routeSignals, softBlocked: []);
+
+        // Phase C: shadow price of each provider.
+        var pressures = entries.ToDictionary(e => e.Name, e => Pressure(e, routeSignals, o), StringComparer.OrdinalIgnoreCase);
+
+        // Unprotected actions leave the last points of a pressed subscription to the protected ones.
+        var softBlocked = new List<WorkerEntry>();
+        if (!policy.ProtectedUnderQuotaPressure && !request.ForceClaude)
+        {
+            softBlocked = entries.Where(e => pressures[e.Name].SoftBlockedForUnprotected).ToList();
+            foreach (var e in softBlocked)
+                excluded.Add(new WorkerExclusion(e.Name, WorkerExclusions.Quota));
+            entries = entries.Except(softBlocked).ToList();
+        }
+        if (entries.Count == 0)
+            return Blocked(request, excluded, routeSignals, softBlocked);
+
+        // Phase B: the (provider, model, effort) matrix.
+        var candidates = new List<(RouteCandidate Candidate, int ModelIndex)>();
+        foreach (var entry in entries)
+        {
+            foreach (var (model, index) in Models(entry, request))
+            {
+                if (health is not null && model is not null && !health.IsAvailable(entry.Name, model))
+                    continue;
+                var family = ModelFamilies.Of(entry, model);
+                foreach (var effort in Efforts(entry, request, policy))
+                    candidates.Add((new RouteCandidate(entry.Name, model, effort, entry, family), index));
+            }
+        }
+        if (candidates.Count == 0)
+            return Blocked(request, excluded, routeSignals, softBlocked);
+
+        // A review is better from a family other than the author's, when there is one.
+        if ((request.Action == RouteAction.Review || policy.RequireDistinctFamilyFromAuthor)
+            && !string.IsNullOrWhiteSpace(request.AuthorModelFamily))
+        {
+            var distinct = candidates.Where(c => !SameFamily(c.Candidate.ModelFamily, request.AuthorModelFamily)).ToList();
+            if (distinct.Count > 0)
+                candidates = distinct;
+        }
+
+        // Phase D: cost, quality, cache, latency and the final score.
+        var previousFamily = PreviousFamily(request);
+        var dshPeak = (double)PriceCalculator.PeakMultiplier(o.Lead.DshPrice, now);
+        var scored = new List<(RouteScoreBreakdown Score, int ModelIndex, bool Idle)>();
+        foreach (var (candidate, modelIndex) in candidates)
+        {
+            var entry = candidate.Entry;
+            var pressure = pressures[entry.Name];
+
+            var peak = string.Equals(entry.Name, "dsh", StringComparison.OrdinalIgnoreCase) ? dshPeak : 1.0;
+            var baseCost = entry.CostRank / 100.0 * peak * (modelIndex == 0 ? 1.0 : AdvancedModelCost);
+            var effortMultiplier = ShadowPriceCalculator.EffortMultiplier(candidate.Effort, md);
+            var effectiveCost = baseCost * effortMultiplier;
+            if (entry.NeedsPlan && !request.PlanSkipSignals && request.Action is RouteAction.Direct or RouteAction.Subtask)
+                effectiveCost += ProviderRanking.LeadPlanPenalty / 100.0;
+
+            var history = History(entry, request, routeSignals, router);
+            var quality = Quality(candidate, modelIndex, history, o.Router.Bandit.PriorKappa)
+                          + RepairAdjustment(request, policy, candidate, previousFamily);
+
+            var cacheHit = Same(candidate.Provider, request.PreviousProvider)
+                           && Same(candidate.Model, request.PreviousModel)
+                           && Same(candidate.Effort, request.PreviousEffort)
+                           && !pressure.SoftBlockedForUnprotected
+                           && pressure.PacedPercent < router.EffectiveWarnAtPercent;
+            var cacheBonus = cacheHit ? policy.CacheAffinityBonus : 0.0;
+            var latency = history is { MedianDurationMs: > 0 } h ? policy.LatencyWeight * (h.MedianDurationMs / 60000.0) : 0.0;
+
+            var total = quality - pressure.ShadowPrice * effectiveCost + cacheBonus - latency;
+            scored.Add((new RouteScoreBreakdown(candidate, quality, baseCost, effortMultiplier, effectiveCost,
+                pressure.ShadowPrice, cacheBonus, latency, total, 0), modelIndex,
+                entry.Billing == WorkerBilling.Subscription && pressure.UnderPace));
+        }
+
+        // Below the quality floor only when nothing reaches it.
+        if (policy.MinQualityFloor > 0 && scored.Any(s => s.Score.QualityEstimate >= policy.MinQualityFloor))
+            scored = scored.Where(s => s.Score.QualityEstimate >= policy.MinQualityFloor).ToList();
+
+        var ordered = scored
+            .OrderByDescending(s => s.Score.TotalScore)
+            .ThenBy(s => s.Score.ShadowPrice)
+            .ThenBy(s => s.Idle ? 0 : 1)
+            .ThenBy(s => s.Score.Candidate.Provider, StringComparer.Ordinal)
+            .ThenBy(s => s.ModelIndex)
+            .ThenBy(s => EffortRank(s.Score.Candidate.Effort))
+            .Select(s => s.Score)
+            .ToList();
+        var propensities = ShadowPriceCalculator.Softmax(ordered.Select(s => s.TotalScore).ToList());
+        var ranked = ordered.Select((s, i) => s with { Propensity = propensities[i] }).ToList();
+
+        var best = ranked[0];
+        var c = best.Candidate;
+        var reason = $"{request.Action}: {c.Provider}/{c.Model ?? "default"}/{c.Effort ?? "default"} "
+                     + $"score {best.TotalScore:0.###} (Q {best.QualityEstimate:0.###}, λ {best.ShadowPrice:0.###}, "
+                     + $"C {best.EffectiveCost:0.###}, cache {best.CacheBonus:0.###}, latency {best.LatencyPenalty:0.###})";
+        return new RouteSelectionResult(true, c, reason, ranked, excluded);
+    }
+
+    private async Task<RouteSignals> ReadSignalsAsync(string repoPath, CancellationToken ct)
+    {
+        if (signals is null)
+            return RouteSignals.Empty;
+        try
+        {
+            return await signals.GetAsync(repoPath, ct).ConfigureAwait(false);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return RouteSignals.Empty;
+        }
+    }
+
+    private RouteSelectionResult Blocked(RouteSelectionRequest request, List<WorkerExclusion> excluded,
+        RouteSignals routeSignals, IReadOnlyList<WorkerEntry> softBlocked)
+    {
+        var quotaNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in excluded)
+        {
+            if (e.Reason is WorkerExclusions.Quota or WorkerExclusions.Budget)
+                quotaNames.Add(e.Name);
+            else if (e.Reason == WorkerExclusions.CircuitOpen && health?.GetStatus(e.Name) is { } s
+                     && s.LastFailureReason is { } r && QuotaMarkers.Any(m => r.Contains(m, StringComparison.OrdinalIgnoreCase)))
+                quotaNames.Add(e.Name);
+        }
+        foreach (var e in softBlocked)
+            quotaNames.Add(e.Name);
+
+        if (quotaNames.Count == 0)
+            return new RouteSelectionResult(false, null, $"{request.Action}: no worker can run", [], excluded,
+                RouteBlockReasons.NoAvailableWorker);
+
+        DateTimeOffset? resetsAt = null;
+        foreach (var name in quotaNames)
+        {
+            var source = catalog.Get(name).QuotaSource;
+            var times = routeSignals.Quotas
+                .Where(q => Same(q.Worker, name) || (source is not null && Same(q.Worker, source)))
+                .Select(q => q.ResetsAt)
+                .Append(health?.GetStatus(name).CircuitOpenUntil);
+            foreach (var t in times)
+            {
+                if (t is { } v && (resetsAt is null || v < resetsAt))
+                    resetsAt = v;
+            }
+        }
+        var until = resetsAt is { } at ? $" until {at:O}" : "";
+        return new RouteSelectionResult(false, null,
+            $"{request.Action}: quota exhausted ({string.Join(", ", quotaNames.Order(StringComparer.Ordinal))}){until}",
+            [], excluded, RouteBlockReasons.QuotaExhausted);
+    }
+
+    /// <summary>The shadow price of the provider: its quota window, its money budget or, without a reading, the base price.</summary>
+    private QuotaPressureSnapshot Pressure(WorkerEntry entry, RouteSignals routeSignals, CapatazOptions o)
+    {
+        var router = o.Router;
+        if (entry.Billing == WorkerBilling.Money)
+        {
+            var outstanding = reservations?.Outstanding(QuotaScopes.Money) ?? 0m;
+            return ShadowPriceCalculator.ForMoney(entry.Name, 0m, outstanding, o.Budget.MonthlyMoneyUsd,
+                router.Bandit.LambdaPerUsd, router);
+        }
+
+        var own = routeSignals.Quotas.Where(q => Same(q.Worker, entry.Name)).ToList();
+        if (own.Count == 0 && entry.QuotaSource is { } src)
+            own = routeSignals.Quotas.Where(q => Same(q.Worker, src)).ToList();
+        if (own.Count == 0)
+            return ShadowPriceCalculator.Unknown(entry.Name, entry.Billing, router);
+
+        // The most restrictive reading; the quota is idle only when every window is.
+        var window = own.OrderByDescending(q => q.PacedPercent).ThenByDescending(q => q.UsedPercent).First();
+        var underPace = own.All(q => q.UnderPace);
+
+        // The signal already counts what the runs in flight hold unless it says otherwise (HeldPoints null).
+        var held = 0.0;
+        if (window.HeldPoints is null && reservations is not null && entry.QuotaSource is { } source)
+        {
+            var quota = QuotaScopes.HeldQuota(reservations, o, source);
+            held = IsWeekly(window.Window) ? quota.SevenDayPoints : quota.FiveHourPoints;
+        }
+
+        var elapsed = window.Elapsed ?? 0; // null: the window's reset or length is unknown
+        var used = window.UsedPercent + held;
+        var paced = window.PacedPercent + held;
+        if (held > 0)
+            underPace = underPace && elapsed > 0 && used < 100 * elapsed - QuotaPace.IdleMargin;
+        return ShadowPriceCalculator.ForSubscription(entry.Name, used, paced, elapsed, underPace, window.ResetsAt, router);
+    }
+
+    private static bool IsWeekly(string window) =>
+        window.Contains("week", StringComparison.OrdinalIgnoreCase)
+        || window.Contains("7d", StringComparison.OrdinalIgnoreCase)
+        || window.Contains("seven", StringComparison.OrdinalIgnoreCase)
+        || window.Contains("semana", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Models of the worker to weigh, with their index (0 = primary): null when it lists none.</summary>
+    private static IEnumerable<(string? Model, int Index)> Models(WorkerEntry entry, RouteSelectionRequest request)
+    {
+        if (entry.Models.Count == 0)
+            return [(null, 0)];
+        var all = request.Action == RouteAction.Review
+                  || (request.Action is RouteAction.Plan or RouteAction.Repair && request.Attempt >= 2);
+        return entry.Models.Select((m, i) => ((string?)m, i)).Take(all ? entry.Models.Count : 2);
+    }
+
+    /// <summary>Efforts of the worker to weigh: null when it lists none; never above the policy's maximum.</summary>
+    private static IReadOnlyList<string?> Efforts(WorkerEntry entry, RouteSelectionRequest request, ActionRoutingPolicy policy)
+    {
+        if (entry.Efforts.Count == 0)
+            return [null];
+        var max = policy.MaxEffort is { } m ? EffortRank(m) : int.MaxValue;
+        var allowed = entry.Efforts.Where(e => EffortRank(e) <= max).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (allowed.Count == 0)
+            return [null];
+
+        IEnumerable<string> wanted = request.Action switch
+        {
+            RouteAction.Direct or RouteAction.Subtask => [policy.DefaultEffort, "low"],
+            RouteAction.Plan or RouteAction.Repair when request.Attempt >= 2 => ["medium", "high"],
+            RouteAction.Repair when policy.EscalateEffortBeforeFamily => allowed
+                .Where(e => EffortRank(e) > EffortRank(request.PreviousEffort ?? policy.DefaultEffort))
+                .Append(policy.DefaultEffort),
+            _ => [policy.DefaultEffort]
+        };
+        var picked = allowed.Where(e => wanted.Contains(e, StringComparer.OrdinalIgnoreCase)).ToList();
+        return picked.Count > 0 ? picked.Cast<string?>().ToList() : allowed.Cast<string?>().ToList();
+    }
+
+    private static int EffortRank(string? effort)
+    {
+        if (string.IsNullOrWhiteSpace(effort)) return 3;
+        var i = Array.FindIndex(EffortOrder, e => string.Equals(e, effort.Trim(), StringComparison.OrdinalIgnoreCase));
+        return i < 0 ? 3 : i;
+    }
+
+    /// <summary>Past runs of the worker for this kind of work: in this repository first, else in all of them.</summary>
+    private static HistorySignal? History(WorkerEntry entry, RouteSelectionRequest request, RouteSignals routeSignals, RouterOptions router)
+    {
+        var question = request.Action is RouteAction.Answer or RouteAction.Triage or RouteAction.Scout;
+        var own = routeSignals.History
+            .Where(h => Same(h.Worker, entry.Name) && h.Question == question && h.Runs >= Math.Max(1, router.HistoryMinRuns))
+            .ToList();
+        return own.FirstOrDefault(h => h.ThisRepo) ?? own.FirstOrDefault(h => !h.ThisRepo);
+    }
+
+    /// <summary>Prior by the tier of model and effort, moved toward the observed success rate by the weight of the runs.</summary>
+    private static double Quality(RouteCandidate candidate, int modelIndex, HistorySignal? history, double kappa)
+    {
+        var prior = BasePrior + (modelIndex > 0 ? AdvancedModelPrior : 0) + EffortPrior(candidate.Effort);
+        if (history is not { Runs: > 0 } h)
+            return prior;
+        var rate = (double)h.Succeeded / h.Runs;
+        if (h.WilsonHigh >= h.WilsonLow)
+            rate = Math.Clamp(rate, h.WilsonLow, h.WilsonHigh);
+        var weight = h.Runs / (h.Runs + Math.Max(1, kappa));
+        return prior + weight * (rate - BasePrior);
+    }
+
+    private static double EffortPrior(string? effort) => effort?.Trim().ToLowerInvariant() switch
+    {
+        null or "" => 0.01,
+        "none" or "minimal" => -0.04,
+        "low" => 0,
+        "medium" => 0.03,
+        "high" => 0.05,
+        "xhigh" or "max" => 0.06,
+        _ => 0
+    };
+
+    /// <summary>The family that last failed (or the author's); null when unknown.</summary>
+    private string? PreviousFamily(RouteSelectionRequest request)
+    {
+        if (!string.IsNullOrWhiteSpace(request.PreviousProvider))
+            return ModelFamilies.Of(catalog.Get(request.PreviousProvider), request.PreviousModel);
+        if (!string.IsNullOrWhiteSpace(request.PreviousModel))
+            return ModelFamilies.FromModel(request.PreviousModel);
+        return string.IsNullOrWhiteSpace(request.AuthorModelFamily) ? null : request.AuthorModelFamily;
+    }
+
+    /// <summary>
+    /// A repair first raises the effort of the same family; from the second attempt it leaves the family that failed
+    /// (and the author's).
+    /// </summary>
+    private static double RepairAdjustment(RouteSelectionRequest request, ActionRoutingPolicy policy, RouteCandidate candidate,
+        string? previousFamily)
+    {
+        if (request.Action != RouteAction.Repair)
+            return 0;
+        if (request.Attempt <= 1)
+        {
+            if (!policy.EscalateEffortBeforeFamily || previousFamily is null || !SameFamily(candidate.ModelFamily, previousFamily))
+                return 0;
+            var previous = request.PreviousEffort ?? policy.DefaultEffort;
+            return candidate.Effort is not null && EffortRank(candidate.Effort) > EffortRank(previous)
+                ? EscalationBonus
+                : -RepeatPenalty;
+        }
+
+        var failed = SameFamily(candidate.ModelFamily, previousFamily)
+                     || SameFamily(candidate.ModelFamily, request.AuthorModelFamily);
+        return failed ? -FailedFamilyPenalty : 0;
+    }
+
+    private static bool SameFamily(string? a, string? b) =>
+        !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b)
+        && string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private static bool Same(string? a, string? b) =>
+        string.Equals(a?.Trim() ?? "", b?.Trim() ?? "", StringComparison.OrdinalIgnoreCase);
+}

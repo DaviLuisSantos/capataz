@@ -4,6 +4,7 @@ using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Processes;
+using Capataz.Core.Routing;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -37,7 +38,10 @@ public sealed class DiffCritic(
     CodexAppServerClient? appServer = null,
     IOllamaClient? ollama = null,
     IGeminiClient? gemini = null,
-    IOpenRouterClient? openRouter = null) : IDiffCritic
+    IOpenRouterClient? openRouter = null,
+    IRouteSelector? selector = null,
+    IRouteShadowSink? shadowSink = null,
+    IWorkerCatalog? catalog = null) : IDiffCritic
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -78,6 +82,8 @@ public sealed class DiffCritic(
             return new CriticReview(true, "Nenhuma alteração para revisar.", [], provider, 0);
         if (string.IsNullOrWhiteSpace(FilterDiff(request.Diff, out var omitted)) && omitted.Count > 0)
             return new CriticReview(true, "Só lockfiles e arquivos gerados: nada para revisar.", [], provider, 0);
+
+        provider = await ApplyRouteSelectorAsync(request, o, provider, ct).ConfigureAwait(false);
 
         // A provider with an open circuit or without budget would only fail: the other one reviews.
         var available = await FirstAvailableAsync(provider, critic, ct).ConfigureAwait(false);
@@ -177,6 +183,44 @@ public sealed class DiffCritic(
             SafeHealth(h => h.RecordFailure(failedProvider, $"critic: {ex.Message}"));
             return null;
         }
+    }
+
+    /// <summary>
+    /// Multidimensional routing for the Review action: shadow only records the comparison; active reorders the reviewer
+    /// when the selector found one. Without selector or catalog, or in legacy mode, the legacy choice stands.
+    /// </summary>
+    private async Task<string> ApplyRouteSelectorAsync(CriticRequest request, CapatazOptions o, string legacy, CancellationToken ct)
+    {
+        var md = o.Router.Multidimensional;
+        if (selector is null || catalog is null
+            || string.Equals(md.Mode, RoutingModes.Legacy, StringComparison.OrdinalIgnoreCase))
+            return legacy;
+        try
+        {
+            var registered = catalog.All.Select(e => e.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var candidates = new[] { o.Critic.Provider, o.Critic.FallbackProvider }
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.Trim().ToLowerInvariant())
+                .Distinct()
+                .Where(registered.Contains)
+                .ToList();
+            if (candidates.Count == 0)
+                return legacy;
+
+            var active = string.Equals(md.Mode, RoutingModes.Active, StringComparison.OrdinalIgnoreCase)
+                && md.IsActiveFor(RouteAction.Review);
+            var req = new RouteSelectionRequest(RouteAction.Review, request.RepoPath, candidates,
+                AuthorModelFamily: FamilyOf(request.ExecutedWorker, o));
+            var result = await RouteShadow.TryRecordAsync(selector, shadowSink, req, null, null,
+                legacy, o.Critic.Model, null, active, ct).ConfigureAwait(false);
+            if (active && result is { Found: true, Selected: { } selected })
+                return selected.Provider.Trim().ToLowerInvariant();
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger?.LogDebug(ex, "DiffCritic route selection failed; keeping the legacy reviewer.");
+        }
+        return legacy;
     }
 
     private void SafeHealth(Action<IWorkerHealth> action)

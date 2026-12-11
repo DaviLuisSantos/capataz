@@ -1,7 +1,8 @@
 namespace Capataz.Core.Events;
 
 public sealed record RouteResolution(string Role, string PlannedWorker, string? PlannedModel, string? PlannedEffort,
-    string Worker, string? Model, string? Effort, string Reason)
+    string Worker, string? Model, string? Effort, string Reason,
+    string? Action = null, double? ShadowPrice = null, IReadOnlyList<RouteCandidateScore>? Top = null)
 {
     public bool Diverged =>
         !string.Equals(PlannedWorker, Worker, StringComparison.OrdinalIgnoreCase)

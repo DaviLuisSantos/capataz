@@ -1,7 +1,45 @@
 using System.Security.Cryptography;
 using System.Text;
+using Capataz.Core.Routing;
 
 namespace Capataz.Core;
+
+/// <summary>Settings of the unified route selector (<c>Capataz:Router:Multidimensional</c>).</summary>
+public sealed class MultidimensionalRoutingOptions
+{
+    /// <summary>"legacy" (default), "shadow" (records divergences, changes nothing) or "active".</summary>
+    public string Mode { get; set; } = RoutingModes.Legacy;
+    /// <summary>Names of <see cref="RouteAction"/>; empty with Mode=active means all actions.</summary>
+    public List<string> ActiveActions { get; set; } = [];
+    public double CriticalReservePercent { get; set; } = 92;
+    public double IdleShadowPrice { get; set; } = 0.08;
+    public double BaseShadowPrice { get; set; } = 0.35;
+    public double ShadowSteepness { get; set; } = 2.2;
+    public double CacheAffinityBonus { get; set; } = 0.08;
+    /// <summary>Conservative reservation (5-hour window) when the quota weights are not fitted.</summary>
+    public double DefaultFiveHourPoints { get; set; } = 2.0;
+    public double DefaultSevenDayPoints { get; set; } = 0.3;
+    public Dictionary<string, double> EffortMultipliers { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+        { ["none"] = 0.8, ["minimal"] = 0.8, ["low"] = 1.0, ["medium"] = 1.5, ["high"] = 2.4, ["xhigh"] = 3.5, ["max"] = 3.5 };
+    /// <summary>Multiplier when the effort is not set (the worker's implicit level).</summary>
+    public double ImplicitEffortMultiplier { get; set; } = 1.15;
+    public Dictionary<string, ActionPolicyOptions> Actions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool IsActiveFor(RouteAction a) =>
+        string.Equals(Mode, RoutingModes.Active, StringComparison.OrdinalIgnoreCase)
+        && (ActiveActions.Count == 0 || ActiveActions.Any(n => string.Equals(n, a.ToString(), StringComparison.OrdinalIgnoreCase)));
+}
+
+public sealed class ActionPolicyOptions
+{
+    public string? DefaultEffort { get; set; }
+    public string? MaxEffort { get; set; }
+    public double? MinQualityFloor { get; set; }
+    public bool? Protected { get; set; }
+    public bool? RequireDistinctFamily { get; set; }
+    public bool? EscalateEffortBeforeFamily { get; set; }
+    public double? LatencyWeight { get; set; }
+}
 
 public sealed class CapatazOptions
 {
@@ -608,6 +646,9 @@ public sealed class CommandWorkerOptions
 
 public sealed class RouterOptions
 {
+    /// <summary>Multidimensional routing (provider, model, effort, action, quota): legacy, shadow or active.</summary>
+    public MultidimensionalRoutingOptions Multidimensional { get; set; } = new();
+
     public bool Enabled { get; set; } = true;
     /// <summary>"claude" (default), "ollama" or "gemini".</summary>
     public string Provider { get; set; } = "claude";
