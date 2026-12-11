@@ -59,3 +59,15 @@ public sealed record HealthInfo(
     long? SystemTotalBytes = null,
     long? SystemAvailableBytes = null,
     IReadOnlyList<WorkerMemoryInfo>? Workers = null);
+
+/// <summary>API spend reported for the currently active key of a provider.</summary>
+public sealed record KeySpendDto(
+    string Provider,
+    string KeyHash,
+    decimal? UsageUsd,
+    decimal? UsageDailyUsd,
+    decimal? UsageWeeklyUsd,
+    decimal? UsageMonthlyUsd,
+    decimal? LimitUsd,
+    decimal? LimitRemainingUsd,
+    decimal LocalSpentUsd);
