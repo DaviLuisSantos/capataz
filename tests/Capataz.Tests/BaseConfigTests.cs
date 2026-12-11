@@ -207,7 +207,7 @@ public class BaseConfigTests
         Assert.True(options.Workers["gemini"].Enabled);
         Assert.False(options.Workers["claude"].Direct);
         Assert.Equal(5, options.Workers["opencode"].CostRank);
-        Assert.True(options.Memory.UseOllama);
+        Assert.Equal(new[] { "ollama", "openrouter" }, options.Memory.Providers);
         Assert.Equal(150, options.Budget.ClaudeCallsPerWeek);
         Assert.Null(options.Budget.MonthlyMoneyUsd);
         Assert.Equal("dsh", options.Dsh.Executable);

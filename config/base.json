@@ -73,8 +73,7 @@
     "OpenCode": { "Enabled": true },
     "OpenRouter": { "Enabled": true },
     "Memory": {
-      "UseOllama": true,
-      "UseOpenRouter": true
+      "Providers": [ "ollama", "openrouter" ]
     },
     "Budget": {
       "ClaudeCallsPerDay": 40,
