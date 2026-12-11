@@ -19,6 +19,7 @@ public sealed partial class OpenCodeWorker(
     private const string ApiKeyVariable = "OPENROUTER_API_KEY";
     private const int ErrorTailLines = 5;
     private const int ErrorTailChars = 600;
+    private const int MaxRateLimitHits = 3;
 
     public string Name => WorkerName;
     public string Executable => options.Executable;
@@ -67,8 +68,13 @@ public sealed partial class OpenCodeWorker(
                 return new WorkerResult(-1, tokens, null, TimedOut: true, Cancelled: false, clock.GetElapsedTime(started),
                     EstimatedCostUsd: 0m, ErrorTail: lastError);
 
+            // --title: without one OpenCode asks a paid model to name the session. --print-logs: a rate limit only
+            // shows in the log, while OpenCode keeps retrying without ever exiting.
             List<string> arguments =
-                ["run", "--format", "json", "-m", models[i], "--dir", workingDirectory, "--dangerously-skip-permissions"];
+            [
+                "run", "--format", "json", "-m", models[i], "--dir", workingDirectory, "--dangerously-skip-permissions",
+                "--title", "capataz", "--print-logs", "--log-level", "ERROR",
+            ];
             arguments.AddRange(options.Arguments);
             var spec = new ProcessSpec
             {
@@ -81,19 +87,26 @@ public sealed partial class OpenCodeWorker(
             };
 
             var run = new Transcript();
+            using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var process = await ProcessRunner.RunAsync(
                 spec,
-                line =>
+                async line =>
                 {
+                    // Log lines carry the whole request body: they are read here and never passed on.
+                    var isLog = line.Stream == OutputStream.StdErr && LogLine().IsMatch(Ansi().Replace(line.Text, ""));
                     run.Read(line);
-                    return onProgress(line);
+                    if (!isLog)
+                        await onProgress(line).ConfigureAwait(false);
+                    else if (run.RateLimitHits >= MaxRateLimitHits)
+                        await giveUp.CancelAsync().ConfigureAwait(false);
                 },
                 remaining,
-                cancellationToken).ConfigureAwait(false);
+                giveUp.Token).ConfigureAwait(false);
 
             tokens = run.Tokens is { } used ? tokens?.Add(used) ?? used : tokens;
             lastError = run.ErrorTail;
-            var interrupted = process.TimedOut || process.Cancelled;
+            var gaveUp = run.RateLimitHits >= MaxRateLimitHits && !cancellationToken.IsCancellationRequested;
+            var interrupted = !gaveUp && (process.TimedOut || process.Cancelled);
             var succeeded = !interrupted && run.Stopped && !run.HasError;
             if (!succeeded && !interrupted && run.ModelUnavailable)
             {
@@ -140,6 +153,7 @@ public sealed partial class OpenCodeWorker(
         public bool Stopped { get; private set; }
         public bool HasError { get; private set; }
         public bool ModelUnavailable { get; private set; }
+        public int RateLimitHits { get; private set; }
 
         public string? FinalMessage => _texts.Count > 0 ? string.Join('\n', _texts).Trim() : null;
 
@@ -163,6 +177,12 @@ public sealed partial class OpenCodeWorker(
             var text = Ansi().Replace(line.Text, "").Trim();
             if (text.Length == 0)
                 return;
+
+            if (line.Stream == OutputStream.StdErr && LogLine().IsMatch(text))
+            {
+                ReadLog(text);
+                return;
+            }
 
             if (line.Stream == OutputStream.StdErr)
             {
@@ -192,6 +212,24 @@ public sealed partial class OpenCodeWorker(
             {
                 ModelUnavailable = true;
                 Keep(text, isError: true);
+            }
+        }
+
+        /// <summary>
+        /// Only the model calls of the session matter; other log errors (an MCP server that is down) do not fail the run.
+        /// Quotes inside the request body are escaped, so an unescaped statusCode is the provider's answer.
+        /// </summary>
+        private void ReadLog(string text)
+        {
+            if (!text.Contains("service=llm ", StringComparison.Ordinal))
+                return;
+            var status = LogStatus().Match(text);
+            if (status.Success)
+                Keep($"opencode: the model call failed (status {status.Groups[1].Value})", isError: false);
+            if (status.Success && status.Groups[1].Value == "429")
+            {
+                RateLimitHits++;
+                ModelUnavailable = true;
             }
         }
 
@@ -285,7 +323,13 @@ public sealed partial class OpenCodeWorker(
     [GeneratedRegex(@"\x1B\[[0-9;?]*[A-Za-z]")]
     private static partial Regex Ansi();
 
-    /// <summary>"Error: ...", "AI_APICallError: ..." or a line that starts with an error's name.</summary>
+    [GeneratedRegex(@"^(?:DEBUG|INFO|WARN|ERROR)\s+\d{4}-\d\d-\d\dT")]
+    private static partial Regex LogLine();
+
+    [GeneratedRegex(@"""statusCode"":(\d{3})")]
+    private static partial Regex LogStatus();
+
+    /// <summary>"Error: ...","AI_APICallError: ..." or a line that starts with an error's name.</summary>
     [GeneratedRegex(@"\w*Error\s*:|^\w+Error\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ErrorLine();
 
