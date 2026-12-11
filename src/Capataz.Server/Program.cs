@@ -18,15 +18,14 @@ if (interactive || CliArgs.IsClientCommand(args))
 var serverArgs = args.Length > 0 && string.Equals(args[0], "serve", StringComparison.OrdinalIgnoreCase) ? args[1..] : args;
 var builder = WebApplication.CreateBuilder(serverArgs);
 
-// Optional global config: <DataDirectory>/config.json ({"Capataz": {...}}); environment and command line still win.
+// Layered config ({"Capataz": {...}} each): the versioned base (<repo>/config/base.json, else the embedded copy), then
+// this machine's exceptions (<DataDirectory>/config.json), pre-merged so lists replace; environment and command line still win.
 var dataDirectory = builder.Configuration[$"{CapatazOptions.Section}:{nameof(CapatazOptions.DataDirectory)}"] ?? DataPaths.DefaultRoot();
-var globalConfig = Path.Combine(dataDirectory, "config.json");
-if (File.Exists(globalConfig))
-{
-    builder.Configuration.AddJsonFile(globalConfig, optional: true, reloadOnChange: false);
-    builder.Configuration.AddEnvironmentVariables();
-    builder.Configuration.AddCommandLine(serverArgs);
-}
+var (mergedConfig, configLayers) = LayeredConfig.Build(dataDirectory, detected: new System.Text.Json.Nodes.JsonObject());
+builder.Configuration.AddJsonStream(mergedConfig);
+builder.Configuration.AddEnvironmentVariables();
+builder.Configuration.AddCommandLine(serverArgs);
+builder.Services.AddSingleton(configLayers);
 
 // A server started in the background has no console: it also logs to <DataDirectory>/logs/server.log.
 // Registered through a factory so the container disposes it and releases the file.
@@ -54,6 +53,9 @@ builder.Services.AddProblemDetails();
 builder.Services.ConfigureHttpJsonOptions(o => CapatazJson.Apply(o.SerializerOptions));
 
 var app = builder.Build();
+
+if (configLayers.BaseSource.Error is { } baseError)
+    app.Logger.LogWarning("Base config ({Origin}): {Error}", configLayers.BaseSource.Origin, baseError);
 
 if (!string.IsNullOrWhiteSpace(remoteListen))
 {

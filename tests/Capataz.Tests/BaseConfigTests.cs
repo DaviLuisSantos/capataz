@@ -1,0 +1,186 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Capataz.Core;
+using Capataz.Core.Config;
+using Capataz.Tests.Support;
+using Microsoft.Extensions.Configuration;
+
+namespace Capataz.Tests;
+
+public class BaseConfigTests
+{
+    private static readonly string Repo = Path.Combine(Path.GetTempPath(), "capataz-repo");
+    private static readonly string RepoBase = Path.Combine(Repo, "config", "base.json");
+
+    private static Func<Stream?> Embedded(string json) => () => new MemoryStream(Encoding.UTF8.GetBytes(json));
+
+    private static CapatazOptions Bind(Stream merged, CapatazOptions? options = null)
+    {
+        var configuration = new ConfigurationBuilder().AddJsonStream(merged).Build();
+        var section = configuration.GetSection(CapatazOptions.Section);
+        options ??= new CapatazOptions();
+        section.Bind(options);
+        ConfiguredLists.Apply(options, section);
+        return options;
+    }
+
+    [Fact]
+    public void Override_path_wins_over_build_repo()
+    {
+        var source = BaseConfig.Locate(@"C:\outro\base.json", Repo, _ => true);
+
+        Assert.Equal("override", source.Origin);
+        Assert.Equal(@"C:\outro\base.json", source.FilePath);
+        Assert.Null(source.Error);
+    }
+
+    [Fact]
+    public void Build_repo_base_is_used_when_file_exists()
+    {
+        var source = BaseConfig.Locate(null, Repo, p => p == RepoBase);
+
+        Assert.Equal("repo", source.Origin);
+        Assert.Equal(RepoBase, source.FilePath);
+        Assert.Equal(Repo, source.RepoRoot);
+    }
+
+    [Fact]
+    public void Missing_repo_falls_back_to_embedded()
+    {
+        var source = BaseConfig.Locate(null, Repo, _ => false);
+
+        Assert.Equal("embedded", source.Origin);
+        Assert.Null(source.FilePath);
+
+        var (json, loaded) = BaseConfig.Load(source, Embedded("""{"Capataz":{"Port":1234}}"""));
+        Assert.Equal("embedded", loaded.Origin);
+        Assert.Null(loaded.Error);
+        Assert.Equal(1234, (int)json["Capataz"]!["Port"]!);
+    }
+
+    [Fact]
+    public void Invalid_repo_json_falls_back_to_embedded_with_error()
+    {
+        using var dir = new TempDir();
+        var file = Path.Combine(dir.Path, "config", "base.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "<<<<<<< HEAD\n{\"Capataz\":{}}\n=======\n");
+
+        var located = BaseConfig.Locate(null, dir.Path, File.Exists);
+        Assert.Equal("repo", located.Origin);
+
+        var (json, source) = BaseConfig.Load(located, Embedded("""{"Capataz":{"Port":4321}}"""));
+
+        Assert.Equal("embedded", source.Origin);
+        Assert.NotNull(source.Error);
+        Assert.Contains("base.json", source.Error);
+        Assert.Equal(4321, (int)json["Capataz"]!["Port"]!);
+    }
+
+    [Fact]
+    public void Machine_list_replaces_code_default_list()
+    {
+        // A list with defaults: the binder alone would append the configured items to them.
+        var withDefaults = new CapatazOptions();
+        withDefaults.Router.Multidimensional.ActiveActions = ["Plan", "Review"];
+        var machine = JsonNode.Parse("""{"Capataz":{"Router":{"Multidimensional":{"ActiveActions":["Triage"]}}}}""")!.AsObject();
+
+        var options = Bind(new MemoryStream(Encoding.UTF8.GetBytes(machine.ToJsonString())), withDefaults);
+
+        Assert.Equal(["Triage"], options.Router.Multidimensional.ActiveActions);
+    }
+
+    [Fact]
+    public void Lists_inside_dictionaries_are_replaced_too()
+    {
+        var options = new CapatazOptions();
+        options.Workers["opencode"] = new WorkerEntryOptions { Models = ["a", "b"] };
+        options.OpenRouter.Models = ["default-1", "default-2"];
+        var json = """{"Capataz":{"Workers":{"opencode":{"Models":["z"]}},"OpenRouter":{"Models":["m"]}}}""";
+
+        Bind(new MemoryStream(Encoding.UTF8.GetBytes(json)), options);
+
+        Assert.Equal(["z"], options.Workers["opencode"].Models!);
+        Assert.Equal(["m"], options.OpenRouter.Models);
+    }
+
+    [Fact]
+    public void Machine_value_overrides_base_value()
+    {
+        using var data = new TempDir();
+        File.WriteAllText(Path.Combine(data.Path, "config.json"), """{"Capataz":{"Gemini":{"RouterModel":"x"}}}""");
+        var located = BaseConfig.Locate(null, null, _ => false);
+        var embedded = Embedded("""{"Capataz":{"Gemini":{"RouterModel":"gemini-3.8-flash","Model":"gemini-4-carbon"}}}""");
+
+        var (merged, layers) = LayeredConfig.Build(data.Path, new JsonObject(), located, embedded);
+        var options = Bind(merged);
+
+        Assert.Equal("x", options.Gemini.RouterModel);
+        Assert.Equal("gemini-4-carbon", options.Gemini.Model);
+        Assert.Equal("gemini-3.8-flash", (string)layers.Base["Capataz"]!["Gemini"]!["RouterModel"]!);
+        Assert.Equal("x", (string)layers.Machine["Capataz"]!["Gemini"]!["RouterModel"]!);
+        Assert.Equal("embedded", layers.BaseSource.Origin);
+    }
+
+    [Fact]
+    public void Without_machine_config_the_base_alone_is_merged()
+    {
+        using var data = new TempDir();
+        var located = BaseConfig.Locate(null, null, _ => false);
+
+        var (merged, layers) = LayeredConfig.Build(data.Path, new JsonObject(), located, Embedded("""{"Capataz":{"Port":9999}}"""));
+
+        Assert.Equal(9999, Bind(merged).Port);
+        Assert.Empty(layers.Machine);
+    }
+
+    [Fact]
+    public void Machine_base_config_path_overrides_the_base_file()
+    {
+        using var data = new TempDir();
+        var custom = Path.Combine(data.Path, "minha-base.json");
+        File.WriteAllText(custom, """{"Capataz":{"Port":7777}}""");
+        File.WriteAllText(Path.Combine(data.Path, "config.json"),
+            new JsonObject { ["Capataz"] = new JsonObject { ["BaseConfigPath"] = custom } }.ToJsonString());
+
+        var (merged, layers) = LayeredConfig.Build(data.Path, new JsonObject());
+
+        Assert.Equal("override", layers.BaseSource.Origin);
+        Assert.Equal(custom, layers.BaseSource.FilePath);
+        Assert.Equal(7777, Bind(merged).Port);
+    }
+
+    [Fact]
+    public void Embedded_base_binds_to_the_options()
+    {
+        var resource = typeof(Capataz.Server.ServiceCollectionExtensions).Assembly.GetManifestResourceStream("Capataz.base.json");
+        Assert.NotNull(resource);
+
+        var options = Bind(resource);
+
+        Assert.Equal("gemini", options.Lead.Provider);
+        Assert.Equal("claude", options.Lead.Fallback);
+        Assert.Equal(40000, options.Lead.ExplorerMaxContextChars);
+        Assert.Equal("gemini", options.Critic.Provider);
+        Assert.Equal("claude", options.Critic.FallbackProvider);
+        Assert.Equal("gemini", options.Router.Provider);
+        Assert.Equal("openrouter", options.Router.Fallback);
+        Assert.Equal(88, options.Router.AvoidAtPercent);
+        Assert.Equal(0.5, options.Router.PlanTrialRate);
+        Assert.Equal(["opencode"], options.Router.PlanForWorkers);
+        Assert.Equal("gemini-3.8-flash", options.Gemini.RouterModel);
+        Assert.Equal("gemini-4-carbon", options.Gemini.Model);
+        Assert.Equal("gemini-4-hydrogen", options.Gemini.CriticModel);
+        Assert.Equal(24576, options.Ollama.NumCtx);
+        Assert.Equal("claude-sonnet-5-5-low", options.Antigravity.Profiles["agy-claude"].Model);
+        Assert.Equal(15, options.Antigravity.Profiles["agy-claude"].CostRank);
+        Assert.False(options.Workers["codex"].Enabled);
+        Assert.True(options.Workers["gemini"].Enabled);
+        Assert.False(options.Workers["claude"].Direct);
+        Assert.Equal(5, options.Workers["opencode"].CostRank);
+        Assert.True(options.Memory.UseOllama);
+        Assert.Equal(150, options.Budget.ClaudeCallsPerWeek);
+        Assert.Null(options.Budget.MonthlyMoneyUsd);
+        Assert.Equal("dsh", options.Dsh.Executable);
+    }
+}
