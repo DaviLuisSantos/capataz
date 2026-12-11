@@ -139,6 +139,16 @@ public class LiveRendererTests
     public void Worker_output_is_ignored() =>
         Assert.Empty(Render(EventTypes.WorkerOutput, """{"stream":"stdout","line":"x"}"""));
 
+    [Fact]
+    public void The_route_shadow_record_prints_nothing()
+    {
+        var type = Capataz.Core.Routing.EventStoreRouteShadowSink.EventType;
+        using var doc = JsonDocument.Parse("{}");
+
+        Assert.Null(EventRenderer.Describe(type, doc.RootElement));
+        Assert.Empty(Render(type, """{"action":"Triage"}"""));
+    }
+
     /// <summary>Every event type the server declares (EventTypes and JobEventTypes constants).</summary>
     public static TheoryData<string> AllEventTypes()
     {
