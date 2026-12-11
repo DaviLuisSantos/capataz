@@ -21,11 +21,21 @@ var builder = WebApplication.CreateBuilder(serverArgs);
 // Layered config ({"Capataz": {...}} each): the versioned base (<repo>/config/base.json, else the embedded copy), then
 // this machine's exceptions (<DataDirectory>/config.json), pre-merged so lists replace; environment and command line still win.
 var dataDirectory = builder.Configuration[$"{CapatazOptions.Section}:{nameof(CapatazOptions.DataDirectory)}"] ?? DataPaths.DefaultRoot();
-var (mergedConfig, configLayers) = LayeredConfig.Build(dataDirectory, detected: new System.Text.Json.Nodes.JsonObject());
+// The detected layer sits between them: it switches off what this machine lacks (Ollama down, no key, no executable).
+// An empty base (test hosts) has nothing to switch off, so nothing is probed.
+var capabilities = new MachineCapabilities(true, true, true, null, null, new Dictionary<string, string>());
+var (mergedConfig, configLayers) = LayeredConfig.Build(dataDirectory, (baseLayer, machineLayer) =>
+{
+    if (baseLayer.Count == 0)
+        return new System.Text.Json.Nodes.JsonObject();
+    capabilities = CapabilityProbe.ProbeLocal(ConfigLayers.Merge(baseLayer, machineLayer));
+    return DetectedLayer.Build(baseLayer, machineLayer, capabilities);
+});
 builder.Configuration.AddJsonStream(mergedConfig);
 builder.Configuration.AddEnvironmentVariables();
 builder.Configuration.AddCommandLine(serverArgs);
 builder.Services.AddSingleton(configLayers);
+builder.Services.AddSingleton(capabilities);
 
 // A server started in the background has no console: it also logs to <DataDirectory>/logs/server.log.
 // Registered through a factory so the container disposes it and releases the file.

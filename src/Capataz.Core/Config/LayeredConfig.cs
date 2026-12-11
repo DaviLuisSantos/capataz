@@ -16,7 +16,14 @@ public static class LayeredConfig
     public const string MachineFileName = "config.json";
 
     /// <summary>Uses the base of the repo recorded at build time (or <c>Capataz:BaseConfigPath</c>), else the embedded copy.</summary>
-    public static (Stream Merged, LayerSnapshot Layers) Build(string dataDirectory, JsonObject detected)
+    public static (Stream Merged, LayerSnapshot Layers) Build(string dataDirectory, JsonObject detected) =>
+        Build(dataDirectory, (_, _) => detected);
+
+    /// <summary>
+    /// As above, with the detected layer computed from the loaded base and machine layers (each <c>{"Capataz": {...}}</c>),
+    /// for example <c>(b, m) =&gt; DetectedLayer.Build(b, m, caps)</c>.
+    /// </summary>
+    public static (Stream Merged, LayerSnapshot Layers) Build(string dataDirectory, Func<JsonObject, JsonObject, JsonObject> detect)
     {
         var machine = ReadMachine(dataDirectory);
         // The environment is a higher layer than the machine file, so its path wins.
@@ -24,18 +31,19 @@ public static class LayeredConfig
             ?? Environment.GetEnvironmentVariable($"{CapatazOptions.Section}:{BaseConfig.OverrideKey}")
             ?? MachineOverride(machine);
         var located = BaseConfig.Locate(overridePath, BaseConfig.BuildRepoRoot(), File.Exists);
-        return Build(dataDirectory, detected, located, EmbeddedBase, machine);
+        return Build(detect, located, EmbeddedBase, machine);
     }
 
     /// <summary>As <see cref="Build(string, JsonObject)"/> with the base location and embedded copy given.</summary>
     public static (Stream Merged, LayerSnapshot Layers) Build(
         string dataDirectory, JsonObject detected, BaseConfigSource located, Func<Stream?> embedded) =>
-        Build(dataDirectory, detected, located, embedded, ReadMachine(dataDirectory));
+        Build((_, _) => detected, located, embedded, ReadMachine(dataDirectory));
 
     private static (Stream Merged, LayerSnapshot Layers) Build(
-        string dataDirectory, JsonObject detected, BaseConfigSource located, Func<Stream?> embedded, JsonObject machine)
+        Func<JsonObject, JsonObject, JsonObject> detect, BaseConfigSource located, Func<Stream?> embedded, JsonObject machine)
     {
         var (baseJson, source) = BaseConfig.Load(located, embedded);
+        var detected = detect(baseJson, machine);
         var merged = ConfigLayers.Merge(ConfigLayers.Merge(baseJson, detected), machine);
         var stream = new MemoryStream(Encoding.UTF8.GetBytes(merged.ToJsonString()));
         return (stream, new LayerSnapshot(baseJson, (JsonObject)detected.DeepClone(), machine, source));

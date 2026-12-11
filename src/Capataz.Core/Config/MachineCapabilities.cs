@@ -1,0 +1,184 @@
+using System.Text.Json.Nodes;
+using Capataz.Core.Processes;
+
+namespace Capataz.Core.Config;
+
+/// <summary>What this machine has: the detected layer only turns off what is missing, never turns anything on.</summary>
+public sealed record MachineCapabilities(
+    bool OllamaUp,
+    bool OpenCodeFound,
+    bool OpenRouterKey,
+    string? AgyPath,
+    string? DshPath,
+    IReadOnlyDictionary<string, string> Notes);
+
+public static class CapabilityProbe
+{
+    /// <summary>Longest wait for the local Ollama to answer before it counts as down.</summary>
+    public static readonly TimeSpan OllamaTimeout = TimeSpan.FromSeconds(1.5);
+
+    /// <summary>
+    /// Looks at the machine. <paramref name="baseAndMachine"/> is the merged base and machine layers (each
+    /// <c>{"Capataz": {...}}</c>), used to read the configured executables, URL and key variable.
+    /// <paramref name="httpOk"/> gets the URL and the timeout, and says whether the address answered.
+    /// </summary>
+    public static MachineCapabilities Probe(
+        JsonObject baseAndMachine, Func<string, string?> env, Func<string, string?> resolveExe, Func<string, TimeSpan, bool> httpOk)
+    {
+        var notes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        var ollamaUrl = Text(baseAndMachine, "Ollama", "BaseUrl") ?? new OllamaOptions().BaseUrl;
+        var ollamaUp = SafeHttp(httpOk, ollamaUrl.TrimEnd('/') + "/api/tags");
+        if (!ollamaUp)
+            notes["Ollama"] = $"sem resposta em {ollamaUrl} em {OllamaTimeout.TotalSeconds:0.#}s";
+
+        var opencodeExe = Text(baseAndMachine, "OpenCode", "Executable") ?? new OpenCodeOptions().Executable;
+        var opencodeFound = resolveExe(opencodeExe) is not null;
+        if (!opencodeFound)
+            notes["OpenCode"] = $"executável '{opencodeExe}' não encontrado";
+
+        var keyVariable = Text(baseAndMachine, "OpenRouter", "ApiKeyVariable") ?? new OpenRouterOptions().ApiKeyVariable;
+        var openRouterKey = !string.IsNullOrWhiteSpace(env(keyVariable));
+        if (!openRouterKey)
+            notes["OpenRouter"] = $"variável {keyVariable} vazia";
+
+        var agyExe = Text(baseAndMachine, "Antigravity", "Executable") ?? new AntigravityOptions().Executable;
+        var agyPath = resolveExe(agyExe);
+        if (agyPath is null && env("LOCALAPPDATA") is { Length: > 0 } localAppData)
+            agyPath = resolveExe(Path.Combine(localAppData, "agy", "bin", "agy.exe"));
+        if (agyPath is null)
+            notes["Antigravity"] = $"executável '{agyExe}' não encontrado";
+
+        var dshExe = Text(baseAndMachine, "Dsh", "Executable") is { Length: > 0 } configured ? configured : new DshOptions().Executable;
+        var dshPath = resolveExe(dshExe);
+        if (dshPath is null)
+            notes["Dsh"] = $"executável '{dshExe}' não encontrado";
+
+        return new MachineCapabilities(ollamaUp, opencodeFound, openRouterKey, agyPath, dshPath, notes);
+    }
+
+    /// <summary>The real probe: PATH lookup, real environment and a short-lived HTTP client.</summary>
+    public static MachineCapabilities ProbeLocal(JsonObject baseAndMachine) =>
+        Probe(baseAndMachine, Environment.GetEnvironmentVariable, ExecutableResolver.Resolve, HttpGetOk);
+
+    private static bool HttpGetOk(string url, TimeSpan timeout)
+    {
+        try
+        {
+            using var client = new HttpClient { Timeout = timeout };
+            using var response = client.GetAsync(url).GetAwaiter().GetResult();
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool SafeHttp(Func<string, TimeSpan, bool> httpOk, string url)
+    {
+        try
+        {
+            return httpOk(url, OllamaTimeout);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static string? Text(JsonObject root, params string[] path) =>
+        DetectedLayer.Find(root, [CapatazOptions.Section, .. path]) is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+}
+
+public static class DetectedLayer
+{
+    /// <summary>
+    /// The detected layer (<c>{"Capataz": {...}}</c>): switches off what <paramref name="caps"/> says is missing, each
+    /// rule only when the machine layer does not set that key. It never switches anything on.
+    /// </summary>
+    public static JsonObject Build(JsonObject @base, JsonObject machine, MachineCapabilities caps)
+    {
+        var detected = new JsonObject();
+        var baseAndMachine = ConfigLayers.Merge(@base, machine);
+
+        void Set(JsonNode? value, params string[] path)
+        {
+            if (Find(machine, [CapatazOptions.Section, .. path]) is not null)
+                return;
+            var node = detected;
+            var full = new[] { CapatazOptions.Section }.Concat(path).ToArray();
+            for (var i = 0; i < full.Length - 1; i++)
+            {
+                if (node[full[i]] is not JsonObject next)
+                    node[full[i]] = next = new JsonObject();
+                node = next;
+            }
+            node[full[^1]] = value;
+        }
+
+        void DropProvider(string provider, params string[] listPath)
+        {
+            var path = new[] { CapatazOptions.Section }.Concat(listPath).ToArray();
+            if (Find(machine, path) is not null || Find(@base, path) is not JsonArray list)
+                return;
+            var kept = list.Where(n => !(n is JsonValue v && v.TryGetValue<string>(out var s)
+                                         && string.Equals(s, provider, StringComparison.OrdinalIgnoreCase)));
+            if (kept.Count() == list.Count)
+                return;
+            Set(new JsonArray(kept.Select(n => n!.DeepClone()).ToArray()), listPath);
+        }
+
+        if (!caps.OllamaUp)
+        {
+            Set(false, "Ollama", "Enabled");
+            DropProvider("ollama", "Router", "Providers");
+            DropProvider("ollama", "Memory", "Providers");
+        }
+
+        if (!caps.OpenCodeFound)
+        {
+            Set(false, "OpenCode", "Enabled");
+            Set(false, "Workers", "opencode", "Enabled");
+        }
+
+        if (!caps.OpenRouterKey)
+        {
+            Set(false, "OpenRouter", "Enabled");
+            DropProvider("openrouter", "Router", "Providers");
+            DropProvider("openrouter", "Memory", "Providers");
+        }
+
+        if (caps.AgyPath is not null)
+        {
+            if (Find(baseAndMachine, [CapatazOptions.Section, "Antigravity", "Executable"]) is null)
+                Set(caps.AgyPath, "Antigravity", "Executable");
+        }
+        else if (Find(baseAndMachine, [CapatazOptions.Section, "Antigravity", "Profiles"]) is JsonObject profiles)
+        {
+            // Antigravity has no switch of its own: each profile is turned off.
+            foreach (var profile in profiles.Select(p => p.Key))
+                Set(false, "Antigravity", "Profiles", profile, "Enabled");
+        }
+
+        if (caps.DshPath is not null && Find(baseAndMachine, [CapatazOptions.Section, "Dsh", "Executable"]) is null)
+            Set(caps.DshPath, "Dsh", "Executable");
+
+        return detected;
+    }
+
+    /// <summary>The node at <paramref name="path"/>, comparing keys without regard to case; null when absent.</summary>
+    internal static JsonNode? Find(JsonObject root, IReadOnlyList<string> path)
+    {
+        JsonNode? node = root;
+        foreach (var key in path)
+        {
+            if (node is not JsonObject obj)
+                return null;
+            node = obj.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).Value;
+            if (node is null)
+                return null;
+        }
+        return node;
+    }
+}
