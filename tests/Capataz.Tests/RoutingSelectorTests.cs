@@ -77,11 +77,15 @@ public class RoutingSelectorTests
         var underClaude = await DshUnder(claudeLead);
         var underGemini = await DshUnder(geminiLead);
 
-        // dsh pays money (its own λ), but its plan is made by the lead: claude unread is the base price, gemini pays money.
+        // dsh pays money (its own λ), but its plan is made by the lead, at the lead's cost and price: claude unread is
+        // the base price, gemini pays money like dsh.
         var md = claudeLead.Router.Multidimensional;
-        Assert.Equal(md.BaseShadowPrice * ProviderRanking.LeadPlanPenalty / 100.0, underClaude.PlanPenalty, 6);
-        Assert.NotEqual(underClaude.ShadowPrice * ProviderRanking.LeadPlanPenalty / 100.0, underClaude.PlanPenalty, 6);
-        Assert.Equal(underGemini.ShadowPrice * ProviderRanking.LeadPlanPenalty / 100.0, underGemini.PlanPenalty, 6);
+        var claudeRank = WorkerDefaults.Resolve("claude", claudeLead).CostRank / 100.0;
+        var geminiRank = WorkerDefaults.Resolve("gemini", geminiLead).CostRank / 100.0;
+        Assert.Equal(md.BaseShadowPrice * claudeRank, underClaude.PlanPenalty, 6);
+        Assert.NotEqual(underClaude.ShadowPrice * claudeRank, underClaude.PlanPenalty, 6);
+        Assert.Equal(underGemini.ShadowPrice * geminiRank, underGemini.PlanPenalty, 6);
+        Assert.True(underGemini.PlanPenalty < underClaude.PlanPenalty);
         Assert.Equal(underClaude.TotalScore + underClaude.PlanPenalty,
             underClaude.QualityEstimate - underClaude.ShadowPrice * underClaude.EffectiveCost, 6);
     }

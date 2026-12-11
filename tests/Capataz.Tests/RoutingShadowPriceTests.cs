@@ -98,4 +98,33 @@ public class RoutingShadowPriceTests
         Assert.True(p[1] > p[2] && p[2] > p[0]);
         Assert.Empty(ShadowPriceCalculator.Softmax([]));
     }
+
+    [Fact]
+    public void Subscription_price_never_drops_as_usage_grows_without_a_known_reset()
+    {
+        // The Claude reading has no reset time: 62% used must not cost more than 76%.
+        var router = new CapatazOptions().Router;
+        double Price(double used) =>
+            ShadowPriceCalculator.ForSubscription("claude", used, used, 0, false, null, router).ShadowPrice;
+
+        var previous = 0.0;
+        for (var used = 0; used <= 100; used += 2)
+        {
+            Assert.True(Price(used) >= previous - 1e-9, $"price dropped at {used}%");
+            previous = Price(used);
+        }
+        Assert.Equal(router.Multidimensional.BaseShadowPrice, Price(62), 6);
+    }
+
+    [Fact]
+    public void Running_ahead_of_pace_raises_the_price_on_both_sides_of_the_warn_level()
+    {
+        var router = new CapatazOptions().Router;
+        var warn = router.EffectiveWarnAtPercent;
+        var below = ShadowPriceCalculator.SubscriptionLambda(warn - 0.001, 3, false, router);
+        var at = ShadowPriceCalculator.SubscriptionLambda(warn, 3, false, router);
+
+        Assert.Equal(below, at, 3);
+        Assert.True(at > router.Multidimensional.BaseShadowPrice);
+    }
 }

@@ -17,16 +17,19 @@ public static class ShadowPriceCalculator
     {
         var o = router.Multidimensional;
         if (underPace) return o.IdleShadowPrice;
+        // Running ahead of the window's pace raises the price at every level, so the curve never drops at the warn level.
+        var pace = 1 + 0.5 * Math.Max(0, paceRatio - 1.0);
         var warn = router.EffectiveWarnAtPercent;
-        if (pacedPercent < warn) return o.BaseShadowPrice * (1 + 0.5 * Math.Max(0, paceRatio - 1.0));
+        if (pacedPercent < warn) return o.BaseShadowPrice * pace;
         var t = (pacedPercent - warn) / Math.Max(1, router.AvoidAtPercent - warn);
-        return o.BaseShadowPrice * Math.Exp(o.ShadowSteepness * Math.Clamp(t, 0, 1));
+        return o.BaseShadowPrice * pace * Math.Exp(o.ShadowSteepness * Math.Clamp(t, 0, 1));
     }
 
     public static QuotaPressureSnapshot ForSubscription(string provider, double effectiveUsedPercent, double pacedPercent,
         double elapsedFraction, bool underPace, DateTimeOffset? resetsAt, RouterOptions router)
     {
-        var paceRatio = effectiveUsedPercent / Math.Max(100.0 * elapsedFraction, 5.0);
+        // Without the window's reset or length (elapsed 0) the pace is unknown: neutral, not 5% of the window gone.
+        var paceRatio = elapsedFraction > 0 ? effectiveUsedPercent / Math.Max(100.0 * elapsedFraction, 5.0) : 1.0;
         var lambda = SubscriptionLambda(pacedPercent, paceRatio, underPace, router);
         var soft = effectiveUsedPercent >= router.Multidimensional.CriticalReservePercent;
         return new QuotaPressureSnapshot(provider, WorkerBilling.Subscription, effectiveUsedPercent, pacedPercent,
