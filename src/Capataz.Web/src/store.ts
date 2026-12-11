@@ -72,6 +72,7 @@ export const health = signal<HealthInfo | 'down' | null>(null);
 export const budget = signal<BudgetStatus | null>(null);
 export const claudeUsage = signal<ClaudeUsageStatus | null>(null);
 export const codexUsage = signal<ClaudeUsageStatus | null>(null);
+export const antigravityUsage = signal<ClaudeUsageStatus | null>(null);
 export const jobs = signal<JobSummary[]>([]);
 export const jobsLoaded = signal(false);
 export const extra = signal<Record<string, JobSummary>>({});
@@ -238,9 +239,10 @@ async function refreshUsage(target: typeof claudeUsage, url: string) {
 }
 
 export async function refreshHeader() {
-  // Not awaited: the first read starts `claude` or `codex` and takes some seconds.
+  // Not awaited: the first read starts `claude`, `codex` or `agy` and takes some seconds.
   refreshUsage(claudeUsage, '/claude/usage');
   refreshUsage(codexUsage, '/codex/usage');
+  refreshUsage(antigravityUsage, '/antigravity/usage');
   try { health.value = await getJson<HealthInfo>('/health'); } catch { health.value = 'down'; }
   try { budget.value = await getJson<BudgetStatus>('/budget'); } catch { /* keep the last value */ }
   // The circuit breaker state of each worker lives in the same list.
