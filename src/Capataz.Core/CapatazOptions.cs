@@ -657,7 +657,27 @@ public sealed class RouterOptions
     public MultidimensionalRoutingOptions Multidimensional { get; set; } = new();
 
     public bool Enabled { get; set; } = true;
-    /// <summary>"claude" (default), "ollama" or "gemini".</summary>
+    /// <summary>
+    /// Ordered providers the router tries ("claude", "gemini", "openrouter", "ollama", "codex" or "dsh"); the first that
+    /// answers wins. Empty = the legacy <see cref="Provider"/> and <see cref="Fallback"/> pair.
+    /// </summary>
+    public List<string> Providers { get; set; } = [];
+
+    /// <summary><see cref="Providers"/>, or the legacy <see cref="Provider"/> followed by <see cref="Fallback"/>; no blanks or repeats.</summary>
+    public IReadOnlyList<string> EffectiveProviders
+    {
+        get
+        {
+            IEnumerable<string?> source = Providers.Count > 0 ? Providers : new[] { Provider, Fallback };
+            return source
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p!.Trim().ToLowerInvariant())
+                .Distinct()
+                .ToList();
+        }
+    }
+
+    /// <summary>Legacy: "claude" (default), "ollama" or "gemini". Prefer <see cref="Providers"/>.</summary>
     public string Provider { get; set; } = "claude";
     public string Executable { get; set; } = "claude";
     public string Model { get; set; } = "haiku";
@@ -733,10 +753,10 @@ public sealed class RouterOptions
 
     public BanditOptions Bandit { get; set; } = new();
 
-    /// <summary>Optional fallback provider when the primary router is blocked or fails ("codex", "dsh", "ollama", "gemini", or "claude").</summary>
+    /// <summary>Legacy: optional fallback provider when the primary router is blocked or fails. Prefer <see cref="Providers"/>.</summary>
     public string? Fallback { get; set; }
 
-    /// <summary>Optional executable override for <see cref="Fallback"/> (defaults to the provider name on PATH).</summary>
+    /// <summary>Optional executable override for "codex"/"dsh" in <see cref="Providers"/> after the first (defaults to the provider name on PATH).</summary>
     public string? FallbackExecutable { get; set; }
 }
 

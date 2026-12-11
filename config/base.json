@@ -19,8 +19,7 @@
       "FallbackProvider": "claude"
     },
     "Router": {
-      "Provider": "gemini",
-      "Fallback": "openrouter",
+      "Providers": [ "gemini", "openrouter", "ollama" ],
       "WorkerByRules": true,
       "AvoidAtPercent": 88,
       "WarnAtPercent": 75,
