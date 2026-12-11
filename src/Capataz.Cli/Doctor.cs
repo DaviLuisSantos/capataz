@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Capataz.Core;
+using Capataz.Core.Config;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 
@@ -54,10 +55,52 @@ public static class Doctor
         ReadConfigString(configPath, "Capataz", "Dsh", "Executable")
         ?? (Environment.GetEnvironmentVariable("CAPATAZ_DSH") is { Length: > 0 } env ? env : "dsh");
 
+    /// <summary>Prints the base layer location and how many keys config.json sets on top of it.</summary>
+    public static void DescribeLayers(TextWriter stdout, string configPath, string? buildRepoRoot = null)
+    {
+        var overridePath = ReadConfigString(configPath, "Capataz", BaseConfig.OverrideKey);
+        var source = BaseConfig.Locate(overridePath, buildRepoRoot ?? BaseConfig.BuildRepoRoot(), File.Exists);
+        var error = "";
+        if (source.FilePath is { } file)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions
+                    { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            {
+                error = $"; erro: {ex.Message}";
+            }
+        }
+        stdout.WriteLine($"base:   {source.FilePath ?? "(embedded)"} ({source.Origin}){error}");
+        stdout.WriteLine($"exceções: {CountKeys(configPath)} chaves em config.json");
+    }
+
+    private static int CountKeys(string configPath)
+    {
+        try
+        {
+            if (!File.Exists(configPath)) return 0;
+            using var doc = JsonDocument.Parse(File.ReadAllText(configPath),
+                new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            return Count(doc.RootElement);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+
+        static int Count(JsonElement el) => el.ValueKind == JsonValueKind.Object
+            ? el.EnumerateObject().Sum(p => p.Value.ValueKind == JsonValueKind.Object ? Count(p.Value) : 1)
+            : 0;
+    }
+
     public static async Task<int> RunAsync(TextWriter stdout, string? dataDirectory, CancellationToken ct)
     {
         var configPath = ConfigPath(dataDirectory);
         stdout.WriteLine(File.Exists(configPath) ? $"config: {configPath}" : $"config: none ({configPath})");
+        DescribeLayers(stdout, configPath);
 
         var codexName = ReadConfigString(configPath, "Capataz", "CodexExecutable") ?? "codex";
         var claudeName = ReadConfigString(configPath, "Capataz", "ClaudeWorker", "Executable")
