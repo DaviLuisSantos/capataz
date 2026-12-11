@@ -43,7 +43,19 @@ public static class ConfigEndpoints
         config.MapPut("/machine", PutMachine);
         config.MapPut("/base", PutBase);
         config.MapPost("/machine/prune", PruneMachine);
+        config.MapPost("/apply", Apply);
         return app;
+    }
+
+    private static IResult Apply(HttpContext context, ServerRestart restart, ConfigState state, bool whenIdle = true)
+    {
+        if (!IsLocal(context))
+            return Forbidden();
+
+        var result = restart.Request(whenIdle);
+        if (result.Status == "restarting")
+            state.PendingRestart = false;
+        return Results.Ok(result);
     }
 
     private static IResult GetConfig(LayerSnapshot startup, IConfiguration configuration, DataPaths paths, ConfigState state)
