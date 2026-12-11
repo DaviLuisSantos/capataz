@@ -28,6 +28,9 @@ public sealed record SubtaskRunRequest(
     bool WholeJob = false,
     bool ReproTest = false,
     string? Memory = null,
-    string? Handoff = null);
+    string? Handoff = null,
+    string? DependencyReports = null);
 
-public sealed record SubtaskOutcome(string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false);
+public sealed record SubtaskOutcome(
+    string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false,
+    string? Report = null, IReadOnlyList<string>? ChangedFiles = null);
