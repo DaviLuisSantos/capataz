@@ -12,7 +12,7 @@ public enum CallRole { Route, Lead, Subtask, Repair }
 public sealed record PolicyRequest(CallRole Role, string JobId, string? SubtaskId, int Attempt, int Rung,
     string PlannedWorker, string? PlannedModel, string? PlannedEffort, IReadOnlyList<string> AllowedWorkers,
     bool ForceClaude, string PlannedReason, IReadOnlyList<string>? ExcludedWorkers = null, RepairKind? Kind = null,
-    bool EscalatedFromDirect = false);
+    bool EscalatedFromDirect = false, string? TraceJobId = null);
 
 /// <param name="Value">The expected-value reckoning behind a rung-1 repair choice, when one was made.</param>
 public sealed record PolicyChoice(bool Proceed, RouteResolution Route, string? StopReason = null, RepairValue? Value = null);
@@ -96,10 +96,13 @@ public sealed class ModelPolicy(
     private async Task<PolicyChoice> RouteMultidimensionalAsync(
         PolicyRequest request, PolicyChoice choice, MultidimensionalRoutingOptions multi, CancellationToken ct)
     {
-        var action = RouteActions.From(request.Role);
         var legacy = choice.Route;
         var jobId = string.IsNullOrEmpty(request.JobId) ? null : request.JobId;
         var created = jobId is null ? null : await CreatedAsync(jobId).ConfigureAwait(false);
+        var action = ActionOf(request.Role, created);
+        // The job the call is recorded under: the router decides before the job is created, so it only names the job
+        // for the record (its Claude call never counts against the job's limit).
+        var traceJobId = jobId ?? (string.IsNullOrEmpty(request.TraceJobId) ? null : request.TraceJobId);
         var isRepair = request.Role == CallRole.Repair;
 
         var candidates = request.AllowedWorkers
@@ -116,11 +119,11 @@ public sealed class ModelPolicy(
 
         if (!(Is(multi.Mode, RoutingModes.Active) && multi.IsActiveFor(action)))
         {
-            var seen = await RouteShadow.TryRecordAsync(selector, shadowSink, req, jobId, request.SubtaskId,
+            var seen = await RouteShadow.TryRecordAsync(selector, shadowSink, req, traceJobId, request.SubtaskId,
                 legacy.Worker, legacy.Model, legacy.Effort, false, ct).ConfigureAwait(false);
             return seen is null
                 ? choice
-                : choice with { Route = Annotate(legacy, req, seen, jobId, request.SubtaskId) };
+                : choice with { Route = Annotate(legacy, req, seen, traceJobId, request.SubtaskId) };
         }
 
         RouteSelectionResult result;
@@ -156,7 +159,7 @@ public sealed class ModelPolicy(
             }
         }
 
-        var comparison = RouteShadow.Compare(req, result, jobId, request.SubtaskId,
+        var comparison = RouteShadow.Compare(req, result, traceJobId, request.SubtaskId,
             legacy.Worker, legacy.Model, legacy.Effort, applied);
         if (shadowSink is not null)
         {
@@ -175,6 +178,15 @@ public sealed class ModelPolicy(
             Route = route with { Action = comparison.Action, ShadowPrice = comparison.ShadowPrice, Top = comparison.Top },
         };
     }
+
+    /// <summary>
+    /// The action of a call: a worker run of a question job answers it and one of a job without a plan is direct, so
+    /// they take those policies rather than the subtask's.
+    /// </summary>
+    public static RouteAction ActionOf(CallRole role, JobCreated? created) =>
+        role == CallRole.Subtask && created is not null
+            ? created.Question ? RouteAction.Answer : created.SkipPlan ? RouteAction.Direct : RouteAction.Subtask
+            : RouteActions.From(role);
 
     private static RouteResolution Annotate(
         RouteResolution route, RouteSelectionRequest req, RouteSelectionResult result, string? jobId, string? subtaskId)

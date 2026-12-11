@@ -12,7 +12,7 @@ namespace Capataz.Core.Jobs;
 /// </param>
 public sealed record RouteRequest(string Prompt, string RepoPath, IReadOnlyList<string> Candidates, bool ForceClaude, string? PreviousPrompt = null,
     bool AutoWorkers = true, string? Conversation = null, string? PreviousWorker = null, string? RuleWorker = null,
-    PlanSignals? SkipSignals = null);
+    PlanSignals? SkipSignals = null, string? JobId = null /* the job being routed, for records only */);
 
 /// <summary>
 /// The most pressing of a worker's subscription limits. <see cref="Paced"/> is its usage less the slack of the time
