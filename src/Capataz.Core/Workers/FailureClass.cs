@@ -133,7 +133,17 @@ public static partial class FailureClassifier
         if (Starts(reason, WorkerFailures.Stuck) || Starts(reason, WorkerFailures.MaxSteps))
             return FailureClass.StuckOrMaxSteps;
         if (Starts(reason, WorkerFailures.Denied))
-            return FailureClass.PermissionDenied;
+        {
+            // "worker_denied: <error>" also wraps a provider error the worker surfaced as a refusal: classify what follows.
+            var rest = reason[WorkerFailures.Denied.Length..].TrimStart(':', ' ', '\t', '\r', '\n');
+            var inner = rest.Length > 0 ? ClassOf(rest, false) : FailureClass.None;
+            // A bare word like "unauthorized command" is a refused command, not a bad key: auth needs an HTTP status.
+            var providerAuth = inner == FailureClass.ProviderAuthOrBilling && HttpStatus().IsMatch(rest);
+            return providerAuth || inner is FailureClass.QuotaExhausted or FailureClass.RateLimited
+                or FailureClass.TransientInfra or FailureClass.ContextOverflow
+                ? inner
+                : FailureClass.PermissionDenied;
+        }
         if (Starts(reason, WorkerFailures.NoChangesWarning))
             return FailureClass.NoChanges;
         if (Has(reason, PerRunCap))
@@ -153,7 +163,7 @@ public static partial class FailureClassifier
         if (status is "429" || reason.Contains("rate limit", StringComparison.OrdinalIgnoreCase))
             return FailureClass.RateLimited;
         if (status is not null || timedOut || Has(reason, Transient)
-            || Starts(reason, "worker timed out") || Starts(reason, "worker error:"))
+            || Starts(reason, "worker timed out") || Starts(reason, "worker error:") || Starts(reason, "gemini worker error:"))
             return FailureClass.TransientInfra;
 
         return FailureClass.UserCodeFailure;

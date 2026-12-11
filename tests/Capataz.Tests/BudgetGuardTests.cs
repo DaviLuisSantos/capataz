@@ -61,6 +61,20 @@ public class BudgetGuardTests
     }
 
     [Fact]
+    public async Task The_alternative_is_the_cheapest_subscription_worker_not_the_first_listed()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        await env.WorkerAsync("old", "t0", "dsh", 10, 10, 0.10m, 100, UsageEnv.Utc(2026, 3, 5));
+        env.Time.Now = Now;
+        var guard = Guard(env, b => b.MonthlyMoneyUsd = 0.10m);
+
+        var decision = await guard.CheckWorkerAsync("dsh", ["dsh", "claude", "codex"], null, null, false, default);
+
+        Assert.Equal(BudgetAction.Swap, decision.Action);
+        Assert.Equal("codex", decision.Worker);
+    }
+
+    [Fact]
     public async Task Exceeding_the_money_limit_without_an_alternative_refuses()
     {
         using var env = await UsageEnv.CreateAsync(Now);

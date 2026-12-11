@@ -30,7 +30,7 @@ public static class StatsEndpoints
                 ? Results.Ok(await weights.FitAsync(w, ct))
                 : Results.ValidationProblem(new Dictionary<string, string[]> { ["window"] = ["Use 5h or 7d."] }));
         app.MapGet("/stats/trajectory", GetTrajectoryAsync);
-        app.MapGet("/stats/repairs", async (IRepairStats repairs, CancellationToken ct) => (await repairs.GetAsync(ct)).Arms);
+        app.MapGet("/stats/repairs", async (IRepairStats repairs, CancellationToken ct) => (await repairs.GetAsync(ct)).Arms.Where(a => a.Repo is null).ToList());
         app.MapGet("/stats/duels", async (IDuelSource duels, IOptions<CapatazOptions> options, CancellationToken ct) =>
             DuelReport.Build(await duels.ResultsAsync(ct), options.Value.Duel.Smoothing));
         app.MapGet("/budget", GetBudgetAsync);

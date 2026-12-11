@@ -191,8 +191,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IWorker>(sp =>
             new DshWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, sp.GetRequiredService<TimeProvider>(),
                 sp.GetRequiredService<IWorkerBalance>()));
-        services.AddSingleton<IWorker>(sp =>
-            new GeminiWorker(sp.GetRequiredService<IOptions<CapatazOptions>>(), time: sp.GetRequiredService<TimeProvider>()));
+        if (configuration.GetValue($"{CapatazOptions.Section}:Gemini:Enabled", new CapatazOptions().Gemini.Enabled))
+            services.AddSingleton<IWorker>(sp =>
+                new GeminiWorker(sp.GetRequiredService<IOptions<CapatazOptions>>(), time: sp.GetRequiredService<TimeProvider>()));
         if (configuration.GetValue<bool>($"{CapatazOptions.Section}:{nameof(CapatazOptions.EnableFakeWorker)}"))
             services.AddSingleton<IWorker>(new FakeWorker());
         // Claude as a subtask worker: only a routed or explicit choice puts it in a job's allowed workers.
@@ -223,7 +224,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IWorkerCatalog, WorkerCatalog>();
         // One instance: it holds the Claude call reservations of the running repairs.
         services.AddSingleton<Capataz.Core.Stats.IRepairStats, Capataz.Core.Stats.RepairStats>();
-        services.AddSingleton<IModelPolicy, ModelPolicy>();
+        services.AddSingleton<IModelPolicy>(sp => new ModelPolicy(
+            sp.GetService<IEventStore>(), sp.GetService<IOptions<CapatazOptions>>(), sp.GetService<IBudgetGuard>(),
+            sp.GetService<IWorkerCatalog>(), sp.GetService<Capataz.Core.Stats.IRepairStats>(), sp.GetService<IWorkerHealth>()));
 
         services.AddSingleton<TaskQueue>();
         services.AddSingleton(sp => new DependencySync(
@@ -361,7 +364,8 @@ public static class ServiceCollectionExtensions
                         return fallback;
                     return extraLeads.GetOrAdd(providerName, n => CreateLead(opts, n, telemetry, gemini));
                 },
-                sp.GetService<IWebResearcher>());
+                sp.GetService<IWebResearcher>(),
+                sp.GetService<IWorkerHealth>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<JobAdmission>();

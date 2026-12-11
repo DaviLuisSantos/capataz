@@ -400,7 +400,7 @@ public sealed class JobScheduler(
                     ? catalog?.Get(request.Subtask.Worker).MaxContextTokens
                     : null;
                 tried.Add(request.Subtask.Worker);
-                var fallback = await TryPickFallbackAsync(request, job, tried, largerThan, tokens, ct).ConfigureAwait(false);
+                var fallback = await TryPickFallbackAsync(request, job, tried, largerThan, tokens, ct, outcome.Reason).ConfigureAwait(false);
                 if (fallback is null)
                     break;
 
@@ -499,46 +499,64 @@ public sealed class JobScheduler(
 
     /// <param name="largerThan">Context window the candidate must exceed; a candidate of unknown size is accepted.</param>
     /// <param name="promptTokens">Estimated size of the prompt; candidates whose window cannot hold it are left out.</param>
+    /// <param name="failure">Reason of the failure that asks for the swap; a provider failure opens an explicit pool to the whole catalog.</param>
     private async Task<PolicyChoice?> TryPickFallbackAsync(
-        SubtaskRunRequest request, JobCreated job, HashSet<string> tried, int? largerThan, int? promptTokens, CancellationToken ct)
+        SubtaskRunRequest request, JobCreated job, HashSet<string> tried, int? largerThan, int? promptTokens, CancellationToken ct,
+        string? failure = null)
     {
         if (catalog is null)
             return null;
 
-        var rawPool = (job.Decision?.AutoWorkers == true
-                ? catalog.All.Select(e => e.Name)
-                : job.AllowedWorkers)
-            .Where(w => !string.Equals(w, request.Subtask.Worker, StringComparison.OrdinalIgnoreCase) && !tried.Contains(w))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (rawPool.Count == 0)
-            return null;
-
-        Eligibility eligibility;
-        try
-        {
-            eligibility = await catalog.EligibleAsync(rawPool, job.ForceClaude, ct, promptTokens).ConfigureAwait(false);
-        }
-        catch (Exception) when (!ct.IsCancellationRequested)
-        {
-            return null;
-        }
-
-        var hardExcluded = new HashSet<string>(
-            eligibility.Excluded
-                .Where(x => (WorkerExclusions.CannotRun(x.Reason) || x.Reason == WorkerExclusions.CircuitOpen))
-                .Select(x => x.Name),
-            StringComparer.OrdinalIgnoreCase);
-
+        var autoWorkers = job.Decision?.AutoWorkers == true;
+        var providerFailure = failure is not null && IsProviderFailure(failure);
         var preferNonDirect = !job.Question && !job.SkipPlan;
-        var ordered = eligibility.Eligible
-            .Where(e => !hardExcluded.Contains(e.Name) && !tried.Contains(e.Name))
-            .Where(e => health?.IsAvailable(e.Name) != false)
-            .Where(e => largerThan is null || e.MaxContextTokens is null || e.MaxContextTokens > largerThan)
-            .OrderBy(e => preferNonDirect && e.Direct ? 1 : 0)
-            .ThenBy(e => e.CostRank)
-            .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var rank = new RankContext(
+            DshPrice: _options.Lead.DshPrice, At: DateTimeOffset.UtcNow, Health: health, PreferNonDirect: preferNonDirect,
+            PlanSkipSignals: _options.Lead.PlanSkipSignals);
+
+        async Task<IReadOnlyList<WorkerEntry>?> OrderedAsync(IEnumerable<string> names)
+        {
+            var rawPool = names
+                .Where(w => !string.Equals(w, request.Subtask.Worker, StringComparison.OrdinalIgnoreCase) && !tried.Contains(w))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (rawPool.Count == 0)
+                return [];
+
+            Eligibility eligibility;
+            try
+            {
+                eligibility = await catalog.EligibleAsync(rawPool, job.ForceClaude, ct, promptTokens).ConfigureAwait(false);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                return null;
+            }
+
+            var hardExcluded = new HashSet<string>(
+                eligibility.Excluded
+                    .Where(x => (WorkerExclusions.CannotRun(x.Reason) || x.Reason == WorkerExclusions.CircuitOpen))
+                    .Select(x => x.Name),
+                StringComparer.OrdinalIgnoreCase);
+
+            return ProviderRanking.Rank(
+                eligibility.Eligible
+                    .Where(e => !hardExcluded.Contains(e.Name) && !tried.Contains(e.Name))
+                    .Where(e => health?.IsAvailable(e.Name) != false)
+                    .Where(e => largerThan is null || e.MaxContextTokens is null || e.MaxContextTokens > largerThan),
+                rank);
+        }
+
+        var ordered = await OrderedAsync(autoWorkers ? catalog.All.Select(e => e.Name) : job.AllowedWorkers).ConfigureAwait(false);
+        if (ordered is null)
+            return null;
+        // The explicit pool has nobody left and the provider itself refused: the rest of the catalog may still do the work.
+        if (ordered.Count == 0 && providerFailure && !autoWorkers)
+        {
+            ordered = await OrderedAsync(catalog.All.Where(e => !e.Direct).Select(e => e.Name)).ConfigureAwait(false);
+            if (ordered is null)
+                return null;
+        }
 
         foreach (var candidate in ordered)
         {
@@ -553,6 +571,10 @@ public sealed class JobScheduler(
 
         return null;
     }
+
+    private static bool IsProviderFailure(string reason) =>
+        FailureClassifier.Classify(reason).Class is FailureClass.QuotaExhausted or FailureClass.RateLimited
+            or FailureClass.ProviderAuthOrBilling or FailureClass.TransientInfra;
 
     /// <summary>The rendered handoff of the subtask's scout, or null when it gave none. A scout that fails never fails the subtask.</summary>
     private async Task<string?> RunScoutAsync(SubtaskRunRequest request, JobCreated job, string? repoMap, CancellationToken ct)

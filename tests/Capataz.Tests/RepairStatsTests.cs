@@ -53,7 +53,26 @@ public sealed class RepairStatsTests : IAsyncLifetime
         }
     }
 
-    private RepairStats Stats() => new(_store, Options.Create(_options));
+    private RepairStats Stats(TimeProvider? time = null) => new(_store, Options.Create(_options), time);
+
+    private sealed class FixedTime(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private async Task RepairsInRepoAsync(string repo, string worker, string trigger, int ok, int failed, string failReason = "tests still fail")
+    {
+        for (var i = 0; i < ok + failed; i++)
+        {
+            var job = $"job{_n++}";
+            var scope = new EventScope(job, null);
+            await _store.AppendAsync(job, JobEventTypes.JobCreated,
+                new JobCreated(repo, "prompt", null, null, [worker], "main", "abc", false), scope);
+            await _store.AppendAsync(job, JobEventTypes.RepairStarted, new RepairStarted("subtask:A", 1, 1, worker, trigger), scope);
+            await _store.AppendAsync(job, JobEventTypes.RepairFinished,
+                new RepairFinished("subtask:A", 1, 1, i < ok, worker, null, 0, 1000, i < ok ? null : failReason), scope);
+        }
+    }
 
     private ModelPolicy Policy()
     {
@@ -89,6 +108,80 @@ public sealed class RepairStatsTests : IAsyncLifetime
         Assert.False(history.CrediblyFails("dsh", "test_failed"));
         Assert.True(history.Probability("dsh", "test_failed") > history.Probability("codex", "test_failed"));
         Assert.True(history.CostPerSuccess("dsh", "test_failed", 0.1) < history.CostPerSuccess("codex", "test_failed", 0.2));
+    }
+
+    [Theory]
+    [InlineData("QUOTA (402): Insufficient Balance")]
+    [InlineData("HTTP 429 too many requests")]
+    [InlineData("HTTP 503 service unavailable")]
+    [InlineData("context_length_exceeded: prompt is too long")]
+    [InlineData("stuck_loop: no progress for 5 minutes")]
+    [InlineData("max_steps: 50 steps")]
+    public async Task Failures_that_say_nothing_about_the_worker_are_left_out(string reason)
+    {
+        await RepairsAsync("codex", "test_failed", ok: 0, failed: 5, failReason: reason);
+        await RepairsAsync("codex", "test_failed", ok: 1, failed: 1);
+
+        var history = await Stats().GetAsync(CancellationToken.None);
+
+        var codex = history.Arms.Single(a => a.Worker == "codex");
+        Assert.Equal((2, 1), (codex.Attempts, codex.Successes));
+    }
+
+    [Fact]
+    public async Task Old_failures_weigh_less_than_recent_ones()
+    {
+        _options.Repair.HalfLifeDays = 7;
+        _options.Repair.RetestAfterDays = 0;
+        await RepairsAsync("codex", "test_failed", ok: 0, failed: 6);
+        // 14 days later (two half-lives) the six failures weigh 1.5 runs in all.
+        var later = new FixedTime(DateTimeOffset.UtcNow.AddDays(14));
+
+        var aged = await Stats(later).GetAsync(CancellationToken.None);
+        var fresh = await Stats().GetAsync(CancellationToken.None);
+
+        var arm = aged.Arms.Single(a => a.Worker == "codex");
+        Assert.Equal(6, arm.Attempts);
+        Assert.Equal(1.5, arm.WAttempts, 1);
+        Assert.False(aged.CrediblyFails("codex", "test_failed")); // weighs less than the runs needed
+        Assert.True(fresh.CrediblyFails("codex", "test_failed"));
+        Assert.True(aged.Probability("codex", "test_failed") > fresh.Probability("codex", "test_failed"));
+    }
+
+    [Fact]
+    public async Task A_repository_has_its_own_arm_once_it_has_enough_runs()
+    {
+        _options.Repair.RetestAfterDays = 0;
+        await RepairsInRepoAsync(@"C:\work\alpha", "codex", "test_failed", ok: 0, failed: 5);
+        await RepairsInRepoAsync(@"C:\work\beta", "codex", "test_failed", ok: 5, failed: 0);
+        await RepairsInRepoAsync(@"C:\work\gamma", "codex", "test_failed", ok: 0, failed: 1);
+
+        var history = await Stats().GetAsync(CancellationToken.None);
+
+        Assert.Single(history.Arms, a => a.Repo is null && a.Worker == "codex");
+        Assert.Equal(3, history.Arms.Count(a => a.Repo is not null));
+        // Globally it works half the time: nothing credible. In alpha it does not work, in beta it does.
+        Assert.False(history.CrediblyFails("codex", "test_failed"));
+        Assert.True(history.CrediblyFails("codex", "test_failed", @"C:\work\alpha"));
+        Assert.False(history.CrediblyFails("codex", "test_failed", @"C:\work\beta"));
+        Assert.True(history.Probability("codex", "test_failed", @"C:\work\beta") > history.Probability("codex", "test_failed", @"C:\work\alpha"));
+        // gamma has one run only: the global arm answers.
+        Assert.Equal(history.Probability("codex", "test_failed"), history.Probability("codex", "test_failed", @"C:\work\gamma"), 9);
+    }
+
+    [Fact]
+    public async Task A_worker_that_credibly_fails_is_tried_again_after_the_retest_period()
+    {
+        _options.Repair.RetestAfterDays = 3;
+        _options.Repair.HalfLifeDays = 0; // no decay: only the retest period changes the answer
+        await RepairsAsync("claude", "test_failed", ok: 0, failed: 6, rung: 2);
+
+        var soon = await Stats(new FixedTime(DateTimeOffset.UtcNow.AddDays(2))).GetAsync(CancellationToken.None);
+        var late = await Stats(new FixedTime(DateTimeOffset.UtcNow.AddDays(4))).GetAsync(CancellationToken.None);
+
+        Assert.True(soon.CrediblyFails("claude", "test_failed"));
+        Assert.False(late.CrediblyFails("claude", "test_failed"));
+        Assert.NotNull(late.Arms.Single().LastAt);
     }
 
     [Fact]
@@ -130,16 +223,16 @@ public sealed class RepairStatsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_escalation_is_skipped_when_it_credibly_fails_and_no_call_is_spent()
+    public async Task The_escalation_to_claude_is_never_cut_by_a_run_of_failures_in_the_history()
     {
         await RepairsAsync("claude", "test_failed", ok: 0, failed: 6, cost: 0.09m, rung: 2);
         var policy = Policy();
 
-        var skipped = await policy.ChooseAsync(Repair(2, "claude", RepairKind.IntegrationTest), CancellationToken.None);
+        var afterFailures = await policy.ChooseAsync(Repair(2, "claude", RepairKind.IntegrationTest), CancellationToken.None);
         var other = await policy.ChooseAsync(Repair(2, "claude", RepairKind.SubtaskNoChanges), CancellationToken.None);
 
-        Assert.False(skipped.Proceed);
-        Assert.Contains("rarely work", skipped.StopReason);
+        Assert.True(afterFailures.Proceed);
+        Assert.Equal("claude", afterFailures.Route.Worker);
         Assert.True(other.Proceed);
     }
 

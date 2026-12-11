@@ -48,8 +48,46 @@ public class JobSchedulerCircuitTests
         Assert.Equal(["dsh", "big"], runner.Calls);
     }
 
+    [Fact]
+    public async Task Provider_quota_failure_leaves_an_explicit_pool_and_fails_over_to_codex()
+    {
+        var (result, runner) = await RunQuestionAsync(
+            new StubHealth(), ["antigravity", "codex"],
+            worker => worker == "antigravity" ? "Third-party quota reached. Resets in 114h59m23s." : null,
+            allowed: ["antigravity"]);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal(["antigravity", "codex"], runner.Calls);
+        Assert.Equal(RouteReasons.WorkerFallback, runner.LastRequest!.Route!.Reason);
+    }
+
+    [Fact]
+    public async Task Explicit_pool_is_not_opened_for_a_failure_that_is_not_the_providers()
+    {
+        var (result, runner) = await RunQuestionAsync(
+            new StubHealth(), ["antigravity", "codex"],
+            worker => worker == "antigravity" ? "Worker exited with code 1" : null,
+            allowed: ["antigravity"]);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(["antigravity"], runner.Calls);
+    }
+
+    [Fact]
+    public async Task Worker_denied_with_a_provider_error_fails_over_without_repair()
+    {
+        var (result, runner) = await RunQuestionAsync(
+            new StubHealth(), ["gemini", "codex"],
+            worker => worker == "gemini" ? "worker_denied: Gemini API HTTP 429 (RESOURCE_EXHAUSTED): quota" : null,
+            allowed: ["gemini", "codex"], question: false);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal(["gemini", "codex"], runner.Calls);
+    }
+
     private static async Task<(ScheduleResult Result, StubRunner Runner)> RunQuestionAsync(
-        StubHealth health, string[] workers, Func<string, string?> failureOf, Action<Capataz.Core.CapatazOptions>? configure = null)
+        StubHealth health, string[] workers, Func<string, string?> failureOf, Action<Capataz.Core.CapatazOptions>? configure = null,
+        string[]? allowed = null, bool question = true)
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
@@ -61,9 +99,9 @@ public class JobSchedulerCircuitTests
         var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, health);
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
         {
-            Question = true,
+            Question = question,
             SkipPlan = true,
-            AllowedWorkers = workers,
+            AllowedWorkers = allowed ?? workers,
         });
         var plan = new Plan([new Subtask("main", "Title", "Do it", [], [], "done", workers[0])]);
 

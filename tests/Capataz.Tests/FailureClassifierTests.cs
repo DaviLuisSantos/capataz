@@ -83,6 +83,33 @@ public sealed class FailureClassifierTests
         Assert.Equal(new TimeSpan(114, 59, 23), failure.RetryAfter);
     }
 
+    [Theory]
+    [InlineData("worker_denied: Gemini API HTTP 429 (TooManyRequests): slow down", FailureClass.RateLimited)]
+    [InlineData("worker_denied: Gemini API HTTP 401 (Unauthorized): bad key", FailureClass.ProviderAuthOrBilling)]
+    [InlineData("worker_denied: Gemini worker error: connection refused", FailureClass.TransientInfra)]
+    [InlineData("worker_denied: permission check failed", FailureClass.PermissionDenied)]
+    [InlineData("worker_denied", FailureClass.PermissionDenied)]
+    public void Worker_denied_wraps_a_provider_error_and_keeps_its_class(string reason, FailureClass expected) =>
+        Assert.Equal(expected, FailureClassifier.Classify(reason).Class);
+
+    [Fact]
+    public void Worker_denied_with_a_quota_notice_is_quota_with_the_reset_time()
+    {
+        var failure = FailureClassifier.Classify(
+            "worker_denied: ⚠ Third-party quota reached. Please switch to Gemini models. Resets in 114h59m23s.");
+
+        Assert.Equal(FailureClass.QuotaExhausted, failure.Class);
+        Assert.InRange(failure.RetryAfter!.Value, TimeSpan.FromHours(114), TimeSpan.FromHours(116));
+    }
+
+    [Fact]
+    public void Parses_resets_in_with_hours_only_or_minutes_only()
+    {
+        Assert.Equal(TimeSpan.FromHours(123), FailureClassifier.ParseRetryAfter("quota reached. Resets in 123h"));
+        Assert.Equal(TimeSpan.FromMinutes(45), FailureClassifier.ParseRetryAfter("quota reached. Resets in 45m."));
+        Assert.Equal(new TimeSpan(114, 59, 23), FailureClassifier.ParseRetryAfter("Resets in 114h59m23s."));
+    }
+
     [Fact]
     public void Model_family_comes_from_the_model_then_the_entry()
     {

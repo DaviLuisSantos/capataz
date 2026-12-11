@@ -66,9 +66,11 @@ public sealed class BudgetGuard(
     }
 
     private string? AlternativeSubscriptionWorker(string worker, IReadOnlyList<string> allowedWorkers) =>
-        allowedWorkers.FirstOrDefault(w =>
-            !string.Equals(w, worker, StringComparison.OrdinalIgnoreCase)
-            && !UsageCollector.IsMoneyWorker(options.Value, w));
+        allowedWorkers
+            .Where(w => !string.Equals(w, worker, StringComparison.OrdinalIgnoreCase)
+                        && !UsageCollector.IsMoneyWorker(options.Value, w))
+            .OrderBy(w => WorkerDefaults.Resolve(w, options.Value).CostRank)
+            .FirstOrDefault();
 
     /// <summary>
     /// A subscription worker whose provider reports a 5h or 7d window at or above the threshold is treated as exhausted.

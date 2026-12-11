@@ -64,9 +64,10 @@ public class RouterTests
     private static void AssertRules(RouteDecision d)
     {
         Assert.Equal("rules", d.Source);
-        Assert.True(d.Question);
+        // The request alters code: the rules no longer force a question.
+        Assert.False(d.Question);
         Assert.False(d.Plan);
-        Assert.Equal("dsh", d.Worker);
+        Assert.Equal("codex", d.Worker);
         Assert.Null(d.Model);
         Assert.Null(d.Effort);
     }
@@ -232,12 +233,12 @@ public class RouterTests
     }
 
     [Theory]
-    [InlineData("claude,codex,dsh", "dsh")]
+    [InlineData("claude,codex,dsh", "codex")] // dsh needs a plan, which costs it the lead
     [InlineData("claude,codex", "codex")]
     [InlineData("claude", "claude")]
     public async Task Rules_ask_a_question_with_the_cheapest_candidate(string candidates, string expected)
     {
-        var request = Request("repo", candidates: candidates.Split(','));
+        var request = Request("repo", candidates: candidates.Split(',')) with { Prompt = "what does Slug.cs do?" };
 
         var d = await new RuleRouter(Catalog()).DecideAsync(request, CancellationToken.None);
 

@@ -445,7 +445,7 @@ public class JobSchedulerTests
     }
 
     [Fact]
-    public async Task Explicit_allowed_workers_does_not_fail_over_to_unlisted_catalog_worker()
+    public async Task Explicit_allowed_workers_open_to_the_catalog_when_the_provider_refuses()
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
@@ -471,8 +471,9 @@ public class JobSchedulerTests
 
         var result = await scheduler.RunAsync(jobId, P(S("main", "dsh")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
 
-        Assert.False(result.Succeeded);
-        Assert.Equal(["dsh"], runner.Calls);
+        // A provider refusal (here a quota) leaves nothing to try inside the explicit pool, so the catalog is opened.
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal(["dsh", "codex"], runner.Calls);
     }
 
     private sealed class FailOnceSubtaskRunner(Dictionary<string, Func<SubtaskRunRequest, SubtaskOutcome>> handlers) : ISubtaskRunner

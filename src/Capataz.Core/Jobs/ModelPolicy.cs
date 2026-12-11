@@ -39,7 +39,8 @@ public sealed class ModelPolicy(
     IOptions<CapatazOptions>? options = null,
     IBudgetGuard? budget = null,
     IWorkerCatalog? catalog = null,
-    Capataz.Core.Stats.IRepairStats? repairStats = null) : IModelPolicy
+    Capataz.Core.Stats.IRepairStats? repairStats = null,
+    IWorkerHealth? health = null) : IModelPolicy
 {
     private const string CodexName = "codex";
     private const string DshName = "dsh";
@@ -95,6 +96,16 @@ public sealed class ModelPolicy(
         // A Codex, dsh or Gemini lead never gets a Claude model name.
         var other = Is(request.PlannedWorker, CodexName) || Is(request.PlannedWorker, DshName) || Is(request.PlannedWorker, GeminiName);
         var planned = request with { PlannedModel = other ? null : request.PlannedModel ?? lead.Model };
+
+        // The lead is out (circuit open, quota): the reserve lead takes the attempt, on any attempt, instead of
+        // escalating to a provider that only adds cost.
+        if (health is not null && !health.IsAvailable(request.PlannedWorker))
+        {
+            var reserve = request.AllowedWorkers.FirstOrDefault(w =>
+                !Is(w, request.PlannedWorker) && Entry(w).Enabled && health.IsAvailable(w));
+            if (reserve is not null)
+                return Go(planned, reserve, null, null, RouteReasons.LeadFallback);
+        }
 
         // Optional provider cascade: cheap lead on attempt 1 -> escalation provider on attempt > 1 or prior failure.
         var escProvider = lead.EscalationProvider?.Trim().ToLowerInvariant();
@@ -215,7 +226,8 @@ public sealed class ModelPolicy(
         // The recent repairs say this worker does not fix this kind of failure: another one takes the attempt, and
         // without another the rung is skipped.
         var history = await RepairHistoryAsync(ct).ConfigureAwait(false);
-        if (NotWorth(history, worker, TriggerOf(request.Kind)) is { } notWorth)
+        var repo = await RepoOfAsync(request.JobId).ConfigureAwait(false);
+        if (NotWorth(history, worker, TriggerOf(request.Kind), repo) is { } notWorth)
         {
             var skip = new HashSet<string>(excluded ?? [], StringComparer.OrdinalIgnoreCase) { worker };
             var alt = repair.CrossModelRung1 && catalog is not null
@@ -228,14 +240,14 @@ public sealed class ModelPolicy(
 
         // Going straight to the escalation is worth more than trying this worker first: another cheap worker that is
         // worth trying takes the attempt, else the rung is skipped. The numbers go with the choice, for the log.
-        var value = ExpectedValue(history, worker, TriggerOf(request.Kind));
+        var value = ExpectedValue(history, worker, TriggerOf(request.Kind), repo);
         if (value is { SkipRung1: true })
         {
             var skip = new HashSet<string>(excluded ?? [], StringComparer.OrdinalIgnoreCase) { worker };
             var alt = repair.CrossModelRung1 && catalog is not null
                 ? await PickCrossModelAsync(request, skip, ct).ConfigureAwait(false)
                 : null;
-            var altValue = alt is null ? null : ExpectedValue(history, alt, TriggerOf(request.Kind));
+            var altValue = alt is null ? null : ExpectedValue(history, alt, TriggerOf(request.Kind), repo);
             return alt is not null && altValue is not { SkipRung1: true }
                 ? await CheckAndGoAsync(request, alt, RouteReasons.CrossModelRepair, ct, pool: [alt], value: altValue).ConfigureAwait(false)
                 : Stop(request, string.Create(System.Globalization.CultureInfo.InvariantCulture,
@@ -298,11 +310,12 @@ public sealed class ModelPolicy(
         var failed = Family(catalog.Get(request.PlannedWorker), request.PlannedModel);
         var history = await RepairHistoryAsync(ct).ConfigureAwait(false);
         var trigger = TriggerOf(request.Kind);
+        var repo = await RepoOfAsync(request.JobId).ConfigureAwait(false);
         return eligible
             .Where(e => ContextFit.Fits(e, promptTokens, Current.ContextRouting))
             .Where(e => !e.Direct && !Is(e.Name, ClaudeName) && e.CheapRepair && !skip.Contains(e.Name))
             .Where(e => !otherFamilyOnly || !Is(Family(e), failed))
-            .Where(e => NotWorth(history, e.Name, trigger) is null)
+            .Where(e => NotWorth(history, e.Name, trigger, repo) is null)
             .OrderBy(e => Is(Family(e), failed))
             // With a history, the lowest expected cost per working repair; without one this is the rank's order.
             .ThenBy(e => history.Arms.Count > 0 ? history.CostPerSuccess(e.Name, trigger, NominalCost(e.Name)) : 0)
@@ -321,9 +334,12 @@ public sealed class ModelPolicy(
         if (request.Attempt > repair.Rung2Attempts)
             return Stop(request, null);
 
-        // Before any Claude call is reserved or counted.
+        // Before any Claude call is reserved or counted. Claude is the last rung: a run of failures in the history
+        // never cuts it (only the cost against solving by hand does).
         var history = await RepairHistoryAsync(ct).ConfigureAwait(false);
-        if (NotWorth(history, request.PlannedWorker, TriggerOf(request.Kind)) is { } notWorth)
+        var repo = await RepoOfAsync(request.JobId).ConfigureAwait(false);
+        if (NotWorth(history, request.PlannedWorker, TriggerOf(request.Kind), repo,
+                ignoreFailRate: Is(request.PlannedWorker, ClaudeName)) is { } notWorth)
             return Stop(request, notWorth);
 
         if (budget is not null)
@@ -391,6 +407,10 @@ public sealed class ModelPolicy(
         return created;
     }
 
+    /// <summary>The repository of the job, to read its own repair history; null when unknown.</summary>
+    private async Task<string?> RepoOfAsync(string jobId) =>
+        (await CreatedAsync(jobId).ConfigureAwait(false))?.RepoPath;
+
     private WorkerEntry Entry(string name) => catalog?.Get(name) ?? WorkerDefaults.Resolve(name, Current);
 
     /// <summary>The trigger a repair of this kind is recorded with (see <see cref="RepairEngine"/>).</summary>
@@ -422,9 +442,10 @@ public sealed class ModelPolicy(
     private double NominalCost(string worker) => (catalog?.Get(worker).CostRank ?? 50) / 100d;
 
     /// <summary>Why this repair attempt is not worth making; null when it is.</summary>
-    private string? NotWorth(Capataz.Core.Stats.RepairHistory history, string worker, string trigger)
+    private string? NotWorth(Capataz.Core.Stats.RepairHistory history, string worker, string trigger, string? repo = null,
+        bool ignoreFailRate = false)
     {
-        if (history.CrediblyFails(worker, trigger))
+        if (!ignoreFailRate && history.CrediblyFails(worker, trigger, repo))
             return $"repairs by {worker} after {trigger} rarely work in the recent history";
         var hand = Current.Repair.HandCostUsd;
         if (hand > 0 && history.Arms.Count > 0
@@ -440,19 +461,19 @@ public sealed class ModelPolicy(
     /// The chances are the history's (pulled to a prior when it has few runs); the costs its means per attempt, else the
     /// nominal cost of the worker's rank. Without an escalation rung, escalating is worth nothing.
     /// </summary>
-    private RepairValue? ExpectedValue(Capataz.Core.Stats.RepairHistory history, string worker, string trigger)
+    private RepairValue? ExpectedValue(Capataz.Core.Stats.RepairHistory history, string worker, string trigger, string? repo = null)
     {
         var repair = Current.Repair;
         var v = repair.HandCostUsd;
         if (v <= 0 || history.Arms.Count == 0)
             return null;
 
-        var p1 = history.Probability(worker, trigger);
+        var p1 = history.Probability(worker, trigger, repo);
         var c1 = history.MeanCost(worker) is > 0 and var own ? own : NominalCost(worker);
         double p2 = 0, c2 = 0, escalate = 0;
         if (repair.Rung2Attempts > 0 && repair.MaxClaudeCalls > 0)
         {
-            p2 = history.Probability(ClaudeName, trigger);
+            p2 = history.Probability(ClaudeName, trigger, repo);
             c2 = history.MeanCost(ClaudeName) is > 0 and var claude ? claude : NominalCost(ClaudeName);
             escalate = p2 * v - c2;
         }

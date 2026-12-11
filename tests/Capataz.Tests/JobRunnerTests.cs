@@ -5,6 +5,7 @@ using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
+using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -117,7 +118,8 @@ public sealed class JobRunnerTests : IAsyncLifetime
     private async Task<(string JobId, List<TaskEvent> Events)> RunJobAsync(
         string[] subtasks, Dictionary<string, (string File, string Content)> files, string? testCommand,
         CancellationToken ct = default, FakeLead? leadOverride = null, Func<JobCreated, JobCreated>? configureJob = null,
-        CapatazOptions? capatazOptions = null, IJobEscalator? escalator = null)
+        CapatazOptions? capatazOptions = null, IJobEscalator? escalator = null, ILead? fallbackLead = null,
+        IWorkerHealth? health = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var job = new JobCreated(_repo.Path, "Build the thing", testCommand, null, ["fake"], "HEAD", _repo.InitialCommit, false);
@@ -132,7 +134,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
             lead, scheduler, _store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(_wt, _paths, _store),
             new JobVerifier(new Verifier(_wt), _store, options, _paths),
-            _repair, _wt, _paths, escalator: escalator);
+            _repair, _wt, _paths, escalator: escalator, fallbackLead: fallbackLead, health: health);
 
         await runner.RunAsync(jobId, job, ct, CancellationToken.None).WaitAsync(TestTimeout);
         return (jobId, [.. (await _store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)]);
@@ -146,6 +148,67 @@ public sealed class JobRunnerTests : IAsyncLifetime
         items.ToDictionary(i => i.Id, i => (i.File, i.Content));
 
     private const string FileExists = "git cat-file -e HEAD:{0}";
+
+    private sealed class RecordingHealth : IWorkerHealth
+    {
+        public List<(string Worker, string Reason)> Failures { get; } = [];
+        public List<string> Successes { get; } = [];
+        public HashSet<string> Unavailable { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool IsAvailable(string worker, string? model = null) => !Unavailable.Contains(worker);
+        public WorkerHealthStatus GetStatus(string worker, string? model = null) =>
+            new(worker, IsAvailable(worker), 0, null, null);
+        public bool TryAcquire(string worker, string? model = null) => IsAvailable(worker);
+        public void RecordSuccess(string worker, string? model = null) => Successes.Add(worker);
+        public void RecordFailure(string worker, string reason, string? model = null) => Failures.Add((worker, reason));
+    }
+
+    [Fact]
+    public async Task A_lead_that_fails_with_a_429_hands_the_next_attempt_to_the_fallback_lead()
+    {
+        var health = new RecordingHealth();
+        var lead = new FakeLead("primary").EnqueueError("Gemini API HTTP 429 (RESOURCE_EXHAUSTED): quota");
+        var fallback = new FakeLead("reserve").Enqueue(new Plan([S("A")]));
+
+        var (_, events) = await RunJobAsync(
+            ["A"], Files(("A", "a.txt", "a\n")), null, leadOverride: lead, fallbackLead: fallback, health: health);
+
+        Assert.Equal(1, lead.Calls);
+        Assert.Equal(1, fallback.Calls);
+        var failure = Assert.Single(health.Failures);
+        Assert.Equal("primary", failure.Worker);
+        Assert.Contains("429", failure.Reason);
+        Assert.Equal(["reserve"], health.Successes);
+        Assert.Contains(events, e => e.Type == JobEventTypes.JobCompleted);
+    }
+
+    [Fact]
+    public async Task A_lead_with_an_open_circuit_is_replaced_by_the_fallback_lead()
+    {
+        var health = new RecordingHealth();
+        health.Unavailable.Add("primary");
+        var lead = new FakeLead("primary").Enqueue(new Plan([S("A")]));
+        var fallback = new FakeLead("reserve").Enqueue(new Plan([S("A")]));
+
+        await RunJobAsync(["A"], Files(("A", "a.txt", "a\n")), null, leadOverride: lead, fallbackLead: fallback, health: health);
+
+        Assert.Equal(0, lead.Calls);
+        Assert.Equal(1, fallback.Calls);
+    }
+
+    [Fact]
+    public async Task A_bad_plan_is_not_a_provider_failure()
+    {
+        var health = new RecordingHealth();
+        var lead = new FakeLead("primary").EnqueueError("not json").Enqueue(new Plan([S("A")]));
+        var fallback = new FakeLead("reserve");
+
+        await RunJobAsync(["A"], Files(("A", "a.txt", "a\n")), null, leadOverride: lead, fallbackLead: fallback, health: health);
+
+        Assert.Empty(health.Failures);
+        Assert.Equal(2, lead.Calls);
+        Assert.Equal(0, fallback.Calls);
+    }
 
     [Fact]
     public async Task Merges_verifies_and_completes_with_the_integration_branch()

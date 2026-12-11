@@ -187,8 +187,75 @@ public class WorkerCatalogTests
         Assert.Equal([new WorkerExclusion("dsh", WorkerExclusions.CircuitOpen)], result.Excluded);
 
         var single = await catalog.EligibleAsync(["dsh"], forceClaude: false, CancellationToken.None);
-        Assert.Equal(["dsh"], single.Eligible.Select(w => w.Name));
-        Assert.Empty(single.Excluded);
+        Assert.Empty(single.Eligible);
+        Assert.Equal([new WorkerExclusion("dsh", WorkerExclusions.CircuitOpen)], single.Excluded);
+    }
+
+    [Fact]
+    public async Task OpenCircuitStaysExcludedWhileQuotaLimitedOnesComeBack()
+    {
+        var health = new WorkerHealthTracker(Options.Create(new CapatazOptions
+        {
+            CircuitBreaker = new CircuitBreakerOptions { Enabled = true, FailureThreshold = 1, CooldownSeconds = 300 },
+        }));
+        health.RecordFailure("dsh", "worker timed out");
+        var catalog = new WorkerCatalog(
+            new WorkerRegistry([new Fake("dsh"), new Fake("codex")]),
+            Options.Create(new CapatazOptions()),
+            new Signals(Quota("codex", 100)),
+            health: health);
+
+        var result = await catalog.EligibleAsync(["dsh", "codex"], false, CancellationToken.None);
+
+        Assert.Equal(["codex"], result.Eligible.Select(w => w.Name));
+        Assert.Equal([new WorkerExclusion("dsh", WorkerExclusions.CircuitOpen)], result.Excluded);
+    }
+
+    private static WorkerCatalog GeminiCatalog(bool enabled, string? key) => new(
+        new WorkerRegistry([new Fake("gemini"), new Fake("codex")]),
+        Options.Create(new CapatazOptions { Gemini = { Enabled = enabled } }),
+        env: _ => key);
+
+    [Theory]
+    [InlineData(false, "k")]
+    [InlineData(true, "")]
+    [InlineData(true, null)]
+    public async Task GeminiWithoutEnableOrKeyIsDisabled(bool enabled, string? key)
+    {
+        var result = await GeminiCatalog(enabled, key).EligibleAsync(["gemini", "codex"], false, CancellationToken.None);
+
+        Assert.Equal(["codex"], result.Eligible.Select(w => w.Name));
+        Assert.Contains(new WorkerExclusion("gemini", WorkerExclusions.Disabled), result.Excluded);
+
+        var single = await GeminiCatalog(enabled, key).EligibleAsync(["gemini"], false, CancellationToken.None);
+        Assert.Empty(single.Eligible);
+    }
+
+    [Fact]
+    public async Task GeminiWithKeyAndEnabledIsEligible()
+    {
+        var result = await GeminiCatalog(true, "k").EligibleAsync(["gemini", "codex"], false, CancellationToken.None);
+
+        Assert.Equal(["gemini", "codex"], result.Eligible.Select(w => w.Name));
+    }
+
+    [Fact]
+    public void AntigravityProfileDefaultsToTheAntigravityQuotaSourceAndAllowsOverride()
+    {
+        var options = new CapatazOptions
+        {
+            Antigravity =
+            {
+                Profiles =
+                {
+                    ["agy-a"] = new AntigravityProfileOptions { Model = "claude-sonnet-5-5-low" },
+                    ["agy-b"] = new AntigravityProfileOptions { Model = "claude-sonnet-5-5-low", QuotaSource = "other" },
+                },
+            },
+        };
+
+        Assert.Equal("antigravity", WorkerDefaults.Resolve("agy-a", options).QuotaSource);
+        Assert.Equal("other", WorkerDefaults.Resolve("agy-b", options).QuotaSource);
     }
 
     [Fact]
@@ -341,7 +408,7 @@ public class WorkerCatalogTests
         };
         var entry = WorkerDefaults.Resolve("agy-sonnet", options);
         Assert.Equal(WorkerBilling.Subscription, entry.Billing);
-        Assert.Null(entry.QuotaSource);
+        Assert.Equal("antigravity", entry.QuotaSource);
         Assert.Equal("Claude", entry.QuotaScope);
         Assert.Equal("anthropic", entry.ModelFamily);
         Assert.Contains("agy-sonnet", WorkerDefaults.KnownNames(options));

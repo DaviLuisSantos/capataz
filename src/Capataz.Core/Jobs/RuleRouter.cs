@@ -17,15 +17,32 @@ public sealed class RuleRouter(IWorkerCatalog catalog) : IRouter
         var candidates = eligibility.Eligible.Count > 0
             ? eligibility.Eligible
             : request.Candidates.Select(catalog.Get).ToList();
-        return Decide(candidates, "read-only by default");
+        return Decide(candidates, "read-only by default", request.Prompt);
     }
 
     /// <param name="candidates">Already eligible; ties in cost rank keep their order.</param>
-    public static RouteDecision Decide(IReadOnlyList<WorkerEntry> candidates, string reason) =>
-        new(Question: true, Worker: PickWorker(candidates), Model: null, Effort: null, Plan: false, reason, Source);
+    /// <param name="prompt">When given, the exit (answer, plan or direct) comes from <see cref="RuleAdvisor"/>;
+    /// without it the decision is a question, the safe choice.</param>
+    public static RouteDecision Decide(IReadOnlyList<WorkerEntry> candidates, string reason, string? prompt = null,
+        RouteSignals? signals = null)
+    {
+        var worker = PickWorker(candidates, signals);
+        var exit = "answer";
+        if (prompt is not null)
+        {
+            var advice = RuleAdvisor.Suggest(new AdvisorInput(prompt, null, candidates, signals ?? RouteSignals.Empty));
+            exit = advice.Exit;
+        }
 
-    private static string PickWorker(IReadOnlyList<WorkerEntry> candidates) =>
-        candidates.Where(c => !c.Direct).MinBy(c => c.CostRank)?.Name
-        ?? candidates.FirstOrDefault()?.Name
+        var direct = candidates.FirstOrDefault(c => string.Equals(c.Name, worker, StringComparison.OrdinalIgnoreCase))?.Direct == true;
+        // A direct worker has no shell and edits nothing: it only answers.
+        var question = exit == "answer" || direct;
+        var plan = exit == "plan" && !direct;
+        return new RouteDecision(question, worker, Model: null, Effort: null, plan, reason, Source,
+            Exit: question ? "answer" : plan ? "plan" : "direct");
+    }
+
+    private static string PickWorker(IReadOnlyList<WorkerEntry> candidates, RouteSignals? signals) =>
+        ProviderRanking.Rank(candidates, new RankContext(Quotas: signals?.Quotas)).FirstOrDefault()?.Name
         ?? "dsh";
 }
