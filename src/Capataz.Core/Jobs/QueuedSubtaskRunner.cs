@@ -49,7 +49,11 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
 
         var state = TaskProjection.Fold(await store.ReadAsync(taskId, 0, CancellationToken.None).ConfigureAwait(false))
             ?? throw new InvalidOperationException($"Task {taskId} has no events.");
-        return ToOutcome(subtask.Id, state);
+        return ToOutcome(subtask.Id, state) with
+        {
+            Report = WorkerStatus.Parse(state.WorkerResult?.FinalMessage).Message,
+            ChangedFiles = state.Changes?.Files,
+        };
     }
 
     private async Task WaitForTerminalAsync(string taskId, System.Threading.Channels.ChannelReader<StreamEvent> reader, CancellationToken ct)
