@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { clip, dur, plural, tokensLabel, upstreamLabel, usd4, workerShort } from './fmt';
 import {
-  CMDS, activeProject, checkRemote, drafts, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList, workers,
-  type QueuedPrompt,
+  CMDS, activeProject, announce, checkRemote, drafts, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList,
+  setProjectAutoMerge, workers, type QueuedPrompt,
 } from './store';
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
 import { Icon } from './ui';
@@ -42,6 +42,7 @@ export function Composer({
   const [idx, setIdx] = useState(0);
   const [slashOff, setSlashOff] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [autoMergeBusy, setAutoMergeBusy] = useState(false);
 
   const m = /^\/([^\s]*)$/.exec(value);
   const items = m && !slashOff ? CMDS.filter((c) => c.name.startsWith(m[1].toLowerCase())) : [];
@@ -179,6 +180,21 @@ export function Composer({
             options={workerOpts} />
           {mode !== 'read' && info && !info.testCommand && info.isRepo && <span class="pill warn" title="Sem comando de teste: o pedido termina sem verificação">sem testes</span>}
           {info && !info.isRepo && <span class="pill bad">não é um repositório git</span>}
+          {mode !== 'read' && projectPath && info?.isRepo !== false && (
+            <button type="button" class={`pill select${info?.autoMerge ? ' on' : ''}`}
+              aria-pressed={!!info?.autoMerge} disabled={autoMergeBusy}
+              title={info?.autoMerge
+                ? 'Merge automático ativado neste projeto (faz merge ao concluir com testes passando e entrega completa). Clique para desativar.'
+                : 'Merge automático desativado (você precisa clicar em Merge ao terminar). Clique para ativar neste projeto.'}
+              onClick={async () => {
+                setAutoMergeBusy(true);
+                try { await setProjectAutoMerge(projectPath, !info?.autoMerge); }
+                catch (e) { announce((e as Error).message); }
+                finally { setAutoMergeBusy(false); }
+              }}>
+              merge: {info?.autoMerge ? 'auto' : 'manual'}
+            </button>
+          )}
           {onOptions && (
             <button type="button" class={`pill select${optionsOn ? ' on' : ''}`} aria-expanded={moreOpen}
               title="Corrida entre famílias de modelo, teste de reprodução, modelo e esforço"
