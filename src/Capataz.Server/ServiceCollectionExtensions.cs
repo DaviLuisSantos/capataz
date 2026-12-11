@@ -237,9 +237,12 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IWorkerCatalog, WorkerCatalog>();
         // One instance: it holds the Claude call reservations of the running repairs.
         services.AddSingleton<Capataz.Core.Stats.IRepairStats, Capataz.Core.Stats.RepairStats>();
+        services.AddSingleton<Capataz.Core.Routing.IRouteSelector, Capataz.Core.Routing.UnifiedRouteSelector>();
+        services.AddSingleton<Capataz.Core.Routing.IRouteShadowSink, Capataz.Core.Routing.EventStoreRouteShadowSink>();
         services.AddSingleton<IModelPolicy>(sp => new ModelPolicy(
             sp.GetService<IEventStore>(), sp.GetService<IOptions<CapatazOptions>>(), sp.GetService<IBudgetGuard>(),
-            sp.GetService<IWorkerCatalog>(), sp.GetService<Capataz.Core.Stats.IRepairStats>(), sp.GetService<IWorkerHealth>()));
+            sp.GetService<IWorkerCatalog>(), sp.GetService<Capataz.Core.Stats.IRepairStats>(), sp.GetService<IWorkerHealth>(),
+            sp.GetService<Capataz.Core.Routing.IRouteSelector>(), sp.GetService<Capataz.Core.Routing.IRouteShadowSink>()));
 
         services.AddSingleton<TaskQueue>();
         services.AddSingleton(sp => new DependencySync(
@@ -310,7 +313,10 @@ public static class ServiceCollectionExtensions
             sp.GetService<CodexAppServerClient>(),
             sp.GetService<IOllamaClient>(),
             sp.GetService<IGeminiClient>(),
-            sp.GetService<IOpenRouterClient>()));
+            sp.GetService<IOpenRouterClient>(),
+            sp.GetService<Capataz.Core.Routing.IRouteSelector>(),
+            sp.GetService<Capataz.Core.Routing.IRouteShadowSink>(),
+            sp.GetService<IWorkerCatalog>()));
         services.AddSingleton<IDiffCritic>(sp => sp.GetRequiredService<DiffCritic>());
         services.AddSingleton<IRaceTieJudge>(sp => new RaceTieJudge(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),

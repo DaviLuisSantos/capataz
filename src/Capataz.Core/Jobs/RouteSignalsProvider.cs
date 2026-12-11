@@ -29,8 +29,8 @@ public sealed class RouteSignalsProvider(
                 ? w => w.Kind
                 : w => w.Scope is { Length: > 0 } s ? $"{s} ({w.Kind})" : w.ResetsText ?? w.Kind;
             var users = workers.Where(w => string.Equals(w.QuotaSource, sourceName, StringComparison.OrdinalIgnoreCase));
-            // With fitted token weights, the share of the windows held by runs in flight counts in the paced usage.
-            var held = reservations is not null && options.Budget.QuotaWeightsFitted
+            // The share of the windows held by runs in flight always counts in the usage, fitted token weights or not.
+            var held = reservations is not null
                 ? QuotaScopes.HeldQuota(reservations, options, sourceName)
                 : null;
             foreach (var worker in users)
@@ -94,9 +94,16 @@ public sealed class RouteSignalsProvider(
             // The window that presses most for its pace, not the fullest one: a week nearly over at 80% presses less
             // than a session just started at 70%.
             if (set.OrderByDescending(Paced).ThenByDescending(w => w.UsedPercent).FirstOrDefault() is { } window)
-                quotas.Add(new QuotaSignal(worker, window.UsedPercent, name(window), window.ResetsAt,
-                    Paced(window) is var paced && paced != window.UsedPercent ? paced : null,
-                    router.QuotaPacing && set.All(w => QuotaPace.UnderPace(Held(w), now))));
+            {
+                var withHeld = Held(window);
+                quotas.Add(new QuotaSignal(worker, withHeld.UsedPercent, name(window), window.ResetsAt,
+                    Paced(window) is var paced && paced != withHeld.UsedPercent ? paced : null,
+                    router.QuotaPacing && set.All(w => QuotaPace.UnderPace(Held(w), now)),
+                    window.ResetsAt is not null && window.Duration is { } span && span > TimeSpan.Zero
+                        ? QuotaPace.Elapsed(window, now)
+                        : null,
+                    held is null ? null : withHeld.UsedPercent - window.UsedPercent));
+            }
         }
         catch (Exception)
         {

@@ -15,6 +15,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
     : IWorker, IExecutableWorker, IWorkerDefaults
 {
     public string? DefaultModel => options.Model;
+    // ACP has no standard effort/reasoning parameter (only session/set_model), so WorkerSettings.Effort is ignored here.
     public string? DefaultEffort => null;
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;

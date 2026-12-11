@@ -106,7 +106,7 @@ public sealed class QuotaTaxonomyTests
     }
 
     [Fact]
-    public void The_block_is_capped_by_the_quota_ceiling()
+    public void A_known_reset_beyond_five_hours_is_kept_up_to_the_known_reset_ceiling()
     {
         var clock = Clock();
         var telemetry = new RateLimitTelemetry();
@@ -115,7 +115,7 @@ public sealed class QuotaTaxonomyTests
 
         tracker.RecordFailure("codex", "billing_error");
 
-        Assert.Equal(clock.Now.AddSeconds(18000), tracker.GetStatus("codex").CircuitOpenUntil);
+        Assert.Equal(clock.Now.AddDays(3), tracker.GetStatus("codex").CircuitOpenUntil);
     }
 
     [Fact]

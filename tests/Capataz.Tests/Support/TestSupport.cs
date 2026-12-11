@@ -369,7 +369,8 @@ public static class ApiExtensions
         client.ReadSseAsync($"/jobs/{id}/events", lastEventId);
 
     public static IEnumerable<string> DurableTypes(this IEnumerable<SseFrame> frames) =>
-        frames.Where(f => f.Id is not null).Select(f => f.Event);
+        // The route shadow comparison is a diagnostic record, not a step of the job.
+        frames.Where(f => f.Id is not null && f.Event != Capataz.Core.Routing.EventStoreRouteShadowSink.EventType).Select(f => f.Event);
 
     public static readonly string[] HappyPath =
     [

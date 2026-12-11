@@ -1,6 +1,7 @@
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
+using Capataz.Core.Routing;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
@@ -40,7 +41,9 @@ public sealed class ModelPolicy(
     IBudgetGuard? budget = null,
     IWorkerCatalog? catalog = null,
     Capataz.Core.Stats.IRepairStats? repairStats = null,
-    IWorkerHealth? health = null) : IModelPolicy
+    IWorkerHealth? health = null,
+    IRouteSelector? selector = null,
+    IRouteShadowSink? shadowSink = null) : IModelPolicy
 {
     private const string CodexName = "codex";
     private const string DshName = "dsh";
@@ -58,7 +61,25 @@ public sealed class ModelPolicy(
 
     private CapatazOptions Current => options?.Value ?? _defaults;
 
-    public Task<PolicyChoice> ChooseAsync(PolicyRequest request, CancellationToken ct) => request.Role switch
+    public async Task<PolicyChoice> ChooseAsync(PolicyRequest request, CancellationToken ct)
+    {
+        var choice = await ChooseLegacyAsync(request, ct).ConfigureAwait(false);
+        var multi = Current.Router.Multidimensional;
+        if (selector is null || !choice.Proceed
+            || !(Is(multi.Mode, RoutingModes.Shadow) || Is(multi.Mode, RoutingModes.Active)))
+            return choice;
+        try
+        {
+            return await RouteMultidimensionalAsync(request, choice, multi, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // The multidimensional selector never breaks the legacy decision.
+            return choice;
+        }
+    }
+
+    private Task<PolicyChoice> ChooseLegacyAsync(PolicyRequest request, CancellationToken ct) => request.Role switch
     {
         CallRole.Route => RouteAsync(request, ct),
         CallRole.Lead => LeadAsync(request, ct),
@@ -66,6 +87,118 @@ public sealed class ModelPolicy(
         CallRole.Repair => request.Rung <= 1 ? CheapRepairAsync(request, ct) : EscalationAsync(request, ct),
         _ => throw new ArgumentOutOfRangeException(nameof(request), request.Role, "unknown call role"),
     };
+
+    /// <summary>
+    /// Compares the legacy choice with the unified selector. Shadow mode only records the comparison; active mode (for the
+    /// actions in <see cref="MultidimensionalRoutingOptions.ActiveActions"/>) takes the selector's worker, model and effort
+    /// when the budget still allows it. Rung 2 repairs keep the escalation worker (its Claude call is already reserved).
+    /// </summary>
+    private async Task<PolicyChoice> RouteMultidimensionalAsync(
+        PolicyRequest request, PolicyChoice choice, MultidimensionalRoutingOptions multi, CancellationToken ct)
+    {
+        var action = RouteActions.From(request.Role);
+        var legacy = choice.Route;
+        var jobId = string.IsNullOrEmpty(request.JobId) ? null : request.JobId;
+        var created = jobId is null ? null : await CreatedAsync(jobId).ConfigureAwait(false);
+        var isRepair = request.Role == CallRole.Repair;
+
+        var candidates = request.AllowedWorkers
+            .Append(request.PlannedWorker).Append(legacy.Worker)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var follow = isRepair || request.Attempt > 1;
+        var req = new RouteSelectionRequest(action, created?.RepoPath ?? "", candidates, request.ForceClaude, created?.PromptTokens,
+            request.Attempt,
+            follow ? request.PlannedWorker : null,
+            follow ? request.PlannedModel : null,
+            follow ? request.PlannedEffort : null,
+            isRepair ? Family(Entry(request.PlannedWorker), request.PlannedModel) : null,
+            request.ExcludedWorkers);
+
+        if (!(Is(multi.Mode, RoutingModes.Active) && multi.IsActiveFor(action)))
+        {
+            var seen = await RouteShadow.TryRecordAsync(selector, shadowSink, req, jobId, request.SubtaskId,
+                legacy.Worker, legacy.Model, legacy.Effort, false, ct).ConfigureAwait(false);
+            return seen is null
+                ? choice
+                : choice with { Route = Annotate(legacy, req, seen, jobId, request.SubtaskId) };
+        }
+
+        RouteSelectionResult result;
+        try
+        {
+            result = await selector!.SelectAsync(req, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return choice;
+        }
+
+        var route = legacy;
+        var applied = false;
+        if (result.Found && result.Selected is { } sel && !(isRepair && request.Rung >= 2))
+        {
+            var sameProvider = Is(sel.Provider, legacy.Worker);
+            var model = sel.Model ?? (sameProvider ? legacy.Model : null);
+            var effort = sel.Effort ?? (sameProvider ? legacy.Effort : null);
+            var changed = !sameProvider || !Is(model, legacy.Model) || !Is(effort, legacy.Effort);
+            if (!changed)
+                applied = true;
+            else if (!(isRepair && Is(sel.Provider, ClaudeName))
+                     && await BudgetAllowsAsync(request, sel.Provider, ct).ConfigureAwait(false))
+            {
+                var crossFamily = isRepair
+                    && !Is(Family(sel.Entry, model), Family(Entry(request.PlannedWorker), request.PlannedModel));
+                var reason = crossFamily ? RouteReasons.CrossModelRepair
+                    : isRepair && sameProvider ? legacy.Reason
+                    : RouteReasons.Router;
+                route = legacy with { Worker = sel.Provider, Model = model, Effort = effort, Reason = reason };
+                applied = true;
+            }
+        }
+
+        var comparison = RouteShadow.Compare(req, result, jobId, request.SubtaskId,
+            legacy.Worker, legacy.Model, legacy.Effort, applied);
+        if (shadowSink is not null)
+        {
+            try
+            {
+                await shadowSink.RecordAsync(comparison, ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // Recording is best effort.
+            }
+        }
+
+        return choice with
+        {
+            Route = route with { Action = comparison.Action, ShadowPrice = comparison.ShadowPrice, Top = comparison.Top },
+        };
+    }
+
+    private static RouteResolution Annotate(
+        RouteResolution route, RouteSelectionRequest req, RouteSelectionResult result, string? jobId, string? subtaskId)
+    {
+        var c = RouteShadow.Compare(req, result, jobId, subtaskId, route.Worker, route.Model, route.Effort, false);
+        return route with { Action = c.Action, ShadowPrice = c.ShadowPrice, Top = c.Top };
+    }
+
+    /// <summary>The current budget rules still apply to the worker the selector chose.</summary>
+    private async Task<bool> BudgetAllowsAsync(PolicyRequest request, string worker, CancellationToken ct)
+    {
+        if (budget is null)
+            return true;
+        var jobId = string.IsNullOrEmpty(request.JobId) ? null : request.JobId;
+        if (Is(worker, ClaudeName) && request.Role is CallRole.Route or CallRole.Lead)
+        {
+            var call = await budget.CheckClaudeCallAsync(jobId, request.ForceClaude, ct).ConfigureAwait(false);
+            return call.Action != BudgetAction.Refuse;
+        }
+
+        var decision = await budget.CheckWorkerAsync(
+            worker, request.AllowedWorkers, jobId, request.SubtaskId, request.ForceClaude, ct).ConfigureAwait(false);
+        return decision.Action == BudgetAction.Allow && Is(decision.Worker, worker);
+    }
 
     /// <summary>Uses `codex` when the budget has no Claude call left for the worker after the routing call.</summary>
     private async Task<PolicyChoice> RouteAsync(PolicyRequest request, CancellationToken ct)

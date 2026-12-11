@@ -2,6 +2,7 @@ using Capataz.Core.Git;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
+using Capataz.Core.Routing;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
@@ -25,8 +26,11 @@ public sealed class JobScheduler(
     ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null,
     IWorkerCatalog? catalog = null, IWorkerHealth? health = null, WorktreeManager? worktrees = null,
     IOptions<CapatazOptions>? options = null, IQuotaReservations? reservations = null,
-    IScout? scout = null, IDiffCritic? waveCritic = null, WaveVerifier? waveVerifier = null, IQuotaWeights? quotaWeights = null)
+    IScout? scout = null, IDiffCritic? waveCritic = null, WaveVerifier? waveVerifier = null, IQuotaWeights? quotaWeights = null,
+    IRouteSelector? selector = null, IRouteShadowSink? shadowSink = null)
 {
+    private readonly IRouteSelector? _selector = selector;
+    private readonly IRouteShadowSink? _shadowSink = shadowSink;
     private readonly WaveVerifier? _waveVerifier = waveVerifier;
     private readonly IScout? _scout = scout;
     private readonly IDiffCritic? _waveCritic = waveCritic;
@@ -476,6 +480,14 @@ public sealed class JobScheduler(
                         // No estimate, no hold.
                     }
                 }
+                // Without fitted weights a subscription run still holds a conservative default, scaled by its effort.
+                var md = _options.Router.Multidimensional;
+                if (quota is null && !string.Equals(md.Mode, RoutingModes.Legacy, StringComparison.OrdinalIgnoreCase)
+                    && catalog?.Get(worker).Billing == WorkerBilling.Subscription)
+                {
+                    var factor = ShadowPriceCalculator.EffortMultiplier(request.Effort, md);
+                    quota = new QuotaEstimate(md.DefaultFiveHourPoints * factor, md.DefaultSevenDayPoints * factor);
+                }
                 held = reservations.Reserve(QuotaScopes.For(_options, worker), worker, estimate, quota);
             }
             return await runner.RunAsync(request, ct).ConfigureAwait(false);
@@ -501,6 +513,116 @@ public sealed class JobScheduler(
     /// <param name="promptTokens">Estimated size of the prompt; candidates whose window cannot hold it are left out.</param>
     /// <param name="failure">Reason of the failure that asks for the swap; a provider failure opens an explicit pool to the whole catalog.</param>
     private async Task<PolicyChoice?> TryPickFallbackAsync(
+        SubtaskRunRequest request, JobCreated job, HashSet<string> tried, int? largerThan, int? promptTokens, CancellationToken ct,
+        string? failure = null)
+    {
+        if (catalog is null)
+            return null;
+
+        var md = _options.Router.Multidimensional;
+        if (_selector is not null && md.IsActiveFor(RouteAction.Subtask))
+            return await PickWithSelectorAsync(request, job, tried, largerThan, promptTokens, failure, ct).ConfigureAwait(false);
+
+        var legacy = await LegacyPickFallbackAsync(request, job, tried, largerThan, promptTokens, ct, failure).ConfigureAwait(false);
+        if (_selector is not null && string.Equals(md.Mode, RoutingModes.Shadow, StringComparison.OrdinalIgnoreCase))
+        {
+            var shadowRequest = BuildSelection(request, job, tried, largerThan, promptTokens, failure, Candidates(job, failure, widen: false));
+            await RouteShadow.TryRecordAsync(_selector, _shadowSink, shadowRequest, request.JobId, request.Subtask.Id,
+                legacy?.Route.Worker ?? "", legacy?.Route.Model, legacy?.Route.Effort, applied: false, ct).ConfigureAwait(false);
+        }
+        return legacy;
+    }
+
+    private IReadOnlyList<string> Candidates(JobCreated job, string? failure, bool widen)
+    {
+        if (catalog is null)
+            return [];
+        if (job.Decision?.AutoWorkers == true)
+            return catalog.All.Select(e => e.Name).ToList();
+        // The explicit pool has nobody left and the provider itself refused: the rest of the catalog may still do the work.
+        return widen && failure is not null && IsProviderFailure(failure)
+            ? catalog.All.Where(e => !e.Direct).Select(e => e.Name).ToList()
+            : job.AllowedWorkers;
+    }
+
+    private RouteSelectionRequest BuildSelection(
+        SubtaskRunRequest request, JobCreated job, HashSet<string> tried, int? largerThan, int? promptTokens, string? failure,
+        IReadOnlyList<string> candidates)
+    {
+        var current = request.Subtask.Worker;
+        var pool = candidates
+            .Where(w => largerThan is null || catalog!.Get(w).MaxContextTokens is not { } max || max > largerThan)
+            .ToList();
+        var excluded = tried.Append(current).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return new RouteSelectionRequest(
+            RouteAction.Subtask, request.RepoPath, pool, job.ForceClaude, promptTokens, tried.Count + 1,
+            current, request.Model, request.Effort, null, excluded, _options.Lead.PlanSkipSignals, IsFailover: true);
+    }
+
+    /// <summary>
+    /// Failover chosen by the unified selector. A circuit that is open or a quota that is spent never comes back: when the
+    /// selector finds nobody the subtask has no other worker, and the catalog is not asked again.
+    /// </summary>
+    private async Task<PolicyChoice?> PickWithSelectorAsync(
+        SubtaskRunRequest request, JobCreated job, HashSet<string> tried, int? largerThan, int? promptTokens, string? failure,
+        CancellationToken ct)
+    {
+        var selection = BuildSelection(request, job, tried, largerThan, promptTokens, failure, Candidates(job, failure, widen: false));
+        RouteSelectionResult result;
+        try
+        {
+            result = await _selector!.SelectAsync(selection, ct).ConfigureAwait(false);
+            if (!result.Found && !(job.Decision?.AutoWorkers == true) && failure is not null && IsProviderFailure(failure))
+            {
+                selection = BuildSelection(request, job, tried, largerThan, promptTokens, failure, Candidates(job, failure, widen: true));
+                result = await _selector.SelectAsync(selection, ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        PolicyChoice? chosen = null;
+        var selected = result.Selected;
+        if (result.Found && selected is not null)
+        {
+            var choice = await _policy.ChooseAsync(
+                new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id, tried.Count + 1, 0,
+                    selected.Provider, selected.Model, selected.Effort, [selected.Provider], job.ForceClaude, RouteReasons.WorkerFallback),
+                ct).ConfigureAwait(false);
+            if (choice.Proceed && !tried.Contains(choice.Route.Worker)
+                && !IsCircuitOpen(choice.Route.Worker, choice.Route.Model))
+                chosen = choice;
+        }
+
+        // The comparison is the record of why nobody was chosen (BlockReason) as well as of who was.
+        if (_shadowSink is not null)
+        {
+            try
+            {
+                await _shadowSink.RecordAsync(
+                    RouteShadow.Compare(selection, result, request.JobId, request.Subtask.Id,
+                        request.Subtask.Worker, request.Model, request.Effort, applied: chosen is not null),
+                    ct).ConfigureAwait(false);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                // A record that cannot be written must not stop the failover.
+            }
+        }
+
+        if (chosen is null)
+            return null;
+        var route = chosen.Route with
+        {
+            Action = nameof(RouteAction.Subtask),
+            ShadowPrice = result.Ranked.FirstOrDefault(r => ReferenceEquals(r.Candidate, selected))?.ShadowPrice,
+        };
+        return chosen with { Route = route };
+    }
+
+    private async Task<PolicyChoice?> LegacyPickFallbackAsync(
         SubtaskRunRequest request, JobCreated job, HashSet<string> tried, int? largerThan, int? promptTokens, CancellationToken ct,
         string? failure = null)
     {
