@@ -1,0 +1,26 @@
+<Project>
+
+  <!--
+    Publishing a single-file exe over a copy that is running (capataz.exe serving, capataz-desktop.exe in the tray)
+    fails in GenerateBundle with MSB4018: File.Delete cannot remove a running exe on Windows. Windows does allow
+    renaming it, so the old exe is moved aside to <name>.exe.old-<ticks> first; the running process keeps working
+    from the renamed file and the next start uses the new one. Leftovers from earlier publishes are deleted when they
+    are no longer in use.
+  -->
+  <Target Name="MoveRunningExeAside"
+          BeforeTargets="GenerateSingleFileBundle"
+          Condition="'$(PublishSingleFile)' == 'true' and '$(OS)' == 'Windows_NT'">
+    <PropertyGroup>
+      <_CapatazPublishedExe>$([System.IO.Path]::Combine('$(PublishDir)', '$(TargetName).exe'))</_CapatazPublishedExe>
+      <_CapatazOldExe>$(_CapatazPublishedExe).old-$([System.DateTime]::Now.Ticks)</_CapatazOldExe>
+    </PropertyGroup>
+    <ItemGroup>
+      <_CapatazStaleExe Include="$(PublishDir)$(TargetName).exe.old-*" />
+    </ItemGroup>
+
+    <Delete Files="@(_CapatazStaleExe)" ContinueOnError="true" />
+    <Move SourceFiles="$(_CapatazPublishedExe)" DestinationFiles="$(_CapatazOldExe)"
+          Condition="Exists('$(_CapatazPublishedExe)')" ContinueOnError="true" />
+  </Target>
+
+</Project>
