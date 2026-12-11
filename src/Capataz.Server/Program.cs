@@ -4,6 +4,20 @@ using Capataz.Core.Config;
 using Capataz.Core.Persistence;
 using Capataz.Server;
 
+// A replacement started by "apply" waits for the server it replaces to exit (at most 30 s) before it opens the port.
+if (int.TryParse(Environment.GetEnvironmentVariable(ServerRestart.WaitPidVariable), out var waitPid) && waitPid > 0)
+{
+    try
+    {
+        using var previous = System.Diagnostics.Process.GetProcessById(waitPid);
+        previous.WaitForExit(30_000);
+    }
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+    {
+        // Already gone.
+    }
+}
+
 // Any subcommand other than "serve", or a help option, is the command-line client; everything else starts the server.
 // No arguments in a real terminal opens the interactive session (`capataz chat`); redirected or hosted runs still serve.
 var interactive = args.Length == 0 && !Console.IsInputRedirected && !Console.IsOutputRedirected;
@@ -37,6 +51,8 @@ builder.Configuration.AddCommandLine(serverArgs);
 builder.Services.AddSingleton(configLayers);
 builder.Services.AddSingleton(capabilities);
 builder.Services.AddSingleton<ConfigState>();
+builder.Services.AddSingleton(sp => new ServerRestart(
+    sp.GetRequiredService<Capataz.Core.Jobs.JobRunnerHost>(), sp.GetRequiredService<IHostApplicationLifetime>(), ServerRestart.LaunchReplacement));
 
 // A server started in the background has no console: it also logs to <DataDirectory>/logs/server.log.
 // Registered through a factory so the container disposes it and releases the file.
