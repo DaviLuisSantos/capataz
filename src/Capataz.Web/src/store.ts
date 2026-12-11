@@ -43,7 +43,7 @@ export const THEME_LABELS: Record<ThemeName, string> = {
 };
 const initialTheme = (): ThemeName => {
   const saved = lsGet('capataz.theme');
-  return THEMES.includes(saved as ThemeName) ? (saved as ThemeName) : 'dracula';
+  return THEMES.includes(saved as ThemeName) ? (saved as ThemeName) : 'slate';
 };
 export const theme = signal<ThemeName>(initialTheme());
 if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme.value;
@@ -535,6 +535,23 @@ export async function addFolder(path: string): Promise<ProjectInfo> {
 export const picker = signal<{ onPick: (path: string) => void } | null>(null);
 export const openPicker = (onPick: (path: string) => void) => { picker.value = { onPick }; };
 
+/** Which per-project panel (commands editor or group chooser) is open, and for which project. Lifted from the sidebar so other screens (the pane empty state) can open the commands editor too. */
+export type ProjectPanel = { path: string; kind: 'commands' | 'group' } | null;
+export const projectPanel = signal<ProjectPanel>(null);
+export function openProjectPanel(path: string, kind: 'commands' | 'group' = 'commands') {
+  projectPanel.value = { path, kind };
+}
+export function openProjectCommands(path: string) {
+  openProjectPanel(path, 'commands');
+}
+export function closeProjectPanel() {
+  projectPanel.value = null;
+}
+export function toggleProjectPanel(path: string, kind: 'commands' | 'group' = 'commands') {
+  const cur = projectPanel.value;
+  projectPanel.value = cur?.path === path && cur.kind === kind ? null : { path, kind };
+}
+
 /** Opens the server's folder dialog. Returns null when cancelled; throws ApiError 501/403 when there is no dialog. */
 export async function pickFolder(): Promise<ProjectInfo | null> {
   const r = await api('/ui/pick-folder', {
@@ -619,14 +636,64 @@ const initialMode = (() => {
 
 export const layoutMode = signal<LayoutMode>(initialMode);
 export const maximizedPane = signal<string | null>(null);
-const initialRatios = (() => {
+/** Persisted pixel widths of the resizable side regions, each clamped to its own range. */
+function clampWidth(v: number, min: number, max: number, fallback: number): number {
+  return Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : fallback;
+}
+function readWidth(key: string, fallback: number, min: number, max: number): number {
+  const raw = lsGet(key);
+  return raw === null ? fallback : clampWidth(Number(raw), min, max, fallback);
+}
+function widthSignal(key: string, fallback: number, min: number, max: number) {
+  const sig = signal<number>(readWidth(key, fallback, min, max));
+  effect(() => {
+    const clamped = clampWidth(sig.value, min, max, fallback);
+    if (clamped !== sig.value) { sig.value = clamped; return; }
+    lsSet(key, String(clamped));
+  });
+  return sig;
+}
+export const sidebarWidth = widthSignal('capataz.sidebarWidth', 276, 200, 420);
+export function setSidebarWidth(v: number) { sidebarWidth.value = clampWidth(v, 200, 420, 276); }
+export const diffSidebarWidth = widthSignal('capataz.diffSidebarWidth', 268, 200, 480);
+export function setDiffSidebarWidth(v: number) { diffSidebarWidth.value = clampWidth(v, 200, 480, 268); }
+export const inspectorWidth = widthSignal('capataz.inspectorWidth', 340, 280, 520);
+export function setInspectorWidth(v: number) { inspectorWidth.value = clampWidth(v, 280, 520, 340); }
+
+/**
+ * Layout proportions. `split`/`spotlight` are the primary-pane share of the two-pane and spotlight layouts;
+ * the optional arrays are the row weights of the secondary panes (spotlight) and the column/row weights (grid).
+ * Older saved values only carry `split`/`spotlight` and load unchanged.
+ */
+export interface SplitRatios {
+  split: number;
+  spotlight: number;
+  spotlightRows?: number[];
+  gridCols?: number[];
+  gridRows?: number[];
+}
+export type SplitWeightsField = 'spotlightRows' | 'gridCols' | 'gridRows';
+const validWeights = (v: unknown): number[] | undefined => {
+  if (!Array.isArray(v) || !v.length) return undefined;
+  const ws = v.map((n) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Number(n.toFixed(3)) : NaN));
+  return ws.some(Number.isNaN) ? undefined : ws;
+};
+const equalWeights = (v: number[] | undefined): number[] => Array(v?.length ?? 2).fill(1);
+const initialRatios = ((): SplitRatios => {
+  const fallback: SplitRatios = { split: 0.5, spotlight: 0.62, spotlightRows: [1, 1], gridCols: [1, 1], gridRows: [1, 1] };
   try {
     const parsed = JSON.parse(lsGet('capataz.splitRatio') || '{}');
     const ok = (v: unknown, fb: number) => typeof v === 'number' && Number.isFinite(v) && v >= 0.3 && v <= 0.78 ? v : fb;
-    return { split: ok(parsed.split, 0.5), spotlight: ok(parsed.spotlight, 0.62) };
-  } catch { return { split: 0.5, spotlight: 0.62 }; }
+    return {
+      split: ok(parsed.split, fallback.split),
+      spotlight: ok(parsed.spotlight, fallback.spotlight),
+      spotlightRows: validWeights(parsed.spotlightRows) ?? fallback.spotlightRows,
+      gridCols: validWeights(parsed.gridCols) ?? fallback.gridCols,
+      gridRows: validWeights(parsed.gridRows) ?? fallback.gridRows,
+    };
+  } catch { return fallback; }
 })();
-export const splitRatios = signal<{ split: number; spotlight: number }>(initialRatios);
+export const splitRatios = signal<SplitRatios>(initialRatios);
 export const sidebarCollapsed = signal<boolean>(lsGet('capataz.sideCollapsed') === '1');
 
 export function toggleSidebar() {
@@ -634,11 +701,43 @@ export function toggleSidebar() {
   lsSet('capataz.sideCollapsed', sidebarCollapsed.value ? '1' : '0');
 }
 
-export function setSplitRatio(mode: 'split' | 'spotlight', r: number) {
-  const clamped = Math.min(0.78, Math.max(0.3, r));
-  const next = { ...splitRatios.value, [mode]: Number(clamped.toFixed(3)) };
+function saveSplitRatios(next: SplitRatios) {
   splitRatios.value = next;
   lsSet('capataz.splitRatio', JSON.stringify(next));
+}
+
+export function setSplitRatio(mode: 'split' | 'spotlight', r: number) {
+  const clamped = Math.min(0.78, Math.max(0.3, r));
+  saveSplitRatios({ ...splitRatios.value, [mode]: Number(clamped.toFixed(3)) });
+}
+
+export function setSplitWeights(field: SplitWeightsField, weights: number[]) {
+  saveSplitRatios({ ...splitRatios.value, [field]: validWeights(weights) ?? [1, 1] });
+}
+export const setSpotlightRows = (weights: number[]) => setSplitWeights('spotlightRows', weights);
+export const setGridCols = (weights: number[]) => setSplitWeights('gridCols', weights);
+export const setGridRows = (weights: number[]) => setSplitWeights('gridRows', weights);
+
+/** Equalizes the 2D weights (and, without a field, restores the primary shares too). The double-click reset of a splitter. */
+export function resetSplitRatios(mode?: 'split' | 'spotlight' | 'spotlightRows' | 'grid' | 'gridCols' | 'gridRows') {
+  const cur = splitRatios.value;
+  let next: SplitRatios;
+  if (mode === 'split') next = { ...cur, split: 0.5 };
+  else if (mode === 'spotlight') next = { ...cur, spotlight: 0.62 };
+  else if (mode === 'spotlightRows') next = { ...cur, spotlightRows: equalWeights(cur.spotlightRows) };
+  else if (mode === 'gridCols') next = { ...cur, gridCols: equalWeights(cur.gridCols) };
+  else if (mode === 'gridRows') next = { ...cur, gridRows: equalWeights(cur.gridRows) };
+  else if (mode === 'grid') next = { ...cur, gridCols: equalWeights(cur.gridCols), gridRows: equalWeights(cur.gridRows) };
+  else next = {
+    split: 0.5, spotlight: 0.62,
+    spotlightRows: equalWeights(cur.spotlightRows),
+    gridCols: equalWeights(cur.gridCols),
+    gridRows: equalWeights(cur.gridRows),
+  };
+  saveSplitRatios(next);
+}
+export function equalizeSplitRatios(mode?: Parameters<typeof resetSplitRatios>[0]) {
+  resetSplitRatios(mode);
 }
 
 export const isDraft = (k: string) => k.startsWith('draft:');
