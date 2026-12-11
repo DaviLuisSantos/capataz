@@ -31,7 +31,8 @@ public sealed record RouteScoreBreakdown(
     double CacheBonus,
     double LatencyPenalty,
     double TotalScore,
-    double Propensity);
+    double Propensity,
+    double PlanPenalty = 0 /* the lead's plan, in score points (its shadow price × the plan cost) */);
 
 public sealed record RouteSelectionRequest(
     RouteAction Action,
