@@ -89,6 +89,24 @@ public static class ServiceCollectionExtensions
             var client = sp.GetService<CodexAppServerClient>();
             return new CodexUsageReader(ct => CodexUsageReader.RunCodexAsync(executable, directory, ct, client), TimeProvider.System);
         });
+        services.AddSingleton(sp =>
+        {
+            // With agy profiles the quota comes from the profiles' executable; otherwise from whichever configured
+            // command or ACP worker runs `agy`, under any name.
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            var executable = o.Antigravity.Profiles.Count > 0
+                ? o.Antigravity.Executable
+                : o.Workers.Values
+                    .Select(w => w.Command?.Executable)
+                    .FirstOrDefault(e => string.Equals(Path.GetFileNameWithoutExtension(e), "agy", StringComparison.OrdinalIgnoreCase))
+                    ?? o.AcpWorkers.Values
+                        .Select(w => w.Executable)
+                        .FirstOrDefault(e => string.Equals(Path.GetFileNameWithoutExtension(e), "agy", StringComparison.OrdinalIgnoreCase));
+            var directory = sp.GetRequiredService<DataPaths>().Root;
+            return new AntigravityUsageReader(
+                async ct => executable is null ? null : await AntigravityUsageReader.RunAgyAsync(executable, directory, ct),
+                TimeProvider.System);
+        });
         // One instance: the signals of the router and the past runs of the bandit come from the same reader.
         services.AddSingleton<WorkerHistory>();
         services.AddSingleton<IWorkerHistory>(sp => sp.GetRequiredService<WorkerHistory>());
@@ -108,6 +126,7 @@ public static class ServiceCollectionExtensions
             {
                 ["claude"] = sp.GetRequiredService<ClaudeUsageReader>(),
                 ["codex"] = sp.GetRequiredService<CodexUsageReader>(),
+                ["antigravity"] = sp.GetRequiredService<AntigravityUsageReader>(),
             },
             sp.GetRequiredService<IWorkerHistory>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value,
@@ -416,12 +435,13 @@ internal sealed class JobSummaryCacheHostedService : IHostedService
 }
 
 /// <summary>Starts the first reading of the quotas, so the router has it early; it does not hold the startup.</summary>
-internal sealed class UsageWarmUpHostedService(ClaudeUsageReader claude, CodexUsageReader codex) : IHostedService
+internal sealed class UsageWarmUpHostedService(ClaudeUsageReader claude, CodexUsageReader codex, AntigravityUsageReader agy) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
         claude.Peek();
         codex.Peek();
+        agy.Peek();
         return Task.CompletedTask;
     }
 
