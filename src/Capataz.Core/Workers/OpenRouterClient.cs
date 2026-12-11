@@ -1,0 +1,283 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Workers;
+
+/// <param name="Exhausted">Every model was rate limited (429) or unavailable.</param>
+public sealed record OpenRouterResponse(
+    string? Content,
+    TokenUsage? Tokens,
+    long DurationMs,
+    string? Model,
+    string? Error,
+    bool Exhausted);
+
+public interface IOpenRouterClient
+{
+    /// <summary>Enabled in the options and the API key is present.</summary>
+    bool IsEnabled { get; }
+
+    /// <summary>The first of the configured models.</summary>
+    string Model { get; }
+
+    /// <summary>With <paramref name="model"/>, that one is tried first and then the rest of the list.</summary>
+    Task<OpenRouterResponse> ChatAsync(string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null);
+}
+
+/// <summary>OpenRouter chat completions client, failing over through the configured (free) models.</summary>
+public sealed partial class OpenRouterClient(
+    IOptions<CapatazOptions> options,
+    HttpClient? http = null,
+    TimeProvider? time = null,
+    Func<string, string?>? environment = null) : IOpenRouterClient
+{
+    private const string FallbackModel = "openrouter/free";
+    private static readonly TimeSpan RateWindow = TimeSpan.FromMinutes(1);
+
+    private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly Func<string, string?> _env = environment ?? Environment.GetEnvironmentVariable;
+
+    /// <summary>Timestamps of the requests sent inside the current window, oldest first.</summary>
+    private readonly Queue<long> _sent = new();
+
+    private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext);
+
+    public bool IsEnabled => options.Value.OpenRouter.Enabled && ResolveApiKey() is not null;
+
+    public string Model => Candidates(null)[0];
+
+    public async Task<OpenRouterResponse> ChatAsync(
+        string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null)
+    {
+        var started = _time.GetTimestamp();
+        var o = options.Value.OpenRouter;
+        if (!o.Enabled)
+            return Failure("openrouter is not enabled", null, started);
+
+        if (ResolveApiKey() is not { } apiKey)
+            return Failure($"openrouter API key not found in environment variable '{ApiKeyVariable}'", null, started);
+
+        var baseUrl = Clean(o.BaseUrl)?.TrimEnd('/') ?? "https://openrouter.ai/api/v1";
+        var perAttempt = TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
+        var total = timeout > TimeSpan.Zero ? timeout : perAttempt;
+
+        JsonElement? schema = null;
+        if (!string.IsNullOrWhiteSpace(jsonSchema))
+        {
+            try
+            {
+                using var schemaDoc = JsonDocument.Parse(jsonSchema);
+                schema = schemaDoc.RootElement.Clone();
+            }
+            catch (JsonException ex)
+            {
+                return Failure($"openrouter received an invalid JSON schema: {ex.Message}", null, started);
+            }
+        }
+
+        string? lastModel = null;
+        string? lastError = null;
+        foreach (var candidate in Candidates(model))
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var remaining = total - _time.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero)
+                return Failure($"openrouter timed out after {(int)total.TotalSeconds}s", lastModel, started);
+
+            if (!TryTakeSlot(o.MaxRequestsPerMinute))
+                return Failure(
+                    $"openrouter limit of {o.MaxRequestsPerMinute} requests per minute reached",
+                    lastModel, started, exhausted: true);
+
+            lastModel = candidate;
+            var attempt = await SendAsync(
+                $"{baseUrl}/chat/completions", apiKey, candidate, prompt, schema,
+                remaining < perAttempt ? remaining : perAttempt, ct).ConfigureAwait(false);
+
+            if (attempt.Error is null)
+                return new OpenRouterResponse(
+                    attempt.Content, attempt.Tokens, ElapsedMs(started), attempt.Model ?? candidate, null, false);
+
+            if (!attempt.TryNext)
+                return Failure(attempt.Error, candidate, started);
+
+            lastError = attempt.Error;
+        }
+
+        return Failure($"openrouter: no model available; last error: {lastError}", lastModel, started, exhausted: true);
+    }
+
+    private async Task<Attempt> SendAsync(
+        string endpoint, string apiKey, string model, string prompt, JsonElement? schema,
+        TimeSpan timeout, CancellationToken ct)
+    {
+        try
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["model"] = model,
+                ["messages"] = new[] { new { role = "user", content = prompt } },
+            };
+
+            if (schema is { } s)
+            {
+                payload["response_format"] = new
+                {
+                    type = "json_schema",
+                    json_schema = new { name = "out", strict = true, schema = s },
+                };
+            }
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeout);
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Add("Authorization", $"Bearer {apiKey}");
+            req.Headers.TryAddWithoutValidation("HTTP-Referer", "Capataz");
+            req.Headers.TryAddWithoutValidation("X-Title", "Capataz");
+
+            using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
+            var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+
+            if (resp.IsSuccessStatusCode)
+                return ParseResponse(body, model);
+
+            var status = (int)resp.StatusCode;
+            return Failed($"openrouter HTTP {status} ({model}): {Clip(body)}", IsUnavailable(status, body));
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return Failed($"openrouter timed out after {(int)timeout.TotalSeconds}s ({model})", tryNext: true);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return Failed($"openrouter failed ({model}): {ex.Message}", tryNext: false);
+        }
+    }
+
+    private static Attempt ParseResponse(string body, string model)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return Failed($"openrouter returned non-object JSON ({model})", tryNext: true);
+
+            // Upstream failures can arrive with HTTP 200 and an "error" object in the body.
+            if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
+            {
+                var code = (int)GetLong(error, "code");
+                var message = GetString(error, "message") ?? "unknown error";
+                var fatal = code is >= 400 and < 500 && !IsUnavailable(code, message);
+                return Failed($"openrouter error {code} ({model}): {Clip(message)}", !fatal);
+            }
+
+            var content = ExtractContent(root);
+            if (string.IsNullOrWhiteSpace(content))
+                return Failed($"openrouter returned empty content ({model})", tryNext: true);
+
+            return new Attempt(content, ExtractTokens(root), Clean(GetString(root, "model")), null, false);
+        }
+        catch (JsonException)
+        {
+            return Failed($"openrouter returned unreadable JSON ({model})", tryNext: true);
+        }
+    }
+
+    private static string? ExtractContent(JsonElement root)
+    {
+        if (!root.TryGetProperty("choices", out var choices)
+            || choices.ValueKind != JsonValueKind.Array
+            || choices.GetArrayLength() == 0
+            || choices[0].ValueKind != JsonValueKind.Object
+            || !choices[0].TryGetProperty("message", out var message)
+            || message.ValueKind != JsonValueKind.Object)
+            return null;
+
+        var content = GetString(message, "content");
+        return content is null ? null : ThinkBlock().Replace(content, "").Trim();
+    }
+
+    private static TokenUsage? ExtractTokens(JsonElement root)
+    {
+        if (!root.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object)
+            return null;
+
+        var input = GetLong(usage, "prompt_tokens");
+        var output = GetLong(usage, "completion_tokens");
+        return input > 0 || output > 0 ? new TokenUsage(input, 0, 0, output, 0) : null;
+    }
+
+    private static bool IsUnavailable(int status, string body) =>
+        status is 404 or 429 or >= 500 || body.Contains("No endpoints", StringComparison.OrdinalIgnoreCase);
+
+    private bool TryTakeSlot(int limit)
+    {
+        if (limit <= 0)
+            return true;
+
+        lock (_sent)
+        {
+            while (_sent.Count > 0 && _time.GetElapsedTime(_sent.Peek()) >= RateWindow)
+                _sent.Dequeue();
+
+            if (_sent.Count >= limit)
+                return false;
+
+            _sent.Enqueue(_time.GetTimestamp());
+            return true;
+        }
+    }
+
+    private List<string> Candidates(string? preferred)
+    {
+        var list = new[] { preferred }
+            .Concat(options.Value.OpenRouter.Models)
+            .Select(Clean)
+            .OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (list.Count == 0)
+            list.Add(FallbackModel);
+        return list;
+    }
+
+    private string ApiKeyVariable => Clean(options.Value.OpenRouter.ApiKeyVariable) ?? "OPENROUTER_API_KEY";
+
+    private string? ResolveApiKey() => Clean(_env(ApiKeyVariable));
+
+    private OpenRouterResponse Failure(string error, string? model, long started, bool exhausted = false) =>
+        new(null, null, ElapsedMs(started), model, error, exhausted);
+
+    private static Attempt Failed(string error, bool tryNext) => new(null, null, null, error, tryNext);
+
+    private long ElapsedMs(long started) => Math.Max(0, (long)_time.GetElapsedTime(started).TotalMilliseconds);
+
+    private static long GetLong(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n)
+            ? Math.Max(0, n)
+            : 0;
+
+    private static string? GetString(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static string? Clean(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string Clip(string? text)
+    {
+        var t = (text ?? "").Trim();
+        return t.Length > 300 ? t[..300] + "..." : t;
+    }
+
+    [GeneratedRegex(@"<think>[\s\S]*?</think>", RegexOptions.IgnoreCase)]
+    private static partial Regex ThinkBlock();
+}

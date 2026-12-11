@@ -36,7 +36,8 @@ public sealed class DiffCritic(
     ProcessSlots? slots = null,
     CodexAppServerClient? appServer = null,
     IOllamaClient? ollama = null,
-    IGeminiClient? gemini = null) : IDiffCritic
+    IGeminiClient? gemini = null,
+    IOpenRouterClient? openRouter = null) : IDiffCritic
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -89,9 +90,10 @@ public sealed class DiffCritic(
 
         var isOllama = provider.Equals("ollama", StringComparison.OrdinalIgnoreCase);
         var isGemini = provider.Equals("gemini", StringComparison.OrdinalIgnoreCase);
+        var isOpenRouter = provider.Equals("openrouter", StringComparison.OrdinalIgnoreCase);
         var viaAppServer = appServer is not null && provider.Equals("codex", StringComparison.OrdinalIgnoreCase);
         string? exe = null;
-        if (!isOllama && !isGemini && !viaAppServer)
+        if (!isOllama && !isGemini && !isOpenRouter && !viaAppServer)
         {
             var exeName = !string.IsNullOrWhiteSpace(critic.Executable)
                 ? critic.Executable!
@@ -145,6 +147,9 @@ public sealed class DiffCritic(
                 case "gemini":
                     (rawJson, tokens, cost) = await RunGeminiAsync(gemini, prompt, ReviewSchema, critic.Model, timeout, ct).ConfigureAwait(false);
                     break;
+                case "openrouter":
+                    (rawJson, tokens, cost) = await RunOpenRouterAsync(openRouter, prompt, ReviewSchema, o.OpenRouter.CriticModel, timeout, ct).ConfigureAwait(false);
+                    break;
                 default:
                     rawJson = null;
                     break;
@@ -154,7 +159,7 @@ public sealed class DiffCritic(
             if (string.IsNullOrWhiteSpace(rawJson))
             {
                 // Provider ran without a usable answer (non-zero exit, timeout or empty output).
-                if (provider.ToLowerInvariant() is "codex" or "claude" or "dsh" or "ollama" or "gemini")
+                if (provider.ToLowerInvariant() is "codex" or "claude" or "dsh" or "ollama" or "gemini" or "openrouter")
                     SafeHealth(h => h.RecordFailure(provider, "critic: no response from provider"));
                 return null;
             }
@@ -237,7 +242,9 @@ public sealed class DiffCritic(
             ? ModelFamilies.FromModel(o.Ollama.Model) ?? "ollama"
             : string.Equals(worker, "gemini", StringComparison.OrdinalIgnoreCase)
                 ? ModelFamilies.FromModel(o.Gemini.Model) ?? "google"
-                : ModelFamilies.Of(WorkerDefaults.Resolve(worker, o), null);
+                : string.Equals(worker, "openrouter", StringComparison.OrdinalIgnoreCase)
+                    ? ModelFamilies.FromModel(o.OpenRouter.Models.FirstOrDefault()) ?? "openrouter"
+                    : ModelFamilies.Of(WorkerDefaults.Resolve(worker, o), null);
 
     private async Task<bool> CanRunAsync(string provider, CancellationToken ct)
     {
@@ -249,6 +256,8 @@ public sealed class DiffCritic(
             return ollama is { IsEnabled: true };
         if (provider == "gemini")
             return gemini is { IsAvailable: true };
+        if (provider == "openrouter")
+            return openRouter is { IsEnabled: true };
         if (budget is null)
             return true;
         try
@@ -285,9 +294,10 @@ public sealed class DiffCritic(
             var model = isCriticProvider ? critic.Model : null;
             var isOllama = provider == "ollama";
             var isGemini = provider == "gemini";
+            var isOpenRouter = provider == "openrouter";
             var viaAppServer = appServer is not null && provider == "codex";
             string? exe = null;
-            if (!isOllama && !isGemini && !viaAppServer)
+            if (!isOllama && !isGemini && !isOpenRouter && !viaAppServer)
             {
                 var exeName = isCriticProvider && !string.IsNullOrWhiteSpace(critic.Executable)
                     ? critic.Executable!
@@ -322,6 +332,8 @@ public sealed class DiffCritic(
                     return (await RunOllamaAsync(ollama, prompt, schema, model, timeout, ct).ConfigureAwait(false)).Raw;
                 case "gemini":
                     return (await RunGeminiAsync(gemini, prompt, schema, model, timeout, ct).ConfigureAwait(false)).Raw;
+                case "openrouter":
+                    return (await RunOpenRouterAsync(openRouter, prompt, schema, o.OpenRouter.CriticModel, timeout, ct).ConfigureAwait(false)).Raw;
                 default:
                     return null;
             }
@@ -350,6 +362,16 @@ public sealed class DiffCritic(
         var effectiveModel = string.IsNullOrWhiteSpace(model) ? gemini.CriticModel : model.Trim();
         var resp = await gemini.GenerateAsync(prompt, schema, timeout, ct, model: effectiveModel, googleSearch: false).ConfigureAwait(false);
         return (resp.Content, resp.Tokens, resp.CostUsd);
+    }
+
+    private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunOpenRouterAsync(
+        IOpenRouterClient? openRouter, string prompt, string schema, string? model, TimeSpan timeout, CancellationToken ct)
+    {
+        if (openRouter is null || !openRouter.IsEnabled)
+            return (null, null, null);
+        var effectiveModel = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+        var resp = await openRouter.ChatAsync(prompt, schema, timeout, ct, effectiveModel).ConfigureAwait(false);
+        return (resp.Content, resp.Tokens, 0m);
     }
 
     private static readonly string[] GeneratedFileNames =["package-lock.json", "pnpm-lock.yaml", "yarn.lock"];

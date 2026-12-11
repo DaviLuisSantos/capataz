@@ -1,0 +1,297 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Capataz.Core.Processes;
+
+namespace Capataz.Core.Workers;
+
+/// <summary>
+/// OpenCode CLI as a worker over free OpenRouter models (<c>opencode run --format json</c>). The prompt goes on stdin;
+/// stdout carries one JSON event per line, while model and provider errors come as plain text on stderr. A model that is
+/// rate limited or not found hands the run to the next one in <see cref="OpenCodeOptions.Models"/>; when none is left the
+/// run fails as an exhausted quota. The models are free, so the cost is always zero.
+/// </summary>
+public sealed partial class OpenCodeWorker(
+    OpenCodeOptions options, TimeProvider? time = null, Func<string, string?>? environment = null)
+    : IWorker, IExecutableWorker, IWorkerDefaults
+{
+    public const string WorkerName = "opencode";
+
+    private const string ApiKeyVariable = "OPENROUTER_API_KEY";
+    private const int ErrorTailLines = 5;
+    private const int ErrorTailChars = 600;
+
+    public string Name => WorkerName;
+    public string Executable => options.Executable;
+    public string? DefaultModel => WorkerValues.Clean(options.Models.FirstOrDefault());
+    public string? DefaultEffort => null;
+
+    public async Task<WorkerResult> RunAsync(
+        string workingDirectory,
+        string prompt,
+        TimeSpan timeLimit,
+        Func<OutputLine, ValueTask> onProgress,
+        CancellationToken cancellationToken,
+        WorkerSettings? settings = null)
+    {
+        var key = environment is null ? Environment.GetEnvironmentVariable(ApiKeyVariable) : environment(ApiKeyVariable);
+        if (string.IsNullOrWhiteSpace(key))
+            return Failed($"opencode: authentication required: the environment variable {ApiKeyVariable} is not set");
+
+        // The requested model goes first; the configured ones remain as its fallback.
+        var models = options.Models.Prepend(settings?.Model)
+            .Select(WorkerValues.Clean)
+            .OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (models.Count == 0)
+            return Failed("opencode: no model is configured (OpenCode:Models)");
+
+        var exe = ExecutableResolver.Resolve(options.Executable)
+            ?? throw new InvalidOperationException($"Executable '{options.Executable}' of worker '{WorkerName}' was not found on PATH.");
+        workingDirectory = RealPath.Resolve(workingDirectory);
+        if (!WorkerPrompts.IsReadOnly(prompt))
+            prompt = WorkerPrompts.EnsureEditOnly(prompt);
+
+        // One time limit for the whole run, shared by every model tried.
+        var cap = TimeSpan.FromSeconds(options.TimeoutSeconds);
+        var limit = cap > TimeSpan.Zero && cap < timeLimit ? cap : timeLimit;
+        var clock = time ?? TimeProvider.System;
+        var started = clock.GetTimestamp();
+        TokenUsage? tokens = null;
+        string? lastError = null;
+
+        for (var i = 0; i < models.Count; i++)
+        {
+            var remaining = limit - clock.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero)
+                return new WorkerResult(-1, tokens, null, TimedOut: true, Cancelled: false, clock.GetElapsedTime(started),
+                    EstimatedCostUsd: 0m, ErrorTail: lastError);
+
+            List<string> arguments =
+                ["run", "--format", "json", "-m", models[i], "--dir", workingDirectory, "--dangerously-skip-permissions"];
+            arguments.AddRange(options.Arguments);
+            var spec = new ProcessSpec
+            {
+                FileName = exe,
+                Arguments = arguments,
+                WorkingDirectory = workingDirectory,
+                // On stdin only: cmd.exe would re-parse a prompt given as an argument to the .cmd shim.
+                StandardInput = prompt,
+                Environment = new Dictionary<string, string?> { [ApiKeyVariable] = key },
+            };
+
+            var run = new Transcript();
+            var process = await ProcessRunner.RunAsync(
+                spec,
+                line =>
+                {
+                    run.Read(line);
+                    return onProgress(line);
+                },
+                remaining,
+                cancellationToken).ConfigureAwait(false);
+
+            tokens = run.Tokens is { } used ? tokens?.Add(used) ?? used : tokens;
+            lastError = run.ErrorTail;
+            var interrupted = process.TimedOut || process.Cancelled;
+            var succeeded = !interrupted && run.Stopped && !run.HasError;
+            if (!succeeded && !interrupted && run.ModelUnavailable)
+            {
+                if (i + 1 < models.Count)
+                    await onProgress(new OutputLine(OutputStream.StdErr,
+                        $"opencode: model {models[i]} is unavailable, trying {models[i + 1]}")).ConfigureAwait(false);
+                continue;
+            }
+
+            var exitCode = succeeded ? 0 : process.ExitCode != 0 ? process.ExitCode : 1;
+            // A timeout or cancellation is reported by its own flag, without a reason of this worker.
+            var reason = succeeded || interrupted ? null
+                : run.HasError ? $"opencode: {run.ErrorTail}"
+                : $"opencode ended without finishing its answer (exit code {process.ExitCode}) {run.ErrorTail}".TrimEnd();
+            return new WorkerResult(
+                exitCode,
+                tokens,
+                run.FinalMessage,
+                process.TimedOut,
+                process.Cancelled,
+                clock.GetElapsedTime(started),
+                EstimatedCostUsd: 0m,
+                ErrorTail: run.ErrorTail,
+                FailureReason: reason);
+        }
+
+        return new WorkerResult(1, tokens, null, TimedOut: false, Cancelled: false, clock.GetElapsedTime(started),
+            EstimatedCostUsd: 0m, ErrorTail: lastError,
+            FailureReason: $"quota exceeded: every opencode model is rate limited or unavailable ({string.Join(", ", models)}). Last error: {lastError}");
+    }
+
+    private static WorkerResult Failed(string reason) =>
+        new(1, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero, EstimatedCostUsd: 0m,
+            ErrorTail: reason, FailureReason: reason);
+
+    /// <summary>What one run of the CLI said, read line by line; unknown events and fields are ignored.</summary>
+    private sealed class Transcript
+    {
+        private readonly List<string> _texts = [];
+        private readonly Queue<string> _errors = new();
+        private string? _firstError;
+
+        public TokenUsage? Tokens { get; private set; }
+        public bool Stopped { get; private set; }
+        public bool HasError { get; private set; }
+        public bool ModelUnavailable { get; private set; }
+
+        public string? FinalMessage => _texts.Count > 0 ? string.Join('\n', _texts).Trim() : null;
+
+        /// <summary>The first error, which names it, followed by the last lines (usually a stack trace).</summary>
+        public string? ErrorTail
+        {
+            get
+            {
+                if (_errors.Count == 0)
+                    return null;
+                IEnumerable<string> lines = _firstError is null || _errors.Contains(_firstError)
+                    ? _errors
+                    : _errors.Prepend(_firstError);
+                var text = string.Join(' ', lines);
+                return text.Length <= ErrorTailChars ? text : text[..ErrorTailChars] + "…";
+            }
+        }
+
+        public void Read(OutputLine line)
+        {
+            var text = Ansi().Replace(line.Text, "").Trim();
+            if (text.Length == 0)
+                return;
+
+            if (line.Stream == OutputStream.StdErr)
+            {
+                var isError = ErrorLine().IsMatch(text);
+                HasError |= isError;
+                Keep(text, isError);
+                ModelUnavailable |= Unavailable().IsMatch(text);
+                return;
+            }
+
+            if (text.StartsWith('{'))
+            {
+                try
+                {
+                    using var json = JsonDocument.Parse(text);
+                    ReadEvent(json.RootElement);
+                    return;
+                }
+                catch (JsonException)
+                {
+                    // Not an event: plain output.
+                }
+            }
+
+            // Plain output is only progress, unless it says the model cannot be used.
+            if (Unavailable().IsMatch(text))
+            {
+                ModelUnavailable = true;
+                Keep(text, isError: true);
+            }
+        }
+
+        private void ReadEvent(JsonElement root)
+        {
+            var type = Text(root, "type");
+            var part = Child(root, "part");
+
+            if (type == "error")
+            {
+                var message = Describe(root);
+                HasError = true;
+                Keep(message, isError: true);
+                ModelUnavailable |= Unavailable().IsMatch(message);
+                return;
+            }
+
+            if (type == "text" && part is { } textPart && Text(textPart, "text") is { Length: > 0 } said)
+                _texts.Add(said);
+            if (type == "step_finish" && part is { } finished && Text(finished, "reason") == "stop")
+                Stopped = true;
+
+            var usage = (part is { } p ? Child(p, "tokens") ?? Child(p, "usage") : null)
+                ?? Child(root, "tokens") ?? Child(root, "usage");
+            if (usage is { ValueKind: JsonValueKind.Object } counts)
+            {
+                var read = ReadUsage(counts);
+                Tokens = Tokens?.Add(read) ?? read;
+            }
+        }
+
+        /// <summary>
+        /// OpenCode counts the cache apart from the input and the reasoning apart from the output; both are added back.
+        /// The OpenAI-style names already include them.
+        /// </summary>
+        private static TokenUsage ReadUsage(JsonElement usage)
+        {
+            if (Child(usage, "input") is not null || Child(usage, "output") is not null)
+            {
+                var cache = Child(usage, "cache");
+                var cacheRead = cache is { } r ? Number(r, "read") : 0;
+                var cacheWrite = cache is { } w ? Number(w, "write") : 0;
+                var reasoning = Number(usage, "reasoning");
+                return new TokenUsage(
+                    Number(usage, "input") + cacheRead + cacheWrite, cacheRead, cacheWrite,
+                    Number(usage, "output") + reasoning, reasoning);
+            }
+
+            return new TokenUsage(
+                Number(usage, "input_tokens") + Number(usage, "prompt_tokens"), 0, 0,
+                Number(usage, "output_tokens") + Number(usage, "completion_tokens"), 0);
+        }
+
+        private static string Describe(JsonElement root)
+        {
+            var error = Child(root, "error") ?? Child(root, "part") ?? root;
+            if (error.ValueKind == JsonValueKind.String)
+                return error.GetString()!;
+
+            var data = Child(error, "data");
+            var name = Text(error, "name") ?? "Error";
+            var message = (data is { } d ? Text(d, "message") : null) ?? Text(error, "message");
+            if (message is null)
+                return $"{name}: {error.GetRawText()}";
+            var status = data is { } s ? Number(s, "statusCode") : 0;
+            return status > 0 ? $"{name}: {message} (status {status})" : $"{name}: {message}";
+        }
+
+        private void Keep(string text, bool isError)
+        {
+            if (isError)
+                _firstError ??= text;
+            _errors.Enqueue(text);
+            if (_errors.Count > ErrorTailLines)
+                _errors.Dequeue();
+        }
+
+        private static JsonElement? Child(JsonElement element, string property) =>
+            element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value)
+                && value.ValueKind != JsonValueKind.Null ? value : null;
+
+        private static string? Text(JsonElement element, string property) =>
+            Child(element, property) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+
+        private static long Number(JsonElement element, string property) =>
+            Child(element, property) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var number)
+                ? number
+                : 0;
+    }
+
+    [GeneratedRegex(@"\x1B\[[0-9;?]*[A-Za-z]")]
+    private static partial Regex Ansi();
+
+    /// <summary>"Error: ...", "AI_APICallError: ..." or a line that starts with an error's name.</summary>
+    [GeneratedRegex(@"\w*Error\s*:|^\w+Error\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ErrorLine();
+
+    /// <summary>The model is rate limited or not served: another one may work.</summary>
+    [GeneratedRegex(
+        @"rate[ _-]?limit|too many requests|free-models-per-|(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*429\b|ProviderModelNotFoundError|no endpoints found",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Unavailable();
+}

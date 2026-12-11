@@ -46,6 +46,8 @@ internal static class UsageCollector
         if (options.Budget.MoneyWorkers.Contains(worker, StringComparer.OrdinalIgnoreCase)) return true;
         if (options.Budget.SubscriptionWorkers.Contains(worker, StringComparer.OrdinalIgnoreCase)) return false;
         if (string.Equals(worker, "gemini", StringComparison.OrdinalIgnoreCase)) return true;
+        // Single-turn calls on free models: not a worker of the catalog, and they cost nothing.
+        if (string.Equals(worker, "openrouter", StringComparison.OrdinalIgnoreCase)) return false;
         return WorkerDefaults.Resolve(worker, options).Billing == WorkerBilling.Money;
     }
 
@@ -116,7 +118,7 @@ internal static class UsageCollector
     public static bool IsCodexLead(LeadUsage u) =>
         string.Equals(u.Provider, "codex", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>A lead that does not call Claude (Codex or dsh); older events have no provider and were Claude.</summary>
+    /// <summary>A lead or router that does not call Claude (Codex, dsh, OpenRouter...); older events have no provider and were Claude.</summary>
     public static bool IsNonClaudeLead(LeadUsage u) =>
         u.Provider is { Length: > 0 } p && !string.Equals(p, "claude", StringComparison.OrdinalIgnoreCase);
 

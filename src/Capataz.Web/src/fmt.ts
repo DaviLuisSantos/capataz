@@ -49,6 +49,7 @@ export function tokensLabel(n: number): string {
 
 const WORKERS: Record<string, string> = {
   dsh: 'DeepSeek', codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity', copilot: 'Copilot',
+  opencode: 'OpenCode', openrouter: 'OpenRouter',
 };
 export const workerShort = (w: string) => WORKERS[w] || w;
 export const workerFull = (w: string) => (WORKERS[w] ? `${WORKERS[w]} (${w})` : w);

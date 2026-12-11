@@ -74,10 +74,26 @@ public static class Doctor
             login: () => EnvSet(ClaudeEnvironment.OAuthToken) || FileInHome(".claude", ".credentials.json") || FileInHome(".claude.json"),
             auth: ClaudeAuthAsync);
         await CheckMergirafAsync(stdout, ReadConfigString(configPath, "Capataz", "Mergiraf"), ct);
+        await CheckOpenCodeAsync(stdout, ReadConfigString(configPath, "Capataz", "OpenCode", "Executable") ?? "opencode", ct);
+        var openRouterKey = ReadConfigString(configPath, "Capataz", "OpenRouter", "ApiKeyVariable") ?? "OPENROUTER_API_KEY";
+        stdout.WriteLine($"openrouter key: {(EnvSet(openRouterKey) ? "yes" : "no")} (optional)");
         var stripped = ClaudeEnvironment.PresentInEnvironment();
         if (stripped.Count > 0)
             stdout.WriteLine($"warning: {string.Join(", ", stripped)} set here; Capataz removes them from claude processes, so calls use the subscription login.");
         return ok ? 0 : 1;
+    }
+
+    /// <summary>OpenCode is an optional worker: its absence never fails the check.</summary>
+    private static async Task CheckOpenCodeAsync(TextWriter stdout, string executable, CancellationToken ct)
+    {
+        var path = ExecutableResolver.Resolve(executable);
+        if (path is null)
+        {
+            stdout.WriteLine($"opencode not found ('{executable}'; optional)");
+            return;
+        }
+        var version = await FirstLineAsync(path, ["--version"], ct);
+        stdout.WriteLine($"opencode ok  {version ?? "(version unknown)"}");
     }
 
     /// <summary>Mergiraf is an optional structural merge driver: its absence never fails the check.</summary>

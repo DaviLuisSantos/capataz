@@ -1,0 +1,235 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Capataz.Core;
+using Capataz.Core.Workers;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Tests;
+
+public sealed class OpenRouterClientTests
+{
+    private const string First = "vendor/first:free";
+    private const string Second = "vendor/second:free";
+
+    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            handler(request, cancellationToken);
+    }
+
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        private long _ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => _ticks;
+
+        public void Advance(TimeSpan by) => _ticks += by.Ticks;
+    }
+
+    private static OpenRouterClient Client(
+        Func<string, HttpResponseMessage> respond,
+        List<string>? models = null,
+        TimeProvider? time = null,
+        int maxPerMinute = 20,
+        string? apiKey = "test-key")
+    {
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            using var body = JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct));
+            var model = body.RootElement.GetProperty("model").GetString()!;
+            models?.Add(model);
+            return respond(model);
+        });
+
+        var options = new CapatazOptions
+        {
+            OpenRouter = new OpenRouterOptions
+            {
+                Enabled = true,
+                Models = [First, Second],
+                MaxRequestsPerMinute = maxPerMinute,
+            },
+        };
+
+        return new OpenRouterClient(Options.Create(options), new HttpClient(handler), time, _ => apiKey);
+    }
+
+    private static HttpResponseMessage Json(HttpStatusCode status, object payload) => new(status)
+    {
+        Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
+    };
+
+    private static HttpResponseMessage Answer(string content) => Json(HttpStatusCode.OK, new
+    {
+        choices = new[] { new { message = new { role = "assistant", content } } },
+        usage = new { prompt_tokens = 11, completion_tokens = 7 },
+    });
+
+    private static HttpResponseMessage Error(HttpStatusCode status, string message) =>
+        Json(status, new { error = new { code = (int)status, message } });
+
+    private static Task<OpenRouterResponse> Chat(OpenRouterClient client, string? model = null) =>
+        client.ChatAsync("hello", null, TimeSpan.FromSeconds(30), CancellationToken.None, model);
+
+    [Fact]
+    public async Task Success_sends_key_headers_and_schema_and_strips_think_block()
+    {
+        string? url = null, authorization = null, referer = null, title = null, sent = null;
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            url = req.RequestUri?.ToString();
+            authorization = req.Headers.Authorization?.ToString();
+            referer = string.Join(",", req.Headers.GetValues("HTTP-Referer"));
+            title = string.Join(",", req.Headers.GetValues("X-Title"));
+            sent = await req.Content!.ReadAsStringAsync(ct);
+            return Answer("<think>hidden</think>\n{\"ok\":true}");
+        });
+        var options = new CapatazOptions { OpenRouter = new OpenRouterOptions { Enabled = true, Models = [First] } };
+        var client = new OpenRouterClient(Options.Create(options), new HttpClient(handler), null, _ => "test-key");
+
+        var response = await client.ChatAsync(
+            "hello", "{\"type\":\"object\"}", TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        Assert.True(client.IsEnabled);
+        Assert.Equal(First, client.Model);
+        Assert.Null(response.Error);
+        Assert.False(response.Exhausted);
+        Assert.Equal("{\"ok\":true}", response.Content);
+        Assert.Equal(First, response.Model);
+        Assert.Equal(11, response.Tokens!.InputTokens);
+        Assert.Equal(7, response.Tokens.OutputTokens);
+        Assert.Equal("https://openrouter.ai/api/v1/chat/completions", url);
+        Assert.Equal("Bearer test-key", authorization);
+        Assert.Equal("Capataz", referer);
+        Assert.Equal("Capataz", title);
+
+        using var body = JsonDocument.Parse(sent!);
+        var format = body.RootElement.GetProperty("response_format");
+        Assert.Equal("json_schema", format.GetProperty("type").GetString());
+        var schema = format.GetProperty("json_schema");
+        Assert.Equal("out", schema.GetProperty("name").GetString());
+        Assert.True(schema.GetProperty("strict").GetBoolean());
+        Assert.Equal("object", schema.GetProperty("schema").GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task Rate_limited_model_fails_over_to_the_next_one()
+    {
+        var models = new List<string>();
+        var client = Client(
+            m => m == First ? Error(HttpStatusCode.TooManyRequests, "slow down") : Answer("done"), models);
+
+        var response = await Chat(client);
+
+        Assert.Equal("done", response.Content);
+        Assert.Equal(Second, response.Model);
+        Assert.Null(response.Error);
+        Assert.Equal(new[] { First, Second }, models);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "model not found")]
+    [InlineData(HttpStatusCode.BadGateway, "upstream down")]
+    [InlineData(HttpStatusCode.BadRequest, "No endpoints found for this model")]
+    public async Task Unavailable_model_fails_over_to_the_next_one(HttpStatusCode status, string message)
+    {
+        var client = Client(m => m == First ? Error(status, message) : Answer("done"));
+
+        var response = await Chat(client);
+
+        Assert.Equal("done", response.Content);
+        Assert.Equal(Second, response.Model);
+    }
+
+    [Fact]
+    public async Task Empty_content_fails_over_to_the_next_one()
+    {
+        var client = Client(m => m == First ? Answer("<think>only thoughts</think>") : Answer("done"));
+
+        var response = await Chat(client);
+
+        Assert.Equal("done", response.Content);
+        Assert.Equal(Second, response.Model);
+    }
+
+    [Fact]
+    public async Task Requested_model_is_tried_first_and_then_the_rest_of_the_list()
+    {
+        var models = new List<string>();
+        var client = Client(_ => Error(HttpStatusCode.TooManyRequests, "slow down"), models);
+
+        await Chat(client, Second);
+
+        Assert.Equal(new[] { Second, First }, models);
+    }
+
+    [Fact]
+    public async Task All_models_rate_limited_reports_exhausted()
+    {
+        var models = new List<string>();
+        var client = Client(_ => Error(HttpStatusCode.TooManyRequests, "slow down"), models);
+
+        var response = await Chat(client);
+
+        Assert.True(response.Exhausted);
+        Assert.Null(response.Content);
+        Assert.Contains("429", response.Error);
+        Assert.Equal(new[] { First, Second }, models);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.PaymentRequired)]
+    public async Task Other_client_errors_stop_at_once(HttpStatusCode status)
+    {
+        var models = new List<string>();
+        var client = Client(_ => Error(status, "refused"), models);
+
+        var response = await Chat(client);
+
+        Assert.False(response.Exhausted);
+        Assert.Contains(((int)status).ToString(), response.Error);
+        Assert.Equal(new[] { First }, models);
+    }
+
+    [Fact]
+    public async Task Missing_key_disables_the_client_and_sends_nothing()
+    {
+        var models = new List<string>();
+        var client = Client(_ => Answer("done"), models, apiKey: null);
+
+        var response = await Chat(client);
+
+        Assert.False(client.IsEnabled);
+        Assert.Contains("OPENROUTER_API_KEY", response.Error);
+        Assert.False(response.Exhausted);
+        Assert.Empty(models);
+    }
+
+    [Fact]
+    public async Task Limiter_skips_requests_without_waiting_until_the_window_slides()
+    {
+        var models = new List<string>();
+        var time = new ManualTimeProvider();
+        var client = Client(_ => Answer("done"), models, time, maxPerMinute: 2);
+
+        Assert.Null((await Chat(client)).Error);
+        time.Advance(TimeSpan.FromSeconds(30));
+        Assert.Null((await Chat(client)).Error);
+
+        var limited = await Chat(client);
+        Assert.True(limited.Exhausted);
+        Assert.NotNull(limited.Error);
+        Assert.Equal(2, models.Count);
+
+        // Only the first request has left the window.
+        time.Advance(TimeSpan.FromSeconds(31));
+        Assert.Null((await Chat(client)).Error);
+        Assert.True((await Chat(client)).Exhausted);
+        Assert.Equal(3, models.Count);
+    }
+}

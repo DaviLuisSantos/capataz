@@ -162,6 +162,10 @@ public sealed class CapatazOptions
 
     public GeminiOptions Gemini { get; set; } = new();
 
+    public OpenRouterOptions OpenRouter { get; set; } = new();
+
+    public OpenCodeOptions OpenCode { get; set; } = new();
+
     public Dictionary<string, AcpWorkerOptions> AcpWorkers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public List<WebhookNotifierOptions> Notifiers { get; set; } = [];
@@ -499,6 +503,46 @@ public sealed class GeminiOptions
         PeakWindowsUtc = [],
         PeakDays = [],
     };
+}
+
+/// <summary>OpenRouter chat API (key read from an environment variable) for single-turn tasks on free models.</summary>
+public sealed class OpenRouterOptions
+{
+    public bool Enabled { get; set; }
+    public string BaseUrl { get; set; } = "https://openrouter.ai/api/v1";
+    public string ApiKeyVariable { get; set; } = "OPENROUTER_API_KEY";
+
+    /// <summary>Tried in order: the next one is used when a model is rate limited or unavailable.</summary>
+    public List<string> Models { get; set; } =
+    [
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "google/gemma-4-31b-it:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "openrouter/free",
+    ];
+
+    public string? RouterModel { get; set; }
+    public string? CriticModel { get; set; }
+    public int MaxRequestsPerMinute { get; set; } = 20;
+    public int TimeoutSeconds { get; set; } = 60;
+}
+
+/// <summary>The OpenCode CLI worker.</summary>
+public sealed class OpenCodeOptions
+{
+    public bool Enabled { get; set; }
+    public string Executable { get; set; } = "opencode";
+
+    public List<string> Models { get; set; } =
+    [
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openrouter/google/gemma-4-31b-it:free",
+        "openrouter/openrouter/free",
+    ];
+
+    public int TimeoutSeconds { get; set; } = 900;
+    public int MaxContextTokens { get; set; } = 128000;
+    public List<string> Arguments { get; set; } = [];
 }
 
 public sealed class WebhookNotifierOptions
@@ -898,6 +942,9 @@ public sealed class RepoMemoryOptions
 
     /// <summary>Uses the local Ollama model to synthesize root-cause repo lessons after a job ends, falling back to deterministic templates.</summary>
     public bool UseOllama { get; set; }
+
+    /// <summary>Same as <see cref="UseOllama"/>, with an OpenRouter model.</summary>
+    public bool UseOpenRouter { get; set; }
 }
 
 /// <summary>Price per million tokens in USD, with a multiplier during peak windows.</summary>
