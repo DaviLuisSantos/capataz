@@ -206,7 +206,7 @@ public sealed class OllamaIntegrationTests
         var decision = await router.DecideAsync(new RouteRequest("Fix x", "/repo", ["dsh", "codex"], false), CancellationToken.None);
 
         Assert.Equal(RuleRouter.Source, decision.Source);
-        Assert.True(decision.Question);
+        Assert.False(decision.Question);
         Assert.Contains("connection refused", decision.Reason);
     }
 

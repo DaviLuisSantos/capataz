@@ -33,7 +33,7 @@ public sealed class ClaudeRouter(
         // Filtered first, so the schema, the prompt and every fallback see the same candidates.
         var candidates = await CandidatesAsync(request, ct).ConfigureAwait(false);
         if (candidates.Count == 0)
-            return Rules(Entries(request.Candidates), "no candidate worker can run", null);
+            return Rules(Entries(request.Candidates), "no candidate worker can run", null, request.Prompt, signalled);
         // With the worker chosen by rule, it is the only candidate: the schema, the prompt and every fallback keep it.
         if (request.RuleWorker is { } ruled && candidates.FirstOrDefault(c => Is(c.Name, ruled)) is { } kept)
             candidates = [kept];
@@ -148,12 +148,12 @@ public sealed class ClaudeRouter(
     {
         var fb = options.Fallback?.Trim().ToLowerInvariant();
         if (string.IsNullOrEmpty(fb))
-            return Rules(candidates, primaryReason, primaryUsage);
+            return Rules(candidates, primaryReason, primaryUsage, request.Prompt, signalled);
         // `agy -p` is not a supported way to wrap Antigravity (see the ACP workers), so it is no router fallback.
         if (fb is not ("codex" or "dsh" or OllamaSource or GeminiSource or "claude"))
-            return Rules(candidates, $"{primaryReason}; fallback '{fb}' is not supported (use codex, dsh, ollama, gemini or claude)", primaryUsage);
+            return Rules(candidates, $"{primaryReason}; fallback '{fb}' is not supported (use codex, dsh, ollama, gemini or claude)", primaryUsage, request.Prompt, signalled);
         if (fb is "codex" or "dsh" or "claude" && !catalog.Get(fb).Enabled)
-            return Rules(candidates, $"{primaryReason}; fallback '{fb}' is disabled", primaryUsage);
+            return Rules(candidates, $"{primaryReason}; fallback '{fb}' is disabled", primaryUsage, request.Prompt, signalled);
 
         try
         {
@@ -178,7 +178,7 @@ public sealed class ClaudeRouter(
                 var exeName = !string.IsNullOrWhiteSpace(options.FallbackExecutable) ? options.FallbackExecutable! : fb;
                 var exe = ExecutableResolver.Resolve(exeName);
                 if (exe is null)
-                    return Rules(candidates, $"{primaryReason}; fallback '{exeName}' not found", primaryUsage);
+                    return Rules(candidates, $"{primaryReason}; fallback '{exeName}' not found", primaryUsage, request.Prompt, signalled);
 
                 (decision, fbUsage, fbError) = fb == "codex"
                     ? await RunCodexFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false)
@@ -186,7 +186,7 @@ public sealed class ClaudeRouter(
             }
 
             if (decision is null)
-                return Rules(candidates, $"{primaryReason}; fallback ({fb}): {fbError}", primaryUsage ?? fbUsage);
+                return Rules(candidates, $"{primaryReason}; fallback ({fb}): {fbError}", primaryUsage ?? fbUsage, request.Prompt, signalled);
 
             decision = decision with
             {
@@ -197,7 +197,7 @@ public sealed class ClaudeRouter(
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            return Rules(candidates, $"{primaryReason}; fallback ({fb}) failed: {e.Message}", primaryUsage);
+            return Rules(candidates, $"{primaryReason}; fallback ({fb}) failed: {e.Message}", primaryUsage, request.Prompt, signalled);
         }
     }
 
@@ -489,9 +489,10 @@ public sealed class ClaudeRouter(
         return new RouteDecision(question, worker.Name, model, effort, plan, reason, Source);
     }
 
-    private static RouteDecision Rules(IReadOnlyList<WorkerEntry> candidates, string reason, LeadUsage? usage)
+    private static RouteDecision Rules(IReadOnlyList<WorkerEntry> candidates, string reason, LeadUsage? usage,
+        string? prompt, RouteSignals? signals)
     {
-        var decision = RuleRouter.Decide(candidates, reason);
+        var decision = RuleRouter.Decide(candidates, reason, prompt, signals);
         return decision with { Usage = usage, Exit = ExitOf(decision.Question, decision.Plan) };
     }
 

@@ -86,7 +86,7 @@ public static class WorkerDefaults
             ?? (profile is not null
                 ? new WorkerEntry(name, profile.Description ?? "Antigravity profile.", WorkerBilling.Subscription,
                     Shell: true, Network: false, Models: [], Efforts: [],
-                    CostRank: profile.CostRank ?? 50, QuotaSource: null, NeedsPlan: false, Direct: false,
+                    CostRank: profile.CostRank ?? 50, QuotaSource: profile.QuotaSource, NeedsPlan: false, Direct: false,
                     CheapRepair: profile.CheapRepair ?? false, AnswersInPlace: profile.AnswersInPlace ?? false,
                     QuotaScope: profile.QuotaScope,
                     ModelFamily: profile.ModelFamily ?? ModelFamilies.FromModel(profile.Model),
@@ -149,14 +149,14 @@ public sealed class WorkerCatalog(
     IRouteSignals? signals = null,
     IBudgetGuard? budget = null,
     IWorkerHealth? health = null,
-    IWorkerBalance? balance = null) : IWorkerCatalog
+    IWorkerBalance? balance = null,
+    Func<string, string?>? env = null) : IWorkerCatalog
 {
-    public IReadOnlyList<WorkerEntry> All => registry.Names
-        .Select(Get)
-        .Where(e => e.Enabled)
-        .OrderBy(e => e.CostRank)
-        .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
-        .ToList();
+    private readonly Func<string, string?> readEnv = env ?? Environment.GetEnvironmentVariable;
+
+    public IReadOnlyList<WorkerEntry> All => ProviderRanking.Rank(
+        registry.Names.Select(Get).Where(e => e.Enabled),
+        new RankContext(PreferNonDirect: false, PlanSkipSignals: true));
 
     public WorkerEntry Get(string name) => WorkerDefaults.Resolve(name, options.Value);
 
@@ -185,6 +185,13 @@ public sealed class WorkerCatalog(
                 continue;
             }
 
+            if (string.Equals(entry.Name, "gemini", StringComparison.OrdinalIgnoreCase)
+                && (!options.Value.Gemini.Enabled || string.IsNullOrWhiteSpace(readEnv(options.Value.Gemini.ApiKeyVariable))))
+            {
+                excluded.Add(new WorkerExclusion(entry.Name, WorkerExclusions.Disabled));
+                continue;
+            }
+
             if (worker is IExecutableWorker cli && ExecutableResolver.Resolve(cli.Executable) is null)
             {
                 excluded.Add(new WorkerExclusion(worker.Name, WorkerExclusions.NoExecutable));
@@ -204,15 +211,17 @@ public sealed class WorkerCatalog(
                 continue;
             }
 
-            limited.Add(entry);
+            // An open circuit is never brought back: the worker is known to be failing.
+            if (reason != WorkerExclusions.CircuitOpen)
+                limited.Add(entry);
             excluded.Add(new WorkerExclusion(entry.Name, reason));
         }
 
         if (eligible.Count > 0 || limited.Count == 0)
             return FitContext(eligible, excluded, promptTokens);
 
-        // Nothing would be left: the limited ones stay, as the router does with quotas.
-        excluded.RemoveAll(e => e.Reason is WorkerExclusions.Quota or WorkerExclusions.Budget or WorkerExclusions.CircuitOpen);
+        // Nothing would be left: the quota/budget-limited ones stay, as the router does with quotas.
+        excluded.RemoveAll(e => e.Reason is WorkerExclusions.Quota or WorkerExclusions.Budget);
         return FitContext(limited, excluded, promptTokens);
     }
 

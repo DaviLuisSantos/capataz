@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Capataz.Core.Workers;
 
@@ -6,7 +8,7 @@ namespace Capataz.Core.Workers;
 /// Reads quota notices from a line of worker output: the Claude <c>system/api_retry</c> event, the Codex
 /// <c>account/rateLimits/updated</c> notification and Codex quota errors. Tolerant of missing fields.
 /// </summary>
-public static class QuotaSignalParser
+public static partial class QuotaSignalParser
 {
     /// <summary>
     /// Feeds a live quota notice found in <paramref name="line"/> to <paramref name="health"/>, so the circuit opens while
@@ -25,8 +27,10 @@ public static class QuotaSignalParser
         if (string.IsNullOrWhiteSpace(line))
             return null;
         var trimmed = line.TrimStart();
-        if (trimmed.Length == 0 || trimmed[0] != '{')
+        if (trimmed.Length == 0)
             return null;
+        if (trimmed[0] != '{')
+            return ParseAgyText(trimmed);
 
         try
         {
@@ -45,12 +49,51 @@ public static class QuotaSignalParser
             if (method == "account/rateLimits/updated")
                 return ParseRateLimitsUpdated(root);
 
+            if (string.Equals(Str(root, "state"), "ERROR", StringComparison.OrdinalIgnoreCase)
+                && ParseAgyText(root.GetRawText()) is { } agy)
+                return agy;
+
             return ParseCodexError(root, method);
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    [GeneratedRegex(@"resets?\s+in\s+(?:(\d+)\s*h(?![a-z]))?\s*(?:(\d+)\s*m(?![a-z]))?\s*(?:(\d+)\s*s(?![a-z]))?", RegexOptions.IgnoreCase)]
+    private static partial Regex ResetsInPattern();
+
+    /// <summary>Reads "Resets in 114h59m23s" (also "123h", "30m") from a text; null when there is no such duration.</summary>
+    public static TimeSpan? ParseResetsIn(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return null;
+        foreach (Match match in ResetsInPattern().Matches(text))
+        {
+            if (!match.Groups[1].Success && !match.Groups[2].Success && !match.Groups[3].Success)
+                continue;
+            var h = match.Groups[1].Success ? double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+            var m = match.Groups[2].Success ? double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture) : 0;
+            var s = match.Groups[3].Success ? double.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture) : 0;
+            var span = TimeSpan.FromHours(h) + TimeSpan.FromMinutes(m) + TimeSpan.FromSeconds(s);
+            if (span > TimeSpan.Zero)
+                return span;
+        }
+        return null;
+    }
+
+    /// <summary>The Antigravity CLI reports an exhausted quota as plain text (<c>AGY_ERROR</c>, "Third-party quota reached").</summary>
+    private static QuotaFailureSignal? ParseAgyText(string text)
+    {
+        var lower = text.ToLowerInvariant();
+        var agyMarker = lower.Contains("agy_error", StringComparison.Ordinal);
+        var quotaReached = lower.Contains("quota reached", StringComparison.Ordinal)
+            && (agyMarker || lower.Contains("third-party", StringComparison.Ordinal) || lower.Contains("resets in", StringComparison.Ordinal));
+        if (!quotaReached && !(agyMarker && lower.Contains("quota", StringComparison.Ordinal)))
+            return null;
+
+        return new QuotaFailureSignal(FailureClass.QuotaExhausted, "agy: " + Truncate(text), ParseResetsIn(text), null);
     }
 
     private static QuotaFailureSignal? ParseClaudeRetry(JsonElement root)

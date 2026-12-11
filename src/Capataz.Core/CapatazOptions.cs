@@ -268,6 +268,9 @@ public sealed class CircuitBreakerOptions
 
     /// <summary>Ceiling of the block for an exhausted quota window (default 5 hours).</summary>
     public int QuotaExhaustedMaxSeconds { get; set; } = 18000;
+
+    /// <summary>Ceiling of the block when the reset is explicit (resetsAt, retryAfter, "Resets in"); default 8 days.</summary>
+    public int QuotaKnownResetMaxSeconds { get; set; } = 691200;
 }
 
 public sealed class StuckDetectionOptions
@@ -718,7 +721,7 @@ public sealed class BudgetOptions
     public int? ClaudeCallsPerDay { get; set; }
     public int? ClaudeCallsPerWeek { get; set; }
     public double WarnFraction { get; set; } = 0.8;
-    public string[] MoneyWorkers { get; set; } = ["dsh", "copilot"];
+    public string[] MoneyWorkers { get; set; } = ["dsh", "copilot", "gemini"];
     public string[] SubscriptionWorkers { get; set; } = ["codex", "claude"];
 
     /// <summary>Fraction of a subscription window (0 to 1) after which the worker is treated as exhausted.</summary>
@@ -765,6 +768,12 @@ public sealed class RepairOptions
 
     /// <summary>Repairs of a worker after a trigger needed before it can be left out.</summary>
     public int MinRunsToJudge { get; set; } = 4;
+
+    /// <summary>Half-life, in days, of the weight of a repair in the history.</summary>
+    public double HalfLifeDays { get; set; } = 7;
+
+    /// <summary>Days after which a worker that credibly fails is tried again.</summary>
+    public double RetestAfterDays { get; set; } = 3;
 
     /// <summary>
     /// What solving the failure by hand is worth to you, in US$. An attempt whose expected cost per working repair is
@@ -871,6 +880,7 @@ public sealed class AntigravityProfileOptions
     public string? Model { get; set; }
     public string? ModelFamily { get; set; }
     public string? QuotaScope { get; set; }
+    public string? QuotaSource { get; set; } = "antigravity";
     public string? Description { get; set; }
     public int? CostRank { get; set; }
     public bool? CheapRepair { get; set; }

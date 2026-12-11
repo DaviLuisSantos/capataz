@@ -152,7 +152,14 @@ public sealed class DiffCritic(
 
             var elapsed = (long)_time.GetElapsedTime(started).TotalMilliseconds;
             if (string.IsNullOrWhiteSpace(rawJson))
+            {
+                // Provider ran without a usable answer (non-zero exit, timeout or empty output).
+                if (provider.ToLowerInvariant() is "codex" or "claude" or "dsh" or "ollama" or "gemini")
+                    SafeHealth(h => h.RecordFailure(provider, "critic: no response from provider"));
                 return null;
+            }
+            // A valid response from the provider; a bad parse below is not the provider's fault.
+            SafeHealth(h => h.RecordSuccess(provider));
             var review = ParseReview(rawJson, provider, elapsed);
             return review is not null && (tokens is not null || cost is not null)
                 ? review with { Tokens = tokens, CostUsd = cost }
@@ -161,8 +168,18 @@ public sealed class DiffCritic(
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger?.LogWarning(ex, "DiffCritic ({Provider}) failed; continuing without review findings.", provider);
+            var failedProvider = provider;
+            SafeHealth(h => h.RecordFailure(failedProvider, $"critic: {ex.Message}"));
             return null;
         }
+    }
+
+    private void SafeHealth(Action<IWorkerHealth> action)
+    {
+        if (health is null)
+            return;
+        try { action(health); }
+        catch (Exception ex) { logger?.LogDebug(ex, "DiffCritic could not record provider health."); }
     }
 
     public static string ChooseProvider(string executedWorker, CriticOptions critic)

@@ -103,7 +103,7 @@ public sealed class GeminiWorker(
 
                 if (!resp.IsSuccessStatusCode)
                 {
-                    var err = $"Gemini API {(int)resp.StatusCode} ({resp.StatusCode}): {Truncate(body, 500)}";
+                    var err = $"Gemini API HTTP {(int)resp.StatusCode} ({resp.StatusCode}): {Truncate(body, 500)}";
                     return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                         ErrorTail: err, FailureReason: err);
                 }
