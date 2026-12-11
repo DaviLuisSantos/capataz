@@ -62,6 +62,35 @@ public class RoutingSelectorTests
     private static RouteSelectionRequest Request(RouteAction action, params string[] candidates) =>
         new(action, "repo", candidates);
 
+    [Fact]
+    public void Quality_prior_takes_the_longest_part_of_the_model_then_the_worker_default()
+    {
+        var md = new MultidimensionalRoutingOptions();
+        md.QualityPriors["opencode"] = new() { ["*"] = 0.5, ["free"] = 0.45, ["openrouter/free"] = 0.48, ["nemotron"] = 0.56 };
+
+        Assert.Equal(0.56, UnifiedRouteSelector.QualityPrior("opencode", "openrouter/nvidia/nemotron-3-ultra:free", md));
+        Assert.Equal(0.48, UnifiedRouteSelector.QualityPrior("opencode", "openrouter/openrouter/free", md));
+        Assert.Equal(0.5, UnifiedRouteSelector.QualityPrior("opencode", "openrouter/other/model", md));
+        Assert.Equal(0.5, UnifiedRouteSelector.QualityPrior("OpenCode", null, md));
+        Assert.Null(UnifiedRouteSelector.QualityPrior("dsh", "deepseek-flash", md));
+    }
+
+    [Fact]
+    public async Task Configured_quality_prior_is_the_quality_of_the_candidate()
+    {
+        var options = new CapatazOptions();
+        options.Router.Multidimensional.QualityPriors["claude"] = new() { ["sonnet"] = 0.8, ["opus"] = 0.9 };
+
+        var result = await Selector(new Catalog([Real("claude")]), options: options)
+            .SelectAsync(Request(RouteAction.Plan, "claude"), CancellationToken.None);
+
+        // Plan weighs the medium effort (+0.03) on top of the configured prior; opus gets no extra tier bonus.
+        var sonnet = result.Ranked.First(r => r.Candidate.Model == "sonnet" && r.Candidate.Effort == "medium");
+        var opus = result.Ranked.First(r => r.Candidate.Model == "opus" && r.Candidate.Effort == "medium");
+        Assert.Equal(0.83, sonnet.QualityEstimate, 6);
+        Assert.Equal(0.93, opus.QualityEstimate, 6);
+    }
+
     [Theory]
     [InlineData(RouteAction.Triage)]
     [InlineData(RouteAction.Subtask)]

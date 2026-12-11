@@ -138,7 +138,8 @@ public sealed class ModelPolicy(
 
         var route = legacy;
         var applied = false;
-        if (result.Found && result.Selected is { } sel && !(isRepair && request.Rung >= 2))
+        if (result.Found && result.Selected is { } sel && !(isRepair && request.Rung >= 2)
+            && !LeadOutsideCatalog(request, legacy, result))
         {
             var sameProvider = Is(sel.Provider, legacy.Worker);
             var model = sel.Model ?? (sameProvider ? legacy.Model : null);
@@ -178,6 +179,17 @@ public sealed class ModelPolicy(
             Route = route with { Action = comparison.Action, ShadowPrice = comparison.ShadowPrice, Top = comparison.Top },
         };
     }
+
+    /// <summary>
+    /// A lead is not always a worker of the catalog (a Gemini lead with the gemini worker disabled): when the selector
+    /// could not weigh the legacy lead at all, it is not asked to replace it. An open circuit or a spent quota still
+    /// lets the reserve lead in.
+    /// </summary>
+    public static bool LeadOutsideCatalog(PolicyRequest request, RouteResolution legacy, RouteSelectionResult result) =>
+        request.Role == CallRole.Lead
+        && !result.Ranked.Any(r => Is(r.Candidate.Provider, legacy.Worker))
+        && !result.Excluded.Any(e => Is(e.Name, legacy.Worker)
+                                     && e.Reason is WorkerExclusions.CircuitOpen or WorkerExclusions.Quota or WorkerExclusions.Budget);
 
     /// <summary>
     /// The action of a call: a worker run of a question job answers it and one of a job without a plan is direct, so
