@@ -1,3 +1,4 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { statusOf } from './derive';
 import { baseName, clip, dec2, norm, plural, unique, usd2 } from './fmt';
 import {
@@ -5,8 +6,8 @@ import {
   openSession, panes, setLayoutMode, sidebarCollapsed, statsOpen, tabs, threadOfKey, toggleSidebar, unread,
 } from './store';
 import { sideOpen } from './Sidebar';
-import type { LayoutMode } from './types';
-import { Chip, Dot, Icon } from './ui';
+import type { BudgetStatus, LayoutMode, Tone } from './types';
+import { Dot, Icon } from './ui';
 
 function Tab({ k, showProj }: { k: string; showProj: boolean }) {
   const draft = isDraft(k) ? drafts.value[k] : null;
@@ -71,6 +72,141 @@ function MonthBudget({ spent, limit }: { spent: number; limit: number }) {
   );
 }
 
+const POP_MARGIN = 8;
+const POP_GAP = 6;
+
+/** Consolidated budget and quota pill that opens a viewport-clamped fixed popover. */
+function QuotaSummary({ b }: { b: BudgetStatus }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  const limit = b.moneyLimitUsd ?? 0;
+  const frac = limit > 0 ? Math.min(1, b.moneySpentUsd / limit) : 0;
+  const blocked = b.moneyBlocked || b.claudeBlocked;
+  const warn = !blocked && limit > 0 && frac >= 0.8;
+  const tone: Tone = blocked ? 'bad' : warn ? 'warn' : 'ok';
+
+  const summaryText = limit > 0
+    ? `${usd2(b.moneySpentUsd)} / ${dec2(limit)}`
+    : b.moneySpentUsd > 0
+      ? `${usd2(b.moneySpentUsd)} · ${plural(b.claudeCallsToday, 'plano', 'planos')}`
+      : `${plural(b.claudeCallsToday, 'plano', 'planos')} · ${usd2(b.subscriptionEquivalentUsd)}`;
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    const update = () => {
+      const btn = btnRef.current;
+      const pop = popRef.current;
+      if (!btn || !pop) return;
+      const br = btn.getBoundingClientRect();
+      const pr = pop.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const popW = pr.width || 240;
+      const popH = pr.height || 120;
+
+      const maxLeft = Math.max(POP_MARGIN, vw - popW - POP_MARGIN);
+      const left = Math.min(Math.max(POP_MARGIN, br.right - popW), maxLeft);
+
+      let top = br.bottom + POP_GAP;
+      if (top + popH > vh - POP_MARGIN && br.top - POP_GAP - popH >= POP_MARGIN) {
+        top = br.top - POP_GAP - popH;
+      }
+      const maxTop = Math.max(POP_MARGIN, vh - popH - POP_MARGIN);
+      top = Math.min(Math.max(POP_MARGIN, top), maxTop);
+
+      const nextTop = Math.round(top);
+      const nextLeft = Math.round(left);
+      setPos((prev) => (prev && prev.top === nextTop && prev.left === nextLeft ? prev : { top: nextTop, left: nextLeft }));
+    };
+
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('scroll', update, true);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', update, true);
+    };
+  }, [open, b.claudeCallsToday, b.subscriptionEquivalentUsd, b.moneySpentUsd, limit]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (btnRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        btnRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        class={`pill quota-summary-pill${blocked ? ' bad' : warn ? ' warn' : ''}${open ? ' open' : ''}`}
+        title="Cotas e orçamento"
+        aria-label="Cotas e orçamento"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Dot tone={tone} />
+        <span class="mono">{summaryText}</span>
+      </button>
+      {open && (
+        <div
+          ref={popRef}
+          class="card topbar-pop"
+          role="dialog"
+          aria-label="Detalhamento de cotas e orçamento"
+          style={{
+            position: 'fixed',
+            top: `${pos?.top ?? 0}px`,
+            left: `${pos?.left ?? 0}px`,
+            maxWidth: `calc(100vw - ${POP_MARGIN * 2}px)`,
+            maxHeight: `calc(100vh - ${POP_MARGIN * 2}px)`,
+            overflowY: 'auto',
+            zIndex: 45,
+            visibility: pos ? 'visible' : 'hidden',
+          }}
+        >
+          <div class="foot-line" title="Planos do Claude hoje">
+            <span>claude hoje</span>
+            <span class={`mono${blocked ? ' left-bad' : ''}`}>
+              {plural(b.claudeCallsToday, 'plano', 'planos')}
+            </span>
+          </div>
+          <div class="foot-line" title="Equivalente em cota de assinatura">
+            <span>em cota</span>
+            <span class="mono">{usd2(b.subscriptionEquivalentUsd)}</span>
+          </div>
+          <MonthBudget spent={b.moneySpentUsd} limit={limit} />
+        </div>
+      )}
+    </>
+  );
+}
+
 export function TabBar() {
   const b = budget.value;
   const repos = unique(tabs.value.map((k) => {
@@ -96,23 +232,19 @@ export function TabBar() {
           <Icon name="plus" size={14} />
         </button>
       </div>
-      <div class="layout-switch" role="group" aria-label="Layout dos painéis">
-        {LAYOUTS.map((l) => (
-          <button key={l.mode} type="button" class={`layout-btn${curMode === l.mode ? ' on' : ''}`}
-            title={l.title} aria-label={l.label} aria-pressed={curMode === l.mode}
-            onClick={() => setLayoutMode(l.mode)}>
-            <Icon name={l.icon} size={14} />
-          </button>
-        ))}
-      </div>
+      {tabs.value.length > 1 && (
+        <div class="layout-switch" role="group" aria-label="Layout dos painéis">
+          {LAYOUTS.map((l) => (
+            <button key={l.mode} type="button" class={`layout-btn${curMode === l.mode ? ' on' : ''}`}
+              title={l.title} aria-label={l.label} aria-pressed={curMode === l.mode}
+              onClick={() => setLayoutMode(l.mode)}>
+              <Icon name={l.icon} size={14} />
+            </button>
+          ))}
+        </div>
+      )}
       <div class="meters">
-        {b && (
-          <>
-            <Chip tone={b.moneyBlocked ? 'bad' : undefined} title="Planos do Claude hoje">{`claude hoje · ${plural(b.claudeCallsToday, 'plano', 'planos')}`}</Chip>
-            <Chip title="Equivalente em cota de assinatura">{`${usd2(b.subscriptionEquivalentUsd)} em cota`}</Chip>
-            <MonthBudget spent={b.moneySpentUsd} limit={b.moneyLimitUsd ?? 0} />
-          </>
-        )}
+        {b && <QuotaSummary b={b} />}
       </div>
     </div>
   );
