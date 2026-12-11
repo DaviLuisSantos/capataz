@@ -224,6 +224,8 @@ public sealed class DiffCritic(
 
     private async Task<bool> CanRunAsync(string provider, CancellationToken ct)
     {
+        if (!WorkerDefaults.IsEnabled(provider, options.Value))
+            return false;
         if (health is not null && !health.IsAvailable(provider))
             return false;
         if (provider == "ollama")

@@ -554,6 +554,8 @@ public sealed class Scout(
 
         foreach (var entry in candidates)
         {
+            if (!entry.Enabled)
+                continue;
             if (workers.Find(entry.Name) is not { } worker
                 || (worker is IExecutableWorker cli && ExecutableResolver.Resolve(cli.Executable) is null)
                 || (health is not null && !health.TryAcquire(worker.Name)))

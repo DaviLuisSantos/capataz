@@ -524,7 +524,7 @@ public sealed class JobService(
         if (given is null && !racing)
         {
             // The default workers that cannot hold the prompt are left out.
-            IReadOnlyList<string> chosen = !skipPlan ? FitNames(DefaultWorkers, routingTokens, settings) : [route?.Worker ?? "dsh"];
+            IReadOnlyList<string> chosen = !skipPlan ? FitNames(DefaultWorkers, routingTokens, settings) : [route?.Worker ?? DefaultWorkers[0]];
             allowed = ResolveWorkers(chosen, Error);
             if (errors.Count > 0)
                 throw new JobValidationException(errors);
@@ -837,6 +837,11 @@ public sealed class JobService(
             if (string.IsNullOrWhiteSpace(name) || workers.Find(name.Trim()) is not { } worker)
             {
                 error("allowedWorkers", $"Unknown worker '{name}'. Available: {string.Join(", ", workers.Names.Order())}.");
+                break;
+            }
+            if (!catalog.Get(worker.Name).Enabled)
+            {
+                error("allowedWorkers", $"Worker '{worker.Name}' is disabled.");
                 break;
             }
             if (!resolved.Contains(worker.Name))
