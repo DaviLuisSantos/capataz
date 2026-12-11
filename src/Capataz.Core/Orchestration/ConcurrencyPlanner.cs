@@ -23,24 +23,35 @@ public static class ConcurrencyPlanner
         => Decide(configured, auto, availableBytes + inUse * perWorkerMb * 1024 * 1024, reserveMb, perWorkerMb);
 
     /// <summary>Free physical memory in bytes, or null when it cannot be read on this platform.</summary>
-    public static long? AvailableMemoryBytes()
+    public static long? AvailableMemoryBytes() => SystemMemoryBytes().AvailableBytes;
+
+    /// <summary>Total and free physical memory in bytes, or null when unreadable on this platform.</summary>
+    public static (long? TotalBytes, long? AvailableBytes) SystemMemoryBytes()
     {
         try
         {
             if (OperatingSystem.IsWindows())
             {
                 var status = new MemoryStatusEx { dwLength = (uint)Marshal.SizeOf<MemoryStatusEx>() };
-                return GlobalMemoryStatusEx(ref status) ? (long)status.ullAvailPhys : null;
+                return GlobalMemoryStatusEx(ref status)
+                    ? ((long)status.ullTotalPhys, (long)status.ullAvailPhys)
+                    : (null, null);
             }
 
             if (OperatingSystem.IsLinux())
             {
+                long? total = null;
+                long? available = null;
                 foreach (var line in File.ReadLines("/proc/meminfo"))
                 {
-                    if (!line.StartsWith("MemAvailable:", StringComparison.Ordinal)) continue;
-                    var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length >= 2 && long.TryParse(parts[1], out var kb)) return kb * 1024;
+                    if (line.StartsWith("MemTotal:", StringComparison.Ordinal))
+                        total = ParseMemInfoKb(line) * 1024;
+                    else if (line.StartsWith("MemAvailable:", StringComparison.Ordinal))
+                        available = ParseMemInfoKb(line) * 1024;
+                    if (total is not null && available is not null)
+                        break;
                 }
+                return (total, available);
             }
         }
         catch
@@ -48,7 +59,13 @@ public static class ConcurrencyPlanner
             // Unreadable: the caller falls back to the configured value.
         }
 
-        return null;
+        return (null, null);
+    }
+
+    private static long? ParseMemInfoKb(string line)
+    {
+        var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length >= 2 && long.TryParse(parts[1], out var kb) ? kb : null;
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Reflection;
 using Capataz.Core.Api;
+using Capataz.Core.Orchestration;
+using Capataz.Core.Processes;
 
 namespace Capataz.Server;
 
@@ -23,7 +25,22 @@ public static class AdminEndpoints
         var plus = version.IndexOf('+');
         if (plus >= 0)
             version = version[..plus];
-        return new HealthInfo("ok", version, Environment.ProcessId, Process.GetCurrentProcess().WorkingSet64);
+        var serverBytes = Process.GetCurrentProcess().WorkingSet64;
+        var workers = ActiveProcessRegistry.SnapshotMemory();
+        long workersBytes = 0;
+        foreach (var w in workers)
+            workersBytes += w.Bytes;
+        var (sysTotal, sysAvail) = ConcurrencyPlanner.SystemMemoryBytes();
+        return new HealthInfo(
+            "ok",
+            version,
+            Environment.ProcessId,
+            serverBytes,
+            workersBytes,
+            serverBytes + workersBytes,
+            sysTotal,
+            sysAvail,
+            workers);
     }
 
     private static IResult Stop(IHostApplicationLifetime lifetime)

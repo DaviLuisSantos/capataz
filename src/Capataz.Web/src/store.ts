@@ -252,12 +252,16 @@ async function refreshUsage(target: typeof claudeUsage, url: string) {
   try { target.value = await getJson<ClaudeUsageStatus>(url); } catch { /* keep the last value */ }
 }
 
+export async function refreshHealth() {
+  try { health.value = await getJson<HealthInfo>('/health'); } catch { health.value = 'down'; }
+}
+
 export async function refreshHeader() {
   // Not awaited: the first read starts `claude`, `codex` or `agy` and takes some seconds.
   refreshUsage(claudeUsage, '/claude/usage');
   refreshUsage(codexUsage, '/codex/usage');
   refreshUsage(antigravityUsage, '/antigravity/usage');
-  try { health.value = await getJson<HealthInfo>('/health'); } catch { health.value = 'down'; }
+  refreshHealth();
   try { budget.value = await getJson<BudgetStatus>('/budget'); } catch { /* keep the last value */ }
   // The circuit breaker state of each worker lives in the same list.
   loadWorkers();
@@ -1227,6 +1231,7 @@ export async function start() {
   setInterval(() => { if (!document.hidden) refreshHeader(); }, 15000);
   setInterval(() => {
     if (document.hidden) return;
+    refreshHealth();
     if (jobs.value.some((j) => !j.isTerminal)) refreshJobs();
     panes.value.forEach((k) => threadOfKey(k)?.jobs.forEach((s) => {
       const d = jobData.value[s.id]?.j;
