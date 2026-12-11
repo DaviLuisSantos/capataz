@@ -7,6 +7,16 @@
 
   <ItemGroup>
     <EmbeddedResource Include="wwwroot\**" />
+    <!-- Fallback copy of the versioned base config, used when the repo file is not reachable at runtime. -->
+    <EmbeddedResource Include="..\..\config\base.json" LogicalName="Capataz.base.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The repo this binary was built from: the server reads <repo>/config/base.json at runtime (BaseConfig). -->
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>CapatazRepoRoot</_Parameter1>
+      <_Parameter2>$(MSBuildThisFileDirectory)..\..\</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <ItemGroup>
