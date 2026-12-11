@@ -952,30 +952,48 @@ The lead also receives the paths the workers cannot edit in this job (CI files a
 `capataz-desktop.exe` (`src/Capataz.Desktop`, Windows only) is a native window around the same Web UI, plus a tray
 icon and a global hotkey. It is not a second interface: the window is WebView2 showing the server's own page.
 
-- **Server.** At start it asks `/health` (on `CAPATAZ_URL`, as the CLI); when nothing answers it runs
-  `capataz.exe serve` in the background, the same logic as `capataz run` (`ServerBootstrap` in `src/Capataz.Client`),
-  and waits up to 30 s. `capataz.exe` is looked up beside the desktop exe, or given with `--capataz <path>`.
-- **Tray.** It polls `GET /jobs?limit=50` every 3 s (served from the job summary cache). The icon is amber when
-  something needs you (plan ready, failed, partial delivery, step limit: the Web UI's "Precisa de você" inbox), blue
-  while a job runs, green when a job finished since you last looked at the window, gray when idle and dull red while
-  the server is down; the tooltip has the counts. Left click opens the window on the job that most needs you; the
-  menu has "Abrir Capataz", the command palette and "Sair".
-- **Notifications.** A native notification (tray balloon, shown as a toast on Windows 10/11) when a job finishes,
-  fails, has its plan ready for approval or needs a human. Clicking it opens that job (`#/job/<id>`). Nothing already
-  finished at startup is announced, cancelled and replanned jobs are not, and none is shown while the window is in
-  front.
-- **Hotkey.** `Ctrl+Alt+K` (global) shows the window and opens the `Ctrl+K` palette. Change it with
+- **Server & recovery.** At start it shows a themed splash screen (no white flash) and asks `/health` (on
+  `CAPATAZ_URL`, as the CLI); when nothing answers it runs `capataz.exe serve` in the background, the same logic as
+  `capataz run` (`ServerBootstrap` in `src/Capataz.Client`), and waits up to 30 s. `capataz.exe` is looked up beside
+  the desktop exe, or given with `--capataz <path>`. Startup errors offer action buttons (retry now, open
+  `server.log`, choose `capataz.exe…`, open in browser). If the server goes offline after the UI has loaded, a native
+  top banner warns and offers a button to restart the server, disappearing automatically once it is back. WebView2
+  `ProcessFailed` events offer a button to recreate the control.
+- **Tray.** It polls `GET /jobs?limit=50` every 3 s (served from the job summary cache). The icon renders at DPI-aware
+  sizes (16/20/24/32 px) and is amber with a count badge (`1`–`9`, `9+`) when something needs you (plan ready, failed,
+  partial delivery, step limit: the Web UI's "Precisa de você" inbox), blue while a job runs, green when a job finished
+  since you last looked at the window, gray when idle and dull red while the server is down; the tooltip has the counts.
+  Left click opens the window on the job that most needs you. The dynamic context menu lists up to 5 jobs needing
+  attention (clicking opens that job), running count, "Abrir Capataz", command palette, "Nova tarefa…", "Pausar
+  notificações" (1 h / until tomorrow), "Iniciar com o Windows" (`HKCU\...\Run` with `--tray`), and "Sair".
+- **Notifications.** A native tray balloon (grouped when multiple arrive, listing the first items and `+N`) when a job
+  finishes, fails, has its plan ready for approval or needs a human. Clicking it navigates internally without reloading
+  the page, preserving Composer drafts, scroll position and open panels. Nothing already finished at startup is
+  announced, cancelled and replanned jobs are not, and none is shown while the window is in front. Pausing notifications
+  suppresses routine notifications, while `NeedsYou` notifications are still shown.
+- **Hotkey & CLI flags.** `Ctrl+Alt+K` (global) shows the window and opens the `Ctrl+K` palette. Change it with
   `--hotkey "Ctrl+Shift+Space"` or `CAPATAZ_DESKTOP_HOTKEY`; `off` disables it. Modifiers: Ctrl, Alt, Shift, Win;
   keys: A-Z, 0-9, F1-F24, Space, Enter, Tab, Esc, Home, End, Insert, Pause. If another program holds it, a
-  notification says so.
-- **Window.** Closing it sends it to the tray; "Sair" (or `capataz-desktop --quit`) quits. One instance per user: a
-  second start (`capataz desktop --job <id>`) brings the running one to front on that job. `--tray` starts hidden.
-  Links to other sites open in the default browser. The WebView2 profile lives in
-  `%LOCALAPPDATA%\Capataz\desktop\webview2`.
+  notification says so. Other flags: `--job <id>` (open that job), `--tray` (start hidden), `--quit` (close the running
+  instance), `--new-task` (focus Composer for a new task), `--focus-needs` (open the job that most needs you), and
+  `--devtools` or `CAPATAZ_DESKTOP_DEVTOOLS=1` (enable `F12` DevTools).
+- **Window, theme & shortcuts.** Closing sends it to the tray; "Sair" (or `capataz-desktop --quit`) quits. One
+  instance per user: a second start brings the running one to front. Window geometry (position, size, maximized state,
+  zoom) is persisted in `%LOCALAPPDATA%\Capataz\desktop\window.json` and validated against connected monitors on restore.
+  The form background, splash and native title bar follow the Web UI theme (`dracula`, `slate`, `light`). Native
+  shortcuts: `Ctrl+0` / `Ctrl++` / `Ctrl+-` (zoom), `F5` (reload), `Esc` or `Ctrl+W` (hide to tray), `F12` (DevTools
+  when enabled). Taskbar progress reflects running/attention state, the taskbar jump list exposes new task, focus needs
+  and quit, and dropping a folder on the window opens it as the project. Links to other sites open in the default
+  browser. The WebView2 profile lives in `%LOCALAPPDATA%\Capataz\desktop\webview2`.
+- **Not implemented.** Native Windows toast notifications with action buttons, custom frameless title bar, multi-size
+  `.exe` file icon, and file-attachment drop in the Composer.
 
 **Build and run.**
 
+Web UI changes in `src/Capataz.Web` require `npm run build` before building or running the server and desktop app:
+
 ```
+npm --prefix src/Capataz.Web run build
 dotnet build src/Capataz.Desktop
 dotnet publish src/Capataz.Desktop -c Release -r win-x64 -o <folder of capataz.exe>
 capataz desktop
@@ -987,7 +1005,7 @@ The default publish is a framework-dependent single file of about 1.2 MiB (needs
 `-p:SelfContained=true` gives a compressed self-contained file of about 50 MiB that needs nothing. Both need the
 WebView2 Runtime, which ships with Windows 10/11 (Edge). `capataz desktop` starts the exe found beside `capataz.exe`.
 The desktop exe references only `src/Capataz.Client` (no EF Core or SQLite); its logic (tray state, notification
-decisions, hotkey parsing, server start) is unit-tested there (`DesktopClientTests`).
+decisions, hotkey parsing, server start, window placement, pause rules) is unit-tested there (`DesktopClientTests`).
 
 ## Layout
 
