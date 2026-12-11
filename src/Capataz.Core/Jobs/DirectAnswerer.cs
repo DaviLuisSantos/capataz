@@ -185,7 +185,7 @@ public sealed class DirectAnswerer(
 
         if (failure != RepoChangedReason
             // A denied permission says nothing about the provider's health, but another worker may still answer.
-            && (canHealthRecord || failureClass == FailureClass.PermissionDenied
+            && (canHealthRecord || failureClass is FailureClass.QuotaExhausted or FailureClass.PermissionDenied
                 || (exitNonZero && job.Decision?.AutoWorkers == true))
             && await HasFailoverCandidateAsync(job, worker.Name, ct).ConfigureAwait(false))
         {

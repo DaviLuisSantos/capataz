@@ -1,0 +1,444 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Capataz.Core.Processes;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Workers;
+
+/// <summary>
+/// Coding worker backed by the Google Gemini <c>generateContent</c> REST API with function calling
+/// (read/write/edit/list files and run commands inside the worktree).
+/// </summary>
+public sealed class GeminiWorker(
+    IOptions<CapatazOptions> options,
+    HttpClient? http = null,
+    TimeProvider? time = null,
+    Func<string, string?>? environment = null) : IWorker, IWorkerDefaults
+{
+    private const int MaxTurns = 25;
+    private const int MaxCommandOutputChars = 12_000;
+    private const int MaxFileReadChars = 24_000;
+
+    private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly Func<string, string?> _env = environment ?? Environment.GetEnvironmentVariable;
+
+    public string Name => "gemini";
+    public string? DefaultModel => WorkerValues.Clean(options.Value.Gemini.Model) ?? "gemini-4-hydrogen";
+    public string? DefaultEffort => null;
+
+    public async Task<WorkerResult> RunAsync(
+        string workingDirectory,
+        string prompt,
+        TimeSpan timeLimit,
+        Func<OutputLine, ValueTask> onProgress,
+        CancellationToken cancellationToken,
+        WorkerSettings? settings = null)
+    {
+        var started = _time.GetTimestamp();
+        var o = options.Value.Gemini;
+        if (!o.Enabled)
+            return Fail("gemini is not enabled", Elapsed(started));
+
+        var varName = string.IsNullOrWhiteSpace(o.ApiKeyVariable) ? "GEMINI_API_KEY" : o.ApiKeyVariable.Trim();
+        var apiKey = _env(varName)?.Trim();
+        if (string.IsNullOrWhiteSpace(apiKey))
+            return Fail($"gemini API key not found in environment variable '{varName}'", Elapsed(started));
+
+        var baseUrl = string.IsNullOrWhiteSpace(o.BaseUrl)
+            ? "https://generativelanguage.googleapis.com/v1beta"
+            : o.BaseUrl.Trim().TrimEnd('/');
+        var model = WorkerValues.Clean(settings?.Model) ?? DefaultModel ?? "gemini-4-hydrogen";
+        var effectiveLimit = timeLimit > TimeSpan.Zero ? timeLimit : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
+        var rootDir = Path.GetFullPath(workingDirectory);
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(effectiveLimit);
+        var ct = timeoutCts.Token;
+
+        var contents = new List<object>
+        {
+            new
+            {
+                role = "user",
+                parts = new object[]
+                {
+                    new
+                    {
+                        text = $"Working directory: {rootDir}\n" +
+                               "Use the provided tools to inspect, edit, or create files and run commands as needed. " +
+                               "When finished, reply with a concise summary of what you did.\n\n" +
+                               prompt
+                    }
+                }
+            }
+        };
+
+        long totalIn = 0;
+        long totalOut = 0;
+        string? finalMessage = null;
+
+        try
+        {
+            for (var turn = 0; turn < MaxTurns; turn++)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var payload = new Dictionary<string, object?>
+                {
+                    ["contents"] = contents,
+                    ["tools"] = new[] { new { functionDeclarations = ToolDeclarations } }
+                };
+
+                var url = $"{baseUrl}/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+                using var req = new HttpRequestMessage(HttpMethod.Post, url)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
+                };
+
+                using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+                var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+
+                if (!resp.IsSuccessStatusCode)
+                {
+                    var err = $"Gemini API {(int)resp.StatusCode} ({resp.StatusCode}): {Truncate(body, 500)}";
+                    return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                        ErrorTail: err, FailureReason: err);
+                }
+
+                using var doc = JsonDocument.Parse(body);
+                var root = doc.RootElement;
+
+                if (root.TryGetProperty("usageMetadata", out var usage))
+                {
+                    if (usage.TryGetProperty("promptTokenCount", out var pt) && pt.TryGetInt64(out var pVal))
+                        totalIn += pVal;
+                    if (usage.TryGetProperty("candidatesTokenCount", out var ctEl) && ctEl.TryGetInt64(out var cVal))
+                        totalOut += cVal;
+                }
+
+                if (!root.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
+                    return Fail("Gemini returned no candidates.", Elapsed(started), totalIn, totalOut);
+
+                var candidate = candidates[0];
+                if (!candidate.TryGetProperty("content", out var content) ||
+                    !content.TryGetProperty("parts", out var parts))
+                {
+                    return Fail("Gemini candidate had no content parts.", Elapsed(started), totalIn, totalOut);
+                }
+
+                var modelParts = new List<object>();
+                var functionCalls = new List<(string Name, JsonElement Args)>();
+                var textBuilder = new StringBuilder();
+
+                foreach (var part in parts.EnumerateArray())
+                {
+                    if (part.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String)
+                    {
+                        var s = txt.GetString();
+                        if (!string.IsNullOrEmpty(s))
+                        {
+                            textBuilder.Append(s);
+                            modelParts.Add(new { text = s });
+                        }
+                    }
+                    else if (part.TryGetProperty("functionCall", out var fc) && fc.ValueKind == JsonValueKind.Object)
+                    {
+                        var fnName = fc.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                        var fnArgs = fc.TryGetProperty("args", out var a) ? a.Clone() : default;
+                        functionCalls.Add((fnName, fnArgs));
+                        modelParts.Add(new { functionCall = new { name = fnName, args = fnArgs } });
+                    }
+                }
+
+                if (textBuilder.Length > 0)
+                {
+                    finalMessage = textBuilder.ToString();
+                    await onProgress(new OutputLine(OutputStream.StdOut, finalMessage)).ConfigureAwait(false);
+                }
+
+                if (functionCalls.Count == 0)
+                {
+                    return new WorkerResult(0, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started));
+                }
+
+                contents.Add(new { role = "model", parts = modelParts });
+
+                var responseParts = new List<object>();
+                foreach (var (fnName, fnArgs) in functionCalls)
+                {
+                    await onProgress(new OutputLine(OutputStream.StdOut, $"[tool] {fnName}")).ConfigureAwait(false);
+                    var result = await ExecuteToolAsync(rootDir, fnName, fnArgs, ct).ConfigureAwait(false);
+                    responseParts.Add(new
+                    {
+                        functionResponse = new
+                        {
+                            name = fnName,
+                            response = new { result }
+                        }
+                    });
+                }
+
+                contents.Add(new { role = "user", parts = responseParts });
+            }
+
+            return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                StepLimitHit: true, FailureReason: $"{WorkerFailures.MaxSteps}: Gemini reached {MaxTurns} turns.");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, TimedOut: true, Cancelled: false, Elapsed(started),
+                FailureReason: $"Gemini timed out after {effectiveLimit.TotalSeconds:F0}s.");
+        }
+        catch (OperationCanceledException)
+        {
+            return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, TimedOut: false, Cancelled: true, Elapsed(started));
+        }
+        catch (Exception ex)
+        {
+            var err = $"Gemini worker error: {ex.Message}";
+            return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                ErrorTail: err, FailureReason: err);
+        }
+    }
+
+    private static async Task<string> ExecuteToolAsync(string rootDir, string name, JsonElement args, CancellationToken ct)
+    {
+        try
+        {
+            return name switch
+            {
+                "read_file" => ReadFileTool(rootDir, args),
+                "write_file" => WriteFileTool(rootDir, args),
+                "edit_file" => EditFileTool(rootDir, args),
+                "list_files" => ListFilesTool(rootDir, args),
+                "run_command" => await RunCommandToolAsync(rootDir, args, ct).ConfigureAwait(false),
+                _ => $"Unknown tool '{name}'."
+            };
+        }
+        catch (Exception ex)
+        {
+            return $"Tool error: {ex.Message}";
+        }
+    }
+
+    private static string ResolveInside(string rootDir, string? relPath)
+    {
+        var candidate = string.IsNullOrWhiteSpace(relPath) ? rootDir : Path.GetFullPath(Path.Combine(rootDir, relPath));
+        var normalizedRoot = rootDir.EndsWith(Path.DirectorySeparatorChar) ? rootDir : rootDir + Path.DirectorySeparatorChar;
+        if (!string.Equals(candidate, rootDir, StringComparison.OrdinalIgnoreCase) &&
+            !candidate.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"Path '{relPath}' is outside the working directory.");
+        }
+        return candidate;
+    }
+
+    private static string ReadFileTool(string rootDir, JsonElement args)
+    {
+        var path = ResolveInside(rootDir, Str(args, "path"));
+        if (!File.Exists(path))
+            return $"File not found: {path}";
+        var lines = File.ReadAllLines(path);
+        var start = Int(args, "start_line") ?? 1;
+        var end = Int(args, "end_line") ?? lines.Length;
+        start = Math.Max(1, start);
+        end = Math.Min(lines.Length, Math.Max(start, end));
+        var sb = new StringBuilder();
+        for (var i = start; i <= end; i++)
+        {
+            sb.Append(i).Append(": ").AppendLine(lines[i - 1]);
+            if (sb.Length >= MaxFileReadChars)
+            {
+                sb.AppendLine("... (truncated)");
+                break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static string WriteFileTool(string rootDir, JsonElement args)
+    {
+        var path = ResolveInside(rootDir, Str(args, "path"));
+        var content = Str(args, "content") ?? "";
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+        File.WriteAllText(path, content, Encoding.UTF8);
+        return $"Wrote {content.Length} chars to {Path.GetRelativePath(rootDir, path)}.";
+    }
+
+    private static string EditFileTool(string rootDir, JsonElement args)
+    {
+        var path = ResolveInside(rootDir, Str(args, "path"));
+        if (!File.Exists(path))
+            return $"File not found: {path}";
+        var oldText = Str(args, "old_text") ?? "";
+        var newText = Str(args, "new_text") ?? "";
+        var text = File.ReadAllText(path);
+        var idx = text.IndexOf(oldText, StringComparison.Ordinal);
+        if (idx < 0)
+            return "old_text not found in file.";
+        var updated = string.Concat(text.AsSpan(0, idx), newText, text.AsSpan(idx + oldText.Length));
+        File.WriteAllText(path, updated, Encoding.UTF8);
+        return $"Edited {Path.GetRelativePath(rootDir, path)}.";
+    }
+
+    private static string ListFilesTool(string rootDir, JsonElement args)
+    {
+        var dir = ResolveInside(rootDir, Str(args, "path"));
+        if (!Directory.Exists(dir))
+            return $"Directory not found: {dir}";
+        var pattern = Str(args, "pattern") ?? "*";
+        var files = Directory.EnumerateFiles(dir, pattern, SearchOption.AllDirectories)
+            .Take(200)
+            .Select(f => Path.GetRelativePath(rootDir, f));
+        return string.Join('\n', files);
+    }
+
+    private static async Task<string> RunCommandToolAsync(string rootDir, JsonElement args, CancellationToken ct)
+    {
+        var command = Str(args, "command");
+        if (string.IsNullOrWhiteSpace(command))
+            return "command is required.";
+
+        var isWindows = OperatingSystem.IsWindows();
+        var psi = new ProcessStartInfo
+        {
+            FileName = isWindows ? "pwsh" : "sh",
+            WorkingDirectory = rootDir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        if (isWindows)
+        {
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-Command");
+            psi.ArgumentList.Add(command);
+        }
+        else
+        {
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(command);
+        }
+
+        using var proc = Process.Start(psi);
+        if (proc is null)
+            return "Failed to start process.";
+
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
+        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
+        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+        var stdout = await stdoutTask.ConfigureAwait(false);
+        var stderr = await stderrTask.ConfigureAwait(false);
+
+        var combined = $"exit={proc.ExitCode}\n{stdout}";
+        if (!string.IsNullOrWhiteSpace(stderr))
+            combined += $"\n[stderr]\n{stderr}";
+        return Truncate(combined, MaxCommandOutputChars);
+    }
+
+    private static string? Str(JsonElement obj, string prop) =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString()
+            : null;
+
+    private static int? Int(JsonElement obj, string prop) =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(prop, out var v) && v.TryGetInt32(out var i)
+            ? i
+            : null;
+
+    private TimeSpan Elapsed(long started) => _time.GetElapsedTime(started);
+
+    private static TokenUsage? Tokens(long input, long output) =>
+        input == 0 && output == 0 ? null : new TokenUsage(input, 0, 0, output, 0);
+
+    private static WorkerResult Fail(string reason, TimeSpan duration, long input = 0, long output = 0) =>
+        new(1, Tokens(input, output), null, false, false, duration, ErrorTail: reason, FailureReason: reason);
+
+    private static string Truncate(string s, int max) =>
+        s.Length <= max ? s : s[..max] + "...";
+
+    private static readonly object[] ToolDeclarations =
+    [
+        new
+        {
+            name = "read_file",
+            description = "Read a file inside the working directory.",
+            parameters = new
+            {
+                type = "object",
+                properties = new
+                {
+                    path = new { type = "string", description = "Relative path to the file." },
+                    start_line = new { type = "integer", description = "Optional 1-based start line." },
+                    end_line = new { type = "integer", description = "Optional 1-based end line." }
+                },
+                required = new[] { "path" }
+            }
+        },
+        new
+        {
+            name = "write_file",
+            description = "Create or overwrite a file inside the working directory.",
+            parameters = new
+            {
+                type = "object",
+                properties = new
+                {
+                    path = new { type = "string", description = "Relative path to the file." },
+                    content = new { type = "string", description = "Full file contents." }
+                },
+                required = new[] { "path", "content" }
+            }
+        },
+        new
+        {
+            name = "edit_file",
+            description = "Replace an exact substring in a file inside the working directory.",
+            parameters = new
+            {
+                type = "object",
+                properties = new
+                {
+                    path = new { type = "string", description = "Relative path to the file." },
+                    old_text = new { type = "string", description = "Exact text to replace." },
+                    new_text = new { type = "string", description = "Replacement text." }
+                },
+                required = new[] { "path", "old_text", "new_text" }
+            }
+        },
+        new
+        {
+            name = "list_files",
+            description = "List files inside the working directory.",
+            parameters = new
+            {
+                type = "object",
+                properties = new
+                {
+                    path = new { type = "string", description = "Optional relative subdirectory." },
+                    pattern = new { type = "string", description = "Optional glob pattern (default '*')." }
+                }
+            }
+        },
+        new
+        {
+            name = "run_command",
+            description = "Run a shell command inside the working directory.",
+            parameters = new
+            {
+                type = "object",
+                properties = new
+                {
+                    command = new { type = "string", description = "Command to execute." }
+                },
+                required = new[] { "command" }
+            }
+        }
+    ];
+}

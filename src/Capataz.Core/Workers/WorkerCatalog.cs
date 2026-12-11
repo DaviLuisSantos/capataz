@@ -60,6 +60,9 @@ public static class WorkerDefaults
         new("dsh", "cheap (pay per use). Default for questions and ordinary changes. Has a shell.",
             WorkerBilling.Money, Shell: true, Network: false, Models: ["deepseek-flash", "deepseek-v4-pro"], Efforts: [], CostRank: 10, QuotaSource: null,
             NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "deepseek", MaxContextTokens: 1_000_000),
+        new("gemini", "Gemini REST API with tool calling. Cheap, has a shell and network.",
+            WorkerBilling.Money, Shell: true, Network: true, Models: ["gemini-4-hydrogen", "gemini-4-carbon"], Efforts: [], CostRank: 15, QuotaSource: null,
+            NeedsPlan: false, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "google", MaxContextTokens: 1_000_000),
         // Models checked on a ChatGPT account with codex-cli 0.169 (Dec/2026): the current fast one first, then the
         // balanced one for harder work. Override with Workers:codex:Models when the account offers others.
         new("codex", "flat subscription. For harder changes. Has no network access.",
