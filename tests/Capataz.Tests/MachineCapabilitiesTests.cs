@@ -81,6 +81,32 @@ public class MachineCapabilitiesTests
         Assert.False(capataz["Workers"]!["opencode"]!["Enabled"]!.GetValue<bool>());
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void Opencode_explorer_is_turned_off_when_opencode_or_its_key_is_missing(bool opencode, bool key)
+    {
+        var @base = Parse("""{"Capataz":{"Lead":{"Explorer":"opencode"}}}""");
+
+        var detected = DetectedLayer.Build(@base, new JsonObject(), Caps(opencode: opencode, key: key));
+        var merged = ConfigLayers.Merge(@base, detected);
+
+        Assert.Null(((JsonObject)merged["Capataz"]!["Lead"]!)["Explorer"]);
+    }
+
+    [Fact]
+    public void Opencode_explorer_is_kept_when_present_or_set_by_the_machine()
+    {
+        var @base = Parse("""{"Capataz":{"Lead":{"Explorer":"opencode"}}}""");
+
+        var ok = DetectedLayer.Build(@base, new JsonObject(), Caps());
+        Assert.Null(ok["Capataz"]!["Lead"]);
+
+        var machine = Parse("""{"Capataz":{"Lead":{"Explorer":"opencode"}}}""");
+        var forced = DetectedLayer.Build(@base, machine, Caps(opencode: false, key: false));
+        Assert.Null(forced["Capataz"]?["Lead"]);
+    }
+
     [Fact]
     public void Missing_openrouter_key_drops_it()
     {
