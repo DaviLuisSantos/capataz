@@ -204,7 +204,7 @@ public sealed class WorkerHealthTracker : IWorkerHealth
                     Persist(now);
                     break;
                 case FailureClass.QuotaExhausted:
-                    OpenQuota(GetOrCreate(quota), worker, reason, resetsAt: null, retryAfter: null, now, cfg);
+                    OpenQuota(GetOrCreate(quota), worker, reason, resetsAt: null, retryAfter: failure.RetryAfter, now, cfg);
                     Persist(now);
                     break;
                 case FailureClass.TransientInfra:
