@@ -121,6 +121,8 @@ public sealed class UnifiedRouteSelector(
         // Phase D: cost, quality, cache, latency and the final score.
         var previousFamily = PreviousFamily(request);
         var dshPeak = (double)PriceCalculator.PeakMultiplier(o.Lead.DshPrice, now);
+        // The plan a worker needs is made by the lead, so it is priced by the lead's quota or money, not the worker's.
+        var leadPrice = LeadShadowPrice(o, pressures, routeSignals);
         var scored = new List<(RouteScoreBreakdown Score, int ModelIndex, bool Idle)>();
         foreach (var (candidate, modelIndex) in candidates)
         {
@@ -135,8 +137,9 @@ public sealed class UnifiedRouteSelector(
             var baseCost = free ? 0.0 : entry.CostRank / 100.0 * peak * (tier == 0 ? 1.0 : AdvancedModelCost);
             var effortMultiplier = ShadowPriceCalculator.EffortMultiplier(candidate.Effort, md);
             var effectiveCost = baseCost * effortMultiplier;
-            if (entry.NeedsPlan && !request.PlanSkipSignals && request.Action is RouteAction.Direct or RouteAction.Subtask)
-                effectiveCost += ProviderRanking.LeadPlanPenalty / 100.0;
+            var planPenalty = entry.NeedsPlan && !request.PlanSkipSignals && request.Action is RouteAction.Direct or RouteAction.Subtask
+                ? leadPrice * ProviderRanking.LeadPlanPenalty / 100.0
+                : 0.0;
 
             var history = History(entry, request, routeSignals, router);
             var quality = Quality(candidate, tier, history, o.Router.Bandit.PriorKappa, md)
@@ -150,9 +153,9 @@ public sealed class UnifiedRouteSelector(
             var cacheBonus = cacheHit ? policy.CacheAffinityBonus : 0.0;
             var latency = history is { MedianDurationMs: > 0 } h ? policy.LatencyWeight * (h.MedianDurationMs / 60000.0) : 0.0;
 
-            var total = quality - pressure.ShadowPrice * effectiveCost + cacheBonus - latency;
+            var total = quality - pressure.ShadowPrice * effectiveCost - planPenalty + cacheBonus - latency;
             scored.Add((new RouteScoreBreakdown(candidate, quality, baseCost, effortMultiplier, effectiveCost,
-                pressure.ShadowPrice, cacheBonus, latency, total, 0), modelIndex,
+                pressure.ShadowPrice, cacheBonus, latency, total, 0, planPenalty), modelIndex,
                 entry.Billing == WorkerBilling.Subscription && pressure.UnderPace));
         }
 
@@ -234,6 +237,25 @@ public sealed class UnifiedRouteSelector(
     }
 
     /// <summary>The shadow price of the provider: its quota window, its money budget or, without a reading, the base price.</summary>
+    /// <summary>
+    /// Shadow price of the lead that would plan: the one already weighed when it is a candidate, else read for it
+    /// (a lead need not be an enabled worker); the base price when it cannot be read.
+    /// </summary>
+    private double LeadShadowPrice(CapatazOptions o, IReadOnlyDictionary<string, QuotaPressureSnapshot> pressures, RouteSignals routeSignals)
+    {
+        var lead = string.IsNullOrWhiteSpace(o.Lead.Provider) ? "claude" : o.Lead.Provider.Trim();
+        if (pressures.TryGetValue(lead, out var known))
+            return known.ShadowPrice;
+        try
+        {
+            return Pressure(WorkerDefaults.Resolve(lead, o), routeSignals, o).ShadowPrice;
+        }
+        catch (Exception)
+        {
+            return o.Router.Multidimensional.BaseShadowPrice;
+        }
+    }
+
     private QuotaPressureSnapshot Pressure(WorkerEntry entry, RouteSignals routeSignals, CapatazOptions o)
     {
         var router = o.Router;
