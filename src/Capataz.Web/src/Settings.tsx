@@ -31,6 +31,11 @@ function show(v: unknown): string {
 /** What the field would be without the machine's value: the next layer down. */
 const fallbackOf = (f: ConfigField) => (f.detected ?? f.base ?? f.default);
 
+/** The value the server will have after the pending restart: first defined of machine, detected, base, default (a null machine value removes it). */
+const nextOf = (f: ConfigField) => (f.machine ?? f.detected ?? f.base ?? f.default);
+/** What to show as the current value: the next value while a restart is pending, else the running one (env always wins). */
+const currentOf = (f: ConfigField, restartPending: boolean) => (restartPending && f.origin !== 'env' ? nextOf(f) : f.effective);
+
 function Badge({ origin }: { origin: ConfigOrigin }) {
   return <span class={`origin-badge ${ORIGIN_TONE[origin]}`} title={`Valor vindo de: ${ORIGIN_LABEL[origin]}`}>{ORIGIN_LABEL[origin]}</span>;
 }
@@ -138,11 +143,13 @@ function Control({ f, value, disabled, onChange }: { f: ConfigField; value: unkn
   );
 }
 
-function FieldRow({ f, pending, readOnly, canPromote, onEdit, onRevert, onPromote }: {
-  f: ConfigField; pending?: Pending; readOnly: boolean; canPromote: boolean;
+function FieldRow({ f, pending, readOnly, canPromote, restartPending, onEdit, onRevert, onPromote }: {
+  f: ConfigField; pending?: Pending; readOnly: boolean; canPromote: boolean; restartPending: boolean;
   onEdit: (v: unknown) => void; onRevert: () => void; onPromote: () => void;
 }) {
-  const value = pending ? (pending.kind === 'set' ? pending.value : fallbackOf(f)) : f.effective;
+  const current = currentOf(f, restartPending);
+  const afterRestart = restartPending && !same(current, f.effective);
+  const value = pending ? (pending.kind === 'set' ? pending.value : fallbackOf(f)) : current;
   const hasMachine = f.machine !== null && f.machine !== undefined;
   const locked = readOnly || f.origin === 'env';
   return (
@@ -165,7 +172,10 @@ function FieldRow({ f, pending, readOnly, canPromote, onEdit, onRevert, onPromot
               onClick={onPromote}>Promover pra base</button>
           )}
         </div>
-        {f.origin !== 'default' && f.base !== null && f.base !== undefined && !same(f.base, f.effective) && !isSecret(f) && (
+        {afterRestart && !isSecret(f) && (
+          <span class="muted cfg-base">vale após reiniciar (em execução: {show(f.effective)})</span>
+        )}
+        {f.origin !== 'default' && f.base !== null && f.base !== undefined && !same(f.base, current) && !isSecret(f) && (
           <span class="muted cfg-base">base: {show(f.base)}</span>
         )}
       </div>
@@ -224,6 +234,7 @@ export function Settings() {
   const [forbidden, setForbidden] = useState(!isLoopback());
   const [note, setNote] = useState<string | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
+  const [forceJobs, setForceJobs] = useState<number | null>(null);
 
   const load = async () => {
     try {
@@ -249,6 +260,7 @@ export function Settings() {
   const readOnly = forbidden || busy;
   const pendingCount = Object.keys(pending).length;
   const byPath = (p: string) => fields.find((f) => f.path === p);
+  const restartPending = view?.pendingRestart === true;
 
   const fail = (e: unknown) => {
     if (e instanceof ApiError && e.status === 403) {
@@ -259,7 +271,7 @@ export function Settings() {
 
   const edit = (f: ConfigField, v: unknown) => setPending((p) => {
     const next = { ...p };
-    if (same(v, f.effective) && f.origin !== 'default') delete next[f.path];
+    if (same(v, currentOf(f, restartPending)) && f.origin !== 'default') delete next[f.path];
     else next[f.path] = { kind: 'set', value: v };
     return next;
   });
@@ -302,10 +314,31 @@ export function Settings() {
     setNote(list.length ? `Saíram da máquina: ${list.map(String).join(', ')}.` : 'Nada redundante na máquina.');
   });
 
-  const apply = (whenIdle: boolean) => run(async () => {
-    const r = await postJson<ApplyResult>(`/config/apply?whenIdle=${whenIdle}`);
-    setNote(r.status === 'waiting' ? `Reinício aguardando ${r.runningJobs} job(s) terminarem.` : 'Reiniciando o servidor…');
+  const apply = (whenIdle: boolean, askForce = false) => run(async () => {
+    setForceJobs(null);
+    let r: ApplyResult;
+    try {
+      r = await postJson<ApplyResult>(`/config/apply?whenIdle=${whenIdle}`);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 500) {
+        let st: unknown = null;
+        try { st = JSON.parse(e.body)?.status; } catch { /* not JSON */ }
+        if (st === 'launch_failed') {
+          setSaveErr('Não foi possível iniciar o novo servidor; o atual continua rodando.');
+          return;
+        }
+      }
+      throw e;
+    }
+    if (r.status === 'launch_failed') {
+      setSaveErr('Não foi possível iniciar o novo servidor; o atual continua rodando.');
+    } else if (r.status === 'waiting' && askForce && r.runningJobs > 0) {
+      setForceJobs(r.runningJobs);
+    } else {
+      setNote(r.status === 'waiting' ? `Reinício aguardando ${r.runningJobs} job(s) terminarem.` : 'Reiniciando o servidor…');
+    }
   });
+  const applyNow = () => apply(true, true);
 
   const baseWritable = view?.baseOrigin === 'repo';
 
@@ -331,8 +364,14 @@ export function Settings() {
         {view?.pendingRestart && (
           <div class="cfg-band" role="status">
             <span>Há alterações salvas que só valem depois de reiniciar o servidor.</span>
-            <button type="button" class="btn btn-primary btn-sm" disabled={readOnly} onClick={() => apply(false)}>Aplicar agora</button>
+            <button type="button" class="btn btn-primary btn-sm" disabled={readOnly} onClick={applyNow}>Aplicar agora</button>
             <button type="button" class="btn btn-sm" disabled={readOnly} onClick={() => apply(true)}>Aplicar quando ocioso</button>
+          </div>
+        )}
+        {view?.pendingRestart && forceJobs !== null && (
+          <div class="cfg-band warn" role="alert">
+            <span>{forceJobs} job(s) em execução seriam interrompidos pelo reinício.</span>
+            <button type="button" class="btn btn-sm" disabled={readOnly} onClick={() => apply(false)}>Forçar reinício agora</button>
           </div>
         )}
         {view?.baseDirty && (
@@ -363,7 +402,7 @@ export function Settings() {
         <div class="cfg-fields">
           {visible.map((f) => (
             <FieldRow key={f.path} f={f} pending={pending[f.path]} readOnly={readOnly}
-              canPromote={baseWritable} onEdit={(v) => edit(f, v)} onRevert={() => revert(f)} onPromote={() => promote(f)} />
+              canPromote={baseWritable} restartPending={restartPending} onEdit={(v) => edit(f, v)} onRevert={() => revert(f)} onPromote={() => promote(f)} />
           ))}
         </div>
 
@@ -379,7 +418,7 @@ export function Settings() {
                     return (
                       <tr key={path}>
                         <td><code>{path}</code></td>
-                        <td>{secret ? 'oculto' : show(f?.effective)}</td>
+                        <td>{secret ? 'oculto' : show(f ? currentOf(f, restartPending) : null)}</td>
                         <td>{secret ? 'oculto' : p.kind === 'set' ? show(p.value) : `${show(f ? fallbackOf(f) : null)} (volta pra base)`}</td>
                       </tr>
                     );
