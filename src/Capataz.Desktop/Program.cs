@@ -12,11 +12,17 @@ internal static class Program
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create),
         "Capataz", "desktop");
 
-    /// <summary>Where a second instance leaves the job to open before waking the first one.</summary>
+    /// <summary>Where a second instance leaves the job to open, or a marker, before waking the first one.</summary>
     internal static string ActivationFile => Path.Combine(DataFolder, "activate.txt");
 
     /// <summary>Written to <see cref="ActivationFile"/> by <c>--quit</c>: the running instance exits.</summary>
     internal const string QuitMarker = ":quit";
+
+    /// <summary>Written to <see cref="ActivationFile"/> by a second instance started with <c>--new-task</c>.</summary>
+    internal const string NewTaskMarker = "::new-task";
+
+    /// <summary>Written to <see cref="ActivationFile"/> by a second instance started with <c>--focus-needs</c>.</summary>
+    internal const string FocusNeedsMarker = "::focus-needs";
 
     [STAThread]
     private static int Main(string[] args)
@@ -30,7 +36,11 @@ internal static class Program
             try
             {
                 Directory.CreateDirectory(DataFolder);
-                File.WriteAllText(ActivationFile, options.Quit ? QuitMarker : options.JobId ?? "");
+                var request = options.Quit ? QuitMarker
+                    : options.NewTask ? NewTaskMarker
+                    : options.FocusNeeds ? FocusNeedsMarker
+                    : options.JobId ?? "";
+                File.WriteAllText(ActivationFile, request);
                 using var show = EventWaitHandle.OpenExisting(ShowEventName);
                 show.Set();
             }
@@ -45,7 +55,10 @@ internal static class Program
 
         ApplicationConfiguration.Initialize();
         if (error is not null)
-            MessageBox.Show(error + "\n\nThe defaults are used.", "Capataz", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(
+                "Há um problema nas opções de inicialização. O que for inválido será ignorado ou trocado pelo padrão." +
+                "\n\nDetalhe: " + error,
+                "Capataz", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
         using var form = new MainForm(options);
         Application.Run(form);
