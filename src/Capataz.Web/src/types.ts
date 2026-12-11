@@ -403,3 +403,52 @@ export type ThemeName = 'dracula' | 'slate' | 'light';
 
 export interface FolderEntry { name: string; path: string; isRepo: boolean }
 export interface FolderListing { path?: string | null; parent?: string | null; isRepo: boolean; entries: FolderEntry[] }
+
+// ---------------------------------------------------------------- settings (GET /config and friends)
+export type ConfigFieldType = 'bool' | 'int' | 'number' | 'string' | 'list' | 'map' | 'object';
+export type ConfigOrigin = 'default' | 'base' | 'detected' | 'machine' | 'env';
+
+/** One setting with the value of every layer. Secret values are never sent: API-key fields carry only the variable name. */
+export interface ConfigField {
+  path: string;
+  type: ConfigFieldType;
+  description?: string | null;
+  choices?: string[] | null;
+  default?: unknown;
+  base?: unknown;
+  detected?: unknown;
+  machine?: unknown;
+  effective?: unknown;
+  origin: ConfigOrigin;
+}
+
+export interface ConfigView {
+  fields: ConfigField[];
+  basePath?: string | null;
+  baseOrigin: string;
+  baseError?: string | null;
+  baseDirty: boolean;
+  pendingRestart: boolean;
+  /** Only after a write to the base: `git diff` of config/base.json. */
+  diff?: string | null;
+}
+
+/** Body of PUT /config/machine and PUT /config/base: dotted paths. */
+export interface ConfigPatch {
+  set: Record<string, unknown>;
+  remove: string[];
+}
+
+export interface MachineCapabilities {
+  ollamaUp: boolean;
+  openCodeFound: boolean;
+  openRouterKey: boolean;
+  agyPath?: string | null;
+  dshPath?: string | null;
+  notes: Record<string, string>;
+}
+
+export interface ApplyResult {
+  status: 'restarting' | 'waiting' | 'launch_failed' | string;
+  runningJobs: number;
+}

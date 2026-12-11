@@ -1,5 +1,7 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Capataz.Core;
+using Capataz.Core.Config;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 
@@ -54,10 +56,96 @@ public static class Doctor
         ReadConfigString(configPath, "Capataz", "Dsh", "Executable")
         ?? (Environment.GetEnvironmentVariable("CAPATAZ_DSH") is { Length: > 0 } env ? env : "dsh");
 
+    /// <summary>Prints the base layer location and how many keys config.json sets on top of it.</summary>
+    public static void DescribeLayers(TextWriter stdout, string configPath, string? buildRepoRoot = null)
+    {
+        var overridePath = ReadConfigString(configPath, "Capataz", BaseConfig.OverrideKey);
+        var source = BaseConfig.Locate(overridePath, buildRepoRoot ?? BaseConfig.BuildRepoRoot(), File.Exists);
+        var error = "";
+        if (source.FilePath is { } file)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions
+                    { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            {
+                error = $"; erro: {ex.Message}";
+            }
+        }
+        stdout.WriteLine($"base:   {source.FilePath ?? "(embedded)"} ({source.Origin}){error}");
+        stdout.WriteLine($"exceções: {CountKeys(configPath)} chaves em config.json");
+        WarnLegacyKeys(stdout, configPath, source);
+    }
+
+    /// <summary>Legacy keys the new list settings make dead: (section, legacy key, list key that replaces them).</summary>
+    private static readonly (string Section, string Legacy, string List)[] LegacyKeys =
+    [
+        ("Router", "Provider", "Providers"),
+        ("Router", "Fallback", "Providers"),
+        ("Memory", "UseOllama", "Providers"),
+        ("Memory", "UseOpenRouter", "Providers"),
+    ];
+
+    /// <summary>
+    /// One line per legacy key in the machine config.json that the base's list setting overrides (the cleanup of
+    /// redundancies does not remove them).
+    /// </summary>
+    private static void WarnLegacyKeys(TextWriter stdout, string configPath, BaseConfigSource source)
+    {
+        try
+        {
+            if (!File.Exists(configPath)) return;
+            var machine = Root(JsonNode.Parse(File.ReadAllText(configPath), documentOptions: LenientJson) as JsonObject);
+            if (machine is null) return;
+            var (baseJson, _) = BaseConfig.Load(source, () =>
+                System.Reflection.Assembly.GetEntryAssembly()?.GetManifestResourceStream(BaseConfig.EmbeddedResourceName));
+            var baseSection = Root(baseJson);
+            foreach (var (section, legacy, list) in LegacyKeys)
+            {
+                if (Child(Child(machine, section) as JsonObject, legacy) is null) continue;
+                if (Child(Child(baseSection, section) as JsonObject, list) is null) continue;
+                stdout.WriteLine($"aviso: {section}.{legacy} no config.json é ignorado; a base define {section}.{list}");
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            // Unreadable files are reported elsewhere (the base error above); this check is only a hint.
+        }
+
+        static JsonObject? Root(JsonObject? root) => Child(root, "Capataz") as JsonObject;
+        static JsonNode? Child(JsonObject? obj, string key) =>
+            obj?.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).Value;
+    }
+
+    private static readonly JsonDocumentOptions LenientJson =
+        new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+
+    private static int CountKeys(string configPath)
+    {
+        try
+        {
+            if (!File.Exists(configPath)) return 0;
+            using var doc = JsonDocument.Parse(File.ReadAllText(configPath),
+                new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            return Count(doc.RootElement);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+
+        static int Count(JsonElement el) => el.ValueKind == JsonValueKind.Object
+            ? el.EnumerateObject().Sum(p => p.Value.ValueKind == JsonValueKind.Object ? Count(p.Value) : 1)
+            : 0;
+    }
+
     public static async Task<int> RunAsync(TextWriter stdout, string? dataDirectory, CancellationToken ct)
     {
         var configPath = ConfigPath(dataDirectory);
         stdout.WriteLine(File.Exists(configPath) ? $"config: {configPath}" : $"config: none ({configPath})");
+        DescribeLayers(stdout, configPath);
 
         var codexName = ReadConfigString(configPath, "Capataz", "CodexExecutable") ?? "codex";
         var claudeName = ReadConfigString(configPath, "Capataz", "ClaudeWorker", "Executable")

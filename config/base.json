@@ -1,0 +1,83 @@
+{
+  "Capataz": {
+    "Lead": {
+      "Provider": "gemini",
+      "Fallback": "claude",
+      "EscalationProvider": "claude",
+      "EscalatePriorFailure": true,
+      "GeminiGoogleSearch": true,
+      "WebResearch": true,
+      "Primer": true,
+      "ReusePlans": true,
+      "PlanSkipSignals": true,
+      "ExplorerTrialRate": 1.0,
+      "ExplorerSingleShot": true,
+      "ExplorerMaxContextChars": 40000
+    },
+    "Critic": {
+      "Provider": "gemini",
+      "FallbackProvider": "claude"
+    },
+    "Router": {
+      "Providers": [ "gemini", "openrouter", "ollama" ],
+      "WorkerByRules": true,
+      "AvoidAtPercent": 88,
+      "WarnAtPercent": 75,
+      "PlanTrialRate": 0.5,
+      "PreferIdleSubscription": true,
+      "PlanForWorkers": [ "opencode" ],
+      "Multidimensional": {
+        "Mode": "shadow",
+        "QualityPriors": {
+          "claude": { "*": 0.80, "sonnet": 0.80, "opus": 0.88 },
+          "codex": { "*": 0.80, "luna": 0.76, "terra": 0.82 },
+          "gemini": { "*": 0.76, "hydrogen": 0.80, "carbon": 0.72 },
+          "dsh": { "*": 0.68, "flash": 0.64, "v4-pro": 0.74 },
+          "agy-claude": { "*": 0.76 },
+          "agy-gemini": { "*": 0.72 },
+          "copilot": { "*": 0.70 },
+          "opencode": { "*": 0.50, "nemotron": 0.56, "gemma": 0.52, "openrouter/free": 0.48 }
+        }
+      }
+    },
+    "Gemini": {
+      "Enabled": true,
+      "Model": "gemini-4-carbon",
+      "RouterModel": "gemini-3.8-flash",
+      "CriticModel": "gemini-4-hydrogen",
+      "ResearchModel": "gemini-4-hydrogen",
+      "RouterEffort": "low",
+      "CriticEffort": "high"
+    },
+    "Ollama": {
+      "Enabled": true,
+      "Model": "qwen3:8b",
+      "NumCtx": 24576,
+      "Think": false,
+      "KeepAlive": "5m"
+    },
+    "Antigravity": {
+      "Pooled": true,
+      "IdleSeconds": 600,
+      "Profiles": {
+        "agy-gemini": { "Model": "gemini-4-hydrogen-medium" },
+        "agy-claude": { "Enabled": true, "Model": "claude-sonnet-5-5-low", "CostRank": 15 }
+      }
+    },
+    "Workers": {
+      "codex": { "Enabled": false },
+      "gemini": { "Enabled": true },
+      "claude": { "Direct": false, "CostRank": 20 },
+      "opencode": { "CostRank": 5 }
+    },
+    "OpenCode": { "Enabled": true },
+    "OpenRouter": { "Enabled": true },
+    "Memory": {
+      "Providers": [ "ollama", "openrouter" ]
+    },
+    "Budget": {
+      "ClaudeCallsPerDay": 40,
+      "ClaudeCallsPerWeek": 150
+    }
+  }
+}
