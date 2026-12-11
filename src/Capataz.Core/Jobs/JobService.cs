@@ -194,7 +194,7 @@ public sealed class JobService(
         string reason;
         try
         {
-            var job = await PrepareAsync(validated, ct).ConfigureAwait(false);
+            var job = await PrepareAsync(validated, ct, jobId).ConfigureAwait(false);
             await store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null), CancellationToken.None)
                 .ConfigureAwait(false);
             return job;
@@ -332,7 +332,7 @@ public sealed class JobService(
     /// signals (read at the same time), then the routing. Throws <see cref="JobValidationException"/> when the request
     /// cannot be carried out after all.
     /// </summary>
-    private async Task<JobCreated> PrepareAsync(ValidatedRequest validated, CancellationToken ct)
+    private async Task<JobCreated> PrepareAsync(ValidatedRequest validated, CancellationToken ct, string? jobId = null)
     {
         var errors = new Dictionary<string, string[]>();
         void Error(string field, string message) => errors[field] = [message];
@@ -493,7 +493,7 @@ public sealed class JobService(
                         request.Prompt!, repoRoot, candidates, forceClaude, previous?.Prompt,
                         AutoWorkers: given is null, Conversation: conversation?.Text, PreviousWorker: previousWorker,
                         RuleWorker: settings.Router.WorkerByRules && advised?.Suggestion.Worker is { Length: > 0 } w ? w : null,
-                        SkipSignals: skipSignals),
+                        SkipSignals: skipSignals, JobId: jobId),
                         ct).ConfigureAwait(false);
             }
         }

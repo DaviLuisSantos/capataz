@@ -19,6 +19,8 @@ public sealed class EventRenderer(TextWriter output)
         EventTypes.VerifyOutput,
         EventTypes.WorkerActivity,
         EventTypes.AnswerDelta,
+        // A diagnostic record of the route selector in shadow; it is not a step of the job.
+        Capataz.Core.Routing.EventStoreRouteShadowSink.EventType,
     };
 
     /// <summary>Writes one line (or a few, for a plan) per durable frame; live worker output is skipped.</summary>

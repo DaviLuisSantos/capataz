@@ -147,7 +147,7 @@ public sealed class ClaudeRouter(
     {
         var choice = await _policy.ChooseAsync(
             new PolicyRequest(CallRole.Route, "", null, 1, 0, decision.Worker, decision.Model, decision.Effort,
-                request.Candidates, request.ForceClaude, RouteReasons.Router),
+                request.Candidates, request.ForceClaude, RouteReasons.Router, TraceJobId: request.JobId),
             ct).ConfigureAwait(false);
         decision = decision with { Worker = choice.Route.Worker, Model = choice.Route.Model, Effort = choice.Route.Effort };
         decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker), Random.Shared, request.SkipSignals);

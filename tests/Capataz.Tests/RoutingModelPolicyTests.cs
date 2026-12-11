@@ -73,6 +73,33 @@ public sealed class RoutingModelPolicyTests
     private static PolicyRequest Repair(int attempt, string worker, string? model, string? effort, int rung = 1) =>
         new(CallRole.Repair, "job", "A", attempt, rung, worker, model, effort, All, false, RouteReasons.Repair);
 
+    private static JobCreated Job(bool question = false, bool skipPlan = false) =>
+        new("repo", "p", null, null, All, "HEAD", "c", PlanOnly: false, SkipPlan: skipPlan, Question: question);
+
+    [Fact]
+    public void The_worker_run_of_a_question_answers_and_of_a_job_without_plan_is_direct()
+    {
+        Assert.Equal(RouteAction.Answer, ModelPolicy.ActionOf(CallRole.Subtask, Job(question: true)));
+        Assert.Equal(RouteAction.Direct, ModelPolicy.ActionOf(CallRole.Subtask, Job(skipPlan: true)));
+        Assert.Equal(RouteAction.Subtask, ModelPolicy.ActionOf(CallRole.Subtask, Job()));
+        Assert.Equal(RouteAction.Subtask, ModelPolicy.ActionOf(CallRole.Subtask, null));
+        Assert.Equal(RouteAction.Triage, ModelPolicy.ActionOf(CallRole.Route, Job(question: true)));
+    }
+
+    [Fact]
+    public async Task The_triage_is_recorded_under_the_job_it_routes()
+    {
+        var sink = new FakeSink();
+        _options.Router.Multidimensional.Mode = RoutingModes.Shadow;
+
+        await Policy(new FakeSelector(_ => Pick("codex", null, null)), sink)
+            .ChooseAsync(Route() with { TraceJobId = "job-1" }, CancellationToken.None);
+
+        var item = Assert.Single(sink.Items);
+        Assert.Equal("Triage", item.Action);
+        Assert.Equal("job-1", item.JobId);
+    }
+
     [Fact]
     public async Task Legacy_mode_is_identical_and_never_calls_the_selector()
     {
