@@ -73,6 +73,7 @@ function LiveLog({
   onClearFilter: () => void;
 }) {
   const log = jobData.value[id]?.log ?? [];
+  const [expanded, setExpanded] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const near = useRef(true);
   const wasRunning = useRef(running);
@@ -88,7 +89,7 @@ function LiveLog({
   useEffect(() => {
     const n = box.current;
     if (n && near.current) n.scrollTop = n.scrollHeight;
-  }, [lines.length, open]);
+  }, [lines.length, open, expanded]);
 
   if (!log.length) return null;
   return (
@@ -103,9 +104,20 @@ function LiveLog({
             <Icon name="close" size={11} />
           </button>
         )}
+        {open && (
+          <>
+            <span class="grow" />
+            <button type="button" class="act-btn log-expand-btn" aria-pressed={expanded}
+              title={expanded ? 'Alternar log para modo compacto' : 'Alternar log para modo expandido'}
+              onClick={() => setExpanded((v) => !v)}>
+              <Icon name={expanded ? 'compress' : 'expand'} size={12} />
+              <span>{expanded ? 'Compacto' : 'Expandido'}</span>
+            </button>
+          </>
+        )}
       </div>
       {open && (
-        <div class="log" ref={box} tabIndex={0} aria-label="Log do pedido"
+        <div class={`log${expanded ? ' log--expanded' : ''}`} ref={box} tabIndex={0} aria-label="Log do pedido"
           onScroll={(e) => { const n = e.currentTarget; near.current = n.scrollHeight - n.scrollTop - n.clientHeight < 40; }}>
           {lines.length === 0
             ? <div class="muted">Nenhuma linha registrada para {subtaskFilter}.</div>
