@@ -51,11 +51,16 @@ public static class ConfigEndpoints
     {
         if (!IsLocal(context))
             return Forbidden();
+        if (IsCrossSite(context))
+            return CrossSiteForbidden();
 
         var result = restart.Request(whenIdle);
+        // Only a started replacement makes the pending edits take effect; on a failed launch this server keeps running with the old ones.
         if (result.Status == "restarting")
             state.PendingRestart = false;
-        return Results.Ok(result);
+        return result.Status == "launch_failed"
+            ? Results.Json(result, statusCode: StatusCodes.Status500InternalServerError)
+            : Results.Ok(result);
     }
 
     private static IResult GetConfig(LayerSnapshot startup, IConfiguration configuration, DataPaths paths, ConfigState state)
@@ -120,6 +125,8 @@ public static class ConfigEndpoints
     {
         if (!IsLocal(context))
             return Forbidden();
+        if (IsCrossSite(context))
+            return CrossSiteForbidden();
 
         var current = Current(startup, paths);
         // What the machine would get without its file: the base plus what detection says with no exceptions at all.
@@ -264,6 +271,22 @@ public static class ConfigEndpoints
 
     private static bool IsLocal(HttpContext context) =>
         context.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote);
+
+    /// <summary>
+    /// A request a browser marks as coming from another site (<c>Sec-Fetch-Site</c> other than same-origin or none). The POSTs
+    /// without a body carry no content type to force a preflight, so a page on another site could otherwise trigger them.
+    /// </summary>
+    private static bool IsCrossSite(HttpContext context)
+    {
+        if (!context.Request.Headers.TryGetValue("Sec-Fetch-Site", out var values) || values.Count == 0)
+            return false;
+        var site = values[0];
+        return !string.Equals(site, "same-origin", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(site, "none", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static IResult CrossSiteForbidden() =>
+        Results.Problem(statusCode: 403, title: "Forbidden.", detail: "Esta ação não pode ser pedida a partir de outro site.");
 
     private static IResult Forbidden() =>
         Results.Problem(statusCode: 403, title: "Forbidden.", detail: "Alterar a configuração só é permitido a partir da própria máquina.");
