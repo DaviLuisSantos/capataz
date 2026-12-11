@@ -109,11 +109,15 @@ public sealed record ExplorerTrial(string Arm, double Propensity, string Worker)
     }
 }
 
+/// <summary>One call the router made to one of its providers; <see cref="Error"/> is null when it answered.</summary>
+public sealed record RouteAttempt(string Provider, string? Model, long DurationMs, decimal? CostUsd, string? Error);
+
 /// <param name="PlanSignals">What the plan-skip classifier saw in a change request; null for older or non-change jobs.</param>
+/// <param name="Attempts">Every provider the router tried, in order; null when the router model was not called.</param>
 public sealed record RouteDecision(bool Question, string Worker, string? Model, string? Effort, bool Plan,
     string Reason, string Source /* "haiku" | "rules" */, bool AutoWorkers = true, LeadUsage? Usage = null,
     string? Exit = null /* "answer" | "direct" | "plan" */, BanditTrace? Bandit = null, PlanTrial? PlanTrial = null,
-    PlanSignals? PlanSignals = null);
+    PlanSignals? PlanSignals = null, IReadOnlyList<RouteAttempt>? Attempts = null);
 
 public interface IRouter
 {
