@@ -142,6 +142,14 @@ public static class DetectedLayer
             Set(false, "Workers", "opencode", "Enabled");
         }
 
+        // The explorer is a worker that runs on its own: with the opencode worker (free OpenRouter models) it needs the
+        // executable and the key, otherwise every planned job would record a failed explorer run.
+        if ((!caps.OpenCodeFound || !caps.OpenRouterKey)
+            && Find(baseAndMachine, [CapatazOptions.Section, "Lead", "Explorer"]) is JsonValue explorer
+            && explorer.TryGetValue<string>(out var explorerWorker)
+            && string.Equals(explorerWorker, "opencode", StringComparison.OrdinalIgnoreCase))
+            Set(null, "Lead", "Explorer");
+
         if (!caps.OpenRouterKey)
         {
             Set(false, "OpenRouter", "Enabled");
