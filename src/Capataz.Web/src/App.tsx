@@ -8,10 +8,11 @@ import { DiffView } from './DiffView';
 import { Pane } from './Pane';
 import { ProjectPicker } from './ProjectPicker';
 import { Sidebar, sideOpen } from './Sidebar';
+import { Settings } from './Settings';
 import { Stats } from './Stats';
 import { TabBar } from './TabBar';
 import {
-  BOARD_HASH, STATS_HASH, activeDiff, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen,
+  BOARD_HASH, SETTINGS_HASH, STATS_HASH, settingsOpen, activeDiff, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen,
   panes, resetSplitRatios, setGridCols, setGridRows, setSidebarWidth, setSplitRatio, setSpotlightRows,
   sidebarCollapsed, sidebarWidth, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
 } from './store';
@@ -43,8 +44,9 @@ export function App() {
     const t = k ? threadOfKey(k) : null;
     if (statsOpen.value) history.replaceState(null, '', STATS_HASH);
     else if (boardOpen.value) history.replaceState(null, '', BOARD_HASH);
+    else if (settingsOpen.value) history.replaceState(null, '', SETTINGS_HASH);
     else if (t) history.replaceState(null, '', '#/fio/' + encodeURIComponent(t.rootId));
-    else if (location.hash === STATS_HASH || location.hash === BOARD_HASH) {
+    else if (location.hash === STATS_HASH || location.hash === BOARD_HASH || location.hash === SETTINGS_HASH) {
       history.replaceState(null, '', location.pathname + location.search);
     }
   });
@@ -53,6 +55,7 @@ export function App() {
     const onHash = () => {
       statsOpen.value = location.hash === STATS_HASH;
       boardOpen.value = location.hash === BOARD_HASH;
+      settingsOpen.value = location.hash === SETTINGS_HASH;
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -77,6 +80,7 @@ export function App() {
           e.preventDefault();
           statsOpen.value = false;
           boardOpen.value = false;
+          settingsOpen.value = false;
           focused.value = target;
           markRead(target);
         }
@@ -216,7 +220,7 @@ export function App() {
         <main ref={panesRef}
           class={`panes n${panes.value.length} mode-${mode}${hasMax ? ' has-max' : ''}`}
           style={panesStyle as any}
-          aria-label="Sessões" hidden={statsOpen.value || boardOpen.value}>
+          aria-label="Sessões" hidden={statsOpen.value || boardOpen.value || settingsOpen.value}>
           {panes.value.map((k) => <Pane key={k} k={k} />)}
           {hasSplit && (
             <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar painéis"
@@ -248,6 +252,7 @@ export function App() {
         </main>
         {boardOpen.value && <Board />}
         {statsOpen.value && <Stats />}
+        {settingsOpen.value && <Settings />}
       </div>
       <ProjectPicker />
       <CommandPalette />
