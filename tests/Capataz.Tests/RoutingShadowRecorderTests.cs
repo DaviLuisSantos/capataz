@@ -52,6 +52,17 @@ public sealed class RoutingShadowRecorderTests
     }
 
     [Fact]
+    public void Compare_lists_the_excluded_workers_with_their_reason()
+    {
+        var res = new RouteSelectionResult(true, null, "ok", [Rank("codex", null, null, 4)],
+            [new WorkerExclusion("dsh", WorkerExclusions.CircuitOpen)]);
+
+        var c = RouteShadow.Compare(Req, res, null, null, "codex", null, null, false);
+
+        Assert.Equal(["dsh: circuit_open"], c.Excluded);
+    }
+
+    [Fact]
     public async Task TryRecord_records_and_returns_result()
     {
         var sink = new FakeSink();

@@ -168,6 +168,29 @@ public class RoutingSelectorTests
         Assert.False(alone.Found);
     }
 
+    private sealed class ModelsResting(string worker) : IWorkerHealth
+    {
+        private bool Resting(string w, string? m) => m is not null && string.Equals(w, worker, StringComparison.OrdinalIgnoreCase);
+        public bool IsAvailable(string w, string? model = null) => !Resting(w, model);
+        public WorkerHealthStatus GetStatus(string w, string? model = null) =>
+            new(w, !Resting(w, model), 0, null, null, model, Resting(w, model) ? CircuitState.Open : CircuitState.Closed);
+        public bool TryAcquire(string w, string? model = null) => !Resting(w, model);
+        public void RecordSuccess(string w, string? model = null) { }
+        public void RecordFailure(string w, string reason, string? model = null) { }
+    }
+
+    [Fact]
+    public async Task A_worker_whose_every_model_rests_is_reported_as_excluded()
+    {
+        var catalog = new Catalog([Real("dsh"), Real("claude")]);
+
+        var result = await Selector(catalog, health: new ModelsResting("dsh"))
+            .SelectAsync(Request(RouteAction.Triage, "dsh", "claude"), CancellationToken.None);
+
+        Assert.DoesNotContain(result.Ranked, r => r.Candidate.Provider == "dsh");
+        Assert.Contains(result.Excluded, e => e is { Name: "dsh", Reason: WorkerExclusions.CircuitOpen });
+    }
+
     [Fact]
     public async Task Fourth_reservation_at_85_percent_blocks_the_next_direct_but_keeps_plan_and_repair()
     {

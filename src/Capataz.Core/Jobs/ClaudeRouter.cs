@@ -37,11 +37,12 @@ public sealed class ClaudeRouter(
         if (candidates.Count == 0)
             return Rules(Entries(request.Candidates), "no candidate worker can run", null, request.Prompt, signalled);
         // With the worker chosen by rule, it is the only candidate: the schema, the prompt and every fallback keep it.
+        // The selector weighs every eligible worker, even when the rule hands the router model a single one.
+        request = request with { Candidates = [.. candidates.Select(c => c.Name)] };
         if (request.RuleWorker is { } ruled && candidates.FirstOrDefault(c => Is(c.Name, ruled)) is { } kept)
             candidates = [kept];
         else
             request = request with { RuleWorker = null };
-        request = request with { Candidates = [.. candidates.Select(c => c.Name)] };
         try
         {
             var prompt = BuildPrompt(request, candidates, signalled, options.EffectiveWarnAtPercent);

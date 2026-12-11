@@ -36,7 +36,8 @@ public static class RouteShadow
             ?? result.Ranked.FirstOrDefault()?.ShadowPrice;
         return new RouteShadowComparison(req.Action.ToString(), jobId, subtaskId, req.Attempt,
             legacyWorker, legacyModel, legacyEffort, sel?.Provider, sel?.Model, sel?.Effort,
-            diverged, applied, result.BlockReason, sel is null ? null : shadow, top);
+            diverged, applied, result.BlockReason, sel is null ? null : shadow, top,
+            [.. result.Excluded.Select(e => $"{e.Name}: {e.Reason}")]);
     }
 
     public static async Task<RouteSelectionResult?> TryRecordAsync(IRouteSelector? selector, IRouteShadowSink? sink, RouteSelectionRequest req,
