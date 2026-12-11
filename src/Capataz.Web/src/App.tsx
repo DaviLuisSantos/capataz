@@ -1,5 +1,6 @@
 import { untracked, useSignalEffect } from '@preact/signals';
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
+import { installDesktop } from './desktop';
 import { Board } from './Board';
 import { CommandPalette } from './CommandPalette';
 import { DialogHost } from './Dialog';
@@ -17,7 +18,8 @@ import {
 export function App() {
   const panesRef = useRef<HTMLElement>(null);
 
-  useEffect(() => { start(); }, []);
+  // A layout effect, so `window.capataz` already exists when the desktop app sees the page loaded.
+  useLayoutEffect(() => installDesktop(start()), []);
 
   // Streams stay open only for the jobs of the visible panes.
   useSignalEffect(() => {
