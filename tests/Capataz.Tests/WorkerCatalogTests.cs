@@ -346,4 +346,47 @@ public class WorkerCatalogTests
         Assert.Equal("anthropic", entry.ModelFamily);
         Assert.Contains("agy-sonnet", WorkerDefaults.KnownNames(options));
     }
+
+    [Fact]
+    public async Task DisabledWorkerIsOmittedFromAllExcludedAsDisabledAndNeverComesBack()
+    {
+        var options = new CapatazOptions
+        {
+            Workers = { ["codex"] = new WorkerEntryOptions { Enabled = false } },
+        };
+        var catalog = Catalog(options, signals: new Signals(Quota("claude", 100)), budget: new Budget(money: true));
+
+        Assert.DoesNotContain("codex", catalog.All.Select(w => w.Name));
+
+        var result = await Eligible(catalog, ["codex", "dsh"]);
+        Assert.Equal(["dsh"], result.Eligible.Select(w => w.Name));
+        Assert.Contains(new WorkerExclusion("codex", WorkerExclusions.Disabled), result.Excluded);
+
+        var single = await Eligible(catalog, ["codex"]);
+        Assert.Empty(single.Eligible);
+        Assert.Equal([new WorkerExclusion("codex", WorkerExclusions.Disabled)], single.Excluded);
+    }
+
+    [Fact]
+    public void AntigravityProfileEnabledFlagAndWorkerOverride()
+    {
+        var options = new CapatazOptions
+        {
+            Antigravity =
+            {
+                Profiles =
+                {
+                    ["agy-sonnet"] = new AntigravityProfileOptions { Enabled = false, Model = "claude-sonnet-5-5-low" },
+                    ["agy-gemini"] = new AntigravityProfileOptions { Enabled = false, Model = "gemini-4-hydrogen-medium" },
+                },
+            },
+            Workers =
+            {
+                ["agy-gemini"] = new WorkerEntryOptions { Enabled = true },
+            },
+        };
+
+        Assert.False(WorkerDefaults.IsEnabled("agy-sonnet", options));
+        Assert.True(WorkerDefaults.IsEnabled("agy-gemini", options));
+    }
 }

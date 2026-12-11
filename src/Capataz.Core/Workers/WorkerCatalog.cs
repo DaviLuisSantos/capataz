@@ -11,17 +11,18 @@ public enum WorkerBilling { Money, Subscription }
 public sealed record WorkerEntry(string Name, string Description, WorkerBilling Billing, bool Shell, bool Network,
     IReadOnlyList<string> Models, IReadOnlyList<string> Efforts, int CostRank, string? QuotaSource,
     bool NeedsPlan, bool Direct, bool CheapRepair, bool AnswersInPlace, string? QuotaScope = null,
-    string? ModelFamily = null, int? MaxContextTokens = null);
+    string? ModelFamily = null, int? MaxContextTokens = null, bool Enabled = true);
 
 public sealed record WorkerExclusion(string Name, string Reason);
 
 public static class WorkerExclusions
 {
     public const string NotRegistered = "not_registered", NoExecutable = "no_executable", Quota = "quota",
-        Budget = "budget", CircuitOpen = "circuit_open", ContextTooSmall = "context_too_small", NoBalance = "no_balance";
+        Budget = "budget", CircuitOpen = "circuit_open", ContextTooSmall = "context_too_small", NoBalance = "no_balance",
+        Disabled = "disabled";
 
     /// <summary>The worker cannot run at all, whoever chose it: it is never offered, not even when the request named it.</summary>
-    public static bool CannotRun(string reason) => reason is NotRegistered or NoExecutable or NoBalance;
+    public static bool CannotRun(string reason) => reason is NotRegistered or NoExecutable or NoBalance or Disabled;
 }
 
 public sealed record Eligibility(IReadOnlyList<WorkerEntry> Eligible, IReadOnlyList<WorkerExclusion> Excluded);
@@ -86,11 +87,12 @@ public static class WorkerDefaults
                     CheapRepair: profile.CheapRepair ?? false, AnswersInPlace: profile.AnswersInPlace ?? false,
                     QuotaScope: profile.QuotaScope,
                     ModelFamily: profile.ModelFamily ?? ModelFamilies.FromModel(profile.Model),
-                    MaxContextTokens: profile.MaxContextTokens)
+                    MaxContextTokens: profile.MaxContextTokens,
+                    Enabled: profile.Enabled)
                 : acp is not null
                 ? new WorkerEntry(name, acp.Description ?? "ACP worker.", WorkerBilling.Subscription, Shell: true, Network: true,
                     Models: [], Efforts: [], CostRank: acp.CostRank, QuotaSource: null, NeedsPlan: false, Direct: false,
-                    CheapRepair: acp.CheapRepair, AnswersInPlace: false)
+                    CheapRepair: acp.CheapRepair, AnswersInPlace: false, Enabled: acp.Enabled)
                 : new WorkerEntry(name, "another worker.", WorkerBilling.Subscription, false, false, [], [], 50, null,
                     false, false, false, false));
         if (string.Equals(entry.Name, CopilotWorker.WorkerName, StringComparison.OrdinalIgnoreCase))
@@ -118,8 +120,11 @@ public static class WorkerDefaults
                 ?? (string.IsNullOrWhiteSpace(o.Command?.Model) ? null : ModelFamilies.FromModel(o.Command.Model))
                 ?? entry.ModelFamily,
             MaxContextTokens = o.MaxContextTokens ?? entry.MaxContextTokens,
+            Enabled = o.Enabled ?? entry.Enabled,
         };
     }
+
+    public static bool IsEnabled(string name, CapatazOptions options) => Resolve(name, options).Enabled;
 
     /// <summary>dsh, codex, claude and the configured ones.</summary>
     public static IReadOnlyList<string> KnownNames(CapatazOptions options) =>
@@ -145,6 +150,7 @@ public sealed class WorkerCatalog(
 {
     public IReadOnlyList<WorkerEntry> All => registry.Names
         .Select(Get)
+        .Where(e => e.Enabled)
         .OrderBy(e => e.CostRank)
         .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
         .ToList();
@@ -169,6 +175,13 @@ public sealed class WorkerCatalog(
                 continue;
             }
 
+            var entry = Get(worker.Name);
+            if (!entry.Enabled)
+            {
+                excluded.Add(new WorkerExclusion(entry.Name, WorkerExclusions.Disabled));
+                continue;
+            }
+
             if (worker is IExecutableWorker cli && ExecutableResolver.Resolve(cli.Executable) is null)
             {
                 excluded.Add(new WorkerExclusion(worker.Name, WorkerExclusions.NoExecutable));
@@ -181,7 +194,6 @@ public sealed class WorkerCatalog(
                 continue;
             }
 
-            var entry = Get(worker.Name);
             var reason = Limit(entry, quotas, status, forceClaude);
             if (reason is null)
             {

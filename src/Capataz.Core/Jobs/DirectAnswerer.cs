@@ -214,8 +214,8 @@ public sealed class DirectAnswerer(
             return eligibility.Eligible.Any(e => !string.Equals(e.Name, failedWorker, StringComparison.OrdinalIgnoreCase)
                     && ContextFit.Fits(e, job.PromptTokens, options.Value.ContextRouting))
                 || eligibility.Excluded.Any(x => !string.Equals(x.Name, failedWorker, StringComparison.OrdinalIgnoreCase)
-                    && x.Reason is not WorkerExclusions.NotRegistered and not WorkerExclusions.NoExecutable
-                        and not WorkerExclusions.CircuitOpen and not WorkerExclusions.ContextTooSmall);
+                    && !WorkerExclusions.CannotRun(x.Reason)
+                    && x.Reason is not WorkerExclusions.CircuitOpen and not WorkerExclusions.ContextTooSmall);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
@@ -232,7 +232,7 @@ public sealed class DirectAnswerer(
     private async Task<bool> CanAnswerAsync(string jobId, string worker, JobCreated job, bool acquire, CancellationToken ct)
     {
         var entry = catalog.Get(worker);
-        if (!entry.AnswersInPlace || !ContextFit.Fits(entry, job.PromptTokens, options.Value.ContextRouting))
+        if (!entry.Enabled || !entry.AnswersInPlace || !ContextFit.Fits(entry, job.PromptTokens, options.Value.ContextRouting))
             return false;
         try
         {

@@ -158,6 +158,23 @@ public class DiffCriticTests
         Assert.Single(state.ReviewResult.Findings);
     }
 
+    [Fact]
+    public async Task Disabled_worker_is_skipped_by_diff_critic()
+    {
+        using var dir = new TempDir("capataz-critic-disabled");
+        var options = new CapatazOptions
+        {
+            Workers = { ["codex"] = new WorkerEntryOptions { Enabled = false } },
+        };
+        options.Critic.Provider = "codex";
+        options.Critic.FallbackProvider = "";
+        var critic = new DiffCritic(Microsoft.Extensions.Options.Options.Create(options));
+
+        var review = await critic.ReviewAsync(new CriticRequest(dir.Path, "Fix it", CodeSection, "dsh"), CancellationToken.None);
+
+        Assert.Null(review);
+    }
+
     private sealed class FakeCritic(CriticReview review) : IDiffCritic
     {
         public List<CriticRequest> Calls { get; } = [];

@@ -152,6 +152,8 @@ public sealed class ClaudeRouter(
         // `agy -p` is not a supported way to wrap Antigravity (see the ACP workers), so it is no router fallback.
         if (fb is not ("codex" or "dsh" or OllamaSource or GeminiSource or "claude"))
             return Rules(candidates, $"{primaryReason}; fallback '{fb}' is not supported (use codex, dsh, ollama, gemini or claude)", primaryUsage);
+        if (fb is "codex" or "dsh" or "claude" && !catalog.Get(fb).Enabled)
+            return Rules(candidates, $"{primaryReason}; fallback '{fb}' is disabled", primaryUsage);
 
         try
         {

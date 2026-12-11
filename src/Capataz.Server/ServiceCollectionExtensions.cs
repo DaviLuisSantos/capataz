@@ -193,24 +193,29 @@ public static class ServiceCollectionExtensions
             services.AddSingleton<IWorker>(new FakeWorker());
         // Claude as a subtask worker: only a routed or explicit choice puts it in a job's allowed workers.
         services.AddSingleton<IWorker>(sp => sp.GetRequiredService<ClaudeWorker>());
-        services.AddSingleton(sp => new WorkerRegistry(
-        [
-            .. sp.GetServices<IWorker>(),
-            // GitHub Copilot CLI over `copilot --acp`, only when enabled and its executable resolves.
-            .. CopilotWorkers(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Copilot, sp.GetRequiredService<TimeProvider>()),
-            // Workers declared only by configuration (Workers:<name>:Command); one with a built-in name replaces it.
-            .. sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Workers
-                .Where(w => w.Value.Command is not null)
-                .Select(w => new CommandWorker(w.Key, w.Value.Command!)),
-            .. sp.GetRequiredService<IOptions<CapatazOptions>>().Value.AcpWorkers
-                .Where(w => !string.IsNullOrWhiteSpace(w.Value.Executable))
-                .Select(w => new AcpWorker(w.Key, w.Value, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>())),
-            // One ACP worker (`agy acp`) per configured Antigravity profile (agy-sonnet, agy-gemini...).
-            .. sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Antigravity.Profiles
-                .Select(w => new AcpWorker(w.Key,
-                    AntigravityAcp.ToAcpOptions(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Antigravity, w.Value),
-                    sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>())),
-        ]));
+        services.AddSingleton(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            IEnumerable<IWorker> allWorkers =
+            [
+                .. sp.GetServices<IWorker>(),
+                // GitHub Copilot CLI over `copilot --acp`, only when enabled and its executable resolves.
+                .. CopilotWorkers(o.Copilot, sp.GetRequiredService<TimeProvider>()),
+                // Workers declared only by configuration (Workers:<name>:Command); one with a built-in name replaces it.
+                .. o.Workers
+                    .Where(w => w.Value.Command is not null)
+                    .Select(w => new CommandWorker(w.Key, w.Value.Command!)),
+                .. o.AcpWorkers
+                    .Where(w => !string.IsNullOrWhiteSpace(w.Value.Executable))
+                    .Select(w => new AcpWorker(w.Key, w.Value, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>())),
+                // One ACP worker (`agy acp`) per configured Antigravity profile (agy-sonnet, agy-gemini...).
+                .. o.Antigravity.Profiles
+                    .Select(w => new AcpWorker(w.Key,
+                        AntigravityAcp.ToAcpOptions(o.Antigravity, w.Value),
+                        sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>())),
+            ];
+            return new WorkerRegistry(allWorkers.Where(w => WorkerDefaults.IsEnabled(w.Name, o)));
+        });
         services.AddSingleton<IWorkerCatalog, WorkerCatalog>();
         // One instance: it holds the Claude call reservations of the running repairs.
         services.AddSingleton<Capataz.Core.Stats.IRepairStats, Capataz.Core.Stats.RepairStats>();
@@ -241,7 +246,8 @@ public static class ServiceCollectionExtensions
             var telemetry = sp.GetRequiredService<RateLimitTelemetry>();
             var gemini = sp.GetService<IGeminiClient>();
             return CreateLead(opts, opts.Value.Lead.Provider, telemetry, gemini)
-                ?? CreateLead(opts, "claude", telemetry, gemini)!;
+                ?? CreateLead(opts, "claude", telemetry, gemini)
+                ?? new ClaudeLead(opts.Value.Lead, telemetry);
         });
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
         // The escalation worker is the registry's "claude" under its own key, so it can be replaced separately.
@@ -391,7 +397,10 @@ public static class ServiceCollectionExtensions
         IOptions<CapatazOptions> options, string? provider, RateLimitTelemetry? telemetry = null, IGeminiClient? gemini = null)
     {
         var o = options.Value;
-        return provider?.Trim().ToLowerInvariant() switch
+        var key = provider?.Trim().ToLowerInvariant();
+        if (key is "claude" or "codex" or "dsh" && !WorkerDefaults.IsEnabled(key, o))
+            return null;
+        return key switch
         {
             "claude" => new ClaudeLead(o.Lead, telemetry),
             "codex" => new CodexLead(new CodexLeadOptions
