@@ -6,14 +6,14 @@ import { baseName, clip, plural, routeReasonLabel, routeSourceLabel, routeTarget
 import {
   activeProject, attentionMap, cancelJob, clearQueuedPrompt, closePane, dialog, discardJob, drafts,
   ensureProject, escalatedFrom, executePlan, focused, getDraftText, getPaneMode, getPaneOptions, getPanePlan, getPaneWorker, isDiscarded, isDraft,
-  isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, panes,
+  inspectorWidth, isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, openProjectCommands, panes,
   projectInfo, promotePane, queuePrompt, queuedPrompts, refreshJob, resumeJob, sendPrompt, setDraftText, setPaneMode, setPanePlan,
-  setPaneOptions, setPaneWorker, steerJob, syncJobBase, threadOfKey, toggleMaximize, unread, CMDS,
+  setInspectorWidth, setPaneOptions, setPaneWorker, steerJob, syncJobBase, threadOfKey, toggleMaximize, unread, CMDS,
 } from './store';
 import { announce } from './store';
 import { mergeText } from './derive';
 import type { ModeChoice, PlanChoice, Thread } from './types';
-import { Chip, Dot, Elapsed, Icon } from './ui';
+import { Chip, Dot, Elapsed, Icon, startPointerResize } from './ui';
 
 export function Pane({ k }: { k: string }) {
   const draft = isDraft(k) ? drafts.value[k] : null;
@@ -174,6 +174,15 @@ export function Pane({ k }: { k: string }) {
   const unreadTone = unread.value[k];
   const att = thread ? attentionMap.value[thread.rootId] : 'idle';
   const ringTone = !isFocus ? (unreadTone ?? (att === 'needs_attention' ? 'warn' : att === 'ready_merge' ? 'ok' : null)) : null;
+  const single = panes.value.length === 1;
+  const startInspResize = (e: PointerEvent) => {
+    startPointerResize(e, {
+      axis: 'x', invert: true, initial: inspectorWidth.value, min: 280, max: 520,
+      onMove: (v) => setInspectorWidth(v),
+      onReset: () => setInspectorWidth(340),
+      dragTarget: (e.currentTarget as HTMLElement | null)?.closest('.pane'),
+    });
+  };
 
   return (
     <section class={`pane${isFocus && multi ? ' focus' : ''}${ringTone ? ` pane-ring-${ringTone}` : ''}${isMax ? ' maximized' : ''}${hiddenByMax ? ' hidden-by-max' : ''}${isSpotlightMain ? ' spotlight-main' : ''}`}
@@ -184,8 +193,8 @@ export function Pane({ k }: { k: string }) {
         else if (multi) toggleMaximize(k);
       }}>
         <Dot tone={st?.tone ?? 'muted'} />
-        <h2 title={thread?.jobs[0].prompt}>{title}</h2>
-        {projectPath && <span class="pane-proj">{baseName(projectPath)}</span>}
+        {!single && <h2 title={thread?.jobs[0].prompt}>{title}</h2>}
+        {!single && projectPath && <span class="pane-proj">{baseName(projectPath)}</span>}
         <span class="grow" />
         {st && <Chip tone={st.tone}>{st.text}{live && last ? <> · <Elapsed since={last.createdAt} /></> : null}</Chip>}
         {thread && <Chip>{usd4(costAll)}</Chip>}
@@ -211,18 +220,8 @@ export function Pane({ k }: { k: string }) {
         {multi && <button type="button" class="icon-btn" title="Fechar o painel (a aba continua aberta)" aria-label="Fechar o painel" onClick={() => closePane(k)}><Icon name="close" /></button>}
       </header>
 
-      {showDecisions && thread && (
-        <SessionDecisions
-          thread={thread}
-          onJump={(id) => {
-            setShowDecisions(false);
-            document.getElementById(`job-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }}
-          onClose={() => setShowDecisions(false)}
-        />
-      )}
-
-      <div class="pane-scroll" ref={scroller}
+      <div class="pane-body" style={{ display: 'flex', flex: '1 1 auto', minHeight: 0 }}>
+      <div class="pane-scroll" ref={scroller} style={{ flex: '1 1 0', minWidth: 0 }}
         onScroll={(e) => { const n = e.currentTarget; near.current = n.scrollHeight - n.scrollTop - n.clientHeight < 90; }}>
         <div class="pane-inner">
           {thread
@@ -238,6 +237,22 @@ export function Pane({ k }: { k: string }) {
             ))
             : <Empty k={k} loading={!draft && !jobsLoaded.value} missing={!draft && jobsLoaded.value} />}
         </div>
+      </div>
+      {showDecisions && thread && (
+        <>
+          <div class="insp-resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar decisões"
+            style={{ flex: 'none', width: '5px', cursor: 'col-resize', touchAction: 'none' }}
+            onPointerDown={startInspResize} />
+          <SessionDecisions
+            thread={thread}
+            onJump={(id) => {
+              setShowDecisions(false);
+              document.getElementById(`job-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            onClose={() => setShowDecisions(false)}
+          />
+        </>
+      )}
       </div>
 
       {(error || note) && <p class={`pane-msg ${error ? 't-bad' : 't-ok'}`} role={error ? 'alert' : 'status'}>{error || note}</p>}
@@ -281,7 +296,8 @@ function SessionDecisions({ thread, onJump, onClose }: {
   }).length;
 
   return (
-    <section class="decisions-panel" aria-label="Tomada de decisão da conversa">
+    <aside class="decisions-drawer" aria-label="Tomada de decisão da conversa"
+      style={{ width: `${inspectorWidth.value}px`, flex: 'none', minWidth: 0, overflowY: 'auto', background: 'var(--bg-2)', borderLeft: '1px solid var(--line)', padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
       <div class="decisions-head">
         <strong>Tomada de decisão da conversa</strong>
         <span class="card-meta mono">
@@ -337,7 +353,7 @@ function SessionDecisions({ thread, onJump, onClose }: {
           );
         })}
       </div>
-    </section>
+    </aside>
   );
 }
 
@@ -347,9 +363,21 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
   const path = drafts.value[k]?.projectPath ?? activeProject.value;
   const info = projectInfo(path);
   const plan = getPanePlan(k);
+  const paneMode = getPaneMode(k);
   return (
-    <div class="empty">
+    <div class="empty" style={{ margin: 'auto' }}>
       <h1>O que você quer que seja feito?</h1>
+      <div class="empty-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', margin: '0 0 14px' }}>
+        <button type="button" class={`btn btn-sm${plan === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={plan === 'plan-only'}
+          onClick={() => setPanePlan(k, 'plan-only')}>/planejar</button>
+        <button type="button" class={`btn btn-sm${paneMode === 'read' ? ' btn-primary' : ''}`} aria-pressed={paneMode === 'read'}
+          onClick={() => setPaneMode(k, 'read')}>/pergunta</button>
+        <button type="button" class={`btn btn-sm${plan === 'direct' ? ' btn-primary' : ''}`} aria-pressed={plan === 'direct'}
+          onClick={() => setPanePlan(k, 'direct')}>/sem-plano</button>
+      </div>
+      {path && info?.isRepo && !info.testCommand && (
+        <p><button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>Configurar comando de teste</button></p>
+      )}
       {!path && <p>Escolha o projeto da sessão no seletor embaixo, ou adicione uma pasta na lateral.</p>}
       {path && info && !info.isRepo && <p class="t-warn">A pasta {info.name} não é um repositório git.</p>}
       {path && (!info || info.isRepo) && (
