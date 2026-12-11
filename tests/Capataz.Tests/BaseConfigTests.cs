@@ -105,6 +105,52 @@ public class BaseConfigTests
     }
 
     [Fact]
+    public void Machine_replaces_string_array_options_instead_of_appending()
+    {
+        using var data = new TempDir();
+        File.WriteAllText(Path.Combine(data.Path, "config.json"),
+            """{"Capataz":{"Budget":{"MoneyWorkers":["codex"]},"CodexPrice":{"PeakWindowsUtc":["02:00-03:00"]}}}""");
+        var located = BaseConfig.Locate(null, null, _ => false);
+
+        var (merged, _) = LayeredConfig.Build(data.Path, new JsonObject(), located, Embedded("""{"Capataz":{}}"""));
+        var options = Bind(merged);
+
+        Assert.Equal(["codex"], options.Budget.MoneyWorkers);
+        Assert.Equal(new BudgetOptions().SubscriptionWorkers, options.Budget.SubscriptionWorkers);
+        Assert.Equal(["02:00-03:00"], options.CodexPrice.PeakWindowsUtc);
+    }
+
+    [Fact]
+    public void Machine_empty_string_array_clears_the_defaults()
+    {
+        using var data = new TempDir();
+        File.WriteAllText(Path.Combine(data.Path, "config.json"), """{"Capataz":{"Budget":{"MoneyWorkers":[]}}}""");
+        var located = BaseConfig.Locate(null, null, _ => false);
+
+        var (merged, _) = LayeredConfig.Build(data.Path, new JsonObject(), located, Embedded("""{"Capataz":{}}"""));
+        var options = Bind(merged);
+
+        Assert.Empty(options.Budget.MoneyWorkers);
+        Assert.Equal(new BudgetOptions().SubscriptionWorkers, options.Budget.SubscriptionWorkers);
+    }
+
+    [Fact]
+    public void Lists_inside_object_lists_are_replaced_too()
+    {
+        using var data = new TempDir();
+        File.WriteAllText(Path.Combine(data.Path, "config.json"),
+            """{"Capataz":{"Notifiers":[{"Name":"a","Url":"http://x","Events":["job.failed"]},{"Name":"b","Url":"http://y","Events":[]}]}}""");
+        var located = BaseConfig.Locate(null, null, _ => false);
+
+        var (merged, _) = LayeredConfig.Build(data.Path, new JsonObject(), located, Embedded("""{"Capataz":{}}"""));
+        var options = Bind(merged);
+
+        Assert.Equal(2, options.Notifiers.Count);
+        Assert.Equal(["job.failed"], options.Notifiers[0].Events);
+        Assert.Empty(options.Notifiers[1].Events);
+    }
+
+    [Fact]
     public void Machine_value_overrides_base_value()
     {
         using var data = new TempDir();
@@ -173,11 +219,25 @@ public class BaseConfigTests
         File.WriteAllText(Path.Combine(data.Path, "config.json"),
             new JsonObject { ["Capataz"] = new JsonObject { ["BaseConfigPath"] = custom } }.ToJsonString());
 
-        var (merged, layers) = LayeredConfig.Build(data.Path, new JsonObject());
+        // The environment wins over the machine file, so the test isolates both spellings of the variable.
+        var names = new[] { "Capataz__BaseConfigPath", "Capataz:BaseConfigPath" };
+        var saved = names.Select(Environment.GetEnvironmentVariable).ToArray();
+        try
+        {
+            foreach (var name in names)
+                Environment.SetEnvironmentVariable(name, null);
 
-        Assert.Equal("override", layers.BaseSource.Origin);
-        Assert.Equal(custom, layers.BaseSource.FilePath);
-        Assert.Equal(7777, Bind(merged).Port);
+            var (merged, layers) = LayeredConfig.Build(data.Path, new JsonObject());
+
+            Assert.Equal("override", layers.BaseSource.Origin);
+            Assert.Equal(custom, layers.BaseSource.FilePath);
+            Assert.Equal(7777, Bind(merged).Port);
+        }
+        finally
+        {
+            for (var i = 0; i < names.Length; i++)
+                Environment.SetEnvironmentVariable(names[i], saved[i]);
+        }
     }
 
     [Fact]
