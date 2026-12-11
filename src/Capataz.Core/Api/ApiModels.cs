@@ -47,4 +47,15 @@ public static class MergeStatuses
     public const string Conflict = "conflict";
 }
 
-public sealed record HealthInfo(string Status, string Version, int Pid, long WorkingSetBytes);
+public sealed record WorkerMemoryInfo(string Name, int Pid, long Bytes);
+
+public sealed record HealthInfo(
+    string Status,
+    string Version,
+    int Pid,
+    long WorkingSetBytes,
+    long WorkersBytes = 0,
+    long TotalBytes = 0,
+    long? SystemTotalBytes = null,
+    long? SystemAvailableBytes = null,
+    IReadOnlyList<WorkerMemoryInfo>? Workers = null);
