@@ -101,6 +101,35 @@ public sealed class RoutingModelPolicyTests
     }
 
     [Fact]
+    public async Task Active_plan_keeps_a_lead_the_catalog_does_not_run()
+    {
+        // gemini leads but is disabled as a worker: the selector only sees claude, and must not take the plan to it.
+        var outside = Pick("claude", "sonnet", "medium") with { Excluded = [new WorkerExclusion("gemini", WorkerExclusions.Disabled)] };
+        var sink = new FakeSink();
+        _options.Router.Multidimensional.Mode = RoutingModes.Active;
+        _options.Router.Multidimensional.ActiveActions = ["Plan"];
+        var lead = new PolicyRequest(CallRole.Lead, "", null, 1, 0, "gemini", null, null, ["claude"], false, RouteReasons.Plan);
+
+        var choice = await Policy(new FakeSelector(_ => outside), sink).ChooseAsync(lead, CancellationToken.None);
+
+        Assert.Equal("gemini", choice.Route.Worker);
+        Assert.False(Assert.Single(sink.Items).Applied);
+    }
+
+    [Fact]
+    public async Task Active_plan_moves_to_the_reserve_lead_when_the_lead_circuit_is_open()
+    {
+        var open = Pick("claude", "sonnet", "medium") with { Excluded = [new WorkerExclusion("gemini", WorkerExclusions.CircuitOpen)] };
+        _options.Router.Multidimensional.Mode = RoutingModes.Active;
+        _options.Router.Multidimensional.ActiveActions = ["Plan"];
+        var lead = new PolicyRequest(CallRole.Lead, "", null, 1, 0, "gemini", null, null, ["claude"], false, RouteReasons.Plan);
+
+        var choice = await Policy(new FakeSelector(_ => open), new FakeSink()).ChooseAsync(lead, CancellationToken.None);
+
+        Assert.Equal("claude", choice.Route.Worker);
+    }
+
+    [Fact]
     public async Task Legacy_mode_is_identical_and_never_calls_the_selector()
     {
         var selector = new FakeSelector(_ => throw new InvalidOperationException("must not be called"));

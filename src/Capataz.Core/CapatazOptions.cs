@@ -23,6 +23,13 @@ public sealed class MultidimensionalRoutingOptions
         { ["none"] = 0.8, ["minimal"] = 0.8, ["low"] = 1.0, ["medium"] = 1.5, ["high"] = 2.4, ["xhigh"] = 3.5, ["max"] = 3.5 };
     /// <summary>Multiplier when the effort is not set (the worker's implicit level).</summary>
     public double ImplicitEffortMultiplier { get; set; } = 1.15;
+
+    /// <summary>
+    /// Quality prior (0–1) of a worker, by a part of the model name: <c>QualityPriors:claude:opus = 0.88</c>, with
+    /// <c>*</c> for the worker's other models. The longest part found in the model wins. A worker or model without one
+    /// keeps the built-in prior (0.6, +0.08 for a non-free second model). History still moves it toward what was seen.
+    /// </summary>
+    public Dictionary<string, Dictionary<string, double>> QualityPriors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, ActionPolicyOptions> Actions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsActiveFor(RouteAction a) =>

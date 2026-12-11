@@ -139,7 +139,7 @@ public sealed class UnifiedRouteSelector(
                 effectiveCost += ProviderRanking.LeadPlanPenalty / 100.0;
 
             var history = History(entry, request, routeSignals, router);
-            var quality = Quality(candidate, tier, history, o.Router.Bandit.PriorKappa)
+            var quality = Quality(candidate, tier, history, o.Router.Bandit.PriorKappa, md)
                           + RepairAdjustment(request, policy, candidate, previousFamily);
 
             var cacheHit = Same(candidate.Provider, request.PreviousProvider)
@@ -335,16 +335,37 @@ public sealed class UnifiedRouteSelector(
         model?.Trim() is { Length: > 0 } m
         && (m.EndsWith(":free", StringComparison.OrdinalIgnoreCase) || m.EndsWith("openrouter/free", StringComparison.OrdinalIgnoreCase));
 
-    private static double Quality(RouteCandidate candidate, int modelIndex, HistorySignal? history, double kappa)
+    private static double Quality(RouteCandidate candidate, int modelIndex, HistorySignal? history, double kappa,
+        MultidimensionalRoutingOptions md)
     {
-        var prior = BasePrior + (modelIndex > 0 ? AdvancedModelPrior : 0) + EffortPrior(candidate.Effort);
+        var tierPrior = QualityPrior(candidate.Provider, candidate.Model, md)
+                        ?? BasePrior + (modelIndex > 0 ? AdvancedModelPrior : 0);
+        var prior = tierPrior + EffortPrior(candidate.Effort);
         if (history is not { Runs: > 0 } h)
             return prior;
         var rate = (double)h.Succeeded / h.Runs;
         if (h.WilsonHigh >= h.WilsonLow)
             rate = Math.Clamp(rate, h.WilsonLow, h.WilsonHigh);
         var weight = h.Runs / (h.Runs + Math.Max(1, kappa));
-        return prior + weight * (rate - BasePrior);
+        return prior + weight * (rate - tierPrior);
+    }
+
+    /// <summary>The configured prior of the worker for this model (longest matching part, else <c>*</c>); null without one.</summary>
+    public static double? QualityPrior(string provider, string? model, MultidimensionalRoutingOptions md)
+    {
+        if (!md.QualityPriors.TryGetValue(provider, out var byModel) || byModel.Count == 0)
+            return null;
+        if (model is { Length: > 0 })
+        {
+            var match = byModel
+                .Where(p => p.Key != "*" && model.Contains(p.Key, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(p => p.Key.Length)
+                .Select(p => (double?)p.Value)
+                .FirstOrDefault();
+            if (match is not null)
+                return match;
+        }
+        return byModel.TryGetValue("*", out var any) ? any : null;
     }
 
     private static double EffortPrior(string? effort) => effort?.Trim().ToLowerInvariant() switch
