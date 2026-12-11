@@ -613,4 +613,35 @@ public class RouterTests
         Assert.Contains("- dsh:", stdin);
         Assert.Contains("- codex:", stdin);
     }
+
+    [Fact]
+    public async Task With_a_rule_worker_the_policy_still_weighs_every_eligible_worker()
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer(worker: "dsh")));
+        var policy = new RecordingPolicy();
+        var router = new ClaudeRouter(new RouterOptions { Executable = exe, TimeoutSeconds = 30 }, Catalog(), policy: policy);
+
+        var d = await router.DecideAsync(Request(dir.Path) with { RuleWorker = "dsh" }, CancellationToken.None);
+
+        // The router model is offered the rule worker alone; the selector sees all of them, so active mode can move it.
+        Assert.Equal("dsh", d.Worker);
+        var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
+        Assert.DoesNotContain("- codex:", stdin);
+        Assert.Contains("dsh", policy.Last!.AllowedWorkers);
+        Assert.Contains("codex", policy.Last!.AllowedWorkers);
+    }
+
+    private sealed class RecordingPolicy : IModelPolicy
+    {
+        public PolicyRequest? Last { get; private set; }
+
+        public Task<PolicyChoice> ChooseAsync(PolicyRequest request, CancellationToken ct)
+        {
+            Last = request;
+            return Task.FromResult(new PolicyChoice(true,
+                new Capataz.Core.Events.RouteResolution("route", request.PlannedWorker, request.PlannedModel, request.PlannedEffort,
+                    request.PlannedWorker, request.PlannedModel, request.PlannedEffort, request.PlannedReason)));
+        }
+    }
 }

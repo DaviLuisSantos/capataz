@@ -97,14 +97,22 @@ public sealed class UnifiedRouteSelector(
         var candidates = new List<(RouteCandidate Candidate, int ModelIndex)>();
         foreach (var entry in entries)
         {
+            var unavailable = new List<string>();
+            var before = candidates.Count;
             foreach (var (model, index) in Models(entry, request))
             {
                 if (health is not null && model is not null && !health.IsAvailable(entry.Name, model))
+                {
+                    unavailable.Add(model);
                     continue;
+                }
                 var family = ModelFamilies.Of(entry, model);
                 foreach (var effort in Efforts(entry, request, policy))
                     candidates.Add((new RouteCandidate(entry.Name, model, effort, entry, family), index));
             }
+            // Every model of the worker is resting: it leaves the choice as an open circuit, so the record says why.
+            if (candidates.Count == before && unavailable.Count > 0)
+                excluded.Add(new WorkerExclusion(entry.Name, WorkerExclusions.CircuitOpen));
         }
         if (candidates.Count == 0)
             return Blocked(request, excluded, routeSignals, softBlocked);
