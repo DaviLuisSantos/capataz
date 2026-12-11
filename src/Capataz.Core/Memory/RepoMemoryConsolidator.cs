@@ -12,11 +12,12 @@ namespace Capataz.Core.Memory;
 /// <summary>
 /// Turns what a finished job taught (repairs, blocking critic findings) into at most two repo memories:
 /// a negative one (what failed) and a positive one (what fixed it). Uses deterministic templates by default, or
-/// local Ollama synthesis when <c>Memory:UseOllama</c> and <c>Ollama:Enabled</c> are on (falling back cleanly on error).
+/// OpenRouter synthesis when <c>Memory:UseOpenRouter</c> is on and the client is enabled, or else local Ollama
+/// synthesis when <c>Memory:UseOllama</c> and <c>Ollama:Enabled</c> are on (falling back cleanly on error).
 /// </summary>
 public sealed class RepoMemoryConsolidator(
     IEventStore store, IRepoMemoryStore memory, IOptions<CapatazOptions> options, TimeProvider time,
-    IOllamaClient? ollama = null)
+    IOllamaClient? ollama = null, IOpenRouterClient? openRouter = null)
 {
     private const int MaxFiles = 10;
     private const int MaxFindings = 2;
@@ -110,10 +111,11 @@ public sealed class RepoMemoryConsolidator(
             positiveText = Cap($"{Prefix(positiveFiles)}{reason} corrigido por {fixedBy.Worker}", MaxTextLength);
         }
 
-        if (options.Value.Memory.UseOllama && ollama is { IsEnabled: true })
+        var useOpenRouter = options.Value.Memory.UseOpenRouter && openRouter is { IsEnabled: true };
+        if (useOpenRouter || (options.Value.Memory.UseOllama && ollama is { IsEnabled: true }))
         {
             var synthesized = await TrySynthesizeAsync(
-                created.Prompt, negative?.Text, positiveText, repairs, blocking, ct).ConfigureAwait(false);
+                useOpenRouter, created.Prompt, negative?.Text, positiveText, repairs, blocking, ct).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(synthesized.Negative) && negative is { } neg)
                 negative = (Cap(synthesized.Negative.Trim(), MaxTextLength), neg.Files);
             if (!string.IsNullOrWhiteSpace(synthesized.Positive) && fixedBy is not null)
@@ -131,6 +133,7 @@ public sealed class RepoMemoryConsolidator(
     }
 
     private async Task<(string? Negative, string? Positive)> TrySynthesizeAsync(
+        bool useOpenRouter,
         string jobPrompt,
         string? fallbackNegative,
         string? fallbackPositive,
@@ -155,12 +158,15 @@ public sealed class RepoMemoryConsolidator(
             if (fallbackPositive is not null)
                 sb.AppendLine($"Correção observada: {fallbackPositive}");
 
-            var timeout = TimeSpan.FromSeconds(Math.Max(5, options.Value.Ollama.TimeoutSeconds));
-            var resp = await ollama!.ChatAsync(sb.ToString(), MemorySchema, timeout, ct, think: false).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(resp.Content))
+            var timeout = TimeSpan.FromSeconds(Math.Max(5,
+                useOpenRouter ? options.Value.OpenRouter.TimeoutSeconds : options.Value.Ollama.TimeoutSeconds));
+            var content = useOpenRouter
+                ? (await openRouter!.ChatAsync(sb.ToString(), MemorySchema, timeout, ct).ConfigureAwait(false)).Content
+                : (await ollama!.ChatAsync(sb.ToString(), MemorySchema, timeout, ct, think: false).ConfigureAwait(false)).Content;
+            if (string.IsNullOrWhiteSpace(content))
                 return (null, null);
 
-            using var doc = JsonDocument.Parse(DshLead.ExtractJson(resp.Content));
+            using var doc = JsonDocument.Parse(DshLead.ExtractJson(content));
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 return (null, null);

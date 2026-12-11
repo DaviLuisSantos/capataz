@@ -33,6 +33,8 @@ public static partial class FailureClassifier
         "weekly rate limit", "100% used",
         // Antigravity ACP / CLI quota notices.
         "quota reached", "quota exceeded", "usage limit", "hit your limit",
+        // OpenRouter: the allowance of the free models is used up.
+        "free-models-per-day", "rate limit exceeded: free",
     ];
 
     /// <summary>

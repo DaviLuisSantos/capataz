@@ -68,6 +68,10 @@ public static class WorkerDefaults
         new("codex", "flat subscription. For harder changes. Has no network access.",
             WorkerBilling.Subscription, Shell: false, Network: false, Models: CodexModels, Efforts: Efforts, CostRank: 20, QuotaSource: "codex",
             NeedsPlan: false, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "openai", MaxContextTokens: 272_000),
+        // Models, family, context window and enablement follow Capataz:OpenCode (see Resolve).
+        new(OpenCodeWorker.WorkerName, "OpenCode CLI over free OpenRouter models. For simple changes. Has a shell and network.",
+            WorkerBilling.Subscription, Shell: true, Network: true, Models: [], Efforts: [], CostRank: 12, QuotaSource: "opencode",
+            NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: true),
         // Billed per use in AI credits since Jun/2026; the model family follows Capataz:Copilot:Model (see Resolve).
         new(CopilotWorker.WorkerName, "GitHub Copilot CLI (pay per use in AI credits since Jun/2026). For ordinary changes. Has a shell.",
             WorkerBilling.Money, Shell: true, Network: true, Models: [], Efforts: [], CostRank: 25, QuotaSource: null,
@@ -100,6 +104,16 @@ public static class WorkerDefaults
                     false, false, false, false));
         if (string.Equals(entry.Name, CopilotWorker.WorkerName, StringComparison.OrdinalIgnoreCase))
             entry = entry with { ModelFamily = ModelFamilies.FromModel(options.Copilot.Model) };
+        if (string.Equals(entry.Name, OpenCodeWorker.WorkerName, StringComparison.OrdinalIgnoreCase))
+        {
+            entry = entry with
+            {
+                Models = options.OpenCode.Models,
+                ModelFamily = ModelFamilies.FromModel(options.OpenCode.Models.FirstOrDefault()),
+                MaxContextTokens = options.OpenCode.MaxContextTokens,
+                Enabled = options.OpenCode.Enabled,
+            };
+        }
 
         var o = options.Workers.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
         if (o is null) return entry;
@@ -129,7 +143,7 @@ public static class WorkerDefaults
 
     public static bool IsEnabled(string name, CapatazOptions options) => Resolve(name, options).Enabled;
 
-    /// <summary>dsh, codex, claude and the configured ones.</summary>
+    /// <summary>The built-in workers and the configured ones.</summary>
     public static IReadOnlyList<string> KnownNames(CapatazOptions options) =>
         Defaults.Select(d => d.Name)
             .Concat(options.AcpWorkers.Keys)
@@ -187,6 +201,14 @@ public sealed class WorkerCatalog(
 
             if (string.Equals(entry.Name, "gemini", StringComparison.OrdinalIgnoreCase)
                 && (!options.Value.Gemini.Enabled || string.IsNullOrWhiteSpace(readEnv(options.Value.Gemini.ApiKeyVariable))))
+            {
+                excluded.Add(new WorkerExclusion(entry.Name, WorkerExclusions.Disabled));
+                continue;
+            }
+
+            // The worker reads the key from this variable; without it every run fails.
+            if (string.Equals(entry.Name, OpenCodeWorker.WorkerName, StringComparison.OrdinalIgnoreCase)
+                && (!options.Value.OpenCode.Enabled || string.IsNullOrWhiteSpace(readEnv("OPENROUTER_API_KEY"))))
             {
                 excluded.Add(new WorkerExclusion(entry.Name, WorkerExclusions.Disabled));
                 continue;

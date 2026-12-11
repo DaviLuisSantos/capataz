@@ -197,6 +197,9 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
         builder.UseSetting("Capataz:Dsh:CheckBalance", "false");
         // Whether the machine has the Copilot CLI installed must not change the registered workers of a test.
         builder.UseSetting("Capataz:Copilot:Enabled", "false");
+        // Nor the OpenCode CLI, and no test may reach OpenRouter.
+        builder.UseSetting("Capataz:OpenCode:Enabled", "false");
+        builder.UseSetting("Capataz:OpenRouter:Enabled", "false");
         builder.UseSetting("Capataz:Critic:Enabled", "false");
         foreach (var (key, value) in Settings)
             builder.UseSetting(key, value);

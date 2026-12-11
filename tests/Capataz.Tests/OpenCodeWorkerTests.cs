@@ -1,0 +1,179 @@
+using System.Text.Json;
+using Capataz.Core;
+using Capataz.Core.Processes;
+using Capataz.Core.Workers;
+using Capataz.Tests.Support;
+
+namespace Capataz.Tests;
+
+public class OpenCodeWorkerTests
+{
+    /// <summary>
+    /// Fake <c>opencode run --format json</c>: records each model in calls.txt and answers according to its name:
+    /// "limited" gets a 429 on stderr, "missing" a ProviderModelNotFoundError, "denied" a 401; any other one succeeds and
+    /// reports its arguments, stdin and key in the text part.
+    /// </summary>
+    private const string Script = """
+        import fs from 'node:fs';
+        import path from 'node:path';
+        import { fileURLToPath } from 'node:url';
+        const args = process.argv.slice(2);
+        const model = args[args.indexOf('-m') + 1];
+        fs.appendFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'calls.txt'), model + '\n');
+        const out = (type, part) => console.log(JSON.stringify({ type, part }));
+        let input = '';
+        process.stdin.on('data', (d) => (input += d));
+        process.stdin.on('end', () => {
+          if (model.includes('limited')) {
+            console.error('AI_APICallError: Rate limit exceeded: free-models-per-day (status 429)');
+            console.error('    at handler (provider.js:10:5)');
+            process.exitCode = 1;
+          } else if (model.includes('missing')) {
+            console.error('ProviderModelNotFoundError: ProviderModelNotFoundError');
+            for (let i = 0; i < 8; i++) console.error('    at getModel (provider.js:' + i + ':1)');
+            process.exitCode = 1;
+          } else if (model.includes('denied')) {
+            console.error('AI_APICallError: Unauthorized (status 401)');
+            process.exitCode = 1;
+          } else {
+            console.log('plain progress line');
+            out('step_start', {});
+            out('text', { text: JSON.stringify({ args, input, key: process.env.OPENROUTER_API_KEY }) });
+            out('step_finish', { reason: 'stop', cost: 0,
+              tokens: { total: 1250, input: 400, output: 150, reasoning: 50, cache: { write: 50, read: 600 } } });
+          }
+        });
+        """;
+
+    private static async Task<string> CreateFakeOpenCodeAsync(string dir)
+    {
+        await File.WriteAllTextAsync(Path.Combine(dir, "opencode.mjs"), Script);
+        if (OperatingSystem.IsWindows())
+        {
+            var cmd = Path.Combine(dir, "fake-opencode.cmd");
+            await File.WriteAllTextAsync(cmd, "@echo off\r\nnode \"%~dp0opencode.mjs\" %*\r\n");
+            return cmd;
+        }
+
+        var sh = Path.Combine(dir, "fake-opencode.sh");
+        await File.WriteAllTextAsync(sh, "#!/bin/sh\nexec node \"$(dirname \"$0\")/opencode.mjs\" \"$@\"\n");
+        File.SetUnixFileMode(sh, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return sh;
+    }
+
+    private static OpenCodeWorker Worker(string exe, params string[] models) =>
+        new(new OpenCodeOptions { Executable = exe, Models = [.. models] },
+            environment: name => name == "OPENROUTER_API_KEY" ? "test-key" : null);
+
+    private static Task<WorkerResult> RunAsync(
+        OpenCodeWorker worker, string dir, WorkerSettings? settings = null, List<OutputLine>? lines = null) =>
+        worker.RunAsync(dir, "Fix soma & keep \"quotes\"", TimeSpan.FromSeconds(30), line =>
+        {
+            lines?.Add(line);
+            return ValueTask.CompletedTask;
+        }, CancellationToken.None, settings);
+
+    private static string[] Calls(string dir) => File.ReadAllLines(Path.Combine(dir, "calls.txt"));
+
+    [Fact]
+    public async Task Sends_the_prompt_on_stdin_and_reads_the_answer_and_tokens()
+    {
+        using var dir = new TempDir("capataz-opencode");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var lines = new List<OutputLine>();
+
+        var result = await RunAsync(Worker(exe, "openrouter/google/gemma:free"), dir.Path, lines: lines);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Null(result.FailureReason);
+        Assert.Equal(0m, result.EstimatedCostUsd);
+        Assert.Equal(new TokenUsage(1050, 600, 50, 200, 50), result.Tokens);
+        Assert.Contains(lines, l => l.Text == "plain progress line");
+
+        var answer = JsonDocument.Parse(result.FinalMessage!).RootElement;
+        var args = answer.GetProperty("args").EnumerateArray().Select(a => a.GetString()!).ToList();
+        Assert.Equal(new[] { "run", "--format", "json", "-m", "openrouter/google/gemma:free", "--dir" }, args.Take(6).ToArray());
+        Assert.Equal("--dangerously-skip-permissions", args[7]);
+        Assert.Equal(8, args.Count);
+        var input = answer.GetProperty("input").GetString()!;
+        Assert.StartsWith("Fix soma & keep \"quotes\"", input);
+        Assert.Contains(WorkerPrompts.EditOnly, input);
+        Assert.Equal("test-key", answer.GetProperty("key").GetString());
+    }
+
+    [Fact]
+    public async Task A_rate_limited_or_missing_model_hands_over_to_the_next()
+    {
+        using var dir = new TempDir("capataz-opencode-failover");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/limited:free", "openrouter/b/missing:free", "openrouter/c/good:free"), dir.Path);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Null(result.FailureReason);
+        Assert.Contains("openrouter/c/good:free", result.FinalMessage);
+        Assert.Equal(new[] { "openrouter/a/limited:free", "openrouter/b/missing:free", "openrouter/c/good:free" }, Calls(dir.Path));
+    }
+
+    [Fact]
+    public async Task Every_model_used_up_is_an_exhausted_quota()
+    {
+        using var dir = new TempDir("capataz-opencode-quota");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/limited:free", "openrouter/b/missing:free"), dir.Path);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("ProviderModelNotFoundError", result.ErrorTail);
+        Assert.Equal(0m, result.EstimatedCostUsd);
+        Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(result.FailureReason).Class);
+        Assert.Equal(2, Calls(dir.Path).Length);
+    }
+
+    [Fact]
+    public async Task The_requested_model_is_tried_before_the_configured_ones()
+    {
+        using var dir = new TempDir("capataz-opencode-model");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(Worker(exe, "openrouter/c/good:free"), dir.Path,
+            new WorkerSettings(Model: "openrouter/x/limited:free"));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(new[] { "openrouter/x/limited:free", "openrouter/c/good:free" }, Calls(dir.Path));
+    }
+
+    [Fact]
+    public async Task Another_error_fails_without_trying_the_next_model()
+    {
+        using var dir = new TempDir("capataz-opencode-auth");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/denied:free", "openrouter/c/good:free"), dir.Path);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Equal(FailureClass.ProviderAuthOrBilling, FailureClassifier.Classify(result.FailureReason).Class);
+        Assert.Single(Calls(dir.Path));
+    }
+
+    [Fact]
+    public async Task Without_the_api_key_it_fails_before_starting_the_cli()
+    {
+        using var dir = new TempDir("capataz-opencode-nokey");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var worker = new OpenCodeWorker(new OpenCodeOptions { Executable = exe }, environment: _ => null);
+
+        var result = await RunAsync(worker, dir.Path);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("OPENROUTER_API_KEY", result.FailureReason);
+        Assert.Equal(FailureClass.ProviderAuthOrBilling, FailureClassifier.Classify(result.FailureReason).Class);
+        Assert.False(File.Exists(Path.Combine(dir.Path, "calls.txt")));
+    }
+
+    [Theory]
+    [InlineData("opencode: AI_APICallError: limit reached for free-models-per-day")]
+    [InlineData("opencode: Rate limit exceeded: free-models-per-min")]
+    public void OpenRouter_free_limits_are_classified_as_quota(string reason) =>
+        Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(reason).Class);
+}

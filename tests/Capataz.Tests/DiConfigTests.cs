@@ -68,6 +68,47 @@ public sealed class DiConfigTests : IDisposable
     }
 
     [Fact]
+    public void The_configured_model_lists_replace_the_defaults()
+    {
+        _factory.Settings["Capataz:OpenRouter:Models:0"] = "vendor/one:free";
+        _factory.Settings["Capataz:OpenCode:Models:0"] = "openrouter/vendor/two:free";
+
+        var options = Start().GetRequiredService<IOptions<CapatazOptions>>().Value;
+
+        Assert.Equal(["vendor/one:free"], options.OpenRouter.Models);
+        Assert.Equal(["openrouter/vendor/two:free"], options.OpenCode.Models);
+    }
+
+    [Fact]
+    public void Without_configured_lists_the_default_models_stay()
+    {
+        var options = Start().GetRequiredService<IOptions<CapatazOptions>>().Value;
+
+        Assert.Equal(new OpenRouterOptions().Models, options.OpenRouter.Models);
+        Assert.Equal(new OpenCodeOptions().Models, options.OpenCode.Models);
+    }
+
+    [Fact]
+    public void The_opencode_worker_is_registered_only_when_enabled()
+    {
+        var sp = Start();
+
+        Assert.NotNull(sp.GetRequiredService<IOpenRouterClient>());
+        Assert.Null(sp.GetRequiredService<WorkerRegistry>().Find("opencode"));
+    }
+
+    [Fact]
+    public void The_enabled_opencode_worker_is_registered_when_its_executable_resolves()
+    {
+        _factory.Settings["Capataz:OpenCode:Enabled"] = "true";
+        _factory.Settings["Capataz:OpenCode:Executable"] = "dotnet";
+
+        var sp = Start();
+
+        Assert.IsType<OpenCodeWorker>(sp.GetRequiredService<WorkerRegistry>().Find("opencode"));
+    }
+
+    [Fact]
     public void The_app_server_client_exists_only_when_configured()
     {
         var sp = Start();

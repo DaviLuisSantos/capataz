@@ -92,6 +92,7 @@ public sealed class RaceTieJudge : IRaceTieJudge
         var knownList = new List<string>(KnownProviders);
         if (o.Gemini.Enabled) knownList.Add("gemini");
         if (o.Ollama.Enabled) knownList.Add("ollama");
+        if (o.OpenRouter.Enabled) knownList.Add("openrouter");
         var known = knownList.ToArray();
         var excluded = excludedWorkers
             .Where(w => !string.IsNullOrWhiteSpace(w))

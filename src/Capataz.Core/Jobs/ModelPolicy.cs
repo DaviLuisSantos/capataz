@@ -45,6 +45,8 @@ public sealed class ModelPolicy(
     private const string CodexName = "codex";
     private const string DshName = "dsh";
     private const string GeminiName = "gemini";
+    private const string OpenRouterName = "openrouter";
+    private const string OpenCodeName = "opencode";
     private const string ClaudeName = "claude";
 
     private readonly CapatazOptions _defaults = new();
@@ -93,8 +95,9 @@ public sealed class ModelPolicy(
     private async Task<PolicyChoice> LeadAsync(PolicyRequest request, CancellationToken ct)
     {
         var lead = Current.Lead;
-        // A Codex, dsh or Gemini lead never gets a Claude model name.
-        var other = Is(request.PlannedWorker, CodexName) || Is(request.PlannedWorker, DshName) || Is(request.PlannedWorker, GeminiName);
+        // A lead of another provider never gets a Claude model name.
+        var other = Is(request.PlannedWorker, CodexName) || Is(request.PlannedWorker, DshName) || Is(request.PlannedWorker, GeminiName)
+            || Is(request.PlannedWorker, OpenRouterName) || Is(request.PlannedWorker, OpenCodeName);
         var planned = request with { PlannedModel = other ? null : request.PlannedModel ?? lead.Model };
 
         // The lead is out (circuit open, quota): the reserve lead takes the attempt, on any attempt, instead of

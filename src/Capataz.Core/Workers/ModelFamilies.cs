@@ -12,6 +12,10 @@ public static class ModelFamilies
         ("gemini", "google"),
         ("deepseek", "deepseek"),
         ("qwen", "qwen"),
+        // OpenCode prefixes the ids with "openrouter/"; the specific ones come before the router itself.
+        ("nvidia", "nvidia"), ("openrouter/nvidia", "nvidia"),
+        ("gemma", "google"), ("google/gemma", "google"), ("openrouter/google/gemma", "google"),
+        ("openrouter", "openrouter"),
     ];
 
     /// <summary>The family of the model by its prefix; null when no prefix matches.</summary>
