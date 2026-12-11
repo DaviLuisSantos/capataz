@@ -53,7 +53,7 @@ public sealed class AcpProcessPool(TimeProvider? time = null) : IAsyncDisposable
             ?? throw new InvalidOperationException($"ACP executable '{o.Executable}' was not found on PATH.");
         // Neutral directory: the agent gets each run's worktree through session/new, and a process parked in a
         // worktree would keep that directory locked on Windows after the job is discarded.
-        var started = AcpConnection.Start(exe, o, Path.GetTempPath());
+        var started = AcpConnection.Start(exe, o, Path.GetTempPath(), name);
         Interlocked.Increment(ref _started);
         return Task.FromResult(new AcpLease(this, name, o, started, reused: false));
     }
@@ -175,6 +175,7 @@ internal sealed class AcpConnectionLostException(string message) : InvalidOperat
 internal sealed class AcpConnection
 {
     private readonly Process _process;
+    private readonly IDisposable _tracked;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly Queue<string> _errTail = new();
     private readonly Task _stderrPump;
@@ -183,9 +184,10 @@ internal sealed class AcpConnection
     private Task<string?>? _pendingRead;
     private int _nextId;
 
-    private AcpConnection(Process process)
+    private AcpConnection(Process process, string name)
     {
         _process = process;
+        _tracked = ActiveProcessRegistry.Track(process.Id, name);
         _stderrPump = Task.Run(PumpStderrAsync, CancellationToken.None);
     }
 
@@ -210,7 +212,7 @@ internal sealed class AcpConnection
         }
     }
 
-    public static AcpConnection Start(string exe, AcpWorkerOptions options, string workingDirectory)
+    public static AcpConnection Start(string exe, AcpWorkerOptions options, string workingDirectory, string? workerName = null)
     {
         var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         var psi = new ProcessStartInfo(exe)
@@ -232,7 +234,7 @@ internal sealed class AcpConnection
 
         var process = new Process { StartInfo = psi };
         process.Start();
-        return new AcpConnection(process);
+        return new AcpConnection(process, workerName ?? Path.GetFileNameWithoutExtension(exe));
     }
 
     public int NextId() => Interlocked.Increment(ref _nextId);
@@ -339,6 +341,7 @@ internal sealed class AcpConnection
     public void Dispose()
     {
         Kill();
+        _tracked.Dispose();
         try { _process.Dispose(); } catch { /* ignore */ }
     }
 

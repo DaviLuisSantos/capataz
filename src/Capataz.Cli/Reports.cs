@@ -122,8 +122,17 @@ public static class Reports
         w.WriteLine($"  duration: {EventRenderer.Duration(s.DurationMs)}");
     }
 
-    public static void WriteHealth(TextWriter w, HealthInfo h) =>
-        w.WriteLine($"Server {h.Status}: version {h.Version}, pid {h.Pid}, {h.WorkingSetBytes / 1024.0 / 1024.0:0} MB");
+    public static void WriteHealth(TextWriter w, HealthInfo h)
+    {
+        var serverMb = h.WorkingSetBytes / 1048576.0;
+        var parts = new List<string> { $"server {serverMb:0} MB" };
+        var workerCount = h.Workers?.Count ?? 0;
+        if (workerCount > 0 || h.WorkersBytes > 0)
+            parts.Add($"workers {h.WorkersBytes / 1048576.0:0} MB ({workerCount})");
+        if (h.SystemTotalBytes is { } sysTotal && h.SystemAvailableBytes is { } sysAvail)
+            parts.Add($"system {(sysTotal - sysAvail) / 1073741824.0:0.#}/{sysTotal / 1073741824.0:0.#} GB");
+        w.WriteLine($"Server {h.Status}: version {h.Version}, pid {h.Pid}, {string.Join(", ", parts)}");
+    }
 
     public static void WriteBudget(TextWriter w, BudgetStatus b)
     {

@@ -652,6 +652,7 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
         private int _dead;
         private long _clock;
         private readonly Dictionary<SessionKey, SessionThread> _sessions = new();
+        private readonly IDisposable _tracked = ActiveProcessRegistry.Track(process.Id, "codex-app-server");
 
         public Process Process { get; } = process;
         public SemaphoreSlim WriteLock { get; } = new(1, 1);
@@ -659,7 +660,11 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
         public ConcurrentDictionary<string, TurnState> Turns { get; } = new();
         public bool Dead => Volatile.Read(ref _dead) == 1;
 
-        public void MarkDead() => Interlocked.Exchange(ref _dead, 1);
+        public void MarkDead()
+        {
+            Interlocked.Exchange(ref _dead, 1);
+            _tracked.Dispose();
+        }
 
         /// <summary>The idle thread kept for the key, now marked busy; null when there is none or it is in use.</summary>
         public string? LeaseSession(SessionKey key)
