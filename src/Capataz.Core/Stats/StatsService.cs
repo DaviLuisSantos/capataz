@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workers;
@@ -20,7 +21,8 @@ internal sealed record UsageRecord(
     bool IsClaudeCall,
     long CachedInputTokens = 0,
     long CacheWriteInputTokens = 0,
-    bool HasUsage = true);
+    bool HasUsage = true,
+    string? ApiKeyHash = null);
 
 /// <summary>Turns usage-bearing events into <see cref="UsageRecord"/>s; shared by the stats service and the budget guard.</summary>
 internal static class UsageCollector
@@ -69,16 +71,24 @@ internal static class UsageCollector
                 // The entry router's Claude call: it counts as a call, but it is not a plan.
                 case JobEventTypes.JobCreated:
                     if (e.GetPayload<JobCreated>().Decision?.Usage is { } route)
-                        records.Add(Lead(route, e.OccurredAt, options) with { Worker = RouterName });
+                        records.Add(Lead(route, e.OccurredAt, options, ExtractNestedApiKeyHash(e.Payload, "decision", "usage")) with { Worker = RouterName });
                     break;
                 case JobEventTypes.PlanCreated:
-                    foreach (var u in e.GetPayload<PlanCreated>().Attempts)
-                        records.Add(Lead(u, e.OccurredAt, options));
+                {
+                    var attempts = e.GetPayload<PlanCreated>().Attempts;
+                    var hashes = ExtractAttemptApiKeyHashes(e.Payload, attempts.Count);
+                    for (var i = 0; i < attempts.Count; i++)
+                        records.Add(Lead(attempts[i], e.OccurredAt, options, hashes[i]));
                     break;
+                }
                 case JobEventTypes.PlanRejected:
-                    foreach (var u in e.GetPayload<PlanRejected>().Attempts)
-                        records.Add(Lead(u, e.OccurredAt, options));
+                {
+                    var attempts = e.GetPayload<PlanRejected>().Attempts;
+                    var hashes = ExtractAttemptApiKeyHashes(e.Payload, attempts.Count);
+                    for (var i = 0; i < attempts.Count; i++)
+                        records.Add(Lead(attempts[i], e.OccurredAt, options, hashes[i]));
                     break;
+                }
                 case EventTypes.WorkerFinished:
                 {
                     var p = e.GetPayload<WorkerFinished>();
@@ -89,7 +99,8 @@ internal static class UsageCollector
                             if (seq < e.Seq) worker = name;
                     }
                     records.Add(Make(UsageRole.Worker, worker, p.Tokens, p.EstimatedCostUsd, p.DurationMs, e.OccurredAt,
-                        string.Equals(worker, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase), options));
+                        string.Equals(worker, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase), options,
+                        ExtractApiKeyHash(e.Payload)));
                     break;
                 }
                 // The advisor is always Claude on the subscription: it counts as a Claude call.
@@ -98,14 +109,16 @@ internal static class UsageCollector
                     var p = e.GetPayload<AdvisorAnswered>();
                     records.Add(new UsageRecord(UsageRole.Advisor, AdvisorName, false, p.Tokens?.InputTokens ?? 0,
                         p.Tokens?.OutputTokens ?? 0, p.CostUsd ?? 0m, p.DurationMs, e.OccurredAt, true,
-                        p.Tokens?.CachedInputTokens ?? 0, p.Tokens?.CacheWriteInputTokens ?? 0, p.Tokens is not null));
+                        p.Tokens?.CachedInputTokens ?? 0, p.Tokens?.CacheWriteInputTokens ?? 0, p.Tokens is not null,
+                        ExtractApiKeyHash(e.Payload)));
                     break;
                 }
                 case JobEventTypes.RepairFinished:
                 {
                     var p = e.GetPayload<RepairFinished>();
                     var role = p.Rung == 2 ? UsageRole.Escalation : UsageRole.Worker;
-                    records.Add(Make(role, p.Worker, p.Tokens, p.CostUsd, p.DurationMs, e.OccurredAt, p.Rung == 2, options));
+                    records.Add(Make(role, p.Worker, p.Tokens, p.CostUsd, p.DurationMs, e.OccurredAt, p.Rung == 2, options,
+                        ExtractApiKeyHash(e.Payload)));
                     break;
                 }
             }
@@ -134,18 +147,77 @@ internal static class UsageCollector
     }
 
     /// <summary>The lead's provider decides whether it spends money (a dsh lead does), like a worker of that name.</summary>
-    private static UsageRecord Lead(LeadUsage u, DateTimeOffset at, CapatazOptions options)
+    private static UsageRecord Lead(LeadUsage u, DateTimeOffset at, CapatazOptions options, string? apiKeyHash = null)
     {
         var other = IsNonClaudeLead(u);
         var name = !other ? LeadName : IsCodexLead(u) ? CodexLeadName : $"{u.Provider!.ToLowerInvariant()}-lead";
         var money = other && IsMoneyWorker(options, u.Provider!);
         return new(UsageRole.Lead, name, money, u.Tokens?.InputTokens ?? 0, u.Tokens?.OutputTokens ?? 0, u.CostUsd ?? 0m, u.DurationMs, at, !other,
-            u.Tokens?.CachedInputTokens ?? 0, u.Tokens?.CacheWriteInputTokens ?? 0, u.Tokens is not null);
+            u.Tokens?.CachedInputTokens ?? 0, u.Tokens?.CacheWriteInputTokens ?? 0, u.Tokens is not null, apiKeyHash);
     }
 
-    private static UsageRecord Make(UsageRole role, string worker, TokenUsage? tokens, decimal? cost, long durationMs, DateTimeOffset at, bool claudeCall, CapatazOptions options) =>
+    private static UsageRecord Make(UsageRole role, string worker, TokenUsage? tokens, decimal? cost, long durationMs, DateTimeOffset at, bool claudeCall, CapatazOptions options, string? apiKeyHash = null) =>
         new(role, worker, IsMoneyWorker(options, worker), tokens?.InputTokens ?? 0, tokens?.OutputTokens ?? 0, cost ?? 0m, durationMs, at, claudeCall,
-            tokens?.CachedInputTokens ?? 0, tokens?.CacheWriteInputTokens ?? 0, tokens is not null);
+            tokens?.CachedInputTokens ?? 0, tokens?.CacheWriteInputTokens ?? 0, tokens is not null, apiKeyHash);
+
+    /// <summary>Sums <c>CostUsd</c> grouped by <see cref="UsageRecord.ApiKeyHash"/>; records without a hash are excluded.</summary>
+    public static Dictionary<string, decimal> SumByKeyHash(IEnumerable<UsageRecord> records)
+    {
+        var byKey = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in records)
+        {
+            if (string.IsNullOrWhiteSpace(r.ApiKeyHash)) continue;
+            byKey[r.ApiKeyHash] = byKey.GetValueOrDefault(r.ApiKeyHash) + r.CostUsd;
+        }
+        return byKey;
+    }
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement element, string name, out JsonElement value)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            if (element.TryGetProperty(name, out value))
+                return true;
+            foreach (var prop in element.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = prop.Value;
+                    return true;
+                }
+            }
+        }
+        value = default;
+        return false;
+    }
+
+    private static string? ExtractApiKeyHash(JsonElement element)
+    {
+        if (!TryGetPropertyIgnoreCase(element, "apiKeyHash", out var prop) || prop.ValueKind != JsonValueKind.String)
+            return null;
+        var value = prop.GetString();
+        return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    private static string? ExtractNestedApiKeyHash(JsonElement element, string outer, string inner) =>
+        TryGetPropertyIgnoreCase(element, outer, out var outerEl)
+        && TryGetPropertyIgnoreCase(outerEl, inner, out var innerEl)
+            ? ExtractApiKeyHash(innerEl)
+            : null;
+
+    private static string?[] ExtractAttemptApiKeyHashes(JsonElement element, int count)
+    {
+        var hashes = new string?[count];
+        if (count == 0 || !TryGetPropertyIgnoreCase(element, "attempts", out var attemptsEl) || attemptsEl.ValueKind != JsonValueKind.Array)
+            return hashes;
+        var i = 0;
+        foreach (var item in attemptsEl.EnumerateArray())
+        {
+            if (i >= count) break;
+            hashes[i++] = ExtractApiKeyHash(item);
+        }
+        return hashes;
+    }
 
     public static DateTimeOffset MonthStart(DateTimeOffset now) =>
         new(new DateTime(now.UtcDateTime.Year, now.UtcDateTime.Month, 1, 0, 0, 0, DateTimeKind.Utc));
@@ -173,6 +245,23 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
         JobEventTypes.RepairStarted,
         JobEventTypes.JobReviewed,
     ];
+
+    /// <summary>Sums local <c>CostUsd</c> / <c>EstimatedCostUsd</c> grouped by <c>ApiKeyHash</c>; records without a hash are excluded.</summary>
+    public async Task<IReadOnlyDictionary<string, decimal>> GetLocalSpendByKeyHashAsync(
+        DateTimeOffset? from = null,
+        DateTimeOffset? to = null,
+        CancellationToken ct = default)
+    {
+        var start = from ?? DateTimeOffset.MinValue;
+        var end = to ?? DateTimeOffset.MaxValue;
+        var startedStart = start > DateTimeOffset.MinValue.AddDays(2) ? start.AddDays(-2) : DateTimeOffset.MinValue;
+
+        var events = await store.ReadByTypesAsync(UsageCollector.UsageTypes, start, end, ct).ConfigureAwait(false);
+        var started = await store.ReadByTypesAsync([EventTypes.WorkerStarted], startedStart, end, ct).ConfigureAwait(false);
+
+        var usage = UsageCollector.Collect(events, started, options.Value);
+        return UsageCollector.SumByKeyHash(usage);
+    }
 
     public async Task<StatsReport> GetAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
     {

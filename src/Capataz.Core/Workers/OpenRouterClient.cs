@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Capataz.Core.Api;
+using Capataz.Core.Budget;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -60,7 +62,7 @@ public sealed partial class OpenRouterClient(
         if (ResolveApiKey() is not { } apiKey)
             return Failure($"openrouter API key not found in environment variable '{ApiKeyVariable}'", null, started);
 
-        var baseUrl = Clean(o.BaseUrl)?.TrimEnd('/') ?? "https://openrouter.ai/api/v1";
+        var baseUrl = BaseUrl;
         var perAttempt = TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         var total = timeout > TimeSpan.Zero ? timeout : perAttempt;
 
@@ -109,6 +111,49 @@ public sealed partial class OpenRouterClient(
         }
 
         return Failure($"openrouter: no model available; last error: {lastError}", lastModel, started, exhausted: true);
+    }
+
+    /// <summary>Queries <c>GET /key</c> on OpenRouter for the active API key's spend and limits; returns null on missing key, timeout, or error.</summary>
+    public async Task<KeySpendDto?> GetKeyUsageAsync(CancellationToken ct = default)
+    {
+        if (ResolveApiKey() is not { } apiKey)
+            return null;
+
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{BaseUrl}/key");
+            req.Headers.Add("Authorization", $"Bearer {apiKey}");
+
+            using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("data", out var data)
+                || data.ValueKind != JsonValueKind.Object)
+                return null;
+
+            return new KeySpendDto(
+                Provider: "openrouter",
+                KeyHash: ApiKeyFingerprint.Of(apiKey),
+                UsageUsd: GetDecimal(data, "usage"),
+                UsageDailyUsd: GetDecimal(data, "usage_daily"),
+                UsageWeeklyUsd: GetDecimal(data, "usage_weekly"),
+                UsageMonthlyUsd: GetDecimal(data, "usage_monthly"),
+                LimitUsd: GetDecimal(data, "limit"),
+                LimitRemainingUsd: GetDecimal(data, "limit_remaining"),
+                LocalSpentUsd: 0m);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private async Task<Attempt> SendAsync(
@@ -250,6 +295,8 @@ public sealed partial class OpenRouterClient(
         return list;
     }
 
+    private string BaseUrl => Clean(options.Value.OpenRouter.BaseUrl)?.TrimEnd('/') ?? "https://openrouter.ai/api/v1";
+
     private string ApiKeyVariable => Clean(options.Value.OpenRouter.ApiKeyVariable) ?? "OPENROUTER_API_KEY";
 
     private string? ResolveApiKey() => Clean(_env(ApiKeyVariable));
@@ -265,6 +312,11 @@ public sealed partial class OpenRouterClient(
         el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n)
             ? Math.Max(0, n)
             : 0;
+
+    private static decimal? GetDecimal(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDecimal(out var n)
+            ? n
+            : null;
 
     private static string? GetString(JsonElement el, string name) =>
         el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
