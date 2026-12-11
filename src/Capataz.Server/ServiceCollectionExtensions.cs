@@ -60,6 +60,8 @@ public static class ServiceCollectionExtensions
         });
         // The same limit as the task runner: repairs, direct answers and critics run processes outside the queue.
         services.AddSingleton(sp => new ProcessSlots(sp.GetRequiredService<StartupConcurrency>().Value));
+        // Recalculates that limit while running, as the free RAM changes.
+        services.AddSingleton<ConcurrencyMonitor>();
         services.AddSingleton<JobSummaryCache>();
         services.AddSingleton<IEventStore, SqliteEventStore>();
         services.AddSingleton<IQuotaReservations, QuotaReservations>();
@@ -237,7 +239,8 @@ public static class ServiceCollectionExtensions
             return new TaskRunner(
                 sp.GetRequiredService<TaskQueue>(),
                 sp.GetRequiredService<TaskOrchestrator>(),
-                sp.GetRequiredService<StartupConcurrency>().Value,
+                // As many loops as the ceiling; the current limit is enforced by the process slots.
+                Math.Max(1, sp.GetRequiredService<IOptions<CapatazOptions>>().Value.MaxConcurrency),
                 sp.GetRequiredService<ILogger<TaskRunner>>(),
                 sp.GetRequiredService<ProcessSlots>());
         });
@@ -381,6 +384,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<InitializerHostedService>();
         services.AddHostedService<UsageWarmUpHostedService>();
         services.AddHostedService<TaskRunnerHostedService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ConcurrencyMonitor>());
         services.AddHostedService<JobRunnerHostedService>();
         services.AddHostedService<WebhookNotifierService>();
         services.AddHostedService<JobSummaryCacheHostedService>();
@@ -432,7 +436,7 @@ internal sealed class InitializerHostedService(CapatazInitializer initializer) :
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
-/// <summary>The task concurrency decided at startup, shared by the task runner and the process slots.</summary>
+/// <summary>The task concurrency decided at startup: the initial limit of the process slots.</summary>
 internal sealed record StartupConcurrency(int Value);
 
 /// <summary>Creates the job list cache at startup, so it follows the events from the first one.</summary>

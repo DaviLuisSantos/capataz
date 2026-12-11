@@ -50,18 +50,25 @@ public sealed class TaskQueue
         {
             try
             {
-                await _available.WaitAsync(ct).ConfigureAwait(false);
+                await WaitForItemAsync(ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 yield break;
             }
-            string? next;
-            lock (_gate)
-                next = _interactive.Count > 0 ? _interactive.Dequeue() : _batch.Count > 0 ? _batch.Dequeue() : null;
-            if (next is not null)
+            if (TryDequeue() is { } next)
                 yield return next;
         }
+    }
+
+    /// <summary>Claims one queued item without choosing which; follow with <see cref="TryDequeue"/>.</summary>
+    internal Task WaitForItemAsync(CancellationToken ct) => _available.WaitAsync(ct);
+
+    /// <summary>Takes the next id, Interactive before Batch, as of this call.</summary>
+    internal string? TryDequeue()
+    {
+        lock (_gate)
+            return _interactive.Count > 0 ? _interactive.Dequeue() : _batch.Count > 0 ? _batch.Dequeue() : null;
     }
 
     internal bool TryBeginRun(string taskId, out CancellationToken token)
@@ -108,14 +115,16 @@ public sealed class TaskRunner(
     {
         try
         {
-            await foreach (var taskId in queue.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+            while (true)
             {
-                // Buffered ids are still read after a stop is requested: leave them unstarted, so their log stays queued.
+                await queue.WaitForItemAsync(stoppingToken).ConfigureAwait(false);
+                // The id is chosen only once a slot is held, so an Interactive task that arrives while the loops wait
+                // still goes first. A waiting task is still queued and can be cancelled.
+                using var lease = slots is null ? null : await slots.AcquireAsync(stoppingToken).ConfigureAwait(false);
+                // Items can still be claimed after a stop is requested: leave them unstarted, so their log stays queued.
                 if (stoppingToken.IsCancellationRequested)
                     break;
-                // The slot is taken before the task starts: a task waiting for it is still queued and can be cancelled.
-                using var lease = slots is null ? null : await slots.AcquireAsync(stoppingToken).ConfigureAwait(false);
-                if (!queue.TryBeginRun(taskId, out var taskToken))
+                if (queue.TryDequeue() is not { } taskId || !queue.TryBeginRun(taskId, out var taskToken))
                     continue;
                 try
                 {
