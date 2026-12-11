@@ -415,7 +415,8 @@ public sealed class JobScheduler(
                 : await RepairAsync(request, job, outcome, ct).ConfigureAwait(false);
             if (final.Succeeded && !race && !job.Question && !ct.IsCancellationRequested)
                 final = await WaveReviewAsync(request, job, final, subtaskCount(), ct).ConfigureAwait(false);
-            return new Attempt(final, null);
+            // A subtask that even the repair could not fix needs a human: the job says so, so that it can be resumed.
+            return new Attempt(final, null, !final.Succeeded && final.Reason == NeedsHuman ? NeedsHuman : null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

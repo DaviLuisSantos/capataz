@@ -78,6 +78,8 @@ public static class LeadPrompt
 
         // 5. Dynamic signals: everything below changes from job to job.
         sb.AppendLine(DynamicSectionHeader);
+        if (request.ExecutesPlan)
+            AppendPlanExecutionRules(sb);
         if (request.AllowedWorkers is [var only] && string.Equals(only, "dsh", StringComparison.OrdinalIgnoreCase))
         {
             // A cheap worker delivers small, precise steps; larger ones are where it fails.
@@ -87,7 +89,7 @@ public static class LeadPrompt
             sb.AppendLine("- Each step must leave the project compiling once its dependencies are merged, with its own tests when it adds behaviour. Add new types and members before the code that uses them.");
             sb.AppendLine("- In each description, spell out what to do so that no design decision is left to the worker: the files, the types and signatures, the behaviour, and an existing file to follow as an example.");
         }
-        else
+        else if (!request.ExecutesPlan)
         {
             sb.AppendLine("- Use the SMALLEST number of subtasks that makes sense. If the job is small, return exactly ONE subtask.");
         }
@@ -145,5 +147,25 @@ public static class LeadPrompt
             sb.AppendLine(OutOfTurnsInstruction);
         }
         return sb.ToString();
+    }
+
+    /// <summary>Marks the rules of a job that carries out an earlier plan.</summary>
+    public const string PlanExecutionHeader = "This job carries out the plan in the earlier conversation.";
+
+    /// <summary>
+    /// A job that carries out an earlier plan is large by definition, and what makes it slow is a short list of big,
+    /// chained subtasks. These rules replace the effort rules of the stable prefix (kept there for the prompt cache): the
+    /// plan is split in waves over disjoint files, with shared contracts first and the registration files last.
+    /// </summary>
+    private static void AppendPlanExecutionRules(StringBuilder sb)
+    {
+        sb.AppendLine($"- {PlanExecutionHeader} For this job the rules below REPLACE the effort rules above (smallest number of subtasks, up to 6, never split only to parallelize, chained work in one subtask):");
+        sb.AppendLine("  - Cover every step of that plan. Each description names the plan items it carries out; drop none, and say in the summary which one cannot be done and why.");
+        sb.AppendLine("  - Subtasks without dependsOn between them run at the same time. Split by disjoint sets of files so that independent steps run together: aim for waves of up to 5 subtasks and a longest dependsOn chain of 3.");
+        sb.AppendLine("  - A phase of the plan is not a subtask and not a barrier: split each phase by files, and make a later subtask depend only on the subtasks whose results it needs.");
+        sb.AppendLine("  - Wave 0: when several subtasks need the same new type, interface, DTO, schema or signature, ONE first subtask creates only those contracts; the others depend on it and list the names it creates in their decisions.");
+        sb.AppendLine("  - Registration files that several steps would edit (DI setup, routes, project files, DbContext, barrel/index files, lockfiles, migrations, a shared document) belong to ONE subtask, preferably a final integration subtask that depends on the ones it wires up.");
+        sb.AppendLine($"  - Size each subtask for one worker: one coherent change in about 1 to 6 files. Up to {PlanSchema.MaxSubtasks} subtasks.");
+        sb.AppendLine("  - Pick each subtask's worker by its difficulty: boilerplate, DTOs and config go to the cheapest; concurrency, security and delicate integration to a stronger one.");
     }
 }

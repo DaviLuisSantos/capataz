@@ -133,6 +133,8 @@ public sealed record JobState
     /// <summary>The estimated size of the prompt, used to route by context window.</summary>
     public int? PromptTokens { get; init; }
     public bool ReproTest { get; init; }
+    /// <summary>The job carries out an earlier plan: its lead splits it in parallel waves.</summary>
+    public bool ExecutesPlan { get; init; }
     /// <summary>The job ran a read-only scout before its subtasks.</summary>
     public bool Scout { get; init; }
     /// <summary>What each scout run reported.</summary>
@@ -543,6 +545,7 @@ public static class JobProjection
             Repro = repro,
             PromptTokens = created.PromptTokens,
             ReproTest = created.ReproTest,
+            ExecutesPlan = created.ExecutesPlan,
             Scout = created.Scout,
             Scouts = scouts,
             WaveReviews = waveReviews,

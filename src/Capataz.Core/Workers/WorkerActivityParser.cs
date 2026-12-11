@@ -42,7 +42,8 @@ public sealed class WorkerActivityParser
                         tool,
                         GetString(input, "file_path") ?? GetString(input, "pattern") ?? FirstLine(GetString(input, "command")),
                         GetString(input, "path"),
-                        GetString(input, "description"));
+                        GetString(input, "description"),
+                        Fingerprint(input));
                 case "item.started" when root.TryGetProperty("item", out var codexItem):
                     return FromCodexItem(codexItem, "command_execution", "file_change");
                 case "assistant":
@@ -75,7 +76,8 @@ public sealed class WorkerActivityParser
                     path = GetString(change, "path");
                     break;
                 }
-            return new WorkerActivity(_step, "file_change", path, null, null);
+            return new WorkerActivity(_step, "file_change", path, null, null,
+                item.TryGetProperty("changes", out var all) ? Fingerprint(all) : null);
         }
         return null;
     }
@@ -95,7 +97,8 @@ public sealed class WorkerActivityParser
                 name,
                 GetString(input, "file_path") ?? GetString(input, "pattern") ?? FirstLine(GetString(input, "command")),
                 GetString(input, "path"),
-                GetString(input, "description"));
+                GetString(input, "description"),
+                Fingerprint(input));
         }
         return null;
     }
@@ -125,7 +128,7 @@ public sealed class WorkerActivityParser
             _lastAgyTool = tool;
             _lastAgyTarget = target;
         }
-        return new WorkerActivity(step, tool, target, null, GetString(parameters, "description"));
+        return new WorkerActivity(step, tool, target, null, GetString(parameters, "description"), Fingerprint(parameters));
     }
 
     private int? _lastAgyIndex;
@@ -141,6 +144,15 @@ public sealed class WorkerActivityParser
         // Never cut a surrogate pair in half.
         var length = char.IsHighSurrogate(line[MaxCommandLength - 1]) ? MaxCommandLength - 1 : MaxCommandLength;
         return line[..length];
+    }
+
+    /// <summary>A short hash of a tool input; null when there is none.</summary>
+    internal static string? Fingerprint(JsonElement input)
+    {
+        if (input.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+            return null;
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input.GetRawText()));
+        return Convert.ToHexStringLower(hash)[..16];
     }
 
     private static string? GetString(JsonElement el, string name) =>

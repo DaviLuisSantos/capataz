@@ -289,7 +289,8 @@ public sealed class JobRunner(
         var workersTask = LeadWorkersAsync(job, ct);
         var cacheKey = PlanCache.Key(
             leadPrompt, job.BaseCommit, job.AllowedWorkers, lead.Name, LeadModel(options.Value, lead.Name),
-            job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath));
+            job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath),
+            job.ExecutesPlan);
         if (await ReusedPlanAsync(jobId, cacheKey, workersTask, ct).ConfigureAwait(false) is { } reused)
             return reused;
         var mapTask = RepoMapAsync(job, ct);
@@ -392,7 +393,8 @@ public sealed class JobRunner(
                         OnLine: onLine, Memory: memoryBlock, OutOfTurns: outOfTurns, Explorer: explorerHandoff,
                         ProtectedPaths: ProtectedFiles.Describe(ProtectedFiles.For(options.Value.ProtectedFiles, job.Prompt)),
                         SingleShot: singleShot,
-                        WebResearch: webResearch),
+                        WebResearch: webResearch,
+                        ExecutesPlan: job.ExecutesPlan),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

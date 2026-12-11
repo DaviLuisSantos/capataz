@@ -91,7 +91,8 @@ public sealed record JobCreated(
     bool Scout = false,
     PairedRun? Paired = null,
     bool Duel = false,
-    ExplorerTrial? ExplorerTrial = null);
+    ExplorerTrial? ExplorerTrial = null,
+    bool ExecutesPlan = false);
 
 public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
 
