@@ -706,6 +706,12 @@ public sealed class RouterOptions
     public double PaceCeilingPercent { get; set; } = 95;
 
     /// <summary>
+    /// Real remaining quota (100 − used, not paced) under which a worker is left out whatever the pace credit says: a
+    /// window at 92% with two days to go has to last two days, and a run would die half-way when it runs out. 0 = off.
+    /// </summary>
+    public double MinRemainingPercent { get; set; } = 10;
+
+    /// <summary>
     /// The rule advisor puts a subscription worker whose quota is going unused (well under the pace of every one of its
     /// windows) ahead of the pay-per-use workers.
     /// </summary>
