@@ -63,6 +63,30 @@ public class RoutingSelectorTests
         new(action, "repo", candidates);
 
     [Fact]
+    public async Task Plan_penalty_is_priced_by_the_lead_not_by_the_worker()
+    {
+        var claudeLead = new CapatazOptions();
+        claudeLead.Lead.Provider = "claude";
+        var geminiLead = new CapatazOptions();
+        geminiLead.Lead.Provider = "gemini";
+
+        async Task<RouteScoreBreakdown> DshUnder(CapatazOptions options) =>
+            (await Selector(new Catalog([WorkerDefaults.Resolve("dsh", options)]), options: options)
+                .SelectAsync(Request(RouteAction.Subtask, "dsh"), CancellationToken.None)).Ranked[0];
+
+        var underClaude = await DshUnder(claudeLead);
+        var underGemini = await DshUnder(geminiLead);
+
+        // dsh pays money (its own λ), but its plan is made by the lead: claude unread is the base price, gemini pays money.
+        var md = claudeLead.Router.Multidimensional;
+        Assert.Equal(md.BaseShadowPrice * ProviderRanking.LeadPlanPenalty / 100.0, underClaude.PlanPenalty, 6);
+        Assert.NotEqual(underClaude.ShadowPrice * ProviderRanking.LeadPlanPenalty / 100.0, underClaude.PlanPenalty, 6);
+        Assert.Equal(underGemini.ShadowPrice * ProviderRanking.LeadPlanPenalty / 100.0, underGemini.PlanPenalty, 6);
+        Assert.Equal(underClaude.TotalScore + underClaude.PlanPenalty,
+            underClaude.QualityEstimate - underClaude.ShadowPrice * underClaude.EffectiveCost, 6);
+    }
+
+    [Fact]
     public void Quality_prior_takes_the_longest_part_of_the_model_then_the_worker_default()
     {
         var md = new MultidimensionalRoutingOptions();
@@ -234,9 +258,12 @@ public class RoutingSelectorTests
         var withPenalty = planned.Ranked.Single(r => r.Candidate.Model == "deepseek-flash");
         var withoutPenalty = skipped.Ranked.Single(r => r.Candidate.Model == "deepseek-flash");
         var asPlan = plan.Ranked.Single(r => r.Candidate.Model == "deepseek-flash");
-        Assert.Equal(ProviderRanking.LeadPlanPenalty / 100.0, withPenalty.EffectiveCost - withoutPenalty.EffectiveCost, 6);
-        Assert.Equal(withoutPenalty.EffectiveCost, asPlan.EffectiveCost, 6);
-        Assert.True(withPenalty.TotalScore < withoutPenalty.TotalScore);
+        // The plan is a separate charge (priced by the lead); the worker's own cost does not change.
+        Assert.Equal(withoutPenalty.EffectiveCost, withPenalty.EffectiveCost, 6);
+        Assert.True(withPenalty.PlanPenalty > 0);
+        Assert.Equal(0, withoutPenalty.PlanPenalty);
+        Assert.Equal(0, asPlan.PlanPenalty);
+        Assert.Equal(withPenalty.PlanPenalty, withoutPenalty.TotalScore - withPenalty.TotalScore, 6);
     }
 
     [Fact]
