@@ -1,7 +1,9 @@
 using System.Globalization;
-using Capataz.Core.Budget;
 using Capataz.Core;
+using Capataz.Core.Api;
+using Capataz.Core.Budget;
 using Capataz.Core.Stats;
+using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Server;
@@ -12,6 +14,7 @@ public static class StatsEndpoints
     {
         app.MapGet("/stats", GetStatsAsync);
         app.MapGet("/stats/advisor", GetAdvisorAsync);
+        app.MapGet("/stats/key-spend", GetKeySpendAsync);
         app.MapGet("/paired/candidates", (string? name, IPairedReportService paired, CancellationToken ct) =>
             paired.CandidatesAsync(string.IsNullOrWhiteSpace(name) ? "conjunto" : name.Trim(), ct));
         app.MapGet("/paired/{set}", (string set, IPairedReportService paired, CancellationToken ct) => paired.GetAsync(set, ct));
@@ -94,6 +97,49 @@ public static class StatsEndpoints
 
     private static async Task<IResult> GetAntigravityUsageAsync(AntigravityUsageReader usage, CancellationToken ct) =>
         Results.Ok(await usage.GetAsync(ct));
+
+    private static async Task<IResult> GetKeySpendAsync(
+        IStatsService stats,
+        IOptions<CapatazOptions> options,
+        IOpenRouterClient? openRouter = null,
+        CancellationToken ct = default)
+    {
+        var varName = options.Value.OpenRouter.ApiKeyVariable;
+        var apiKey = string.IsNullOrWhiteSpace(varName) ? null : Environment.GetEnvironmentVariable(varName);
+        var configuredHash = ApiKeyFingerprint.Of(apiKey);
+
+        var localByHash = stats is StatsService statsService
+            ? await statsService.GetLocalSpendByKeyHashAsync(ct: ct).ConfigureAwait(false)
+            : new Dictionary<string, decimal>();
+
+        var remote = openRouter is OpenRouterClient client
+            ? await client.GetKeyUsageAsync(ct).ConfigureAwait(false)
+            : null;
+
+        var items = new List<KeySpendDto>();
+        if (remote is not null)
+        {
+            var localSpent = !string.IsNullOrEmpty(remote.KeyHash)
+                ? localByHash.GetValueOrDefault(remote.KeyHash)
+                : 0m;
+            items.Add(remote with { LocalSpentUsd = localSpent });
+        }
+        else if (!string.IsNullOrEmpty(configuredHash))
+        {
+            items.Add(new KeySpendDto(
+                Provider: "openrouter",
+                KeyHash: configuredHash,
+                UsageUsd: null,
+                UsageDailyUsd: null,
+                UsageWeeklyUsd: null,
+                UsageMonthlyUsd: null,
+                LimitUsd: null,
+                LimitRemainingUsd: null,
+                LocalSpentUsd: localByHash.GetValueOrDefault(configuredHash)));
+        }
+
+        return Results.Ok(items);
+    }
 
     private static bool TryParse(string? raw, DateTimeOffset fallback, out DateTimeOffset value)
     {
