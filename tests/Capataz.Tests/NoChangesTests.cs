@@ -48,6 +48,29 @@ public class NoChangesTests
         Assert.Equal(CapatazTaskStatus.Failed, TaskProjection.Fold(events)!.Status);
     }
 
+    [Fact]
+    public async Task Subtask_that_says_why_it_changed_nothing_succeeds_without_a_repair()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2,
+            new FakeWorkerOptions
+            {
+                Name = "fake-explains", MakeChanges = false,
+                FinalMessage = "The loop detector compares the tool input.\n\nSTATUS: no_change - the request was a question",
+            });
+        var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "exit 1");
+
+        var result = await h.Scheduler.RunAsync(jobId, new Plan([S("A", "fake-explains")]), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.True(result.Succeeded);
+        Assert.Empty(h.Repair.Calls);
+        var events = await h.SubtaskEventsAsync(jobId, "A");
+        Assert.DoesNotContain(events, e => e.Type is EventTypes.TaskFailed or EventTypes.VerifyStarted);
+        var completed = events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>();
+        Assert.True(completed.NoChanges);
+        Assert.Equal($"{WorkerFailures.NoChangesWarning}: the request was a question", completed.Warning);
+    }
+
     [Theory]
     [InlineData("", 0, "Worker finished without changing any file.")]
     [InlineData("It broke.", 1, "Worker exited with code 1 without changing any file.")]

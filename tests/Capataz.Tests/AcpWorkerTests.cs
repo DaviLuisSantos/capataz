@@ -133,6 +133,69 @@ public class AcpWorkerTests
         Assert.Equal("hello.txt", seenActivities[0].Target);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task A_refused_read_outside_the_worktree_fails_the_run_only_without_an_answer(bool answers, bool fails)
+    {
+        using var dir = new TempDir("capataz-acp-denied");
+        var outside = Path.Combine(Path.GetTempPath(), "capataz-data", "health.json").Replace("\\", "\\\\");
+        var scriptPath = Path.Combine(dir.Path, "acp.mjs");
+        await File.WriteAllTextAsync(scriptPath, $$"""
+            import readline from 'node:readline';
+            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+            const out = (o) => console.log(JSON.stringify(o));
+            let promptId = null;
+            rl.on('line', (line) => {
+              if (!line.trim()) return;
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') out({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
+              else if (msg.method === 'session/new') out({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-1' } });
+              else if (msg.method === 'session/prompt') {
+                promptId = msg.id;
+                out({ jsonrpc: '2.0', id: 7, method: 'session/request_permission', params: {
+                  options: [{ optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }],
+                  toolCall: { title: 'ReadFile', locations: [{ path: '{{outside}}' }] } } });
+              } else if (msg.id === 7) {
+                if ({{(answers ? "true" : "false")}})
+                  out({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Answered without it.' } } } });
+                out({ jsonrpc: '2.0', id: promptId, result: { stopReason: 'end_turn' } });
+                process.exit(0);
+              }
+            });
+            """);
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "fake-acp.cmd");
+            await File.WriteAllTextAsync(exe, "@echo off\r\nnode \"%~dp0acp.mjs\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "fake-acp.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\nexec node \"$(dirname \"$0\")/acp.mjs\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        var work = Path.Combine(dir.Path, "work");
+        Directory.CreateDirectory(work);
+        var lines = new List<OutputLine>();
+
+        var result = await new AcpWorker("fake", new AcpWorkerOptions { Executable = exe }).RunAsync(
+            work, "Check the health", TimeSpan.FromSeconds(20),
+            line => { lock (lines) lines.Add(line); return ValueTask.CompletedTask; }, CancellationToken.None);
+
+        var logged = Assert.Single(lines, l => l.Text.StartsWith("[capataz] permission refused", StringComparison.Ordinal));
+        Assert.Contains("ReadFile", logged.Text);
+        Assert.Contains("health.json", logged.Text);
+        if (fails)
+            Assert.Contains("health.json", result.FailureReason);
+        else
+        {
+            Assert.Null(result.FailureReason);
+            Assert.Equal("Answered without it.", result.FinalMessage);
+        }
+    }
+
     private static Task<WorkerResult> RunAgentAsync(string exe, string dir, string prompt, AcpWorkerOptions? options = null, WorkerSettings? settings = null)
     {
         var worker = new AcpWorker("fake", options ?? new AcpWorkerOptions { Executable = exe });

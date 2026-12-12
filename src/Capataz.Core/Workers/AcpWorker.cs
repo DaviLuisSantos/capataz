@@ -143,7 +143,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 timedOut,
                 cancelled,
                 elapsed,
-                FailureReason: state.DeniedReason,
+                FailureReason: state.FailureReason(msg.Length > 0),
                 ErrorTail: errText));
         }
         finally
@@ -164,7 +164,22 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
     private sealed class RunState
     {
         public StringBuilder FinalMessage { get; private set; } = new();
+        /// <summary>Why the prompt itself failed (an error answer to <c>session/prompt</c>).</summary>
+        public string? PromptError { get; set; }
+
+        /// <summary>The first permission request this run refused, with the tool and path it was for.</summary>
         public string? DeniedReason { get; set; }
+
+        /// <summary>An edit the agent asked for during a read-only task: it misread the task, whatever it answers.</summary>
+        public string? ReadOnlyEditDenied { get; set; }
+
+        /// <summary>
+        /// A refused permission (a path outside the worktree, an unsafe command) fails the run only when the agent then
+        /// delivered nothing: the refused action did not happen, and an agent that went on and finished the prompt
+        /// with an answer has a result to judge. An edit asked for during a read-only task always fails it.
+        /// </summary>
+        public string? FailureReason(bool answered) =>
+            PromptError ?? ReadOnlyEditDenied ?? (PromptAnswered && answered ? null : DeniedReason);
         public TokenUsage? Tokens { get; set; }
 
         /// <summary>The agent answered <c>session/prompt</c>, so its process is in a clean state for another session.</summary>
@@ -174,6 +189,8 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         {
             FinalMessage = new StringBuilder();
             DeniedReason = null;
+            ReadOnlyEditDenied = null;
+            PromptError = null;
             Tokens = null;
             PromptAnswered = false;
         }
@@ -385,7 +402,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
             else if (pr.TryGetProperty("error", out var perr))
             {
                 state.PromptAnswered = true;
-                state.DeniedReason ??= $"ACP prompt error: {perr.GetRawText()}";
+                state.PromptError ??= $"ACP prompt error: {perr.GetRawText()}";
             }
         }
 
@@ -564,9 +581,14 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 {
                     var (allow, optionId) = DecidePermission(@params, realWorkDir, readOnly);
                     if (!allow)
-                        state.DeniedReason ??= readOnly && IsEditRequest(@params)
-                            ? "ACP worker asked to change a file during a read-only task."
-                            : "ACP worker requested permission outside worktree or unsafe command.";
+                    {
+                        var denied = DescribeDenial(@params, readOnly);
+                        state.DeniedReason ??= denied;
+                        if (readOnly && IsEditRequest(@params))
+                            state.ReadOnlyEditDenied ??= denied;
+                        // Logged even when the run goes on to deliver: the log says what was refused.
+                        await onProgress(new OutputLine(OutputStream.StdErr, $"[capataz] permission refused: {denied}")).ConfigureAwait(false);
+                    }
                     await connection.SendAsync(new
                     {
                         jsonrpc = "2.0",
@@ -757,6 +779,40 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         }
 
         return full;
+    }
+
+    /// <summary>The reason of a refused permission request, naming the tool and the path or command it was for.</summary>
+    public static string DescribeDenial(JsonElement @params, bool readOnly)
+    {
+        var why = readOnly && IsEditRequest(@params)
+            ? "ACP worker asked to change a file during a read-only task"
+            : "ACP worker requested permission outside worktree or unsafe command";
+        string? tool = null, target = null;
+        if (@params.ValueKind == JsonValueKind.Object && @params.TryGetProperty("toolCall", out var call)
+            && call.ValueKind == JsonValueKind.Object)
+        {
+            tool = Text(call, "title") ?? Text(call, "kind");
+            if (call.TryGetProperty("locations", out var locs) && locs.ValueKind == JsonValueKind.Array)
+                foreach (var loc in locs.EnumerateArray())
+                    if ((target = Text(loc, "path")) is not null)
+                        break;
+            if (target is null && call.TryGetProperty("rawInput", out var raw) && raw.ValueKind == JsonValueKind.Object)
+                target = Text(raw, "file_path") ?? Text(raw, "path") ?? Text(raw, "command");
+        }
+        var what = (tool, target) switch
+        {
+            (null, null) => null,
+            (not null, null) => tool,
+            (null, not null) => target,
+            _ => $"{tool} {target}",
+        };
+        if (what is { Length: > 200 })
+            what = what[..200] + "...";
+        return what is null ? why + "." : $"{why}: {what}";
+
+        static string? Text(JsonElement el, string name) =>
+            el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+            && v.GetString() is { Length: > 0 } t ? t : null;
     }
 
     /// <param name="readOnly">A read-only task: requests to edit, delete or move files are rejected as well.</param>
