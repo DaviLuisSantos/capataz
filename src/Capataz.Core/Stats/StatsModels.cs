@@ -15,6 +15,8 @@ public sealed record Totals(
 
 public sealed record WorkerStats(string Worker, bool Paid, Totals Totals);
 
+public sealed record ProviderStats(string Provider, bool Paid, Totals Totals);
+
 /// <summary>Date is yyyy-MM-dd (UTC).</summary>
 public sealed record DayStats(string Date, Totals Totals, int Jobs);
 
@@ -52,7 +54,8 @@ public sealed record StatsReport(
     IReadOnlyList<DayStats> ByDay,
     LeadStats? Lead = null,
     RouteStats? Routes = null,
-    ReviewStats? Reviews = null);
+    ReviewStats? Reviews = null,
+    IReadOnlyList<ProviderStats>? ByProvider = null);
 
 public interface IStatsService
 {
