@@ -26,6 +26,16 @@ public class OpenCodeWorkerTests
         process.stdin.on('end', () => {
           const log = (service, status) => console.error('ERROR 2026-12-11T15:33:54 +1ms service=' + service +
             ' error={"statusCode":' + status + ',"requestBodyValues":"secret prompt"}');
+          // The log format of OpenCode 1.19: no service and no status.
+          const limited = () => console.error('timestamp=2026-12-12T11:10:25.149Z level=ERROR run=5f43007a message="stream error"' +
+            ' providerID=openrouter modelID=google/gemma:free agent=build error.error="AI_APICallError: [Google AI Studio]' +
+            ' google/gemma:free is temporarily rate-limited upstream. Please retry shortly"');
+          if (model.includes('stuck119')) {
+            for (let i = 0; i < 3; i++) limited();
+            setInterval(() => {}, 1000);
+            return;
+          }
+          if (model.includes('recovers119')) limited();
           if (model.includes('retrying')) {
             // OpenCode on a 429: logs it, retries and never exits.
             for (let i = 0; i < 3; i++) log('llm providerID=openrouter', 429);
@@ -45,7 +55,7 @@ public class OpenCodeWorkerTests
             log('mcp key=ai-memory', 500);
             console.log('plain progress line');
             out('step_start', {});
-            out('text', { text: JSON.stringify({ args, input, key: process.env.OPENROUTER_API_KEY }) });
+            out('text', { text: JSON.stringify({ args, input, key: process.env.OPENROUTER_API_KEY, db: process.env.OPENCODE_DB }) });
             out('step_finish', { reason: 'stop', cost: 0,
               tokens: { total: 1250, input: 400, output: 150, reasoning: 50, cache: { write: 50, read: 600 } } });
           }
@@ -135,6 +145,49 @@ public class OpenCodeWorkerTests
         Assert.False(result.Cancelled);
         Assert.False(result.TimedOut);
         Assert.Equal(new[] { "openrouter/a/retrying:free", "openrouter/c/good:free" }, Calls(dir.Path));
+    }
+
+    [Fact]
+    public async Task A_retry_that_works_in_the_119_log_format_is_a_success()
+    {
+        using var dir = new TempDir("capataz-opencode-recovers");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var lines = new List<OutputLine>();
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/recovers119:free", "openrouter/c/good:free"), dir.Path, lines: lines);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Null(result.FailureReason);
+        Assert.Single(Calls(dir.Path));
+        Assert.DoesNotContain(lines, l => l.Text.Contains("level=ERROR"));
+    }
+
+    [Fact]
+    public async Task A_model_stuck_on_a_rate_limit_in_the_119_log_format_hands_over()
+    {
+        using var dir = new TempDir("capataz-opencode-stuck");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/stuck119:free", "openrouter/c/good:free"), dir.Path);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(new[] { "openrouter/a/stuck119:free", "openrouter/c/good:free" }, Calls(dir.Path));
+    }
+
+    /// <summary>The user's own OpenCode database may belong to another version, which makes the CLI fail at startup.</summary>
+    [Fact]
+    public async Task It_runs_on_its_own_database()
+    {
+        using var dir = new TempDir("capataz-opencode-db");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var db = Path.Combine(dir.Path, "data", "opencode.db");
+        var worker = new OpenCodeWorker(new OpenCodeOptions { Executable = exe, Models = ["openrouter/c/good:free"] },
+            environment: _ => "test-key", databasePath: db);
+
+        var result = await RunAsync(worker, dir.Path);
+
+        Assert.Equal(db, JsonDocument.Parse(result.FinalMessage!).RootElement.GetProperty("db").GetString());
+        Assert.True(Directory.Exists(Path.GetDirectoryName(db)));
     }
 
     [Fact]

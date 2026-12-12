@@ -56,12 +56,16 @@ var builder = WebApplication.CreateBuilder(serverArgs);
 var dataDirectory = builder.Configuration[$"{CapatazOptions.Section}:{nameof(CapatazOptions.DataDirectory)}"] ?? DataPaths.DefaultRoot();
 // The detected layer sits between them: it switches off what this machine lacks (Ollama down, no key, no executable).
 // An empty base (test hosts) has nothing to switch off, so nothing is probed.
+IReadOnlyList<string> importedKeys = [];
 var capabilities = new MachineCapabilities(true, true, true, null, null, new Dictionary<string, string>());
 var (mergedConfig, configLayers) = LayeredConfig.Build(dataDirectory, (baseLayer, machineLayer) =>
 {
     if (baseLayer.Count == 0)
         return new System.Text.Json.Nodes.JsonObject();
-    capabilities = CapabilityProbe.ProbeLocal(ConfigLayers.Merge(baseLayer, machineLayer));
+    var layers = ConfigLayers.Merge(baseLayer, machineLayer);
+    // A key saved after the desktop (or terminal) that starts this server was opened is not in the inherited environment.
+    importedKeys = UserEnvironment.ImportApiKeys(layers);
+    capabilities = CapabilityProbe.ProbeLocal(layers);
     return DetectedLayer.Build(baseLayer, machineLayer, capabilities);
 });
 builder.Configuration.AddJsonStream(mergedConfig);
@@ -103,6 +107,12 @@ var app = builder.Build();
 
 if (configLayers.BaseSource.Error is { } baseError)
     app.Logger.LogWarning("Base config ({Origin}): {Error}", configLayers.BaseSource.Origin, baseError);
+
+if (importedKeys.Count > 0)
+    app.Logger.LogInformation("Read from the user's saved environment variables: {Names}", string.Join(", ", importedKeys));
+// What the detected layer switched off: without this a missing worker just never shows up.
+foreach (var (name, note) in capabilities.Notes)
+    app.Logger.LogWarning("{Name} is off on this machine: {Note}", name, note);
 
 if (!string.IsNullOrWhiteSpace(remoteListen))
 {

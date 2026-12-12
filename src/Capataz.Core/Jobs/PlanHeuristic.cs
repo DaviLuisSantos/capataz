@@ -34,6 +34,29 @@ public static partial class PlanHeuristic
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DependencyRequest();
 
+    // Work a small free model tends to get wrong, matched against lower-case text without accents.
+    [GeneratedRegex(@"\b(?:pes+quis|research|investig|analis|analy[sz]|benchmark|concorren|concurren|race condition|deadlock|"
+        + @"seguranca|security|vulnerab|performance|desempenho|otimiz|optimi[sz]|algorit|reescrev|rewrite|redesign|redesenh|"
+        + @"reestrutur|restructur|intermiten|flaky|root cause|causa raiz)|\b(?:planos?|plans?|issues?)\b|(?<![\w&])#\d+\b")]
+    private static partial Regex HardWork();
+
+    // A follow-up that only points at the conversation: how hard it is cannot be told from the prompt.
+    [GeneratedRegex(@"\b(?:isso|isto|disso|nisso|aquilo|it|this|that|go ahead|continu[ea]r?|prossiga|prosseguir|execut[ea]r?)\b")]
+    private static partial Regex RefersBack();
+
+    /// <summary>
+    /// Whether a small free model should manage the task: one short action (<see cref="ShouldSkipPlan"/>), no new
+    /// dependency, no sign of harder work (research, analysis, concurrency, security, an issue...) and, inside a
+    /// conversation, a prompt that says by itself what to do.
+    /// </summary>
+    public static bool IsSimple(string? prompt, bool inConversation = false)
+    {
+        if (!ShouldSkipPlan(prompt ?? "", out _) || AddsDependency(prompt))
+            return false;
+        var plain = PlainText.Fold(prompt!);
+        return !HardWork().IsMatch(plain) && !(inConversation && RefersBack().IsMatch(plain));
+    }
+
     /// <summary>
     /// Whether the prompt asks to add or install a package (npm i, dotnet add package, pip install, "adicionar
     /// dependência", "add the X library"...): a new dependency is a change the plan-skip signals never skip.

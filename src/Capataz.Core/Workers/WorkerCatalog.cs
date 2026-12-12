@@ -7,11 +7,12 @@ namespace Capataz.Core.Workers;
 
 public enum WorkerBilling { Money, Subscription }
 
-/// <summary>Direct: never part of a plan. CheapRepair: may be rung 1. AnswersInPlace: answers in the repository folder.</summary>
+/// <summary>Direct: never part of a plan. CheapRepair: may be rung 1. AnswersInPlace: answers in the repository folder.
+/// SimpleOnly: a free or small model, preferred for simple tasks and the last choice for the others.</summary>
 public sealed record WorkerEntry(string Name, string Description, WorkerBilling Billing, bool Shell, bool Network,
     IReadOnlyList<string> Models, IReadOnlyList<string> Efforts, int CostRank, string? QuotaSource,
     bool NeedsPlan, bool Direct, bool CheapRepair, bool AnswersInPlace, string? QuotaScope = null,
-    string? ModelFamily = null, int? MaxContextTokens = null, bool Enabled = true);
+    string? ModelFamily = null, int? MaxContextTokens = null, bool Enabled = true, bool SimpleOnly = false);
 
 public sealed record WorkerExclusion(string Name, string Reason);
 
@@ -89,7 +90,7 @@ public static class WorkerDefaults
         // Models, family, context window and enablement follow Capataz:OpenCode (see Resolve).
         new(OpenCodeWorker.WorkerName, "OpenCode CLI over free OpenRouter models. For simple changes. Has a shell and network.",
             WorkerBilling.Subscription, Shell: true, Network: true, Models: [], Efforts: [], CostRank: 12, QuotaSource: "opencode",
-            NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: true),
+            NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: true, SimpleOnly: true),
         // Billed per use in AI credits since Jun/2026; the model family follows Capataz:Copilot:Model (see Resolve).
         new(CopilotWorker.WorkerName, "GitHub Copilot CLI (pay per use in AI credits since Jun/2026). For ordinary changes. Has a shell.",
             WorkerBilling.Money, Shell: true, Network: true, Models: [], Efforts: [], CostRank: 25, QuotaSource: null,
@@ -156,6 +157,7 @@ public static class WorkerDefaults
                 ?? entry.ModelFamily,
             MaxContextTokens = o.MaxContextTokens ?? entry.MaxContextTokens,
             Enabled = o.Enabled ?? entry.Enabled,
+            SimpleOnly = o.SimpleOnly ?? entry.SimpleOnly,
         };
     }
 
