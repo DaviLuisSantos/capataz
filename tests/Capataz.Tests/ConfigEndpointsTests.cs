@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -131,6 +132,35 @@ public class ConfigEndpointsTests
         Assert.Equal("x", routerModel.GetProperty("machine").GetString());
         Assert.Equal("gemini-3.8-flash", routerModel.GetProperty("base").GetString());
         Assert.True(view.GetProperty("pendingRestart").GetBoolean());
+    }
+
+    private static IConfiguration Memory(params (string Key, string Value)[] values) =>
+        new ConfigurationBuilder().AddInMemoryCollection(values.ToDictionary(v => v.Key, v => (string?)v.Value)).Build();
+
+    [Fact]
+    public async Task Get_effective_reports_origin_per_layer_and_hides_secrets()
+    {
+        var sources = new StartupSources(
+            Memory(("Capataz:Gemini:Model", "from-env"), ("Capataz:Ollama:BaseUrl", "http://env"), ("PATH", "/bin"),
+                ("Capataz:Webhooks:Token", "env-secret")),
+            Memory(("Capataz:Ollama:BaseUrl", "http://cli")));
+        using var host = new Host(configureServices: s => s.AddSingleton(sources));
+
+        var response = await host.Client.GetAsync("/config/effective");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(CapatazJson.Options);
+        var entries = body.GetProperty("entries").EnumerateArray().ToList();
+        JsonElement Entry(string path) => entries.First(e => string.Equals(e.GetProperty("path").GetString(), path, StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal("cli", Entry("Capataz:Ollama:BaseUrl").GetProperty("origin").GetString());
+        Assert.Equal("http://cli", Entry("Capataz:Ollama:BaseUrl").GetProperty("value").GetString());
+        Assert.Equal("env", Entry("Capataz:Gemini:Model").GetProperty("origin").GetString());
+        Assert.Equal("base", Entry("Capataz:Gemini:RouterModel").GetProperty("origin").GetString());
+        Assert.Equal("code", Entry("Capataz:Lead:Provider").GetProperty("origin").GetString());
+        Assert.Equal("***", Entry("Capataz:Webhooks:Token").GetProperty("value").GetString());
+        Assert.DoesNotContain(entries, e => e.GetProperty("path").GetString() == "PATH");
+        Assert.DoesNotContain("env-secret", await response.Content.ReadAsStringAsync());
+        Assert.Equal("override", body.GetProperty("baseSource").GetProperty("origin").GetString());
     }
 
     [Fact]

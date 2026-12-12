@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Capataz.Core;
 using Capataz.Core.Config;
+using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 using Microsoft.Extensions.Configuration;
 
@@ -263,11 +264,20 @@ public class BaseConfigTests
         Assert.Equal("gemini-4-hydrogen", options.Gemini.CriticModel);
         Assert.Equal(24576, options.Ollama.NumCtx);
         Assert.Equal("claude-sonnet-5-5-low", options.Antigravity.Profiles["agy-claude"].Model);
-        Assert.Equal(50, options.Antigravity.Profiles["agy-claude"].CostRank);
+        Assert.Equal(40, options.Antigravity.Profiles["agy-gemini"].CostRank);
         Assert.False(options.Workers["codex"].Enabled);
-        Assert.True(options.Workers["gemini"].Enabled);
         Assert.False(options.Workers["claude"].Direct);
-        Assert.Equal(5, options.Workers["opencode"].CostRank);
+        // What the base leaves out comes from the code, and the resolved workers are what they were before.
+        Assert.True(options.Gemini.Enabled);
+        Assert.True(WorkerDefaults.Resolve("gemini", options).Enabled);
+        Assert.Equal(10, WorkerDefaults.Resolve("gemini", options).CostRank);
+        Assert.Equal(5, WorkerDefaults.Resolve("opencode", options).CostRank);
+        Assert.Equal(90, WorkerDefaults.Resolve("claude", options).CostRank);
+        Assert.Equal(50, WorkerDefaults.Resolve("agy-claude", options).CostRank);
+        Assert.Equal(40, WorkerDefaults.Resolve("agy-gemini", options).CostRank);
+        Assert.True(options.Antigravity.Profiles["agy-claude"].Enabled);
+        Assert.Equal("shadow", options.Router.Multidimensional.Mode);
+        Assert.True(options.Router.PreferIdleSubscription);
         Assert.Equal(new[] { "ollama", "openrouter" }, options.Memory.Providers);
         Assert.Equal(150, options.Budget.ClaudeCallsPerWeek);
         Assert.Null(options.Budget.MonthlyMoneyUsd);

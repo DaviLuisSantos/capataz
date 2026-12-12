@@ -80,7 +80,7 @@ public static class WorkerDefaults
             WorkerBilling.Money, Shell: true, Network: false, Models: ["deepseek-flash", "deepseek-v4-pro"], Efforts: [], CostRank: 10, QuotaSource: null,
             NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "deepseek", MaxContextTokens: 1_000_000),
         new("gemini", "Gemini REST API with tool calling. Cheap, has a shell and network.",
-            WorkerBilling.Money, Shell: true, Network: true, Models: ["gemini-4-hydrogen", "gemini-4-carbon"], Efforts: [], CostRank: 15, QuotaSource: null,
+            WorkerBilling.Money, Shell: true, Network: true, Models: ["gemini-4-hydrogen", "gemini-4-carbon"], Efforts: [], CostRank: 10, QuotaSource: null,
             NeedsPlan: false, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "google", MaxContextTokens: 1_000_000),
         // Models checked on a ChatGPT account with codex-cli 0.169 (Dec/2026): the current fast one first, then the
         // balanced one for harder work. Override with Workers:codex:Models when the account offers others.
@@ -89,7 +89,7 @@ public static class WorkerDefaults
             NeedsPlan: false, Direct: false, CheapRepair: true, AnswersInPlace: true, ModelFamily: "openai", MaxContextTokens: 272_000),
         // Models, family, context window and enablement follow Capataz:OpenCode (see Resolve).
         new(OpenCodeWorker.WorkerName, "OpenCode CLI over free OpenRouter models. For simple changes. Has a shell and network.",
-            WorkerBilling.Subscription, Shell: true, Network: true, Models: [], Efforts: [], CostRank: 12, QuotaSource: "opencode",
+            WorkerBilling.Subscription, Shell: true, Network: true, Models: [], Efforts: [], CostRank: 5, QuotaSource: "opencode",
             NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: true, SimpleOnly: true),
         // Billed per use in AI credits since Jun/2026; the model family follows Capataz:Copilot:Model (see Resolve).
         new(CopilotWorker.WorkerName, "GitHub Copilot CLI (pay per use in AI credits since Jun/2026). For ordinary changes. Has a shell.",
@@ -191,7 +191,7 @@ public sealed class WorkerCatalog(
 
     public IReadOnlyList<WorkerEntry> All => ProviderRanking.Rank(
         registry.Names.Select(Get).Where(e => e.Enabled),
-        new RankContext(PreferNonDirect: false, PlanSkipSignals: true));
+        new RankContext(PreferNonDirect: false, PlanSkipSignals: true, Order: options.Value.Router.OrderFor(null)));
 
     public WorkerEntry Get(string name) => WorkerDefaults.Resolve(name, options.Value);
 

@@ -24,13 +24,13 @@ public sealed class RuleRouter(IWorkerCatalog catalog) : IRouter
     /// <param name="prompt">When given, the exit (answer, plan or direct) comes from <see cref="RuleAdvisor"/>;
     /// without it the decision is a question, the safe choice.</param>
     public static RouteDecision Decide(IReadOnlyList<WorkerEntry> candidates, string reason, string? prompt = null,
-        RouteSignals? signals = null)
+        RouteSignals? signals = null, RouterOptions? router = null)
     {
-        var worker = PickWorker(candidates, prompt, signals);
+        var worker = PickWorker(candidates, prompt, signals, router);
         var exit = "answer";
         if (prompt is not null)
         {
-            var advice = RuleAdvisor.Suggest(new AdvisorInput(prompt, null, candidates, signals ?? RouteSignals.Empty));
+            var advice = RuleAdvisor.Suggest(new AdvisorInput(prompt, null, candidates, signals ?? RouteSignals.Empty, Router: router));
             exit = advice.Exit;
         }
 
@@ -42,8 +42,12 @@ public sealed class RuleRouter(IWorkerCatalog catalog) : IRouter
             Exit: question ? "answer" : plan ? "plan" : "direct");
     }
 
-    private static string PickWorker(IReadOnlyList<WorkerEntry> candidates, string? prompt, RouteSignals? signals) =>
-        ProviderRanking.Rank(candidates, new RankContext(Quotas: signals?.Quotas,
-            Simple: prompt is null ? null : PlanHeuristic.IsSimple(prompt))).FirstOrDefault()?.Name
-        ?? "dsh";
+    private static string PickWorker(IReadOnlyList<WorkerEntry> candidates, string? prompt, RouteSignals? signals,
+        RouterOptions? router)
+    {
+        bool? simple = prompt is null ? null : PlanHeuristic.IsSimple(prompt);
+        return ProviderRanking.Rank(candidates, new RankContext(Quotas: signals?.Quotas,
+            Simple: simple, Order: router?.OrderFor(simple))).FirstOrDefault()?.Name
+            ?? "dsh";
+    }
 }

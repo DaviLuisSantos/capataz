@@ -57,9 +57,17 @@ public class WorkerCatalogTests
     private static QuotaSignal OverPace(string worker) => new(worker, 80, "week", null, 95);
 
     [Fact]
-    public void AllListsTheRegisteredWorkersByCostRank()
+    public void AllFollowsTheConfiguredOrder()
     {
-        Assert.Equal(All, Catalog().All.Select(w => w.Name));
+        Assert.Equal(["codex", "dsh", "claude"], Catalog().All.Select(w => w.Name));
+    }
+
+    [Fact]
+    public void AllListsTheRegisteredWorkersByCostRankWithoutAnOrder()
+    {
+        var options = new CapatazOptions();
+        options.Router.Order.Clear();
+        Assert.Equal(All, Catalog(options).All.Select(w => w.Name));
     }
 
     [Fact]
@@ -296,7 +304,7 @@ public class WorkerCatalogTests
 
         Assert.Equal(WorkerBilling.Subscription, entry.Billing);
         Assert.Equal("opencode", entry.QuotaSource);
-        Assert.Equal(12, entry.CostRank);
+        Assert.Equal(5, entry.CostRank);
         Assert.Equal(options.OpenCode.Models, entry.Models);
         Assert.Equal("nvidia", entry.ModelFamily);
         Assert.Equal(64_000, entry.MaxContextTokens);

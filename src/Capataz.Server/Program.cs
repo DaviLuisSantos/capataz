@@ -72,6 +72,9 @@ builder.Configuration.AddJsonStream(mergedConfig);
 builder.Configuration.AddEnvironmentVariables();
 builder.Configuration.AddCommandLine(serverArgs);
 builder.Services.AddSingleton(configLayers);
+builder.Services.AddSingleton(new StartupSources(
+    new ConfigurationBuilder().AddEnvironmentVariables().Build(),
+    new ConfigurationBuilder().AddCommandLine(serverArgs).Build()));
 builder.Services.AddSingleton(capabilities);
 builder.Services.AddSingleton<ConfigState>();
 builder.Services.AddSingleton(sp => new ServerRestart(

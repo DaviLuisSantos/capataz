@@ -514,10 +514,10 @@ public sealed class ClaudeRouter(
         return new RouteDecision(question, worker.Name, model, effort, plan, reason, Source);
     }
 
-    private static RouteDecision Rules(IReadOnlyList<WorkerEntry> candidates, string reason, LeadUsage? usage,
+    private RouteDecision Rules(IReadOnlyList<WorkerEntry> candidates, string reason, LeadUsage? usage,
         string? prompt, RouteSignals? signals)
     {
-        var decision = RuleRouter.Decide(candidates, reason, prompt, signals);
+        var decision = RuleRouter.Decide(candidates, reason, prompt, signals, options);
         return decision with { Usage = usage, Exit = ExitOf(decision.Question, decision.Plan) };
     }
 

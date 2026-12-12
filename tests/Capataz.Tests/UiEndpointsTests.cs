@@ -346,13 +346,17 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
     }
 
     [Fact]
-    public async Task Get_workers_returns_catalog_ordered_by_cost_rank_and_includes_configured_command_workers()
+    public async Task Get_workers_returns_catalog_in_the_configured_order_and_includes_configured_command_workers()
     {
         var list = await _client.GetFromJsonAsync<JsonElement>("/ui/workers", CapatazJson.Options);
         var items = list.EnumerateArray().ToList();
         Assert.True(items.Count >= 3);
-        var ranks = items.Select(w => w.GetProperty("costRank").GetInt32()).ToList();
-        Assert.Equal(ranks.OrderBy(r => r).ToList(), ranks);
+        var order = new CapatazOptions().Router.OrderFor(null)!;
+        var positions = items.Select(w => w.GetProperty("name").GetString()!)
+            .Where(n => order.Contains(n, StringComparer.OrdinalIgnoreCase))
+            .Select(n => order.ToList().FindIndex(o => string.Equals(o, n, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        Assert.Equal(positions.OrderBy(p => p).ToList(), positions);
 
         var dsh = items.Single(w => w.GetProperty("name").GetString() == "dsh");
         Assert.Equal("money", dsh.GetProperty("billing").GetString());
