@@ -135,6 +135,7 @@ app.MapJobEndpoints();
 app.MapProjectEndpoints();
 app.MapStatsEndpoints();
 app.MapAdminEndpoints();
+app.MapUpdateEndpoints();
 app.MapConfigEndpoints();
 
 app.Run();

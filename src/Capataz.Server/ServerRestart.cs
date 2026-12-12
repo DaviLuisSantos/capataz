@@ -5,7 +5,8 @@ namespace Capataz.Server;
 
 /// <summary>
 /// What <c>POST /config/apply</c> answers: "restarting" now, "waiting" for the running jobs to finish first, or
-/// "launch_failed" when the replacement could not be started (this server then keeps running).
+/// "launch_failed" when the replacement could not be started (this server then keeps running). An update answers
+/// "updating" instead of "restarting": the updater publishes before stopping this server.
 /// </summary>
 public sealed record ApplyResult(string Status, int RunningJobs);
 
@@ -27,6 +28,8 @@ public sealed class ServerRestart
     private readonly TimeSpan _stopDelay;
     private readonly object _gate = new();
     private bool _scheduled;
+    private Func<bool>? _pendingAction;
+    private bool _pendingIsUpdate;
 
     /// <param name="serverArgs">The command-line arguments this server was started with, without the leading <c>serve</c>.</param>
     public ServerRestart(
@@ -53,35 +56,80 @@ public sealed class ServerRestart
     /// Restarts now when no job runs (or <paramref name="whenIdle"/> is false); otherwise checks every few seconds
     /// and restarts as soon as none runs.
     /// </summary>
-    public ApplyResult Request(bool whenIdle)
+    public ApplyResult Request(bool whenIdle) => Request(whenIdle, Restart, "restarting");
+
+    /// <summary>
+    /// Runs <paramref name="action"/> now when no job runs (or <paramref name="whenIdle"/> is false), or as soon as
+    /// none does. Unlike a restart this server is not stopped here: the action stops it when it is ready (the updater
+    /// publishes first), so a failure in the action leaves this server running.
+    /// </summary>
+    public ApplyResult RequestUpdate(bool whenIdle, Func<bool> action) => Request(whenIdle, action, "updating");
+
+    private ApplyResult Request(bool whenIdle, Func<bool> action, string startedStatus)
     {
         var running = _running();
-        if (running == 0 || !whenIdle)
-            return new ApplyResult(Restart() ? "restarting" : "launch_failed", running);
-
+        var runNow = running == 0 || !whenIdle;
         lock (_gate)
         {
-            if (!_scheduled)
+            if (runNow)
             {
+                // An update asked with "now" supersedes whatever was waiting for the jobs to end.
+                _pendingAction = null;
+            }
+            else if (_scheduled)
+            {
+                // The newest request replaces what is waiting, except that a restart never drops an update: the
+                // update restarts the server too.
+                if (startedStatus == "updating" || !_pendingIsUpdate)
+                {
+                    _pendingAction = action;
+                    _pendingIsUpdate = startedStatus == "updating";
+                }
+                return new ApplyResult("waiting", running);
+            }
+            else
+            {
+                _pendingAction = action;
+                _pendingIsUpdate = startedStatus == "updating";
                 _scheduled = true;
-                _ = WaitForIdleAsync();
+                _ = RunWhenIdleAsync();
+                return new ApplyResult("waiting", running);
             }
         }
-        return new ApplyResult("waiting", running);
+        return new ApplyResult(action() ? startedStatus : "launch_failed", running);
     }
 
-    private async Task WaitForIdleAsync()
+    private async Task RunWhenIdleAsync()
     {
         try
         {
-            while (_running() > 0)
-                await Task.Delay(_pollInterval).ConfigureAwait(false);
-            Restart();
+            while (true)
+            {
+                while (_running() > 0)
+                    await Task.Delay(_pollInterval).ConfigureAwait(false);
+
+                Func<bool>? action;
+                lock (_gate)
+                {
+                    action = _pendingAction;
+                    _pendingAction = null;
+                    if (action is null)
+                        return;
+                }
+                action();
+            }
         }
         finally
         {
             lock (_gate)
+            {
                 _scheduled = false;
+                if (_pendingAction is not null)
+                {
+                    _scheduled = true;
+                    _ = RunWhenIdleAsync();
+                }
+            }
         }
     }
 

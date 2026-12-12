@@ -122,6 +122,9 @@ public sealed class CapatazOptions
     /// <summary>Access from other machines (off by default; see <see cref="RemoteOptions"/>).</summary>
     public RemoteOptions Remote { get; set; } = new();
 
+    /// <summary>Where <c>capataz update</c> publishes from and into (Windows; see <see cref="UpdateOptions"/>).</summary>
+    public UpdateOptions Update { get; set; } = new();
+
     public string CodexExecutable { get; set; } = "codex";
 
     /// <summary>Runs Codex workers and the quota reading through one warm `codex app-server` process.</summary>
@@ -263,6 +266,20 @@ public sealed class RemoteOptions
     public string? Listen { get; set; }
 
     public bool Enabled => !string.IsNullOrWhiteSpace(Listen);
+}
+
+/// <summary>
+/// The self-update (<c>capataz update</c>): the checkout whose <c>scripts/Update-Capataz.ps1</c> publishes the new
+/// build, and the folder it publishes into. Both are optional; without them the server uses the last target in
+/// <c>&lt;data&gt;/update.json</c>, then the repo it was built from, and the default install folder.
+/// </summary>
+public sealed class UpdateOptions
+{
+    /// <summary>Checkout with <c>scripts/Update-Capataz.ps1</c>; null/empty = see <see cref="UpdateOptions"/>.</summary>
+    public string? Repository { get; set; }
+
+    /// <summary>Installed folder; null/empty = <c>%LOCALAPPDATA%\Programs\Capataz</c>.</summary>
+    public string? InstallDirectory { get; set; }
 }
 
 public sealed class TelemetryOptions
