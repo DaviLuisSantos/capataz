@@ -415,6 +415,14 @@ With a job still running it asks first, since a restart marks the job `interrupt
 `capataz resume <id>`). `-RestartOnly` restarts without publishing, and `-Force` skips the question. Publishing over
 a running exe works because `Directory.Build.targets` renames the old one to `<name>.exe.old-<ticks>` first.
 
+`capataz update` does the same without closing a terminal: it asks the running server (`POST /admin/update`, loopback
+only) to launch the updater **detached**, and the desktop tray menu has "Atualizar e reiniciar". The updater is a child
+of the server, not of the job that asked, so it survives the server stopping; it also publishes before stopping the
+server, so a failed build leaves it running. By default it waits for the running jobs to finish and then updates (the
+CLI returns at once; `--wait` follows the restart); `--now` does not wait, `--status` prints the last run. The progress
+goes to `<DataDirectory>\update-status.json`, the log to `<DataDirectory>\logs\update.log`, and the checkout and install
+folder used last time to `<DataDirectory>\update.json` (overridable with `--repo` and `--install-dir`).
+
 **NuGet package ID.** For a future `dotnet tool`, the ID is `Capataz` (command `capataz`). On 2026-12-09 it was free
 on NuGet.org, and so were `Capataz.Cli`, `Capataz.Tool` and `dotnet-capataz` (the fallbacks, in that order). Nothing
 is packed or published yet.
@@ -429,6 +437,7 @@ is packed or published yet.
 | `stats --trajectory [--from --to]` | How the early-escalation rule would have fired on past runs (see "Trajectory early escalation") |
 | `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists; for claude, `claude auth status` when the CLI has it: logged in or not, method and plan, never the account) |
 | `stop` | `POST /admin/stop` |
+| `update [--repo <path>] [--install-dir <path>] [--now] [--wait] [--status]` | Publishes this checkout into the installed folder and restarts (Windows; see "Update and restart"). Without a server it runs the updater directly |
 | `desktop [--job <id>] [--hotkey <keys>] [--tray]` | Opens the desktop app (Windows; see "Desktop app") |
 
 `--include-uncommitted` snapshots tracked and untracked (not ignored) files into a temporary commit built with a

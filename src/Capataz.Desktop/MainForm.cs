@@ -252,6 +252,31 @@ internal sealed class MainForm : Form
         }
     }
 
+    /// <summary>
+    /// The tray menu action: the server publishes its checkout and restarts itself, quitting this app when it is
+    /// ready (the updater opens it again in the tray). With jobs running the server schedules it for when they end.
+    /// </summary>
+    private async Task RequestUpdateAsync()
+    {
+        if (_exiting) return;
+        if (_lastTray.Status == TrayStatus.Offline)
+        {
+            _balloonJobId = null;
+            _tray.ShowBalloonTip(5_000, "Capataz", "O servidor está fora do ar. Inicie-o (Abrir Capataz) e tente de novo.", ToolTipIcon.Warning);
+            return;
+        }
+
+        var error = await _client.TryUpdateAsync(whenIdle: true, _cts.Token);
+        if (_disposed) return;
+        _balloonJobId = null;
+        if (error is not null)
+        {
+            _tray.ShowBalloonTip(8_000, "Capataz", $"Não foi possível atualizar: {error}", ToolTipIcon.Error);
+            return;
+        }
+        _tray.ShowBalloonTip(6_000, "Capataz", "Atualização pedida. Se houver jobs, começa quando terminarem; depois o app reabre na bandeja.", ToolTipIcon.Info);
+    }
+
     private async Task RestartServerAsync()
     {
         if (_banner.Busy || _exiting) return;
@@ -654,6 +679,10 @@ internal sealed class MainForm : Form
         var startup = new ToolStripMenuItem("Iniciar com o Windows") { Checked = StartupRegistration.IsEnabled() };
         startup.Click += (_, _) => StartupRegistration.Set(!StartupRegistration.IsEnabled());
         _menu.Items.Add(startup);
+        _menu.Items.Add(new ToolStripSeparator());
+        var update = new ToolStripMenuItem("Atualizar e reiniciar") { Enabled = state.Status != TrayStatus.Offline };
+        update.Click += async (_, _) => await RequestUpdateAsync();
+        _menu.Items.Add(update);
         _menu.Items.Add("Sair", null, (_, _) => ExitApp());
 
         void AddHeader(string text) => _menu.Items.Add(new ToolStripMenuItem(text) { Enabled = false });

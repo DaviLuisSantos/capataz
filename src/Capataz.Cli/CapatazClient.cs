@@ -333,6 +333,18 @@ public sealed class CapatazClient : IDisposable
     public async Task StopAsync(CancellationToken ct) =>
         await SendTextAsync(HttpMethod.Post, "admin/stop", null, ct).ConfigureAwait(false);
 
+    /// <summary>
+    /// POST /admin/update: starts the detached updater. With <paramref name="whenIdle"/> it starts only when no job is
+    /// running (otherwise the server answers "waiting" and starts it later). Returns status and runningJobs.
+    /// </summary>
+    public Task<JsonElement> TriggerUpdateAsync(bool whenIdle, string? repo, string? installDir, CancellationToken ct)
+    {
+        var query = new List<string> { $"whenIdle={(whenIdle ? "true" : "false")}" };
+        if (!string.IsNullOrWhiteSpace(repo)) query.Add("repo=" + Uri.EscapeDataString(repo));
+        if (!string.IsNullOrWhiteSpace(installDir)) query.Add("installDir=" + Uri.EscapeDataString(installDir));
+        return SendAsync<JsonElement>(HttpMethod.Post, "admin/update?" + string.Join('&', query), null, ct);
+    }
+
     /// <summary>Follows an SSE endpoint until the server ends the stream. Frames without a name are skipped.</summary>
     public async Task StreamAsync(string url, long? lastEventId, Func<SseFrame, Task> onFrame, CancellationToken ct)
     {
