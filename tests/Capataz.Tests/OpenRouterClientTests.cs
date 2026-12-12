@@ -35,7 +35,8 @@ public sealed class OpenRouterClientTests
         List<string>? models = null,
         TimeProvider? time = null,
         int maxPerMinute = 20,
-        string? apiKey = "test-key")
+        string? apiKey = "test-key",
+        List<string>? configured = null)
     {
         var handler = new StubHttpMessageHandler(async (req, ct) =>
         {
@@ -50,7 +51,7 @@ public sealed class OpenRouterClientTests
             OpenRouter = new OpenRouterOptions
             {
                 Enabled = true,
-                Models = [First, Second],
+                Models = configured ?? [First, Second],
                 MaxRequestsPerMinute = maxPerMinute,
             },
         };
@@ -62,6 +63,69 @@ public sealed class OpenRouterClientTests
     {
         Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
     };
+
+    private static HttpResponseMessage DailyLimit() => Json(HttpStatusCode.TooManyRequests, new
+    {
+        error = new { message = "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day", code = 429 },
+    });
+
+    [Fact]
+    public async Task The_daily_free_limit_stops_at_the_first_free_model()
+    {
+        var sent = new List<string>();
+        var client = Client(_ => DailyLimit(), sent);
+
+        var response = await client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        Assert.Equal(new[] { First }, sent);
+        Assert.True(response.Exhausted);
+        Assert.Contains("free-models-per-day", response.Error);
+        Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(response.Error).Class);
+    }
+
+    [Fact]
+    public async Task After_the_daily_free_limit_a_paid_model_of_the_list_is_still_tried()
+    {
+        const string paid = "vendor/paid";
+        var sent = new List<string>();
+        var client = Client(m => m == paid ? Answer("paid answer") : DailyLimit(), sent,
+            configured: [First, Second, "openrouter/free", paid]);
+
+        var response = await client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        Assert.Equal(new[] { First, paid }, sent);
+        Assert.Null(response.Error);
+        Assert.Equal("paid answer", response.Content);
+    }
+
+    [Fact]
+    public async Task The_daily_free_limit_in_an_error_body_of_status_200_also_stops()
+    {
+        var sent = new List<string>();
+        var client = Client(_ => Json(HttpStatusCode.OK, new
+        {
+            error = new { message = "Rate limit exceeded: free-models-per-day", code = 429 },
+        }), sent);
+
+        var response = await client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        Assert.Equal(new[] { First }, sent);
+        Assert.True(response.Exhausted);
+    }
+
+    [Fact]
+    public async Task A_rate_limit_of_one_model_still_tries_the_next_free_model()
+    {
+        var sent = new List<string>();
+        var client = Client(m => m == First
+            ? Json(HttpStatusCode.TooManyRequests, new { error = new { message = "vendor/first:free is temporarily rate-limited upstream", code = 429 } })
+            : Answer("second answer"), sent);
+
+        var response = await client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        Assert.Equal(new[] { First, Second }, sent);
+        Assert.Equal("second answer", response.Content);
+    }
 
     private static HttpResponseMessage Answer(string content) => Json(HttpStatusCode.OK, new
     {
