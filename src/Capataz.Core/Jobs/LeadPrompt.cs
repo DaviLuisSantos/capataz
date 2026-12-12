@@ -94,6 +94,8 @@ public static class LeadPrompt
             sb.AppendLine("- Use the SMALLEST number of subtasks that makes sense. If the job is small, return exactly ONE subtask.");
         }
         sb.AppendLine($"- Pick \"worker\" only from this list: {string.Join(", ", request.AllowedWorkers)}. The list is ordered from the cheapest to the most expensive worker; prefer the cheapest one that can do the subtask.");
+        if (request.SimpleWorkers is { Count: > 0 } simple && request.AllowedWorkers.Except(simple, StringComparer.OrdinalIgnoreCase).Any())
+            sb.AppendLine($"- Use {string.Join(", ", simple)} only for simple subtasks: free small models. Give them EVERY simple subtask (text, styles, config, boilerplate, DTOs, small mechanical edits, simple tests) and keep the other workers for what needs real design, debugging, concurrency, security or delicate integration.");
         if (request.ReproTest)
             sb.AppendLine("- This job is a bug fix: the test that reproduces the bug stays in the SAME subtask as the fix, never in a separate one.");
         if (!string.IsNullOrWhiteSpace(request.Signals))

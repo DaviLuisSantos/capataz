@@ -634,7 +634,9 @@ public sealed class JobScheduler(
         var preferNonDirect = !job.Question && !job.SkipPlan;
         var rank = new RankContext(
             DshPrice: _options.Lead.DshPrice, At: DateTimeOffset.UtcNow, Health: health, PreferNonDirect: preferNonDirect,
-            PlanSkipSignals: _options.Lead.PlanSkipSignals);
+            PlanSkipSignals: _options.Lead.PlanSkipSignals,
+            // Whatever just failed needs a stronger worker before a free one.
+            Simple: false);
 
         async Task<IReadOnlyList<WorkerEntry>?> OrderedAsync(IEnumerable<string> names)
         {

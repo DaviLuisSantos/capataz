@@ -8,10 +8,12 @@ namespace Capataz.Core.Workers;
 /// OpenCode CLI as a worker over free OpenRouter models (<c>opencode run --format json</c>). The prompt goes on stdin;
 /// stdout carries one JSON event per line, while model and provider errors come as plain text on stderr. A model that is
 /// rate limited or not found hands the run to the next one in <see cref="OpenCodeOptions.Models"/>; when none is left the
-/// run fails as an exhausted quota. The models are free, so the cost is always zero.
+/// run fails as an exhausted quota. The models are free, so the cost is always zero. With <paramref name="databasePath"/>
+/// the CLI keeps its sessions there (OPENCODE_DB) instead of the user's own database, which another version may have migrated.
 /// </summary>
 public sealed partial class OpenCodeWorker(
-    OpenCodeOptions options, TimeProvider? time = null, Func<string, string?>? environment = null)
+    OpenCodeOptions options, TimeProvider? time = null, Func<string, string?>? environment = null,
+    string? databasePath = null)
     : IWorker, IExecutableWorker, IWorkerDefaults
 {
     public const string WorkerName = "opencode";
@@ -50,6 +52,12 @@ public sealed partial class OpenCodeWorker(
         var exe = ExecutableResolver.Resolve(options.Executable)
             ?? throw new InvalidOperationException($"Executable '{options.Executable}' of worker '{WorkerName}' was not found on PATH.");
         workingDirectory = RealPath.Resolve(workingDirectory);
+        var processEnvironment = new Dictionary<string, string?> { [ApiKeyVariable] = key };
+        if (databasePath is not null)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
+            processEnvironment["OPENCODE_DB"] = databasePath;
+        }
         if (!WorkerPrompts.IsReadOnly(prompt))
             prompt = WorkerPrompts.EnsureEditOnly(prompt);
 
@@ -83,7 +91,7 @@ public sealed partial class OpenCodeWorker(
                 WorkingDirectory = workingDirectory,
                 // On stdin only: cmd.exe would re-parse a prompt given as an argument to the .cmd shim.
                 StandardInput = prompt,
-                Environment = new Dictionary<string, string?> { [ApiKeyVariable] = key },
+                Environment = processEnvironment,
             };
 
             var run = new Transcript();
@@ -221,6 +229,18 @@ public sealed partial class OpenCodeWorker(
         /// </summary>
         private void ReadLog(string text)
         {
+            // OpenCode 1.19 names the call by its message and gives no status, only the text of the error.
+            if (text.Contains("message=\"stream error\"", StringComparison.Ordinal))
+            {
+                var limited = Unavailable().IsMatch(text);
+                Keep(limited ? "opencode: the model call failed (status 429)" : "opencode: the model call failed", isError: false);
+                if (limited)
+                {
+                    RateLimitHits++;
+                    ModelUnavailable = true;
+                }
+                return;
+            }
             if (!text.Contains("service=llm ", StringComparison.Ordinal))
                 return;
             var status = LogStatus().Match(text);
@@ -323,7 +343,7 @@ public sealed partial class OpenCodeWorker(
     [GeneratedRegex(@"\x1B\[[0-9;?]*[A-Za-z]")]
     private static partial Regex Ansi();
 
-    [GeneratedRegex(@"^(?:DEBUG|INFO|WARN|ERROR)\s+\d{4}-\d\d-\d\dT")]
+    [GeneratedRegex(@"^(?:(?:DEBUG|INFO|WARN|ERROR)\s+|timestamp=)\d{4}-\d\d-\d\dT")]
     private static partial Regex LogLine();
 
     [GeneratedRegex(@"""statusCode"":(\d{3})")]
