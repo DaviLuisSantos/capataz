@@ -486,7 +486,11 @@ Optional `<DataDirectory>/config.json` has the same shape as `appsettings.json`.
 
 ### Configuration
 
-Settings come in three layers, each one overriding the one below it:
+The code is the only default; `config/base.json` holds only project policy (which providers and accounts are used).
+`capataz config show --origin` prints each effective key and the layer it comes from. Details in
+[docs/config.md](docs/config.md).
+
+Settings come in layers (code, base, detected, machine, env, cli), each one overriding the one below it:
 
 1. **Base** (`config/base.json` in the repo, also embedded in the binary as a fallback): the defaults shared by every
    machine. It holds no machine paths, no `Budget.MonthlyMoneyUsd`, no `Dsh.Executable` and no API key values. A

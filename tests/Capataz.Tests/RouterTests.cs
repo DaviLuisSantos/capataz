@@ -102,7 +102,7 @@ public class RouterTests
 
     [Theory]
     [InlineData("claude", "opus", "high", "opus", "high")]
-    [InlineData("claude", "haiku", "max", null, null)]
+    [InlineData("claude", "haiku", "max", "haiku", "max")]
     [InlineData("codex", "opus", "medium", null, "medium")]
     [InlineData("dsh", "sonnet", "low", null, null)]
     public void Model_and_effort_depend_on_the_worker(string worker, string model, string effort, string? expectedModel, string? expectedEffort)
@@ -421,7 +421,7 @@ public class RouterTests
 
         // No draw without a generator, with the trial off, for a stronger worker or for a plan the router asked for.
         Assert.True(ClaudeRouter.WithPlanForCheapWorker(change, options, Entry("dsh")) is { Plan: true, PlanTrial: null });
-        Assert.True(ClaudeRouter.WithPlanForCheapWorker(change, new RouterOptions(), Entry("dsh"), rng) is { Plan: true, PlanTrial: null });
+        Assert.True(ClaudeRouter.WithPlanForCheapWorker(change, new RouterOptions { PlanTrialRate = 0 }, Entry("dsh"), rng) is { Plan: true, PlanTrial: null });
         Assert.True(ClaudeRouter.WithPlanForCheapWorker(change with { Worker = "codex" }, options, Entry("codex"), rng) is { Plan: false, PlanTrial: null });
         Assert.True(ClaudeRouter.WithPlanForCheapWorker(change with { Plan = true }, options, Entry("dsh"), rng) is { Plan: true, PlanTrial: null });
     }

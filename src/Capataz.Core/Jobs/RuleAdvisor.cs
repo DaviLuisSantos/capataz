@@ -5,7 +5,7 @@ namespace Capataz.Core.Jobs;
 
 public sealed record AdvisorInput(string Prompt, string? Conversation, IReadOnlyList<WorkerEntry> Eligible, RouteSignals Signals,
     string? PreviousWorker = null, DateTimeOffset? At = null, ModelPrice? Price = null, bool PreferIdle = false,
-    bool PlanSkipSignals = false);
+    bool PlanSkipSignals = false, RouterOptions? Router = null);
 
 public sealed record AdvisorSuggestion(string Exit, string Worker, string? Effort, string Rule, string Confidence = "medium");
 
@@ -102,7 +102,7 @@ public static partial class RuleAdvisor
         // Inside a peak window "dsh" costs more (its price's multiplier); quota that would be lost at the reset costs nothing.
         var all = ProviderRanking.Rank(input.Eligible.Where(w => !w.Direct),
             new RankContext(DshPrice: input.Price, At: input.At, Quotas: input.Signals.Quotas, PreferIdle: input.PreferIdle,
-                PlanSkipSignals: input.PlanSkipSignals, Simple: simple)).ToList();
+                PlanSkipSignals: input.PlanSkipSignals, Simple: simple, Order: input.Router?.OrderFor(simple))).ToList();
         if (all.Count == 0)
             return ("", null);
 

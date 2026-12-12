@@ -102,6 +102,7 @@ public sealed class CliRunner(
                 "stats" => await StatsAsync(parsed, client, ct).ConfigureAwait(false),
                 "paired" => await PairedAsync(parsed, client, ct).ConfigureAwait(false),
                 "golden" => await GoldenAsync(parsed, client, ct).ConfigureAwait(false),
+                "config" => await ConfigAsync(parsed, client, ct).ConfigureAwait(false),
                 "budget" => await BudgetAsync(client, ct).ConfigureAwait(false),
                 _ => Usage($"Unknown command '{parsed.Command}'."),
             };
@@ -1069,6 +1070,21 @@ public sealed class CliRunner(
         stdout.WriteLine("  " + warning);
         stderr.WriteLine(warning);
         return 1;
+    }
+
+    private async Task<int> ConfigAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count == 0 || args.Positionals[0] != "show")
+            return Usage("Usage: capataz config show [prefix] [--origin] [--json]");
+        var json = await client.GetEffectiveConfigJsonAsync(ct).ConfigureAwait(false);
+        if (args.Has("json"))
+        {
+            stdout.WriteLine(json);
+            return 0;
+        }
+        var prefix = args.Positionals.Count > 1 ? args.Positionals[1] : null;
+        ConfigShow.Write(stdout, json, prefix, args.Has("origin"));
+        return 0;
     }
 
     private async Task<int> BudgetAsync(CapatazClient client, CancellationToken ct)

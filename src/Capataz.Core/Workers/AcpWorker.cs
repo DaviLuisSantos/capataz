@@ -147,9 +147,8 @@ public sealed class AcpWorker(
                 timedOut,
                 cancelled,
                 elapsed,
-                FailureReason: state.Error,
-                ErrorTail: errText,
-                DeniedRequest: state.DeniedRequest));
+                FailureReason: state.FailureReason(msg.Length > 0),
+                ErrorTail: errText));
         }
         finally
         {
@@ -169,11 +168,22 @@ public sealed class AcpWorker(
     private sealed class RunState
     {
         public StringBuilder FinalMessage { get; private set; } = new();
-        /// <summary>The first permission refused to the agent; the run goes on after it.</summary>
-        public string? DeniedRequest { get; set; }
+        /// <summary>Why the prompt itself failed (an error answer to <c>session/prompt</c>).</summary>
+        public string? PromptError { get; set; }
 
-        /// <summary>The error the agent answered <c>session/prompt</c> with.</summary>
-        public string? Error { get; set; }
+        /// <summary>The first permission request this run refused, with the tool and path it was for.</summary>
+        public string? DeniedReason { get; set; }
+
+        /// <summary>An edit the agent asked for during a read-only task: it misread the task, whatever it answers.</summary>
+        public string? ReadOnlyEditDenied { get; set; }
+
+        /// <summary>
+        /// A refused permission (a path outside the worktree, an unsafe command) fails the run only when the agent then
+        /// delivered nothing: the refused action did not happen, and an agent that went on and finished the prompt
+        /// with an answer has a result to judge. An edit asked for during a read-only task always fails it.
+        /// </summary>
+        public string? FailureReason(bool answered) =>
+            PromptError ?? ReadOnlyEditDenied ?? (PromptAnswered && answered ? null : DeniedReason);
         public TokenUsage? Tokens { get; set; }
 
         /// <summary>The agent answered <c>session/prompt</c>, so its process is in a clean state for another session.</summary>
@@ -182,8 +192,9 @@ public sealed class AcpWorker(
         public void Reset()
         {
             FinalMessage = new StringBuilder();
-            DeniedRequest = null;
-            Error = null;
+            DeniedReason = null;
+            ReadOnlyEditDenied = null;
+            PromptError = null;
             Tokens = null;
             PromptAnswered = false;
         }
@@ -396,7 +407,7 @@ public sealed class AcpWorker(
             else if (pr.TryGetProperty("error", out var perr))
             {
                 state.PromptAnswered = true;
-                state.Error ??= $"ACP prompt error: {perr.GetRawText()}";
+                state.PromptError ??= $"ACP prompt error: {perr.GetRawText()}";
             }
         }
 
@@ -576,10 +587,12 @@ public sealed class AcpWorker(
                     var (allow, optionId) = DecidePermission(@params, realWorkDir, readOnly, readableOutside);
                     if (!allow)
                     {
-                        var reason = readOnly && IsEditRequest(@params)
-                            ? "ACP worker asked to change a file during a read-only task."
-                            : "ACP worker requested permission outside worktree or unsafe command.";
-                        state.DeniedRequest ??= $"{reason} Denied: {DescribeRequest(@params, realWorkDir)}";
+                        var denied = DescribeDenial(@params, readOnly);
+                        state.DeniedReason ??= denied;
+                        if (readOnly && IsEditRequest(@params))
+                            state.ReadOnlyEditDenied ??= denied;
+                        // Logged even when the run goes on to deliver: the log says what was refused.
+                        await onProgress(new OutputLine(OutputStream.StdErr, $"[capataz] permission refused: {denied}")).ConfigureAwait(false);
                     }
                     await connection.SendAsync(new
                     {
@@ -672,26 +685,6 @@ public sealed class AcpWorker(
             {
                 await SendErrorAsync(id, -32603, $"could not write '{path}': {ex.Message}").ConfigureAwait(false);
             }
-        }
-
-        /// <summary>
-        /// What a refused permission request wanted: the tool, then the path outside the worktree, else the first line of
-        /// the command, else the path.
-        /// </summary>
-        private static string DescribeRequest(JsonElement @params, string realWorkDir)
-        {
-            if (@params.ValueKind != JsonValueKind.Object || !@params.TryGetProperty("toolCall", out var tc)
-                || tc.ValueKind != JsonValueKind.Object)
-                return "tool";
-
-            var tool = FirstLine(StringParam(tc, "title")) ?? FirstLine(StringParam(tc, "kind")) ?? "tool";
-            var paths = RequestPaths(tc).ToList();
-            var command = tc.TryGetProperty("rawInput", out var raw) ? FirstLine(StringParam(raw, "command")) : null;
-            var target = paths.FirstOrDefault(p => !IsLexicallyInside(p, realWorkDir)) ?? command ?? paths.FirstOrDefault();
-            return target is null ? tool : $"{tool} {target}";
-
-            static string? FirstLine(string? text) =>
-                string.IsNullOrWhiteSpace(text) ? null : text.Trim().Split('\n', 2)[0].TrimEnd();
         }
 
         private Task SendErrorAsync(JsonElement id, int code, string message) =>
@@ -797,6 +790,40 @@ public sealed class AcpWorker(
         return full;
     }
 
+    /// <summary>The reason of a refused permission request, naming the tool and the path or command it was for.</summary>
+    public static string DescribeDenial(JsonElement @params, bool readOnly)
+    {
+        var why = readOnly && IsEditRequest(@params)
+            ? "ACP worker asked to change a file during a read-only task"
+            : "ACP worker requested permission outside worktree or unsafe command";
+        string? tool = null, target = null;
+        if (@params.ValueKind == JsonValueKind.Object && @params.TryGetProperty("toolCall", out var call)
+            && call.ValueKind == JsonValueKind.Object)
+        {
+            tool = Text(call, "title") ?? Text(call, "kind");
+            if (call.TryGetProperty("locations", out var locs) && locs.ValueKind == JsonValueKind.Array)
+                foreach (var loc in locs.EnumerateArray())
+                    if ((target = Text(loc, "path")) is not null)
+                        break;
+            if (target is null && call.TryGetProperty("rawInput", out var raw) && raw.ValueKind == JsonValueKind.Object)
+                target = Text(raw, "file_path") ?? Text(raw, "path") ?? Text(raw, "command");
+        }
+        var what = (tool, target) switch
+        {
+            (null, null) => null,
+            (not null, null) => tool,
+            (null, not null) => target,
+            _ => $"{tool} {target}",
+        };
+        if (what is { Length: > 200 })
+            what = what[..200] + "...";
+        return what is null ? why + "." : $"{why}: {what}";
+
+        static string? Text(JsonElement el, string name) =>
+            el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+            && v.GetString() is { Length: > 0 } t ? t : null;
+    }
+
     /// <param name="readOnly">A read-only task: requests to edit, delete or move files are rejected as well.</param>
     /// <param name="readableOutside">Folders and files outside the worktree that reads and searches may reach.</param>
     public static (bool Allow, string OptionId) DecidePermission(
@@ -842,13 +869,34 @@ public sealed class AcpWorker(
         if (@params.ValueKind != JsonValueKind.Object)
             return true;
 
+        var workFull = realWorkDir.EndsWith(Path.DirectorySeparatorChar) ? realWorkDir : realWorkDir + Path.DirectorySeparatorChar;
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        bool CheckPath(string? candidate)
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+                return true;
+            var normalized = NormalizeCandidatePath(candidate);
+            var full = Path.GetFullPath(Path.IsPathRooted(normalized) ? normalized : Path.Combine(workFull, normalized));
+            return full.Equals(realWorkDir, cmp) || full.StartsWith(workFull, cmp);
+        }
+
         if (@params.TryGetProperty("toolCall", out var tc) && tc.ValueKind == JsonValueKind.Object)
         {
-            if (RequestPaths(tc).Any(p => !IsLexicallyInside(p, realWorkDir)))
-                return false;
-            if (tc.TryGetProperty("rawInput", out var raw) && raw.ValueKind == JsonValueKind.Object
-                && raw.TryGetProperty("command", out var cmd) && cmd.ValueKind == JsonValueKind.String && IsUnsafeCommand(cmd.GetString()))
-                return false;
+            if (tc.TryGetProperty("locations", out var locs) && locs.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var loc in locs.EnumerateArray())
+                    if (loc.TryGetProperty("path", out var p) && !CheckPath(p.GetString()))
+                        return false;
+            }
+            if (tc.TryGetProperty("rawInput", out var raw) && raw.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in new[] { "path", "file_path", "filePath", "target" })
+                    if (raw.TryGetProperty(prop, out var pv) && pv.ValueKind == JsonValueKind.String && !CheckPath(pv.GetString()))
+                        return false;
+                if (raw.TryGetProperty("command", out var cmd) && cmd.ValueKind == JsonValueKind.String && IsUnsafeCommand(cmd.GetString()))
+                    return false;
+            }
         }
 
         return true;
@@ -872,16 +920,6 @@ public sealed class AcpWorker(
                     && pv.GetString() is { } path && !string.IsNullOrWhiteSpace(path))
                     yield return path;
         }
-    }
-
-    /// <summary>The path, as written (links not followed), is the worktree or is inside it.</summary>
-    private static bool IsLexicallyInside(string candidate, string realWorkDir)
-    {
-        var workFull = realWorkDir.EndsWith(Path.DirectorySeparatorChar) ? realWorkDir : realWorkDir + Path.DirectorySeparatorChar;
-        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var normalized = NormalizeCandidatePath(candidate);
-        var full = Path.GetFullPath(Path.IsPathRooted(normalized) ? normalized : Path.Combine(workFull, normalized));
-        return full.Equals(realWorkDir, cmp) || full.StartsWith(workFull, cmp);
     }
 
     /// <summary>

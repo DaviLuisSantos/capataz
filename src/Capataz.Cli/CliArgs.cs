@@ -51,12 +51,14 @@ public sealed class CliArgs
         ["again"] = ["paired"],
         ["rotate"] = ["remote"],
         ["tray"] = ["desktop"],
+        ["origin"] = ["config"],
+        ["json"] = ["config"],
         ["force"] = ["golden"],
         ["help"] = ["*"],
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "golden", "budget", "doctor", "desktop", "remote", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "help"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -218,6 +220,8 @@ public sealed class CliArgs
           golden report              Approval of the last golden run against the previous one, task by task;
                                      exit 1 when it fell more than Golden:AlertDropPoints
           budget                     Show the monthly budget and Claude call limits
+          config show [prefix]       Effective configuration as key = value (--origin: layer of each value;
+                                     --json: raw JSON); prefix filters keys (e.g. Router)
           doctor                     Check git, codex, dsh and claude
           remote token [--rotate]    Print the access token of remote mode (Capataz:Remote:Listen), creating it
                                      when missing; --rotate replaces it (the old one stops working at once)

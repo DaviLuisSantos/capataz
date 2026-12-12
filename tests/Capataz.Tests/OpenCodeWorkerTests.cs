@@ -10,8 +10,10 @@ public class OpenCodeWorkerTests
 {
     /// <summary>
     /// Fake <c>opencode run --format json</c>: records each model in calls.txt and answers according to its name:
-    /// "limited" gets a 429 on stderr, "missing" a ProviderModelNotFoundError, "denied" a 401; any other one succeeds and
-    /// reports its arguments, stdin and key in the text part.
+    /// "limited" gets a 429 of that model on stderr, "daily" the account's free-models-per-day 429, "dailylog119" that
+    /// limit in the 1.19 log while OpenCode keeps retrying, "quotes" quotes the limit's name in its request and answer
+    /// and succeeds, "missing" a ProviderModelNotFoundError, "denied" a 401; any other one succeeds and reports its
+    /// arguments, stdin and key in the text part.
     /// </summary>
     private const string Script = """
         import fs from 'node:fs';
@@ -36,12 +38,32 @@ public class OpenCodeWorkerTests
             return;
           }
           if (model.includes('recovers119')) limited();
+          if (model.includes('dailylog119')) {
+            console.error('timestamp=2026-12-12T11:10:25.149Z level=ERROR run=5f43007a message="stream error"' +
+              ' providerID=openrouter modelID=a/dailylog119:free agent=build error.error="AI_APICallError: Rate limit exceeded:' +
+              ' free-models-per-day. Add 10 credits to unlock 1000 free model requests per day"');
+            setInterval(() => {}, 1000);
+            return;
+          }
+          if (model.includes('quotes')) {
+            console.error('ERROR 2026-12-11T15:33:54 +1ms service=llm providerID=openrouter' +
+              ' error={"statusCode":500,"requestBodyValues":"handle free-models-per-day"}');
+            out('step_start', {});
+            out('text', { text: 'Done: the free-models-per-day limit is now handled.' });
+            out('step_finish', { reason: 'stop', cost: 0, tokens: { total: 10, input: 5, output: 5 } });
+            return;
+          }
+          if (model.includes('daily')) {
+            console.error('AI_APICallError: Rate limit exceeded: free-models-per-day (status 429)');
+            process.exitCode = 1;
+            return;
+          }
           if (model.includes('retrying')) {
             // OpenCode on a 429: logs it, retries and never exits.
             for (let i = 0; i < 3; i++) log('llm providerID=openrouter', 429);
             setInterval(() => {}, 1000);
           } else if (model.includes('limited')) {
-            console.error('AI_APICallError: Rate limit exceeded: free-models-per-day (status 429)');
+            console.error('AI_APICallError: Rate limit exceeded (status 429)');
             console.error('    at handler (provider.js:10:5)');
             process.exitCode = 1;
           } else if (model.includes('missing')) {
@@ -172,6 +194,64 @@ public class OpenCodeWorkerTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(new[] { "openrouter/a/stuck119:free", "openrouter/c/good:free" }, Calls(dir.Path));
+    }
+
+    [Fact]
+    public async Task The_daily_free_limit_skips_the_other_free_models_and_tries_a_paid_one()
+    {
+        using var dir = new TempDir("capataz-opencode-daily");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var lines = new List<OutputLine>();
+
+        var result = await RunAsync(Worker(exe,
+            "openrouter/a/daily:free", "openrouter/b/good:free", "openrouter/openrouter/free", "openrouter/c/paid-good"),
+            dir.Path, lines: lines);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(new[] { "openrouter/a/daily:free", "openrouter/c/paid-good" }, Calls(dir.Path));
+        Assert.Contains(lines, l => l.Text.Contains("daily limit of OpenRouter free models") && l.Text.Contains("paid-good"));
+    }
+
+    [Fact]
+    public async Task The_daily_free_limit_with_only_free_models_is_an_exhausted_quota_after_one_call()
+    {
+        using var dir = new TempDir("capataz-opencode-daily-only");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/daily:free", "openrouter/b/good:free", "openrouter/openrouter/free"), dir.Path);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Equal(new[] { "openrouter/a/daily:free" }, Calls(dir.Path));
+        Assert.Contains("free-models-per-day", result.FailureReason);
+        Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(result.FailureReason).Class);
+    }
+
+    [Fact]
+    public async Task The_daily_free_limit_in_the_119_log_stops_the_retrying_run_at_once()
+    {
+        using var dir = new TempDir("capataz-opencode-daily-log");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/dailylog119:free", "openrouter/b/good:free", "openrouter/c/paid-good"), dir.Path);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(new[] { "openrouter/a/dailylog119:free", "openrouter/c/paid-good" }, Calls(dir.Path));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(25), $"the retrying run was not stopped ({watch.Elapsed})");
+    }
+
+    [Fact]
+    public async Task Quoting_the_daily_limit_in_the_request_or_the_answer_is_not_hitting_it()
+    {
+        using var dir = new TempDir("capataz-opencode-quotes");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/quotes:free", "openrouter/b/good:free"), dir.Path);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Null(result.FailureReason);
+        Assert.Equal(new[] { "openrouter/a/quotes:free" }, Calls(dir.Path));
+        Assert.Contains("free-models-per-day", result.FinalMessage);
     }
 
     /// <summary>The user's own OpenCode database may belong to another version, which makes the CLI fail at startup.</summary>

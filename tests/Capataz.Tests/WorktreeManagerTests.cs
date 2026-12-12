@@ -22,6 +22,57 @@ public class WorktreeManagerTests
         Assert.Null(await wt.ResolveCommitAsync(repo.Path, "no-such-ref"));
     }
 
+    /// <summary>
+    /// Issue #49: a <c>git worktree add -b</c> killed by a cancel leaves its registration locked, which
+    /// <c>git worktree prune</c> keeps; the branch then stays "checked out" and <c>git branch -D</c> refuses it.
+    /// The cancel is sent when the branch appears, so it lands while git is still checking the files out.
+    /// </summary>
+    [Fact]
+    public async Task A_cancelled_add_leaves_no_registration_and_its_branch_can_be_deleted()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        using var data = new TempDir("capataz-wt-cancel");
+        // Enough files that the checkout after the branch is made takes a while.
+        for (var i = 0; i < 3000; i++)
+            await File.WriteAllTextAsync(Path.Combine(repo.Path, $"f{i:D4}.txt"), new string('x', 200));
+        await repo.Git.RunCheckedAsync(repo.Path, ["add", "-A"]);
+        await repo.Git.RunCheckedAsync(repo.Path,
+            ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "many"]);
+        var head = (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
+        var wt = new WorktreeManager(repo.Git);
+        var registrations = Path.Combine(repo.Path, ".git", "worktrees");
+
+        var interrupted = false;
+        for (var attempt = 0; attempt < 5 && !interrupted; attempt++)
+        {
+            var branch = $"capataz/cancel-{attempt}";
+            var path = Path.Combine(data.Path, $"t{attempt}");
+            var refFile = Path.Combine(repo.Path, ".git", "refs", "heads", "capataz", $"cancel-{attempt}");
+            using var cts = new CancellationTokenSource();
+            var add = wt.CreateBranchWorktreeAsync(repo.Path, path, branch, head, cts.Token);
+            while (!add.IsCompleted && !File.Exists(refFile))
+                await Task.Delay(1);
+            await cts.CancelAsync();
+            try
+            {
+                await add;
+                await wt.RemoveWorktreeAsync(repo.Path, path); // finished before the cancel: try again
+            }
+            catch (OperationCanceledException)
+            {
+                interrupted = await wt.BranchExistsAsync(repo.Path, branch);
+                Assert.False(Directory.Exists(path), $"the working copy of {branch} is left");
+                Assert.True(!Directory.Exists(registrations) || Directory.GetDirectories(registrations).Length == 0,
+                    $"a registration of {branch} is left");
+            }
+
+            await wt.DeleteBranchAsync(repo.Path, branch);
+            Assert.False(await wt.BranchExistsAsync(repo.Path, branch), $"branch {branch} could not be deleted");
+        }
+
+        Assert.True(interrupted, "no add was cancelled after its branch was made");
+    }
+
     [Fact]
     public async Task Task_worktree_lifecycle_keeps_the_branch()
     {

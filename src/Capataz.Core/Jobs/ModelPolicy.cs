@@ -390,7 +390,7 @@ public sealed class ModelPolicy(
                                     && ContextFit.Fits(e, promptTokens, Current.ContextRouting)),
                 new RankContext(DshPrice: lead.DshPrice, At: DateTimeOffset.UtcNow, Health: health, PlanSkipSignals: lead.PlanSkipSignals,
                     // A worker for simple tasks was not the choice (or is the one spent): it comes last.
-                    Simple: false))
+                    Simple: false, Order: Current.Router.OrderFor(false)))
             .FirstOrDefault()?.Name;
     }
 
@@ -435,7 +435,8 @@ public sealed class ModelPolicy(
 
         // The same family tends to fail the same way here. A configured worker of another family is already enough.
         // Not after Claude, which has no cheap rung: its failures keep going straight to the escalation.
-        if (request.Attempt == 1 && repair.CrossModelRung1 && catalog is not null && !Is(worker, ClaudeName)
+        if (request.Attempt == 1 && repair.CrossModelRung1 && catalog is not null
+            && (!Is(worker, ClaudeName) || Profiles.IsClaudeOnly(Current))
             && request.Kind is RepairKind.SubtaskNoChanges or RepairKind.SubtaskMaxSteps or RepairKind.IntegrationTest
             && Is(Family(catalog.Get(worker)), Family(catalog.Get(request.PlannedWorker), request.PlannedModel)))
         {
@@ -517,7 +518,16 @@ public sealed class ModelPolicy(
         }
 
         // Claude is never the cheap worker: it only repairs on rung 2, under the Claude call limits.
-        return Is(worker, ClaudeName) ? Stop(request, null) : Go(request, worker, null, null, reason) with { Value = value };
+        if (Is(worker, ClaudeName))
+        {
+            // Only in the claude-only profile does Claude take rung 1, with its own (cheap) model and effort.
+            if (!Profiles.IsClaudeOnly(Current))
+                return Stop(request, null);
+            var repair = Current.Repair;
+            return Go(request, worker, repair.ClaudeRung1Model, repair.ClaudeRung1Effort, reason) with { Value = value };
+        }
+
+        return Go(request, worker, null, null, reason) with { Value = value };
     }
 
     /// <summary>
@@ -545,9 +555,10 @@ public sealed class ModelPolicy(
         var history = await RepairHistoryAsync(ct).ConfigureAwait(false);
         var trigger = TriggerOf(request.Kind);
         var repo = await RepoOfAsync(request.JobId).ConfigureAwait(false);
+        var claudeOnly = Profiles.IsClaudeOnly(Current);
         return eligible
             .Where(e => ContextFit.Fits(e, promptTokens, Current.ContextRouting))
-            .Where(e => !e.Direct && !Is(e.Name, ClaudeName) && e.CheapRepair && !skip.Contains(e.Name))
+            .Where(e => !e.Direct && (claudeOnly || !Is(e.Name, ClaudeName)) && (e.CheapRepair || claudeOnly && Is(e.Name, ClaudeName)) && !skip.Contains(e.Name))
             .Where(e => !otherFamilyOnly || !Is(Family(e), failed))
             .Where(e => NotWorth(history, e.Name, trigger, repo) is null)
             .OrderBy(e => Is(Family(e), failed))
@@ -583,8 +594,10 @@ public sealed class ModelPolicy(
                 return Stop(request, decision.Reason ?? JobScheduler.BudgetExceeded);
         }
 
+        var rung2 = Profiles.IsClaudeOnly(Current) && Is(request.PlannedWorker, ClaudeName);
         return await TryReserveClaudeCallAsync(request.JobId, repair.MaxClaudeCalls, ct).ConfigureAwait(false)
-            ? Go(request, request.PlannedWorker, null, null, request.PlannedReason)
+            ? Go(request, request.PlannedWorker,
+                rung2 ? repair.ClaudeRung2Model : null, rung2 ? repair.ClaudeRung2Effort : null, request.PlannedReason)
             : Stop(request, $"the job's limit of {repair.MaxClaudeCalls} Claude repair calls is exhausted");
     }
 

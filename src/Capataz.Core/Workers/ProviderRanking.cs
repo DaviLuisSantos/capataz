@@ -6,7 +6,7 @@ namespace Capataz.Core.Workers;
 /// puts them last, null (not known) ignores the flag.</param>
 public sealed record RankContext(ModelPrice? DshPrice = null, DateTimeOffset? At = null, IWorkerHealth? Health = null,
     IReadOnlyList<QuotaSignal>? Quotas = null, bool PreferIdle = false, bool PreferNonDirect = true, bool PlanSkipSignals = false,
-    bool? Simple = null);
+    bool? Simple = null, IReadOnlyList<string>? Order = null);
 
 /// <summary>The one order in which workers are preferred; it ranks, it never removes.</summary>
 public static class ProviderRanking
@@ -38,9 +38,23 @@ public static class ProviderRanking
     public static IReadOnlyList<WorkerEntry> Rank(IEnumerable<WorkerEntry> candidates, RankContext ctx)
     {
         var quotas = ctx.Quotas ?? [];
+        var order = ctx.Order;
+        int Position(WorkerEntry w)
+        {
+            if (order is null)
+                return 0;
+            for (var i = 0; i < order.Count; i++)
+            {
+                if (string.Equals(order[i], w.Name, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+            return int.MaxValue;
+        }
+
         return candidates
             .OrderBy(w => ctx.PreferNonDirect && w.Direct ? 1 : 0)
             .ThenBy(w => ctx.Health?.IsAvailable(w.Name) == false ? 1 : 0)
+            .ThenBy(Position)
             .ThenBy(w => ctx.Simple is { } simple && w.SimpleOnly != simple ? 1 : 0)
             .ThenBy(w => ctx.PreferIdle && IdleQuota(w, quotas) ? 0 : 1)
             .ThenBy(w => EffectiveCost(w, ctx))

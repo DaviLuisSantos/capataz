@@ -622,19 +622,14 @@ public sealed class RepairEngine(
             {
                 var left = await FilesWithMarkersAsync(worktree, conflicts, ct).ConfigureAwait(false);
                 if (left.Count > 0)
-                    return new AttemptResult(null, tokens, cost, quota, [$"conflict markers remain in: {string.Join(", ", left)}"],
-                        work.DeniedRequest is { } refused ? $"{WorkerFailures.Denied}: {refused}" : "conflict markers remain");
+                    return new AttemptResult(null, tokens, cost, quota, [$"conflict markers remain in: {string.Join(", ", left)}"], "conflict markers remain");
                 commit = await worktrees.CommitMergeAsync(worktree, $"capataz: resolve merge of {request.MergeBranch}", ct).ConfigureAwait(false);
             }
             else
             {
                 var committed = await worktrees.CommitAllAsync(worktree, $"capataz: repair {request.Branch}", ct).ConfigureAwait(false);
-                // A denied request only fails an attempt that delivered nothing; with a commit it is verified as usual.
                 if (committed is null)
-                    return new AttemptResult(null, tokens, cost, quota, [],
-                        work.StepLimitHit ? WorkerFailures.MaxSteps
-                        : work.DeniedRequest is { } denied ? $"{WorkerFailures.Denied}: {denied}"
-                        : "no changes");
+                    return new AttemptResult(null, tokens, cost, quota, [], work.StepLimitHit ? WorkerFailures.MaxSteps : "no changes");
                 if (dependencySync is not null)
                 {
                     var sync = await dependencySync.SyncAndCommitAsync(

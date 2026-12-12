@@ -300,8 +300,7 @@ public sealed class TaskOrchestrator(
             return Failed($"{WorkerFailures.Stuck}: {stuckReason}");
         if (result.TimedOut)
             return Failed($"Worker timed out after {state.TimeoutSeconds}s; process tree killed.");
-        // The run ended on an error (or the CLI ended its session on a denied permission): whatever it changed is not a
-        // result, and silence is not success. A denial that did not end the run only counts when nothing was delivered.
+        // The CLI ended its session on a denied permission: whatever it changed is not a result, and silence is not success.
         if (result.FailureReason is not null)
             return Failed($"{WorkerFailures.Denied}: {result.FailureReason}");
         // Nothing to commit, sync or verify: whatever the worktree holds is discarded with it.
@@ -331,13 +330,12 @@ public sealed class TaskOrchestrator(
                 return StepLimitFailure(report.Message);
             if (result.ExitCode != 0)
                 return Failed(WithErrorTail($"Worker exited with code {result.ExitCode} without changing any file.", result));
-            // Nothing was delivered: what was denied is why.
-            if (result.DeniedRequest is { } denied)
-                return Failed($"{WorkerFailures.Denied}: {denied}");
-            // The worker declared that nothing had to change: its reason is the answer.
-            if (report.NoChanges is not null)
-                return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, NoChanges: true));
-            // A change task that touched nothing without declaring it failed, even with a message: it goes to the
+            // The worker said why it changed nothing (a question, work already done, missing context): its message is
+            // the answer, with nothing to repair or escalate.
+            if (report.NoChange is { } why && !string.IsNullOrWhiteSpace(report.Message))
+                return new Terminal(EventTypes.TaskCompleted,
+                    new TaskCompleted(true, false, $"{WorkerFailures.NoChangesWarning}: {Summarize(why)}", NoChanges: true));
+            // A change task that touched nothing without saying why failed, even with a message: it goes to the
             // no_changes repair.
             return string.IsNullOrWhiteSpace(report.Message)
                 ? Failed(WithErrorTail("Worker finished without changing any file.", result))
@@ -476,11 +474,9 @@ public sealed class TaskOrchestrator(
                 ? $"Worker exited with code {result.ExitCode}: {report.Message}"
                 : WithErrorTail($"Worker exited with code {result.ExitCode} without an answer.", result));
         }
-        if (answered)
-            return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, Partial: report.Partial));
-        return Failed(result.DeniedRequest is { } denied
-            ? $"{WorkerFailures.Denied}: {denied}"
-            : "Worker finished without an answer.");
+        return answered
+            ? new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, Partial: report.Partial))
+            : Failed("Worker finished without an answer.");
     }
 
     /// <summary>Verifies the commit in a clean worktree, recording the start and the result.</summary>

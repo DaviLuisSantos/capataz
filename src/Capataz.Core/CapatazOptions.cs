@@ -7,8 +7,8 @@ namespace Capataz.Core;
 /// <summary>Settings of the unified route selector (<c>Capataz:Router:Multidimensional</c>).</summary>
 public sealed class MultidimensionalRoutingOptions
 {
-    /// <summary>"legacy" (default), "shadow" (records divergences, changes nothing) or "active".</summary>
-    public string Mode { get; set; } = RoutingModes.Legacy;
+    /// <summary>"legacy", "shadow" (default: records divergences, changes nothing) or "active".</summary>
+    public string Mode { get; set; } = RoutingModes.Shadow;
     /// <summary>Names of <see cref="RouteAction"/>; empty with Mode=active means all actions.</summary>
     public List<string> ActiveActions { get; set; } = [];
     public double CriticalReservePercent { get; set; } = 92;
@@ -29,7 +29,17 @@ public sealed class MultidimensionalRoutingOptions
     /// <c>*</c> for the worker's other models. The longest part found in the model wins. A worker or model without one
     /// keeps the built-in prior (0.6, +0.08 for a non-free second model). History still moves it toward what was seen.
     /// </summary>
-    public Dictionary<string, Dictionary<string, double>> QualityPriors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, Dictionary<string, double>> QualityPriors { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["claude"] = new() { ["*"] = 0.80, ["sonnet"] = 0.80, ["opus"] = 0.88 },
+        ["codex"] = new() { ["*"] = 0.80, ["luna"] = 0.76, ["terra"] = 0.82 },
+        ["gemini"] = new() { ["*"] = 0.76, ["hydrogen"] = 0.80, ["carbon"] = 0.72 },
+        ["dsh"] = new() { ["*"] = 0.68, ["flash"] = 0.64, ["v4-pro"] = 0.74 },
+        ["agy-claude"] = new() { ["*"] = 0.76 },
+        ["agy-gemini"] = new() { ["*"] = 0.72 },
+        ["copilot"] = new() { ["*"] = 0.70 },
+        ["opencode"] = new() { ["*"] = 0.50, ["nemotron"] = 0.56, ["gemma"] = 0.52, ["openrouter/free"] = 0.48 },
+    };
     public Dictionary<string, ActionPolicyOptions> Actions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsActiveFor(RouteAction a) =>
@@ -46,11 +56,16 @@ public sealed class ActionPolicyOptions
     public bool? RequireDistinctFamily { get; set; }
     public bool? EscalateEffortBeforeFamily { get; set; }
     public double? LatencyWeight { get; set; }
+    public bool? WeighAllEfforts { get; set; }
+    public bool? WeighAllModels { get; set; }
 }
 
 public sealed class CapatazOptions
 {
     public const string Section = "Capataz";
+
+    /// <summary>"auto" | "multi" | "claude-only" (see <see cref="Profiles"/>).</summary>
+    public string Profile { get; set; } = Profiles.Auto;
 
     /// <summary>Overrides the data directory (default: %LOCALAPPDATA%\Capataz or ~/.local/share/capataz).</summary>
     public string? DataDirectory { get; set; }
@@ -61,7 +76,7 @@ public sealed class CapatazOptions
     /// Build/test verifications running at once (subtasks, repairs and integration together); 0 = no limit. Kept
     /// below <see cref="MaxConcurrency"/>: builds are the heaviest step, workers mostly wait on the model.
     /// </summary>
-    public int MaxConcurrentVerifications { get; set; } = 3;
+    public int MaxConcurrentVerifications { get; set; } = 2;
 
     /// <summary>Keeps prepared verification worktrees ready to reuse.</summary>
     public bool WarmPool { get; set; } = true;
@@ -70,10 +85,10 @@ public sealed class CapatazOptions
     /// Recognized .NET verification commands (only <c>dotnet build</c>/<c>dotnet test</c> chains) restore once per set of
     /// restore inputs and then run with <c>--no-restore</c>; other commands run untouched.
     /// </summary>
-    public bool DotnetSharedRestore { get; set; }
+    public bool DotnetSharedRestore { get; set; } = true;
 
     /// <summary>With <see cref="WarmPool"/>: recognized .NET commands build into a per-slot MSBuild ArtifactsPath.</summary>
-    public bool DotnetSlotArtifacts { get; set; }
+    public bool DotnetSlotArtifacts { get; set; } = true;
 
     /// <summary>Runs a fast verification gate before the full one.</summary>
     public bool FastGate { get; set; } = true;
@@ -231,11 +246,11 @@ public sealed class CapatazOptions
     public bool ValidateCommands { get; set; } = true;
 
     /// <summary>
-    /// Off by default. After every wave of the plan (subtasks at the same depth of the dependency graph) that has
+    /// After every wave of the plan (subtasks at the same depth of the dependency graph) that has
     /// <c>verifyAlone: false</c> subtasks, merges their branches and runs the build command once on the result, so a
     /// broken combination fails before the next wave starts instead of at integration. The next wave waits for it.
     /// </summary>
-    public bool VerifyEachWave { get; set; } = false;
+    public bool VerifyEachWave { get; set; } = true;
 }
 
 /// <summary>
@@ -488,7 +503,7 @@ public sealed class OllamaOptions
     public string BaseUrl { get; set; } = "http://127.0.0.1:11434";
     public string Model { get; set; } = "qwen3:8b";
     public string KeepAlive { get; set; } = "5m";
-    public int NumCtx { get; set; } = 16384;
+    public int NumCtx { get; set; } = 24576;
     public bool Think { get; set; }
     public int TimeoutSeconds { get; set; } = 30;
 }
@@ -508,16 +523,16 @@ public sealed class GeminiOptions
     public bool Enabled { get; set; }
     public string BaseUrl { get; set; } = "https://generativelanguage.googleapis.com/v1beta";
     public string ApiKeyVariable { get; set; } = "GEMINI_API_KEY";
-    public string Model { get; set; } = "gemini-4-hydrogen";
+    public string Model { get; set; } = "gemini-4-carbon";
     public string RouterModel { get; set; } = "gemini-3.8-flash";
-    public string? CriticModel { get; set; }
+    public string? CriticModel { get; set; } = "gemini-4-hydrogen";
 
     /// <summary>Thinking level of router calls ("low", "medium", "high"); empty = the model's default.</summary>
     public string? RouterEffort { get; set; } = "low";
 
     /// <summary>Thinking level of critic calls; empty = the model's default.</summary>
     public string? CriticEffort { get; set; } = "high";
-    public string ResearchModel { get; set; } = "gemini-3.8-flash";
+    public string ResearchModel { get; set; } = "gemini-4-hydrogen";
     public int TimeoutSeconds { get; set; } = 120;
 
     public ModelPrice Price { get; set; } = FlatPrice(0.15m, 1.50m, 7.50m);
@@ -706,7 +721,7 @@ public sealed class RouterOptions
     /// instead, drawn at random and recorded in the decision (<c>planTrial</c>), to measure whether the lead pays on
     /// small jobs. A direct job that fails still gets its planned retry. 0 = no trial.
     /// </summary>
-    public double PlanTrialRate { get; set; }
+    public double PlanTrialRate { get; set; } = 0.5;
     public int TimeoutSeconds { get; set; } = 30;
 
     /// <summary>A worker with this much of its quota used is not a candidate.</summary>
@@ -738,7 +753,27 @@ public sealed class RouterOptions
     /// The rule advisor puts a subscription worker whose quota is going unused (well under the pace of every one of its
     /// windows) ahead of the pay-per-use workers.
     /// </summary>
-    public bool PreferIdleSubscription { get; set; }
+    public bool PreferIdleSubscription { get; set; } = true;
+
+    /// <summary>
+    /// The order in which workers are preferred, per kind of task ("simple" and "default"). Workers listed come first, in
+    /// that order; the others follow by cost. A configured list replaces the default one; an empty list = the automatic ranking.
+    /// </summary>
+    public Dictionary<string, List<string>> Order { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["simple"] = ["opencode", "gemini", "codex", "dsh", "copilot", "agy-gemini", "agy-claude", "claude"],
+        ["default"] = ["gemini", "codex", "dsh", "copilot", "agy-gemini", "agy-claude", "opencode", "claude"],
+    };
+
+    /// <summary>The explicit order for a task: "simple" when <paramref name="simple"/> is true, "default" otherwise; null when none is set.</summary>
+    public IReadOnlyList<string>? OrderFor(bool? simple)
+    {
+        if (Order is null)
+            return null;
+        var key = simple == true ? "simple" : "default";
+        var found = Order.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase));
+        return found.Value is { Count: > 0 } list ? list : null;
+    }
 
     public double EffectiveWarnAtPercent =>
         WarnAtPercent < AvoidAtPercent ? WarnAtPercent : Math.Max(0, AvoidAtPercent - 15);
@@ -882,6 +917,10 @@ public sealed class RepairOptions
     public string? Rung1Worker { get; set; }
     public bool CrossModelRung1 { get; set; } = true;
     public bool CleanCrossFamilyReset { get; set; } = true;
+    public string ClaudeRung1Model { get; set; } = "sonnet";
+    public string ClaudeRung1Effort { get; set; } = "low";
+    public string ClaudeRung2Model { get; set; } = "opus";
+    public string ClaudeRung2Effort { get; set; } = "high";
 
     /// <summary>
     /// Decide the repair attempts from the recent repairs: a worker that credibly fails after the trigger at hand is not
@@ -1095,12 +1134,27 @@ public sealed class AdvisorOptions
     public int TimeoutSeconds { get; set; } = 300;
 }
 
+public sealed class LeadTier
+{
+    public string? Model { get; set; }
+    public string? Effort { get; set; }
+}
+
 public sealed class LeadOptions
 {
     public string Executable { get; set; } = "claude";
     public bool Lean { get; set; } = true;
     public string? Model { get; set; } = "sonnet";
     public string? Effort { get; set; } = "low";
+
+    /// <summary>Lead model/effort per task complexity (<see cref="Complexities"/>).</summary>
+    public Dictionary<string, LeadTier> ByComplexity { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [Complexities.Trivial] = new LeadTier { Model = "sonnet", Effort = "low" },
+        [Complexities.Simple] = new LeadTier { Model = "sonnet", Effort = "low" },
+        [Complexities.Moderate] = new LeadTier { Model = "sonnet", Effort = "medium" },
+        [Complexities.Complex] = new LeadTier { Model = "opus", Effort = "high" }
+    };
 
     /// <summary>Model used from the 2nd plan attempt onwards.</summary>
     public string? EscalationModel { get; set; } = "opus";
@@ -1224,7 +1278,7 @@ public sealed class LeadOptions
     public bool ExplorerSingleShot { get; set; } = true;
 
     /// <summary>Maximum characters of file excerpts read from the explorer's file list for single-shot planning.</summary>
-    public int ExplorerMaxContextChars { get; set; } = 24000;
+    public int ExplorerMaxContextChars { get; set; } = 40000;
 
     public bool EscalateSkipPlanFailures { get; set; } = true;
     public int TimeoutSeconds { get; set; } = 300;

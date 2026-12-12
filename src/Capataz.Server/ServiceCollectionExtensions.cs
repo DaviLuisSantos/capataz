@@ -29,6 +29,7 @@ public static class ServiceCollectionExtensions
             Capataz.Core.Processes.ProcessRunner.InterruptGrace = TimeSpan.FromSeconds(Math.Max(0, o.InterruptGraceSeconds)));
         // The binder appends to a list that has defaults: every configured list replaces them instead.
         services.PostConfigure<CapatazOptions>(o => ConfiguredLists.Apply(o, configuration.GetSection(CapatazOptions.Section)));
+        services.PostConfigure<CapatazOptions>(Capataz.Core.Profiles.Apply);
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(sp =>
             new DataPaths(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DataDirectory ?? DataPaths.DefaultRoot()));
@@ -221,8 +222,7 @@ public static class ServiceCollectionExtensions
                     .Select(w => new CommandWorker(w.Key, w.Value.Command!)),
                 .. o.AcpWorkers
                     .Where(w => !string.IsNullOrWhiteSpace(w.Value.Executable))
-                    .Select(w => new AcpWorker(w.Key, w.Value,
-                        sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>(), readable)),
+                    .Select(w => new AcpWorker(w.Key, w.Value, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>(), readable)),
                 // One ACP worker (`agy acp`) per configured Antigravity profile (agy-sonnet, agy-gemini...).
                 .. o.Antigravity.Profiles
                     .Select(w => new AcpWorker(w.Key,

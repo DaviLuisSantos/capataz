@@ -20,8 +20,6 @@ public sealed class FakeWorkerOptions
     public string? FinalMessage { get; set; }
     /// <summary>Reports a failure the way a CLI whose session ended on a denied permission does (after writing the file).</summary>
     public string? FailureReason { get; set; }
-    /// <summary>Reports a denied permission that did not end the run.</summary>
-    public string? DeniedRequest { get; set; }
     /// <summary>Stderr tail to report, as a CLI that failed with an error does.</summary>
     public string? ErrorTail { get; set; }
 }
@@ -70,7 +68,7 @@ public sealed class FakeWorker(FakeWorkerOptions options) : IWorker
             return new WorkerResult(-1, usage, options.FinalMessage ?? "step limit reached", false, false, sw.Elapsed, StepLimitHit: true);
         var message = options.FinalMessage ?? (options.MakeChanges ? $"Wrote {options.FileName}." : "Nothing to do.");
         return new WorkerResult(options.ExitCode, usage, message, false, false, sw.Elapsed,
-            ErrorTail: options.ErrorTail, FailureReason: options.FailureReason, DeniedRequest: options.DeniedRequest);
+            ErrorTail: options.ErrorTail, FailureReason: options.FailureReason);
     }
 
     public static string Content(string prompt) => $"Written by FakeWorker.\nPrompt: {prompt}\n";

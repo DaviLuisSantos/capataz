@@ -1,0 +1,58 @@
+# Configuration
+
+## Layers
+
+The code is the only default. Each layer overrides the one below it; the effective value of a key comes from the
+highest layer that defines it.
+
+1. **code**: `CapatazOptions` and the worker catalog. Fine tuning (models, rates, context sizes, cost ranks) lives here.
+2. **base**: `config/base.json` (embedded in the binary as a fallback; `Capataz:BaseConfigPath` points to another file).
+   Project policy only: which providers and accounts are used, and which features spend calls.
+3. **detected**: what this machine has (Antigravity, `dsh`, Ollama reachable, OpenRouter key present). Detection can
+   only switch things off, never on.
+4. **machine**: `<DataDirectory>/config.json`, the exceptions of one machine (`Budget.MonthlyMoneyUsd`, `Dsh.Executable`).
+5. **env**: environment variables.
+6. **cli**: server command line arguments.
+
+Objects merge key by key, arrays and scalars replace, `null` deletes, and a list written as `[]` on a higher layer
+replaces the lower list. `appsettings.json` keeps only `Logging` and `AllowedHosts`.
+
+A guard test (`BaseConfigPolicyTests`) fails when `base.json` has a key that `CapatazOptions` does not have, or a value
+equal to the code default. To change a default, change the code; to change the project policy, change `base.json`.
+
+## What `base.json` holds, and why
+
+| Key | Why it is policy |
+| --- | --- |
+| `Lead.Provider`, `Lead.Fallback`, `Lead.EscalationProvider` | which account plans and which one rescues it |
+| `Lead.Explorer`, `Lead.WebResearch`, `Lead.Primer`, `Lead.PlanSkipSignals` | features that spend calls |
+| `Critic.Provider` | which account reviews |
+| `Router.Providers`, `Router.PlanForWorkers` | which providers route and which workers need a plan |
+| `Memory.Providers` | which providers write memory |
+| `Gemini.Enabled`, `Ollama.Enabled`, `OpenCode.Enabled`, `OpenRouter.Enabled` | which providers exist for the project |
+| `Workers.codex.Enabled`, `Workers.claude.Direct` | which workers are used and whether Claude answers directly |
+| `Antigravity.Profiles` (`agy-gemini`, `agy-claude`) | which accounts and models the profiles use |
+| `Budget.ClaudeCallsPerDay`, `Budget.ClaudeCallsPerWeek` | the call allowance of the project |
+
+## Worker order (`Router.Order`)
+
+`Router.Order` maps a task kind to an explicit worker list. `simple` is used for simple tasks, `default` for the rest:
+
+- `simple`: opencode, gemini, codex, dsh, copilot, agy-gemini, agy-claude, claude
+- `default`: gemini, codex, dsh, copilot, agy-gemini, agy-claude, opencode, claude
+
+Ranking is: non-direct first, then health, then the position in the list (listed workers first, in order; unlisted
+after), then the older criteria (simple, idle subscription, effective cost, money, name). A configured list replaces the
+default, it never concatenates. `{"default": []}` turns the list off and restores the automatic ranking. Workers
+without quota, with an open circuit or unhealthy are still excluded or demoted whatever the list says.
+
+## Inspecting the effective configuration
+
+```
+capataz config show                 # key = value
+capataz config show --origin        # adds the layer: code, base, detected, machine, env, cli
+capataz config show Router --origin # only keys under a prefix
+capataz config show --json          # raw JSON from GET /config/effective
+```
+
+Secrets are shown as `***` when defined and are never returned in clear.

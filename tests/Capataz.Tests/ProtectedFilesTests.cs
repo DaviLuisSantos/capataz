@@ -156,7 +156,7 @@ public class ProtectedFilesTests
         Assert.True(o.ProtectedFiles.Ci);
         Assert.True(o.ProtectedFiles.Lockfiles);
         Assert.True(o.ValidateCommands);
-        Assert.False(o.VerifyEachWave);
+        Assert.True(o.VerifyEachWave);
     }
 
     [Fact]

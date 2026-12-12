@@ -100,6 +100,10 @@ public static class DetectedLayer
     public static JsonObject Build(JsonObject @base, JsonObject machine, MachineCapabilities caps)
     {
         var detected = new JsonObject();
+        // The layer below the machine is what the code gives plus the base: a key the base leaves out still has its code value.
+        var lowest = ConfigLayers.Merge(CodeDefaults.Build(), @base);
+        var withCode = ConfigLayers.Merge(lowest, machine);
+        // Whether the user chose a value (an executable, the explorer): the code's own default never counts as a choice.
         var baseAndMachine = ConfigLayers.Merge(@base, machine);
 
         void Set(JsonNode? value, params string[] path)
@@ -120,7 +124,7 @@ public static class DetectedLayer
         void DropProvider(string provider, params string[] listPath)
         {
             var path = new[] { CapatazOptions.Section }.Concat(listPath).ToArray();
-            if (Find(machine, path) is not null || Find(@base, path) is not JsonArray list)
+            if (Find(machine, path) is not null || Find(lowest, path) is not JsonArray list)
                 return;
             var kept = list.Where(n => !(n is JsonValue v && v.TryGetValue<string>(out var s)
                                          && string.Equals(s, provider, StringComparison.OrdinalIgnoreCase)));
@@ -162,7 +166,7 @@ public static class DetectedLayer
             if (Find(baseAndMachine, [CapatazOptions.Section, "Antigravity", "Executable"]) is null)
                 Set(caps.AgyPath, "Antigravity", "Executable");
         }
-        else if (Find(baseAndMachine, [CapatazOptions.Section, "Antigravity", "Profiles"]) is JsonObject profiles)
+        else if (Find(withCode, [CapatazOptions.Section, "Antigravity", "Profiles"]) is JsonObject profiles)
         {
             // Antigravity has no switch of its own: each profile is turned off.
             foreach (var profile in profiles.Select(p => p.Key))

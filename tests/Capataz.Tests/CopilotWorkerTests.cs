@@ -131,8 +131,7 @@ public class CopilotWorkerTests
         var answer = JsonDocument.Parse(result.FinalMessage!).RootElement;
         Assert.False(answer.GetProperty("allowed").GetBoolean());
         Assert.Contains("write", answer.GetProperty("args").EnumerateArray().Select(a => a.GetString()));
-        Assert.Null(result.FailureReason);
-        Assert.Contains("read-only", result.DeniedRequest);
+        Assert.Contains("read-only", result.FailureReason);
     }
 
     [Fact]

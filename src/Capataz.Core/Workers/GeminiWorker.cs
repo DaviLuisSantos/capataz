@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Processes;
@@ -21,10 +20,7 @@ public sealed class GeminiWorker(
     private const int MaxTurns = 25;
     private const int MaxCommandOutputChars = 12_000;
     private const int MaxFileReadChars = 24_000;
-    private const int MaxListedFiles = 200;
-
-    private static readonly HashSet<string> SkippedFolders =
-        new(StringComparer.OrdinalIgnoreCase) { ".git", "bin", "obj", "node_modules" };
+    public const int MaxListedFiles = 200;
 
     private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -185,7 +181,7 @@ public sealed class GeminiWorker(
                 var responseParts = new List<object>();
                 foreach (var (fnName, fnArgs) in functionCalls)
                 {
-                    await onProgress(new OutputLine(OutputStream.StdOut, ToolCallLine(fnName, fnArgs))).ConfigureAwait(false);
+                    await onProgress(new OutputLine(OutputStream.StdOut, ProgressLine(fnName, fnArgs))).ConfigureAwait(false);
                     var result = await ExecuteToolAsync(rootDir, fnName, fnArgs, ct).ConfigureAwait(false);
                     responseParts.Add(new
                     {
@@ -232,23 +228,30 @@ public sealed class GeminiWorker(
         };
 
     /// <summary>
-    /// The progress line of one tool call, in the <c>tool_call</c> shape <see cref="WorkerActivityParser"/> reads, so
-    /// <see cref="StuckDetector"/> compares the whole input: only a truly repeated call counts as a loop. File contents
-    /// go as a hash, which still tells two edits apart without copying the file into the log.
+    /// The progress line of one tool call, as a <c>tool_call</c> JSON line that <see cref="WorkerActivityParser"/> turns
+    /// into a <see cref="WorkerActivity"/>: the stuck detector then compares the whole input (via <c>digest</c>), so three
+    /// different edits of one file, or three reads of different lines, are progress and not a loop. Large texts
+    /// (file contents, edit texts) stay out of the line; only their hash goes in.
     /// </summary>
-    private static string ToolCallLine(string tool, JsonElement args)
+    public static string ProgressLine(string tool, JsonElement args)
     {
-        var input = new Dictionary<string, object>();
-        if (args.ValueKind == JsonValueKind.Object)
-            foreach (var prop in args.EnumerateObject())
+        var path = Str(args, "path");
+        var isDirectory = tool == "list_files";
+        return JsonSerializer.Serialize(new
+        {
+            type = "tool_call",
+            tool,
+            input = new
             {
-                // list_files takes a folder; every other "path" names the file of the call.
-                var name = prop.Name == "path" && tool != "list_files" ? "file_path" : prop.Name;
-                input[name] = prop.Name is "content" or "old_text" or "new_text"
-                    ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(prop.Value.GetRawText())))[..16]
-                    : prop.Value;
-            }
-        return JsonSerializer.Serialize(new { type = "tool_call", tool, input });
+                file_path = isDirectory ? null : path,
+                path = isDirectory ? path : null,
+                pattern = Str(args, "pattern"),
+                command = Str(args, "command"),
+                start_line = Int(args, "start_line"),
+                end_line = Int(args, "end_line"),
+                digest = WorkerActivityParser.Fingerprint(args),
+            },
+        });
     }
 
     private static async Task<string> ExecuteToolAsync(string rootDir, string name, JsonElement args, CancellationToken ct)
@@ -333,23 +336,31 @@ public sealed class GeminiWorker(
         return $"Edited {Path.GetRelativePath(rootDir, path)}.";
     }
 
-    private static string ListFilesTool(string rootDir, JsonElement args)
+    public static string ListFilesTool(string rootDir, JsonElement args)
     {
         var dir = ResolveInside(rootDir, Str(args, "path"));
         if (!Directory.Exists(dir))
             return $"Directory not found: {dir}";
         var pattern = Str(args, "pattern") ?? "*";
-        // Build output and dependencies are skipped below the folder asked for: naming one of them still lists it.
         var files = Directory.EnumerateFiles(dir, pattern, SearchOption.AllDirectories)
-            .Where(f => !Path.GetRelativePath(dir, f).Split(Path.DirectorySeparatorChar)[..^1]
-                .Any(SkippedFolders.Contains))
             .Select(f => Path.GetRelativePath(rootDir, f))
+            .Where(f => !IsIgnoredPath(f))
+            .Take(MaxListedFiles + 1)
             .ToList();
-        var listed = string.Join('\n', files.Take(MaxListedFiles));
-        return files.Count <= MaxListedFiles
-            ? listed
-            : $"{listed}\n... (truncated: {MaxListedFiles} of {files.Count} files; pass a narrower path or pattern)";
+        if (files.Count <= MaxListedFiles)
+            return files.Count == 0 ? "No files found." : string.Join('\n', files);
+        // Say that the list was cut, so the model narrows the search instead of trying the same listing again.
+        return string.Join('\n', files.Take(MaxListedFiles))
+               + $"\n... (truncated: more than {MaxListedFiles} files; list a subdirectory or pass a pattern to see the rest)";
     }
+
+    private static readonly string[] IgnoredDirectories = [".git", "bin", "obj", "node_modules"];
+
+    /// <summary>Build output, dependencies and git internals: noise that would push the real files out of the list.</summary>
+    internal static bool IsIgnoredPath(string relativePath) =>
+        relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            .SkipLast(1)
+            .Any(segment => IgnoredDirectories.Contains(segment, StringComparer.OrdinalIgnoreCase));
 
     private static async Task<string> RunCommandToolAsync(string rootDir, JsonElement args, CancellationToken ct)
     {

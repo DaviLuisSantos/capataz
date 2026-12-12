@@ -45,7 +45,6 @@ public static class WorkerValues
 /// </param>
 public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null, WorkerSteering? Steering = null);
 
-/// <param name="DeniedRequest">A denied permission that did not end the run; a real error goes in <paramref name="FailureReason"/>.</param>
 public sealed record WorkerResult(
     int ExitCode,
     TokenUsage? Tokens,
@@ -57,8 +56,7 @@ public sealed record WorkerResult(
     bool StepLimitHit = false,
     string? ErrorTail = null,
     string? FailureReason = null,
-    Capataz.Core.Budget.QuotaDelta? Quota = null,
-    string? DeniedRequest = null);
+    Capataz.Core.Budget.QuotaDelta? Quota = null);
 
 /// <summary>Failure reasons that other components match on.</summary>
 public static class WorkerFailures

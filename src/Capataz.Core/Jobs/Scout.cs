@@ -608,12 +608,7 @@ public sealed class Scout(
             return $"{WorkerFailures.Denied}: {result.FailureReason}";
         if (result.ExitCode != 0)
             return $"Worker exited with code {result.ExitCode}.";
-        if (!string.IsNullOrWhiteSpace(result.FinalMessage))
-            return null;
-        // A denied request only matters when it left the run without an answer.
-        return result.DeniedRequest is { } denied
-            ? $"{WorkerFailures.Denied}: {denied}"
-            : "Worker finished without an answer.";
+        return string.IsNullOrWhiteSpace(result.FinalMessage) ? "Worker finished without an answer." : null;
     }
 
     private async Task<Snapshot> SnapshotAsync(string repo, CancellationToken ct)

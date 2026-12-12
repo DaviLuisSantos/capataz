@@ -94,6 +94,7 @@ public class RoutingSelectorTests
     public void Quality_prior_takes_the_longest_part_of_the_model_then_the_worker_default()
     {
         var md = new MultidimensionalRoutingOptions();
+        md.QualityPriors.Clear();
         md.QualityPriors["opencode"] = new() { ["*"] = 0.5, ["free"] = 0.45, ["openrouter/free"] = 0.48, ["nemotron"] = 0.56 };
 
         Assert.Equal(0.56, UnifiedRouteSelector.QualityPrior("opencode", "openrouter/nvidia/nemotron-3-ultra:free", md));
