@@ -1,16 +1,22 @@
+using System.Collections.Concurrent;
 using Capataz.Core.Budget;
 using Capataz.Core.Workers;
+using Microsoft.Extensions.Logging;
 
 namespace Capataz.Core.Jobs;
 
 /// <summary>
-/// Joins the last known subscription usage (by each worker's quota source) with the workers' history. It never waits
-/// for a usage reading, and a failing source leaves out only its own signals.
+/// Joins the last known subscription usage (by each worker's quota source) with the workers' history. It waits only
+/// for a missing or old reading of Claude's source or of one that a worker with a quota scope depends on; when that
+/// fails, the scoped workers are listed in <see cref="RouteSignals.UnknownQuota"/>. A failing source leaves out only its own signals.
 /// </summary>
 public sealed class RouteSignalsProvider(
     IReadOnlyDictionary<string, IUsageSource> sources, IWorkerHistory history, CapatazOptions options,
-    QuotaLog? quotaLog = null, TimeProvider? time = null, IQuotaReservations? reservations = null) : IRouteSignals
+    QuotaLog? quotaLog = null, TimeProvider? time = null, IQuotaReservations? reservations = null,
+    ILogger<RouteSignalsProvider>? logger = null) : IRouteSignals
 {
+    private readonly ConcurrentDictionary<string, byte> _warned = new();
+
     private const string ClaudeSource = "claude";
 
     public RouteSignalsProvider(IUsageSource claude, IUsageSource codex, IWorkerHistory history)
@@ -22,6 +28,7 @@ public sealed class RouteSignalsProvider(
     {
         var workers = WorkerDefaults.KnownNames(options).Select(n => WorkerDefaults.Resolve(n, options)).ToList();
         var quotas = new List<QuotaSignal>(workers.Count);
+        var unknown = new List<string>();
         foreach (var (sourceName, source) in sources)
         {
             // A Claude limit restricted to one model (with a scope) does not exhaust the worker; Codex has no scopes.
@@ -33,6 +40,15 @@ public sealed class RouteSignalsProvider(
             var held = reservations is not null
                 ? QuotaScopes.HeldQuota(reservations, options, sourceName)
                 : null;
+            var scoped = users.Where(w => w.Enabled && !string.IsNullOrWhiteSpace(w.QuotaScope)).ToList();
+            var isClaude = string.Equals(sourceName, ClaudeSource, StringComparison.OrdinalIgnoreCase);
+            if (scoped.Count > 0 || (isClaude && users.Any(w => w.Enabled)))
+            {
+                // A recent reading is worth a bounded wait only for a source whose workers the quota floor has to hold.
+                var status = await source.RecentAsync((time ?? TimeProvider.System).GetUtcNow(), ct).ConfigureAwait(false);
+                if (status is null || (status.Windows.Count == 0 && status.Error is not null))
+                    unknown.AddRange(scoped.Select(w => w.Name));
+            }
             foreach (var worker in users)
                 Add(quotas, worker.Name, worker.QuotaScope, source, name, held);
             if (quotaLog is not null)
@@ -49,7 +65,7 @@ public sealed class RouteSignalsProvider(
             // The quotas are still worth showing.
         }
 
-        return new RouteSignals(quotas, runs);
+        return new RouteSignals(quotas, runs, unknown);
     }
 
     private static ClaudeUsageStatus? PeekOrNull(IUsageSource source)
@@ -91,9 +107,21 @@ public sealed class RouteSignalsProvider(
                 set = all.Where(w => w.Scope is null).ToList();
             if (set.Count == 0 && string.IsNullOrWhiteSpace(scope))
                 set = [.. all];
+            if (set.Count == 0 && !string.IsNullOrWhiteSpace(scope))
+            {
+                // A scope that matches nothing never means "free": take the most pressed window of the whole source.
+                set = [.. all];
+                if (_warned.TryAdd(worker, 0))
+                    logger?.LogWarning(
+                        "Worker {Worker}: quota scope '{Scope}' matches no usage window; using the most used of all windows. Available scopes: {Available}",
+                        worker, scope!.Trim(), string.Join(", ", all.Select(w => w.Scope ?? "(none)").Distinct()));
+            }
             // The window that presses most for its pace, not the fullest one: a week nearly over at 80% presses less
             // than a session just started at 70%.
-            if (set.OrderByDescending(Paced).ThenByDescending(w => w.UsedPercent).FirstOrDefault() is { } window)
+            // But one that is really used up comes first: the quota floor reads the real use of the window reported here.
+            bool UsedUp(ClaudeUsageWindow w) =>
+                router.MinRemainingPercent > 0 && Held(w).UsedPercent >= 100 - router.MinRemainingPercent;
+            if (set.OrderByDescending(UsedUp).ThenByDescending(Paced).ThenByDescending(w => w.UsedPercent).FirstOrDefault() is { } window)
             {
                 var withHeld = Held(window);
                 quotas.Add(new QuotaSignal(worker, withHeld.UsedPercent, name(window), window.ResetsAt,

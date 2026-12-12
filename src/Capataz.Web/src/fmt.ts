@@ -1,4 +1,4 @@
-import type { JobRoute, JobState, RemoteBehind, RouteDecision, RouteResolution, WorkerActivity } from './types';
+import type { ExcludedWorker, JobRoute, JobState, RemoteBehind, RouteDecision, RouteResolution, WorkerActivity } from './types';
 
 const nf2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf4 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
@@ -78,6 +78,7 @@ const ROUTE_REASONS: Record<string, string> = {
   worker_fallback: 'failover de worker',
   budget_swap: 'troca por orçamento',
   quota: 'cota',
+  quota_swap: 'troca por cota',
   repair: 'reparo',
   cross_model_repair: 'reparo cross-model',
   lead_fallback: 'fallback do lead',
@@ -90,6 +91,30 @@ export const routeSourceLabel = (source?: string | null) =>
 
 export const routeReasonLabel = (reason?: string | null) =>
   !reason ? '' : ROUTE_REASONS[reason] || reason;
+
+const EXCLUDED_REASONS: Record<string, string> = {
+  quota_exhausted: 'sem cota',
+  quota: 'perto do limite',
+  quota_unknown: 'cota desconhecida',
+  no_balance: 'sem saldo',
+  circuit_open: 'em pausa por falha',
+  budget: 'orçamento',
+  no_executable: 'sem executável',
+  context_too_small: 'contexto pequeno',
+};
+
+/** Why a worker was left out of an automatic choice, in Portuguese. */
+export const excludedReasonLabel = (reason?: string | null) =>
+  !reason ? '' : EXCLUDED_REASONS[reason] || reason;
+
+/** E.g. "Gemini: sem cota (100% usado, renova 14:30)". */
+export function excludedLine(e: ExcludedWorker): string {
+  const bits = [
+    e.usedPercent != null ? `${Math.round(e.usedPercent)}% usado` : null,
+    e.resetsAt ? `renova ${whenAhead(e.resetsAt)}` : null,
+  ].filter(Boolean).join(', ');
+  return `${workerShort(e.worker)}: ${excludedReasonLabel(e.reason)}${bits ? ` (${bits})` : ''}`;
+}
 
 export function routeTargetLabel(target: string): string {
   if (target === 'lead') return 'Lead';

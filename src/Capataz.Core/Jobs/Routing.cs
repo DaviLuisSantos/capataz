@@ -30,10 +30,14 @@ public sealed record QuotaSignal(string Worker, double UsedPercent, string Windo
 public sealed record HistorySignal(string Worker, bool Question, bool ThisRepo, int Runs, int Succeeded, long MedianDurationMs,
     double WilsonLow = 0, double WilsonHigh = 1);
 
-public sealed record RouteSignals(IReadOnlyList<QuotaSignal> Quotas, IReadOnlyList<HistorySignal> History)
+public sealed record RouteSignals(IReadOnlyList<QuotaSignal> Quotas, IReadOnlyList<HistorySignal> History,
+    IReadOnlyList<string>? UnknownQuota = null) // workers with a QuotaScope whose source failed to give a reading
 {
     public static readonly RouteSignals Empty = new([], []);
 }
+
+/// <summary>A worker left out of an automatic choice, and why (a WorkerExclusions reason).</summary>
+public sealed record ExcludedWorker(string Worker, string Reason, double? UsedPercent = null, DateTimeOffset? ResetsAt = null);
 
 public interface IRouteSignals
 {
@@ -117,7 +121,8 @@ public sealed record RouteAttempt(string Provider, string? Model, long DurationM
 public sealed record RouteDecision(bool Question, string Worker, string? Model, string? Effort, bool Plan,
     string Reason, string Source /* "haiku" | "rules" */, bool AutoWorkers = true, LeadUsage? Usage = null,
     string? Exit = null /* "answer" | "direct" | "plan" */, BanditTrace? Bandit = null, PlanTrial? PlanTrial = null,
-    PlanSignals? PlanSignals = null, IReadOnlyList<RouteAttempt>? Attempts = null);
+    PlanSignals? PlanSignals = null, IReadOnlyList<RouteAttempt>? Attempts = null,
+    IReadOnlyList<ExcludedWorker>? Excluded = null);
 
 public interface IRouter
 {

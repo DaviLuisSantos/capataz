@@ -169,9 +169,10 @@ public sealed class RoutingHardeningTests
 
         var result = await catalog.EligibleAsync(["dsh", "codex", "claude"], forceClaude: false, CancellationToken.None);
 
-        Assert.Equal(["claude", "codex"], result.Eligible.Select(w => w.Name).Order());
-        Assert.DoesNotContain(result.Eligible, w => w.Name == "dsh");
+        // Only the budget-limited one comes back: neither the open circuit nor the spent quota does.
+        Assert.Equal(["claude"], result.Eligible.Select(w => w.Name));
         Assert.Contains(new WorkerExclusion("dsh", WorkerExclusions.CircuitOpen), result.Excluded);
+        Assert.Contains(new WorkerExclusion("codex", WorkerExclusions.QuotaExhausted), result.Excluded);
     }
 
     // ---- (c) peak multiplier only for dsh in the bandit ----

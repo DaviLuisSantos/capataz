@@ -311,7 +311,7 @@ public sealed class WorkerHealthTracker : IWorkerHealth
     private (string Execution, string Quota) Keys(string worker, string? model)
     {
         var entry = WorkerDefaults.Resolve(worker, _options?.Value ?? new CapatazOptions());
-        return ($"w:{worker}|m:{model ?? "*"}", $"q:{entry.QuotaScope ?? entry.QuotaSource ?? worker}");
+        return ($"w:{worker}|m:{model ?? "*"}", $"q:{QuotaScopes.AccountKey(entry, worker)}");
     }
 
     private Circuit? Find(string key) => _circuits.GetValueOrDefault(key);

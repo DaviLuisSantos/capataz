@@ -290,12 +290,28 @@ public class RouterTests
     {
         using var dir = new TempDir("capataz-router");
         var exe = await WriteFake(dir, Structured(Answer(worker: "codex")));
+        // Over the pace, with quota left: such workers come back when nobody else is left.
+        var signals = new FakeSignals(new RouteSignals(
+            [new("codex", 80, "week", null, 95), new("claude", 85, "week", null, 92)], []));
 
-        var d = await Router(exe, Quotas(("codex", 99), ("claude", 92)))
+        var d = await Router(exe, signals)
             .DecideAsync(Request(dir.Path, candidates: ["codex", "claude"]), CancellationToken.None);
 
         Assert.Equal("haiku", d.Source);
         Assert.Equal("codex", d.Worker);
+    }
+
+    [Fact]
+    public async Task A_spent_quota_never_comes_back_and_the_model_is_not_asked()
+    {
+        using var dir = new TempDir("capataz-router");
+        var exe = await WriteFake(dir, Structured(Answer(worker: "codex")));
+
+        var d = await Router(exe, Quotas(("codex", 99), ("claude", 92)))
+            .DecideAsync(Request(dir.Path, candidates: ["codex", "claude"]), CancellationToken.None);
+
+        Assert.Equal("rules", d.Source);
+        Assert.False(File.Exists(Path.Combine(dir.Path, "stdin.txt")));
     }
 
     [Fact]

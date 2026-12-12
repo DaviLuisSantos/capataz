@@ -61,6 +61,125 @@ public class RouteSignalsProviderTests
         Assert.Equal(82, any.UsedPercent);
     }
 
+    private sealed class LazyUsage(ClaudeUsageStatus? status) : IUsageSource
+    {
+        private ClaudeUsageStatus? _read;
+        public int Calls;
+        public ClaudeUsageStatus? Peek() => _read;
+        public Task<ClaudeUsageStatus> GetAsync(CancellationToken ct)
+        {
+            Calls++;
+            _read = status;
+            return Task.FromResult(status!);
+        }
+    }
+
+    private static CapatazOptions AgyOptions(string? scope) => new()
+    {
+        Workers =
+        {
+            ["agy-x"] = new WorkerEntryOptions
+            {
+                QuotaScope = scope,
+                QuotaSource = "antigravity",
+                Command = new CommandWorkerOptions { Executable = "agy" },
+            },
+        },
+    };
+
+    private static ClaudeUsageStatus GeminiAndShared(DateTimeOffset now) => new([
+        new ClaudeUsageWindow("session", "Gemini", 98.5, now.AddHours(2), null),
+        new ClaudeUsageWindow("session", "Claude and GPT", 100, now.AddHours(2), null),
+    ], now);
+
+    private static RouteSignalsProvider Provider(IUsageSource source, CapatazOptions options) =>
+        new(new Dictionary<string, IUsageSource> { ["antigravity"] = source }, new EmptyHistory(), options);
+
+    [Fact]
+    public async Task ScopeThatMatchesNoWindowUsesTheMostPressedOfAllWindows()
+    {
+        var signals = await Provider(new StaticUsage(GeminiAndShared(DateTimeOffset.UtcNow)), AgyOptions("agy-gemini"))
+            .GetAsync("C:\\repo", CancellationToken.None);
+
+        var q = Assert.Single(signals.Quotas, q => q.Worker == "agy-x");
+        Assert.True(q.UsedPercent >= 98.5);
+    }
+
+    /// <summary>A week at 91% near its reset presses less for its pace than a fresh session at 88%, but it is the one used up.</summary>
+    [Fact]
+    public async Task AUsedUpWindowIsReportedEvenWhenAnotherPressesMoreForItsPace()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var status = new ClaudeUsageStatus([
+            new ClaudeUsageWindow("week", "Gemini", 91, now.AddHours(1), null, TimeSpan.FromDays(7)),
+            new ClaudeUsageWindow("session", "Gemini", 88, now.AddHours(5), null, TimeSpan.FromHours(5)),
+        ], now);
+
+        var signals = await Provider(new StaticUsage(status), AgyOptions("gemini")).GetAsync("C:\\repo", CancellationToken.None);
+
+        Assert.Equal(91, Assert.Single(signals.Quotas, q => q.Worker == "agy-x").UsedPercent);
+    }
+
+    [Fact]
+    public async Task MatchingScopeKeepsOnlyItsOwnWindows()
+    {
+        var signals = await Provider(new StaticUsage(GeminiAndShared(DateTimeOffset.UtcNow)), AgyOptions("gemini"))
+            .GetAsync("C:\\repo", CancellationToken.None);
+
+        Assert.Equal(98.5, Assert.Single(signals.Quotas, q => q.Worker == "agy-x").UsedPercent);
+    }
+
+    [Fact]
+    public async Task WaitsForTheFirstReadingOfASourceUsedByAScopedWorker()
+    {
+        var usage = new LazyUsage(GeminiAndShared(DateTimeOffset.UtcNow));
+
+        var signals = await Provider(usage, AgyOptions("gemini")).GetAsync("C:\\repo", CancellationToken.None);
+
+        Assert.Equal(1, usage.Calls);
+        Assert.Contains(signals.Quotas, q => q.Worker == "agy-x");
+        Assert.True(signals.UnknownQuota is null or { Count: 0 });
+    }
+
+    [Fact]
+    public async Task FailingSourceMarksItsScopedWorkersAsUnknownQuota()
+    {
+        var failed = new ClaudeUsageStatus([], DateTimeOffset.UtcNow, "boom");
+
+        var signals = await Provider(new StaticUsage(failed), AgyOptions("gemini")).GetAsync("C:\\repo", CancellationToken.None);
+
+        Assert.Empty(signals.Quotas);
+        Assert.Contains("agy-x", signals.UnknownQuota!);
+    }
+
+    /// <summary>Right after a start there is no reading yet: claude must not pass as free.</summary>
+    [Fact]
+    public async Task TheFirstReadingOfClaudeIsAwaited()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var usage = new LazyUsage(new ClaudeUsageStatus([
+            new ClaudeUsageWindow("session", null, 10, now.AddHours(2), null),
+            new ClaudeUsageWindow("week", null, 91, now.AddDays(2), null),
+        ], now));
+        var provider = new RouteSignalsProvider(
+            new Dictionary<string, IUsageSource> { ["claude"] = usage }, new EmptyHistory(), new CapatazOptions());
+
+        var signals = await provider.GetAsync("C:\\repo", CancellationToken.None);
+
+        Assert.Equal(91, Assert.Single(signals.Quotas, q => q.Worker == "claude").UsedPercent);
+    }
+
+    [Fact]
+    public async Task SourceWithoutScopedWorkersIsNotAwaited()
+    {
+        var usage = new LazyUsage(GeminiAndShared(DateTimeOffset.UtcNow));
+
+        var signals = await Provider(usage, AgyOptions(null)).GetAsync("C:\\repo", CancellationToken.None);
+
+        Assert.Equal(0, usage.Calls);
+        Assert.True(signals.UnknownQuota is null or { Count: 0 });
+    }
+
     [Fact]
     public async Task KeepsClaudeScopedWindowsExcludedWhenWorkerHasNoQuotaScope()
     {

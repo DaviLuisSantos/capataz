@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 using Capataz.Core.Stats;
@@ -9,7 +10,8 @@ namespace Capataz.Core.Budget;
 
 public sealed class BudgetGuard(
     IEventStore store, IOptions<CapatazOptions> options, TimeProvider time,
-    IQuotaReservations? reservations = null, RateLimitTelemetry? telemetry = null, IQuotaWeights? quotaWeights = null) : IBudgetGuard
+    IQuotaReservations? reservations = null, RateLimitTelemetry? telemetry = null, IQuotaWeights? quotaWeights = null,
+    IUsageSource? claudeUsage = null) : IBudgetGuard
 {
     private const string ExceededReason = "budget_exceeded";
     private const string WindowReason = "janela de assinatura";
@@ -151,7 +153,22 @@ public sealed class BudgetGuard(
     {
         var budget = options.Value.Budget;
         const string worker = "claude";
-        if (force || (budget.ClaudeCallsPerDay is null && budget.ClaudeCallsPerWeek is null))
+        if (force)
+            return new BudgetDecision(BudgetAction.Allow, worker, null);
+
+        // The floor of the catalog (Router:MinRemainingPercent) also holds for the calls that are not a worker's run:
+        // router, lead, critic, advisor and the last repair rung.
+        var floor = 100 - options.Value.Router.MinRemainingPercent;
+        if (floor < 100 && await MostUsedClaudeWindowAsync(ct).ConfigureAwait(false) is { } window && window.UsedPercent >= floor)
+        {
+            await EmitAsync(jobId, null, JobEventTypes.BudgetBlocked,
+                new BudgetBlocked("claude_quota", (decimal)window.UsedPercent, (decimal)floor, "refused", null, null, WindowReason), ct)
+                .ConfigureAwait(false);
+            return new BudgetDecision(BudgetAction.Refuse, worker, string.Create(CultureInfo.InvariantCulture,
+                $"Claude sem cota: {window.UsedPercent:0.#}% da janela {(window.Kind == "week" ? "semanal" : "de 5 h")} usado (limite de {floor:0.#}%)"));
+        }
+
+        if (budget.ClaudeCallsPerDay is null && budget.ClaudeCallsPerWeek is null)
             return new BudgetDecision(BudgetAction.Allow, worker, null);
 
         var now = time.GetUtcNow();
@@ -179,6 +196,36 @@ public sealed class BudgetGuard(
                 await WarnIfNeededAsync(l.Kind, l.Period, l.Used, limit, budget.WarnFraction, jobId, null, ct).ConfigureAwait(false);
         }
         return new BudgetDecision(BudgetAction.Allow, worker, null);
+    }
+
+    /// <summary>
+    /// The most used window shared by every Claude model, with what the runs in flight hold; null without a reading,
+    /// which never stops a call.
+    /// </summary>
+    private async Task<ClaudeUsageWindow?> MostUsedClaudeWindowAsync(CancellationToken ct)
+    {
+        if (claudeUsage is null)
+            return null;
+        try
+        {
+            var now = time.GetUtcNow();
+            if (await claudeUsage.RecentAsync(now, ct).ConfigureAwait(false) is not { } status)
+                return null;
+            var held = reservations is null ? null : QuotaScopes.HeldQuota(reservations, options.Value, "claude");
+            return status.Windows
+                .Where(w => w.Scope is null && (w.ResetsAt is null || w.ResetsAt > now))
+                .Select(w => held is null ? w : w.Kind switch
+                {
+                    "session" => w with { UsedPercent = w.UsedPercent + held.FiveHourPoints },
+                    "week" => w with { UsedPercent = w.UsedPercent + held.SevenDayPoints },
+                    _ => w,
+                })
+                .MaxBy(w => w.UsedPercent);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     public async Task<BudgetStatus> GetStatusAsync(DateTimeOffset? now, CancellationToken ct)

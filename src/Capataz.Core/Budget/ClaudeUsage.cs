@@ -26,6 +26,37 @@ public interface IUsageSource
 {
     /// <summary>The last value read (or null), without waiting; an expired one is refreshed in the background.</summary>
     ClaudeUsageStatus? Peek();
+
+    /// <summary>The current value, waiting for the read when none is fresh; a source that cannot wait gives what it has.</summary>
+    Task<ClaudeUsageStatus> GetAsync(CancellationToken ct) =>
+        Task.FromResult(Peek() ?? new ClaudeUsageStatus([], DateTimeOffset.UtcNow, "no reading"));
+}
+
+public static class UsageSources
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(15), Recent = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// The last value when it is recent; otherwise waits (a bounded time) for a new one, so that a quota is not judged by
+    /// a missing or hours-old reading. When the read fails, what there was (possibly null).
+    /// </summary>
+    public static async Task<ClaudeUsageStatus?> RecentAsync(this IUsageSource source, DateTimeOffset now, CancellationToken ct)
+    {
+        ClaudeUsageStatus? last = null;
+        try
+        {
+            last = source.Peek();
+            if (last is not null && now - last.FetchedAt < Recent)
+                return last;
+            // WaitAsync, not a cancelled token: a read in flight does not stop for its caller and goes on to fill the cache.
+            var read = await source.GetAsync(ct).WaitAsync(Wait, ct).ConfigureAwait(false);
+            return source.Peek() ?? read;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return last;
+        }
+    }
 }
 
 /// <summary>

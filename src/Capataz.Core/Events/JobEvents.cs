@@ -235,7 +235,7 @@ public sealed record RepairFinished(
 /// <summary><paramref name="Value"/>: the expected-value reckoning that skipped rung 1, when that is why.</summary>
 public sealed record EscalationStarted(string Target, int FromRung, int ToRung, string Worker, RepairValue? Value = null);
 
-/// <summary>Kind is money, claude_day or claude_week.</summary>
+/// <summary>Kind is money, subscription_window, claude_day, claude_week or claude_quota (percentages).</summary>
 public sealed record BudgetWarning(string Kind, decimal Used, decimal Limit, double Fraction);
 
 /// <summary>Action is swapped or refused; Reason is "budget_exceeded".</summary>

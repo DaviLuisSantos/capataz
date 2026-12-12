@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { integrationInfo, mergeText, pipeline, testInfo } from './derive';
 import {
-  activityText, clip, decisionLine, dur, modelEffortLabel, plural, providerModelLabel, routeFor, routeReasonLabel,
+  activityText, clip, decisionLine, dur, excludedLine, modelEffortLabel, plural, providerModelLabel, routeFor, routeReasonLabel,
   routeSourceLabel, routeTargetLabel, secs, stepLimited, tokensLabel, unique, upstreamLabel, usd4, whenLong,
   workerChain, workerFull, workerShort,
 } from './fmt';
@@ -461,6 +461,16 @@ function DecisionSection({ j, onRetryWithPlan }: { j: JobState; onRetryWithPlan?
                   j.decision.autoWorkers === true ? 'seleção automática' : j.decision.autoWorkers === false ? 'workers definidos no pedido' : null,
                 ].filter(Boolean).join(' · ')}
               </div>
+            </div>
+          )}
+          {j.decision?.excluded && j.decision.excluded.length > 0 && (
+            <div class="decision-block">
+              <div class="decision-lbl">Workers deixados de fora</div>
+              <ul class="decision-excluded">
+                {j.decision.excluded.map((e) => (
+                  <li key={e.worker} class="decision-meta mono">{excludedLine(e)}</li>
+                ))}
+              </ul>
             </div>
           )}
           {j.routes && j.routes.length > 0 && (

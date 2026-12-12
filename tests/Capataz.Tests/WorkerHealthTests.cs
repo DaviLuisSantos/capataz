@@ -1,4 +1,5 @@
 using Capataz.Core;
+using Capataz.Core.Budget;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
@@ -185,6 +186,50 @@ public class WorkerHealthTests
         clock.Now = clock.Now.AddSeconds(30);
         Assert.True(tracker.IsAvailable("alpha", "model-a"));
         Assert.True(tracker.IsAvailable("beta"));
+    }
+
+    [Fact]
+    public void QuotaFailureOfAnAccountScopeDoesNotBlockTheOtherScopeOfTheSameSource()
+    {
+        var clock = Clock();
+        var tracker = new WorkerHealthTracker(Settings(o =>
+        {
+            o.Workers["agy-gemini"] = new WorkerEntryOptions { QuotaSource = "antigravity", QuotaScope = "gemini" };
+            o.Workers["agy-claude"] = new WorkerEntryOptions { QuotaSource = "antigravity", QuotaScope = "claude" };
+            o.Workers["agy-gemini-2"] = new WorkerEntryOptions { QuotaSource = "antigravity", QuotaScope = "gemini" };
+            o.Workers["gemini"] = new WorkerEntryOptions { QuotaSource = "gemini", QuotaScope = "gemini" };
+            o.Workers["claude"] = new WorkerEntryOptions { QuotaSource = "claude", QuotaScope = "claude" };
+        }), clock);
+
+        tracker.RecordFailure("agy-gemini", "HTTP 429 Too Many Requests. Retry-After: 30");
+
+        Assert.False(tracker.IsAvailable("agy-gemini"));
+        Assert.False(tracker.IsAvailable("agy-gemini-2"));
+        Assert.True(tracker.IsAvailable("gemini"));
+        Assert.True(tracker.IsAvailable("agy-claude"));
+        Assert.True(tracker.IsAvailable("claude"));
+
+        tracker.RecordFailure("claude", "HTTP 429 Too Many Requests. Retry-After: 30");
+        Assert.False(tracker.IsAvailable("claude"));
+        Assert.True(tracker.IsAvailable("agy-claude"));
+
+        clock.Now = clock.Now.AddSeconds(60);
+        tracker.RecordFailure("agy-claude", "HTTP 429 Too Many Requests. Retry-After: 30");
+        Assert.False(tracker.IsAvailable("agy-claude"));
+        Assert.True(tracker.IsAvailable("claude"));
+        Assert.True(tracker.IsAvailable("gemini"));
+    }
+
+    [Fact]
+    public void AccountKeysKeepTheirOldFormWithoutBothScopeAndSource()
+    {
+        static WorkerEntry Entry(string? source, string? scope) => new("w", "", WorkerBilling.Subscription, false, false,
+            [], [], 1, source, false, false, false, false, scope);
+
+        Assert.Equal("antigravity/gemini", QuotaScopes.AccountKey(Entry("antigravity", "gemini"), "w"));
+        Assert.Equal("gemini", QuotaScopes.AccountKey(Entry(null, "gemini"), "w"));
+        Assert.Equal("antigravity", QuotaScopes.AccountKey(Entry("antigravity", null), "w"));
+        Assert.Equal("w", QuotaScopes.AccountKey(Entry(null, null), "w"));
     }
 
     [Fact]
