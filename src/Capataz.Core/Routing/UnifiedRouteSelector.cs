@@ -100,7 +100,7 @@ public sealed class UnifiedRouteSelector(
         {
             var unavailable = new List<string>();
             var before = candidates.Count;
-            foreach (var (model, index) in Models(entry, request))
+            foreach (var (model, index) in Models(entry, request, policy))
             {
                 if (health is not null && model is not null && !health.IsAvailable(entry.Name, model))
                 {
@@ -308,13 +308,18 @@ public sealed class UnifiedRouteSelector(
         || window.Contains("semana", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Models of the worker to weigh, with their index (0 = primary): null when it lists none.</summary>
-    private static IEnumerable<(string? Model, int Index)> Models(WorkerEntry entry, RouteSelectionRequest request)
+    private static IEnumerable<(string? Model, int Index)> Models(WorkerEntry entry, RouteSelectionRequest request, ActionRoutingPolicy policy)
     {
         if (entry.Models.Count == 0)
             return [(null, 0)];
-        var all = request.Action == RouteAction.Review
+        var all = policy.WeighAllModels
+                  || request.Action == RouteAction.Review
                   || (request.Action is RouteAction.Plan or RouteAction.Repair && request.Attempt >= 2);
-        return entry.Models.Select((m, i) => ((string?)m, i)).Take(all ? entry.Models.Count : 2);
+        // Haiku only competes when every model is weighed: first in the list, it would push opus out of the first two.
+        var models = policy.WeighAllModels
+            ? entry.Models
+            : entry.Models.Where(m => !string.Equals(m, "haiku", StringComparison.OrdinalIgnoreCase)).ToList();
+        return models.Select((m, i) => ((string?)m, i)).Take(all ? models.Count : 2);
     }
 
     /// <summary>Efforts of the worker to weigh: null when it lists none; never above the policy's maximum.</summary>
@@ -326,6 +331,10 @@ public sealed class UnifiedRouteSelector(
         var allowed = entry.Efforts.Where(e => EffortRank(e) <= max).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (allowed.Count == 0)
             return [null];
+
+        if (policy.WeighAllEfforts
+            && request.Action is RouteAction.Direct or RouteAction.Subtask or RouteAction.Answer)
+            return allowed.Cast<string?>().ToList();
 
         IEnumerable<string> wanted = request.Action switch
         {

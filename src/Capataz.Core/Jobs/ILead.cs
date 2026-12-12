@@ -29,7 +29,8 @@ public sealed record LeadRequest(
     bool SingleShot = false,
     string? WebResearch = null,
     bool ExecutesPlan = false,
-    IReadOnlyList<string>? SimpleWorkers = null /* the allowed workers that are WorkerEntry.SimpleOnly */);
+    IReadOnlyList<string>? SimpleWorkers = null /* the allowed workers that are WorkerEntry.SimpleOnly */,
+    string? Effort = null);
 
 /// <summary>
 /// A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why. <see cref="HitMaxTurns"/>:

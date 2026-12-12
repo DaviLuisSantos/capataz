@@ -72,7 +72,10 @@ public sealed class JobService(
     /// the cheapest first.
     /// </summary>
     public IReadOnlyList<string> DefaultWorkers =>
-        catalog.All.Where(e => !e.Direct).Select(e => e.Name).ToList() is { Count: > 0 } names ? names : DefaultAllowedWorkers;
+        catalog.All.Where(e => !e.Direct).Select(e => e.Name).ToList() is { Count: > 0 } names ? names : FallbackWorkers;
+
+    private IReadOnlyList<string> FallbackWorkers =>
+        options?.Value is { } o && Profiles.IsClaudeOnly(o) ? ["claude"] : DefaultAllowedWorkers;
 
     /// <summary>The reason of a job whose preparation the shutdown stopped.</summary>
     public const string PreparingInterruptedReason = "interrupted: preparing";
@@ -408,7 +411,7 @@ public sealed class JobService(
 
         // Quotas, budget and health are read once for every worker the job may consider; each use narrows that reading.
         var forceClaude = request.ForceClaude ?? false;
-        IReadOnlyList<string> considered = [.. catalog.All.Select(e => e.Name).Concat(allowed).Concat(DefaultAllowedWorkers)
+        IReadOnlyList<string> considered = [.. catalog.All.Select(e => e.Name).Concat(allowed).Concat(FallbackWorkers)
             .Distinct(StringComparer.OrdinalIgnoreCase)];
         var everyone = new Lazy<Task<Eligibility>>(() => catalog.EligibleAsync(considered, forceClaude, ct));
         Task<Eligibility> Eligible(IReadOnlyList<string> names, int? tokens) => NarrowAsync(everyone, names, tokens, settings);
@@ -916,7 +919,7 @@ public sealed class JobService(
         var worker = advice.Worker.Length > 0 ? advice.Worker
             : usable.Count > 0 ? usable[0].Name
             : candidates.Count > 0 ? candidates[0]
-            : DefaultAllowedWorkers[0];
+            : FallbackWorkers[0];
         var entry = catalog.Get(worker);
         var question = advice.Exit == "answer";
         var decision = new RouteDecision(question, worker, null, advice.Effort,

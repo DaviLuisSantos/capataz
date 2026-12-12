@@ -102,7 +102,7 @@ public class RouterTests
 
     [Theory]
     [InlineData("claude", "opus", "high", "opus", "high")]
-    [InlineData("claude", "haiku", "max", null, null)]
+    [InlineData("claude", "haiku", "max", "haiku", "max")]
     [InlineData("codex", "opus", "medium", null, "medium")]
     [InlineData("dsh", "sonnet", "low", null, null)]
     public void Model_and_effort_depend_on_the_worker(string worker, string model, string effort, string? expectedModel, string? expectedEffort)
