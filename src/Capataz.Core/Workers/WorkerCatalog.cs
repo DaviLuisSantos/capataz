@@ -96,7 +96,7 @@ public static class WorkerDefaults
             WorkerBilling.Money, Shell: true, Network: true, Models: [], Efforts: [], CostRank: 25, QuotaSource: null,
             NeedsPlan: false, Direct: false, CheapRepair: false, AnswersInPlace: false),
         new("claude", "expensive. Only for difficult or risky work. Has no shell and no network access.",
-            WorkerBilling.Subscription, Shell: false, Network: false, Models: ["sonnet", "opus"], Efforts: Efforts, CostRank: 90, QuotaSource: "claude",
+            WorkerBilling.Subscription, Shell: false, Network: false, Models: ["haiku", "sonnet", "opus"], Efforts: ["low", "medium", "high", "xhigh", "max"], CostRank: 90, QuotaSource: "claude",
             NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: true, ModelFamily: "anthropic", MaxContextTokens: 1_000_000),
     ];
 

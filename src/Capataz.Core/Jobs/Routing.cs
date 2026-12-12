@@ -122,7 +122,7 @@ public sealed record RouteDecision(bool Question, string Worker, string? Model, 
     string Reason, string Source /* "haiku" | "rules" */, bool AutoWorkers = true, LeadUsage? Usage = null,
     string? Exit = null /* "answer" | "direct" | "plan" */, BanditTrace? Bandit = null, PlanTrial? PlanTrial = null,
     PlanSignals? PlanSignals = null, IReadOnlyList<RouteAttempt>? Attempts = null,
-    IReadOnlyList<ExcludedWorker>? Excluded = null);
+    IReadOnlyList<ExcludedWorker>? Excluded = null, string? Complexity = null);
 
 public interface IRouter
 {

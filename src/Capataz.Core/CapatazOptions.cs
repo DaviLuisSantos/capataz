@@ -56,11 +56,16 @@ public sealed class ActionPolicyOptions
     public bool? RequireDistinctFamily { get; set; }
     public bool? EscalateEffortBeforeFamily { get; set; }
     public double? LatencyWeight { get; set; }
+    public bool? WeighAllEfforts { get; set; }
+    public bool? WeighAllModels { get; set; }
 }
 
 public sealed class CapatazOptions
 {
     public const string Section = "Capataz";
+
+    /// <summary>"auto" | "multi" | "claude-only" (see <see cref="Profiles"/>).</summary>
+    public string Profile { get; set; } = Profiles.Auto;
 
     /// <summary>Overrides the data directory (default: %LOCALAPPDATA%\Capataz or ~/.local/share/capataz).</summary>
     public string? DataDirectory { get; set; }
@@ -912,6 +917,10 @@ public sealed class RepairOptions
     public string? Rung1Worker { get; set; }
     public bool CrossModelRung1 { get; set; } = true;
     public bool CleanCrossFamilyReset { get; set; } = true;
+    public string ClaudeRung1Model { get; set; } = "sonnet";
+    public string ClaudeRung1Effort { get; set; } = "low";
+    public string ClaudeRung2Model { get; set; } = "opus";
+    public string ClaudeRung2Effort { get; set; } = "high";
 
     /// <summary>
     /// Decide the repair attempts from the recent repairs: a worker that credibly fails after the trigger at hand is not
@@ -1125,12 +1134,27 @@ public sealed class AdvisorOptions
     public int TimeoutSeconds { get; set; } = 300;
 }
 
+public sealed class LeadTier
+{
+    public string? Model { get; set; }
+    public string? Effort { get; set; }
+}
+
 public sealed class LeadOptions
 {
     public string Executable { get; set; } = "claude";
     public bool Lean { get; set; } = true;
     public string? Model { get; set; } = "sonnet";
     public string? Effort { get; set; } = "low";
+
+    /// <summary>Lead model/effort per task complexity (<see cref="Complexities"/>).</summary>
+    public Dictionary<string, LeadTier> ByComplexity { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [Complexities.Trivial] = new LeadTier { Model = "sonnet", Effort = "low" },
+        [Complexities.Simple] = new LeadTier { Model = "sonnet", Effort = "low" },
+        [Complexities.Moderate] = new LeadTier { Model = "sonnet", Effort = "medium" },
+        [Complexities.Complex] = new LeadTier { Model = "opus", Effort = "high" }
+    };
 
     /// <summary>Model used from the 2nd plan attempt onwards.</summary>
     public string? EscalationModel { get; set; } = "opus";

@@ -510,8 +510,11 @@ public sealed class ClaudeRouter(
         if (reason.Length > MaxReasonChars)
             reason = reason[..MaxReasonChars] + "...";
 
+        var complexity = Complexities.All.FirstOrDefault(c =>
+            string.Equals(c, Text(answer, "complexity")?.Trim(), StringComparison.OrdinalIgnoreCase));
+
         error = "";
-        return new RouteDecision(question, worker.Name, model, effort, plan, reason, Source);
+        return new RouteDecision(question, worker.Name, model, effort, plan, reason, Source, Complexity: complexity);
     }
 
     private RouteDecision Rules(IReadOnlyList<WorkerEntry> candidates, string reason, LeadUsage? usage,
@@ -525,7 +528,7 @@ public sealed class ClaudeRouter(
     internal static string ExitOf(bool question, bool plan) => question ? "answer" : plan ? "plan" : "direct";
 
     /// <summary>Model and effort are only asked for when some candidate has them.</summary>
-    private static string Schema(IReadOnlyList<WorkerEntry> candidates)
+    public static string Schema(IReadOnlyList<WorkerEntry> candidates)
     {
         var properties = new Dictionary<string, object>
         {
@@ -540,6 +543,7 @@ public sealed class ClaudeRouter(
         }
         Choice("model", candidates.SelectMany(c => c.Models));
         Choice("effort", candidates.SelectMany(c => c.Efforts));
+        properties["complexity"] = new { type = "string", @enum = Complexities.All };
         properties["plan"] = new { type = "boolean" };
         properties["confident"] = new { type = "boolean" };
         properties["reason"] = new { type = "string" };
@@ -582,6 +586,9 @@ public sealed class ClaudeRouter(
         }
         AppendChoices(p, "model", candidates, c => c.Models, "; the later ones are for harder work");
         AppendChoices(p, "effort", candidates, c => c.Efforts, "");
+        p.AppendLine("complexity: how hard the work is. trivial = a one-line or mechanical edit or a plain lookup;");
+        p.AppendLine("simple = a small, local change; moderate = a change across several files or needing some design;");
+        p.AppendLine("complex = a hard, broad or risky change (architecture, concurrency, subtle bugs).");
         p.AppendLine("plan: true only for a broad change with independent parts that can be done separately. Never for a");
         p.AppendLine("question or a small or single change. When the request orders to carry out a list with several");
         p.AppendLine("independent items, including a list given earlier in the conversation, set plan=true.");

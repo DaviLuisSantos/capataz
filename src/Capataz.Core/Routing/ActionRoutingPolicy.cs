@@ -2,7 +2,8 @@ namespace Capataz.Core.Routing;
 
 public sealed record ActionRoutingPolicy(RouteAction Action, string DefaultEffort, string? MaxEffort, double MinQualityFloor,
     bool ProtectedUnderQuotaPressure, bool RequireDistinctFamilyFromAuthor, bool EscalateEffortBeforeFamily,
-    double LatencyWeight, double CacheAffinityBonus);
+    double LatencyWeight, double CacheAffinityBonus,
+    bool WeighAllEfforts = false, bool WeighAllModels = false);
 
 public static class ActionRoutingPolicies
 {
@@ -29,7 +30,9 @@ public static class ActionRoutingPolicies
             ProtectedUnderQuotaPressure = c.Protected ?? d.ProtectedUnderQuotaPressure,
             RequireDistinctFamilyFromAuthor = c.RequireDistinctFamily ?? d.RequireDistinctFamilyFromAuthor,
             EscalateEffortBeforeFamily = c.EscalateEffortBeforeFamily ?? d.EscalateEffortBeforeFamily,
-            LatencyWeight = c.LatencyWeight ?? d.LatencyWeight
+            LatencyWeight = c.LatencyWeight ?? d.LatencyWeight,
+            WeighAllEfforts = c.WeighAllEfforts ?? d.WeighAllEfforts,
+            WeighAllModels = c.WeighAllModels ?? d.WeighAllModels
         };
     }
 }

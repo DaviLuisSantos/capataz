@@ -347,8 +347,9 @@ public sealed class JobRunner(
         var escalatedFromDirect = !string.IsNullOrWhiteSpace(job.PriorFailure);
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
+            var tier = ComplexityTier(options.Value, lead.Name, job.Decision?.Complexity);
             var choice = await _policy.ChooseAsync(
-                new PolicyRequest(CallRole.Lead, jobId, null, attempt, 0, lead.Name, null, null,
+                new PolicyRequest(CallRole.Lead, jobId, null, attempt, 0, lead.Name, tier?.Model, tier?.Effort,
                     fallbackLead is null ? [] : [fallbackLead.Name], job.ForceClaude, RouteReasons.Plan,
                     EscalatedFromDirect: escalatedFromDirect),
                 ct).ConfigureAwait(false);
@@ -405,7 +406,7 @@ public sealed class JobRunner(
                 result = await active.PlanAsync(
                     new LeadRequest(
                         checkout.Directory, leadPrompt, workers, job.BuildCommand, outOfTurns ? null : previousError,
-                        planModel, repoMap, job.PriorFailure, workerSignals, ReproTest: job.ReproTest,
+                        planModel, repoMap, job.PriorFailure, workerSignals, ReproTest: job.ReproTest, Effort: choice.Route.Effort,
                         OnLine: onLine, Memory: memoryBlock, OutOfTurns: outOfTurns, Explorer: explorerHandoff,
                         ProtectedPaths: ProtectedFiles.Describe(ProtectedFiles.For(options.Value.ProtectedFiles, job.Prompt)),
                         SingleShot: singleShot,
@@ -487,6 +488,11 @@ public sealed class JobRunner(
         || (await budget.CheckClaudeCallAsync(jobId, force, ct).ConfigureAwait(false)).Action != BudgetAction.Refuse;
 
     private static bool SameLead(ILead a, ILead b) => ReferenceEquals(a, b);
+
+    /// <summary>Model/effort configured for the complexity the router estimated; null without one (current behavior) or for a non-Claude lead.</summary>
+    public static LeadTier? ComplexityTier(CapatazOptions root, string leadName, string? complexity) =>
+        string.Equals(leadName, "claude", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(complexity)
+            && root.Lead.ByComplexity.TryGetValue(complexity, out var tier) ? tier : null;
 
     /// <summary>Does the lead's error come from the provider (quota, rate limit, auth or billing, infrastructure)?</summary>
     private static bool IsProviderFailure(string? error) =>

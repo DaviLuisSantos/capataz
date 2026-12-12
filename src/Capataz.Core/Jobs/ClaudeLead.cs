@@ -115,7 +115,8 @@ public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetr
         if (!string.IsNullOrWhiteSpace(options.FallbackModel)
             && !string.Equals(options.FallbackModel, model, StringComparison.OrdinalIgnoreCase))
         { args.Add("--fallback-model"); args.Add(options.FallbackModel); }
-        if (!string.IsNullOrWhiteSpace(options.Effort)) { args.Add("--effort"); args.Add(options.Effort); }
+        var effort = string.IsNullOrWhiteSpace(request.Effort) ? options.Effort : request.Effort;
+        if (!string.IsNullOrWhiteSpace(effort)) { args.Add("--effort"); args.Add(effort); }
         if (!request.SingleShot && options.MaxTurns > 0) { args.Add("--max-turns"); args.Add(options.MaxTurns.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
         if (options.MaxBudgetUsd is { } budget && budget > 0) { args.Add("--max-budget-usd"); args.Add(budget.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
         return args;
