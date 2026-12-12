@@ -604,6 +604,11 @@ JSON schema, no tools, 30 s timeout) whether it is a **question** (read only) or
   eligible worker, then quota, history and thread affinity) and is the only one offered to the router model, which only
   classifies the request: question or change, plan, confidence, and the model and effort of that worker. Quota and
   history are then left out of its prompt. A rule worker that cannot run is ignored and the model chooses as before.
+- **Simple tasks:** a worker with `SimpleOnly` (`opencode`, over free models) comes first when the request is simple and
+  last when it is not, whatever its `CostRank`; thread affinity does not override it. Simple means one short action
+  without a new dependency and without signs of harder work (research, analysis, concurrency, security, performance, an
+  issue or plan to carry out), and a follow-up that only points at the conversation ("do it") does not count. In a
+  planned job the lead is told to give the simple subtasks to these workers. A failover never prefers them.
 - **Model and effort:** Claude gets `sonnet` or `opus` and `low`, `medium` or `high`; Codex only an effort; DSH
   neither. They apply only to subtasks run by the chosen worker.
 - **Doubt and failure:** an unsure answer becomes a question. A failed, slow or unreadable call, or one the budget
@@ -762,6 +767,7 @@ choice empty.
 | `CostRank` | `50` | Lower is cheaper (`dsh` 10, `codex` 20, `claude` 90) |
 | `QuotaSource` | unset | Which quota reading applies (`claude`, `codex`) |
 | `NeedsPlan` | `false` | Routed changes always get a plan, while `Router:PlanForCheapWorkers` is on (`dsh`: `true`) |
+| `SimpleOnly` | `false` | A free or small model: first choice for simple tasks, last for the others (`opencode`: `true`; see "Simple tasks") |
 | `Direct` | `false` | Never part of a plan (`claude`: `true`) |
 | `CheapRepair` | `false` | Informative: the repair ladder does not read it yet (`dsh`, `codex`: `true`) |
 | `AnswersInPlace` | `false` | May answer questions in the repository folder (`codex`: `true`; see "Direct answer") |
@@ -1241,7 +1247,7 @@ Candidates are ranked by `ProviderRanking`: non-direct workers first, then worke
 
 ## OpenRouter free / OpenCode
 
-Free OpenRouter models can be used in two ways, both off by default: `openrouter` for single-turn calls (router, critic, repo memory) and `opencode`, a worker that runs the OpenCode CLI. The API key is read from the environment variable `OPENROUTER_API_KEY`. `capataz doctor` says whether the `opencode` executable and the key are present.
+Free OpenRouter models can be used in two ways, both off by default: `openrouter` for single-turn calls (router, critic, repo memory) and `opencode`, a worker that runs the OpenCode CLI. The API key is read from the environment variable `OPENROUTER_API_KEY`; on Windows a server whose own environment lacks it reads the saved user variable at startup. The worker needs the v1 CLI (`npm install -g opencode-ai@1`): v2, which `scoop install opencode` now brings, dropped the flags it uses. Without the CLI the worker is switched off, with a warning in `server.log`. `capataz doctor` says whether the `opencode` executable and the key are present.
 
 | Key | Default | Meaning |
 | --- | --- | --- |

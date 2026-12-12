@@ -26,7 +26,7 @@ public sealed class RuleRouter(IWorkerCatalog catalog) : IRouter
     public static RouteDecision Decide(IReadOnlyList<WorkerEntry> candidates, string reason, string? prompt = null,
         RouteSignals? signals = null)
     {
-        var worker = PickWorker(candidates, signals);
+        var worker = PickWorker(candidates, prompt, signals);
         var exit = "answer";
         if (prompt is not null)
         {
@@ -42,7 +42,8 @@ public sealed class RuleRouter(IWorkerCatalog catalog) : IRouter
             Exit: question ? "answer" : plan ? "plan" : "direct");
     }
 
-    private static string PickWorker(IReadOnlyList<WorkerEntry> candidates, RouteSignals? signals) =>
-        ProviderRanking.Rank(candidates, new RankContext(Quotas: signals?.Quotas)).FirstOrDefault()?.Name
+    private static string PickWorker(IReadOnlyList<WorkerEntry> candidates, string? prompt, RouteSignals? signals) =>
+        ProviderRanking.Rank(candidates, new RankContext(Quotas: signals?.Quotas,
+            Simple: prompt is null ? null : PlanHeuristic.IsSimple(prompt))).FirstOrDefault()?.Name
         ?? "dsh";
 }

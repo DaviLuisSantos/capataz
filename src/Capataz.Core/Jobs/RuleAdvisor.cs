@@ -58,7 +58,8 @@ public static partial class RuleAdvisor
     {
         var prompt = input.Prompt ?? "";
         var (exit, exitRule, confidence) = PickExit(prompt);
-        var (worker, workerRule) = PickWorker(input, question: exit == "answer", warnAtPercent);
+        var (worker, workerRule) = PickWorker(input, question: exit == "answer",
+            simple: exit != "plan" && PlanHeuristic.IsSimple(prompt, !string.IsNullOrWhiteSpace(input.Conversation)), warnAtPercent);
         if (exit == "direct" && exitRule == DirectSingle && workerRule == WorkerAffinity && prompt.Trim().Length < 250)
             confidence = "high";
         return new AdvisorSuggestion(exit, worker, Effort: null,
@@ -92,20 +93,27 @@ public static partial class RuleAdvisor
         return issues == 0 && !Heading().IsMatch(prompt) && ListItem().Matches(prompt).Count >= 2;
     }
 
-    /// <summary>The cheapest worker (or matching thread worker affinity), after leaving out those near quota and then failing ones.</summary>
-    private static (string Worker, string? Rule) PickWorker(AdvisorInput input, bool question, double warnAtPercent)
+    /// <summary>
+    /// The cheapest worker (or matching thread worker affinity), after leaving out those near quota and then failing ones.
+    /// The SimpleOnly workers come first for a simple task and last for the others.
+    /// </summary>
+    private static (string Worker, string? Rule) PickWorker(AdvisorInput input, bool question, bool simple, double warnAtPercent)
     {
         // Inside a peak window "dsh" costs more (its price's multiplier); quota that would be lost at the reset costs nothing.
         var all = ProviderRanking.Rank(input.Eligible.Where(w => !w.Direct),
             new RankContext(DshPrice: input.Price, At: input.At, Quotas: input.Signals.Quotas, PreferIdle: input.PreferIdle,
-                PlanSkipSignals: input.PlanSkipSignals)).ToList();
+                PlanSkipSignals: input.PlanSkipSignals, Simple: simple)).ToList();
         if (all.Count == 0)
             return ("", null);
 
+        bool Usable(WorkerEntry w) =>
+            !NearQuota(w, input.Signals.Quotas, warnAtPercent) && !OftenFails(w, input.Signals.History, question);
+
+        // The thread keeps its worker unless one that suits the difficulty of this task better can take it.
         if (!string.IsNullOrWhiteSpace(input.PreviousWorker)
             && all.FirstOrDefault(w => Is(w.Name, input.PreviousWorker)) is { } affinity
-            && !NearQuota(affinity, input.Signals.Quotas, warnAtPercent)
-            && !OftenFails(affinity, input.Signals.History, question))
+            && Usable(affinity)
+            && (affinity.SimpleOnly == simple || !all.Any(w => w.SimpleOnly == simple && Usable(w))))
             return (affinity.Name, WorkerAffinity);
 
         var free = OrAll(all, w => !NearQuota(w, input.Signals.Quotas, warnAtPercent));

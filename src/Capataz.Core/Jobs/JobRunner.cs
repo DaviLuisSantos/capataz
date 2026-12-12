@@ -410,7 +410,8 @@ public sealed class JobRunner(
                         ProtectedPaths: ProtectedFiles.Describe(ProtectedFiles.For(options.Value.ProtectedFiles, job.Prompt)),
                         SingleShot: singleShot,
                         WebResearch: webResearch,
-                        ExecutesPlan: job.ExecutesPlan),
+                        ExecutesPlan: job.ExecutesPlan,
+                        SimpleWorkers: catalog is null ? null : [.. workers.Where(w => catalog.Get(w).SimpleOnly)]),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

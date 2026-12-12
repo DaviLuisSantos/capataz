@@ -624,6 +624,9 @@ public sealed class WorkerEntryOptions
     public bool? Direct { get; set; }
     public bool? CheapRepair { get; set; }
     public bool? AnswersInPlace { get; set; }
+
+    /// <summary>Preferred for simple tasks, the last choice for the others (opencode: true).</summary>
+    public bool? SimpleOnly { get; set; }
     public string? ModelFamily { get; set; }
     public int? MaxContextTokens { get; set; }
     public CommandWorkerOptions? Command { get; set; }
@@ -1257,6 +1260,9 @@ public sealed class DataPaths
     public string LogsDirectory => Path.Combine(Root, "logs");
     public string WorktreesDirectory => Path.Combine(Root, "worktrees");
     public string VerifyDirectory => Path.Combine(Root, "verify");
+
+    /// <summary>The OpenCode worker's own session database, apart from the user's.</summary>
+    public string OpenCodeDatabase => Path.Combine(Root, "opencode", "opencode.db");
 
     public string WorkerLog(string taskId) => Path.Combine(LogsDirectory, $"{taskId}.jsonl");
     public string WorkerStderrLog(string taskId) => Path.Combine(LogsDirectory, $"{taskId}.stderr.log");

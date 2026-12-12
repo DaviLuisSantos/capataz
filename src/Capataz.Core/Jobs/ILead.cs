@@ -28,7 +28,8 @@ public sealed record LeadRequest(
     IReadOnlyList<string>? ProtectedPaths = null,
     bool SingleShot = false,
     string? WebResearch = null,
-    bool ExecutesPlan = false);
+    bool ExecutesPlan = false,
+    IReadOnlyList<string>? SimpleWorkers = null /* the allowed workers that are WorkerEntry.SimpleOnly */);
 
 /// <summary>
 /// A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why. <see cref="HitMaxTurns"/>:

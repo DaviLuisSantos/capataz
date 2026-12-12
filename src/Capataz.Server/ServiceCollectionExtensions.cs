@@ -213,7 +213,7 @@ public static class ServiceCollectionExtensions
                 // GitHub Copilot CLI over `copilot --acp`, only when enabled and its executable resolves.
                 .. CopilotWorkers(o.Copilot, sp.GetRequiredService<TimeProvider>()),
                 // OpenCode CLI over the free OpenRouter models, under the same condition.
-                .. OpenCodeWorkers(o.OpenCode, sp.GetRequiredService<TimeProvider>()),
+                .. OpenCodeWorkers(o.OpenCode, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<DataPaths>()),
                 // Workers declared only by configuration (Workers:<name>:Command); one with a built-in name replaces it.
                 .. o.Workers
                     .Where(w => w.Value.Command is not null)
@@ -420,9 +420,9 @@ public static class ServiceCollectionExtensions
             : [];
 
     /// <summary>The OpenCode worker when it is enabled and its executable resolves on PATH; otherwise none.</summary>
-    public static IEnumerable<IWorker> OpenCodeWorkers(OpenCodeOptions o, TimeProvider time) =>
+    public static IEnumerable<IWorker> OpenCodeWorkers(OpenCodeOptions o, TimeProvider time, DataPaths paths) =>
         o.Enabled && !string.IsNullOrWhiteSpace(o.Executable) && Capataz.Core.Processes.ExecutableResolver.Resolve(o.Executable) is not null
-            ? [new OpenCodeWorker(o, time)]
+            ? [new OpenCodeWorker(o, time, databasePath: paths.OpenCodeDatabase)]
             : [];
 
     /// <summary>The list the configuration sets under the Capataz section; null when it sets none.</summary>

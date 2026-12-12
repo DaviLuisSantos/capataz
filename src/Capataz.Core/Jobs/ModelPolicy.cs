@@ -388,7 +388,9 @@ public sealed class ModelPolicy(
                 eligible.Where(e => !e.Direct && !skip.Contains(e.Name)
                                     && health?.IsAvailable(e.Name) != false
                                     && ContextFit.Fits(e, promptTokens, Current.ContextRouting)),
-                new RankContext(DshPrice: lead.DshPrice, At: DateTimeOffset.UtcNow, Health: health, PlanSkipSignals: lead.PlanSkipSignals))
+                new RankContext(DshPrice: lead.DshPrice, At: DateTimeOffset.UtcNow, Health: health, PlanSkipSignals: lead.PlanSkipSignals,
+                    // A worker for simple tasks was not the choice (or is the one spent): it comes last.
+                    Simple: false))
             .FirstOrDefault()?.Name;
     }
 

@@ -2,8 +2,11 @@ using Capataz.Core.Jobs;
 
 namespace Capataz.Core.Workers;
 
+/// <param name="Simple">Whether the task is simple: true puts the <see cref="WorkerEntry.SimpleOnly"/> workers first, false
+/// puts them last, null (not known) ignores the flag.</param>
 public sealed record RankContext(ModelPrice? DshPrice = null, DateTimeOffset? At = null, IWorkerHealth? Health = null,
-    IReadOnlyList<QuotaSignal>? Quotas = null, bool PreferIdle = false, bool PreferNonDirect = true, bool PlanSkipSignals = false);
+    IReadOnlyList<QuotaSignal>? Quotas = null, bool PreferIdle = false, bool PreferNonDirect = true, bool PlanSkipSignals = false,
+    bool? Simple = null);
 
 /// <summary>The one order in which workers are preferred; it ranks, it never removes.</summary>
 public static class ProviderRanking
@@ -38,6 +41,7 @@ public static class ProviderRanking
         return candidates
             .OrderBy(w => ctx.PreferNonDirect && w.Direct ? 1 : 0)
             .ThenBy(w => ctx.Health?.IsAvailable(w.Name) == false ? 1 : 0)
+            .ThenBy(w => ctx.Simple is { } simple && w.SimpleOnly != simple ? 1 : 0)
             .ThenBy(w => ctx.PreferIdle && IdleQuota(w, quotas) ? 0 : 1)
             .ThenBy(w => EffectiveCost(w, ctx))
             .ThenBy(w => w.Billing == WorkerBilling.Money ? 1 : 0)
