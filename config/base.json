@@ -22,7 +22,8 @@
     "Router": {
       "Providers": [ "gemini", "openrouter", "ollama" ],
       "WorkerByRules": true,
-      "AvoidAtPercent": 88,
+      "AvoidAtPercent": 90,
+      "MinRemainingPercent": 10,
       "WarnAtPercent": 75,
       "PlanTrialRate": 0.5,
       "PreferIdleSubscription": true,
@@ -61,15 +62,26 @@
       "Pooled": true,
       "IdleSeconds": 600,
       "Profiles": {
-        "agy-gemini": { "Model": "gemini-4-hydrogen-medium" },
-        "agy-claude": { "Enabled": true, "Model": "claude-sonnet-5-5-low", "CostRank": 15 }
+        "agy-gemini": {
+          "Model": "gemini-4-hydrogen-medium",
+          "QuotaScope": "gemini",
+          "CostRank": 40
+        },
+        "agy-claude": {
+          "Enabled": true,
+          "Model": "claude-sonnet-5-5-low",
+          "QuotaScope": "claude",
+          "CostRank": 50
+        }
       }
     },
     "Workers": {
       "codex": { "Enabled": false },
-      "gemini": { "Enabled": true },
-      "claude": { "Direct": false, "CostRank": 20 },
-      "opencode": { "CostRank": 5 }
+      "gemini": { "Enabled": true, "CostRank": 10 },
+      "claude": { "Direct": false, "CostRank": 90 },
+      "opencode": { "CostRank": 5 },
+      "agy-claude": { "CostRank": 50 },
+      "agy-gemini": { "CostRank": 40 }
     },
     "OpenCode": { "Enabled": true },
     "OpenRouter": { "Enabled": true },
