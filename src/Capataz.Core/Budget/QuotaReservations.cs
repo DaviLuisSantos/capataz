@@ -29,8 +29,17 @@ public static class QuotaScopes
         if (Capataz.Core.Stats.UsageCollector.IsMoneyWorker(options, worker))
             return Money;
         var entry = WorkerDefaults.Resolve(worker, options);
-        return $"sub:{entry.QuotaScope ?? entry.QuotaSource ?? worker}";
+        return $"sub:{AccountKey(entry, worker)}";
     }
+
+    /// <summary>
+    /// The account a worker draws on: <c>source/scope</c> when it has both (the same scope name under two sources is
+    /// two accounts), else the scope, else the source, else the worker itself.
+    /// </summary>
+    public static string AccountKey(WorkerEntry entry, string worker) =>
+        entry.QuotaScope is { } scope && entry.QuotaSource is { } source
+            ? $"{source}/{scope}"
+            : entry.QuotaScope ?? entry.QuotaSource ?? worker;
 
     /// <summary>
     /// Points of the windows of <paramref name="source"/> held by the runs in flight: every worker drawing on the source

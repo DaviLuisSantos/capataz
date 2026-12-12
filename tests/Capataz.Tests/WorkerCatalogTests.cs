@@ -53,6 +53,9 @@ public class WorkerCatalogTests
 
     private static QuotaSignal Quota(string worker, double used) => new(worker, used, "week", null);
 
+    /// <summary>Quota left, but used too fast: only the pace is over the avoid level.</summary>
+    private static QuotaSignal OverPace(string worker) => new(worker, 80, "week", null, 95);
+
     [Fact]
     public void AllListsTheRegisteredWorkersByCostRank()
     {
@@ -87,7 +90,7 @@ public class WorkerCatalogTests
         var result = await Eligible(catalog, All);
 
         Assert.Equal(["dsh", "claude"], result.Eligible.Select(w => w.Name));
-        Assert.Equal([new WorkerExclusion("codex", WorkerExclusions.Quota)], result.Excluded);
+        Assert.Equal([new WorkerExclusion("codex", WorkerExclusions.QuotaExhausted)], result.Excluded);
     }
 
     [Fact]
@@ -100,7 +103,7 @@ public class WorkerCatalogTests
 
         var result = await Eligible(catalog, ["codex", "dsh"]);
 
-        Assert.Equal([new WorkerExclusion("codex", WorkerExclusions.Quota)], result.Excluded);
+        Assert.Equal([new WorkerExclusion("codex", WorkerExclusions.QuotaExhausted)], result.Excluded);
 
         options.Router.MinRemainingPercent = 0;
         var off = await Eligible(Catalog(options, new Signals(pacedDown)), ["codex", "dsh"]);
@@ -115,7 +118,7 @@ public class WorkerCatalogTests
 
         var result = await Eligible(catalog, ["other", "dsh"]);
 
-        Assert.Equal([new WorkerExclusion("other", WorkerExclusions.Quota)], result.Excluded);
+        Assert.Equal([new WorkerExclusion("other", WorkerExclusions.QuotaExhausted)], result.Excluded);
     }
 
     [Fact]
@@ -145,12 +148,15 @@ public class WorkerCatalogTests
     [Fact]
     public async Task LimitedWorkersComeBackWhenNoneWouldBeLeft()
     {
-        var catalog = Catalog(signals: new Signals(Quota("codex", 100)), budget: new Budget(money: true));
+        var catalog = Catalog(signals: new Signals(OverPace("codex"), Quota("claude", 100)), budget: new Budget(money: true));
 
-        var result = await Eligible(catalog, ["dsh", "codex", "ghost"]);
+        var result = await Eligible(catalog, ["dsh", "codex", "claude", "ghost"]);
 
+        // The spent quota of claude does not come back with them.
         Assert.Equal(["dsh", "codex"], result.Eligible.Select(w => w.Name));
-        Assert.Equal([new WorkerExclusion("ghost", WorkerExclusions.NotRegistered)], result.Excluded);
+        Assert.Equal(
+            [new WorkerExclusion("claude", WorkerExclusions.QuotaExhausted), new WorkerExclusion("ghost", WorkerExclusions.NotRegistered)],
+            result.Excluded);
     }
 
     [Fact]
@@ -219,7 +225,7 @@ public class WorkerCatalogTests
         var catalog = new WorkerCatalog(
             new WorkerRegistry([new Fake("dsh"), new Fake("codex")]),
             Options.Create(new CapatazOptions()),
-            new Signals(Quota("codex", 100)),
+            new Signals(OverPace("codex")),
             health: health);
 
         var result = await catalog.EligibleAsync(["dsh", "codex"], false, CancellationToken.None);
@@ -340,7 +346,7 @@ public class WorkerCatalogTests
     [Fact]
     public async Task ContextFilterAlsoAppliesToTheLimitedFallback()
     {
-        var catalog = Catalog(signals: new Signals(Quota("codex", 100), Quota("claude", 100)));
+        var catalog = Catalog(signals: new Signals(OverPace("codex"), OverPace("claude")));
 
         var result = await catalog.EligibleAsync(["codex", "claude"], false, CancellationToken.None, promptTokens: 500_000);
 

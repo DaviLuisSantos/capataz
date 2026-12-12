@@ -33,6 +33,8 @@ public class OutOfCreditTests
     [InlineData("Error: insufficient_quota", true)]
     [InlineData("Your credit balance is too low to access the API", true)]
     [InlineData("You exceeded your current quota, please check your plan", true)]
+    [InlineData("You exceeded your current quota. Quota exceeded for metric: input token count, input tokens per minute limit exceeded", false)]
+    [InlineData("exceeded your current quota: RequestsPerMinute limit; insufficient balance", true)]
     [InlineData("dsh: AUTH_FAILED: bad key", false)]
     [InlineData("dsh: RATE_LIMITED: try again", false)]
     [InlineData(null, false)]

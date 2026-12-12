@@ -215,7 +215,8 @@ public sealed class DirectAnswerer(
                     && ContextFit.Fits(e, job.PromptTokens, options.Value.ContextRouting))
                 || eligibility.Excluded.Any(x => !string.Equals(x.Name, failedWorker, StringComparison.OrdinalIgnoreCase)
                     && !WorkerExclusions.CannotRun(x.Reason)
-                    && x.Reason is not WorkerExclusions.CircuitOpen and not WorkerExclusions.ContextTooSmall);
+                    && x.Reason is not WorkerExclusions.CircuitOpen and not WorkerExclusions.ContextTooSmall
+                        and not WorkerExclusions.QuotaExhausted);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {

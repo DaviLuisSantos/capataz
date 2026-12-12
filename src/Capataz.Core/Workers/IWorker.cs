@@ -86,8 +86,29 @@ public static class WorkerFailures
         @"insufficient[ _-]?(balance|quota|credits?|funds)|credit balance is too low|exceeded your current quota|billing hard limit",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
+    /// <summary>Text that says the balance itself is empty, even next to a per-minute limit.</summary>
+    private static readonly Regex EmptyBalancePattern = new(
+        @"insufficient[ _-]?(balance|credits?)|credit balance is too low",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>A per-minute or per-second limit, as in "input tokens per minute" or "RequestsPerMinute".</summary>
+    private static readonly Regex ShortLimitPattern = new(
+        @"per[ _-]?(minute|second)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>A daily limit, which is not a short one even if the text also mentions a per-minute limit.</summary>
+    private static readonly Regex DailyLimitPattern = new(
+        @"per[ _-]?day|daily",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>Whether the text describes a per-minute/per-second limit that clears in moments, not an empty balance or a daily limit.</summary>
+    public static bool SaysShortLimit(string? reason) =>
+        reason is not null && ShortLimitPattern.IsMatch(reason)
+        && !EmptyBalancePattern.IsMatch(reason) && !DailyLimitPattern.IsMatch(reason);
+
     /// <summary>Whether a failure reason (which carries the worker's stderr tail) says the provider account is empty.</summary>
-    public static bool SaysOutOfCredit(string? reason) => reason is not null && OutOfCreditPattern.IsMatch(reason);
+    public static bool SaysOutOfCredit(string? reason) =>
+        reason is not null && OutOfCreditPattern.IsMatch(reason) && !SaysShortLimit(reason);
 }
 
 public static class WorkerPrompts

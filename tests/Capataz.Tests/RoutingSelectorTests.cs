@@ -150,6 +150,17 @@ public class RoutingSelectorTests
     }
 
     [Fact]
+    public async Task Spent_quota_never_comes_back_and_blocks_as_quota()
+    {
+        var catalog = new Catalog([Real("codex")], new WorkerExclusion("codex", WorkerExclusions.QuotaExhausted));
+
+        var result = await Selector(catalog).SelectAsync(Request(RouteAction.Subtask, "codex"), CancellationToken.None);
+
+        Assert.False(result.Found);
+        Assert.Equal(RouteBlockReasons.QuotaExhausted, result.BlockReason);
+    }
+
+    [Fact]
     public async Task Open_circuit_in_health_is_never_selected()
     {
         var catalog = new Catalog([Real("codex"), Real("claude")]);

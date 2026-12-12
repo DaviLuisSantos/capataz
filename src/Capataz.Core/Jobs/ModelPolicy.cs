@@ -189,7 +189,7 @@ public sealed class ModelPolicy(
         request.Role == CallRole.Lead
         && !result.Ranked.Any(r => Is(r.Candidate.Provider, legacy.Worker))
         && !result.Excluded.Any(e => Is(e.Name, legacy.Worker)
-                                     && e.Reason is WorkerExclusions.CircuitOpen or WorkerExclusions.Quota or WorkerExclusions.Budget);
+                                     && (WorkerExclusions.IsQuota(e.Reason) || e.Reason is WorkerExclusions.CircuitOpen or WorkerExclusions.Budget));
 
     /// <summary>
     /// The action of a call: a worker run of a question job answers it and one of a job without a plan is direct, so
@@ -263,7 +263,8 @@ public sealed class ModelPolicy(
         {
             var reserve = request.AllowedWorkers.FirstOrDefault(w =>
                 !Is(w, request.PlannedWorker) && Entry(w).Enabled && health.IsAvailable(w));
-            if (reserve is not null)
+            if (reserve is not null && (!Is(reserve, ClaudeName) || budget is null
+                || (await budget.CheckClaudeCallAsync(request.JobId, request.ForceClaude, ct).ConfigureAwait(false)).Action != BudgetAction.Refuse))
                 return Go(planned, reserve, null, null, RouteReasons.LeadFallback);
         }
 
@@ -322,7 +323,17 @@ public sealed class ModelPolicy(
             }
         }
 
-        // The decision's model and effort belong to the worker it chose; checked after a budget swap.
+        // The worker's real quota ran out since the job was routed: another one takes the subtask, or the job stops.
+        if (await QuotaSpentAsync(request, worker, ct).ConfigureAwait(false))
+        {
+            var alt = await PickQuotaSwapAsync(request, worker, ct).ConfigureAwait(false);
+            if (alt is null)
+                return Stop(request, QuotaStopReason(worker));
+            worker = alt;
+            reason = RouteReasons.QuotaSwap;
+        }
+
+        // The decision's model and effort belong to the worker it chose; checked after a budget or quota swap.
         var route = await JobDecisionAsync(request.JobId).ConfigureAwait(false);
         (string? Model, string? Effort) SettingsOf(string name) =>
             route is not null && Is(route.Worker, name) ? (route.Model, route.Effort)
@@ -334,6 +345,55 @@ public sealed class ModelPolicy(
         return Go(request with { PlannedModel = planned.Model, PlannedEffort = planned.Effort },
             worker, chosen.Model, chosen.Effort, reason);
     }
+
+    /// <summary>
+    /// The worker's real quota is spent. Only for a job whose workers the router chose: workers named in the request
+    /// stay as asked (the job then fails or waits on its own).
+    /// </summary>
+    private async Task<bool> QuotaSpentAsync(PolicyRequest request, string worker, CancellationToken ct)
+    {
+        if (catalog is null || string.IsNullOrEmpty(request.JobId)
+            || (await JobDecisionAsync(request.JobId).ConfigureAwait(false))?.AutoWorkers != true)
+            return false;
+        try
+        {
+            var promptTokens = await JobPromptTokensAsync(request.JobId).ConfigureAwait(false);
+            var (_, excluded) = await catalog.EligibleAsync([worker], request.ForceClaude, ct, promptTokens).ConfigureAwait(false);
+            return excluded.Any(x => Is(x.Name, worker) && x.Reason == WorkerExclusions.QuotaExhausted);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // Not knowing the quota never stops a call.
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The first eligible worker of the catalog's ranking that is not direct and fits the prompt, other than the one
+    /// whose quota is spent; null when there is none.
+    /// </summary>
+    private async Task<string?> PickQuotaSwapAsync(PolicyRequest request, string spent, CancellationToken ct)
+    {
+        if (catalog is null)
+            return null;
+        var skip = new HashSet<string>(request.ExcludedWorkers ?? [], StringComparer.OrdinalIgnoreCase) { spent };
+        var pool = catalog.All.Select(e => e.Name).Where(n => !skip.Contains(n)).ToList();
+        if (pool.Count == 0)
+            return null;
+
+        var promptTokens = await JobPromptTokensAsync(request.JobId).ConfigureAwait(false);
+        var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude, ct, promptTokens).ConfigureAwait(false);
+        var lead = Current.Lead;
+        return ProviderRanking.Rank(
+                eligible.Where(e => !e.Direct && !skip.Contains(e.Name)
+                                    && health?.IsAvailable(e.Name) != false
+                                    && ContextFit.Fits(e, promptTokens, Current.ContextRouting)),
+                new RankContext(DshPrice: lead.DshPrice, At: DateTimeOffset.UtcNow, Health: health, PlanSkipSignals: lead.PlanSkipSignals))
+            .FirstOrDefault()?.Name;
+    }
+
+    private static string QuotaStopReason(string worker) =>
+        $"a cota de {worker} esgotou e nenhum outro worker elegível pôde assumir a chamada";
 
     /// <summary>
     /// Rung 1: the cheap worker (<c>Repair.Rung1Worker</c> or the worker that failed), plus optional cross-model fallback.
@@ -429,6 +489,18 @@ public sealed class ModelPolicy(
         PolicyRequest request, string worker, string reason, CancellationToken ct, IReadOnlyList<string>? pool = null,
         RepairValue? value = null)
     {
+        // Claude never takes rung 1 (it stops below), so only another worker is checked for a spent quota.
+        if (!Is(worker, ClaudeName) && await QuotaSpentAsync(request, worker, ct).ConfigureAwait(false))
+        {
+            var skip = new HashSet<string>(request.ExcludedWorkers ?? [], StringComparer.OrdinalIgnoreCase) { worker };
+            var alt = await PickCrossModelAsync(request, skip, ct).ConfigureAwait(false);
+            if (alt is null)
+                return Stop(request, QuotaStopReason(worker));
+            worker = alt;
+            reason = RouteReasons.QuotaSwap;
+            pool = [alt];
+        }
+
         if (budget is not null)
         {
             var decision = await budget.CheckWorkerAsync(

@@ -1,4 +1,5 @@
 using Capataz.Core;
+using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
@@ -119,7 +120,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
         string[] subtasks, Dictionary<string, (string File, string Content)> files, string? testCommand,
         CancellationToken ct = default, FakeLead? leadOverride = null, Func<JobCreated, JobCreated>? configureJob = null,
         CapatazOptions? capatazOptions = null, IJobEscalator? escalator = null, ILead? fallbackLead = null,
-        IWorkerHealth? health = null)
+        IWorkerHealth? health = null, IUsageSource? claudeUsage = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var job = new JobCreated(_repo.Path, "Build the thing", testCommand, null, ["fake"], "HEAD", _repo.InitialCommit, false);
@@ -134,7 +135,9 @@ public sealed class JobRunnerTests : IAsyncLifetime
             lead, scheduler, _store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(_wt, _paths, _store),
             new JobVerifier(new Verifier(_wt), _store, options, _paths),
-            _repair, _wt, _paths, escalator: escalator, fallbackLead: fallbackLead, health: health);
+            _repair, _wt, _paths,
+            budget: claudeUsage is null ? null : new BudgetGuard(_store, options, TimeProvider.System, claudeUsage: claudeUsage),
+            escalator: escalator, fallbackLead: fallbackLead, health: health);
 
         await runner.RunAsync(jobId, job, ct, CancellationToken.None).WaitAsync(TestTimeout);
         return (jobId, [.. (await _store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)]);
@@ -180,6 +183,25 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Contains("429", failure.Reason);
         Assert.Equal(["reserve"], health.Successes);
         Assert.Contains(events, e => e.Type == JobEventTypes.JobCompleted);
+    }
+
+    private sealed class ClaudeWeek(double used) : IUsageSource
+    {
+        public ClaudeUsageStatus? Peek() => new([new ClaudeUsageWindow("week", null, used, null, null)], DateTimeOffset.UtcNow);
+    }
+
+    [Theory]
+    [InlineData(91, 0)]
+    [InlineData(50, 1)]
+    public async Task A_claude_reserve_lead_takes_over_only_with_quota_left(double used, int calls)
+    {
+        var lead = new FakeLead("gemini").EnqueueError("Gemini API HTTP 429 (RESOURCE_EXHAUSTED): quota").Enqueue(new Plan([S("A")]));
+        var claude = new FakeLead("claude").Enqueue(new Plan([S("A")]));
+
+        await RunJobAsync(["A"], Files(("A", "a.txt", "a\n")), null, leadOverride: lead, fallbackLead: claude,
+            health: new RecordingHealth(), claudeUsage: new ClaudeWeek(used));
+
+        Assert.Equal(calls, claude.Calls);
     }
 
     [Fact]

@@ -31,6 +31,14 @@ export interface WorkerInfo {
   circuitOpenUntil?: string | null;
 }
 
+/** A worker left out of an automatic choice, and why. */
+export interface ExcludedWorker {
+  worker: string;
+  reason: string;
+  usedPercent?: number | null;
+  resetsAt?: string | null;
+}
+
 /** How the server routed a prompt. */
 export interface RouteDecision {
   question: boolean;
@@ -43,6 +51,7 @@ export interface RouteDecision {
   autoWorkers?: boolean;
   exit?: string;
   usage?: { costUsd?: number | null; durationMs?: number; model?: string | null; provider?: string | null } | null;
+  excluded?: ExcludedWorker[] | null;
 }
 
 export interface RouteResolution {

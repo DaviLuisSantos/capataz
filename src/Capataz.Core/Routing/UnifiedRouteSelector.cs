@@ -51,7 +51,8 @@ public sealed class UnifiedRouteSelector(
         var excluded = eligibility.Excluded.ToList();
         var hardOut = new HashSet<string>(
             excluded.Where(e => WorkerExclusions.CannotRun(e.Reason)
-                                || e.Reason is WorkerExclusions.ContextTooSmall or WorkerExclusions.CircuitOpen)
+                                || e.Reason is WorkerExclusions.ContextTooSmall or WorkerExclusions.CircuitOpen
+                                    or WorkerExclusions.QuotaExhausted)
                 .Select(e => e.Name),
             StringComparer.OrdinalIgnoreCase);
         var userOut = new HashSet<string>(request.ExcludedProviders ?? [], StringComparer.OrdinalIgnoreCase);
@@ -211,7 +212,7 @@ public sealed class UnifiedRouteSelector(
         var quotaNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in excluded)
         {
-            if (e.Reason is WorkerExclusions.Quota or WorkerExclusions.Budget)
+            if (WorkerExclusions.IsQuota(e.Reason) || e.Reason == WorkerExclusions.Budget)
                 quotaNames.Add(e.Name);
             else if (e.Reason == WorkerExclusions.CircuitOpen && health?.GetStatus(e.Name) is { } s
                      && s.LastFailureReason is { } r && QuotaMarkers.Any(m => r.Contains(m, StringComparison.OrdinalIgnoreCase)))

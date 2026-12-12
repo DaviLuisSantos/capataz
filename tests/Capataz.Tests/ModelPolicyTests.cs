@@ -407,6 +407,93 @@ public class ModelPolicyTests : IAsyncLifetime
         Assert.Equal(("claude", RouteReasons.Plan), (choice.Route.Worker, choice.Route.Reason));
     }
 
+    /// <summary>A policy over a catalog whose `codex` has used 95% of its quota (spent: 10% must stay).</summary>
+    private ModelPolicy SpentCodexPolicy(params string[] names)
+    {
+        var registry = new WorkerRegistry(names.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n })));
+        var signals = new FixedSignals(new QuotaSignal("codex", 95, "week", null));
+        return new ModelPolicy(_store, Options.Create(_options), _budget,
+            new WorkerCatalog(registry, Options.Create(_options), signals));
+    }
+
+    private Task CreateRoutedJobAsync(bool autoWorkers) => CreateJobAsync(
+        "job", new RouteDecision(false, "codex", null, null, true, "r", "rules", AutoWorkers: autoWorkers));
+
+    [Fact]
+    public async Task Subtask_of_a_spent_worker_goes_to_the_first_eligible_of_the_ranking()
+    {
+        await CreateRoutedJobAsync(autoWorkers: true);
+
+        var choice = await SpentCodexPolicy("dsh", "codex", "claude").ChooseAsync(SubtaskCall("codex"), CancellationToken.None);
+
+        Assert.True(choice.Proceed);
+        Assert.Equal(("dsh", RouteReasons.QuotaSwap), (choice.Route.Worker, choice.Route.Reason));
+        Assert.Equal("codex", choice.Route.PlannedWorker);
+        Assert.True(choice.Route.Diverged);
+    }
+
+    [Fact]
+    public async Task Subtask_of_a_spent_worker_without_an_alternative_stops_naming_the_quota()
+    {
+        await CreateRoutedJobAsync(autoWorkers: true);
+
+        // `claude` is direct, so it never takes the swap.
+        var choice = await SpentCodexPolicy("codex", "claude").ChooseAsync(SubtaskCall("codex"), CancellationToken.None);
+
+        Assert.False(choice.Proceed);
+        Assert.Contains("cota", choice.StopReason);
+    }
+
+    [Fact]
+    public async Task Subtask_of_a_worker_named_in_the_request_keeps_it_even_when_spent()
+    {
+        await CreateRoutedJobAsync(autoWorkers: false);
+
+        var choice = await SpentCodexPolicy("dsh", "codex", "claude").ChooseAsync(SubtaskCall("codex"), CancellationToken.None);
+
+        Assert.True(choice.Proceed);
+        Assert.Equal(("codex", RouteReasons.Plan), (choice.Route.Worker, choice.Route.Reason));
+    }
+
+    [Fact]
+    public async Task Repair_by_a_spent_worker_goes_to_a_cross_model_one()
+    {
+        await CreateRoutedJobAsync(autoWorkers: true);
+
+        var choice = await SpentCodexPolicy("dsh", "codex", "claude").ChooseAsync(Repair(1, "codex"), CancellationToken.None);
+
+        Assert.True(choice.Proceed);
+        Assert.Equal(("dsh", RouteReasons.QuotaSwap), (choice.Route.Worker, choice.Route.Reason));
+    }
+
+    [Fact]
+    public async Task Repair_by_a_spent_worker_without_an_alternative_stops_naming_the_quota()
+    {
+        await CreateRoutedJobAsync(autoWorkers: true);
+
+        var choice = await SpentCodexPolicy("codex", "claude").ChooseAsync(Repair(1, "codex"), CancellationToken.None);
+
+        Assert.False(choice.Proceed);
+        Assert.Contains("cota", choice.StopReason);
+    }
+
+    [Fact]
+    public async Task Repair_by_a_worker_named_in_the_request_keeps_it_even_when_spent()
+    {
+        await CreateRoutedJobAsync(autoWorkers: false);
+
+        var choice = await SpentCodexPolicy("dsh", "codex", "claude").ChooseAsync(Repair(1, "codex"), CancellationToken.None);
+
+        Assert.True(choice.Proceed);
+        Assert.Equal(("codex", RouteReasons.Repair), (choice.Route.Worker, choice.Route.Reason));
+    }
+
+    private sealed class FixedSignals(params QuotaSignal[] quotas) : IRouteSignals
+    {
+        public Task<RouteSignals> GetAsync(string repoPath, CancellationToken ct) =>
+            Task.FromResult(new RouteSignals(quotas, []));
+    }
+
     private static Capataz.Core.Stats.RepairHistory HistoryWhereFails(string worker, string trigger, string? repo = null) =>
         new([new Capataz.Core.Stats.RepairArm(worker, trigger, 2, 10, 0, 0, 0, 0.2, 0.1, null, repo, DateTimeOffset.UtcNow)], 3);
 
@@ -445,6 +532,21 @@ public class ModelPolicyTests : IAsyncLifetime
     }
 
     /// <summary>Every worker is available except the ones given.</summary>
+    [Fact]
+    public async Task A_claude_reserve_lead_without_quota_does_not_take_over()
+    {
+        _options.Lead.EscalationProvider = "claude";
+        _budget.RefuseClaude = true;
+        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, health: new ScriptedHealth("gemini"));
+
+        var refused = await policy.ChooseAsync(Lead("gemini", attempt: 2, reserve: "claude"), CancellationToken.None);
+        _budget.RefuseClaude = false;
+        var allowed = await policy.ChooseAsync(Lead("gemini", reserve: "claude"), CancellationToken.None);
+
+        Assert.Equal("gemini", refused.Route.Worker);
+        Assert.Equal("claude", allowed.Route.Worker);
+    }
+
     private sealed class ScriptedHealth(params string[] down) : IWorkerHealth
     {
         public bool IsAvailable(string worker, string? model = null) =>

@@ -685,6 +685,7 @@ kbd { font-family: var(--mono); font-size: 10px; color: var(--muted); border: 1p
 .decision-lbl { font-size: 11px; font-weight: 600; color: var(--purple); }
 .decision-reason { font-size: 12px; color: var(--fg-2); line-height: 1.45; overflow-wrap: anywhere; }
 .decision-meta { font-size: 11px; color: var(--muted); }
+.decision-excluded { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .decision-trace { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .decision-step { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .decision-step-target { font-size: 11px; color: var(--muted); min-width: 96px; }

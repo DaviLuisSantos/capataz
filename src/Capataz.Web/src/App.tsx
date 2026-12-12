@@ -208,7 +208,7 @@ export function App() {
         <div class="side-resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar barra lateral"
           style={{ gridColumn: 2, gridRow: 1, cursor: 'col-resize', touchAction: 'none' } as any}
           onPointerDown={startSidebarResize}
-          onDoubleClick={() => {
+          onDblClick={() => {
             setSidebarWidth(276);
             if (sidebarCollapsed.value) toggleSidebar();
           }} />
@@ -225,7 +225,7 @@ export function App() {
           {hasSplit && (
             <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar painéis"
               onPointerDown={startPrimaryResize}
-              onDoubleClick={() => resetSplitRatios(mode as 'split' | 'spotlight')} />
+              onDblClick={() => resetSplitRatios(mode as 'split' | 'spotlight')} />
           )}
           {/* Explicit grid placement on the row splitters keeps the panes' :first-of-type placement intact. */}
           {isSpotlight && spotlightRowWeights.slice(0, -1).map((_, i) => (
@@ -233,21 +233,21 @@ export function App() {
               aria-label="Redimensionar painéis"
               style={{ gridColumn: 3, gridRow: 2 * i + 2, cursor: 'row-resize', touchAction: 'none' } as any}
               onPointerDown={(e) => startPairResize(e, 'y', 1 + i, 2 + i, spotlightRowWeights, i, setSpotlightRows, () => resetSplitRatios('spotlightRows'))}
-              onDoubleClick={() => resetSplitRatios('spotlightRows')} />
+              onDblClick={() => resetSplitRatios('spotlightRows')} />
           ))}
           {isGrid && gridColWeights.slice(0, -1).map((_, j) => (
             <div key={`grid-col-${j}`} class="resizer splitter-col resizer-col" role="separator" aria-orientation="vertical"
               aria-label="Redimensionar painéis"
               style={{ gridColumn: 2 * j + 2, gridRow: '1 / -1', cursor: 'col-resize', touchAction: 'none' } as any}
               onPointerDown={(e) => startPairResize(e, 'x', j, j + 1, gridColWeights, j, setGridCols, () => resetSplitRatios('gridCols'))}
-              onDoubleClick={() => resetSplitRatios('gridCols')} />
+              onDblClick={() => resetSplitRatios('gridCols')} />
           ))}
           {isGrid && gridRowWeights.slice(0, -1).map((_, i) => (
             <div key={`grid-row-${i}`} class="resizer splitter-row resizer-row" role="separator" aria-orientation="horizontal"
               aria-label="Redimensionar painéis"
               style={{ gridColumn: '1 / -1', gridRow: 2 * i + 2, cursor: 'row-resize', touchAction: 'none' } as any}
               onPointerDown={(e) => startPairResize(e, 'y', i * gridColsCount, (i + 1) * gridColsCount, gridRowWeights, i, setGridRows, () => resetSplitRatios('gridRows'))}
-              onDoubleClick={() => resetSplitRatios('gridRows')} />
+              onDblClick={() => resetSplitRatios('gridRows')} />
           ))}
         </main>
         {boardOpen.value && <Board />}
