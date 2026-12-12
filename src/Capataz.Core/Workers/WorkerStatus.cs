@@ -3,13 +3,19 @@ using System.Text.RegularExpressions;
 namespace Capataz.Core.Workers;
 
 /// <summary>A final message without its status line; <paramref name="Partial"/> says what is left, null when complete.</summary>
-public sealed record WorkerReport(string? Message, string? Partial);
+/// <param name="NoChange">
+/// Why the worker changed nothing, when it said so (<c>STATUS: no_change - &lt;why&gt;</c>): the request was a question,
+/// was already done, or lacks the context to act on. Null otherwise.
+/// </param>
+public sealed record WorkerReport(string? Message, string? Partial, string? NoChange = null);
 
 public static partial class WorkerStatus
 {
-    public const string Instruction = "<instruction: end your final message with one line: STATUS: complete, or STATUS: partial - <what is left>>";
+    public const string Instruction = "<instruction: end your final message with one line: STATUS: complete, or STATUS: partial - <what is left>, " +
+                                      "or STATUS: no_change - <why no file needed changing> when you only answered or explained, the work was already done, or you lack the context to act>";
 
     private const string UnspecifiedPartial = "the worker did not say what is left";
+    private const string UnspecifiedNoChange = "the worker did not say why";
 
     /// <summary>
     /// Reads the status line that ends a final message, tolerating markdown around it and any casing. Without that line
@@ -29,8 +35,9 @@ public static partial class WorkerStatus
             return new WorkerReport(finalMessage, null);
 
         var rest = match.Groups["rest"].Value;
-        string? partial = null;
-        if (match.Groups["value"].Value.Equals("complete", StringComparison.OrdinalIgnoreCase))
+        var value = match.Groups["value"].Value;
+        string? partial = null, noChange = null;
+        if (value.Equals("complete", StringComparison.OrdinalIgnoreCase))
         {
             // "complete" followed by more words is prose, not the status line.
             if (rest.Any(char.IsLetterOrDigit))
@@ -43,7 +50,11 @@ public static partial class WorkerStatus
             var closing = new string(match.Groups["open"].Value.Where(c => c is '*' or '_' or '`' or '~').Reverse().ToArray());
             if (closing.Length > 0 && reason.EndsWith(closing, StringComparison.Ordinal))
                 reason = reason[..^closing.Length].TrimEnd();
-            partial = reason.Any(char.IsLetterOrDigit) ? reason : UnspecifiedPartial;
+            var said = reason.Any(char.IsLetterOrDigit) ? reason : null;
+            if (value.Equals("partial", StringComparison.OrdinalIgnoreCase))
+                partial = said ?? UnspecifiedPartial;
+            else
+                noChange = said ?? UnspecifiedNoChange;
         }
 
         var before = lines[..index].ToList();
@@ -59,7 +70,7 @@ public static partial class WorkerStatus
                 before.AddRange(after);
         }
         var message = string.Join('\n', before).TrimEnd();
-        return new WorkerReport(message.Length == 0 ? null : message, partial);
+        return new WorkerReport(message.Length == 0 ? null : message, partial, noChange);
     }
 
     private static bool IsFence(string line) => line.TrimStart().StartsWith("```", StringComparison.Ordinal);
@@ -67,7 +78,7 @@ public static partial class WorkerStatus
     [GeneratedRegex(@"^(?:\s*```\s*|[\s*_\-=]*)$")]
     private static partial Regex DecorationLine();
 
-    [GeneratedRegex(@"^(?<open>[\s>#*_`~\-+]*)status[\s*_`~]*:[\s*_`~]*(?<value>complete|partial)(?![\p{L}\p{N}])(?<rest>.*)$",
+    [GeneratedRegex(@"^(?<open>[\s>#*_`~\-+]*)status[\s*_`~]*:[\s*_`~]*(?<value>complete|partial|no[_ \-]?changes?)(?![\p{L}\p{N}_])(?<rest>.*)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StatusLine();
 

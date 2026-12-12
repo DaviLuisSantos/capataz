@@ -330,8 +330,13 @@ public sealed class TaskOrchestrator(
                 return StepLimitFailure(report.Message);
             if (result.ExitCode != 0)
                 return Failed(WithErrorTail($"Worker exited with code {result.ExitCode} without changing any file.", result));
-            // A change task that touched nothing failed, even with a message: it goes to the no_changes repair.
-            // Only a read-only task (handled above) may answer without changing files.
+            // The worker said why it changed nothing (a question, work already done, missing context): its message is
+            // the answer, with nothing to repair or escalate.
+            if (report.NoChange is { } why && !string.IsNullOrWhiteSpace(report.Message))
+                return new Terminal(EventTypes.TaskCompleted,
+                    new TaskCompleted(true, false, $"{WorkerFailures.NoChangesWarning}: {Summarize(why)}", NoChanges: true));
+            // A change task that touched nothing without saying why failed, even with a message: it goes to the
+            // no_changes repair.
             return string.IsNullOrWhiteSpace(report.Message)
                 ? Failed(WithErrorTail("Worker finished without changing any file.", result))
                 : Failed(WithErrorTail($"Worker finished without changing any file: {Summarize(report.Message)}", result));

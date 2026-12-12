@@ -20,6 +20,7 @@ public sealed class GeminiWorker(
     private const int MaxTurns = 25;
     private const int MaxCommandOutputChars = 12_000;
     private const int MaxFileReadChars = 24_000;
+    public const int MaxListedFiles = 200;
 
     private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -180,7 +181,7 @@ public sealed class GeminiWorker(
                 var responseParts = new List<object>();
                 foreach (var (fnName, fnArgs) in functionCalls)
                 {
-                    await onProgress(new OutputLine(OutputStream.StdOut, $"[tool] {fnName}{MainArg(fnArgs)}")).ConfigureAwait(false);
+                    await onProgress(new OutputLine(OutputStream.StdOut, ProgressLine(fnName, fnArgs))).ConfigureAwait(false);
                     var result = await ExecuteToolAsync(rootDir, fnName, fnArgs, ct).ConfigureAwait(false);
                     responseParts.Add(new
                     {
@@ -226,17 +227,31 @@ public sealed class GeminiWorker(
             _ => null
         };
 
-    /// <summary>Returns " &lt;main argument&gt;" (path/command/first string argument) for progress lines, or empty.</summary>
-    private static string MainArg(JsonElement args)
+    /// <summary>
+    /// The progress line of one tool call, as a <c>tool_call</c> JSON line that <see cref="WorkerActivityParser"/> turns
+    /// into a <see cref="WorkerActivity"/>: the stuck detector then compares the whole input (via <c>digest</c>), so three
+    /// different edits of one file, or three reads of different lines, are progress and not a loop. Large texts
+    /// (file contents, edit texts) stay out of the line; only their hash goes in.
+    /// </summary>
+    public static string ProgressLine(string tool, JsonElement args)
     {
-        if (args.ValueKind != JsonValueKind.Object) return "";
-        foreach (var key in new[] { "path", "file_path", "command" })
-            if (args.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String)
-                return " " + v.GetString();
-        foreach (var prop in args.EnumerateObject())
-            if (prop.Value.ValueKind == JsonValueKind.String)
-                return " " + Truncate(prop.Value.GetString() ?? "", 80);
-        return "";
+        var path = Str(args, "path");
+        var isDirectory = tool == "list_files";
+        return JsonSerializer.Serialize(new
+        {
+            type = "tool_call",
+            tool,
+            input = new
+            {
+                file_path = isDirectory ? null : path,
+                path = isDirectory ? path : null,
+                pattern = Str(args, "pattern"),
+                command = Str(args, "command"),
+                start_line = Int(args, "start_line"),
+                end_line = Int(args, "end_line"),
+                digest = WorkerActivityParser.Fingerprint(args),
+            },
+        });
     }
 
     private static async Task<string> ExecuteToolAsync(string rootDir, string name, JsonElement args, CancellationToken ct)
@@ -321,17 +336,31 @@ public sealed class GeminiWorker(
         return $"Edited {Path.GetRelativePath(rootDir, path)}.";
     }
 
-    private static string ListFilesTool(string rootDir, JsonElement args)
+    public static string ListFilesTool(string rootDir, JsonElement args)
     {
         var dir = ResolveInside(rootDir, Str(args, "path"));
         if (!Directory.Exists(dir))
             return $"Directory not found: {dir}";
         var pattern = Str(args, "pattern") ?? "*";
         var files = Directory.EnumerateFiles(dir, pattern, SearchOption.AllDirectories)
-            .Take(200)
-            .Select(f => Path.GetRelativePath(rootDir, f));
-        return string.Join('\n', files);
+            .Select(f => Path.GetRelativePath(rootDir, f))
+            .Where(f => !IsIgnoredPath(f))
+            .Take(MaxListedFiles + 1)
+            .ToList();
+        if (files.Count <= MaxListedFiles)
+            return files.Count == 0 ? "No files found." : string.Join('\n', files);
+        // Say that the list was cut, so the model narrows the search instead of trying the same listing again.
+        return string.Join('\n', files.Take(MaxListedFiles))
+               + $"\n... (truncated: more than {MaxListedFiles} files; list a subdirectory or pass a pattern to see the rest)";
     }
+
+    private static readonly string[] IgnoredDirectories = [".git", "bin", "obj", "node_modules"];
+
+    /// <summary>Build output, dependencies and git internals: noise that would push the real files out of the list.</summary>
+    internal static bool IsIgnoredPath(string relativePath) =>
+        relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            .SkipLast(1)
+            .Any(segment => IgnoredDirectories.Contains(segment, StringComparer.OrdinalIgnoreCase));
 
     private static async Task<string> RunCommandToolAsync(string rootDir, JsonElement args, CancellationToken ct)
     {
