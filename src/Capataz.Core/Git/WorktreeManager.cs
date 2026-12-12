@@ -103,7 +103,7 @@ public sealed class WorktreeManager(GitClient git)
     public async Task CreateBranchWorktreeAsync(string repo, string path, string branch, string commit, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var first = await git.RunAsync(repo, ["worktree", "add", "-b", branch, path, commit], ct).ConfigureAwait(false);
+        var first = await RunAddAsync(repo, path, ["worktree", "add", "-b", branch, path, commit], check: false, ct).ConfigureAwait(false);
         if (first.Success)
             return;
         // A failed add (a git lock taken by a parallel add, say) may have created the branch before it failed: the
@@ -113,33 +113,99 @@ public sealed class WorktreeManager(GitClient git)
         var retry = tip is not null && string.Equals(tip, await ResolveCommitAsync(repo, commit, ct).ConfigureAwait(false), StringComparison.Ordinal)
             ? new[] { "worktree", "add", path, branch }
             : new[] { "worktree", "add", "-b", branch, path, commit };
-        await git.RunCheckedAsync(repo, retry, ct).ConfigureAwait(false);
+        await RunAddAsync(repo, path, retry, check: true, ct).ConfigureAwait(false);
     }
 
     public async Task CreateDetachedWorktreeAsync(string repo, string path, string commit, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await AddWorktreeAsync(repo, ["worktree", "add", "--detach", path, commit], ct).ConfigureAwait(false);
+        await AddWorktreeAsync(repo, path, ["worktree", "add", "--detach", path, commit], ct).ConfigureAwait(false);
     }
 
     /// <summary>Checks out an existing branch into a new worktree.</summary>
     public async Task CreateWorktreeOnBranchAsync(string repo, string path, string branch, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await AddWorktreeAsync(repo, ["worktree", "add", path, branch], ct).ConfigureAwait(false);
+        await AddWorktreeAsync(repo, path, ["worktree", "add", path, branch], ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// <c>git worktree add</c>. <see cref="RemoveWorktreeAsync"/> prunes at most once a minute, so a stale registration
     /// of the same path or branch may still be around: on failure it is pruned and the add is tried once more.
     /// </summary>
-    private async Task AddWorktreeAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+    private async Task AddWorktreeAsync(string repo, string path, IReadOnlyList<string> args, CancellationToken ct)
     {
-        var first = await git.RunAsync(repo, args, ct).ConfigureAwait(false);
+        var first = await RunAddAsync(repo, path, args, check: false, ct).ConfigureAwait(false);
         if (first.Success)
             return;
         await PruneWorktreesAsync(repo, ct).ConfigureAwait(false);
-        await git.RunCheckedAsync(repo, args, ct).ConfigureAwait(false);
+        await RunAddAsync(repo, path, args, check: true, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs one <c>git worktree add</c> for <paramref name="path"/>. Cancelled while git runs, the killed add leaves its
+    /// registration locked ("initializing"): <c>git worktree prune</c> keeps a locked one, so its branch would stay
+    /// "checked out" and <c>git branch -D</c> would refuse it for good. That registration and the half-made working copy
+    /// are removed before the cancellation goes on.
+    /// </summary>
+    private async Task<GitResult> RunAddAsync(string repo, string path, IReadOnlyList<string> args, bool check, CancellationToken ct)
+    {
+        try
+        {
+            var result = await git.RunAsync(repo, args, ct).ConfigureAwait(false);
+            if (check && !result.Success)
+                throw new GitException($"git {string.Join(' ', args)} failed ({result.ExitCode}): {result.StdErr.Trim()}");
+            return result;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await AbandonInterruptedAddAsync(repo, path).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Removes what an interrupted <c>git worktree add</c> of <paramref name="path"/> left: its registration under
+    /// <c>$GIT_COMMON_DIR/worktrees</c>, locked or not, and the working copy. Only a registration of that very path is
+    /// touched; a failure leaves things as they were.
+    /// </summary>
+    internal async Task AbandonInterruptedAddAsync(string repo, string path)
+    {
+        try
+        {
+            var common = await git.RunAsync(repo, ["rev-parse", "--git-common-dir"], CancellationToken.None).ConfigureAwait(false);
+            if (common.Success && common.StdOut.Trim() is { Length: > 0 } dir)
+            {
+                var worktreesDir = Path.Combine(Path.GetFullPath(dir, Path.GetFullPath(repo)), "worktrees");
+                var dotGit = Path.GetFullPath(Path.Combine(path, ".git"));
+                var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+                var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (Directory.Exists(worktreesDir))
+                {
+                    foreach (var admin in Directory.EnumerateDirectories(worktreesDir))
+                    {
+                        var back = Path.Combine(admin, "gitdir");
+                        // Killed before it wrote gitdir, the registration is known only by its name (the path's last part).
+                        var ours = File.Exists(back)
+                            ? string.Equals(Path.GetFullPath(File.ReadAllText(back).Trim(), admin), dotGit, comparison)
+                            : string.Equals(Path.GetFileName(admin), name, comparison);
+                        if (ours)
+                            Directory.Delete(admin, recursive: true);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or GitException)
+        {
+        }
+        try
+        {
+            if (Directory.Exists(path))
+                await DeleteDirectoryAsync(path).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     /// <summary>
