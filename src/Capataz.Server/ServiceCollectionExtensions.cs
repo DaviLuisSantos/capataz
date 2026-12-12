@@ -29,6 +29,7 @@ public static class ServiceCollectionExtensions
             Capataz.Core.Processes.ProcessRunner.InterruptGrace = TimeSpan.FromSeconds(Math.Max(0, o.InterruptGraceSeconds)));
         // The binder appends to a list that has defaults: every configured list replaces them instead.
         services.PostConfigure<CapatazOptions>(o => ConfiguredLists.Apply(o, configuration.GetSection(CapatazOptions.Section)));
+        services.PostConfigure<CapatazOptions>(Capataz.Core.Profiles.Apply);
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(sp =>
             new DataPaths(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DataDirectory ?? DataPaths.DefaultRoot()));
