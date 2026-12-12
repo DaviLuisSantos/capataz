@@ -2,14 +2,15 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { integrationInfo, mergeText, pipeline, testInfo } from './derive';
 import {
-  activityText, clip, decisionLine, dur, plural, routeReasonLabel, routeSourceLabel, routeTargetLabel,
-  secs, stepLimited, tokensLabel, unique, upstreamLabel, usd4, whenLong, workerChain, workerFull, workerShort,
+  activityText, clip, decisionLine, dur, modelEffortLabel, plural, providerModelLabel, routeFor, routeReasonLabel,
+  routeSourceLabel, routeTargetLabel, secs, stepLimited, tokensLabel, unique, upstreamLabel, usd4, whenLong,
+  workerChain, workerFull, workerShort,
 } from './fmt';
 import {
   announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, isDiscarded, isMerged, jobData, mergeJob, planWorkers,
   projectInfo, resumeJob, setPlanWorker, setProjectAutoMerge, syncJobBase, workers,
 } from './store';
-import type { JobBaseSyncResult, JobState, JobSummary, MergeResponse, PlanChoice, SubtaskState, Tone } from './types';
+import type { JobBaseSyncResult, JobState, JobSummary, MergeResponse, PlanChoice, RouteResolution, SubtaskState, Tone } from './types';
 import { Dot, Elapsed, Icon } from './ui';
 import { hms } from './derive';
 import { enhanceMarkdown, markdownHtml } from './markdown';
@@ -19,8 +20,9 @@ const SUB_STATE: Record<string, [string, Tone]> = {
   skipped: ['ignorada', 'muted'], cancelled: ['cancelada', 'muted'], pending: ['aguardando', 'muted'], queued: ['na fila', 'muted'],
 };
 
-function subtaskMeta(s: SubtaskState): string {
-  const parts = [workerFull(s.worker)];
+function subtaskMeta(s: SubtaskState, hasRouteModel: boolean): string {
+  const parts: string[] = [];
+  if (!hasRouteModel) parts.push(workerFull(s.worker));
   if (s.durationMs != null) parts.push(secs(s.durationMs));
   const tk = s.tokens ? s.tokens.totalTokens || s.tokens.inputTokens + s.tokens.outputTokens : 0;
   if (tk > 0) parts.push(tokensLabel(tk));
@@ -30,18 +32,30 @@ function subtaskMeta(s: SubtaskState): string {
 }
 
 function SubtaskCard({
-  s, note, activity, selected, onSelect,
+  s, route, note, activity, selected, onSelect,
 }: {
-  s: SubtaskState; note: string; activity: string; selected: boolean; onSelect: () => void;
+  s: SubtaskState; route?: RouteResolution | null; note: string; activity: string; selected: boolean; onSelect: () => void;
 }) {
   const [label, tone] = SUB_STATE[s.status] ?? [s.status, 'muted' as Tone];
+  const provider = route?.worker || s.worker;
+  const modelText = modelEffortLabel(route?.model, route?.effort);
+  const diverged = !!route?.diverged;
+  const plannedLabel = diverged
+    ? `Planejado: ${providerModelLabel(route?.plannedWorker, route?.plannedModel, route?.plannedEffort)}`
+    : undefined;
+  const meta = subtaskMeta(s, !!modelText);
   return (
     <button type="button" class={`card card-btn b-${tone}${selected ? ' selected' : ''}`}
       aria-pressed={selected} aria-label={`Subtarefa ${s.id}: ${label}`} onClick={onSelect}>
-      <div class="card-top"><span class="mono accent">{s.id} · {workerShort(s.worker)}</span><span class={`state t-${tone}`}><Dot tone={tone} /> {label}</span></div>
+      <div class="card-top"><span class="mono accent">{s.id}</span><span class={`state t-${tone}`}><Dot tone={tone} /> {label}</span></div>
       <div class="card-title">{s.title}</div>
+      <div class="sub-route" title={plannedLabel}>
+        <span class="route-pill provider" title={workerFull(provider)}>{workerShort(provider)}</span>
+        {modelText && <span class="route-pill model mono">{modelText}</span>}
+        {diverged && <span class="route-pill warn">{routeReasonLabel(route?.reason) || 'troca'}</span>}
+      </div>
       {activity && <div class="card-activity" title={activity}>{activity}</div>}
-      <div class="card-meta mono">{subtaskMeta(s)}</div>
+      {meta && <div class="card-meta mono">{meta}</div>}
       {note && <div class="card-meta t-info">{note}</div>}
       {selected && s.files.length > 0 && (
         <ul class="sub-files mono" aria-label="Arquivos da subtarefa">
@@ -262,11 +276,16 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
   const renderNaturalAnswer = (job: JobState) => {
     const limited = stepLimited(job.warning);
     const { workers, hadSwap } = workerChain(job);
-    const workerId = workers[workers.length - 1]
+    const answerRoute = routeFor(job.routes, 'answer')
+      ?? [...(job.routes ?? [])].reverse().find((r) => r.target !== 'lead')?.route
+      ?? null;
+    const workerId = answerRoute?.worker
+      || workers[workers.length - 1]
       || job.subtasks.find((s) => s.status === 'succeeded')?.worker
       || job.subtasks[0]?.worker
       || job.decision?.worker
       || '';
+    const answerModel = modelEffortLabel(answerRoute?.model ?? job.decision?.model, answerRoute?.effort ?? job.decision?.effort);
     const assistantName = workerId ? workerShort(workerId) : 'Capataz';
     const hasProcessDetails = !!job.decision || (job.routes?.length ?? 0) > 0 || job.subtasks.length > 0 || (d?.log.length ?? 0) > 0 || (d?.events.length ?? 0) > 0;
     const pill = job.partial
@@ -290,6 +309,11 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
         <div class="assistant-head">
           <span class="assistant-badge" aria-hidden="true"><Icon name="spark" size={12} /></span>
           <span class="assistant-name">{assistantName}</span>
+          {answerModel && (
+            <span class="assistant-pill model mono" title="Modelo e esforço escolhidos para esta resposta">
+              {answerModel}
+            </span>
+          )}
           {hadSwap && workers.length > 1 && (
             <span class="assistant-pill warn" title="Worker inicial falhou e houve troca automática">
               failover de {workerShort(workers[0])}
@@ -319,7 +343,8 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
             {job.subtasks.length > 0 && (
               <div class="grid-cards">
                 {job.subtasks.map((s) => (
-                  <SubtaskCard key={s.id} s={s} note={repairNote(job, s.id)} activity={activityOf(s)}
+                  <SubtaskCard key={s.id} s={s} route={routeFor(job.routes, `subtask:${s.id}`)}
+                    note={repairNote(job, s.id)} activity={activityOf(s)}
                     selected={selectedSub === s.id} onSelect={() => selectSub(s.id)} />
                 ))}
               </div>
@@ -357,7 +382,8 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
           {j.subtasks.length > 0 && j.status !== 'planned' && (
             <div class="grid-cards">
               {j.subtasks.map((s) => (
-                <SubtaskCard key={s.id} s={s} note={repairNote(j, s.id)} activity={activityOf(s)}
+                <SubtaskCard key={s.id} s={s} route={routeFor(j.routes, `subtask:${s.id}`)}
+                  note={repairNote(j, s.id)} activity={activityOf(s)}
                   selected={selectedSub === s.id} onSelect={() => selectSub(s.id)} />
               ))}
             </div>
@@ -443,21 +469,27 @@ function DecisionSection({ j, onRetryWithPlan }: { j: JobState; onRetryWithPlan?
               <ul class="decision-trace">
                 {j.routes.map((item, idx) => {
                   const r = item.route;
-                  const changed = r.plannedWorker.toLowerCase() !== r.worker.toLowerCase();
-                  const modelBits = [r.model, r.effort].filter(Boolean).join(' ');
+                  const workerChanged = r.plannedWorker.toLowerCase() !== r.worker.toLowerCase();
+                  const modelChanged = (r.plannedModel || '').toLowerCase() !== (r.model || '').toLowerCase()
+                    || (r.plannedEffort || '').toLowerCase() !== (r.effort || '').toLowerCase();
+                  const changed = workerChanged || modelChanged;
+                  const plannedBits = modelEffortLabel(r.plannedModel, r.plannedEffort);
+                  const modelBits = modelEffortLabel(r.model, r.effort);
                   const isFallback = ['worker_fallback', 'budget_swap', 'cross_model_repair', 'lead_fallback', 'escalation_model'].includes(r.reason);
                   return (
                     <li key={`${item.target}-${idx}`} class="decision-step">
                       <span class="decision-step-target mono">{routeTargetLabel(item.target)}</span>
-                      <span>
+                      <span class="decision-step-route">
                         {changed ? (
                           <>
-                            <span class="muted">{workerShort(r.plannedWorker)}</span> → <b>{workerShort(r.worker)}</b>
+                            <span class="muted">{workerShort(r.plannedWorker)}{plannedBits ? ` (${plannedBits})` : ''}</span>
+                            <span> → </span>
+                            <b>{workerShort(r.worker)}</b>
                           </>
                         ) : (
                           <b>{workerShort(r.worker)}</b>
                         )}
-                        {modelBits ? ` (${modelBits})` : ''}
+                        {modelBits && <span class="route-pill model mono">{modelBits}</span>}
                       </span>
                       <span class={`decision-tag${isFallback ? ' warn' : ''}`}>{routeReasonLabel(r.reason)}</span>
                     </li>
@@ -510,17 +542,22 @@ function RaceCard({ j }: { j: JobState }) {
       </div>
       {r.reason && <div class="card-meta">{r.reason}</div>}
       <ul class="plan-list">
-        {r.entries.map((e) => (
-          <li key={e.subtaskId} class="plan-item">
-            <div class="plan-item-head">
-              <span class="mono accent">{e.subtaskId}</span>
-              <strong>{workerShort(e.worker)}</strong>
-              <span class="decision-tag">{RACE_STATUS[e.status] ?? e.status}</span>
-              {e.worker === r.winner && <span class="decision-tag">escolhido</span>}
-            </div>
-            {e.detail && <div class="plan-item-meta">{clip(e.detail, 160)}</div>}
-          </li>
-        ))}
+        {r.entries.map((e) => {
+          const er = routeFor(j.routes, `subtask:${e.subtaskId}`);
+          const em = modelEffortLabel(er?.model, er?.effort);
+          return (
+            <li key={e.subtaskId} class="plan-item">
+              <div class="plan-item-head">
+                <span class="mono accent">{e.subtaskId}</span>
+                <strong>{workerShort(e.worker)}</strong>
+                {em && <span class="route-pill model mono">{em}</span>}
+                <span class="decision-tag">{RACE_STATUS[e.status] ?? e.status}</span>
+                {e.worker === r.winner && <span class="decision-tag">escolhido</span>}
+              </div>
+              {e.detail && <div class="plan-item-meta">{clip(e.detail, 160)}</div>}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -575,9 +612,13 @@ function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; onToggle:
   const canSwap = j.status === 'planned' && workers.value.length > 1;
   const n = subs.length || j.subtasks.length;
   const att = j.planAttempts.slice(-1)[0];
+  const leadRoute = routeFor(j.routes, 'lead');
+  const leadProvider = att?.provider || leadRoute?.worker;
+  const leadModel = att?.model || leadRoute?.model;
+  const leadLabel = providerModelLabel(leadProvider, leadModel, leadRoute?.effort);
   const meta = [plural(n, 'subtarefa', 'subtarefas')];
   if (j.plan.atomic) meta.push('atômico');
-  if (att?.model) meta.push(`lead ${att.model}`);
+  if (leadLabel) meta.push(`lead ${leadLabel}`);
   if (j.costByRole.lead > 0) meta.push(usd4(j.costByRole.lead));
   return (
     <div class="card slim b-ok" role="group" aria-label={`Plano: ${plural(n, 'subtarefa', 'subtarefas')}`}>
@@ -603,7 +644,16 @@ function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; onToggle:
                         <option key={name} value={name}>{workerShort(name)}{name === s.worker ? ' (plano)' : ''}</option>
                       ))}
                     </select>
-                  ) : <span class="decision-tag">{workerShort(s.worker)}</span>}
+                  ) : (
+                    <>
+                      <span class="decision-tag">{workerShort(s.worker)}</span>
+                      {(() => {
+                        const sr = routeFor(j.routes, `subtask:${s.id}`);
+                        const sm = modelEffortLabel(sr?.model, sr?.effort);
+                        return sm ? <span class="route-pill model mono">{sm}</span> : null;
+                      })()}
+                    </>
+                  )}
                   {s.dependsOn && s.dependsOn.length > 0 && (
                     <span class="plan-item-meta mono">depende de: {s.dependsOn.join(', ')}</span>
                   )}

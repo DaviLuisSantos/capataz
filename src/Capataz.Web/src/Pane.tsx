@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Composer } from './Composer';
 import { JobBlock } from './Job';
 import { statusOf } from './derive';
-import { baseName, clip, plural, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from './fmt';
+import { baseName, clip, plural, providerModelLabel, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from './fmt';
 import {
   activeProject, attentionMap, cancelJob, clearQueuedPrompt, closePane, dialog, discardJob, drafts,
   ensureProject, escalatedFrom, executePlan, focused, getDraftText, getPaneMode, getPaneOptions, getPanePlan, getPaneWorker, isDiscarded, isDraft,
@@ -335,13 +335,19 @@ function SessionDecisions({ thread, onJump, onClose }: {
               {d?.reason && <div class="decision-reason">{d.reason}</div>}
               {full?.routes && full.routes.length > 0 && (
                 <div class="decisions-routes">
-                  {full.routes.map((r, rIdx) => (
-                    <span key={rIdx} class="decisions-route-chip mono">
-                      {routeTargetLabel(r.target)}: {r.route.plannedWorker.toLowerCase() !== r.route.worker.toLowerCase()
-                        ? `${workerShort(r.route.plannedWorker)} → ${workerShort(r.route.worker)}`
-                        : workerShort(r.route.worker)} ({routeReasonLabel(r.route.reason)})
-                    </span>
-                  ))}
+                  {full.routes.map((r, rIdx) => {
+                    const rt = r.route;
+                    const changed = rt.plannedWorker.toLowerCase() !== rt.worker.toLowerCase()
+                      || (rt.plannedModel || '').toLowerCase() !== (rt.model || '').toLowerCase()
+                      || (rt.plannedEffort || '').toLowerCase() !== (rt.effort || '').toLowerCase();
+                    const actual = providerModelLabel(rt.worker, rt.model, rt.effort);
+                    const planned = providerModelLabel(rt.plannedWorker, rt.plannedModel, rt.plannedEffort);
+                    return (
+                      <span key={rIdx} class="decisions-route-chip mono">
+                        {routeTargetLabel(r.target)}: {changed ? `${planned} → ${actual}` : actual} ({routeReasonLabel(rt.reason)})
+                      </span>
+                    );
+                  })}
                 </div>
               )}
               {full?.advice && (
