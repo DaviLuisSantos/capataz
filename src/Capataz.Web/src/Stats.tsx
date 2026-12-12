@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { getJson } from './api';
-import { dec2, dur, usd2, usd4, whenLong, workerFull } from './fmt';
+import { dec2, dur, providerLabel, usd2, usd4, whenLong, workerFull } from './fmt';
 import { QuotaCards } from './Quotas';
 import { budget, openSession,refreshHeader, loadExtra, threadOfJob } from './store';
 import type { AdvisorReport, StatsReport, Totals } from './types';
@@ -112,8 +112,40 @@ function Counts({ first, counts }: { first: string; counts: Record<string, numbe
   );
 }
 
+function sumTotals(list: Totals[]): Totals {
+  return list.reduce<Totals>((acc, t) => ({
+    inputTokens: acc.inputTokens + t.inputTokens,
+    outputTokens: acc.outputTokens + t.outputTokens,
+    cost: {
+      moneyUsd: acc.cost.moneyUsd + t.cost.moneyUsd,
+      subscriptionEquivalentUsd: acc.cost.subscriptionEquivalentUsd + t.cost.subscriptionEquivalentUsd,
+    },
+    durationMs: acc.durationMs + t.durationMs,
+    calls: acc.calls + t.calls,
+    cachedInputTokens: (acc.cachedInputTokens ?? 0) + (t.cachedInputTokens ?? 0),
+    cacheWriteInputTokens: (acc.cacheWriteInputTokens ?? 0) + (t.cacheWriteInputTokens ?? 0),
+    callsWithoutUsage: (acc.callsWithoutUsage ?? 0) + (t.callsWithoutUsage ?? 0),
+  }), {
+    inputTokens: 0, outputTokens: 0, cost: { moneyUsd: 0, subscriptionEquivalentUsd: 0 },
+    durationMs: 0, calls: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, callsWithoutUsage: 0,
+  });
+}
+
 function Report({ r }: { r: StatsReport }) {
   const t = r.total;
+  const paidProviders = (r.byProvider ?? []).filter((p) => p.paid);
+  const providerRows: Row[] = paidProviders.map((p) => ({
+    key: p.provider,
+    name: providerLabel(p.provider),
+    totals: p.totals,
+  }));
+  if (paidProviders.length > 0) {
+    providerRows.push({
+      key: '__total_api__',
+      name: 'Total API',
+      totals: sumTotals(paidProviders.map((p) => p.totals)),
+    });
+  }
   return (
     <>
       <div class="tiles">
@@ -145,6 +177,13 @@ function Report({ r }: { r: StatsReport }) {
           key: `${w.worker}:${w.paid}`, name: `${workerFull(w.worker)} · ${w.paid ? 'pago' : 'assinatura'}`, totals: w.totals,
         }))} />
       </section>
+
+      {providerRows.length > 0 && (
+        <section>
+          <h2>Por provider (API)</h2>
+          <TotalsTable first="Provider" rows={providerRows} />
+        </section>
+      )}
 
       <section>
         <h2>Por dia (UTC)</h2>
@@ -257,6 +296,15 @@ function Budget() {
             <Limit label="Chamadas do Claude na semana" used={b.claudeCallsThisWeek} limit={b.claudeCallsPerWeek} format={num} />
             <Tile label="Equivalente de assinatura no mês" value={usd2(b.subscriptionEquivalentUsd)} />
           </div>
+          {b.moneyByProvider && b.moneyByProvider.length > 0 && (
+            <div class="tiles">
+              {b.moneyByProvider.map((p) => (
+                <Tile key={p.provider} label={`${providerLabel(p.provider)} no mês`} value={usd2(p.spentUsd)}>
+                  {`${num(p.calls)} ${p.calls === 1 ? 'chamada' : 'chamadas'}`}
+                </Tile>
+              ))}
+            </div>
+          )}
         </>
       ) : <p class="muted">Orçamento indisponível.</p>}
       <QuotaCards />
