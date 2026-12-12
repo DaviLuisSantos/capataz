@@ -196,8 +196,10 @@ public sealed class GeminiWorker(
                 contents.Add(new { role = "user", parts = responseParts });
             }
 
+            // No FailureReason: that marks a run whose changes are discarded. At the turn limit they are kept and
+            // verification decides.
             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                StepLimitHit: true, FailureReason: $"{WorkerFailures.MaxSteps}: Gemini reached {MaxTurns} turns.");
+                StepLimitHit: true);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
