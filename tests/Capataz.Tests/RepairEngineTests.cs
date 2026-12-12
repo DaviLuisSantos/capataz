@@ -136,6 +136,37 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_denied_request_does_not_reject_an_attempt_that_committed()
+    {
+        var fixer = Fixer("fixer");
+        fixer.DeniedRequest = "not allowed. Denied: run_command rg x";
+        var engine = Engine(fixer, Bad("claude"));
+
+        var outcome = await engine.RepairAsync(Request("job-denied-ok", "fixer"), null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(1, outcome.RungUsed);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
+    public async Task A_denied_request_without_a_commit_fails_the_attempt_with_what_was_denied()
+    {
+        var idle = Bad("weak");
+        idle.MakeChanges = false;
+        idle.DeniedRequest = "not allowed. Denied: run_command rg x";
+        var engine = Engine(idle, Fixer("claude"));
+
+        var outcome = await engine.RepairAsync(Request("job-denied", "weak"), null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(2, outcome.RungUsed);
+        var first = (await _store.ReadJobAsync("job-denied")).First(e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>();
+        Assert.Equal("worker_denied: not allowed. Denied: run_command rg x", first.Reason);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
     public async Task Max_steps_repair_verifies_partial_work_from_a_step_limited_attempt()
     {
         var stopped = Fixer("fixer");

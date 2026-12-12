@@ -144,6 +144,10 @@ public static partial class FailureClassifier
         {
             // "worker_denied: <error>" also wraps a provider error the worker surfaced as a refusal: classify what follows.
             var rest = reason[WorkerFailures.Denied.Length..].TrimStart(':', ' ', '\t', '\r', '\n');
+            // What was asked for ("Denied: <tool> <path or command>") is the worker's own text, not a provider error.
+            var asked = rest.IndexOf(" Denied: ", StringComparison.Ordinal);
+            if (asked >= 0)
+                rest = rest[..asked];
             var inner = rest.Length > 0 ? ClassOf(rest, false) : FailureClass.None;
             // A bare word like "unauthorized command" is a refused command, not a bad key: auth needs an HTTP status.
             var providerAuth = inner == FailureClass.ProviderAuthOrBilling && HttpStatus().IsMatch(rest);

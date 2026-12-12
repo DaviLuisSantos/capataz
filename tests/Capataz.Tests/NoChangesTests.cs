@@ -84,6 +84,93 @@ public class NoChangesTests
             events.Single(e => e.Type == EventTypes.TaskFailed).GetPayload<TaskFailed>().Reason);
     }
 
+    [Fact]
+    public async Task Job_that_declares_no_changes_completes_without_repair_integration_or_test()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, new FakeWorkerOptions
+        {
+            Name = "fake-declares", MakeChanges = false,
+            FinalMessage = "It is already there.\nSTATUS: no_changes - already fixed",
+        });
+        var runner = h.CreateJobRunner(new FakeLead(), escalator: new RecordingEscalator());
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with
+        {
+            AllowedWorkers = ["fake-declares"], SkipPlan = true, EscalateOnFailure = true, TestCommand = "exit 1",
+        });
+
+        await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
+
+        var state = await FoldAsync(h, jobId);
+        Assert.True(state.Status == JobStatus.Completed, state.Reason);
+        Assert.True(state.NoChanges);
+        Assert.Equal("It is already there.", state.Answer);
+        Assert.Null(state.IntegrationBranch);
+        Assert.Empty(h.Repair.Calls);
+        var events = await h.Store.ReadJobAsync(jobId);
+        Assert.DoesNotContain(events, e => e.Type is EventTypes.ChangesCommitted or EventTypes.VerifyStarted
+            or JobEventTypes.IntegrationStarted or JobEventTypes.JobVerifyStarted);
+        Assert.Equal(new TaskCompleted(true, false, NoChanges: true),
+            events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>());
+    }
+
+    [Theory]
+    [InlineData(1, null, "Worker exited with code 1 without changing any file.")]
+    [InlineData(0, "not allowed. Denied: run_command rg x", "worker_denied: not allowed. Denied: run_command rg x")]
+    public async Task A_no_changes_declaration_does_not_hide_an_error_or_a_denial(int exitCode, string? denied, string reason)
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, new FakeWorkerOptions
+        {
+            Name = "fake-declares", MakeChanges = false, ExitCode = exitCode, DeniedRequest = denied,
+            FinalMessage = "STATUS: no_changes - already fixed",
+        });
+        var (jobId, job) = await h.CreateJobAsync(repo);
+
+        var result = await h.Scheduler.RunAsync(jobId, new Plan([S("A", "fake-declares")]), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.False(result.Succeeded);
+        var events = await h.SubtaskEventsAsync(jobId, "A");
+        Assert.Equal(reason, events.Single(e => e.Type == EventTypes.TaskFailed).GetPayload<TaskFailed>().Reason);
+    }
+
+    [Fact]
+    public async Task A_denied_request_with_a_commit_is_verified_and_approved()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2,
+            new FakeWorkerOptions { Name = "fake-denied", DeniedRequest = "not allowed. Denied: run_command rg x" });
+        var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "exit 0");
+
+        var result = await h.Scheduler.RunAsync(jobId, new Plan([S("A", "fake-denied")]), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Empty(h.Repair.Calls);
+        var events = await h.SubtaskEventsAsync(jobId, "A");
+        Assert.Contains(events, e => e.Type == EventTypes.ChangesCommitted);
+        Assert.Contains(events, e => e.Type == EventTypes.VerifyStarted);
+        Assert.True(events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>().Approved);
+    }
+
+    [Fact]
+    public async Task A_denied_request_without_a_commit_fails_with_what_was_denied_and_is_repaired()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, new FakeWorkerOptions
+        {
+            Name = "fake-denied", MakeChanges = false, DeniedRequest = "not allowed. Denied: run_command rg x",
+        });
+        var (jobId, job) = await h.CreateJobAsync(repo);
+
+        var result = await h.Scheduler.RunAsync(jobId, new Plan([S("A", "fake-denied")]), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(RepairKind.SubtaskNoChanges, Assert.Single(h.Repair.Calls).Kind);
+        var events = await h.SubtaskEventsAsync(jobId, "A");
+        Assert.Equal("worker_denied: not allowed. Denied: run_command rg x",
+            events.Single(e => e.Type == EventTypes.TaskFailed).GetPayload<TaskFailed>().Reason);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("exit 1")]

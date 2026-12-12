@@ -67,6 +67,34 @@ public class WorkerStatusTests
         Assert.Equal(new WorkerReport(null, left), WorkerStatus.Parse(message));
     }
 
+    [Theory]
+    [InlineData("STATUS: no_changes - already fixed")]
+    [InlineData("status: No_Changes — already fixed")]
+    [InlineData("**STATUS:** no_changes - already fixed")]
+    [InlineData("**STATUS: no_changes - already fixed**")]
+    [InlineData("`STATUS: no_changes - already fixed`")]
+    [InlineData("```\nSTATUS: no_changes - already fixed\n```")]
+    public void A_no_changes_line_after_text_gives_the_reason(string line)
+    {
+        var report = WorkerStatus.Parse("Checked.\n\n" + line);
+
+        Assert.Equal(new WorkerReport("Checked.", null, "already fixed"), report);
+    }
+
+    [Theory]
+    [InlineData("STATUS: no_changes - already fixed")]
+    [InlineData("\n**STATUS: no_changes - already fixed**\n")]
+    public void A_message_that_is_only_the_no_changes_line_is_the_reason(string message)
+    {
+        Assert.Equal(new WorkerReport("already fixed", null, "already fixed"), WorkerStatus.Parse(message));
+    }
+
+    [Fact]
+    public void A_no_changes_line_without_a_reason_declares_nothing()
+    {
+        Assert.Equal(new WorkerReport("STATUS: no_changes", null), WorkerStatus.Parse("STATUS: no_changes"));
+    }
+
     [Fact]
     public void A_fence_that_closes_an_earlier_block_stays()
     {

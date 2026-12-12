@@ -207,6 +207,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(sp =>
         {
             var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            var readable = ReadableOutside(sp.GetRequiredService<DataPaths>());
             IEnumerable<IWorker> allWorkers =
             [
                 .. sp.GetServices<IWorker>(),
@@ -220,12 +221,13 @@ public static class ServiceCollectionExtensions
                     .Select(w => new CommandWorker(w.Key, w.Value.Command!)),
                 .. o.AcpWorkers
                     .Where(w => !string.IsNullOrWhiteSpace(w.Value.Executable))
-                    .Select(w => new AcpWorker(w.Key, w.Value, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>())),
+                    .Select(w => new AcpWorker(w.Key, w.Value,
+                        sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>(), readable)),
                 // One ACP worker (`agy acp`) per configured Antigravity profile (agy-sonnet, agy-gemini...).
                 .. o.Antigravity.Profiles
                     .Select(w => new AcpWorker(w.Key,
                         AntigravityAcp.ToAcpOptions(o.Antigravity, w.Value),
-                        sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>())),
+                        sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>(), readable)),
             ];
             return new WorkerRegistry(allWorkers.Where(w => WorkerDefaults.IsEnabled(w.Name, o)));
         });
@@ -412,6 +414,19 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<RepoMemoryService>();
         return services;
     }
+
+    /// <summary>
+    /// What an ACP agent may read outside its worktree: the logs, the database and the worker health of the data
+    /// directory; never the configuration or the remote token.
+    /// </summary>
+    public static IReadOnlyList<string> ReadableOutside(DataPaths paths) =>
+    [
+        paths.LogsDirectory,
+        paths.DatabasePath,
+        paths.DatabasePath + "-wal",
+        paths.DatabasePath + "-shm",
+        Path.Combine(paths.Root, "health.json"),
+    ];
 
     /// <summary>The Copilot worker when it is enabled and its executable resolves on PATH; otherwise none.</summary>
     public static IEnumerable<IWorker> CopilotWorkers(CopilotOptions o, TimeProvider time) =>

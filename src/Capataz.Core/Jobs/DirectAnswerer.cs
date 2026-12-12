@@ -340,7 +340,12 @@ public sealed class DirectAnswerer(
                 ? $"Worker exited with code {result.ExitCode}: {answer}"
                 : $"Worker exited with code {result.ExitCode} without an answer.";
         }
-        return answered ? null : "Worker finished without an answer.";
+        if (answered)
+            return null;
+        // A denied request only matters when it left the question unanswered.
+        return result.DeniedRequest is { } denied
+            ? $"{WorkerFailures.Denied}: {denied}"
+            : "Worker finished without an answer.";
     }
 
     /// <summary>Why the routed worker is the planned one.</summary>
