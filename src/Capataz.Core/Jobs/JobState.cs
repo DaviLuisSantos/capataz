@@ -246,6 +246,10 @@ public static class JobProjection
                 if (rf.Rung == 2) escalationCost += rf.CostUsd ?? 0m;
                 else repairCost += rf.CostUsd ?? 0m;
                 if (rf.Tokens is not null) repairTokens = repairTokens.Add(rf.Tokens);
+                if (rf.Succeeded && rf.Target.StartsWith("subtask:", StringComparison.Ordinal))
+                {
+                    Update(rf.Target["subtask:".Length..], s => s with { Status = SubtaskStatus.Succeeded });
+                }
                 continue;
             }
 
