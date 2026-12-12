@@ -22,7 +22,8 @@ internal sealed record UsageRecord(
     long CachedInputTokens = 0,
     long CacheWriteInputTokens = 0,
     bool HasUsage = true,
-    string? ApiKeyHash = null);
+    string? ApiKeyHash = null,
+    string Provider = "");
 
 /// <summary>Turns usage-bearing events into <see cref="UsageRecord"/>s; shared by the stats service and the budget guard.</summary>
 internal static class UsageCollector
@@ -41,6 +42,23 @@ internal static class UsageCollector
     public const string RouterName = "router";
     public const string AdvisorName = "advisor";
     private const string ClaudeWorkerName = "claude";
+
+    public static string NormalizeProvider(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "unknown";
+        var n = name.Trim().ToLowerInvariant();
+        if (n.EndsWith("-lead", StringComparison.Ordinal)) n = n[..^5];
+        return n switch
+        {
+            "dsh" or "deepseek" => "deepseek",
+            "gemini" or "google" => "gemini",
+            "copilot" => "copilot",
+            "openrouter" or "opencode" => "openrouter",
+            "lead" or "advisor" or "claude" => "claude",
+            "codex" => "codex",
+            _ => n,
+        };
+    }
 
     /// <summary>A name listed in the budget options wins; otherwise the worker's billing in the catalog decides.</summary>
     public static bool IsMoneyWorker(CapatazOptions options, string worker)
@@ -110,7 +128,7 @@ internal static class UsageCollector
                     records.Add(new UsageRecord(UsageRole.Advisor, AdvisorName, false, p.Tokens?.InputTokens ?? 0,
                         p.Tokens?.OutputTokens ?? 0, p.CostUsd ?? 0m, p.DurationMs, e.OccurredAt, true,
                         p.Tokens?.CachedInputTokens ?? 0, p.Tokens?.CacheWriteInputTokens ?? 0, p.Tokens is not null,
-                        ExtractApiKeyHash(e.Payload)));
+                        ExtractApiKeyHash(e.Payload), "claude"));
                     break;
                 }
                 case JobEventTypes.RepairFinished:
@@ -152,13 +170,14 @@ internal static class UsageCollector
         var other = IsNonClaudeLead(u);
         var name = !other ? LeadName : IsCodexLead(u) ? CodexLeadName : $"{u.Provider!.ToLowerInvariant()}-lead";
         var money = other && IsMoneyWorker(options, u.Provider!);
+        var provider = NormalizeProvider(u.Provider is { Length: > 0 } p ? p : "claude");
         return new(UsageRole.Lead, name, money, u.Tokens?.InputTokens ?? 0, u.Tokens?.OutputTokens ?? 0, u.CostUsd ?? 0m, u.DurationMs, at, !other,
-            u.Tokens?.CachedInputTokens ?? 0, u.Tokens?.CacheWriteInputTokens ?? 0, u.Tokens is not null, apiKeyHash);
+            u.Tokens?.CachedInputTokens ?? 0, u.Tokens?.CacheWriteInputTokens ?? 0, u.Tokens is not null, apiKeyHash, provider);
     }
 
     private static UsageRecord Make(UsageRole role, string worker, TokenUsage? tokens, decimal? cost, long durationMs, DateTimeOffset at, bool claudeCall, CapatazOptions options, string? apiKeyHash = null) =>
         new(role, worker, IsMoneyWorker(options, worker), tokens?.InputTokens ?? 0, tokens?.OutputTokens ?? 0, cost ?? 0m, durationMs, at, claudeCall,
-            tokens?.CachedInputTokens ?? 0, tokens?.CacheWriteInputTokens ?? 0, tokens is not null, apiKeyHash);
+            tokens?.CachedInputTokens ?? 0, tokens?.CacheWriteInputTokens ?? 0, tokens is not null, apiKeyHash, NormalizeProvider(worker));
 
     /// <summary>Sums <c>CostUsd</c> grouped by <see cref="UsageRecord.ApiKeyHash"/>; records without a hash are excluded.</summary>
     public static Dictionary<string, decimal> SumByKeyHash(IEnumerable<UsageRecord> records)
@@ -298,6 +317,13 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
             .Select(g => new WorkerStats(g.Key, g.Any(u => u.IsMoney), Sum(g)))
             .ToList();
 
+        var byProvider = usage
+            .GroupBy(u => string.IsNullOrEmpty(u.Provider) ? "unknown" : u.Provider, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Sum(u => u.CostUsd))
+            .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new ProviderStats(g.Key, g.Any(u => u.IsMoney), Sum(g)))
+            .ToList();
+
         var days = usage.Select(u => DateKey(u.At)).Concat(completedByDay.Keys).Distinct().Order(StringComparer.Ordinal);
         var byDay = days
             .Select(d => new DayStats(d, Sum(usage.Where(u => DateKey(u.At) == d)), completedByDay.GetValueOrDefault(d)))
@@ -316,7 +342,8 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
             byDay,
             BuildLeadStats(events),
             BuildRouteStats(events),
-            BuildReviewStats(events));
+            BuildReviewStats(events),
+            byProvider);
     }
 
     /// <summary>Null when no job was reviewed in the period.</summary>

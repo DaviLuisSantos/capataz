@@ -186,7 +186,7 @@ public sealed class BudgetGuard(
         var budget = options.Value.Budget;
         var at = now ?? time.GetUtcNow();
         var usage = await LoadAsync(at, ct).ConfigureAwait(false);
-        var (money, subscription) = MonthSpent(usage, at);
+        var (money, subscription, byProvider) = MonthSpent(usage, at);
         var (day, week) = ClaudeCalls(usage, at);
 
         var moneyBlocked = budget.MonthlyMoneyUsd is { } ml && money >= ml;
@@ -197,7 +197,8 @@ public sealed class BudgetGuard(
             money, budget.MonthlyMoneyUsd, subscription,
             day, budget.ClaudeCallsPerDay,
             week, budget.ClaudeCallsPerWeek,
-            moneyBlocked, claudeBlocked);
+            moneyBlocked, claudeBlocked,
+            MoneyByProvider: byProvider);
     }
 
     public async Task<decimal> MoneySpentAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
@@ -219,16 +220,33 @@ public sealed class BudgetGuard(
         return UsageCollector.Collect(events, started, options.Value);
     }
 
-    private static (decimal Money, decimal Subscription) MonthSpent(List<UsageRecord> usage, DateTimeOffset now)
+    private static (decimal Money, decimal Subscription, IReadOnlyList<ProviderSpend> ByProvider) MonthSpent(
+        List<UsageRecord> usage, DateTimeOffset now)
     {
         var start = UsageCollector.MonthStart(now);
         var end = start.AddMonths(1);
         decimal money = 0, sub = 0;
+        var providers = new Dictionary<string, (decimal Spent, int Calls)>(StringComparer.OrdinalIgnoreCase);
         foreach (var u in usage.Where(u => u.At >= start && u.At < end))
         {
-            if (u.IsMoney) money += u.CostUsd; else sub += u.CostUsd;
+            if (u.IsMoney)
+            {
+                money += u.CostUsd;
+                var key = string.IsNullOrEmpty(u.Provider) ? "unknown" : u.Provider;
+                var prev = providers.GetValueOrDefault(key);
+                providers[key] = (prev.Spent + u.CostUsd, prev.Calls + 1);
+            }
+            else
+            {
+                sub += u.CostUsd;
+            }
         }
-        return (money, sub);
+        var byProvider = providers
+            .OrderByDescending(p => p.Value.Spent)
+            .ThenBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(p => new ProviderSpend(p.Key, p.Value.Spent, p.Value.Calls))
+            .ToList();
+        return (money, sub, byProvider);
     }
 
     private static (int Day, int Week) ClaudeCalls(List<UsageRecord> usage, DateTimeOffset now)

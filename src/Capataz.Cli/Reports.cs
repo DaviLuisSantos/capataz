@@ -138,6 +138,11 @@ public static class Reports
     {
         w.WriteLine($"Budget for {b.Month} (UTC)");
         w.WriteLine($"  money (paid workers): {EventRenderer.Usd(b.MoneySpentUsd)} of {(b.MoneyLimitUsd is { } m ? EventRenderer.Usd(m) : "no limit")}{(b.MoneyBlocked ? "  BLOCKED" : "")}");
+        if (b.MoneyByProvider is { Count: > 0 })
+        {
+            foreach (var p in b.MoneyByProvider)
+                w.WriteLine($"    {p.Provider}: {EventRenderer.Usd(p.SpentUsd)} ({p.Calls} {(p.Calls == 1 ? "call" : "calls")})");
+        }
         w.WriteLine($"  subscription equivalent: {EventRenderer.Usd(b.SubscriptionEquivalentUsd)}");
         w.WriteLine($"  Claude calls today:     {b.ClaudeCallsToday} of {(b.ClaudeCallsPerDay is { } d ? d.ToString(CultureInfo.InvariantCulture) : "no limit")}");
         w.WriteLine($"  Claude calls this week: {b.ClaudeCallsThisWeek} of {(b.ClaudeCallsPerWeek is { } wk ? wk.ToString(CultureInfo.InvariantCulture) : "no limit")}{(b.ClaudeBlocked ? "  BLOCKED" : "")}");

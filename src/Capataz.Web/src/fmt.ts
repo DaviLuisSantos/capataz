@@ -48,11 +48,12 @@ export function tokensLabel(n: number): string {
 }
 
 const WORKERS: Record<string, string> = {
-  dsh: 'DeepSeek', codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity', copilot: 'Copilot',
-  opencode: 'OpenCode', openrouter: 'OpenRouter',
+  dsh: 'DeepSeek', deepseek: 'DeepSeek', gemini: 'Gemini', codex: 'Codex', claude: 'Claude',
+  antigravity: 'Antigravity', copilot: 'Copilot', opencode: 'OpenCode', openrouter: 'OpenRouter',
 };
 export const workerShort = (w: string) => WORKERS[w] || w;
 export const workerFull = (w: string) => (WORKERS[w] ? `${WORKERS[w]} (${w})` : w);
+export const providerLabel = (p: string) => WORKERS[p.toLowerCase()] || p;
 
 /** A job warning worth flagging: "no files changed" is a normal outcome, not a partial delivery. */
 export const stepLimited = (warning?: string | null) => !!warning && warning !== 'no files changed';
