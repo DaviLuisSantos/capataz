@@ -94,4 +94,44 @@ public sealed class StatusClient : IDisposable
     }
 
     public void Dispose() => _http.Dispose();
+
+    /// <summary>
+    /// POST /admin/update: asks the server to publish its checkout and restart itself (it waits for the running jobs
+    /// first). Null on success; otherwise one readable line with the reason.
+    /// </summary>
+    public async Task<string?> TryUpdateAsync(bool whenIdle, CancellationToken ct)
+    {
+        try
+        {
+            using var response = await _http
+                .PostAsync($"admin/update?whenIdle={(whenIdle ? "true" : "false")}", null, ct)
+                .ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+                return null;
+            var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            try
+            {
+                using var doc = JsonDocument.Parse(text);
+                var root = doc.RootElement;
+                var parts = new List<string>();
+                if (root.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String && title.GetString() is { Length: > 0 } t)
+                    parts.Add(t);
+                if (root.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String && detail.GetString() is { Length: > 0 } d)
+                    parts.Add(d);
+                return parts.Count == 0 ? $"HTTP {(int)response.StatusCode}" : string.Join(" ", parts);
+            }
+            catch (JsonException)
+            {
+                return string.IsNullOrWhiteSpace(text) ? $"HTTP {(int)response.StatusCode}" : text.Trim();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return "cancelado";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+        {
+            return ex.Message;
+        }
+    }
 }
