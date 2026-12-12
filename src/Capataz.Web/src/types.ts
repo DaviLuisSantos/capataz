@@ -197,7 +197,7 @@ export interface JobState extends JobSummary {
   testCommand?: string | null;
   buildCommand?: string | null;
   plan?: { subtasks: PlanSubtask[]; summary?: string | null; atomic?: boolean } | null;
-  planAttempts: { model?: string | null }[];
+  planAttempts: { model?: string | null; provider?: string | null }[];
   subtasks: SubtaskState[];
   tokens: TokenUsage;
   costByRole: { lead: number; workers: number; escalation: number; repair: number };
