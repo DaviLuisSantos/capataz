@@ -90,6 +90,7 @@ public sealed class CliRunner(
                 "run" => await RunJobAsync(parsed, client, ct, continuesFrom).ConfigureAwait(false),
                 "chat" => await ChatAsync(parsed, client, ct).ConfigureAwait(false),
                 "stop" => await StopAsync(client, ct).ConfigureAwait(false),
+                "update" => await UpdateAsync(parsed, client, ct).ConfigureAwait(false),
                 "list" => await ListAsync(client, ct).ConfigureAwait(false),
                 "status" => await StatusAsync(parsed, client, ct).ConfigureAwait(false),
                 "diff" => await DiffAsync(parsed, client, ct).ConfigureAwait(false),
@@ -572,6 +573,120 @@ public sealed class CliRunner(
         await client.StopAsync(ct).ConfigureAwait(false);
         stdout.WriteLine("Server stopping.");
         return 0;
+    }
+
+    /// <summary>
+    /// <c>capataz update</c>: asks the running server to publish this checkout and restart itself (the updater is a
+    /// child of the server, so it survives the restart), or runs the updater directly when no server answers.
+    /// </summary>
+    private async Task<int> UpdateAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        var dataDirectory = DataDirectory
+                            ?? Environment.GetEnvironmentVariable("Capataz__DataDirectory")
+                            ?? Capataz.Core.DataPaths.DefaultRoot();
+
+        if (args.Has("status"))
+        {
+            if (Updater.ReadProgress(dataDirectory) is not { } recorded)
+            {
+                stdout.WriteLine("No update has run yet.");
+                return 0;
+            }
+            stdout.WriteLine($"Update {recorded.Phase}: {recorded.Message}");
+            stdout.WriteLine($"  log: {recorded.Log ?? Updater.LogPath(dataDirectory)}");
+            return recorded.Phase == "failed" ? 1 : 0;
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            stderr.WriteLine("The updater publishes win-x64 with a PowerShell script; it is Windows only.");
+            return 2;
+        }
+
+        // A status file left by an earlier run must not count as this update finishing.
+        var requestedAt = DateTime.UtcNow;
+
+        var repo = args.Get("repo") ?? Updater.FindCheckout(WorkingDirectory);
+
+        if (await client.TryHealthAsync(ct).ConfigureAwait(false) is null)
+        {
+            if (!Updater.TryResolve(
+                    repo, args.Get("install-dir"), BaseConfig.BuildRepoRoot(), dataDirectory, out var target, out var error))
+            {
+                stderr.WriteLine($"Error: {error}");
+                return 2;
+            }
+            if (!Updater.Launch(target, dataDirectory, out var launchError))
+            {
+                stderr.WriteLine($"Error: {launchError}");
+                return 2;
+            }
+            stdout.WriteLine($"Server is not running at {client.BaseUri}; the update runs in the background.");
+            stdout.WriteLine($"  log: {Updater.LogPath(dataDirectory)}");
+            return args.Has("wait") ? await WaitForUpdateAsync(client, dataDirectory, requestedAt, ct).ConfigureAwait(false) : 0;
+        }
+
+        var result = await client.TriggerUpdateAsync(!args.Has("now"), repo, args.Get("install-dir"), ct).ConfigureAwait(false);
+        var status = Prop(result, "status");
+        var running = result.TryGetProperty("runningJobs", out var count) && count.TryGetInt32(out var n) ? n : 0;
+        switch (status)
+        {
+            case "updating":
+                stdout.WriteLine("Update started: the server publishes its checkout, then restarts.");
+                break;
+            case "waiting":
+                stdout.WriteLine($"Update scheduled: it starts when the running jobs finish ({running} running).");
+                break;
+            default:
+                stderr.WriteLine("The server did not start the update.");
+                return 1;
+        }
+        stdout.WriteLine($"  log: {Updater.LogPath(dataDirectory)}");
+        return args.Has("wait") ? await WaitForUpdateAsync(client, dataDirectory, requestedAt, ct).ConfigureAwait(false) : 0;
+    }
+
+    /// <summary>Follows the status file and the new <c>/health</c> until the server that comes back answers.</summary>
+    private async Task<int> WaitForUpdateAsync(CapatazClient client, string dataDirectory, DateTime requestedAt, CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow.AddMinutes(10);
+        var statusPath = Updater.StatusPath(dataDirectory);
+        UpdateProgress? last = null;
+        var downSeen = false;
+        while (DateTime.UtcNow < deadline)
+        {
+            UpdateProgress? progress = null;
+            try
+            {
+                if (File.Exists(statusPath) && File.GetLastWriteTimeUtc(statusPath) >= requestedAt)
+                    progress = Updater.ReadProgress(dataDirectory);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                progress = null;
+            }
+            if (progress is not null && progress.Phase != last?.Phase)
+            {
+                stdout.WriteLine($"  {progress.Phase}: {progress.Message}");
+                last = progress;
+            }
+            if (progress?.Phase == "failed")
+            {
+                stderr.WriteLine($"Update failed. See {progress.Log ?? Updater.LogPath(dataDirectory)}.");
+                return 1;
+            }
+
+            var health = await client.TryHealthAsync(ct).ConfigureAwait(false);
+            if (health is not null && (downSeen || progress?.Phase == "done"))
+            {
+                stdout.WriteLine($"Server updated and running: {health.Version} (pid {health.Pid}) at {client.BaseUri}.");
+                return 0;
+            }
+            if (health is null)
+                downSeen = true;
+            await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+        }
+        stderr.WriteLine($"The update did not finish in time. See {last?.Log ?? Updater.LogPath(dataDirectory)}.");
+        return 1;
     }
 
     // ---------------------------------------------------------------- read-only commands

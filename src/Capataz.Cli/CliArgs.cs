@@ -24,6 +24,8 @@ public sealed class CliArgs
         ["hotkey"] = ["desktop"],
         ["from-history"] = ["golden"],
         ["window"] = ["stats"],
+        ["repo"] = ["update"],
+        ["install-dir"] = ["update"],
     };
 
     /// <summary>Boolean flags, with the commands that accept them ("*" = all).</summary>
@@ -47,8 +49,10 @@ public sealed class CliArgs
         ["trajectory"] = ["stats"],
         ["duels"] = ["stats"],
         ["quota-weights"] = ["stats"],
-        ["now"] = ["paired", "golden"],
+        ["now"] = ["paired", "golden", "update"],
         ["again"] = ["paired"],
+        ["wait"] = ["update"],
+        ["status"] = ["update"],
         ["rotate"] = ["remote"],
         ["tray"] = ["desktop"],
         ["origin"] = ["config"],
@@ -58,7 +62,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "help"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -187,6 +191,11 @@ public sealed class CliArgs
         Commands:
           serve                      Run the server in the foreground
           stop                       Stop the running server
+          update [--repo <path>] [--install-dir <path>] [--now] [--wait] [--status]
+                                     Publish this checkout into the installed folder and restart it (Windows).
+                                     By default it waits for the running jobs, then the server publishes and
+                                     restarts itself; --now does not wait, --wait follows the update and the new
+                                     /health, --status prints the last update (log and phase)
           run "<request>"            Plan and run a job in the current repository
           chat                       Interactive session in the current repository (also: capataz with no arguments
                                      in a terminal): each request is a job, the next one continues from it;
