@@ -238,6 +238,12 @@ export interface FolderMemory {
   recent: string[];
 }
 
+export interface ProviderSpend {
+  provider: string;
+  spentUsd: number;
+  calls: number;
+}
+
 export interface BudgetStatus {
   moneySpentUsd: number;
   moneyLimitUsd?: number | null;
@@ -249,6 +255,7 @@ export interface BudgetStatus {
   claudeCallsPerWeek?: number | null;
   moneyBlocked: boolean;
   claudeBlocked: boolean;
+  moneyByProvider?: ProviderSpend[] | null;
 }
 
 /** A subscription limit window; `/claude/usage` and `/codex/usage` share this shape. */
@@ -278,6 +285,12 @@ export interface Totals {
   callsWithoutUsage?: number;
 }
 
+export interface ProviderStats {
+  provider: string;
+  paid: boolean;
+  totals: Totals;
+}
+
 /** `/stats` */
 export interface StatsReport {
   from: string;
@@ -289,6 +302,7 @@ export interface StatsReport {
   total: Totals;
   byRole: { lead: Totals; workers: Totals; escalation: Totals };
   byWorker: { worker: string; paid: boolean; totals: Totals }[];
+  byProvider?: ProviderStats[] | null;
   /** `date` is yyyy-MM-dd (UTC). */
   byDay: { date: string; totals: Totals; jobs: number }[];
   lead?: {
