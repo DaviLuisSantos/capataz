@@ -45,7 +45,8 @@ public sealed partial class OpenRouterClient(
     /// <summary>Timestamps of the requests sent inside the current window, oldest first.</summary>
     private readonly Queue<long> _sent = new();
 
-    private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext);
+    /// <param name="DailyFreeLimit">The account's daily allowance of free models is used up (<c>free-models-per-day</c>).</param>
+    private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext, bool DailyFreeLimit = false);
 
     public bool IsEnabled => options.Value.OpenRouter.Enabled && ResolveApiKey() is not null;
 
@@ -82,9 +83,14 @@ public sealed partial class OpenRouterClient(
 
         string? lastModel = null;
         string? lastError = null;
+        // The daily allowance of free models belongs to the account: once it is used up, every other free model and
+        // the free router answer the same 429, so only a paid model of the list is still worth a request.
+        var freeUsedUp = false;
         foreach (var candidate in Candidates(model))
         {
             ct.ThrowIfCancellationRequested();
+            if (freeUsedUp && OpenRouterLimits.IsFreeModel(candidate))
+                continue;
 
             var remaining = total - _time.GetElapsedTime(started);
             if (remaining <= TimeSpan.Zero)
@@ -108,6 +114,7 @@ public sealed partial class OpenRouterClient(
                 return Failure(attempt.Error, candidate, started);
 
             lastError = attempt.Error;
+            freeUsedUp |= attempt.DailyFreeLimit && OpenRouterLimits.IsFreeModel(candidate);
         }
 
         return Failure($"openrouter: no model available; last error: {lastError}", lastModel, started, exhausted: true);
@@ -195,7 +202,8 @@ public sealed partial class OpenRouterClient(
                 return ParseResponse(body, model);
 
             var status = (int)resp.StatusCode;
-            return Failed($"openrouter HTTP {status} ({model}): {Clip(body)}", IsUnavailable(status, body));
+            return Failed($"openrouter HTTP {status} ({model}): {Clip(body)}", IsUnavailable(status, body),
+                OpenRouterLimits.SaysDailyFreeLimit(body));
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -222,7 +230,8 @@ public sealed partial class OpenRouterClient(
                 var code = (int)GetLong(error, "code");
                 var message = GetString(error, "message") ?? "unknown error";
                 var fatal = code is >= 400 and < 500 && !IsUnavailable(code, message);
-                return Failed($"openrouter error {code} ({model}): {Clip(message)}", !fatal);
+                return Failed($"openrouter error {code} ({model}): {Clip(message)}", !fatal,
+                    OpenRouterLimits.SaysDailyFreeLimit(message));
             }
 
             var content = ExtractContent(root);
@@ -304,7 +313,8 @@ public sealed partial class OpenRouterClient(
     private OpenRouterResponse Failure(string error, string? model, long started, bool exhausted = false) =>
         new(null, null, ElapsedMs(started), model, error, exhausted);
 
-    private static Attempt Failed(string error, bool tryNext) => new(null, null, null, error, tryNext);
+    private static Attempt Failed(string error, bool tryNext, bool dailyFreeLimit = false) =>
+        new(null, null, null, error, tryNext, dailyFreeLimit);
 
     private long ElapsedMs(long started) => Math.Max(0, (long)_time.GetElapsedTime(started).TotalMilliseconds);
 
@@ -332,4 +342,20 @@ public sealed partial class OpenRouterClient(
 
     [GeneratedRegex(@"<think>[\s\S]*?</think>", RegexOptions.IgnoreCase)]
     private static partial Regex ThinkBlock();
+}
+
+/// <summary>The limits of OpenRouter's free models, shared by its client and the OpenCode worker.</summary>
+public static partial class OpenRouterLimits
+{
+    /// <summary>A free model: a <c>:free</c> variant or the free router <c>openrouter/free</c>, with or without a prefix.</summary>
+    public static bool IsFreeModel(string? model) => Routing.UnifiedRouteSelector.IsFreeModel(model);
+
+    /// <summary>
+    /// Whether an error says the account's daily allowance of free models is used up (<c>free-models-per-day</c>). It
+    /// counts every free model together, unlike a per-minute limit or one model rate limited upstream.
+    /// </summary>
+    public static bool SaysDailyFreeLimit(string? text) => text is not null && DailyFreeLimit().IsMatch(text);
+
+    [GeneratedRegex(@"free-models-per-day", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DailyFreeLimit();
 }
