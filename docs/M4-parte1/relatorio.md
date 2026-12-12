@@ -110,6 +110,8 @@ do Capataz; o do lead e do escalonamento é o que o `claude` informa.
 4. Defeito/limitação do Capataz: o lead dividiu uma renomeação em subtarefas paralelas que não compilam
    isoladamente; o reparo por subtarefa não tem como consertar isso.
 5. Teto de US$ 10 atingido antes de T3 (Claude Code) e T4.
+6. Pendente (issue #13): conferir no Console da Anthropic (Usage/Cost) se a T1 do Capataz, que rodou com
+   `ANTHROPIC_API_KEY` herdada, foi cobrada na chave de API. Conferência manual; resultado: _a registrar_.
 
 ## Repetição de T2 e T3 no Capataz depois de B1–B4 (24/11/2026, `dbbb3e1`)
 
