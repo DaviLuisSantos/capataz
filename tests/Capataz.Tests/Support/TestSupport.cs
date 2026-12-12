@@ -57,7 +57,9 @@ public sealed class TempGitRepo : IDisposable
     public static async Task<TempGitRepo> CreateAsync()
     {
         var repo = new TempGitRepo();
-        await repo.Git.RunCheckedAsync(repo.Path, ["init", "-q", "-b", "main"]);
+        // Same as `init -b main`, which git before 2.28 does not know.
+        await repo.Git.RunCheckedAsync(repo.Path, ["init", "-q"]);
+        await repo.Git.RunCheckedAsync(repo.Path, ["symbolic-ref", "HEAD", "refs/heads/main"]);
         await File.WriteAllTextAsync(System.IO.Path.Combine(repo.Path, "README.md"), "# Test repo\n");
         await repo.Git.RunCheckedAsync(repo.Path, ["add", "-A"]);
         await repo.Git.RunCheckedAsync(repo.Path,
