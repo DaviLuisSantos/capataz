@@ -1,4 +1,4 @@
-import type { JobRoute, JobState, RemoteBehind, RouteDecision, WorkerActivity } from './types';
+import type { JobRoute, JobState, RemoteBehind, RouteDecision, RouteResolution, WorkerActivity } from './types';
 
 const nf2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf4 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
@@ -99,6 +99,25 @@ export function routeTargetLabel(target: string): string {
   return target;
 }
 
+/** Finds the latest RouteResolution recorded for a given target (e.g. "subtask:s1", "answer", "lead"). */
+export function routeFor(routes: JobRoute[] | undefined, target: string): RouteResolution | null {
+  if (!routes?.length) return null;
+  for (let i = routes.length - 1; i >= 0; i--) {
+    if (routes[i].target === target) return routes[i].route;
+  }
+  return null;
+}
+
+/** Formats model and effort into a compact label, e.g. "gpt-5.3-codex · medium". */
+export function modelEffortLabel(model?: string | null, effort?: string | null): string {
+  return [model, effort].filter(Boolean).join(' · ');
+}
+
+/** Formats provider + optional model/effort, e.g. "Codex · gpt-5.3-codex · medium". */
+export function providerModelLabel(worker?: string | null, model?: string | null, effort?: string | null): string {
+  return [worker ? workerShort(worker) : '', model, effort].filter(Boolean).join(' · ');
+}
+
 /** Ordered sequence of execution workers actually tried (excluding lead planning), plus whether a swap/fallback occurred. */
 export function workerChain(j: Pick<JobState, 'decision' | 'routes' | 'subtasks'>): { workers: string[]; hadSwap: boolean } {
   const seq: string[] = [];
@@ -127,20 +146,34 @@ export function workerChain(j: Pick<JobState, 'decision' | 'routes' | 'subtasks'
   return { workers: seq, hadSwap: hadSwap || seq.length > 1 };
 }
 
-/** The routing decision, e.g. "leitura · DeepSeek → Codex · direto". */
+/** The routing decision, e.g. "leitura · Codex · gpt-5.3-codex · direto". */
 export function decisionLine(d: RouteDecision, routes?: JobRoute[]): string {
-  const chain: string[] = [];
-  const push = (w?: string | null) => {
-    if (w && (!chain.length || chain[chain.length - 1].toLowerCase() !== w.toLowerCase())) chain.push(w);
+  const chain: { w: string; m?: string | null; e?: string | null }[] = [];
+  const push = (w?: string | null, m?: string | null, e?: string | null) => {
+    if (!w) return;
+    const prev = chain[chain.length - 1];
+    if (!prev || prev.w.toLowerCase() !== w.toLowerCase()
+      || (prev.m ?? '').toLowerCase() !== (m ?? '').toLowerCase()
+      || (prev.e ?? '').toLowerCase() !== (e ?? '').toLowerCase()) {
+      chain.push({ w, m, e });
+    }
   };
   for (const item of routes ?? []) {
     if (item.target === 'lead') continue;
-    if (item.route.plannedWorker) push(item.route.plannedWorker);
-    push(item.route.worker);
+    const r = item.route;
+    if (r.plannedWorker && r.plannedWorker.toLowerCase() !== r.worker.toLowerCase()) {
+      push(r.plannedWorker, r.plannedModel, r.plannedEffort);
+    }
+    push(r.worker, r.model, r.effort);
   }
   const who = chain.length > 1
-    ? chain.map(workerShort).join(' → ')
-    : [workerShort(chain[0] || d.worker), d.model, d.effort].filter(Boolean).join(' ');
+    ? chain.map((c) => {
+        const me = modelEffortLabel(c.m, c.e);
+        return me ? `${workerShort(c.w)} (${me})` : workerShort(c.w);
+      }).join(' → ')
+    : chain.length === 1
+      ? providerModelLabel(chain[0].w, chain[0].m ?? d.model, chain[0].e ?? d.effort)
+      : providerModelLabel(d.worker, d.model, d.effort);
   const parts = [d.question ? 'leitura' : 'alteração', who, d.plan ? 'com plano' : 'direto'];
   if (d.source === 'rules') parts.push('regras');
   return parts.join(' · ');
