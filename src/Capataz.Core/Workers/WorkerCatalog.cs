@@ -19,13 +19,31 @@ public static class WorkerExclusions
 {
     public const string NotRegistered = "not_registered", NoExecutable = "no_executable", Quota = "quota",
         Budget = "budget", CircuitOpen = "circuit_open", ContextTooSmall = "context_too_small", NoBalance = "no_balance",
-        Disabled = "disabled";
+        Disabled = "disabled", QuotaExhausted = "quota_exhausted", QuotaUnknown = "quota_unknown";
+
+    /// <summary>Any quota reason.</summary>
+    public static bool IsQuota(string reason) => reason is Quota or QuotaExhausted or QuotaUnknown;
+
+    /// <summary>May return to an automatic choice that would otherwise be empty.</summary>
+    public static bool CanComeBack(string reason) => reason is Quota or QuotaUnknown or Budget;
 
     /// <summary>The worker cannot run at all, whoever chose it: it is never offered, not even when the request named it.</summary>
     public static bool CannotRun(string reason) => reason is NotRegistered or NoExecutable or NoBalance or Disabled;
 }
 
-public sealed record Eligibility(IReadOnlyList<WorkerEntry> Eligible, IReadOnlyList<WorkerExclusion> Excluded);
+public sealed record Eligibility(IReadOnlyList<WorkerEntry> Eligible, IReadOnlyList<WorkerExclusion> Excluded)
+{
+    /// <summary>
+    /// What an automatic choice may still name when nobody is eligible: <paramref name="names"/> without the workers
+    /// that cannot run or have no quota left; all of them when that leaves none.
+    /// </summary>
+    public IReadOnlyList<string> Fallback(IReadOnlyList<string> names)
+    {
+        var left = names.Where(name => !Excluded.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)
+            && (WorkerExclusions.CannotRun(x.Reason) || x.Reason == WorkerExclusions.QuotaExhausted))).ToList();
+        return left.Count > 0 ? left : names;
+    }
+}
 
 public interface IWorkerCatalog
 {
@@ -154,8 +172,9 @@ public static class WorkerDefaults
 }
 
 /// <summary>
-/// The registered workers and which of them can take a task now. Quota and budget never leave the choice empty;
-/// a worker that is not registered, has no executable or whose account is empty is never eligible.
+/// The registered workers and which of them can take a task now. The quota pace, an unknown quota and the budget never
+/// leave the choice empty; a worker whose quota is really spent, that is not registered, has no executable or whose
+/// account is empty is never eligible.
 /// </summary>
 public sealed class WorkerCatalog(
     WorkerRegistry registry,
@@ -176,7 +195,7 @@ public sealed class WorkerCatalog(
 
     public async Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude, CancellationToken ct, int? promptTokens = null)
     {
-        var quotas = await ReadQuotasAsync(ct).ConfigureAwait(false);
+        var read = await ReadSignalsAsync(ct).ConfigureAwait(false);
         var status = budget is null ? null : await budget.GetStatusAsync(null, ct).ConfigureAwait(false);
 
         var eligible = new List<WorkerEntry>();
@@ -226,15 +245,15 @@ public sealed class WorkerCatalog(
                 continue;
             }
 
-            var reason = Limit(entry, quotas, status, forceClaude);
+            var reason = Limit(entry, read, status, forceClaude);
             if (reason is null)
             {
                 eligible.Add(entry);
                 continue;
             }
 
-            // An open circuit is never brought back: the worker is known to be failing.
-            if (reason != WorkerExclusions.CircuitOpen)
+            // An open circuit and a spent quota are never brought back: the worker is known to fail.
+            if (WorkerExclusions.CanComeBack(reason))
                 limited.Add(entry);
             excluded.Add(new WorkerExclusion(entry.Name, reason));
         }
@@ -242,8 +261,8 @@ public sealed class WorkerCatalog(
         if (eligible.Count > 0 || limited.Count == 0)
             return FitContext(eligible, excluded, promptTokens);
 
-        // Nothing would be left: the quota/budget-limited ones stay, as the router does with quotas.
-        excluded.RemoveAll(e => e.Reason is WorkerExclusions.Quota or WorkerExclusions.Budget);
+        // Nothing would be left: the ones that may come back stay.
+        excluded.RemoveAll(e => WorkerExclusions.CanComeBack(e.Reason));
         return FitContext(limited, excluded, promptTokens);
     }
 
@@ -256,21 +275,23 @@ public sealed class WorkerCatalog(
     }
 
     /// <summary>The health, quota or budget reason that keeps the worker out; null when none does.</summary>
-    private string? Limit(WorkerEntry entry, IReadOnlyList<QuotaSignal> quotas, BudgetStatus? status, bool forceClaude)
+    private string? Limit(WorkerEntry entry, RouteSignals read, BudgetStatus? status, bool forceClaude)
     {
+        var router = options.Value.Router;
+        // The pace credit never lets a nearly empty window through: the real use decides here. It comes before the
+        // circuit, which a spent quota also opens: a caller may bring an open circuit back, never a spent quota.
+        if (entry.QuotaSource is { } spent && router.MinRemainingPercent > 0
+            && (UsedOf(read.Quotas, entry.Name) ?? UsedOf(read.Quotas, spent)) >= 100 - router.MinRemainingPercent)
+            return WorkerExclusions.QuotaExhausted;
+
         if (health is not null && !health.IsAvailable(entry.Name))
             return WorkerExclusions.CircuitOpen;
 
-        if (entry.QuotaSource is { } source)
-        {
-            var router = options.Value.Router;
-            if ((QuotaOf(quotas, entry.Name) ?? QuotaOf(quotas, source)) >= router.AvoidAtPercent)
-                return WorkerExclusions.Quota;
-            // The pace credit never lets a nearly empty window through: the real use decides here.
-            if (router.MinRemainingPercent > 0
-                && (UsedOf(quotas, entry.Name) ?? UsedOf(quotas, source)) >= 100 - router.MinRemainingPercent)
-                return WorkerExclusions.Quota;
-        }
+        if (entry.QuotaSource is { } source
+            && (QuotaOf(read.Quotas, entry.Name) ?? QuotaOf(read.Quotas, source)) >= router.AvoidAtPercent)
+            return WorkerExclusions.Quota;
+        if (read.UnknownQuota?.Contains(entry.Name, StringComparer.OrdinalIgnoreCase) == true)
+            return WorkerExclusions.QuotaUnknown;
 
         if (status is null)
             return null;
@@ -292,17 +313,17 @@ public sealed class WorkerCatalog(
         .Max(q => (double?)q.UsedPercent);
 
     /// <summary>Quotas do not depend on a repository; failing to read them excludes nobody.</summary>
-    private async Task<IReadOnlyList<QuotaSignal>> ReadQuotasAsync(CancellationToken ct)
+    private async Task<RouteSignals> ReadSignalsAsync(CancellationToken ct)
     {
         if (signals is null)
-            return [];
+            return RouteSignals.Empty;
         try
         {
-            return (await signals.GetAsync("", ct).ConfigureAwait(false)).Quotas;
+            return await signals.GetAsync("", ct).ConfigureAwait(false);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
-            return [];
+            return RouteSignals.Empty;
         }
     }
 }

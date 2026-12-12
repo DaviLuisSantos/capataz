@@ -193,6 +193,66 @@ public class BudgetGuardTests
         Assert.Empty(await env.Store.ReadByTypesAsync([JobEventTypes.BudgetWarning], DateTimeOffset.MinValue, DateTimeOffset.MaxValue));
     }
 
+    private sealed class Usage(params ClaudeUsageWindow[] windows) : IUsageSource
+    {
+        public DateTimeOffset FetchedAt { get; set; } = Now;
+        public ClaudeUsageWindow[]? Fresh { get; set; }
+        public ClaudeUsageStatus? Peek() => new(windows, FetchedAt);
+
+        public Task<ClaudeUsageStatus> GetAsync(CancellationToken ct)
+        {
+            (windows, FetchedAt) = (Fresh ?? windows, Now);
+            return Task.FromResult(Peek()!);
+        }
+    }
+
+    private static ClaudeUsageWindow Window(string kind, double used, string? scope = null, DateTimeOffset? resetsAt = null) =>
+        new(kind, scope, used, resetsAt, null);
+
+    private static BudgetGuard QuotaGuard(UsageEnv env, IUsageSource usage, double minRemaining = 10)
+    {
+        var options = new CapatazOptions();
+        options.Router.MinRemainingPercent = minRemaining;
+        return new BudgetGuard(env.Store, Options.Create(options), env.Time, claudeUsage: usage);
+    }
+
+    [Fact]
+    public async Task Claude_is_refused_with_less_than_the_minimum_weekly_quota()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        var guard = QuotaGuard(env, new Usage(Window("session", 20), Window("week", 91)));
+
+        var refused = await guard.CheckClaudeCallAsync("j1", false, default);
+
+        Assert.Equal(BudgetAction.Refuse, refused.Action);
+        Assert.Contains("91% da janela semanal", refused.Reason);
+        var blocked = Assert.Single(await EventsOfAsync(env, "j1", JobEventTypes.BudgetBlocked)).GetPayload<BudgetBlocked>();
+        Assert.Equal("claude_quota", blocked.Kind);
+        // Claude asked for by the request still runs.
+        Assert.Equal(BudgetAction.Allow, (await guard.CheckClaudeCallAsync("j1", true, default)).Action);
+    }
+
+    [Fact]
+    public async Task Claude_runs_while_its_quota_is_above_the_minimum()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        // Neither a limit of one model nor a window that has already reset counts.
+        var usage = new Usage(Window("week", 89), Window("week", 100, "Opus"), Window("session", 99, resetsAt: Now.AddMinutes(-1)));
+
+        Assert.Equal(BudgetAction.Allow, (await QuotaGuard(env, usage).CheckClaudeCallAsync("j1", false, default)).Action);
+        Assert.Equal(BudgetAction.Allow,
+            (await QuotaGuard(env, new Usage(Window("week", 99)), 0).CheckClaudeCallAsync("j1", false, default)).Action);
+    }
+
+    [Fact]
+    public async Task An_old_claude_reading_is_read_again_before_the_call()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        var usage = new Usage(Window("week", 50)) { FetchedAt = Now.AddHours(-3), Fresh = [Window("week", 95)] };
+
+        Assert.Equal(BudgetAction.Refuse, (await QuotaGuard(env, usage).CheckClaudeCallAsync(null, false, default)).Action);
+    }
+
     [Fact]
     public async Task Daily_claude_limit_refuses_and_force_overrides()
     {

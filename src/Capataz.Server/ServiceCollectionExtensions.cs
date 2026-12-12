@@ -72,7 +72,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IBudgetGuard>(sp => new BudgetGuard(
             sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(), TimeProvider.System,
             sp.GetRequiredService<IQuotaReservations>(), sp.GetRequiredService<RateLimitTelemetry>(),
-            sp.GetRequiredService<IQuotaWeights>()));
+            sp.GetRequiredService<IQuotaWeights>(), sp.GetRequiredService<ClaudeUsageReader>()));
         services.AddSingleton<IStatsService, StatsService>();
         services.AddSingleton<IAdvisorReportService, AdvisorReportService>();
         services.AddSingleton<Capataz.Core.Stats.ITrajectoryShadow, Capataz.Core.Stats.TrajectoryShadow>();
@@ -136,7 +136,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value,
             new QuotaLog(sp.GetRequiredService<IEventStore>()),
             sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<IQuotaReservations>()));
+            sp.GetRequiredService<IQuotaReservations>(),
+            sp.GetService<ILogger<RouteSignalsProvider>>()));
         // The auth/billing openings survive a restart, in a file next to the database.
         services.AddSingleton<IHealthStore>(sp =>
             new FileHealthStore(Path.Combine(sp.GetRequiredService<DataPaths>().Root, "health.json")));

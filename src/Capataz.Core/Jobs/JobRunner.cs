@@ -362,7 +362,8 @@ public sealed class JobRunner(
                 : string.Equals(choice.Route.Worker, lead.Name, StringComparison.OrdinalIgnoreCase) ? lead
                 : string.Equals(choice.Route.Worker, fallbackLead?.Name, StringComparison.OrdinalIgnoreCase) ? fallbackLead!
                 : resolveLead?.Invoke(choice.Route.Worker) ?? lead;
-            if (active is GeminiLead { IsAvailable: false } && fallbackLead is not null)
+            if (active is GeminiLead { IsAvailable: false } && fallbackLead is not null
+                && await ReserveLeadAllowedAsync(jobId, job.ForceClaude, ct).ConfigureAwait(false))
                 active = fallbackLead;
 
             // A lead that failed on the provider (quota, rate limit, auth, infrastructure) or whose circuit is open does not
@@ -371,7 +372,8 @@ public sealed class JobRunner(
             if (fallbackLead is not null && !SameLead(active, fallbackLead)
                 && ((failedLead is not null && string.Equals(active.Name, failedLead, StringComparison.OrdinalIgnoreCase))
                     || health?.IsAvailable(active.Name) == false)
-                && health?.IsAvailable(fallbackLead.Name) != false)
+                && health?.IsAvailable(fallbackLead.Name) != false
+                && await ReserveLeadAllowedAsync(jobId, job.ForceClaude, ct).ConfigureAwait(false))
             {
                 active = fallbackLead;
                 planModel = null;
@@ -477,6 +479,11 @@ public sealed class JobRunner(
         await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"plan rejected: {reason}", [])).ConfigureAwait(false);
         return null;
     }
+
+    /// <summary>A Claude reserve lead takes over only while the Claude quota and call limits allow it.</summary>
+    private async Task<bool> ReserveLeadAllowedAsync(string jobId, bool force, CancellationToken ct) =>
+        budget is null || !string.Equals(fallbackLead?.Name, "claude", StringComparison.OrdinalIgnoreCase)
+        || (await budget.CheckClaudeCallAsync(jobId, force, ct).ConfigureAwait(false)).Action != BudgetAction.Refuse;
 
     private static bool SameLead(ILead a, ILead b) => ReferenceEquals(a, b);
 
@@ -762,8 +769,8 @@ public sealed class JobRunner(
     }
 
     /// <summary>
-    /// The job's workers the catalog accepts: quota and budget only remove one Capataz chose. All of them when none
-    /// would be left or the eligibility cannot be read.
+    /// The job's workers the catalog accepts: quota and budget only remove one Capataz chose. When none would be left,
+    /// the ones Capataz chose that can run and still have quota, else all; all too when the eligibility cannot be read.
     /// </summary>
     private async Task<IReadOnlyList<string>> EligibleWorkersAsync(JobCreated job, bool auto, CancellationToken ct)
     {
@@ -771,12 +778,13 @@ public sealed class JobRunner(
             return job.AllowedWorkers;
         try
         {
-            var (eligible, excluded) = await catalog.EligibleAsync(job.AllowedWorkers, job.ForceClaude, ct, job.PromptTokens).ConfigureAwait(false);
+            var eligibility = await catalog.EligibleAsync(job.AllowedWorkers, job.ForceClaude, ct, job.PromptTokens).ConfigureAwait(false);
+            var (eligible, excluded) = eligibility;
             var usable = job.AllowedWorkers.Where(w => auto
                 ? eligible.Any(e => string.Equals(e.Name, w, StringComparison.OrdinalIgnoreCase))
                 : !excluded.Any(x => string.Equals(x.Name, w, StringComparison.OrdinalIgnoreCase)
                     && WorkerExclusions.CannotRun(x.Reason))).ToList();
-            return usable.Count > 0 ? usable : job.AllowedWorkers;
+            return usable.Count > 0 ? usable : auto ? eligibility.Fallback(job.AllowedWorkers) : job.AllowedWorkers;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

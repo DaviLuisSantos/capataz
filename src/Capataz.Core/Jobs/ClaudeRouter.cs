@@ -33,9 +33,9 @@ public sealed class ClaudeRouter(
     {
         var signalled = await ReadSignalsAsync(request.RepoPath, ct).ConfigureAwait(false);
         // Filtered first, so the schema, the prompt and every fallback see the same candidates.
-        var candidates = await CandidatesAsync(request, ct).ConfigureAwait(false);
+        var (candidates, fallback) = await CandidatesAsync(request, ct).ConfigureAwait(false);
         if (candidates.Count == 0)
-            return Rules(Entries(request.Candidates), "no candidate worker can run", null, request.Prompt, signalled);
+            return Rules(fallback, "no candidate worker can run", null, request.Prompt, signalled);
         // With the worker chosen by rule, it is the only candidate: the schema, the prompt and every fallback keep it.
         // The selector weighs every eligible worker, even when the rule hands the router model a single one.
         request = request with { Candidates = [.. candidates.Select(c => c.Name)] };
@@ -382,23 +382,26 @@ public sealed class ClaudeRouter(
 
     /// <summary>
     /// The candidates that can be chosen. A worker that cannot run is never offered; quota and budget only remove one
-    /// when Capataz chose the workers (the catalog never lets them leave the choice empty). All of them when the
-    /// eligibility cannot be read.
+    /// when Capataz chose the workers. All of them when the eligibility cannot be read. The fallback is what the rules
+    /// choose from when there is no candidate: out of an automatic choice, a worker without quota stays out of it too.
     /// </summary>
-    private async Task<IReadOnlyList<WorkerEntry>> CandidatesAsync(RouteRequest request, CancellationToken ct)
+    private async Task<(IReadOnlyList<WorkerEntry> Candidates, IReadOnlyList<WorkerEntry> Fallback)> CandidatesAsync(RouteRequest request, CancellationToken ct)
     {
         try
         {
-            var (eligible, excluded) = await catalog.EligibleAsync(request.Candidates, request.ForceClaude, ct)
+            var eligibility = await catalog.EligibleAsync(request.Candidates, request.ForceClaude, ct)
                 .ConfigureAwait(false);
-            return Entries(request.Candidates.Where(name => request.AutoWorkers
+            var (eligible, excluded) = eligibility;
+            var candidates = Entries(request.Candidates.Where(name => request.AutoWorkers
                 ? eligible.Any(e => Is(e.Name, name))
                 : !excluded.Any(x => Is(x.Name, name)
                     && WorkerExclusions.CannotRun(x.Reason))));
+            return (candidates, Entries(request.AutoWorkers ? eligibility.Fallback(request.Candidates) : request.Candidates));
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
-            return Entries(request.Candidates);
+            var all = Entries(request.Candidates);
+            return (all, all);
         }
     }
 

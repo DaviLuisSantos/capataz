@@ -58,6 +58,26 @@ public sealed class FailureClassifierTests
         Assert.Equal([FailureClass.RateLimited, FailureClass.TransientInfra, FailureClass.ProviderAuthOrBilling], punished);
     }
 
+    private const string GeminiPerMinute =
+        "worker_denied: Gemini API HTTP 429 (TooManyRequests): ... You exceeded your current quota, please check your plan and billing details ... "
+        + "Quota exceeded for metric: ...paid_tier_input_token_count, limit: 2000000 ... input tokens per minute limit exceeded.";
+
+    [Fact]
+    public void A_per_minute_429_is_a_short_rate_limit()
+    {
+        var withRetry = FailureClassifier.Classify(GeminiPerMinute + " Please retry in 21s.");
+        Assert.Equal(FailureClass.RateLimited, withRetry.Class);
+        Assert.Equal(TimeSpan.FromSeconds(21), withRetry.RetryAfter);
+
+        var without = FailureClassifier.Classify(GeminiPerMinute);
+        Assert.Equal(FailureClass.RateLimited, without.Class);
+        Assert.Null(without.RetryAfter);
+
+        Assert.Equal(FailureClass.QuotaExhausted,
+            FailureClassifier.Classify("HTTP 429: You exceeded your current quota, please check your plan").Class);
+        Assert.Equal(TimeSpan.FromSeconds(21.5), FailureClassifier.ParseRetryAfter("retry in 21.5s"));
+    }
+
     [Fact]
     public void Reads_retry_after()
     {

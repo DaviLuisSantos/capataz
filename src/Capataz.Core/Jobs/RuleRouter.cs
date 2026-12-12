@@ -16,7 +16,7 @@ public sealed class RuleRouter(IWorkerCatalog catalog) : IRouter
         var eligibility = await catalog.EligibleAsync(request.Candidates, request.ForceClaude, ct).ConfigureAwait(false);
         var candidates = eligibility.Eligible.Count > 0
             ? eligibility.Eligible
-            : request.Candidates.Select(catalog.Get).ToList();
+            : (request.AutoWorkers ? eligibility.Fallback(request.Candidates) : request.Candidates).Select(catalog.Get).ToList();
         return Decide(candidates, "read-only by default", request.Prompt);
     }
 

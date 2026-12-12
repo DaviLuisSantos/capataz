@@ -62,6 +62,10 @@ public static partial class FailureClassifier
     [GeneratedRegex(@"\bretry-after[""']?\s*[:=]\s*[""']?(\d+(?:\.\d+)?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RetryAfterSeconds();
 
+    /// <summary>Google style: "Please retry in 21s." or "retry in 21.5s".</summary>
+    [GeneratedRegex(@"\bretry\s+in\s+(\d+(?:\.\d+)?)\s*s\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RetryInSeconds();
+
     [GeneratedRegex(@"\bretry-after[""']?\s*[:=]\s*[""']?([A-Z]{3}, \d{2} [A-Z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RetryAfterDate();
@@ -96,6 +100,8 @@ public static partial class FailureClassifier
             return Bounded(ms.Groups[1].Value, 0.001);
         if (RetryAfterSeconds().Match(text) is { Success: true } seconds)
             return Bounded(seconds.Groups[1].Value, 1);
+        if (RetryInSeconds().Match(text) is { Success: true } retryIn)
+            return Bounded(retryIn.Groups[1].Value, 1);
 
         if (RetryAfterDate().Match(text) is { Success: true } date
             && DateTimeOffset.TryParseExact(date.Groups[1].Value, "r", CultureInfo.InvariantCulture,
@@ -155,6 +161,9 @@ public static partial class FailureClassifier
             return FailureClass.ContextOverflow;
 
         var status = HttpStatus().Match(reason) is { Success: true } m ? m.Groups[1].Value : null;
+        // A 429 about a per-minute limit clears in seconds: it is not the account's quota, whatever words it uses.
+        if (status is "429" && WorkerFailures.SaysShortLimit(reason))
+            return FailureClass.RateLimited;
         // Before the auth check: "billing_error" is the account's quota, not a bad key.
         if (Has(reason, Quota) || WorkerFailures.SaysOutOfCredit(reason)
             || (status is "429" && reason.Contains("enforced_spend_limit", StringComparison.OrdinalIgnoreCase)

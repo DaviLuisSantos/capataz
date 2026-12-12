@@ -1,3 +1,4 @@
+using System.Globalization;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
@@ -411,13 +412,28 @@ public sealed class JobService(
             .Distinct(StringComparer.OrdinalIgnoreCase)];
         var everyone = new Lazy<Task<Eligibility>>(() => catalog.EligibleAsync(considered, forceClaude, ct));
         Task<Eligibility> Eligible(IReadOnlyList<string> names, int? tokens) => NarrowAsync(everyone, names, tokens, settings);
+        // A worker the request named stays a choice even without quota.
+        Task<Eligibility> Named(IReadOnlyList<string> names, int? tokens) => NarrowAsync(everyone, names, tokens, settings, named: true);
+        // Null when the eligibility cannot be read: the job then goes on as if every worker could be used.
+        async Task<Eligibility?> TryEligible(IEnumerable<WorkerEntry> entries, int? tokens)
+        {
+            try
+            {
+                return await Eligible([.. entries.Select(e => e.Name)], tokens).ConfigureAwait(false);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                return null;
+            }
+        }
 
         // The contestants: one worker per model family, the cheapest families first. Only workers named by the request
         // limit the pool (a continuation does not inherit them). No router, advisor or bandit has a say.
         if (race is { } size)
         {
-            IReadOnlyList<string> pool = request.AllowedWorkers is { Count: > 0 } ? allowed : [.. catalog.All.Select(e => e.Name)];
-            var (eligible, _) = await Eligible(pool, promptTokens).ConfigureAwait(false);
+            var (eligible, _) = await (request.AllowedWorkers is { Count: > 0 }
+                ? Named(allowed, promptTokens)
+                : Eligible([.. catalog.All.Select(e => e.Name)], promptTokens)).ConfigureAwait(false);
             var picks = RaceRoster.Pick(eligible, size);
             if (picks is null)
             {
@@ -434,6 +450,15 @@ public sealed class JobService(
             && (given is null || allowed.Any(name => !catalog.Get(name).Direct))
             && PlanExecutionRequest.Matches(request.Prompt!, previous.Prompt, previous.Answer);
         var askedSkipPlan = executesPlan ? false : request.SkipPlan;
+
+        // When Capataz chooses the worker and quota leaves it nobody, the job ends here, before any call is paid for. A
+        // direct worker (`claude`) is never part of a plan, so it does not count when the request asks for one.
+        IReadOnlyList<WorkerEntry> offered = [.. catalog.All.Where(e => askedSkipPlan != false || !e.Direct)];
+        var available = given is null && !racing ? await TryEligible(offered, null).ConfigureAwait(false) : null;
+        if (!planOnly && OutOfQuota(available))
+            throw await NoQuotaAsync(available!.Excluded, read, repoRoot, ct).ConfigureAwait(false);
+        bool Exhausted(string name) => available?.Excluded.Any(x => x.Reason == WorkerExclusions.QuotaExhausted
+            && string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)) == true;
 
         // The plan-skip signals of a change whose plan nobody asked for: recorded on the decision either way, used to
         // skip the plan only with Lead:PlanSkipSignals on.
@@ -467,11 +492,10 @@ public sealed class JobService(
         if (router is not null && settings.Router.Enabled && !planOnly && !racing
             && (request.Question is null || askedSkipPlan is null || request.AllowedWorkers is not { Count: > 0 }))
         {
-            // A direct worker (`claude`) is never part of a plan, so it is not offered when the request asks for one.
-            // Workers named by the request are never dropped for their window; the others are, when the prompt is too big.
+            // Workers named by the request are never dropped for their quota or window; the others are, without quota or
+            // when the prompt is too big.
             IReadOnlyList<string> candidates = given is not null ? allowed
-                : [.. ContextFit.Filter(
-                        [.. catalog.All.Where(e => askedSkipPlan != false || !e.Direct)], routingTokens, settings.ContextRouting)
+                : [.. ContextFit.Filter([.. offered.Where(e => !Exhausted(e.Name))], routingTokens, settings.ContextRouting)
                     .Fit.Select(e => e.Name)];
             if (advisorOn)
             {
@@ -496,6 +520,9 @@ public sealed class JobService(
                         SkipSignals: skipSignals, JobId: jobId),
                         ct).ConfigureAwait(false);
             }
+            // The router only names its candidates; should it name a spent worker, a usable one takes the job.
+            if (given is null && Exhausted(route.Worker) && available!.Eligible is [var first, ..])
+                route = route with { Worker = first.Name, Model = null, Effort = null };
         }
 
         // A question only reads the repository: it never plans, verifies or escalates. Asking for a plan means a change.
@@ -523,8 +550,19 @@ public sealed class JobService(
 
         if (given is null && !racing)
         {
-            // The default workers that cannot hold the prompt are left out.
-            IReadOnlyList<string> chosen = !skipPlan ? FitNames(DefaultWorkers, routingTokens, settings) : [route?.Worker ?? DefaultWorkers[0]];
+            // The default workers that cannot be used now or cannot hold the prompt are left out.
+            var defaults = await TryEligible(DefaultWorkers.Select(catalog.Get), skipPlan ? null : routingTokens).ConfigureAwait(false);
+            IReadOnlyList<string> chosen;
+            if (skipPlan)
+                // Without a router, the first default that can be used; a direct worker only when the others have no quota.
+                chosen = [route?.Worker ?? defaults?.Eligible.FirstOrDefault()?.Name
+                    ?? (OutOfQuota(defaults) ? available?.Eligible.FirstOrDefault()?.Name : null) ?? DefaultWorkers[0]];
+            else if (defaults is { Eligible.Count: > 0 })
+                chosen = [.. defaults.Eligible.Select(e => e.Name)];
+            else if (!planOnly && OutOfQuota(defaults))
+                throw await NoQuotaAsync(defaults!.Excluded, read, repoRoot, ct).ConfigureAwait(false);
+            else
+                chosen = FitNames(DefaultWorkers, routingTokens, settings);
             allowed = ResolveWorkers(chosen, Error);
             if (errors.Count > 0)
                 throw new JobValidationException(errors);
@@ -567,12 +605,18 @@ public sealed class JobService(
             var apply = advisorBandit && decision.AutoWorkers && model is null && !forceClaude
                 && !catalog.Get(decision.Worker).Direct;
             decision = await WithBanditAsync(
-                decision, given is null ? FitNames(DefaultWorkers, routingTokens, settings) : allowed, read, repoRoot,
-                request.Prompt!, apply, routingTokens, Eligible, ct).ConfigureAwait(false);
+                decision, given is null ? DefaultWorkers : allowed, read, repoRoot,
+                request.Prompt!, apply, routingTokens, given is null ? Eligible : Named, ct).ConfigureAwait(false);
             // A direct job runs on its only allowed worker.
             if (skipPlan && decision.Bandit is { Applied: true })
                 allowed = [decision.Worker];
         }
+
+        // Who was left out of the automatic choice, and why.
+        if (decision is not null && given is null
+            && await TryEligible(catalog.All, routingTokens).ConfigureAwait(false) is { } choice
+            && await DescribeAsync(choice.Excluded, read, repoRoot, ct).ConfigureAwait(false) is { Count: > 0 } left)
+            decision = decision with { Excluded = left };
 
         // Duel mode: a plain change that would run on one worker, while a subscription of another family has idle quota,
         // becomes (with the chance of Duel.Rate) a two-way race. Nothing named by the request is overridden.
@@ -670,10 +714,12 @@ public sealed class JobService(
     /// <summary>
     /// The eligibility of <paramref name="names"/> taken from one reading over every considered worker, as
     /// <see cref="IWorkerCatalog.EligibleAsync"/> would give it for these names alone: when none is left, the limited
-    /// ones stay; then the workers whose window cannot hold <paramref name="promptTokens"/> are dropped.
+    /// ones stay (one without quota only when the request <paramref name="named"/> it); then the workers whose window
+    /// cannot hold <paramref name="promptTokens"/> are dropped.
     /// </summary>
     private async Task<Eligibility> NarrowAsync(
-        Lazy<Task<Eligibility>> everyone, IReadOnlyList<string> names, int? promptTokens, CapatazOptions settings)
+        Lazy<Task<Eligibility>> everyone, IReadOnlyList<string> names, int? promptTokens, CapatazOptions settings,
+        bool named = false)
     {
         var all = await everyone.Value.ConfigureAwait(false);
         var eligible = new List<WorkerEntry>();
@@ -703,9 +749,75 @@ public sealed class JobService(
         excluded.AddRange(tooSmall);
         return new Eligibility(fit, excluded);
 
-        static bool IsLimit(string reason) =>
-            reason is WorkerExclusions.Quota or WorkerExclusions.Budget or WorkerExclusions.CircuitOpen;
+        bool IsLimit(string reason) =>
+            WorkerExclusions.CanComeBack(reason) || reason == WorkerExclusions.CircuitOpen
+            || (named && reason == WorkerExclusions.QuotaExhausted);
     }
+
+    /// <summary>Nobody can be used, and at least one worker is out because its quota is spent.</summary>
+    private static bool OutOfQuota(Eligibility? eligibility) =>
+        eligibility is { Eligible.Count: 0 } && eligibility.Excluded.Any(x => x.Reason == WorkerExclusions.QuotaExhausted);
+
+    /// <summary>
+    /// The workers left out as the decision records them, with the usage and the reset of those out for their quota.
+    /// Those that are not registered or are disabled were never a choice.
+    /// </summary>
+    private async Task<IReadOnlyList<ExcludedWorker>> DescribeAsync(
+        IReadOnlyList<WorkerExclusion> excluded, RouteSignals read, string repoPath, CancellationToken ct)
+    {
+        var left = excluded.Where(x => x.Reason is not (WorkerExclusions.NotRegistered or WorkerExclusions.Disabled)).ToList();
+        // The signals are only read beforehand for the advice.
+        if (read.Quotas.Count == 0 && left.Any(x => WorkerExclusions.IsQuota(x.Reason)))
+            read = await ReadSignalsAsync(repoPath, ct).ConfigureAwait(false);
+        return [.. left.Select(x =>
+        {
+            var quota = !WorkerExclusions.IsQuota(x.Reason) ? null
+                : MostUsed(x.Name) ?? (catalog.Get(x.Name).QuotaSource is { } source ? MostUsed(source) : null);
+            return new ExcludedWorker(x.Name, x.Reason, quota?.UsedPercent, quota?.ResetsAt);
+        })];
+
+        QuotaSignal? MostUsed(string name) => read.Quotas
+            .Where(q => string.Equals(q.Worker, name, StringComparison.OrdinalIgnoreCase)).MaxBy(q => q.UsedPercent);
+    }
+
+    /// <summary>The error of a job that no worker can take for lack of quota: who is out, why and until when.</summary>
+    private async Task<JobValidationException> NoQuotaAsync(
+        IReadOnlyList<WorkerExclusion> excluded, RouteSignals read, string repoPath, CancellationToken ct)
+    {
+        var clock = time ?? TimeProvider.System;
+        var now = clock.GetUtcNow();
+        string At(DateTimeOffset at) =>
+            TimeZoneInfo.ConvertTime(at, clock.LocalTimeZone).ToString("dd/MM HH:mm", CultureInfo.InvariantCulture);
+
+        var left = await DescribeAsync(excluded, read, repoPath, ct).ConfigureAwait(false);
+        var listed = left.Select(w =>
+        {
+            string?[] details =
+            [
+                w.UsedPercent is { } used ? string.Create(CultureInfo.InvariantCulture, $"{used:0.#}% usado") : null,
+                w.ResetsAt is { } at && at > now ? $"renova em {At(at)}" : null,
+            ];
+            var known = string.Join(", ", details.Where(d => d is not null));
+            return $"{w.Worker}: {ReasonText(w.Reason)}{(known.Length > 0 ? $" ({known})" : "")}";
+        });
+        var next = left.Where(w => w.ResetsAt > now).Min(w => w.ResetsAt);
+        var message = $"Nenhum worker com cota disponível para este job. {string.Join("; ", listed)}."
+            + (next is { } reset ? $" Próxima renovação: {At(reset)}." : "");
+        return new JobValidationException(new Dictionary<string, string[]> { ["workers"] = [message] });
+    }
+
+    private static string ReasonText(string reason) => reason switch
+    {
+        WorkerExclusions.QuotaExhausted => "cota esgotada",
+        WorkerExclusions.Quota => "cota perto do limite",
+        WorkerExclusions.QuotaUnknown => "cota desconhecida",
+        WorkerExclusions.Budget => "orçamento esgotado",
+        WorkerExclusions.CircuitOpen => "em pausa após falhas",
+        WorkerExclusions.ContextTooSmall => "contexto pequeno demais para o pedido",
+        WorkerExclusions.NoBalance => "conta sem saldo",
+        WorkerExclusions.NoExecutable => "executável não encontrado",
+        _ => reason,
+    };
 
     /// <summary>
     /// The names of <paramref name="names"/> whose context window holds the prompt. Never empty when

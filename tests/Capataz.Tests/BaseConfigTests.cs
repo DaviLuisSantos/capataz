@@ -255,7 +255,7 @@ public class BaseConfigTests
         Assert.Equal("gemini", options.Critic.Provider);
         Assert.Equal("claude", options.Critic.FallbackProvider);
         Assert.Equal(new[] { "gemini", "openrouter", "ollama" }, options.Router.Providers);
-        Assert.Equal(88, options.Router.AvoidAtPercent);
+        Assert.Equal(90, options.Router.AvoidAtPercent);
         Assert.Equal(0.5, options.Router.PlanTrialRate);
         Assert.Equal(["opencode"], options.Router.PlanForWorkers);
         Assert.Equal("gemini-3.8-flash", options.Gemini.RouterModel);
@@ -263,7 +263,7 @@ public class BaseConfigTests
         Assert.Equal("gemini-4-hydrogen", options.Gemini.CriticModel);
         Assert.Equal(24576, options.Ollama.NumCtx);
         Assert.Equal("claude-sonnet-5-5-low", options.Antigravity.Profiles["agy-claude"].Model);
-        Assert.Equal(15, options.Antigravity.Profiles["agy-claude"].CostRank);
+        Assert.Equal(50, options.Antigravity.Profiles["agy-claude"].CostRank);
         Assert.False(options.Workers["codex"].Enabled);
         Assert.True(options.Workers["gemini"].Enabled);
         Assert.False(options.Workers["claude"].Direct);

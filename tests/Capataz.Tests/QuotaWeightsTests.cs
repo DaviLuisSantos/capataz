@@ -268,6 +268,20 @@ public class QuotaWeightsTests
         Assert.Equal(new QuotaEstimate(1, 0.25), QuotaScopes.HeldQuota(reservations, options, "claude"));
     }
 
+    [Fact]
+    public void Subscription_scope_is_per_account_and_keeps_the_old_form_without_both()
+    {
+        var options = new CapatazOptions();
+        options.Workers["agy-gemini"] = new WorkerEntryOptions { QuotaSource = "antigravity", QuotaScope = "gemini" };
+        options.Workers["agy-gemini-2"] = new WorkerEntryOptions { QuotaSource = "antigravity", QuotaScope = "gemini" };
+        options.Workers["gemini-sub"] = new WorkerEntryOptions { QuotaSource = "gemini", QuotaScope = "gemini" };
+
+        Assert.Equal("sub:antigravity/gemini", QuotaScopes.For(options, "agy-gemini"));
+        Assert.Equal(QuotaScopes.For(options, "agy-gemini"), QuotaScopes.For(options, "agy-gemini-2"));
+        Assert.Equal("sub:gemini/gemini", QuotaScopes.For(options, "gemini-sub"));
+        Assert.Equal("sub:claude", QuotaScopes.For(options, "claude"));
+    }
+
     private sealed class StaticUsage(ClaudeUsageStatus? status) : IUsageSource
     {
         public ClaudeUsageStatus? Peek() => status;
