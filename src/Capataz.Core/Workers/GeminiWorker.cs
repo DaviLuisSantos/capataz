@@ -138,13 +138,22 @@ public sealed class GeminiWorker(
 
                 foreach (var part in parts.EnumerateArray())
                 {
+                    var isThought = part.TryGetProperty("thought", out var th) && th.ValueKind == JsonValueKind.True;
+                    JsonElement sig = default;
+                    var hasSig = part.TryGetProperty("thoughtSignature", out sig) && sig.ValueKind != JsonValueKind.Null
+                                 && sig.ValueKind != JsonValueKind.Undefined;
+                    if (hasSig) sig = sig.Clone();
+
                     if (part.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String)
                     {
                         var s = txt.GetString();
                         if (!string.IsNullOrEmpty(s))
                         {
-                            textBuilder.Append(s);
-                            modelParts.Add(new { text = s });
+                            if (!isThought) textBuilder.Append(s);
+                            var p = new Dictionary<string, object> { ["text"] = s };
+                            if (isThought) p["thought"] = true;
+                            if (hasSig) p["thoughtSignature"] = sig;
+                            modelParts.Add(p);
                         }
                     }
                     else if (part.TryGetProperty("functionCall", out var fc) && fc.ValueKind == JsonValueKind.Object)
@@ -152,15 +161,14 @@ public sealed class GeminiWorker(
                         var fnName = fc.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
                         var fnArgs = fc.TryGetProperty("args", out var a) ? a.Clone() : default;
                         functionCalls.Add((fnName, fnArgs));
-                        modelParts.Add(new { functionCall = new { name = fnName, args = fnArgs } });
+                        var p = new Dictionary<string, object> { ["functionCall"] = new { name = fnName, args = fnArgs } };
+                        if (hasSig) p["thoughtSignature"] = sig;
+                        modelParts.Add(p);
                     }
                 }
 
                 if (textBuilder.Length > 0)
-                {
                     finalMessage = textBuilder.ToString();
-                    await onProgress(new OutputLine(OutputStream.StdOut, finalMessage)).ConfigureAwait(false);
-                }
 
                 if (functionCalls.Count == 0)
                 {
@@ -172,7 +180,7 @@ public sealed class GeminiWorker(
                 var responseParts = new List<object>();
                 foreach (var (fnName, fnArgs) in functionCalls)
                 {
-                    await onProgress(new OutputLine(OutputStream.StdOut, $"[tool] {fnName}")).ConfigureAwait(false);
+                    await onProgress(new OutputLine(OutputStream.StdOut, $"[tool] {fnName}{MainArg(fnArgs)}")).ConfigureAwait(false);
                     var result = await ExecuteToolAsync(rootDir, fnName, fnArgs, ct).ConfigureAwait(false);
                     responseParts.Add(new
                     {
@@ -217,6 +225,19 @@ public sealed class GeminiWorker(
             "high" or "xhigh" or "max" => "high",
             _ => null
         };
+
+    /// <summary>Returns " &lt;main argument&gt;" (path/command/first string argument) for progress lines, or empty.</summary>
+    private static string MainArg(JsonElement args)
+    {
+        if (args.ValueKind != JsonValueKind.Object) return "";
+        foreach (var key in new[] { "path", "file_path", "command" })
+            if (args.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String)
+                return " " + v.GetString();
+        foreach (var prop in args.EnumerateObject())
+            if (prop.Value.ValueKind == JsonValueKind.String)
+                return " " + Truncate(prop.Value.GetString() ?? "", 80);
+        return "";
+    }
 
     private static async Task<string> ExecuteToolAsync(string rootDir, string name, JsonElement args, CancellationToken ct)
     {
