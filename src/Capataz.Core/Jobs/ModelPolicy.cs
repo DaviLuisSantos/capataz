@@ -390,7 +390,7 @@ public sealed class ModelPolicy(
                                     && ContextFit.Fits(e, promptTokens, Current.ContextRouting)),
                 new RankContext(DshPrice: lead.DshPrice, At: DateTimeOffset.UtcNow, Health: health, PlanSkipSignals: lead.PlanSkipSignals,
                     // A worker for simple tasks was not the choice (or is the one spent): it comes last.
-                    Simple: false))
+                    Simple: false, Order: Current.Router.OrderFor(false)))
             .FirstOrDefault()?.Name;
     }
 

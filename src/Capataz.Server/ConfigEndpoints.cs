@@ -39,6 +39,7 @@ public static class ConfigEndpoints
     {
         var config = app.MapGroup("/config");
         config.MapGet("", GetConfig);
+        config.MapGet("/effective", GetEffective);
         config.MapGet("/capabilities", (MachineCapabilities capabilities) => Results.Ok(capabilities));
         config.MapPut("/machine", PutMachine);
         config.MapPut("/base", PutBase);
@@ -63,14 +64,33 @@ public static class ConfigEndpoints
             : Results.Ok(result);
     }
 
-    private static IResult GetConfig(LayerSnapshot startup, IConfiguration configuration, DataPaths paths, ConfigState state)
+    private static IResult GetConfig(
+        LayerSnapshot startup, IConfiguration configuration, DataPaths paths, ConfigState state, StartupSources sources)
     {
         var current = Current(startup, paths);
-        return Results.Ok(BuildView(startup, current, configuration, state));
+        return Results.Ok(BuildView(startup, current, configuration, state, sources));
+    }
+
+    /// <summary>Every key the server uses with the layer that decides it; secrets are masked and only the Capataz section is listed.</summary>
+    private static IResult GetEffective(LayerSnapshot startup, StartupSources sources, DataPaths paths)
+    {
+        var current = Current(startup, paths);
+        var prefix = CapatazOptions.Section + ":";
+        var entries = EffectiveConfig
+            .Build(CodeDefaults.Build(), current, sources.Env, sources.Cli, ConfigSchema.IsSecretPath)
+            .Where(e => e.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .Select(e => new { path = e.Path, value = e.Value, origin = e.Origin })
+            .ToList();
+        var source = current.BaseSource;
+        return Results.Ok(new
+        {
+            entries,
+            baseSource = new { origin = source.Origin, filePath = source.FilePath, error = source.Error },
+        });
     }
 
     private static IResult PutMachine(
-        HttpContext context, [FromBody] ConfigPatch? patch, LayerSnapshot startup, IConfiguration configuration, DataPaths paths,
+        HttpContext context, [FromBody] ConfigPatch? patch, LayerSnapshot startup, IConfiguration configuration, DataPaths paths, StartupSources sources,
         ConfigState state, TimeProvider time)
     {
         if (!IsLocal(context))
@@ -85,11 +105,11 @@ public static class ConfigEndpoints
 
         ConfigFileWriter.Write(MachinePath(paths), machine, time);
         state.PendingRestart = true;
-        return Results.Ok(BuildView(startup, current with { Machine = machine }, configuration, state));
+        return Results.Ok(BuildView(startup, current with { Machine = machine }, configuration, state, sources));
     }
 
     private static IResult PutBase(
-        HttpContext context, [FromBody] ConfigPatch? patch, LayerSnapshot startup, IConfiguration configuration, DataPaths paths,
+        HttpContext context, [FromBody] ConfigPatch? patch, LayerSnapshot startup, IConfiguration configuration, DataPaths paths, StartupSources sources,
         ConfigState state, TimeProvider time)
     {
         if (!IsLocal(context))
@@ -113,7 +133,7 @@ public static class ConfigEndpoints
         state.PendingRestart = true;
 
         var written = current with { Base = baseLayer };
-        var view = BuildView(startup, written, configuration, state);
+        var view = BuildView(startup, written, configuration, state, sources);
         var diff = source.RepoRoot is { } repo ? Git(repo, "diff", "--", "config/base.json") : null;
         return Results.Ok(new ConfigBaseView(
             view.Fields, view.BasePath, view.BaseOrigin, view.BaseError, view.BaseDirty, view.PendingRestart, diff));
@@ -170,9 +190,10 @@ public static class ConfigEndpoints
         return current;
     }
 
-    private static ConfigView BuildView(LayerSnapshot startup, LayerSnapshot current, IConfiguration configuration, ConfigState state) =>
+    private static ConfigView BuildView(
+        LayerSnapshot startup, LayerSnapshot current, IConfiguration configuration, ConfigState state, StartupSources sources) =>
         new(
-            ConfigSchema.Describe(current, configuration, startup),
+            ConfigSchema.Describe(current, configuration, startup, sources.Env, sources.Cli),
             current.BaseSource.FilePath,
             current.BaseSource.Origin,
             current.BaseSource.Error,

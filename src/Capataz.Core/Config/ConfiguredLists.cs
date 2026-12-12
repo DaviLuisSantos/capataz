@@ -46,7 +46,17 @@ public static class ConfiguredLists
             }
             if (!child.GetChildren().Any() || property.GetValue(target) is not { } value)
                 continue;
-            if (value is IDictionary dictionary)
+            if (value is IDictionary<string, List<string>> lists)
+            {
+                // Name -> list of strings (e.g. Router.Order): each configured list replaces the one of the same name.
+                foreach (var entry in child.GetChildren())
+                {
+                    var replacement = Items(entry) ?? (IsEmptyList(child, entry) ? new List<string>() : null);
+                    if (replacement is not null)
+                        lists[entry.Key] = replacement;
+                }
+            }
+            else if (value is IDictionary dictionary)
             {
                 foreach (DictionaryEntry entry in dictionary)
                 {

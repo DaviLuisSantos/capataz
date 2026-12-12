@@ -108,7 +108,7 @@ public sealed class OllamaIntegrationTests
         Assert.False(sent.RootElement.GetProperty("stream").GetBoolean());
         Assert.False(sent.RootElement.GetProperty("think").GetBoolean());
         Assert.Equal("5m", sent.RootElement.GetProperty("keep_alive").GetString());
-        Assert.Equal(16384, sent.RootElement.GetProperty("options").GetProperty("num_ctx").GetInt32());
+        Assert.Equal(24576, sent.RootElement.GetProperty("options").GetProperty("num_ctx").GetInt32());
         // Must be serialized as a JSON Schema object, not an escaped string.
         Assert.Equal(JsonValueKind.Object, sent.RootElement.GetProperty("format").ValueKind);
     }

@@ -326,6 +326,10 @@ public sealed class CapatazClient : IDisposable
     public Task<BudgetStatus> GetBudgetAsync(CancellationToken ct) =>
         SendAsync<BudgetStatus>(HttpMethod.Get, "budget", null, ct);
 
+    /// <summary>Raw JSON of GET /config/effective.</summary>
+    public Task<string> GetEffectiveConfigJsonAsync(CancellationToken ct) =>
+        SendTextAsync(HttpMethod.Get, "config/effective", null, ct);
+
     public async Task StopAsync(CancellationToken ct) =>
         await SendTextAsync(HttpMethod.Post, "admin/stop", null, ct).ConfigureAwait(false);
 

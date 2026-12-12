@@ -20,7 +20,7 @@ namespace Capataz.Core.Config;
 /// <param name="Detected">The value the machine detection sets.</param>
 /// <param name="Machine">The value in this machine's exceptions file.</param>
 /// <param name="Effective">The value the running server uses.</param>
-/// <param name="Origin">default, base, detected, machine or env: what decides <paramref name="Effective"/>.</param>
+/// <param name="Origin">default, base, detected, machine, env or cli: what decides <paramref name="Effective"/>.</param>
 public sealed record ConfigField(
     string Path, string Type, string? Description, string[]? Choices,
     JsonNode? Default, JsonNode? Base, JsonNode? Detected, JsonNode? Machine, JsonNode? Effective, string Origin);
@@ -49,14 +49,20 @@ public static class ConfigSchema
     /// the running server started with (default: <paramref name="layers"/>), used to tell a value set by the environment or
     /// command line from one that is only waiting for a restart.
     /// </summary>
-    public static IReadOnlyList<ConfigField> Describe(LayerSnapshot layers, IConfiguration effective, LayerSnapshot? startup = null) =>
-        Describe(layers, effective, startup, Environment.GetEnvironmentVariable);
-
-    /// <summary>As above, reading environment variables through <paramref name="env"/> (only to say whether a key variable is set).</summary>
     public static IReadOnlyList<ConfigField> Describe(
-        LayerSnapshot layers, IConfiguration effective, LayerSnapshot? startup, Func<string, string?> env)
+        LayerSnapshot layers, IConfiguration effective, LayerSnapshot? startup = null,
+        IConfiguration? envSource = null, IConfiguration? cliSource = null) =>
+        Describe(layers, effective, startup, Environment.GetEnvironmentVariable, envSource, cliSource);
+
+    /// <summary>
+    /// As above, reading environment variables through <paramref name="env"/> (only to say whether a key variable is set).
+    /// <paramref name="envSource"/> and <paramref name="cliSource"/>, when given, tell the origin <c>env</c> from <c>cli</c>.
+    /// </summary>
+    public static IReadOnlyList<ConfigField> Describe(
+        LayerSnapshot layers, IConfiguration effective, LayerSnapshot? startup, Func<string, string?> env,
+        IConfiguration? envSource = null, IConfiguration? cliSource = null)
     {
-        var run = new Run(layers, effective, startup ?? layers, env);
+        var run = new Run(layers, effective, startup ?? layers, env, envSource, cliSource);
         run.Walk(typeof(CapatazOptions), new CapatazOptions(), [], 0);
         return run.Fields;
     }
@@ -185,6 +191,10 @@ public static class ConfigSchema
 
     private static string KindOf(Type t) =>
         t == typeof(bool) ? "bool" : IsInteger(t) ? "int" : IsFloating(t) ? "number" : "string";
+
+    /// <summary>True when any segment of the config path (separated by <c>:</c> or <c>.</c>) names a credential.</summary>
+    public static bool IsSecretPath(string path) =>
+        path.Split([':', '.'], StringSplitOptions.RemoveEmptyEntries).Any(IsSecret);
 
     private static bool IsSecret(string name) =>
         !name.EndsWith("ApiKeyVariable", StringComparison.OrdinalIgnoreCase)
@@ -343,8 +353,13 @@ public static class ConfigSchema
 
     // ---- the walk ----
 
-    private sealed class Run(LayerSnapshot layers, IConfiguration config, LayerSnapshot startup, Func<string, string?> env)
+    private sealed class Run(
+        LayerSnapshot layers, IConfiguration config, LayerSnapshot startup, Func<string, string?> env,
+        IConfiguration? envSource, IConfiguration? cliSource)
     {
+        private static bool Defines(IConfiguration? source, string key) =>
+            source is not null && source.GetSection(key) is var s && (s.Value is not null || s.GetChildren().Any());
+
         private readonly JsonObject _startupLayered =
             ConfigLayers.Merge(ConfigLayers.Merge(startup.Base, startup.Detected), startup.Machine);
 
@@ -441,6 +456,12 @@ public static class ConfigSchema
                 // What the files said when the server started, against what it uses: a difference is the environment or command line.
                 var expected = DetectedLayer.Find(_startupLayered, full) ?? defaultNode;
                 if (!Same(expected, effective))
+                    origin = "env";
+                // The command line wins over the environment; each is checked on its own when the server hands them over.
+                var key = string.Join(':', full);
+                if (Defines(cliSource, key))
+                    origin = "cli";
+                else if (Defines(envSource, key))
                     origin = "env";
             }
 

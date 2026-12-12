@@ -636,7 +636,7 @@ public sealed class JobScheduler(
             DshPrice: _options.Lead.DshPrice, At: DateTimeOffset.UtcNow, Health: health, PreferNonDirect: preferNonDirect,
             PlanSkipSignals: _options.Lead.PlanSkipSignals,
             // Whatever just failed needs a stronger worker before a free one.
-            Simple: false);
+            Simple: false, Order: _options.Router.OrderFor(false));
 
         async Task<IReadOnlyList<WorkerEntry>?> OrderedAsync(IEnumerable<string> names)
         {
