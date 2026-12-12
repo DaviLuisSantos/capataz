@@ -1,7 +1,7 @@
 // Subscription quotas as rings: the arc is what is left, the outer ring the long window and the inner one the short.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { antigravityUsage, budget, claudeUsage, codexUsage, workers } from './store';
-import { usd2, whenAhead, whenLong, workerShort } from './fmt';
+import { providerLabel, usd2, whenAhead, whenLong, workerShort } from './fmt';
 import type { ClaudeUsageStatus, ClaudeUsageWindow, WorkerInfo } from './types';
 
 const WARN_USED = 75;
@@ -23,6 +23,8 @@ interface Quota {
   note?: string;
   /** Workers of this card whose circuit is open: paused until a given moment. */
   cooldowns: string[];
+  /** Per-provider cost breakdown shown inside the consolidated money card/popover. */
+  breakdown?: { label: string; value: string }[];
 }
 
 const left = (w: ClaudeUsageWindow) => Math.min(100, Math.max(0, 100 - w.usedPercent));
@@ -45,41 +47,102 @@ function quota(id: string, name: string, short: string, mark: Mark, status: Clau
   return { id, name, short, mark, status, windows, rings: [...main].sort((a, b) => order(a) - order(b)).slice(0, 2), cooldowns: [] };
 }
 
-/** The pay-per-use workers' monthly budget as a card of its own (from /budget). */
+function normalizeProvider(name: string): string {
+  const n = name.trim().toLowerCase();
+  if (n === 'dsh' || n === 'deepseek') return 'deepseek';
+  if (n === 'gemini' || n === 'google') return 'gemini';
+  return n;
+}
+
+function moneyWindow(spent: number, limit: number | null | undefined, detail: string): ClaudeUsageWindow[] {
+  if (limit == null || limit <= 0) return [];
+  return [{
+    kind: 'money',
+    usedPercent: Math.min(100, (spent / limit) * 100),
+    resetsText: detail,
+  }];
+}
+
+/** The consolidated pay-per-use monthly budget (used as the single '$' ring in the sidebar and as the Total card). */
 function moneyQuota(): Quota | null {
   const b = budget.value;
   const paid = workers.value.filter((w) => w.billing === 'money');
-  if (!b || paid.length === 0) return null;
-  const name = paid.map((w) => workerShort(w.name)).join(' + ');
+  const byProvider = b?.moneyByProvider ?? [];
+  if (!b || (paid.length === 0 && byProvider.length === 0)) return null;
   const status: ClaudeUsageStatus = { windows: [], fetchedAt: new Date().toISOString() };
-  if (b.moneyLimitUsd == null || b.moneyLimitUsd <= 0) {
-    return { ...quota('money', `${name} (pago por uso)`, '$', 'money', status, []), note: `${usd2(b.moneySpentUsd)} gastos no mês, sem limite definido.` };
+  const breakdown = byProvider.map((p) => ({
+    label: providerLabel(p.provider),
+    value: usd2(p.spentUsd),
+  }));
+  const windows = moneyWindow(
+    b.moneySpentUsd,
+    b.moneyLimitUsd,
+    `${usd2(b.moneySpentUsd)} de ${usd2(b.moneyLimitUsd)}${b.moneyBlocked ? ' · bloqueado' : ''}`,
+  );
+  const q = quota('money', 'Total API (pago por uso)', '$', 'money', status, windows);
+  if (windows.length === 0) q.note = `${usd2(b.moneySpentUsd)} gastos no mês, sem limite definido.`;
+  q.breakdown = breakdown;
+  return q;
+}
+
+/** Separate card per paid API provider plus the consolidated Total card (used on the Stats screen). */
+function moneyQuotas(): Quota[] {
+  const b = budget.value;
+  const paid = workers.value.filter((w) => w.billing === 'money');
+  const byProvider = b?.moneyByProvider ?? [];
+  if (!b || (paid.length === 0 && byProvider.length === 0)) return [];
+
+  const providers: string[] = [];
+  for (const w of paid) {
+    const p = normalizeProvider(w.name);
+    if (!providers.includes(p)) providers.push(p);
   }
-  const w: ClaudeUsageWindow = {
-    kind: 'money', usedPercent: Math.min(100, (b.moneySpentUsd / b.moneyLimitUsd) * 100),
-    resetsText: `${usd2(b.moneySpentUsd)} de ${usd2(b.moneyLimitUsd)}${b.moneyBlocked ? ' · bloqueado' : ''}`,
-  };
-  return quota('money', `${name} (pago por uso)`, '$', 'money', status, [w]);
+  for (const entry of byProvider) {
+    const p = normalizeProvider(entry.provider);
+    if (!providers.includes(p)) providers.push(p);
+  }
+
+  const status: ClaudeUsageStatus = { windows: [], fetchedAt: new Date().toISOString() };
+  const cards: Quota[] = providers.map((provider) => {
+    const entry = byProvider.find((p) => normalizeProvider(p.provider) === provider);
+    const spent = entry?.spentUsd ?? 0;
+    const calls = entry?.calls ?? 0;
+    const callsText = `${calls} ${calls === 1 ? 'chamada' : 'chamadas'}`;
+    const label = providerLabel(provider);
+    const mark: Mark = provider === 'gemini' ? 'gemini' : 'money';
+    const windows = moneyWindow(
+      spent,
+      b.moneyLimitUsd,
+      `${usd2(spent)} de ${usd2(b.moneyLimitUsd)} · ${callsText}`,
+    );
+    const q = quota(`money:${provider}`, `${label} (pago por uso)`, label, mark, status, windows);
+    if (windows.length === 0) q.note = `${usd2(spent)} gastos no mês (${callsText}), sem limite definido.`;
+    return q;
+  });
+
+  const total = moneyQuota();
+  if (total) cards.push(total);
+  return cards;
 }
 
 /** Where a worker's pause is shown: the card of its provider. Anything else goes in a card of its own. */
-function cardOf(w: WorkerInfo): string {
+function cardOf(w: WorkerInfo, splitMoney: boolean): string {
   const n = w.name.toLowerCase();
-  if (w.billing === 'money') return 'money';
+  if (w.billing === 'money') return splitMoney ? `money:${normalizeProvider(w.name)}` : 'money';
   if (n === 'claude' || n.startsWith('claude')) return 'claude';
   if (n === 'codex' || n.startsWith('codex')) return 'codex';
   return 'circuit';
 }
 
 /** Workers the circuit breaker paused, with the moment they come back. */
-function pausedWorkers(): { card: string; text: string }[] {
+function pausedWorkers(splitMoney: boolean): { card: string; text: string }[] {
   const now = Date.now();
   return workers.value
     .filter((w) => w.circuitOpenUntil && Date.parse(w.circuitOpenUntil) > now)
-    .map((w) => ({ card: cardOf(w), text: `${workerShort(w.name)} pausado até ${whenAhead(w.circuitOpenUntil!)}` }));
+    .map((w) => ({ card: cardOf(w, splitMoney), text: `${workerShort(w.name)} pausado até ${whenAhead(w.circuitOpenUntil!)}` }));
 }
 
-function quotas(): Quota[] {
+function quotas(splitMoney = false): Quota[] {
   const claude = claudeUsage.value;
   const codex = codexUsage.value;
   const agy = antigravityUsage.value;
@@ -99,9 +162,13 @@ function quotas(): Quota[] {
   } else if (agy?.error) {
     list.push(quota('agy', 'Antigravity', 'agy', 'gemini', agy, []));
   }
-  const money = moneyQuota();
-  if (money) list.push(money);
-  const paused = pausedWorkers();
+  if (splitMoney) {
+    list.push(...moneyQuotas());
+  } else {
+    const money = moneyQuota();
+    if (money) list.push(money);
+  }
+  const paused = pausedWorkers(splitMoney);
   for (const p of paused) {
     const card = list.find((q) => q.id === p.card);
     if (card) card.cooldowns.push(p.text);
@@ -184,6 +251,16 @@ function Details({ q }: { q: Quota }) {
           </div>
         );
       })}
+      {q.breakdown && q.breakdown.length > 0 && (
+        <div class="usage">
+          {q.breakdown.map((item) => (
+            <div class="foot-line" key={item.label}>
+              <span>{item.label}</span>
+              <span class="mono">{item.value}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {u?.error && q.windows.length > 0 && <small>Última leitura {whenLong(u.fetchedAt)}. {u.error}</small>}
     </>
   );
@@ -344,7 +421,7 @@ export function QuotaRings() {
 export function QuotaCards() {
   return (
     <div class="stats-cols">
-      {quotas().map((q) => (
+      {quotas(true).map((q) => (
         <div class="card quota-card" key={q.id}>
           <Ring q={q} />
           <div class="quota-detail"><Details q={q} /></div>
