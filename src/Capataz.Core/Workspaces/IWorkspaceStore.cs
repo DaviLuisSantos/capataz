@@ -1,0 +1,47 @@
+namespace Capataz.Core.Workspaces;
+
+/// <summary>Persisted workspace (project) store.</summary>
+public interface IWorkspaceStore
+{
+    /// <summary>Lists workspaces ordered by UpdatedAt descending.</summary>
+    Task<IReadOnlyList<WorkspaceSummary>> ListAsync(bool includeArchived = false, CancellationToken ct = default);
+
+    /// <summary>Returns full workspace detail with context items, or null if not found.</summary>
+    Task<WorkspaceDetail?> GetAsync(string id, CancellationToken ct = default);
+
+    /// <summary>Creates a new workspace and returns its detail.</summary>
+    Task<WorkspaceDetail> CreateAsync(WorkspaceUpsert input, CancellationToken ct = default);
+
+    /// <summary>Updates an existing workspace. Returns null if not found.</summary>
+    Task<WorkspaceDetail?> UpdateAsync(string id, WorkspaceUpsert input, CancellationToken ct = default);
+
+    /// <summary>Deletes a workspace. Returns true if deleted, false if not found.
+    /// Context items cascade delete. Thread metadata gets WorkspaceId set to null (SET NULL).</summary>
+    Task<bool> DeleteAsync(string id, CancellationToken ct = default);
+
+    /// <summary>Adds a context item to a workspace. Returns null if workspace not found.</summary>
+    Task<WorkspaceContextItem?> AddContextItemAsync(string workspaceId, WorkspaceContextItemCreate input, CancellationToken ct = default);
+
+    /// <summary>Removes a context item from a workspace. Returns true if removed, false if not found.</summary>
+    Task<bool> RemoveContextItemAsync(string workspaceId, string itemId, CancellationToken ct = default);
+}
+
+/// <summary>Thread (session) metadata store for pinning, archiving, workspace moves, and split tracking.</summary>
+public interface IThreadMetadataStore
+{
+    /// <summary>Lists thread metadata. When workspaceId is provided, filters to that workspace.</summary>
+    Task<IReadOnlyList<ThreadMetadata>> ListAsync(string? workspaceId = null, bool includeArchived = false, CancellationToken ct = default);
+
+    /// <summary>Returns thread metadata by root job id, or null if not found.</summary>
+    Task<ThreadMetadata?> GetAsync(string rootJobId, CancellationToken ct = default);
+
+    /// <summary>Ensures thread metadata exists. If already exists, preserves existing title/pinned/archived
+    /// and fills WorkspaceId/SummaryCheckpoint only if still null (or when row is newly created).</summary>
+    Task<ThreadMetadata> EnsureAsync(string rootJobId, string? workspaceId = null, string? summaryCheckpoint = null, CancellationToken ct = default);
+
+    /// <summary>Updates thread metadata (upsert if missing). Validates destination workspace exists when WorkspaceId is set.</summary>
+    Task<ThreadMetadata> PatchAsync(string rootJobId, ThreadMetadataPatch patch, CancellationToken ct = default);
+
+    /// <summary>Deletes thread metadata row. Returns true if deleted, false if not found.</summary>
+    Task<bool> DeleteAsync(string rootJobId, CancellationToken ct = default);
+}

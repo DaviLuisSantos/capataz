@@ -1,0 +1,126 @@
+using System.Collections.Immutable;
+
+namespace Capataz.Core.Workspaces;
+
+/// <summary>Valid memory isolation modes for a workspace.</summary>
+public static class WorkspaceMemoryModes
+{
+    public const string Inherit = "inherit";
+    public const string ProjectOnly = "project_only";
+
+    public static bool IsValid(string? value) =>
+        string.Equals(value, Inherit, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(value, ProjectOnly, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>Valid kinds of context items attached to a workspace.</summary>
+public static class WorkspaceContextKinds
+{
+    public const string RepoPath = "repo_path";
+    public const string Note = "note";
+
+    public static bool IsValid(string? value) =>
+        string.Equals(value, RepoPath, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(value, Note, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// A workspace (Project) is a persistent container of shared context (instructions, repo files, notes,
+/// memory policy, defaults) that groups multiple isolated sessions (threads).
+/// </summary>
+public sealed record Workspace(
+    string Id,
+    string Name,
+    string? Description,
+    string? Icon,
+    string? Color,
+    string? RepoPath,
+    string? DefaultBaseRef,
+    string? Instructions,
+    string MemoryMode,
+    string? DefaultWorker,
+    string? DefaultModel,
+    string? TestCommand,
+    string? BuildCommand,
+    bool? AutoMerge,
+    DateTimeOffset? ArchivedAt,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt);
+
+/// <summary>Lightweight summary for list views, including active thread and context item counts.</summary>
+public sealed record WorkspaceSummary(
+    Workspace Workspace,
+    int ActiveThreads,
+    int ContextItemCount);
+
+/// <summary>One piece of shared context attached to a workspace: either a repository path or a free-form note.</summary>
+public sealed record WorkspaceContextItem(
+    string Id,
+    string WorkspaceId,
+    string Kind,
+    string Label,
+    string Value,
+    bool Pinned,
+    int SortOrder,
+    DateTimeOffset CreatedAt);
+
+/// <summary>Full workspace detail including all context items.</summary>
+public sealed record WorkspaceDetail(
+    Workspace Workspace,
+    IReadOnlyList<WorkspaceContextItem> ContextItems);
+
+/// <summary>Input for creating or updating a workspace. All fields optional except Name.</summary>
+public sealed record WorkspaceUpsert(
+    string Name,
+    string? Description = null,
+    string? Icon = null,
+    string? Color = null,
+    string? RepoPath = null,
+    string? DefaultBaseRef = null,
+    string? Instructions = null,
+    string? MemoryMode = null,
+    string? DefaultWorker = null,
+    string? DefaultModel = null,
+    string? TestCommand = null,
+    string? BuildCommand = null,
+    bool? AutoMerge = null,
+    bool? Archived = null);
+
+/// <summary>Input for adding a context item to a workspace.</summary>
+public sealed record WorkspaceContextItemCreate(
+    string Kind,
+    string Label,
+    string Value,
+    bool Pinned = false,
+    int? SortOrder = null);
+
+/// <summary>Metadata attached to a thread (root job) enabling pinning, archiving, workspace moves, and split tracking.</summary>
+public sealed record ThreadMetadata(
+    string RootJobId,
+    string? WorkspaceId,
+    string? Title,
+    bool Pinned,
+    bool Archived,
+    string? MovedFromWorkspaceId,
+    string? SummaryCheckpoint,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt);
+
+/// <summary>Patch input for updating thread metadata.</summary>
+public sealed record ThreadMetadataPatch(
+    string? WorkspaceId = null,
+    bool ClearWorkspace = false,
+    string? Title = null,
+    bool ClearTitle = false,
+    bool? Pinned = null,
+    bool? Archived = null,
+    string? SummaryCheckpoint = null);
+
+/// <summary>Seed returned when splitting a thread to start a new one in a project with context summary.</summary>
+public sealed record ThreadSplitSeed(
+    string SourceRootJobId,
+    string? WorkspaceId,
+    string? RepoPath,
+    string? SuggestedBaseRef,
+    string SummaryCheckpoint,
+    bool ContextCut);
