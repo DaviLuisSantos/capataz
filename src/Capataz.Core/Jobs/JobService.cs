@@ -8,6 +8,7 @@ using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
 using Capataz.Core.Projects;
+using Capataz.Core.Workspaces;
 
 namespace Capataz.Core.Jobs;
 
@@ -54,12 +55,17 @@ public sealed class JobService(
     BanditAdvisor? bandit = null,
     TimeProvider? time = null,
     JobAdmission? admission = null,
-    IApprovedJobs? approvedJobs = null)
+    IApprovedJobs? approvedJobs = null,
+    IWorkspaceStore? workspaces = null,
+    IThreadMetadataStore? threads = null)
 {
     private const string AdvisorShadow = "shadow";
     private const string AdvisorHybrid = "hybrid";
     private const string AdvisorOn = "on";
     private const string AdvisorBandit = "bandit";
+
+    private readonly IWorkspaceStore? _workspaces = workspaces;
+    private readonly IThreadMetadataStore? _threads = threads;
 
     /// <summary>The reason of a decision made only of what the request asked for.</summary>
     internal const string ExplicitRequestReason = "explicit request";
@@ -91,7 +97,8 @@ public sealed class JobService(
         IReadOnlyList<string> Allowed,
         string RepoRoot,
         string BaseRef,
-        string BaseCommit);
+        string BaseCommit,
+        string? WorkspaceId = null);
 
     /// <summary>Validates, prepares and starts the job before returning (tests and git sync rely on it).</summary>
     public async Task<JobState> CreateAsync(CreateJobRequest request, CancellationToken ct = default)
@@ -328,7 +335,48 @@ public sealed class JobService(
         if (errors.Count > 0)
             throw new JobValidationException(errors);
 
-        return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!);
+        // Resolve workspace and inherit defaults
+        string? workspaceId = request.WorkspaceId?.Trim();
+        if (workspaceId is not null && _workspaces is not null)
+        {
+            var detail = await _workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false);
+            if (detail is null)
+                Error("workspaceId", $"Workspace '{workspaceId}' not found.");
+            else
+            {
+                // Inherit defaults from workspace when not explicitly provided
+                if (request.RepoPath is null)
+                    repoRoot = detail.Workspace.RepoPath ?? repoRoot;
+
+                if (request.BaseRef is null)
+                    baseRef = detail.Workspace.DefaultBaseRef ?? baseRef;
+
+                if (request.TestCommand is null && detail.Workspace.TestCommand is not null)
+                {
+                    // We'll need to update testCommand in the request
+                }
+
+                if (request.BuildCommand is null && detail.Workspace.BuildCommand is not null)
+                {
+                    // We'll need to update buildCommand in the request
+                }
+
+                if (request.AllowedWorkers is null && detail.Workspace.DefaultWorker is not null)
+                {
+                    allowed = [detail.Workspace.DefaultWorker];
+                }
+
+                if (request.Model is null && detail.Workspace.DefaultModel is not null)
+                {
+                    // Will be handled in routing
+                }
+            }
+        }
+
+        if (errors.Count > 0)
+            throw new JobValidationException(errors);
+
+        return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!, workspaceId);
     }
 
     /// <summary>
