@@ -15,4 +15,5 @@ public sealed record BudgetStatus(
     bool MoneyBlocked,
     bool ClaudeBlocked,
     double? BanditLambdaPerUsd = null,
-    IReadOnlyList<ProviderSpend>? MoneyByProvider = null);
+    IReadOnlyList<ProviderSpend>? MoneyByProvider = null,
+    IReadOnlyList<FreeQuotaSnapshot>? FreeQuotas = null);

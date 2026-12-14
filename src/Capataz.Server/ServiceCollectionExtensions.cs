@@ -140,7 +140,8 @@ public static class ServiceCollectionExtensions
             new QuotaLog(sp.GetRequiredService<IEventStore>()),
             sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<IQuotaReservations>(),
-            sp.GetService<ILogger<RouteSignalsProvider>>()));
+            sp.GetService<ILogger<RouteSignalsProvider>>(),
+            sp.GetService<IFreeQuotaTracker>()));
         // The auth/billing openings survive a restart, in a file next to the database.
         services.AddSingleton<IHealthStore>(sp =>
             new FileHealthStore(Path.Combine(sp.GetRequiredService<DataPaths>().Root, "health.json")));
@@ -163,12 +164,15 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IOllamaClient>(sp => new OllamaClient(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
             time: sp.GetService<TimeProvider>()));
+        services.AddSingleton<IFreeQuotaTracker, FreeQuotaTracker>();
         services.AddSingleton<IGeminiClient>(sp => new GeminiClient(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
-            time: sp.GetService<TimeProvider>()));
+            time: sp.GetService<TimeProvider>(),
+            freeQuota: sp.GetService<IFreeQuotaTracker>()));
         services.AddSingleton<IOpenRouterClient>(sp => new OpenRouterClient(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
-            time: sp.GetService<TimeProvider>()));
+            time: sp.GetService<TimeProvider>(),
+            freeQuota: sp.GetService<IFreeQuotaTracker>()));
         services.AddSingleton<IWebResearcher, GeminiWebResearcher>();
         services.AddSingleton<RepoMemoryConsolidator>();
         services.AddSingleton(new IssueReader());

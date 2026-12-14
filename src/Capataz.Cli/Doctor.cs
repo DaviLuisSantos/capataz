@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capataz.Core;
+using Capataz.Core.Budget;
 using Capataz.Core.Config;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
@@ -165,10 +166,34 @@ public static class Doctor
         await CheckOpenCodeAsync(stdout, ReadConfigString(configPath, "Capataz", "OpenCode", "Executable") ?? "opencode", ct);
         var openRouterKey = ReadConfigString(configPath, "Capataz", "OpenRouter", "ApiKeyVariable") ?? "OPENROUTER_API_KEY";
         stdout.WriteLine($"openrouter key: {(EnvSet(openRouterKey) ? "yes" : "no")} (optional)");
+        DescribeFreeQuotas(stdout, configPath);
         var stripped = ClaudeEnvironment.PresentInEnvironment();
         if (stripped.Count > 0)
             stdout.WriteLine($"warning: {string.Join(", ", stripped)} set here; Capataz removes them from claude processes, so calls use the subscription login.");
         return ok ? 0 : 1;
+    }
+
+    /// <summary>Free-tier guardrail status and per-provider daily/minute usage. Read from config + tracker.</summary>
+    public static void DescribeFreeQuotas(TextWriter stdout, string configPath, IFreeQuotaTracker? freeQuota = null)
+    {
+        stdout.WriteLine("Free API Quotas:");
+        var freeTierOnly = string.Equals(ReadConfigString(configPath, "Capataz", "Gemini", "FreeTierOnly"), "true", StringComparison.OrdinalIgnoreCase);
+        var geminiEnabled = string.Equals(ReadConfigString(configPath, "Capataz", "Gemini", "Enabled"), "true", StringComparison.OrdinalIgnoreCase);
+        if (geminiEnabled && !freeTierOnly)
+            stdout.WriteLine("  [WARN] Gemini:FreeTierOnly is off with Gemini enabled: non-free models may be billed. Enable FreeTierOnly to stay on the free tier.");
+        else
+            stdout.WriteLine($"  Gemini:FreeTierOnly: {(freeTierOnly ? "on" : "off")}");
+        var snapshots = freeQuota?.GetAllSnapshots() ?? [];
+        foreach (var snap in snapshots)
+        {
+            stdout.WriteLine($"  {snap.Provider}{(snap.Model is null ? "" : $"/{snap.Model}")}: "
+                + $"{snap.UsedRequestsToday}/{snap.DailyRequestLimit?.ToString() ?? "?"} today, "
+                + $"{snap.RequestsLastMinute}/{snap.RequestsPerMinuteLimit?.ToString() ?? "?"} rpm, "
+                + $"{snap.TokensLastMinute}/{snap.TokensPerMinuteLimit?.ToString() ?? "?"} tpm, "
+                + $"resets {snap.ResetsAt:O}{(snap.DailyExhausted ? " [exhausted]" : "")}");
+        }
+        if (snapshots.Count == 0)
+            stdout.WriteLine("  (no snapshots yet)");
     }
 
     /// <summary>OpenCode is an optional worker: its absence never fails the check.</summary>
