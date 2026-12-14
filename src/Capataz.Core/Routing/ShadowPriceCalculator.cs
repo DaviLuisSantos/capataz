@@ -46,6 +46,25 @@ public static class ShadowPriceCalculator
         return new QuotaPressureSnapshot(provider, WorkerBilling.Money, used, used, 0, false, lambda, soft, null);
     }
 
+    public static QuotaPressureSnapshot ForFreeTier(
+        string provider, double usedPercent, bool exhausted, DateTimeOffset? resetsAt, RouterOptions router)
+    {
+        var clamped = Math.Clamp(usedPercent, 0, 100);
+        var o = router.Multidimensional;
+        double lambda;
+        if (exhausted || clamped >= 100.0)
+            lambda = o.BaseShadowPrice * Math.Exp(o.ShadowSteepness);
+        else if (clamped < 75.0)
+            lambda = 0.0;
+        else
+        {
+            var t = (clamped - 75.0) / 25.0;
+            lambda = o.BaseShadowPrice * t * t;
+        }
+        var soft = exhausted || clamped >= 100.0;
+        return new QuotaPressureSnapshot(provider, WorkerBilling.Free, clamped, clamped, 0, false, lambda, soft, resetsAt);
+    }
+
     public static QuotaPressureSnapshot Unknown(string provider, WorkerBilling billing, RouterOptions router) =>
         new(provider, billing, 0, 0, 0, false, router.Multidimensional.BaseShadowPrice, false, null);
 
