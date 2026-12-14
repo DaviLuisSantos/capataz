@@ -16,7 +16,8 @@ public sealed class UnifiedRouteSelector(
     IRouteSignals? signals = null,
     IQuotaReservations? reservations = null,
     IWorkerHealth? health = null,
-    TimeProvider? time = null) : IRouteSelector
+    TimeProvider? time = null,
+    IBudgetGuard? budget = null) : IRouteSelector
 {
     private static readonly string[] EffortOrder = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -79,8 +80,12 @@ public sealed class UnifiedRouteSelector(
         if (entries.Count == 0)
             return Blocked(request, excluded, routeSignals, softBlocked: []);
 
+        var monthSpentUsd = entries.Any(e => e.Billing == WorkerBilling.Money)
+            ? await ReadMonthMoneySpentAsync(now, ct).ConfigureAwait(false)
+            : 0m;
+
         // Phase C: shadow price of each provider.
-        var pressures = entries.ToDictionary(e => e.Name, e => Pressure(e, routeSignals, o), StringComparer.OrdinalIgnoreCase);
+        var pressures = entries.ToDictionary(e => e.Name, e => Pressure(e, routeSignals, o, monthSpentUsd), StringComparer.OrdinalIgnoreCase);
 
         // Unprotected actions leave the last points of a pressed subscription to the protected ones.
         var softBlocked = new List<WorkerEntry>();
@@ -143,7 +148,8 @@ public sealed class UnifiedRouteSelector(
             // advanced tier: every free model weighs as the first one, so the order of the list breaks the tie.
             var free = IsFreeModel(candidate.Model);
             var tier = free ? 0 : modelIndex;
-            var baseCost = free ? 0.0 : entry.CostRank / 100.0 * peak * (tier == 0 ? 1.0 : AdvancedModelCost);
+            var modelWeight = free ? 1.0 : ModelCostWeight(entry.Name, candidate.Model, tier, md);
+            var baseCost = free ? 0.0 : entry.CostRank / 100.0 * peak * modelWeight;
             var effortMultiplier = ShadowPriceCalculator.EffortMultiplier(candidate.Effort, md);
             var effectiveCost = baseCost * effortMultiplier;
             var planPenalty = entry.NeedsPlan && !request.PlanSkipSignals && request.Action is RouteAction.Direct or RouteAction.Subtask
@@ -159,7 +165,19 @@ public sealed class UnifiedRouteSelector(
                            && Same(candidate.Effort, request.PreviousEffort)
                            && !pressure.SoftBlockedForUnprotected
                            && pressure.PacedPercent < router.EffectiveWarnAtPercent;
-            var cacheBonus = cacheHit ? policy.CacheAffinityBonus : 0.0;
+            double cacheBonus = 0.0;
+            if (cacheHit)
+            {
+                if (request.PromptTokens is > 0)
+                {
+                    var cacheScale = Math.Clamp((double)request.PromptTokens.Value / Math.Max(1, md.CacheBonusFullTokens), 0.25, 2.0);
+                    cacheBonus = policy.CacheAffinityBonus * cacheScale;
+                }
+                else
+                {
+                    cacheBonus = policy.CacheAffinityBonus;
+                }
+            }
             var latency = history is { MedianDurationMs: > 0 } h ? policy.LatencyWeight * (h.MedianDurationMs / 60000.0) : 0.0;
 
             var total = quality - pressure.ShadowPrice * effectiveCost - planPenalty + cacheBonus - latency;
@@ -169,8 +187,9 @@ public sealed class UnifiedRouteSelector(
         }
 
         // Below the quality floor only when nothing reaches it.
-        if (policy.MinQualityFloor > 0 && scored.Any(s => s.Score.QualityEstimate >= policy.MinQualityFloor))
-            scored = scored.Where(s => s.Score.QualityEstimate >= policy.MinQualityFloor).ToList();
+        var floor = Math.Max(policy.MinQualityFloor, ComplexityFloor(request.Complexity, md));
+        if (floor > 0 && scored.Any(s => s.Score.QualityEstimate >= floor))
+            scored = scored.Where(s => s.Score.QualityEstimate >= floor).ToList();
 
         var ordered = scored
             .OrderByDescending(s => s.Score.TotalScore)
@@ -265,13 +284,27 @@ public sealed class UnifiedRouteSelector(
         }
     }
 
-    private QuotaPressureSnapshot Pressure(WorkerEntry entry, RouteSignals routeSignals, CapatazOptions o)
+    private async Task<decimal> ReadMonthMoneySpentAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        if (budget is null)
+            return 0m;
+        try
+        {
+            return await budget.MoneySpentAsync(new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero), now, ct).ConfigureAwait(false);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return 0m;
+        }
+    }
+
+    private QuotaPressureSnapshot Pressure(WorkerEntry entry, RouteSignals routeSignals, CapatazOptions o, decimal monthSpentUsd = 0m)
     {
         var router = o.Router;
         if (entry.Billing == WorkerBilling.Money)
         {
             var outstanding = reservations?.Outstanding(QuotaScopes.Money) ?? 0m;
-            return ShadowPriceCalculator.ForMoney(entry.Name, 0m, outstanding, o.Budget.MonthlyMoneyUsd,
+            return ShadowPriceCalculator.ForMoney(entry.Name, monthSpentUsd, outstanding, o.Budget.MonthlyMoneyUsd,
                 router.Bandit.LambdaPerUsd, router);
         }
 
@@ -406,6 +439,33 @@ public sealed class UnifiedRouteSelector(
                 return match;
         }
         return byModel.TryGetValue("*", out var any) ? any : null;
+    }
+
+    private static double ModelCostWeight(string provider, string? model, int modelIndex, MultidimensionalRoutingOptions md)
+    {
+        if (md.ModelCostWeights.TryGetValue(provider, out var byModel) && byModel.Count > 0)
+        {
+            if (!string.IsNullOrWhiteSpace(model))
+            {
+                var match = byModel
+                    .Where(p => p.Key != "*" && p.Key.Length > 0 && model.Contains(p.Key, StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(p => p.Key.Length)
+                    .Select(p => (double?)p.Value)
+                    .FirstOrDefault();
+                if (match is not null)
+                    return match.Value;
+            }
+            if (byModel.TryGetValue("*", out var any))
+                return any;
+        }
+        return modelIndex == 0 ? 1.0 : AdvancedModelCost;
+    }
+
+    private static double ComplexityFloor(string? complexity, MultidimensionalRoutingOptions md)
+    {
+        if (string.IsNullOrWhiteSpace(complexity))
+            return 0.0;
+        return md.ComplexityQualityFloors.TryGetValue(complexity.Trim(), out var v) ? v : 0.0;
     }
 
     private static double EffortPrior(string? effort) => effort?.Trim().ToLowerInvariant() switch

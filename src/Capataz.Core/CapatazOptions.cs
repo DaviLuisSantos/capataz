@@ -40,6 +40,23 @@ public sealed class MultidimensionalRoutingOptions
         ["copilot"] = new() { ["*"] = 0.70 },
         ["opencode"] = new() { ["*"] = 0.50, ["nemotron"] = 0.56, ["gemma"] = 0.52, ["openrouter/free"] = 0.48 },
     };
+    public int CacheBonusFullTokens { get; set; } = 30_000;
+
+    public Dictionary<string, Dictionary<string, double>> ModelCostWeights { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["claude"] = new(StringComparer.OrdinalIgnoreCase) { ["haiku"] = 0.25, ["sonnet"] = 1.0, ["opus"] = 2.5 },
+        ["dsh"] = new(StringComparer.OrdinalIgnoreCase) { ["flash"] = 0.4, ["pro"] = 1.0 },
+        ["gemini"] = new(StringComparer.OrdinalIgnoreCase) { ["hydrogen"] = 0.4, ["carbon"] = 1.0 },
+        ["codex"] = new(StringComparer.OrdinalIgnoreCase) { ["luna"] = 0.7, ["terra"] = 1.0 }
+    };
+
+    public Dictionary<string, double> ComplexityQualityFloors { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [Complexities.Trivial] = 0.65,
+        [Complexities.Simple] = 0.72,
+        [Complexities.Moderate] = 0.78,
+        [Complexities.Complex] = 0.86
+    };
     public Dictionary<string, ActionPolicyOptions> Actions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsActiveFor(RouteAction a) =>

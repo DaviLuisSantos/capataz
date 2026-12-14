@@ -351,7 +351,7 @@ public sealed class JobRunner(
             var choice = await _policy.ChooseAsync(
                 new PolicyRequest(CallRole.Lead, jobId, null, attempt, 0, lead.Name, tier?.Model, tier?.Effort,
                     fallbackLead is null ? [] : [fallbackLead.Name], job.ForceClaude, RouteReasons.Plan,
-                    EscalatedFromDirect: escalatedFromDirect),
+                    EscalatedFromDirect: escalatedFromDirect, Complexity: job.Decision?.Complexity),
                 ct).ConfigureAwait(false);
             if (!choice.Proceed)
             {

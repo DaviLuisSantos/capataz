@@ -47,7 +47,8 @@ public sealed record RouteSelectionRequest(
     string? AuthorModelFamily = null,
     IReadOnlyList<string>? ExcludedProviders = null,
     bool PlanSkipSignals = false,
-    bool IsFailover = false);
+    bool IsFailover = false,
+    string? Complexity = null);
 
 public sealed record RouteSelectionResult(
     bool Found,

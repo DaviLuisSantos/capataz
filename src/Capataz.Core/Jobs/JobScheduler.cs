@@ -361,7 +361,7 @@ public sealed class JobScheduler(
         {
             var choice = await _policy.ChooseAsync(
                 new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id, 1, 0, request.Subtask.Worker, null, null,
-                    job.AllowedWorkers, job.ForceClaude, RouteReasons.Plan),
+                    job.AllowedWorkers, job.ForceClaude, RouteReasons.Plan, Complexity: job.Decision?.Complexity),
                 ct).ConfigureAwait(false);
             if (!choice.Proceed)
             {
@@ -605,7 +605,7 @@ public sealed class JobScheduler(
         {
             var choice = await _policy.ChooseAsync(
                 new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id, tried.Count + 1, 0,
-                    selected.Provider, selected.Model, selected.Effort, [selected.Provider], job.ForceClaude, RouteReasons.WorkerFallback),
+                    selected.Provider, selected.Model, selected.Effort, [selected.Provider], job.ForceClaude, RouteReasons.WorkerFallback, Complexity: job.Decision?.Complexity),
                 ct).ConfigureAwait(false);
             if (choice.Proceed && !tried.Contains(choice.Route.Worker)
                 && !IsCircuitOpen(choice.Route.Worker, choice.Route.Model))
@@ -702,7 +702,7 @@ public sealed class JobScheduler(
         {
             var choice = await _policy.ChooseAsync(
                 new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id, tried.Count + 1, 0,
-                    candidate.Name, null, null, [candidate.Name], job.ForceClaude, RouteReasons.WorkerFallback),
+                    candidate.Name, null, null, [candidate.Name], job.ForceClaude, RouteReasons.WorkerFallback, Complexity: job.Decision?.Complexity),
                 ct).ConfigureAwait(false);
             if (choice.Proceed && !tried.Contains(choice.Route.Worker)
                 && !IsCircuitOpen(choice.Route.Worker, choice.Route.Model))

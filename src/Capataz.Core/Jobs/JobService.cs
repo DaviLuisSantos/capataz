@@ -81,7 +81,7 @@ public sealed class JobService(
         catalog.All.Where(e => !e.Direct).Select(e => e.Name).ToList() is { Count: > 0 } names ? names : FallbackWorkers;
 
     private IReadOnlyList<string> FallbackWorkers =>
-        options?.Value is { } o && Profiles.IsClaudeOnly(o) ? ["claude"] : DefaultAllowedWorkers;
+        options?.Value is { } o && Profiles.IsSingleProvider(o, out var single) && single is not null ? [single] : DefaultAllowedWorkers;
 
     /// <summary>The reason of a job whose preparation the shutdown stopped.</summary>
     public const string PreparingInterruptedReason = "interrupted: preparing";

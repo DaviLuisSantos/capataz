@@ -12,7 +12,7 @@ public enum CallRole { Route, Lead, Subtask, Repair }
 public sealed record PolicyRequest(CallRole Role, string JobId, string? SubtaskId, int Attempt, int Rung,
     string PlannedWorker, string? PlannedModel, string? PlannedEffort, IReadOnlyList<string> AllowedWorkers,
     bool ForceClaude, string PlannedReason, IReadOnlyList<string>? ExcludedWorkers = null, RepairKind? Kind = null,
-    bool EscalatedFromDirect = false, string? TraceJobId = null);
+    bool EscalatedFromDirect = false, string? TraceJobId = null, string? Complexity = null);
 
 /// <param name="Value">The expected-value reckoning behind a rung-1 repair choice, when one was made.</param>
 public sealed record PolicyChoice(bool Proceed, RouteResolution Route, string? StopReason = null, RepairValue? Value = null);
@@ -115,7 +115,7 @@ public sealed class ModelPolicy(
             follow ? request.PlannedModel : null,
             follow ? request.PlannedEffort : null,
             isRepair ? Family(Entry(request.PlannedWorker), request.PlannedModel) : null,
-            request.ExcludedWorkers);
+            request.ExcludedWorkers, Complexity: request.Complexity ?? created?.Decision?.Complexity);
 
         if (!(Is(multi.Mode, RoutingModes.Active) && multi.IsActiveFor(action)))
         {
