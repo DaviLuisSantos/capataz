@@ -5,6 +5,7 @@ import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import {
   loadWorkspaces,
   loadThreadMeta,
+  workspaceHubId,
 } from './workspaces';
 import type {
   AnswerDelta, AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, ThemeName, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
@@ -31,10 +32,7 @@ export const boardOpen = signal(location.hash === BOARD_HASH);
 export const SETTINGS_HASH = '#/config';
 /** The settings screen is shown instead of the sessions. */
 export const settingsOpen = signal(location.hash === SETTINGS_HASH);
-export const WORKSPACE_HASH_PREFIX = '#/projeto/';
-export const workspaceHubId = signal<string | null>(location.hash.startsWith(WORKSPACE_HASH_PREFIX)
-  ? decodeURIComponent(location.hash.slice(WORKSPACE_HASH_PREFIX.length))
-  : null);
+export { workspaceHubId, WORKSPACE_HASH_PREFIX } from './workspaces';
 export const paletteOpen = signal(false);
 export const activeDiff = signal<{ key: string; id: string } | null>(null);
 
@@ -74,18 +72,21 @@ export function openStats() {
   boardOpen.value = false;
   settingsOpen.value = false;
   statsOpen.value = true;
+  workspaceHubId.value = null;
 }
 
 export function openBoard() {
   statsOpen.value = false;
   settingsOpen.value = false;
   boardOpen.value = true;
+  workspaceHubId.value = null;
 }
 
 export function openSettings() {
   statsOpen.value = false;
   boardOpen.value = false;
   settingsOpen.value = true;
+  workspaceHubId.value = null;
 }
 
 // ---------------------------------------------------------------- server state
@@ -842,6 +843,7 @@ export function openSession(key: string, side = false) {
   statsOpen.value = false;
   boardOpen.value = false;
   settingsOpen.value = false;
+  workspaceHubId.value = null;
   markRead(key);
   if (maximizedPane.value && maximizedPane.value !== key) maximizedPane.value = null;
   if (!tabs.value.includes(key)) tabs.value = [...tabs.value, key];
