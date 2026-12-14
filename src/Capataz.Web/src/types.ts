@@ -490,7 +490,8 @@ export interface ApplyResult {
 // ---------------------------------------------------------------- Workspaces (Projetos)
 
 export type MemoryMode = 'inherit' | 'project_only';
-export type ContextKind = 'repo_path' | 'note';
+export type InstructionsMode = 'manual' | 'suggest' | 'auto';
+export type ContextKind = 'repo_path' | 'note' | 'file';
 
 export interface Workspace {
   id: string;
@@ -510,6 +511,13 @@ export interface Workspace {
   archivedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+  instructionsMode?: InstructionsMode | string | null;
+  pendingInstructions?: string | null;
+  pendingInstructionsReason?: string | null;
+  pendingInstructionsAt?: string | null;
+  previousInstructions?: string | null;
+  instructionsUpdatedAt?: string | null;
+  jobsSinceInstructionsUpdate?: number | null;
 }
 
 export interface WorkspaceSummary {
@@ -549,6 +557,16 @@ export interface WorkspaceUpsert {
   buildCommand?: string | null;
   autoMerge?: boolean | null;
   archived?: boolean | null;
+  instructionsMode?: InstructionsMode | string | null;
+}
+
+export interface InstructionsRefreshResult {
+  updated: boolean;
+  applied: boolean;
+  instructions?: string | null;
+  reason?: string | null;
+  provider?: string | null;
+  workspace: WorkspaceDetail;
 }
 
 export interface WorkspaceContextItemCreate {

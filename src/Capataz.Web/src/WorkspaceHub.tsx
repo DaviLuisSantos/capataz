@@ -6,6 +6,11 @@ import {
   deleteWorkspace,
   addWorkspaceContext,
   removeWorkspaceContext,
+  refreshWorkspaceInstructions,
+  acceptWorkspaceInstructions,
+  discardWorkspaceInstructions,
+  revertWorkspaceInstructions,
+  uploadWorkspaceFile,
   patchThreadMeta,
   threadMetaMap,
   threadDisplayTitle,
@@ -14,7 +19,13 @@ import {
 import {
   threads,
 } from './store';
-import type { WorkspaceDetail, WorkspaceContextItem, Thread, ThreadMetadata } from './types';
+import type {
+  WorkspaceDetail,
+  WorkspaceContextItem,
+  Thread,
+  ThreadMetadata,
+  InstructionsMode,
+} from './types';
 import { Icon } from './ui';
 import { newSession, openPicker } from './store';
 
@@ -45,10 +56,11 @@ function TabButton({ active, label, onClick, count }: { active: boolean; label: 
 }
 
 function ContextItemRow({ item, onRemove }: { item: WorkspaceContextItem; onRemove: () => void }) {
-  const kindLabel = item.kind === 'repo_path' ? '📁' : '📝';
+  const kindLabel = item.kind === 'repo_path' ? '📁' : item.kind === 'file' ? '📎' : '📝';
+  const kindName = item.kind === 'repo_path' ? 'Caminho do repositório' : item.kind === 'file' ? 'Arquivo externo' : 'Nota';
   return (
     <div class="hub-context-item">
-      <span class="hub-context-kind">{kindLabel}</span>
+      <span class="hub-context-kind" title={kindName}>{kindLabel}</span>
       <div class="hub-context-main">
         <strong>{item.label}</strong>
         <span class="muted">{item.value}</span>
@@ -57,6 +69,20 @@ function ContextItemRow({ item, onRemove }: { item: WorkspaceContextItem; onRemo
       <button type="button" class="icon-btn" title="Remover" onClick={onRemove}><Icon name="close" size={13} /></button>
     </div>
   );
+}
+
+const INSTRUCTIONS_MODE_LABEL: Record<InstructionsMode, string> = {
+  manual: 'Manual — só muda quando você edita',
+  suggest: 'Sugerir — a IA propõe e você aprova',
+  auto: 'Automático — a IA aplica sozinha',
+};
+
+const EXTERNAL_FILE_ACCEPT = '.md,.txt,.json,.yaml,.yml,.csv,.xml,.sql,.cs,.ts,.js,.py';
+
+function formatDate(value?: string | null): string {
+  if (!value) return '';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
 }
 
 function SessionRow({ thread, meta, onOpen, onRename, onPin, onArchive, onRemoveFromProject, onSplit }: {
@@ -110,12 +136,19 @@ export function WorkspaceHub({ id }: { id: string }) {
   const [descDraft, setDescDraft] = useState('');
   const [editInstructions, setEditInstructions] = useState(false);
   const [instructionsDraft, setInstructionsDraft] = useState('');
-  const [newContextKind, setNewContextKind] = useState<'repo_path' | 'note'>('repo_path');
+  const [instructionsModeDraft, setInstructionsModeDraft] = useState<InstructionsMode>('manual');
+  const [refreshing, setRefreshing] = useState(false);
+  const [instructionsBusy, setInstructionsBusy] = useState(false);
+  const [newContextKind, setNewContextKind] = useState<'repo_path' | 'note' | 'file'>('repo_path');
   const [newContextLabel, setNewContextLabel] = useState('');
   const [newContextValue, setNewContextValue] = useState('');
+  const [uploadName, setUploadName] = useState('');
+  const [uploadContent, setUploadContent] = useState('');
+  const [uploading, setUploading] = useState(false);
   const [editMemoryMode, setEditMemoryMode] = useState(false);
   const [memoryModeDraft, setMemoryModeDraft] = useState<'inherit' | 'project_only'>('inherit');
   const [editDefaults, setEditDefaults] = useState(false);
+  const [editInstructionsMode, setEditInstructionsMode] = useState(false);
   const [defaultWorkerDraft, setDefaultWorkerDraft] = useState('');
   const [defaultModelDraft, setDefaultModelDraft] = useState('');
   const [testCommandDraft, setTestCommandDraft] = useState('');
@@ -147,6 +180,7 @@ export function WorkspaceHub({ id }: { id: string }) {
       setNameDraft(detail.workspace.name ?? '');
       setDescDraft(detail.workspace.description ?? '');
       setInstructionsDraft(detail.workspace.instructions ?? '');
+      setInstructionsModeDraft((detail.workspace.instructionsMode as InstructionsMode) ?? 'manual');
       setMemoryModeDraft((detail.workspace.memoryMode as 'inherit' | 'project_only') ?? 'inherit');
       setDefaultWorkerDraft(detail.workspace.defaultWorker ?? '');
       setDefaultModelDraft(detail.workspace.defaultModel ?? '');
@@ -213,6 +247,62 @@ export function WorkspaceHub({ id }: { id: string }) {
     clearMessages();
   };
 
+  const handleSaveInstructionsMode = async () => {
+    if (!detail) return;
+    const updated = await updateWorkspace(id, {
+      ...detail.workspace,
+      instructionsMode: instructionsModeDraft,
+    });
+    if (updated) {
+      setDetail(updated);
+      setEditInstructionsMode(false);
+      setSuccess('Modo das instruções salvo.');
+    } else {
+      setError('Falha ao salvar o modo das instruções.');
+    }
+    clearMessages();
+  };
+
+  const handleRefreshInstructions = async () => {
+    setRefreshing(true);
+    try {
+      const result = await refreshWorkspaceInstructions(id, false);
+      if (!result) {
+        setError('Falha ao atualizar as instruções com IA.');
+      } else if (result.updated) {
+        setDetail(result.workspace);
+        setSuccess(result.applied ? 'Instruções atualizadas e aplicadas.' : 'Nova proposta de instruções pronta para revisão.');
+      } else {
+        setSuccess(result.reason ?? 'Nenhuma atualização necessária.');
+      }
+    } finally {
+      setRefreshing(false);
+      clearMessages();
+    }
+  };
+
+  const handleInstructionsAction = async (action: 'accept' | 'discard' | 'revert') => {
+    setInstructionsBusy(true);
+    try {
+      const updated = action === 'accept'
+        ? await acceptWorkspaceInstructions(id)
+        : action === 'discard'
+          ? await discardWorkspaceInstructions(id)
+          : await revertWorkspaceInstructions(id);
+      if (updated) {
+        setDetail(updated);
+        setSuccess(
+          action === 'accept' ? 'Proposta aplicada.' : action === 'discard' ? 'Proposta descartada.' : 'Instruções revertidas.'
+        );
+      } else {
+        setError('Falha ao executar a ação de instruções.');
+      }
+    } finally {
+      setInstructionsBusy(false);
+      clearMessages();
+    }
+  };
+
   const handleSaveMemoryMode = async () => {
     if (!detail) return;
     const updated = await updateWorkspace(id, { ...detail.workspace, memoryMode: memoryModeDraft });
@@ -259,6 +349,44 @@ export function WorkspaceHub({ id }: { id: string }) {
       setError('Falha ao adicionar item.');
     }
     clearMessages();
+  };
+
+  const handleUploadFile = async (file: File) => {
+    setUploading(true);
+    try {
+      const content = await file.text();
+      const item = await uploadWorkspaceFile(id, file.name, content);
+      if (item) {
+        setDetail(d => (d ? { ...d, contextItems: [...d.contextItems, item] } : d));
+        setSuccess(`Arquivo ${file.name} adicionado ao projeto.`);
+      } else {
+        setError(`Falha ao enviar ${file.name}.`);
+      }
+    } catch {
+      setError('Falha ao ler o arquivo selecionado.');
+    } finally {
+      setUploading(false);
+      clearMessages();
+    }
+  };
+
+  const handleAddTextFile = async () => {
+    if (!uploadName.trim() || !uploadContent.trim()) return;
+    setUploading(true);
+    try {
+      const item = await uploadWorkspaceFile(id, uploadName.trim(), uploadContent);
+      if (item) {
+        setDetail(d => (d ? { ...d, contextItems: [...d.contextItems, item] } : d));
+        setUploadName('');
+        setUploadContent('');
+        setSuccess('Arquivo de referência adicionado.');
+      } else {
+        setError('Falha ao adicionar o arquivo.');
+      }
+    } finally {
+      setUploading(false);
+      clearMessages();
+    }
   };
 
   const handleRemoveContext = async (itemId: string) => {
@@ -461,7 +589,59 @@ export function WorkspaceHub({ id }: { id: string }) {
 
         {activeTab === 'instructions' && (
           <section class="hub-panel" aria-label="Instruções do projeto">
-            {editInstructions ? (
+            <div class="hub-settings-group">
+              <h4>Modo das instruções</h4>
+              {editInstructionsMode ? (
+                <div class="hub-settings-row">
+                  <label class="hub-radio"><input type="radio" name="instructionsMode" value="manual" checked={instructionsModeDraft === 'manual'} onChange={() => setInstructionsModeDraft('manual')} /> Manual</label>
+                  <label class="hub-radio"><input type="radio" name="instructionsMode" value="suggest" checked={instructionsModeDraft === 'suggest'} onChange={() => setInstructionsModeDraft('suggest')} /> Sugerir</label>
+                  <label class="hub-radio"><input type="radio" name="instructionsMode" value="auto" checked={instructionsModeDraft === 'auto'} onChange={() => setInstructionsModeDraft('auto')} /> Automático</label>
+                  <div class="hub-panel-actions">
+                    <button type="button" class="btn" onClick={() => { setInstructionsModeDraft((ws.instructionsMode as InstructionsMode) ?? 'manual'); setEditInstructionsMode(false); }}>Cancelar</button>
+                    <button type="button" class="btn btn-primary" onClick={handleSaveInstructionsMode}>Salvar</button>
+                  </div>
+                </div>
+              ) : (
+                <div class="hub-settings-row">
+                  <span class="hub-current-value">{(INSTRUCTIONS_MODE_LABEL[(ws.instructionsMode as InstructionsMode) ?? 'manual'] ?? ws.instructionsMode ?? 'Manual')}</span>
+                  <button type="button" class="btn btn-sm" onClick={() => { setInstructionsModeDraft((ws.instructionsMode as InstructionsMode) ?? 'manual'); setEditInstructionsMode(true); }}>Editar</button>
+                </div>
+              )}
+              <p class="muted hub-settings-desc">
+                <strong>Manual:</strong> só muda quando você edita.<br/>
+                <strong>Sugerir:</strong> a IA propõe uma nova versão e você aprova em “Proposta pendente”.<br/>
+                <strong>Automático:</strong> a IA aplica a nova versão sozinha após as sessões.
+              </p>
+              <div class="hub-panel-actions">
+                <button type="button" class="btn btn-primary" disabled={refreshing} onClick={handleRefreshInstructions}>
+                  {refreshing ? 'Atualizando…' : 'Atualizar com IA'}
+                </button>
+                {ws.previousInstructions != null && (
+                  <button type="button" class="btn" disabled={instructionsBusy} onClick={() => handleInstructionsAction('revert')}>Reverter</button>
+                )}
+                <span class="muted hub-settings-desc">
+                  {ws.jobsSinceInstructionsUpdate ?? 0} sessão(ns) desde a última atualização
+                  {ws.instructionsUpdatedAt ? ` · ${formatDate(ws.instructionsUpdatedAt)}` : ''}
+                </span>
+              </div>
+            </div>
+
+            {ws.pendingInstructions != null && (
+              <div class="hub-settings-group hub-instructions-pending">
+                <h4>Proposta pendente</h4>
+                {ws.pendingInstructionsReason && <p class="muted">{ws.pendingInstructionsReason}</p>}
+                {ws.pendingInstructionsAt && <p class="muted hub-settings-desc">Gerada em {formatDate(ws.pendingInstructionsAt)}</p>}
+                <div class="hub-markdown" dangerouslySetInnerHTML={{ __html: ws.pendingInstructions }} />
+                <div class="hub-panel-actions">
+                  <button type="button" class="btn" disabled={instructionsBusy} onClick={() => handleInstructionsAction('discard')}>Descartar</button>
+                  <button type="button" class="btn btn-primary" disabled={instructionsBusy} onClick={() => handleInstructionsAction('accept')}>Aplicar proposta</button>
+                </div>
+              </div>
+            )}
+
+            <div class="hub-settings-group">
+              <h4>Instruções ativas</h4>
+              {editInstructions ? (
               <div class="hub-edit-instructions">
                 <textarea class="hub-instructions-text" value={instructionsDraft} onInput={e => setInstructionsDraft(e.currentTarget.value)}
                   placeholder="Instruções persistentes do projeto (Markdown) — system prompt compartilhado por todas as sessões" rows={12} />
@@ -480,17 +660,32 @@ export function WorkspaceHub({ id }: { id: string }) {
                 <button type="button" class="btn btn-sm" onClick={() => { setInstructionsDraft(ws.instructions ?? ''); setEditInstructions(true); }}>Editar</button>
               </div>
             )}
+            </div>
           </section>
         )}
 
         {activeTab === 'knowledge' && (
           <section class="hub-panel" aria-label="Conhecimento do projeto">
             <div class="hub-knowledge-add">
+              <h4>Arquivo de referência externo</h4>
+              <div class="hub-file-drop">
+                <input type="file" accept={EXTERNAL_FILE_ACCEPT} disabled={uploading}
+                  onChange={e => { const file = e.currentTarget.files?.[0]; if (file) void handleUploadFile(file); e.currentTarget.value = ''; }} />
+                <span class="muted">{uploading ? 'Enviando…' : 'Envia um arquivo (Markdown, texto, código) para o contexto do projeto.'}</span>
+              </div>
+              <div class="hub-knowledge-form">
+                <input class="field" placeholder="Nome do arquivo (ex: spec.md)" value={uploadName} onInput={e => setUploadName(e.currentTarget.value)} />
+                <textarea class="field" placeholder="Conteúdo do arquivo" rows={4} value={uploadContent} onInput={e => setUploadContent(e.currentTarget.value)} />
+                <button type="button" class="btn" disabled={uploading} onClick={handleAddTextFile}>Adicionar texto</button>
+              </div>
+            </div>
+            <div class="hub-knowledge-add">
               <h4>Adicionar item de conhecimento</h4>
               <div class="hub-knowledge-form">
                 <select class="field" value={newContextKind} onChange={e => setNewContextKind(e.currentTarget.value as any)}>
                   <option value="repo_path">Caminho do repositório (repo_path)</option>
                   <option value="note">Nota livre (note)</option>
+                  <option value="file">Arquivo externo (file)</option>
                 </select>
                 <input class="field" placeholder="Rótulo (ex: src/routes.ts, Spec da API)" value={newContextLabel} onInput={e => setNewContextLabel(e.currentTarget.value)} />
                 <input class="field" placeholder={newContextKind === 'repo_path' ? 'Caminho relativo no repo (ex: src/routes.ts)' : 'Conteúdo da nota (Markdown)'} value={newContextValue} onInput={e => setNewContextValue(e.currentTarget.value)} />
