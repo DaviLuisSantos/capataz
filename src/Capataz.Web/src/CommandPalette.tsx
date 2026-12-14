@@ -10,6 +10,7 @@ import {
 import { mergeText } from './derive';
 import type { Tone } from './types';
 import { Dot, Icon } from './ui';
+import { workspaces, openWorkspaceHub, splitThread } from './workspaces';
 
 interface PaletteItem {
   id: string;
@@ -120,6 +121,20 @@ function PaletteModal() {
       search: `tema theme aparencia ${THEME_LABELS[t]} ${t}`,
       run: () => { close(); setTheme(t); },
     })),
+    // Workspace (Project) actions
+    {
+      id: 'ws:new', group: 'Projetos', label: 'Novo projeto…',
+      search: 'novo projeto workspace criar',
+      run: () => { close(); openWorkspaceHub(null); paletteOpen.value = true; },
+    },
+    ...workspaces.value.map((ws): PaletteItem => ({
+      id: 'ws:open:' + ws.workspace.id,
+      group: 'Projetos',
+      label: `Abrir projeto: ${ws.workspace.name}`,
+      meta: ws.workspace.repoPath ?? 'sem repositório',
+      search: `projeto abrir projeto ${ws.workspace.name} ${ws.workspace.repoPath ?? ''}`,
+      run: () => { close(); openWorkspaceHub(ws.workspace.id); },
+    })),
   ];
 
   if (curThread && curLast) {
@@ -161,6 +176,28 @@ function PaletteModal() {
           },
         });
       }
+      // Move session to project
+      actions.unshift({
+        id: 'cur:move', group: 'Sessão focada', label: 'Mover sessão para projeto…',
+        search: 'mover sessao projeto workspace',
+        run: () => { close(); openWorkspaceHub(null); paletteOpen.value = true; },
+      });
+      // Split session
+      actions.unshift({
+        id: 'cur:split', group: 'Sessão focada', label: 'Separar sessão (nova sessão com contexto)', tone: 'info',
+        search: 'separar bifurcar sessao contexto',
+        run: async () => {
+          close();
+          const seed = await splitThread(curThread.rootId);
+          if (seed) {
+            newSession(seed.repoPath ?? undefined, {
+              workspaceId: seed.workspaceId ?? undefined,
+              baseRef: seed.suggestedBaseRef ?? undefined,
+              initialPrompt: seed.summaryCheckpoint || undefined,
+            });
+          }
+        },
+      });
       actions.unshift({
         id: 'cur:discard', group: 'Sessão focada', label: 'Descartar branches da sessão focada', tone: 'bad',
         search: 'descartar apagar branches',

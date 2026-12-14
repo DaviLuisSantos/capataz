@@ -1041,6 +1041,7 @@ export const CMDS = [
   { name: 'retomar', desc: 'Retomar o pedido que o servidor interrompeu' },
   { name: 'corrigir', desc: 'Corrigir o rumo do worker em andamento sem cancelar (/corrigir texto ou /corrigir @T2 texto)', arg: true },
   { name: 'cancelar', desc: 'Cancelar o pedido em andamento' },
+  { name: 'separar', desc: 'Separar a sessão atual criando uma nova com o resumo do contexto (/separar)', arg: false },
   { name: 'novo', desc: 'Nova sessão (Alt+N)' },
 ] as const;
 
