@@ -37,10 +37,10 @@
 
 ## Checklist de Ondas
 
-- [ ] **Onda 0 (Config & Guardrail Gemini Free):** `FF-T01` → `FF-T02` | Verificação: `dotnet test tests/Capataz.Tests/Capataz.Tests.csproj --filter "FullyQualifiedName~FreeTierOptions|FullyQualifiedName~GeminiFreeGuardrail"`
-- [ ] **Onda 1 (Monitoramento de Cotas Gratuitas):** `FF-T03` → `FF-T04` | Verificação: `dotnet test tests/Capataz.Tests/Capataz.Tests.csproj --filter "FullyQualifiedName~FreeQuotaTracker|FullyQualifiedName~FreeQuotaClientIntegration"`
-- [ ] **Onda 2 (Roteamento Free-First & Pressão de Cota):** `FF-T05` → `FF-T06` | Verificação: `dotnet test tests/Capataz.Tests/Capataz.Tests.csproj --filter "FullyQualifiedName~FreeTierShadowPrice|FullyQualifiedName~FreeFirstRoutingPolicy"`
-- [ ] **Onda 3 (Observabilidade, Testes Ponta-a-Ponta & Docs):** `FF-T07` → `FF-T08` | Verificação: `dotnet build Capataz.sln && dotnet test tests/Capataz.Tests/Capataz.Tests.csproj`
+- [x] **Onda 0 (Config & Guardrail Gemini Free):** `FF-T01` → `FF-T02` | Verificação: `dotnet test tests/Capataz.Tests/Capataz.Tests.csproj --filter "FullyQualifiedName~FreeTierOptions|FullyQualifiedName~GeminiFreeGuardrail"`
+- [x] **Onda 1 (Monitoramento de Cotas Gratuitas):** `FF-T03` → `FF-T04` | Verificação: `dotnet test tests/Capataz.Tests/Capataz.Tests.csproj --filter "FullyQualifiedName~FreeQuotaTracker|FullyQualifiedName~FreeQuotaClientIntegration"`
+- [x] **Onda 2 (Roteamento Free-First & Pressão de Cota):** `FF-T05` → `FF-T06` | Verificação: `dotnet test tests/Capataz.Tests/Capataz.Tests.csproj --filter "FullyQualifiedName~FreeTierShadowPrice|FullyQualifiedName~FreeFirstRoutingPolicy"`
+- [x] **Onda 3 (Observabilidade, Testes Ponta-a-Ponta & Docs):** `FF-T07` → `FF-T08` | Verificação: `dotnet build Capataz.sln && dotnet test tests/Capataz.Tests/Capataz.Tests.csproj`
 
 ---
 

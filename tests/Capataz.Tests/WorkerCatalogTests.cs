@@ -302,8 +302,9 @@ public class WorkerCatalogTests
 
         var entry = WorkerDefaults.Resolve("opencode", options);
 
-        Assert.Equal(WorkerBilling.Subscription, entry.Billing);
-        Assert.Equal("opencode", entry.QuotaSource);
+        // Default OpenCode models are all free (:free / openrouter/free): the entry is Free (FF-T05).
+        Assert.Equal(WorkerBilling.Free, entry.Billing);
+        Assert.Equal("openrouter", entry.QuotaSource);
         Assert.Equal(5, entry.CostRank);
         Assert.Equal(options.OpenCode.Models, entry.Models);
         Assert.Equal("nvidia", entry.ModelFamily);
