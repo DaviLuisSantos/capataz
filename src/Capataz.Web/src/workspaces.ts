@@ -6,6 +6,7 @@ import type {
   ThreadMetadata,
   ThreadMetadataPatch,
   ThreadSplitSeed,
+  InstructionsRefreshResult,
   WorkspaceContextItem,
   WorkspaceContextItemCreate,
   WorkspaceDetail,
@@ -141,6 +142,88 @@ export async function removeWorkspaceContext(workspaceId: string, itemId: string
     return true;
   } catch {
     return false;
+  }
+}
+
+function storeInstructionsResult(result: InstructionsRefreshResult): InstructionsRefreshResult {
+  const id = result.workspace.workspace.id;
+  workspaceDetails.value = { ...workspaceDetails.value, [id]: result.workspace };
+  void loadWorkspaces();
+  return result;
+}
+
+/** Asks the server to synthesize fresh instructions (manual/suggest/auto modes). */
+export async function refreshWorkspaceInstructions(
+  workspaceId: string,
+  forceApply = false
+): Promise<InstructionsRefreshResult | null> {
+  try {
+    const result = await postJson<InstructionsRefreshResult | null>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/instructions/refresh`,
+      { forceApply }
+    );
+    return result ? storeInstructionsResult(result) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function instructionsAction(
+  workspaceId: string,
+  action: 'accept' | 'discard' | 'revert'
+): Promise<WorkspaceDetail | null> {
+  try {
+    const detail = await postJson<WorkspaceDetail | null>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/instructions/${action}`
+    );
+    if (detail) {
+      workspaceDetails.value = { ...workspaceDetails.value, [workspaceId]: detail };
+      await loadWorkspaces();
+    }
+    return detail;
+  } catch {
+    return null;
+  }
+}
+
+/** Applies the pending proposal, making it the active instructions. */
+export async function acceptWorkspaceInstructions(workspaceId: string): Promise<WorkspaceDetail | null> {
+  return instructionsAction(workspaceId, 'accept');
+}
+
+/** Throws away the pending proposal and keeps the current instructions. */
+export async function discardWorkspaceInstructions(workspaceId: string): Promise<WorkspaceDetail | null> {
+  return instructionsAction(workspaceId, 'discard');
+}
+
+/** Restores the previous instructions version, keeping it as the pending proposal. */
+export async function revertWorkspaceInstructions(workspaceId: string): Promise<WorkspaceDetail | null> {
+  return instructionsAction(workspaceId, 'revert');
+}
+
+/** Uploads an external reference file and attaches it as a `file` context item. */
+export async function uploadWorkspaceFile(
+  workspaceId: string,
+  fileName: string,
+  content: string
+): Promise<WorkspaceContextItem | null> {
+  try {
+    const created = await postJson<WorkspaceContextItem | null>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/files`,
+      { fileName, content }
+    );
+    if (created) {
+      const detail = workspaceDetails.value[workspaceId];
+      if (detail) {
+        workspaceDetails.value = {
+          ...workspaceDetails.value,
+          [workspaceId]: { ...detail, contextItems: [...detail.contextItems, created] }
+        };
+      }
+    }
+    return created;
+  } catch {
+    return null;
   }
 }
 
