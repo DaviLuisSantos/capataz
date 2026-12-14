@@ -20,6 +20,11 @@ public static class WorkspaceEndpoints
         ws.MapDelete("/{id}", DeleteWorkspaceAsync);
         ws.MapPost("/{id}/context", AddContextItemAsync);
         ws.MapDelete("/{id}/context/{itemId}", RemoveContextItemAsync);
+        ws.MapPost("/{id}/instructions/refresh", RefreshInstructionsAsync);
+        ws.MapPost("/{id}/instructions/accept", AcceptInstructionsAsync);
+        ws.MapPost("/{id}/instructions/discard", DiscardInstructionsAsync);
+        ws.MapPost("/{id}/instructions/revert", RevertInstructionsAsync);
+        ws.MapPost("/{id}/files", UploadFileAsync);
 
         var threads = app.MapGroup("/threads");
         threads.MapGet("/", GetThreadsAsync);
@@ -90,10 +95,104 @@ public static class WorkspaceEndpoints
         return item is not null ? Results.Created($"/workspaces/{id}/context/{item.Id}", item) : Results.NotFound();
     }
 
-    private static async Task<IResult> RemoveContextItemAsync(IWorkspaceStore store, string id, string itemId, CancellationToken ct = default)
+    private static async Task<IResult> RemoveContextItemAsync(IWorkspaceStore store, WorkspaceFileStore fileStore, string id, string itemId, CancellationToken ct = default)
     {
+        var detail = await store.GetAsync(id, ct);
+        if (detail is null)
+            return Results.NotFound();
+
+        var item = detail.ContextItems.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.OrdinalIgnoreCase));
         var removed = await store.RemoveContextItemAsync(id, itemId, ct);
+        if (!removed)
+            return Results.NotFound();
+
+        if (item is not null && string.Equals(item.Kind, WorkspaceContextKinds.File, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                fileStore.DeleteFile(id, item.Value);
+            }
+            catch
+            {
+                // The context item is gone; a leftover file on disk must not fail the request.
+            }
+        }
+
         return removed ? Results.NoContent() : Results.NotFound();
+    }
+
+    // ==================== LIVING INSTRUCTIONS ====================
+
+    private static async Task<IResult> RefreshInstructionsAsync(
+        WorkspaceInstructionsSynthesizer synthesizer, string id, InstructionsRefreshRequest? request, CancellationToken ct = default)
+    {
+        var result = await synthesizer.RefreshAsync(id, request?.ForceApply ?? false, ct);
+        return result is not null ? Results.Ok(result) : Results.NotFound();
+    }
+
+    private static async Task<IResult> AcceptInstructionsAsync(IWorkspaceStore store, string id, CancellationToken ct = default)
+    {
+        var detail = await store.GetAsync(id, ct);
+        if (detail is null)
+            return Results.NotFound();
+        if (string.IsNullOrWhiteSpace(detail.Workspace.PendingInstructions))
+            return Results.Conflict(new { error = "Nenhuma proposta pendente para aplicar." });
+
+        var accepted = await store.AcceptPendingInstructionsAsync(id, ct);
+        return accepted is not null ? Results.Ok(accepted) : Results.NotFound();
+    }
+
+    private static async Task<IResult> DiscardInstructionsAsync(IWorkspaceStore store, string id, CancellationToken ct = default)
+    {
+        var detail = await store.GetAsync(id, ct);
+        if (detail is null)
+            return Results.NotFound();
+
+        var discarded = await store.DiscardPendingInstructionsAsync(id, ct);
+        return discarded is not null ? Results.Ok(discarded) : Results.NotFound();
+    }
+
+    private static async Task<IResult> RevertInstructionsAsync(IWorkspaceStore store, string id, CancellationToken ct = default)
+    {
+        var detail = await store.GetAsync(id, ct);
+        if (detail is null)
+            return Results.NotFound();
+        if (string.IsNullOrWhiteSpace(detail.Workspace.Instructions) && string.IsNullOrWhiteSpace(detail.Workspace.PreviousInstructions))
+            return Results.Conflict(new { error = "Nenhuma versão anterior para reverter." });
+
+        var reverted = await store.RevertInstructionsAsync(id, ct);
+        return reverted is not null ? Results.Ok(reverted) : Results.NotFound();
+    }
+
+    // ==================== UPLOADED FILES ====================
+
+    private static async Task<IResult> UploadFileAsync(
+        IWorkspaceStore store, WorkspaceFileStore fileStore, string id, WorkspaceFileUpload request, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.FileName))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["fileName"] = ["O nome do arquivo é obrigatório."] });
+        if (request.Content is null)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["content"] = ["O conteúdo do arquivo é obrigatório."] });
+
+        var detail = await store.GetAsync(id, ct);
+        if (detail is null)
+            return Results.NotFound();
+
+        string storedName;
+        try
+        {
+            storedName = await fileStore.SaveTextFileAsync(id, request.FileName, request.Content, ct);
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { [ex.ParamName ?? "file"] = [ex.Message] });
+        }
+
+        var item = await store.AddContextItemAsync(id, new WorkspaceContextItemCreate(
+            WorkspaceContextKinds.File, request.FileName, storedName, request.Pinned ?? false), ct);
+        return item is not null
+            ? Results.Created($"/workspaces/{id}/context/{item.Id}", item)
+            : Results.NotFound();
     }
 
     // ==================== THREADS ====================
@@ -157,3 +256,9 @@ public static class WorkspaceEndpoints
         return Results.Ok(seed);
     }
 }
+
+/// <summary>Optional body of the instructions refresh endpoint.</summary>
+public sealed record InstructionsRefreshRequest(bool? ForceApply = null);
+
+/// <summary>Body of the workspace file upload endpoint.</summary>
+public sealed record WorkspaceFileUpload(string FileName, string Content, bool? Pinned = null);

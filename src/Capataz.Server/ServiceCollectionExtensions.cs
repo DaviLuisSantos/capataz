@@ -157,6 +157,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IRepoMemoryStore, SqliteRepoMemoryStore>();
         services.AddSingleton<IWorkspaceStore, SqliteWorkspaceStore>();
         services.AddSingleton<IThreadMetadataStore, SqliteThreadMetadataStore>();
+        services.AddSingleton<WorkspaceFileStore>();
+        services.AddSingleton<WorkspaceInstructionsSynthesizer>();
+        services.AddSingleton<ThreadTitleGenerator>();
         services.AddSingleton<IOllamaClient>(sp => new OllamaClient(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
             time: sp.GetService<TimeProvider>()));
@@ -464,6 +467,8 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<WebhookNotifierService>();
         services.AddHostedService<JobSummaryCacheHostedService>();
         services.AddHostedService<RepoMemoryService>();
+        services.AddHostedService<WorkspaceInstructionsService>();
+        services.AddHostedService<ThreadTitleService>();
         return services;
     }
 
