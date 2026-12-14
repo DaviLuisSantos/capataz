@@ -33,6 +33,8 @@ public static class EventTypes
     public const string TrajectoryEscalated = "trajectory.escalated";
     /// <summary>A subscription usage reading, in the stream "quota" (not a task).</summary>
     public const string QuotaRead = "quota.read";
+    /// <summary>A free-tier API attempt recorded in the stream "free-quota".</summary>
+    public const string FreeQuotaUsage = "free_quota.usage";
 
     // Non-durable, streamed only.
     public const string WorkerOutput = "worker.output";

@@ -15,6 +15,7 @@ public sealed class EventRenderer(TextWriter output)
     public static readonly IReadOnlySet<string> Silent = new HashSet<string>(StringComparer.Ordinal)
     {
         EventTypes.QuotaRead,
+        EventTypes.FreeQuotaUsage,
         EventTypes.WorkerOutput,
         EventTypes.VerifyOutput,
         EventTypes.WorkerActivity,

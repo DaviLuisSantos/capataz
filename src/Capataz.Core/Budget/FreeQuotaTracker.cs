@@ -1,0 +1,391 @@
+using Capataz.Core.Events;
+using Capataz.Core.Persistence;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Budget;
+
+/// <summary>Point-in-time view of a free-tier provider's counters and daily window.</summary>
+public sealed record FreeQuotaSnapshot(
+    string Provider,
+    string? Model,
+    int UsedRequestsToday,
+    int? DailyRequestLimit,
+    int RequestsLastMinute,
+    int? RequestsPerMinuteLimit,
+    long TokensLastMinute,
+    int? TokensPerMinuteLimit,
+    double UsedPercent,
+    bool DailyExhausted,
+    DateTimeOffset? CooldownUntil,
+    DateTimeOffset ResetsAt);
+
+/// <summary>One free-tier attempt, persisted in the stream "free-quota".</summary>
+public sealed record FreeQuotaUsageEvent(
+    string Provider,
+    string? Model,
+    long InputTokens,
+    bool RateLimited,
+    bool DailyExhausted,
+    DateTimeOffset OccurredAt,
+    DateTimeOffset? CooldownUntil = null);
+
+public sealed record FreeQuotaGateResult(bool Allowed, string? Reason, DateTimeOffset? RetryAt);
+
+public interface IFreeQuotaTracker
+{
+    FreeQuotaGateResult CanAccept(string provider, string? model = null, long estimatedInputTokens = 0);
+    void RecordAttempt(string provider, string? model, long inputTokens, bool rateLimited, bool dailyExhausted, int? cooldownSeconds = null);
+    void SyncProviderDailyUsage(string provider, int usedRequestsToday, int? dailyLimit = null);
+    FreeQuotaSnapshot GetSnapshot(string provider, string? model = null);
+    IReadOnlyList<FreeQuotaSnapshot> GetAllSnapshots();
+}
+
+/// <summary>
+/// Thread-safe in-memory RPM/TPM/RPD counters for the free APIs, persisted as <see cref="EventTypes.FreeQuotaUsage"/>
+/// events in the stream "free-quota" (no EF migration) so today's usage survives a server restart. Daily windows reset
+/// at 00:00 UTC for OpenRouter and at 00:00 America/Los_Angeles for Gemini AI Studio.
+/// </summary>
+public sealed class FreeQuotaTracker(
+    IOptions<CapatazOptions> options,
+    IEventStore? store = null,
+    TimeProvider? time = null) : IFreeQuotaTracker
+{
+    public const string StreamId = "free-quota";
+
+    private readonly CapatazOptions _options = options.Value;
+    private readonly IEventStore? _store = store;
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, ProviderState> _providers = new(StringComparer.OrdinalIgnoreCase);
+    private bool _loaded;
+
+    private sealed class ProviderState
+    {
+        public string Provider = "";
+        public string? Model;
+        public int UsedToday;
+        public int? DailyLimit;
+        public int? RequestsPerMinuteLimit;
+        public int? TokensPerMinuteLimit;
+        public bool DailyExhausted;
+        public DateTimeOffset? CooldownUntil;
+        public DateTimeOffset ResetsAt;
+        public string DayKey = "";
+        public readonly List<(DateTimeOffset At, long Tokens)> Minute = [];
+        public readonly Dictionary<string, int> ModelUsedToday = new(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, bool> ModelExhausted = new(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, DateTimeOffset?> ModelCooldown = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public FreeQuotaGateResult CanAccept(string provider, string? model = null, long estimatedInputTokens = 0)
+    {
+        lock (_gate)
+        {
+            EnsureLoadedLocked();
+            var now = _time.GetUtcNow();
+            var state = GetOrCreateLocked(provider, model, now);
+            RollDayLocked(state, now);
+
+            if (ModelExhaustedLocked(state, model) || (model is null && state.DailyExhausted) || state.DailyExhausted)
+                return new FreeQuotaGateResult(false, $"{state.Provider} daily free quota exhausted", state.ResetsAt);
+            if (ModelUsedLocked(state, model) >= (EffectiveDailyLimitLocked(state, model) ?? int.MaxValue))
+                return new FreeQuotaGateResult(false, $"{state.Provider} daily free limit reached", state.ResetsAt);
+            if (state.CooldownUntil is { } cooldown && cooldown > now)
+                return new FreeQuotaGateResult(false, $"{state.Provider} free quota cooldown", cooldown);
+            if (model is not null && state.ModelExhausted.TryGetValue(model, out var exhausted) && exhausted)
+                return new FreeQuotaGateResult(false, $"{state.Provider} daily free quota exhausted", state.ResetsAt);
+            if (model is not null && state.ModelCooldown.TryGetValue(model, out var mc) && mc is { } mcd && mcd > now)
+                return new FreeQuotaGateResult(false, $"{state.Provider} free quota cooldown", mcd);
+
+            PruneMinuteLocked(state, now);
+            var (requests, tokens) = MinuteCountsLocked(state, model);
+            if (state.RequestsPerMinuteLimit is { } rpm && requests >= rpm)
+                return new FreeQuotaGateResult(false, $"{state.Provider} free requests-per-minute limit reached", now.AddMinutes(1));
+            if (state.TokensPerMinuteLimit is { } tpm && tokens > 0 && tokens + Math.Max(0, estimatedInputTokens) > tpm)
+                return new FreeQuotaGateResult(false, $"{state.Provider} free tokens-per-minute limit reached", now.AddMinutes(1));
+
+            return new FreeQuotaGateResult(true, null, null);
+        }
+    }
+
+    public void RecordAttempt(string provider, string? model, long inputTokens, bool rateLimited, bool dailyExhausted, int? cooldownSeconds = null)
+    {
+        FreeQuotaUsageEvent evt;
+        lock (_gate)
+        {
+            EnsureLoadedLocked();
+            var now = _time.GetUtcNow();
+            var state = GetOrCreateLocked(provider, model, now);
+            RollDayLocked(state, now);
+            ApplyLocked(state, model, Math.Max(0, inputTokens), rateLimited, dailyExhausted,
+                cooldownSeconds is { } secs ? now.AddSeconds(secs) : null, now);
+            evt = new FreeQuotaUsageEvent(state.Provider, model, Math.Max(0, inputTokens), rateLimited, dailyExhausted, now,
+                cooldownSeconds is { } s ? now.AddSeconds(s) : null);
+        }
+
+        Persist(evt);
+    }
+
+    public void SyncProviderDailyUsage(string provider, int usedRequestsToday, int? dailyLimit = null)
+    {
+        lock (_gate)
+        {
+            EnsureLoadedLocked();
+            var now = _time.GetUtcNow();
+            var state = GetOrCreateLocked(provider, null, now);
+            RollDayLocked(state, now);
+            state.UsedToday = Math.Max(state.UsedToday, Math.Max(0, usedRequestsToday));
+            if (dailyLimit is { } limit)
+                state.DailyLimit = limit;
+            if (state.DailyLimit is { } dl && state.UsedToday >= dl)
+                state.DailyExhausted = true;
+        }
+    }
+
+    public FreeQuotaSnapshot GetSnapshot(string provider, string? model = null)
+    {
+        lock (_gate)
+        {
+            EnsureLoadedLocked();
+            var now = _time.GetUtcNow();
+            var state = GetOrCreateLocked(provider, model, now);
+            RollDayLocked(state, now);
+            return BuildSnapshotLocked(state, model, now);
+        }
+    }
+
+    public IReadOnlyList<FreeQuotaSnapshot> GetAllSnapshots()
+    {
+        lock (_gate)
+        {
+            EnsureLoadedLocked();
+            var now = _time.GetUtcNow();
+            var snapshots = new List<FreeQuotaSnapshot>();
+            foreach (var state in _providers.Values.OrderBy(s => s.Provider, StringComparer.OrdinalIgnoreCase))
+            {
+                RollDayLocked(state, now);
+                snapshots.Add(BuildSnapshotLocked(state, state.Model, now));
+                foreach (var model in state.ModelUsedToday.Keys.OrderBy(m => m, StringComparer.OrdinalIgnoreCase))
+                    snapshots.Add(BuildSnapshotLocked(state, model, now));
+            }
+            return snapshots;
+        }
+    }
+
+    private void ApplyLocked(ProviderState state, string? model, long inputTokens, bool rateLimited, bool dailyExhausted,
+        DateTimeOffset? cooldownUntil, DateTimeOffset now)
+    {
+        state.UsedToday++;
+        state.Minute.Add((now, inputTokens));
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            state.ModelUsedToday[model] = state.ModelUsedToday.GetValueOrDefault(model) + 1;
+            if (dailyExhausted)
+                state.ModelExhausted[model] = true;
+            if (cooldownUntil is { } cd)
+                state.ModelCooldown[model] = cd;
+        }
+        if (dailyExhausted)
+        {
+            state.DailyExhausted = true;
+            state.CooldownUntil = state.ResetsAt;
+        }
+        else if (cooldownUntil is { } until && (state.CooldownUntil is null || until > state.CooldownUntil))
+        {
+            state.CooldownUntil = until;
+        }
+        if (state.DailyLimit is { } limit && state.UsedToday >= limit)
+            state.DailyExhausted = true;
+    }
+
+    private FreeQuotaSnapshot BuildSnapshotLocked(ProviderState state, string? model, DateTimeOffset now)
+    {
+        PruneMinuteLocked(state, now);
+        var (requests, tokens) = MinuteCountsLocked(state, model);
+        var used = ModelUsedLocked(state, model);
+        var limit = EffectiveDailyLimitLocked(state, model);
+        var exhausted = ModelExhaustedLocked(state, model)
+            || (limit is { } l && used >= l);
+        var usedPercent = limit is { } dl && dl > 0 ? Math.Min(100.0, used * 100.0 / dl) : 0.0;
+        DateTimeOffset? cooldown = null;
+        if (state.CooldownUntil is { } pc && pc > now)
+            cooldown = pc;
+        if (model is not null && state.ModelCooldown.TryGetValue(model, out var mc) && mc is { } mcd && mcd > now
+            && (cooldown is null || mcd > cooldown))
+            cooldown = mcd;
+        if (exhausted)
+            cooldown = state.ResetsAt;
+        return new FreeQuotaSnapshot(state.Provider, model, used, limit, requests,
+            state.RequestsPerMinuteLimit, tokens, state.TokensPerMinuteLimit, usedPercent, exhausted, cooldown, state.ResetsAt);
+    }
+
+    private (int Requests, long Tokens) MinuteCountsLocked(ProviderState state, string? model)
+    {
+        // The sliding minute window is kept at provider level; per-model daily counters are separate.
+        var tokens = 0L;
+        foreach (var (_, t) in state.Minute)
+            tokens += t;
+        return (state.Minute.Count, tokens);
+    }
+
+    private void PruneMinuteLocked(ProviderState state, DateTimeOffset now)
+    {
+        var cutoff = now.AddSeconds(-60);
+        state.Minute.RemoveAll(e => e.At <= cutoff);
+    }
+
+    private int ModelUsedLocked(ProviderState state, string? model) =>
+        model is not null && state.ModelUsedToday.TryGetValue(model, out var used) ? used : state.UsedToday;
+
+    private bool ModelExhaustedLocked(ProviderState state, string? model)
+    {
+        if (model is not null)
+            return state.ModelExhausted.TryGetValue(model, out var exhausted) && exhausted;
+        return state.DailyExhausted;
+    }
+
+    private int? EffectiveDailyLimitLocked(ProviderState state, string? model)
+    {
+        if (string.Equals(state.Provider, "gemini", StringComparison.OrdinalIgnoreCase) && model is not null)
+            return GeminiLimitFor(model)?.RequestsPerDay ?? state.DailyLimit;
+        return state.DailyLimit;
+    }
+
+    private GeminiFreeLimitOptions? GeminiLimitFor(string model)
+    {
+        var limits = _options.Gemini.FreeLimits;
+        if (limits.TryGetValue(model, out var exact))
+            return exact;
+        string? bestKey = null;
+        foreach (var key in limits.Keys)
+        {
+            if (!string.IsNullOrWhiteSpace(key) && model.StartsWith(key.Trim(), StringComparison.OrdinalIgnoreCase)
+                && (bestKey is null || key.Length > bestKey.Length))
+                bestKey = key;
+        }
+        return bestKey is not null ? limits[bestKey] : null;
+    }
+
+    private ProviderState GetOrCreateLocked(string provider, string? model, DateTimeOffset now)
+    {
+        var name = string.IsNullOrWhiteSpace(provider) ? "unknown" : provider.Trim();
+        if (!_providers.TryGetValue(name, out var state))
+        {
+            state = new ProviderState
+            {
+                Provider = name,
+                ResetsAt = NextReset(name, now),
+                DayKey = DayKey(name, now),
+            };
+            ApplyDefaultsLocked(state);
+            _providers[name] = state;
+        }
+        if (state.Model is null && model is not null)
+            state.Model = model;
+        return state;
+    }
+
+    private void ApplyDefaultsLocked(ProviderState state)
+    {
+        if (string.Equals(state.Provider, "openrouter", StringComparison.OrdinalIgnoreCase))
+        {
+            state.DailyLimit = _options.OpenRouter.DailyFreeLimit > 0 ? _options.OpenRouter.DailyFreeLimit : 1000;
+            state.RequestsPerMinuteLimit = _options.OpenRouter.MaxRequestsPerMinute > 0 ? _options.OpenRouter.MaxRequestsPerMinute : 20;
+        }
+        else if (string.Equals(state.Provider, "gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            var fallback = new GeminiFreeLimitOptions();
+            state.DailyLimit = fallback.RequestsPerDay;
+            state.RequestsPerMinuteLimit = fallback.RequestsPerMinute;
+            state.TokensPerMinuteLimit = fallback.TokensPerMinute;
+        }
+    }
+
+    private void RollDayLocked(ProviderState state, DateTimeOffset now)
+    {
+        var key = DayKey(state.Provider, now);
+        if (string.Equals(key, state.DayKey, StringComparison.Ordinal))
+            return;
+        state.DayKey = key;
+        state.ResetsAt = NextReset(state.Provider, now);
+        state.UsedToday = 0;
+        state.DailyExhausted = false;
+        state.CooldownUntil = null;
+        state.ModelUsedToday.Clear();
+        state.ModelExhausted.Clear();
+        state.ModelCooldown.Clear();
+        state.Minute.Clear();
+    }
+
+    private void EnsureLoadedLocked()
+    {
+        if (_loaded || _store is null)
+        {
+            _loaded = true;
+            return;
+        }
+        _loaded = true;
+        try
+        {
+            var now = _time.GetUtcNow();
+            var events = _store.ReadAsync(StreamId).GetAwaiter().GetResult();
+            foreach (var e in events)
+            {
+                if (!string.Equals(e.Type, EventTypes.FreeQuotaUsage, StringComparison.Ordinal))
+                    continue;
+                FreeQuotaUsageEvent? evt;
+                try { evt = e.GetPayload<FreeQuotaUsageEvent>(); }
+                catch (Exception) { continue; }
+                if (evt is null)
+                    continue;
+                var state = GetOrCreateLocked(evt.Provider, evt.Model, now);
+                RollDayLocked(state, now);
+                if (!string.Equals(DayKey(state.Provider, evt.OccurredAt), state.DayKey, StringComparison.Ordinal))
+                    continue;
+                ApplyLocked(state, evt.Model, Math.Max(0, evt.InputTokens), evt.RateLimited, evt.DailyExhausted, evt.CooldownUntil, evt.OccurredAt);
+            }
+        }
+        catch (Exception)
+        {
+            // History is best-effort: counters restart from zero rather than failing the caller.
+        }
+    }
+
+    private void Persist(FreeQuotaUsageEvent evt)
+    {
+        if (_store is null)
+            return;
+        try
+        {
+            _store.AppendAsync(StreamId, EventTypes.FreeQuotaUsage, evt).GetAwaiter().GetResult();
+        }
+        catch (Exception)
+        {
+            // Following QuotaLog: a lost history write never fails the caller.
+        }
+    }
+
+    private static string DayKey(string provider, DateTimeOffset at) =>
+        string.Equals(provider, "gemini", StringComparison.OrdinalIgnoreCase)
+            ? TimeZoneInfo.ConvertTime(at, ResolvePacificTimeZone()).ToString("yyyy-MM-dd")
+            : at.UtcDateTime.ToString("yyyy-MM-dd");
+
+    private static DateTimeOffset NextReset(string provider, DateTimeOffset now)
+    {
+        if (string.Equals(provider, "gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            var tz = ResolvePacificTimeZone();
+            var local = TimeZoneInfo.ConvertTime(now, tz);
+            var nextLocal = new DateTimeOffset(local.Year, local.Month, local.Day, 0, 0, 0, local.Offset).AddDays(1);
+            return new DateTimeOffset(nextLocal.DateTime, tz.GetUtcOffset(nextLocal.DateTime)).ToUniversalTime();
+        }
+        var utc = now.UtcDateTime;
+        return new DateTimeOffset(new DateTime(utc.Year, utc.Month, utc.Day, 0, 0, 0, DateTimeKind.Utc).AddDays(1));
+    }
+
+    private static TimeZoneInfo ResolvePacificTimeZone()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles"); }
+        catch (TimeZoneNotFoundException) { return TimeZoneInfo.FindSystemTimeZoneById("Pacific Standard Time"); }
+    }
+}
