@@ -90,7 +90,14 @@ public sealed class SqliteWorkspaceStore(
                 ws.AutoMerge,
                 ws.ArchivedAt,
                 ws.CreatedAt,
-                ws.UpdatedAt),
+                ws.UpdatedAt,
+                ws.InstructionsMode,
+                ws.PendingInstructions,
+                ws.PendingInstructionsReason,
+                ws.PendingInstructionsAt,
+                ws.PreviousInstructions,
+                ws.InstructionsUpdatedAt,
+                ws.JobsSinceInstructionsUpdate),
             items.Select(i => new WorkspaceContextItem(
                 i.Id,
                 i.WorkspaceId,
@@ -317,6 +324,154 @@ public sealed class SqliteWorkspaceStore(
                 ws.UpdatedAt = _time.GetUtcNow();
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
             return true;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<WorkspaceDetail?> IncrementCompletedJobsAsync(string workspaceId, CancellationToken ct = default)
+    {
+        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+            var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.Id == workspaceId, ct).ConfigureAwait(false);
+            if (ws is null)
+                return null;
+
+            ws.JobsSinceInstructionsUpdate += 1;
+            ws.UpdatedAt = _time.GetUtcNow();
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return await GetAsync(workspaceId, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<WorkspaceDetail?> SavePendingInstructionsAsync(string workspaceId, string instructions, string? reason, CancellationToken ct = default)
+    {
+        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+            var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.Id == workspaceId, ct).ConfigureAwait(false);
+            if (ws is null)
+                return null;
+
+            ws.PendingInstructions = instructions;
+            ws.PendingInstructionsReason = reason;
+            ws.PendingInstructionsAt = _time.GetUtcNow();
+            ws.UpdatedAt = _time.GetUtcNow();
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return await GetAsync(workspaceId, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<WorkspaceDetail?> ApplyInstructionsAsync(string workspaceId, string instructions, string? reason, bool clearPending, CancellationToken ct = default)
+    {
+        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+            var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.Id == workspaceId, ct).ConfigureAwait(false);
+            if (ws is null)
+                return null;
+
+            ws.PreviousInstructions = ws.Instructions;
+            ws.Instructions = instructions;
+            ws.InstructionsUpdatedAt = _time.GetUtcNow();
+            ws.JobsSinceInstructionsUpdate = 0;
+            if (clearPending)
+            {
+                ws.PendingInstructions = null;
+                ws.PendingInstructionsReason = null;
+                ws.PendingInstructionsAt = null;
+            }
+            ws.UpdatedAt = _time.GetUtcNow();
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return await GetAsync(workspaceId, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<WorkspaceDetail?> AcceptPendingInstructionsAsync(string workspaceId, CancellationToken ct = default)
+    {
+        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+            var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.Id == workspaceId, ct).ConfigureAwait(false);
+            if (ws is null || ws.PendingInstructions is null)
+                return null;
+
+            ws.PreviousInstructions = ws.Instructions;
+            ws.Instructions = ws.PendingInstructions;
+            ws.InstructionsUpdatedAt = _time.GetUtcNow();
+            ws.JobsSinceInstructionsUpdate = 0;
+            ws.PendingInstructions = null;
+            ws.PendingInstructionsReason = null;
+            ws.PendingInstructionsAt = null;
+            ws.UpdatedAt = _time.GetUtcNow();
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return await GetAsync(workspaceId, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<WorkspaceDetail?> DiscardPendingInstructionsAsync(string workspaceId, CancellationToken ct = default)
+    {
+        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+            var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.Id == workspaceId, ct).ConfigureAwait(false);
+            if (ws is null)
+                return null;
+
+            ws.PendingInstructions = null;
+            ws.PendingInstructionsReason = null;
+            ws.PendingInstructionsAt = null;
+            ws.UpdatedAt = _time.GetUtcNow();
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return await GetAsync(workspaceId, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<WorkspaceDetail?> RevertInstructionsAsync(string workspaceId, CancellationToken ct = default)
+    {
+        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+            var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.Id == workspaceId, ct).ConfigureAwait(false);
+            if (ws is null || ws.PreviousInstructions is null)
+                return null;
+
+            var current = ws.Instructions;
+            ws.Instructions = ws.PreviousInstructions;
+            ws.PreviousInstructions = current;
+            ws.InstructionsUpdatedAt = _time.GetUtcNow();
+            ws.UpdatedAt = _time.GetUtcNow();
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return await GetAsync(workspaceId, ct).ConfigureAwait(false);
         }
         finally
         {
