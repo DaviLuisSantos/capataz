@@ -44,7 +44,9 @@ public class WorkspaceMigrationTests
                 Name = "Test Workspace",
                 MemoryMode = WorkspaceMemoryModes.Inherit,
                 CreatedAt = DateTimeOffset.UtcNow,
-                UpdatedAt = DateTimeOffset.UtcNow
+                UpdatedAt = DateTimeOffset.UtcNow,
+                InstructionsMode = WorkspaceInstructionsModes.Manual,
+                JobsSinceInstructionsUpdate = 0
             };
             ctx.Workspaces.Add(ws);
             await ctx.SaveChangesAsync();
@@ -120,7 +122,9 @@ public class WorkspaceMigrationTests
                 Name = "Test Workspace",
                 MemoryMode = WorkspaceMemoryModes.Inherit,
                 CreatedAt = DateTimeOffset.UtcNow,
-                UpdatedAt = DateTimeOffset.UtcNow
+                UpdatedAt = DateTimeOffset.UtcNow,
+                InstructionsMode = WorkspaceInstructionsModes.Manual,
+                JobsSinceInstructionsUpdate = 0
             };
             ctx.Workspaces.Add(ws);
 
@@ -192,7 +196,9 @@ public class WorkspaceMigrationTests
                 Name = "Test Workspace",
                 MemoryMode = WorkspaceMemoryModes.Inherit,
                 CreatedAt = DateTimeOffset.UtcNow,
-                UpdatedAt = DateTimeOffset.UtcNow
+                UpdatedAt = DateTimeOffset.UtcNow,
+                InstructionsMode = WorkspaceInstructionsModes.Manual,
+                JobsSinceInstructionsUpdate = 0
             };
             ctx.Workspaces.Add(ws);
             await ctx.SaveChangesAsync();

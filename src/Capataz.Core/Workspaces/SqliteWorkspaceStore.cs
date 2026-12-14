@@ -120,6 +120,12 @@ public sealed class SqliteWorkspaceStore(
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+            var instructionsMode = string.IsNullOrWhiteSpace(input.InstructionsMode)
+                ? WorkspaceInstructionsModes.Manual
+                : input.InstructionsMode;
+            if (!WorkspaceInstructionsModes.IsValid(instructionsMode))
+                throw new ArgumentException($"Invalid InstructionsMode: {instructionsMode}. Must be 'manual', 'suggest', or 'auto'.", nameof(input.InstructionsMode));
+
             var record = new WorkspaceRecord
             {
                 Id = id,
@@ -138,7 +144,9 @@ public sealed class SqliteWorkspaceStore(
                 AutoMerge = input.AutoMerge,
                 ArchivedAt = input.Archived == true ? now : null,
                 CreatedAt = now,
-                UpdatedAt = now
+                UpdatedAt = now,
+                InstructionsMode = instructionsMode,
+                JobsSinceInstructionsUpdate = 0
             };
             db.Workspaces.Add(record);
             await db.SaveChangesAsync(ct).ConfigureAwait(false);

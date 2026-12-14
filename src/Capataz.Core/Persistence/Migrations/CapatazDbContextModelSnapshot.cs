@@ -259,6 +259,31 @@ namespace Capataz.Core.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("InstructionsMode")
+                        .IsRequired()
+                        .HasDefaultValue("manual")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PendingInstructions")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PendingInstructionsReason")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("PendingInstructionsAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PreviousInstructions")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("InstructionsUpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("JobsSinceInstructionsUpdate")
+                        .IsRequired()
+                        .HasDefaultValue(0)
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ArchivedAt", "UpdatedAt");

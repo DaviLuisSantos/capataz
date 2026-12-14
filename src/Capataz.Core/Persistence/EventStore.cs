@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Capataz.Core.Events;
 using Capataz.Core.Streaming;
+using Capataz.Core.Workspaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
@@ -95,6 +96,13 @@ public sealed class WorkspaceRecord
     public DateTimeOffset? ArchivedAt { get; set; }
     public required DateTimeOffset CreatedAt { get; set; }
     public required DateTimeOffset UpdatedAt { get; set; }
+    public required string InstructionsMode { get; set; } = WorkspaceInstructionsModes.Manual;
+    public string? PendingInstructions { get; set; }
+    public string? PendingInstructionsReason { get; set; }
+    public DateTimeOffset? PendingInstructionsAt { get; set; }
+    public string? PreviousInstructions { get; set; }
+    public DateTimeOffset? InstructionsUpdatedAt { get; set; }
+    public required int JobsSinceInstructionsUpdate { get; set; } = 0;
 }
 
 /// <summary>Context item attached to a workspace (repo_path or note).</summary>
@@ -154,6 +162,8 @@ public sealed class CapatazDbContext(DbContextOptions<CapatazDbContext> options)
         w.Property(x => x.MemoryMode).IsRequired();
         w.Property(x => x.CreatedAt).IsRequired();
         w.Property(x => x.UpdatedAt).IsRequired();
+        w.Property(x => x.InstructionsMode).IsRequired().HasDefaultValue(WorkspaceInstructionsModes.Manual);
+        w.Property(x => x.JobsSinceInstructionsUpdate).IsRequired().HasDefaultValue(0);
         w.HasIndex(x => new { x.ArchivedAt, x.UpdatedAt });
 
         var ci = modelBuilder.Entity<WorkspaceContextItemRecord>();
