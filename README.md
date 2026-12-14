@@ -484,6 +484,43 @@ exclusion or the admission queue.
 | `GET` | `/ui/repos` | Git repositories next to the recent projects and in the usual places under the user folder (one level deep); `403` if the request is not from loopback |
 | `GET` | `/ui/workers` | Registered workers from `WorkerCatalog` ordered by `costRank`: `[{ name, description, billing, costRank, direct, needsPlan, answersInPlace }]` |
 
+### Projetos e sessões (Workspaces)
+
+O Capataz implementa **Projetos** (conhecidos como Workspaces no backend, estilo Claude/ChatGPT Projects) para organizar trabalho em múltiplas frentes no mesmo repositório.
+
+**Conceitos:**
+- **Projeto (Workspace)**: contêiner persistente com contexto compartilhado (instruções, arquivos do repo, notas), política de memória (`inherit` vs `project_only`) e defaults operacionais (branch base, worker/model padrão, comandos de teste/build, auto-merge).
+- **Repositório (repoPath)**: pasta git vinculada opcionalmente a um projeto; vários projetos podem apontar para o mesmo repositório.
+- **Sessão (Thread)**: histórico isolado de conversa, worktree e branch; pertence a zero ou um projeto.
+
+**Endpoints REST:**
+- `GET /workspaces?includeArchived=false` — lista projetos com contagem de sessões ativas e itens de contexto
+- `POST /workspaces` — cria projeto (`201` + detalhes)
+- `GET /workspaces/{id}` — detalhes do projeto com itens de contexto
+- `PUT /workspaces/{id}` — atualiza nome, descrição, repo, branch base, instruções, `memoryMode`, defaults e `archived`
+- `DELETE /workspaces/{id}` — exclui projeto; sessões vinculadas ficam soltas (`WorkspaceId = null`)
+- `POST /workspaces/{id}/context` — adiciona item `repo_path` ou `note`
+- `DELETE /workspaces/{id}/context/{itemId}` — remove item de contexto
+- `GET /threads?workspaceId=&includeArchived=false` — lista metadados de sessões
+- `PATCH /threads/{rootId}` — atualiza `workspaceId` (ou `clearWorkspace: true` para solta), `title`, `pinned`, `archived`; registra `movedFromWorkspaceId` ao mover
+- `POST /threads/{rootId}/split` — gera `ThreadSplitSeed` com resumo da conversa (~4k chars), `workspaceId`, `repoPath`, `suggestedBaseRef`
+- `POST /jobs` — aceita `workspaceId` opcional no corpo
+
+**Isolamento de memória (`memoryMode`):**
+- `inherit` (padrão): sessões leem memórias globais do repo + memórias do próprio projeto
+- `project_only`: sessões leem **apenas** memórias criadas dentro deste projeto (isolamento total)
+
+**Web UI:**
+- **Project Hub** (`#/projeto/<id>`): composer ancorado, abas Instruções/Conhecimento/Configurações, lista filtrável de sessões (Ativas/Fixadas/Arquivadas)
+- **Sidebar** (3 zonas): Atenção → Projetos (colapsáveis, com `+` para nova sessão) → Sessões soltas (sem duplicação: sessões em projetos saem da lista solta)
+- **Drag-and-drop**: arraste sessão sobre projeto (auto-expand 500 ms) ou zona solta
+- **Menu `...` na sessão**: Renomear, Mover para projeto…, Fixar/Desafixar, Arquivar, Separar
+- **Pane header**: badge do projeto (abre Hub) + aviso "Movida de X" quando aplicável
+- **Composer `/separar`**: bifurca a sessão atual criando nova com resumo de contexto (`POST /threads/{rootId}/split`)
+- **CommandPalette (`Ctrl+K`)**: Novo projeto, Abrir projeto…, Mover sessão atual para projeto…, Separar sessão atual
+
+**Jobs sem plano.** `POST /jobs` aceita `"skipPlan": true`: o lead não é chamado; o job recebe uma subtarefa
+
 **Jobs without a plan.** `POST /jobs` accepts `"skipPlan": true`: the lead is not called; the job gets one subtask
 (`main`) that carries the whole prompt, run by the first of `allowedWorkers` (the router's choice, or `dsh`).
 Repair, integration and verification run as usual. Omit `skipPlan` to let the router decide;
