@@ -23,7 +23,7 @@ public sealed class CliRunner(
     public const int RunServerExitCode = -1;
 
     /// <summary>Repository the commands act on (default: the current directory).</summary>
-    public string WorkingDirectory { get; init; } = Directory.GetCurrentDirectory();
+    public string WorkingDirectory { get; set; } = Directory.GetCurrentDirectory();
 
     /// <summary>Overrides the data directory used to find <c>config.json</c> (default: env or the platform default).</summary>
     public string? DataDirectory { get; init; }
@@ -105,6 +105,7 @@ public sealed class CliRunner(
                 "golden" => await GoldenAsync(parsed, client, ct).ConfigureAwait(false),
                 "config" => await ConfigAsync(parsed, client, ct).ConfigureAwait(false),
                 "budget" => await BudgetAsync(client, ct).ConfigureAwait(false),
+                "workspaces" => await WorkspacesAsync(parsed, client, ct).ConfigureAwait(false),
                 _ => Usage($"Unknown command '{parsed.Command}'."),
             };
         }
@@ -279,6 +280,43 @@ public sealed class CliRunner(
         bool? scout = args.Has("scout") ? true : args.Has("no-scout") ? false : null;
 
         var repo = RepoConfig.Load(WorkingDirectory); // InvalidDataException -> exit 2
+        
+        // Resolve --workspace: fetch workspace details and apply its defaults
+        var workspaceId = args.Get("workspace");
+        if (!string.IsNullOrWhiteSpace(workspaceId))
+        {
+            if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
+                return 2;
+                
+            var workspace = await client.GetWorkspaceAsync(workspaceId, ct);
+            if (workspace is null)
+            {
+                stderr.WriteLine($"Workspace '{workspaceId}' not found.");
+                return 2;
+            }
+            
+            // Apply workspace defaults where CLI args not explicitly provided
+            var ws = workspace.Workspace;
+            if (ws.RepoPath is not null)
+                WorkingDirectory = Path.GetFullPath(ws.RepoPath, WorkingDirectory);
+            
+            // Reload repo config from workspace path if it changed
+            if (ws.RepoPath is not null)
+                repo = RepoConfig.Load(WorkingDirectory);
+            
+            // Create a merged repo config with workspace defaults
+            repo = repo with
+            {
+                TestCommand = repo.TestCommand ?? ws.TestCommand,
+                BuildCommand = repo.BuildCommand ?? ws.BuildCommand,
+                Workers = repo.Workers?.Count > 0 ? repo.Workers : (ws.DefaultWorker is not null ? [ws.DefaultWorker] : repo.Workers),
+            };
+            
+            stdout.WriteLine($"Using workspace '{ws.Name}' ({ws.Id})");
+            if (ws.RepoPath is not null)
+                stdout.WriteLine($"  Repo path: {ws.RepoPath}");
+        }
+        
         var settings = RunSettings.Resolve(args, repo, WorkingDirectory);
         if (settings.SkipPlan && settings.ForcePlan)
             return Usage("Use either --plan or --skip-plan, not both.");
@@ -1217,6 +1255,315 @@ public sealed class CliRunner(
             return false;
         value = parsed;
         return true;
+    }
+
+    // ---------------------------------------------------------------- workspaces
+
+    private async Task<int> WorkspacesAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count == 0)
+            return Usage("workspaces needs a subcommand: create, list, get, update, delete, context, instructions.");
+
+        var sub = args.Positionals[0];
+        return sub switch
+        {
+            "create" => await WorkspaceCreateAsync(args, client, ct).ConfigureAwait(false),
+            "list" => await WorkspaceListAsync(args, client, ct).ConfigureAwait(false),
+            "get" => await WorkspaceGetAsync(args, client, ct).ConfigureAwait(false),
+            "update" => await WorkspaceUpdateAsync(args, client, ct).ConfigureAwait(false),
+            "delete" => await WorkspaceDeleteAsync(args, client, ct).ConfigureAwait(false),
+            "context" => await WorkspaceContextAsync(args, client, ct).ConfigureAwait(false),
+            "instructions" => await WorkspaceInstructionsAsync(args, client, ct).ConfigureAwait(false),
+            _ => Usage($"Unknown workspaces subcommand '{sub}'."),
+        };
+    }
+
+    private async Task<int> WorkspaceCreateAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count < 2)
+            return Usage("workspaces create needs a name: workspaces create <name> [options]");
+
+        var name = args.Positionals[1];
+        var request = new
+        {
+            Name = name,
+            Description = args.Get("description"),
+            Icon = args.Get("icon"),
+            Color = args.Get("color"),
+            RepoPath = args.Get("repo-path"),
+            DefaultBaseRef = args.Get("default-base-ref"),
+            Instructions = args.Get("instructions"),
+            MemoryMode = args.Get("memory-mode"),
+            DefaultWorker = args.Get("default-worker"),
+            DefaultModel = args.Get("default-model"),
+            TestCommand = args.Get("test-command"),
+            BuildCommand = args.Get("build-command"),
+            AutoMerge = bool.TryParse(args.Get("auto-merge") ?? "", out var am) ? am : (bool?)null,
+            Archived = bool.TryParse(args.Get("archived") ?? "", out var ar) ? ar : (bool?)null,
+            InstructionsMode = args.Get("instructions-mode"),
+        };
+
+        var detail = await client.CreateWorkspaceAsync(request, ct);
+        stdout.WriteLine($"Workspace '{detail.Workspace.Name}' created with id {detail.Workspace.Id}.");
+        return 0;
+    }
+
+    private async Task<int> WorkspaceListAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        var includeArchived = args.Has("include-archived");
+        var workspaces = await client.ListWorkspacesAsync(includeArchived, ct);
+        
+        if (workspaces.Count == 0)
+        {
+            stdout.WriteLine("No workspaces found.");
+            return 0;
+        }
+
+        foreach (var ws in workspaces)
+        {
+            var archived = ws.Workspace.ArchivedAt is not null ? " (archived)" : "";
+            var active = ws.ActiveThreads > 0 ? $" [{ws.ActiveThreads} active]" : "";
+            var ctx = ws.ContextItemCount > 0 ? $" [{ws.ContextItemCount} context]" : "";
+            stdout.WriteLine($"{ws.Workspace.Id}  {ws.Workspace.Name}{archived}{active}{ctx}");
+            if (!string.IsNullOrWhiteSpace(ws.Workspace.Description))
+                stdout.WriteLine($"  {ws.Workspace.Description}");
+        }
+        return 0;
+    }
+
+    private async Task<int> WorkspaceGetAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count < 2)
+            return Usage("workspaces get needs an id: workspaces get <id>");
+
+        var detail = await client.GetWorkspaceAsync(args.Positionals[1], ct);
+        if (detail is null)
+        {
+            stderr.WriteLine($"Workspace '{args.Positionals[1]}' not found.");
+            return 1;
+        }
+
+        var ws = detail.Workspace;
+        stdout.WriteLine($"Id:          {ws.Id}");
+        stdout.WriteLine($"Name:        {ws.Name}");
+        stdout.WriteLine($"Description: {ws.Description ?? "-"}");
+        stdout.WriteLine($"Icon:        {ws.Icon ?? "-"}");
+        stdout.WriteLine($"Color:       {ws.Color ?? "-"}");
+        stdout.WriteLine($"RepoPath:    {ws.RepoPath ?? "-"}");
+        stdout.WriteLine($"DefaultBase: {ws.DefaultBaseRef ?? "-"}");
+        stdout.WriteLine($"Instructions:{(!string.IsNullOrWhiteSpace(ws.Instructions) ? "\n" + ws.Instructions : " -")}");
+        stdout.WriteLine($"MemoryMode:  {ws.MemoryMode}");
+        stdout.WriteLine($"DefWorker:   {ws.DefaultWorker ?? "-"}");
+        stdout.WriteLine($"DefModel:    {ws.DefaultModel ?? "-"}");
+        stdout.WriteLine($"TestCmd:     {ws.TestCommand ?? "-"}");
+        stdout.WriteLine($"BuildCmd:    {ws.BuildCommand ?? "-"}");
+        stdout.WriteLine($"AutoMerge:   {ws.AutoMerge}");
+        stdout.WriteLine($"InstrMode:   {ws.InstructionsMode}");
+        stdout.WriteLine($"Archived:    {ws.ArchivedAt?.ToString() ?? "active"}");
+        stdout.WriteLine($"Created:     {ws.CreatedAt}");
+        stdout.WriteLine($"Updated:     {ws.UpdatedAt}");
+        if (!string.IsNullOrWhiteSpace(ws.PendingInstructions))
+        {
+            stdout.WriteLine($"Pending:     {ws.PendingInstructions}");
+            stdout.WriteLine($"PendingAt:   {ws.PendingInstructionsAt}");
+            stdout.WriteLine($"PendingWhy:  {ws.PendingInstructionsReason ?? "-"}");
+        }
+
+        if (detail.ContextItems.Count > 0)
+        {
+            stdout.WriteLine();
+            stdout.WriteLine("Context Items:");
+            foreach (var item in detail.ContextItems)
+            {
+                var pin = item.Pinned ? " 📌" : "";
+                stdout.WriteLine($"  {item.Id} [{item.Kind}] {item.Label}{pin}: {item.Value[..Math.Min(60, item.Value.Length)]}");
+            }
+        }
+        return 0;
+    }
+
+    private async Task<int> WorkspaceUpdateAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count < 2)
+            return Usage("workspaces update needs an id: workspaces update <id> [options]");
+
+        var id = args.Positionals[1];
+        var request = new
+        {
+            Description = args.Get("description"),
+            Icon = args.Get("icon"),
+            Color = args.Get("color"),
+            RepoPath = args.Get("repo-path"),
+            DefaultBaseRef = args.Get("default-base-ref"),
+            Instructions = args.Get("instructions"),
+            MemoryMode = args.Get("memory-mode"),
+            DefaultWorker = args.Get("default-worker"),
+            DefaultModel = args.Get("default-model"),
+            TestCommand = args.Get("test-command"),
+            BuildCommand = args.Get("build-command"),
+            AutoMerge = bool.TryParse(args.Get("auto-merge") ?? "", out var am) ? am : (bool?)null,
+            Archived = bool.TryParse(args.Get("archived") ?? "", out var ar) ? ar : (bool?)null,
+            InstructionsMode = args.Get("instructions-mode"),
+        };
+
+        var detail = await client.UpdateWorkspaceAsync(id, request, ct);
+        if (detail is null)
+        {
+            stderr.WriteLine($"Workspace '{id}' not found.");
+            return 1;
+        }
+        stdout.WriteLine($"Workspace '{detail.Workspace.Name}' updated.");
+        return 0;
+    }
+
+    private async Task<int> WorkspaceDeleteAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count < 2)
+            return Usage("workspaces delete needs an id: workspaces delete <id>");
+
+        var deleted = await client.DeleteWorkspaceAsync(args.Positionals[1], ct);
+        if (!deleted)
+        {
+            stderr.WriteLine($"Workspace '{args.Positionals[1]}' not found.");
+            return 1;
+        }
+        stdout.WriteLine("Workspace deleted.");
+        return 0;
+    }
+
+    private async Task<int> WorkspaceContextAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count < 3)
+            return Usage("workspaces context <id> add|remove <itemId> [options]");
+
+        var id = args.Positionals[1];
+        var action = args.Positionals[2];
+
+        return action switch
+        {
+            "add" => await WorkspaceContextAddAsync(args, client, ct, id).ConfigureAwait(false),
+            "remove" => await WorkspaceContextRemoveAsync(args, client, ct, id).ConfigureAwait(false),
+            _ => Usage("workspaces context needs 'add' or 'remove'."),
+        };
+    }
+
+    private async Task<int> WorkspaceContextAddAsync(CliArgs args, CapatazClient client, CancellationToken ct, string id)
+    {
+        var kind = args.Get("kind") ?? "note";
+        var label = args.Get("label");
+        var value = args.Get("value");
+        var pinned = args.Has("pinned");
+        var sortOrder = int.TryParse(args.Get("sort-order") ?? "", out var so) ? so : (int?)null;
+
+        if (string.IsNullOrWhiteSpace(label))
+            return Usage("--label is required for context add");
+        if (string.IsNullOrWhiteSpace(value))
+            return Usage("--value is required for context add");
+
+        var request = new
+        {
+            Kind = kind,
+            Label = label,
+            Value = value,
+            Pinned = pinned,
+            SortOrder = sortOrder,
+        };
+
+        var item = await client.AddWorkspaceContextItemAsync(id, request, ct);
+        if (item is null)
+        {
+            stderr.WriteLine($"Workspace '{id}' not found.");
+            return 1;
+        }
+        stdout.WriteLine($"Context item '{item.Id}' added to workspace '{id}'.");
+        return 0;
+    }
+
+    private async Task<int> WorkspaceContextRemoveAsync(CliArgs args, CapatazClient client, CancellationToken ct, string id)
+    {
+        if (args.Positionals.Count < 4)
+            return Usage("workspaces context <id> remove <itemId>");
+
+        var itemId = args.Positionals[3];
+        var removed = await client.RemoveWorkspaceContextItemAsync(id, itemId, ct);
+        if (!removed)
+        {
+            stderr.WriteLine($"Context item '{itemId}' not found in workspace '{id}'.");
+            return 1;
+        }
+        stdout.WriteLine($"Context item '{itemId}' removed.");
+        return 0;
+    }
+
+    private async Task<int> WorkspaceInstructionsAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count < 3)
+            return Usage("workspaces instructions <id> refresh|accept|discard|revert [options]");
+
+        var id = args.Positionals[1];
+        var action = args.Positionals[2];
+
+        return action switch
+        {
+            "refresh" => await WorkspaceInstructionsRefreshAsync(args, client, ct, id).ConfigureAwait(false),
+            "accept" => await WorkspaceInstructionsAcceptAsync(args, client, ct, id).ConfigureAwait(false),
+            "discard" => await WorkspaceInstructionsDiscardAsync(args, client, ct, id).ConfigureAwait(false),
+            "revert" => await WorkspaceInstructionsRevertAsync(args, client, ct, id).ConfigureAwait(false),
+            _ => Usage("workspaces instructions needs 'refresh', 'accept', 'discard', or 'revert'."),
+        };
+    }
+
+    private async Task<int> WorkspaceInstructionsRefreshAsync(CliArgs args, CapatazClient client, CancellationToken ct, string id)
+    {
+        var forceApply = args.Has("force-apply");
+        var result = await client.RefreshWorkspaceInstructionsAsync(id, forceApply, ct);
+        if (result is null)
+        {
+            stderr.WriteLine($"Workspace '{id}' not found.");
+            return 1;
+        }
+        stdout.WriteLine($"Instructions refresh: Updated={result.Updated}, Applied={result.Applied}");
+        if (!string.IsNullOrWhiteSpace(result.Reason))
+            stdout.WriteLine($"Reason: {result.Reason}");
+        if (!string.IsNullOrWhiteSpace(result.Provider))
+            stdout.WriteLine($"Provider: {result.Provider}");
+        return 0;
+    }
+
+    private async Task<int> WorkspaceInstructionsAcceptAsync(CliArgs args, CapatazClient client, CancellationToken ct, string id)
+    {
+        var detail = await client.AcceptWorkspaceInstructionsAsync(id, ct);
+        if (detail is null)
+        {
+            stderr.WriteLine($"Workspace '{id}' not found or no pending instructions.");
+            return 1;
+        }
+        stdout.WriteLine("Pending instructions accepted and applied.");
+        return 0;
+    }
+
+    private async Task<int> WorkspaceInstructionsDiscardAsync(CliArgs args, CapatazClient client, CancellationToken ct, string id)
+    {
+        var detail = await client.DiscardWorkspaceInstructionsAsync(id, ct);
+        if (detail is null)
+        {
+            stderr.WriteLine($"Workspace '{id}' not found or no pending instructions.");
+            return 1;
+        }
+        stdout.WriteLine("Pending instructions discarded.");
+        return 0;
+    }
+
+    private async Task<int> WorkspaceInstructionsRevertAsync(CliArgs args, CapatazClient client, CancellationToken ct, string id)
+    {
+        var detail = await client.RevertWorkspaceInstructionsAsync(id, ct);
+        if (detail is null)
+        {
+            stderr.WriteLine($"Workspace '{id}' not found or no previous instructions to revert to.");
+            return 1;
+        }
+        stdout.WriteLine("Instructions reverted to previous version.");
+        return 0;
     }
 
     private static string Prop(JsonElement el, string name) =>

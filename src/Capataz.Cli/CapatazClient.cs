@@ -8,6 +8,7 @@ using Capataz.Core.Budget;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Stats;
+using Capataz.Core.Workspaces;
 
 namespace Capataz.Cli;
 
@@ -102,6 +103,41 @@ public sealed class CapatazClient : IDisposable
 
     public Task<JobState> GetJobAsync(string id, CancellationToken ct) =>
         SendAsync<JobState>(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(id)}", null, ct);
+
+    public Task<WorkspaceDetail> GetWorkspaceAsync(string id, CancellationToken ct) =>
+        SendAsync<WorkspaceDetail>(HttpMethod.Get, $"workspaces/{Uri.EscapeDataString(id)}", null, ct);
+
+    public Task<IReadOnlyList<WorkspaceSummary>> ListWorkspacesAsync(bool includeArchived, CancellationToken ct) =>
+        SendAsync<IReadOnlyList<WorkspaceSummary>>(HttpMethod.Get, $"workspaces?includeArchived={includeArchived}", null, ct);
+
+    public Task<WorkspaceDetail> CreateWorkspaceAsync(object request, CancellationToken ct) =>
+        SendAsync<WorkspaceDetail>(HttpMethod.Post, "workspaces", request, ct);
+
+    public Task<WorkspaceDetail?> UpdateWorkspaceAsync(string id, object request, CancellationToken ct) =>
+        SendAsync<WorkspaceDetail?>(HttpMethod.Put, $"workspaces/{Uri.EscapeDataString(id)}", request, ct);
+
+    public Task<bool> DeleteWorkspaceAsync(string id, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Delete, $"workspaces/{Uri.EscapeDataString(id)}", null, ct)
+            .ContinueWith(t => t.Result.TryGetProperty("deleted", out var v) && v.GetBoolean(), TaskContinuationOptions.OnlyOnRanToCompletion);
+
+    public Task<WorkspaceContextItem?> AddWorkspaceContextItemAsync(string id, object request, CancellationToken ct) =>
+        SendAsync<WorkspaceContextItem?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/context", request, ct);
+
+    public Task<bool> RemoveWorkspaceContextItemAsync(string id, string itemId, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Delete, $"workspaces/{Uri.EscapeDataString(id)}/context/{Uri.EscapeDataString(itemId)}", null, ct)
+            .ContinueWith(t => t.IsCompletedSuccessfully, TaskContinuationOptions.OnlyOnRanToCompletion);
+
+    public Task<InstructionsRefreshResult?> RefreshWorkspaceInstructionsAsync(string id, bool forceApply, CancellationToken ct) =>
+        SendAsync<InstructionsRefreshResult?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/instructions/refresh", new { forceApply }, ct);
+
+    public Task<WorkspaceDetail?> AcceptWorkspaceInstructionsAsync(string id, CancellationToken ct) =>
+        SendAsync<WorkspaceDetail?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/instructions/accept", null, ct);
+
+    public Task<WorkspaceDetail?> DiscardWorkspaceInstructionsAsync(string id, CancellationToken ct) =>
+        SendAsync<WorkspaceDetail?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/instructions/discard", null, ct);
+
+    public Task<WorkspaceDetail?> RevertWorkspaceInstructionsAsync(string id, CancellationToken ct) =>
+        SendAsync<WorkspaceDetail?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/instructions/revert", null, ct);
 
     public Task<IReadOnlyList<JobSummary>> ListJobsAsync(int limit, CancellationToken ct) =>
         SendAsync<IReadOnlyList<JobSummary>>(HttpMethod.Get, $"jobs?limit={limit}", null, ct);
