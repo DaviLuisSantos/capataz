@@ -5,7 +5,7 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
 
-public enum WorkerBilling { Money, Subscription }
+public enum WorkerBilling { Money, Subscription, Free }
 
 /// <summary>Direct: never part of a plan. CheapRepair: may be rung 1. AnswersInPlace: answers in the repository folder.
 /// SimpleOnly: a free or small model, preferred for simple tasks and the last choice for the others.</summary>
@@ -131,6 +131,29 @@ public static class WorkerDefaults
                 ModelFamily = ModelFamilies.FromModel(options.OpenCode.Models.FirstOrDefault()),
                 MaxContextTokens = options.OpenCode.MaxContextTokens,
                 Enabled = options.OpenCode.Enabled,
+            };
+            if (options.OpenCode.Models.Count > 0
+                && options.OpenCode.Models.All(Routing.UnifiedRouteSelector.IsFreeModel))
+            {
+                entry = entry with
+                {
+                    Billing = WorkerBilling.Free,
+                    CostRank = 5,
+                    QuotaSource = "openrouter",
+                };
+            }
+        }
+        if (string.Equals(entry.Name, "gemini", StringComparison.OrdinalIgnoreCase)
+            && options.Gemini.FreeTierOnly)
+        {
+            entry = entry with
+            {
+                Billing = WorkerBilling.Free,
+                CostRank = 5,
+                QuotaSource = "gemini",
+                Models = options.Gemini.FreeModels.Count > 0
+                    ? options.Gemini.FreeModels.Where(m => !m.StartsWith("gemma", StringComparison.OrdinalIgnoreCase)).ToList()
+                    : ["gemini-4-hydrogen", "gemini-3.5-flash-lite"],
             };
         }
 
