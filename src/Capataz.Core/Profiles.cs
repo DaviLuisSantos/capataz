@@ -16,27 +16,45 @@ public static class Profiles
     /// The profile is on when asked for, or, with "auto", when no worker other than Claude is enabled
     /// (built-ins plus the configured ACP and Antigravity ones).
     /// </summary>
-    public static bool IsClaudeOnly(CapatazOptions o)
+    public static bool IsSingleProvider(CapatazOptions o, out string? workerName)
     {
-        if (string.Equals(o.Profile, ClaudeOnly, StringComparison.OrdinalIgnoreCase)) return true;
-        if (!string.Equals(o.Profile, Auto, StringComparison.OrdinalIgnoreCase)) return false;
-
-        return WorkerDefaults.KnownNames(o)
-            .Where(n => !string.Equals(n, Claude, StringComparison.OrdinalIgnoreCase))
-            .All(n => !WorkerDefaults.IsEnabled(n, o)
-                || (string.Equals(n, "gemini", StringComparison.OrdinalIgnoreCase) && !o.Gemini.Enabled));
+        if (string.Equals(o.Profile, ClaudeOnly, StringComparison.OrdinalIgnoreCase))
+        {
+            workerName = Claude;
+            return true;
+        }
+        if (!string.Equals(o.Profile, Auto, StringComparison.OrdinalIgnoreCase))
+        {
+            workerName = null;
+            return false;
+        }
+        var enabled = WorkerDefaults.KnownNames(o)
+            .Where(n => WorkerDefaults.IsEnabled(n, o)
+                        && !(string.Equals(n, "gemini", StringComparison.OrdinalIgnoreCase) && !o.Gemini.Enabled))
+            .ToList();
+        if (enabled.Count == 1)
+        {
+            workerName = enabled[0];
+            return true;
+        }
+        workerName = null;
+        return false;
     }
+
+    public static bool IsClaudeOnly(CapatazOptions o) =>
+        IsSingleProvider(o, out var single) && string.Equals(single, Claude, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Applies the profile's overrides; values the user configured are kept. No-op outside the profile.</summary>
     public static void Apply(CapatazOptions o)
     {
-        if (!IsClaudeOnly(o)) return;
+        if (!IsSingleProvider(o, out var single) || string.IsNullOrWhiteSpace(single)) return;
 
-        if (!o.Workers.TryGetValue(Claude, out var claude))
-            o.Workers[Claude] = claude = new WorkerEntryOptions();
-        claude.Direct ??= false;
-        claude.CheapRepair ??= true;
-        claude.Description ??= ClaudeDescription;
+        if (!o.Workers.TryGetValue(single, out var entry))
+            o.Workers[single] = entry = new WorkerEntryOptions();
+        entry.Direct ??= false;
+        entry.CheapRepair ??= true;
+        if (string.Equals(single, Claude, StringComparison.OrdinalIgnoreCase))
+            entry.Description ??= ClaudeDescription;
 
         var routing = o.Router.Multidimensional;
         if (!string.Equals(routing.Mode, RoutingModes.Active, StringComparison.OrdinalIgnoreCase))
