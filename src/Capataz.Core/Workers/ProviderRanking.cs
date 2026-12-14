@@ -6,7 +6,7 @@ namespace Capataz.Core.Workers;
 /// puts them last, null (not known) ignores the flag.</param>
 public sealed record RankContext(ModelPrice? DshPrice = null, DateTimeOffset? At = null, IWorkerHealth? Health = null,
     IReadOnlyList<QuotaSignal>? Quotas = null, bool PreferIdle = false, bool PreferNonDirect = true, bool PlanSkipSignals = false,
-    bool? Simple = null, IReadOnlyList<string>? Order = null);
+    bool? Simple = null, IReadOnlyList<string>? Order = null, bool LeadIsFree = false);
 
 /// <summary>The one order in which workers are preferred; it ranks, it never removes.</summary>
 public static class ProviderRanking
@@ -19,7 +19,7 @@ public static class ProviderRanking
         double cost = worker.CostRank;
         if (string.Equals(worker.Name, "dsh", StringComparison.OrdinalIgnoreCase) && ctx.DshPrice is { } price)
             cost *= (double)PriceCalculator.PeakMultiplier(price, ctx.At ?? DateTimeOffset.UtcNow);
-        if (worker.NeedsPlan && !ctx.PlanSkipSignals)
+        if (worker.NeedsPlan && !ctx.PlanSkipSignals && !ctx.LeadIsFree)
             cost += LeadPlanPenalty;
         return cost;
     }
@@ -56,6 +56,7 @@ public static class ProviderRanking
             .ThenBy(w => ctx.Health?.IsAvailable(w.Name) == false ? 1 : 0)
             .ThenBy(Position)
             .ThenBy(w => ctx.Simple is { } simple && w.SimpleOnly != simple ? 1 : 0)
+            .ThenBy(w => ctx.Simple == true && w.Billing == WorkerBilling.Free ? 0 : 1)
             .ThenBy(w => ctx.PreferIdle && IdleQuota(w, quotas) ? 0 : 1)
             .ThenBy(w => EffectiveCost(w, ctx))
             .ThenBy(w => w.Billing == WorkerBilling.Money ? 1 : 0)

@@ -13,7 +13,7 @@ namespace Capataz.Core.Jobs;
 public sealed class RouteSignalsProvider(
     IReadOnlyDictionary<string, IUsageSource> sources, IWorkerHistory history, CapatazOptions options,
     QuotaLog? quotaLog = null, TimeProvider? time = null, IQuotaReservations? reservations = null,
-    ILogger<RouteSignalsProvider>? logger = null) : IRouteSignals
+    ILogger<RouteSignalsProvider>? logger = null, IFreeQuotaTracker? freeQuota = null) : IRouteSignals
 {
     private readonly ConcurrentDictionary<string, byte> _warned = new();
 
@@ -63,6 +63,24 @@ public sealed class RouteSignalsProvider(
         catch (Exception) when (!ct.IsCancellationRequested)
         {
             // The quotas are still worth showing.
+        }
+
+        if (freeQuota is not null)
+        {
+            foreach (var provider in new[] { "openrouter", "gemini" })
+            {
+                try
+                {
+                    var snap = freeQuota.GetSnapshot(provider);
+                    quotas.Add(new QuotaSignal(snap.Provider,
+                        snap.DailyExhausted ? 100.0 : snap.UsedPercent, "24h", snap.ResetsAt,
+                        Paced: snap.DailyExhausted ? 100.0 : snap.UsedPercent, UnderPace: false));
+                }
+                catch (Exception) when (!ct.IsCancellationRequested)
+                {
+                    // No free-quota reading, no signal.
+                }
+            }
         }
 
         return new RouteSignals(quotas, runs, unknown);
