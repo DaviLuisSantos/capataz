@@ -24,6 +24,24 @@ public interface IWorkspaceStore
 
     /// <summary>Removes a context item from a workspace. Returns true if removed, false if not found.</summary>
     Task<bool> RemoveContextItemAsync(string workspaceId, string itemId, CancellationToken ct = default);
+
+    /// <summary>Increments the completed jobs counter for a workspace. Returns the updated workspace detail.</summary>
+    Task<WorkspaceDetail?> IncrementCompletedJobsAsync(string workspaceId, CancellationToken ct = default);
+
+    /// <summary>Saves a pending instructions proposal for review. Returns the updated workspace detail.</summary>
+    Task<WorkspaceDetail?> SavePendingInstructionsAsync(string workspaceId, string instructions, string? reason, CancellationToken ct = default);
+
+    /// <summary>Applies new instructions, preserving the previous value for revert capability. Returns the updated workspace detail.</summary>
+    Task<WorkspaceDetail?> ApplyInstructionsAsync(string workspaceId, string instructions, string? reason, bool clearPending, CancellationToken ct = default);
+
+    /// <summary>Accepts the pending instructions proposal, making it active. Returns the updated workspace detail.</summary>
+    Task<WorkspaceDetail?> AcceptPendingInstructionsAsync(string workspaceId, CancellationToken ct = default);
+
+    /// <summary>Discards the pending instructions proposal. Returns the updated workspace detail.</summary>
+    Task<WorkspaceDetail?> DiscardPendingInstructionsAsync(string workspaceId, CancellationToken ct = default);
+
+    /// <summary>Reverts instructions to the previous version. Returns the updated workspace detail.</summary>
+    Task<WorkspaceDetail?> RevertInstructionsAsync(string workspaceId, CancellationToken ct = default);
 }
 
 /// <summary>Thread (session) metadata store for pinning, archiving, workspace moves, and split tracking.</summary>
