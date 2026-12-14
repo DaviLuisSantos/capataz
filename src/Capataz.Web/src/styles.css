@@ -497,6 +497,20 @@ kbd { font-family: var(--mono); font-size: 10px; color: var(--muted); border: 1p
 .log-tag { margin-right: 4px; }
 .log-sub { color: var(--purple); }
 
+/* ---------- plan bar ---------- */
+.plan-bar { background: var(--bg-2); border: 1px solid var(--border-subtle); border-radius: var(--r-lg); margin: 6px auto 0; padding: 0; display: flex; flex-direction: column; max-width: 868px; width: calc(100% - 28px); }
+.plan-bar-header { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 8px 12px; color: var(--fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.plan-bar-header:hover { color: var(--cyan); }
+.plan-bar-title { font-weight: 600; white-space: nowrap; }
+.plan-bar-summary { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-bar-chevron { margin-left: auto; color: var(--muted); display: inline-flex; flex: none; }
+.plan-bar-list { list-style: none; margin: 0; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 2px; max-height: 180px; overflow-y: auto; }
+.plan-bar-item { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; border-radius: var(--r-sm); padding: 5px 6px; color: var(--fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.plan-bar-item:hover { background: var(--bg-3); }
+.plan-bar-item-id { color: var(--muted); flex: none; font-size: 11px; }
+.plan-bar-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-bar-item-state { flex: none; font-size: 11px; }
+
 /* ---------- composer ---------- */
 .composer-wrap { position: relative; padding: 4px 14px 10px; max-width: 868px; width: 100%; margin: 0 auto; }
 .composer-wrap > .warn-band, .composer-wrap > .queue-band { margin-bottom: 6px; }

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Composer } from './Composer';
 import { JobBlock } from './Job';
+import { PlanBar } from './PlanBar';
 import { statusOf } from './derive';
 import { baseName, clip, plural, providerModelLabel, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from './fmt';
 import {
@@ -46,6 +47,7 @@ export function Pane({ k }: { k: string }) {
 
   const last = thread ? liveSummary(thread.last) : null;
   const live = !!last && !last.isTerminal;
+  const lastJobState = thread ? (jobData.value[thread.jobs.at(-1)?.id ?? '']?.j ?? null) : null;
   const projectPath = thread ? thread.last.repoPath : draft?.projectPath ?? activeProject.value;
 
   useEffect(() => { if (projectPath) ensureProject(projectPath); }, [projectPath]);
@@ -296,6 +298,11 @@ export function Pane({ k }: { k: string }) {
       </div>
 
       {(error || note) && <p class={`pane-msg ${error ? 't-bad' : 't-ok'}`} role={error ? 'alert' : 'status'}>{error || note}</p>}
+
+      <PlanBar job={lastJobState} onSelectSubtask={(id) => {
+        near.current = false;
+        document.getElementById(`subtask-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }} />
 
       <Composer k={k} thread={thread} value={text} onValue={setText} onSubmit={submit} sending={sending} live={live}
         mode={mode} onMode={(m) => setPaneMode(k, m)}

@@ -45,7 +45,7 @@ function SubtaskCard({
     : undefined;
   const meta = subtaskMeta(s, !!modelText);
   return (
-    <button type="button" class={`card card-btn b-${tone}${selected ? ' selected' : ''}`}
+    <button type="button" id={`subtask-${s.id}`} class={`card card-btn b-${tone}${selected ? ' selected' : ''}`}
       aria-pressed={selected} aria-label={`Subtarefa ${s.id}: ${label}`} onClick={onSelect}>
       <div class="card-top"><span class="mono accent">{s.id}</span><span class={`state t-${tone}`}><Dot tone={tone} /> {label}</span></div>
       <div class="card-title">{s.title}</div>
