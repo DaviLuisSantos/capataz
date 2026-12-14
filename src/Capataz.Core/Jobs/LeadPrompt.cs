@@ -60,6 +60,14 @@ public static class LeadPrompt
             sb.AppendLine(request.RepoMap);
             sb.AppendLine();
         }
+
+        // 4. Project context (stable per project, shared across sessions).
+        if (!string.IsNullOrWhiteSpace(request.ProjectContext))
+        {
+            sb.AppendLine(request.ProjectContext.TrimEnd());
+            sb.AppendLine();
+        }
+
         return sb.ToString();
     }
 
