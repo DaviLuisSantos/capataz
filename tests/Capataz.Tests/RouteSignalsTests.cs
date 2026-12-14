@@ -104,7 +104,9 @@ public sealed class RouteSignalsTests
         var signals = await provider.GetAsync(factory.DataDirectory, default);
 
         Assert.IsType<RouteSignalsProvider>(provider);
-        Assert.Empty(signals.Quotas);
+        // No subscription readings without the real CLIs; only the (zero) free-tier signals come back (FF-T06).
+        Assert.All(signals.Quotas, q => Assert.True(q.Worker is "openrouter" or "gemini"));
+        Assert.DoesNotContain(signals.Quotas, q => q.Worker is "claude" or "codex");
         Assert.Empty(signals.History);
     }
 }

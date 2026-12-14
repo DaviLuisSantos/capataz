@@ -259,8 +259,8 @@ public class BaseConfigTests
         Assert.Equal(90, options.Router.AvoidAtPercent);
         Assert.Equal(0.5, options.Router.PlanTrialRate);
         Assert.Equal(["opencode"], options.Router.PlanForWorkers);
-        Assert.Equal("gemini-3.8-flash", options.Gemini.RouterModel);
-        Assert.Equal("gemini-4-carbon", options.Gemini.Model);
+        Assert.Equal("gemini-3.5-flash-lite", options.Gemini.RouterModel);
+        Assert.Equal("gemini-4-hydrogen", options.Gemini.Model);
         Assert.Equal("gemini-4-hydrogen", options.Gemini.CriticModel);
         Assert.Equal(24576, options.Ollama.NumCtx);
         Assert.Equal("claude-sonnet-5-5-low", options.Antigravity.Profiles["agy-claude"].Model);
@@ -270,7 +270,8 @@ public class BaseConfigTests
         // What the base leaves out comes from the code, and the resolved workers are what they were before.
         Assert.True(options.Gemini.Enabled);
         Assert.True(WorkerDefaults.Resolve("gemini", options).Enabled);
-        Assert.Equal(10, WorkerDefaults.Resolve("gemini", options).CostRank);
+        // FreeTierOnly in base.json makes gemini Free with CostRank 5 (FF-T05); otherwise Money/10.
+        Assert.Equal(options.Gemini.FreeTierOnly ? 5 : 10, WorkerDefaults.Resolve("gemini", options).CostRank);
         Assert.Equal(5, WorkerDefaults.Resolve("opencode", options).CostRank);
         Assert.Equal(90, WorkerDefaults.Resolve("claude", options).CostRank);
         Assert.Equal(50, WorkerDefaults.Resolve("agy-claude", options).CostRank);

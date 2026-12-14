@@ -56,3 +56,17 @@ capataz config show --json          # raw JSON from GET /config/effective
 ```
 
 Secrets are shown as `***` when defined and are never returned in clear.
+
+## Free-tier routing (Free-First)
+
+Capataz prefers free APIs (OpenRouter `:free`, Gemini AI Studio free tier) for simple tasks and shifts medium tasks to the
+free pool when subscriptions approach their reserve. Free workers are tracked in RPM/TPM/RPD and exposed via
+`GET /free/usage`, `GET /budget` (`FreeQuotas`) and `capataz doctor` ("Free API Quotas").
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:Gemini:FreeTierOnly` | bool | Hard guardrail: when `true`, only `FreeModels` are sent to the Gemini REST API (never bills accidentally). `capataz doctor` warns when Gemini is enabled and this is off. |
+| `Capataz:Gemini:FreeModels` | string[] | Free models allowed under the guardrail (default: `gemini-4-hydrogen`, `gemini-3.5-flash-lite`). Gemma models are filtered out of the worker entry. |
+| `Capataz:Gemini:FreeLimits` | object | Per-model free-tier limits: `RequestsPerMinute`, `TokensPerMinute`, `RequestsPerDay`. |
+| `Capataz:OpenRouter:DailyFreeLimit` | int | Daily free-request allowance for the OpenRouter account (1,000 RPD on a free account). |
+| `Capataz:OpenRouter:SyncKeyEndpoint` | bool | Sync used/remaining quota from the OpenRouter `/key` endpoint. |
