@@ -462,7 +462,7 @@ public sealed class SqliteWorkspaceStore(
         {
             await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
             var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.Id == workspaceId, ct).ConfigureAwait(false);
-            if (ws is null || ws.PreviousInstructions is null)
+            if (ws is null)
                 return null;
 
             var current = ws.Instructions;
