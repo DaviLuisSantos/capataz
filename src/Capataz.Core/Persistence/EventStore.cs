@@ -72,12 +72,65 @@ public sealed class RepoMemoryRecord
     public required string SourceJobId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
+    public string? WorkspaceId { get; set; }
+}
+
+/// <summary>Workspace (Project) record - mutable table separate from append-only events.</summary>
+public sealed class WorkspaceRecord
+{
+    public required string Id { get; set; }
+    public required string Name { get; set; }
+    public string? Description { get; set; }
+    public string? Icon { get; set; }
+    public string? Color { get; set; }
+    public string? RepoPath { get; set; }
+    public string? DefaultBaseRef { get; set; }
+    public string? Instructions { get; set; }
+    public required string MemoryMode { get; set; }
+    public string? DefaultWorker { get; set; }
+    public string? DefaultModel { get; set; }
+    public string? TestCommand { get; set; }
+    public string? BuildCommand { get; set; }
+    public bool? AutoMerge { get; set; }
+    public DateTimeOffset? ArchivedAt { get; set; }
+    public required DateTimeOffset CreatedAt { get; set; }
+    public required DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>Context item attached to a workspace (repo_path or note).</summary>
+public sealed class WorkspaceContextItemRecord
+{
+    public required string Id { get; set; }
+    public required string WorkspaceId { get; set; }
+    public required string Kind { get; set; }
+    public required string Label { get; set; }
+    public required string Value { get; set; }
+    public bool Pinned { get; set; }
+    public int SortOrder { get; set; }
+    public required DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>Thread metadata for pinning, archiving, workspace moves, and split tracking.</summary>
+public sealed class ThreadMetadataRecord
+{
+    public required string RootJobId { get; set; }
+    public string? WorkspaceId { get; set; }
+    public string? Title { get; set; }
+    public bool Pinned { get; set; }
+    public bool Archived { get; set; }
+    public string? MovedFromWorkspaceId { get; set; }
+    public string? SummaryCheckpoint { get; set; }
+    public required DateTimeOffset CreatedAt { get; set; }
+    public required DateTimeOffset UpdatedAt { get; set; }
 }
 
 public sealed class CapatazDbContext(DbContextOptions<CapatazDbContext> options) : DbContext(options)
 {
     public DbSet<EventRecord> Events => Set<EventRecord>();
     public DbSet<RepoMemoryRecord> RepoMemories => Set<RepoMemoryRecord>();
+    public DbSet<WorkspaceRecord> Workspaces => Set<WorkspaceRecord>();
+    public DbSet<WorkspaceContextItemRecord> WorkspaceContextItems => Set<WorkspaceContextItemRecord>();
+    public DbSet<ThreadMetadataRecord> ThreadMetadata => Set<ThreadMetadataRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -90,7 +143,46 @@ public sealed class CapatazDbContext(DbContextOptions<CapatazDbContext> options)
         m.Property(x => x.Text).IsRequired();
         m.Property(x => x.FilesJson).IsRequired();
         m.Property(x => x.SourceJobId).IsRequired();
-        m.HasIndex(x => new { x.RepoKey, x.ExpiresAt });
+        m.Property(x => x.WorkspaceId).IsRequired(false);
+        m.HasIndex(x => new { x.RepoKey, x.WorkspaceId, x.ExpiresAt });
+
+        var w = modelBuilder.Entity<WorkspaceRecord>();
+        w.ToTable("workspaces");
+        w.HasKey(x => x.Id);
+        w.Property(x => x.Id).HasMaxLength(32);
+        w.Property(x => x.Name).IsRequired();
+        w.Property(x => x.MemoryMode).IsRequired();
+        w.Property(x => x.CreatedAt).IsRequired();
+        w.Property(x => x.UpdatedAt).IsRequired();
+        w.HasIndex(x => new { x.ArchivedAt, x.UpdatedAt });
+
+        var ci = modelBuilder.Entity<WorkspaceContextItemRecord>();
+        ci.ToTable("workspace_context_items");
+        ci.HasKey(x => x.Id);
+        ci.Property(x => x.Id).HasMaxLength(32);
+        ci.Property(x => x.WorkspaceId).IsRequired();
+        ci.Property(x => x.Kind).IsRequired();
+        ci.Property(x => x.Label).IsRequired();
+        ci.Property(x => x.Value).IsRequired();
+        ci.Property(x => x.CreatedAt).IsRequired();
+        ci.HasOne<WorkspaceRecord>()
+            .WithMany()
+            .HasForeignKey(x => x.WorkspaceId)
+            .OnDelete(DeleteBehavior.Cascade);
+        ci.HasIndex(x => new { x.WorkspaceId, x.SortOrder });
+
+        var tm = modelBuilder.Entity<ThreadMetadataRecord>();
+        tm.ToTable("thread_metadata");
+        tm.HasKey(x => x.RootJobId);
+        tm.Property(x => x.RootJobId).HasMaxLength(32);
+        tm.Property(x => x.WorkspaceId).IsRequired(false);
+        tm.Property(x => x.CreatedAt).IsRequired();
+        tm.Property(x => x.UpdatedAt).IsRequired();
+        tm.HasOne<WorkspaceRecord>()
+            .WithMany()
+            .HasForeignKey(x => x.WorkspaceId)
+            .OnDelete(DeleteBehavior.SetNull);
+        tm.HasIndex(x => new { x.WorkspaceId, x.Archived, x.Pinned, x.UpdatedAt });
 
         var e = modelBuilder.Entity<EventRecord>();
         e.ToTable("events");

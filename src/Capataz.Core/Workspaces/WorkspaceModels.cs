@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-
 namespace Capataz.Core.Workspaces;
 
 /// <summary>Valid memory isolation modes for a workspace.</summary>
