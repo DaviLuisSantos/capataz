@@ -43,6 +43,7 @@ public sealed record JobState
     public required string Prompt { get; init; }
     public string? TestCommand { get; init; }
     public string? BuildCommand { get; init; }
+    public string? WorkspaceId { get; init; }
 
     /// <summary>
     /// "Completed without verification": the job finished but had no test command, so nothing was tested. Distinct
@@ -586,6 +587,7 @@ public static class JobProjection
             Deferred = !terminal && createdEvent is null
                 && events.LastOrDefault(x => x.Type is JobEventTypes.JobDeferred or JobEventTypes.JobAdmitted)
                     is { Type: JobEventTypes.JobDeferred },
+            WorkspaceId = created.WorkspaceId,
         };
     }
 

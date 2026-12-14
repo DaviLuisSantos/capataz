@@ -27,7 +27,8 @@ public sealed record JobSummary(
     bool ContextCut = false,
     RemoteBehind? Behind = null,
     bool Merged = false,
-    bool Discarded = false);
+    bool Discarded = false,
+    string? WorkspaceId = null);
 
 /// <summary>Body of <c>POST /jobs/{id}/review</c>: Verdict is correct, wrong or partial (or certo, errado, parcial).</summary>
 public sealed record JobReviewRequest(string? Verdict, string? Note);

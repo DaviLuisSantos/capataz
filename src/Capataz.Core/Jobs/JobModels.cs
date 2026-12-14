@@ -56,4 +56,5 @@ public sealed record CreateJobRequest(
     /// <summary>The job may wait: it runs when no other job is running and a subscription has quota going unused.</summary>
     bool? Deferrable = null,
     /// <summary>A run of a paired set: never merged on its own and left out of the advisor report.</summary>
-    PairedRun? Paired = null);
+    PairedRun? Paired = null,
+    string? WorkspaceId = null);
