@@ -2,6 +2,10 @@ import { computed, effect, signal } from '@preact/signals';
 import { api, getJson, postJson, sendJson } from './api';
 import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
+import {
+  loadWorkspaces,
+  loadThreadMeta,
+} from './workspaces';
 import type {
   AnswerDelta, AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, ThemeName, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
   RemoteBehind, ProjectGroup, RequestOptions,
@@ -632,7 +636,7 @@ export const projectList = computed<ProjectEntry[]>(() => {
 });
 
 // ---------------------------------------------------------------- layout: tabs, panes, focus, modes
-export interface Draft { projectPath: string | null }
+export interface Draft { projectPath: string | null; workspaceId?: string | null; baseRef?: string | null; initialPrompt?: string | null }
 export const drafts = signal<Record<string, Draft>>({});
 export const tabs = signal<string[]>([]);
 export const panes = signal<string[]>([]);
@@ -768,10 +772,13 @@ function saveLayout() {
 }
 effect(() => { tabs.value; panes.value; focused.value; layoutMode.value; saveLayout(); });
 
-export function newSession(projectPath?: string | null) {
+export function newSession(projectPath?: string | null, opts?: { workspaceId?: string | null; baseRef?: string | null; initialPrompt?: string | null }) {
   const key = `draft:${++draftCounter}`;
   const path = projectPath ?? activeProject.value ?? projectList.value[0]?.path ?? null;
-  drafts.value = { ...drafts.value, [key]: { projectPath: path } };
+  drafts.value = { ...drafts.value, [key]: { projectPath: path, workspaceId: opts?.workspaceId ?? null, baseRef: opts?.baseRef ?? null, initialPrompt: opts?.initialPrompt ?? null } };
+  if (opts?.initialPrompt) {
+    setDraftText(key, opts.initialPrompt);
+  }
   openSession(key);
   if (path) ensureProject(path);
 }
@@ -1075,12 +1082,16 @@ export async function sendPrompt(
   if (last && canContinue(last)) {
     body.continuesFrom = last.id;
   } else {
-    const path = thread ? thread.last.repoPath : drafts.value[key]?.projectPath;
+    const draft = drafts.value[key];
+    const path = thread ? thread.last.repoPath : draft?.projectPath;
+    const workspaceId = draft?.workspaceId ?? null;
     if (!path) throw new Error('Escolha o projeto desta sessão.');
     const info = (await ensureProject(path)) ?? null;
     if (!info) throw new Error('Não consegui ler o projeto.');
     if (!info.isRepo) throw new Error('Esta pasta não é um repositório git.');
     body.repoPath = info.path;
+    if (workspaceId) body.workspaceId = workspaceId;
+    if (draft?.baseRef) body.baseRef = draft.baseRef;
     if (!read && info.testCommand) body.testCommand = info.testCommand;
     if (!read && info.buildCommand) body.buildCommand = info.buildCommand;
   }
@@ -1224,6 +1235,9 @@ export async function start() {
   loadGroups();
   loadWorkers();
   await loadFolders();
+  // Load workspaces and thread metadata without blocking initial render
+  loadWorkspaces();
+  loadThreadMeta();
   await refreshJobs();
   if (!activeProject.value && folders.value.last) activeProject.value = folders.value.last;
   await restoreLayout();
