@@ -81,6 +81,7 @@ public sealed class CliArgs
         ["help"] = ["*"],
         ["pinned"] = ["workspaces"],
         ["force-apply"] = ["workspaces"],
+        ["include-archived"] = ["workspaces"],
     };
 
     public static readonly IReadOnlyList<string> Commands =
