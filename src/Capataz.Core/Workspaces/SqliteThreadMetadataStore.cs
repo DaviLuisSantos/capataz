@@ -16,22 +16,24 @@ public sealed class SqliteThreadMetadataStore(
         var query = db.ThreadMetadata.AsNoTracking();
         if (workspaceId is not null)
             query = query.Where(t => t.WorkspaceId == workspaceId);
+        else
+            query = query.Where(t => t.WorkspaceId == null);
         if (!includeArchived)
             query = query.Where(t => !t.Archived);
-        var records = await query
-            .OrderByDescending(t => t.Pinned)
-            .ThenByDescending(t => t.UpdatedAt)
-            .ToListAsync(ct).ConfigureAwait(false);
-        return records.Select(r => new ThreadMetadata(
-            r.RootJobId,
-            r.WorkspaceId,
-            r.Title,
-            r.Pinned,
-            r.Archived,
-            r.MovedFromWorkspaceId,
-            r.SummaryCheckpoint,
-            r.CreatedAt,
-            r.UpdatedAt)).ToList();
+        var records = await query.ToListAsync(ct).ConfigureAwait(false);
+        return records
+            .OrderByDescending(r => r.Pinned)
+            .ThenByDescending(r => r.UpdatedAt)
+            .Select(r => new ThreadMetadata(
+                r.RootJobId,
+                r.WorkspaceId,
+                r.Title,
+                r.Pinned,
+                r.Archived,
+                r.MovedFromWorkspaceId,
+                r.SummaryCheckpoint,
+                r.CreatedAt,
+                r.UpdatedAt)).ToList();
     }
 
     public async Task<ThreadMetadata?> GetAsync(string rootJobId, CancellationToken ct = default)

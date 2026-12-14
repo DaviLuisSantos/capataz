@@ -133,6 +133,7 @@ app.MapUi();
 app.MapTaskEndpoints();
 app.MapJobEndpoints();
 app.MapProjectEndpoints();
+app.MapWorkspaceEndpoints();
 app.MapStatsEndpoints();
 app.MapAdminEndpoints();
 app.MapUpdateEndpoints();
