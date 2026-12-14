@@ -86,14 +86,16 @@ public sealed class FreeQuotaTracker(
             var state = GetOrCreateLocked(provider, model, now);
             RollDayLocked(state, now);
 
-            if (ModelExhaustedLocked(state, model) || (model is null && state.DailyExhausted) || state.DailyExhausted)
+            if (state.DailyExhausted
+                || (model is not null && ModelExhaustedLocked(state, model))
+                || (model is null && state.DailyExhausted))
                 return new FreeQuotaGateResult(false, $"{state.Provider} daily free quota exhausted", state.ResetsAt);
             if (ModelUsedLocked(state, model) >= (EffectiveDailyLimitLocked(state, model) ?? int.MaxValue))
                 return new FreeQuotaGateResult(false, $"{state.Provider} daily free limit reached", state.ResetsAt);
+            // Provider-wide cooldown blocks every model (and bare-provider checks);
+            // a per-model cooldown blocks only that model.
             if (state.CooldownUntil is { } cooldown && cooldown > now)
                 return new FreeQuotaGateResult(false, $"{state.Provider} free quota cooldown", cooldown);
-            if (model is not null && state.ModelExhausted.TryGetValue(model, out var exhausted) && exhausted)
-                return new FreeQuotaGateResult(false, $"{state.Provider} daily free quota exhausted", state.ResetsAt);
             if (model is not null && state.ModelCooldown.TryGetValue(model, out var mc) && mc is { } mcd && mcd > now)
                 return new FreeQuotaGateResult(false, $"{state.Provider} free quota cooldown", mcd);
 
@@ -164,9 +166,24 @@ public sealed class FreeQuotaTracker(
             foreach (var state in _providers.Values.OrderBy(s => s.Provider, StringComparer.OrdinalIgnoreCase))
             {
                 RollDayLocked(state, now);
-                snapshots.Add(BuildSnapshotLocked(state, state.Model, now));
+                // Aggregate (model==null): provider totals for today, then each known model once.
+                snapshots.Add(BuildSnapshotLocked(state, null, now));
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "" };
                 foreach (var model in state.ModelUsedToday.Keys.OrderBy(m => m, StringComparer.OrdinalIgnoreCase))
-                    snapshots.Add(BuildSnapshotLocked(state, model, now));
+                {
+                    if (seen.Add(model))
+                        snapshots.Add(BuildSnapshotLocked(state, model, now));
+                }
+                foreach (var model in state.ModelExhausted.Keys.OrderBy(m => m, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (seen.Add(model))
+                        snapshots.Add(BuildSnapshotLocked(state, model, now));
+                }
+                foreach (var model in state.ModelCooldown.Keys.OrderBy(m => m, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (seen.Add(model))
+                        snapshots.Add(BuildSnapshotLocked(state, model, now));
+                }
             }
             return snapshots;
         }
@@ -185,17 +202,31 @@ public sealed class FreeQuotaTracker(
             if (cooldownUntil is { } cd)
                 state.ModelCooldown[model] = cd;
         }
-        if (dailyExhausted)
+        var isGemini = string.Equals(state.Provider, "gemini", StringComparison.OrdinalIgnoreCase);
+        var hasModel = !string.IsNullOrWhiteSpace(model);
+        if (dailyExhausted && hasModel && isGemini)
+        {
+            // Gemini exhausted the daily quota only for this model: keep other
+            // Gemini free models usable (ModelExhausted already set above).
+        }
+        else if (dailyExhausted)
         {
             state.DailyExhausted = true;
             state.CooldownUntil = state.ResetsAt;
         }
-        else if (cooldownUntil is { } until && (state.CooldownUntil is null || until > state.CooldownUntil))
+        else if (!hasModel && cooldownUntil is { } until && (state.CooldownUntil is null || until > state.CooldownUntil))
         {
             state.CooldownUntil = until;
         }
         if (state.DailyLimit is { } limit && state.UsedToday >= limit)
-            state.DailyExhausted = true;
+        {
+            // Account-level cap: for OpenRouter/provider checks this is a provider
+            // exhaustion; for Gemini, per-model counters gate via EffectiveDailyLimit.
+            if (!isGemini || !hasModel)
+                state.DailyExhausted = true;
+            else if (hasModel && state.ModelUsedToday.GetValueOrDefault(model!) >= limit)
+                state.ModelExhausted[model!] = true;
+        }
     }
 
     private FreeQuotaSnapshot BuildSnapshotLocked(ProviderState state, string? model, DateTimeOffset now)

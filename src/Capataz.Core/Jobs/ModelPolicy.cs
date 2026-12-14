@@ -390,9 +390,13 @@ public sealed class ModelPolicy(
                                     && ContextFit.Fits(e, promptTokens, Current.ContextRouting)),
                 new RankContext(DshPrice: lead.DshPrice, At: DateTimeOffset.UtcNow, Health: health, PlanSkipSignals: lead.PlanSkipSignals,
                     // A worker for simple tasks was not the choice (or is the one spent): it comes last.
-                    Simple: false, Order: Current.Router.OrderFor(false)))
+                    Simple: false, Order: Current.Router.OrderFor(false), LeadIsFree: LeadIsFree()))
             .FirstOrDefault()?.Name;
     }
+
+    /// <summary>True when the configured lead is a free-tier worker (a Gemini lead with <c>FreeTierOnly</c> on, for example).</summary>
+    private bool LeadIsFree() =>
+        catalog is not null && catalog.Get(Current.Lead.Provider).Billing == WorkerBilling.Free;
 
     private static string QuotaStopReason(string worker) =>
         $"a cota de {worker} esgotou e nenhum outro worker elegível pôde assumir a chamada";

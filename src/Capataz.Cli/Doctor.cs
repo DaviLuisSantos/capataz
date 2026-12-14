@@ -142,7 +142,7 @@ public static class Doctor
             : 0;
     }
 
-    public static async Task<int> RunAsync(TextWriter stdout, string? dataDirectory, CancellationToken ct)
+    public static async Task<int> RunAsync(TextWriter stdout, string? dataDirectory, CancellationToken ct, IFreeQuotaTracker? freeQuota = null)
     {
         var configPath = ConfigPath(dataDirectory);
         stdout.WriteLine(File.Exists(configPath) ? $"config: {configPath}" : $"config: none ({configPath})");
@@ -166,7 +166,7 @@ public static class Doctor
         await CheckOpenCodeAsync(stdout, ReadConfigString(configPath, "Capataz", "OpenCode", "Executable") ?? "opencode", ct);
         var openRouterKey = ReadConfigString(configPath, "Capataz", "OpenRouter", "ApiKeyVariable") ?? "OPENROUTER_API_KEY";
         stdout.WriteLine($"openrouter key: {(EnvSet(openRouterKey) ? "yes" : "no")} (optional)");
-        DescribeFreeQuotas(stdout, configPath);
+        DescribeFreeQuotas(stdout, configPath, freeQuota);
         var stripped = ClaudeEnvironment.PresentInEnvironment();
         if (stripped.Count > 0)
             stdout.WriteLine($"warning: {string.Join(", ", stripped)} set here; Capataz removes them from claude processes, so calls use the subscription login.");
@@ -183,7 +183,9 @@ public static class Doctor
             stdout.WriteLine("  [WARN] Gemini:FreeTierOnly is off with Gemini enabled: non-free models may be billed. Enable FreeTierOnly to stay on the free tier.");
         else
             stdout.WriteLine($"  Gemini:FreeTierOnly: {(freeTierOnly ? "on" : "off")}");
-        var snapshots = freeQuota?.GetAllSnapshots() ?? [];
+        IReadOnlyList<FreeQuotaSnapshot> snapshots;
+        try { snapshots = freeQuota?.GetAllSnapshots() ?? []; }
+        catch (Exception) { snapshots = []; }
         foreach (var snap in snapshots)
         {
             stdout.WriteLine($"  {snap.Provider}{(snap.Model is null ? "" : $"/{snap.Model}")}: "

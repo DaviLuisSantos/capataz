@@ -88,18 +88,29 @@ public sealed partial class OpenRouterClient(
         // the free router answer the same 429, so only a paid model of the list is still worth a request.
         var freeUsedUp = false;
         var candidates = Candidates(model).ToList();
-        if (freeQuota is not null && candidates.Count > 0 && candidates.All(OpenRouterLimits.IsFreeModel))
-        {
-            var firstFree = candidates[0];
-            if (!freeQuota.CanAccept("openrouter", firstFree).Allowed)
-                return Failure("openrouter daily free limit reached", firstFree, started, exhausted: true);
-        }
 
         foreach (var candidate in candidates)
         {
             ct.ThrowIfCancellationRequested();
             if (freeUsedUp && OpenRouterLimits.IsFreeModel(candidate))
                 continue;
+
+            // Per-model gate: a cooled-down/exhausted free model is skipped, the
+            // next candidate (possibly another free model) is still tried. A
+            // provider-wide daily exhaustion blocks every free model via the
+            // tracker, while a paid candidate is not gated here.
+            if (freeQuota is not null && OpenRouterLimits.IsFreeModel(candidate))
+            {
+                var gate = freeQuota.CanAccept("openrouter", candidate);
+                if (!gate.Allowed)
+                {
+                    lastError = gate.Reason ?? "openrouter free quota exhausted";
+                    lastModel = candidate;
+                    if (gate.RetryAt is { } retry && retry > DateTimeOffset.UtcNow.AddHours(1))
+                        freeUsedUp = true;
+                    continue;
+                }
+            }
 
             var remaining = total - _time.GetElapsedTime(started);
             if (remaining <= TimeSpan.Zero)
@@ -136,7 +147,11 @@ public sealed partial class OpenRouterClient(
         return Failure($"openrouter: no model available; last error: {lastError}", lastModel, started, exhausted: true);
     }
 
-    /// <summary>Syncs the tracker's daily counter from <c>GET /key</c> (<c>limit_remaining</c>); never throws.</summary>
+    /// <summary>
+    /// Probes <c>GET /key</c> only to learn whether the account is funded or on the free tier.
+    /// Its amounts are USD, not free-request counts, so they never overwrite
+    /// <c>UsedRequestsToday</c>; only the free-tier ceiling is trimmed (50/day) when applicable. Never throws.
+    /// </summary>
     public async Task<bool> SyncKeyQuotaAsync(CancellationToken ct = default)
     {
         if (freeQuota is null || ResolveApiKey() is not { } apiKey || !options.Value.OpenRouter.SyncKeyEndpoint)
@@ -161,13 +176,22 @@ public sealed partial class OpenRouterClient(
                 || data.ValueKind != JsonValueKind.Object)
                 return false;
 
+            var isFreeTier = data.TryGetProperty("is_free_tier", out var tier) && tier.ValueKind == JsonValueKind.True;
+            var funded = GetDecimal(data, "limit_remaining") is { } left && left > 0
+                || GetDecimal(data, "limit") is { } limit && limit > 0;
             var daily = options.Value.OpenRouter.DailyFreeLimit;
-            var used = GetDecimal(data, "usage_daily") is { } spend && GetDecimal(data, "limit_remaining") is { } remaining && remaining + spend > 0
-                ? (int)Math.Round(daily * (double)(spend / (spend + remaining)))
-                : GetDecimal(data, "limit_remaining") is { } left
-                    ? Math.Max(0, daily - (int)Math.Round((double)left))
-                    : 0;
-            freeQuota.SyncProviderDailyUsage("openrouter", used, daily);
+            if (isFreeTier && !funded && daily > 50)
+            {
+                // Unfunded free tier: 50 free requests/day. Keep the locally
+                // counted usage; only the ceiling is adjusted.
+                var current = freeQuota.GetSnapshot("openrouter");
+                freeQuota.SyncProviderDailyUsage("openrouter", current.UsedRequestsToday, 50);
+            }
+            else if (!isFreeTier || funded)
+            {
+                // Funded account: leave the tracker counters/limit untouched.
+                _ = daily;
+            }
             return true;
         }
         catch (Exception)

@@ -95,4 +95,54 @@ public class FreeQuotaTrackerTests
         var reloaded = Tracker(time, store);
         Assert.Equal(7, reloaded.GetSnapshot("openrouter").UsedRequestsToday);
     }
+
+    [Fact]
+    public void Cooldown_on_one_openrouter_model_does_not_block_other_free_models()
+    {
+        var time = new MutableTime(new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero));
+        var tracker = Tracker(time);
+
+        tracker.RecordAttempt("openrouter", "vendor/first:free", 0, rateLimited: true, dailyExhausted: false, cooldownSeconds: 60);
+
+        Assert.False(tracker.CanAccept("openrouter", "vendor/first:free").Allowed);
+        Assert.True(tracker.CanAccept("openrouter", "vendor/second:free").Allowed);
+        Assert.True(tracker.CanAccept("openrouter", "openrouter/free").Allowed);
+    }
+
+    [Fact]
+    public void Daily_exhaustion_on_one_gemini_model_does_not_block_other_gemini_free_model()
+    {
+        var time = new MutableTime(new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero));
+        var tracker = Tracker(time);
+
+        tracker.RecordAttempt("gemini", "gemini-4-hydrogen", 0, rateLimited: true, dailyExhausted: true);
+
+        Assert.False(tracker.CanAccept("gemini", "gemini-4-hydrogen").Allowed);
+        Assert.True(tracker.CanAccept("gemini", "gemini-3.5-flash-lite").Allowed);
+        Assert.True(tracker.GetSnapshot("gemini", "gemini-4-hydrogen").DailyExhausted);
+        Assert.False(tracker.GetSnapshot("gemini", "gemini-3.5-flash-lite").DailyExhausted);
+        Assert.False(tracker.GetSnapshot("gemini").DailyExhausted);
+    }
+
+    [Fact]
+    public void GetAllSnapshots_returns_aggregate_plus_distinct_models_without_duplicates()
+    {
+        var time = new MutableTime(new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero));
+        var tracker = Tracker(time);
+
+        tracker.RecordAttempt("openrouter", "vendor/first:free", 3, rateLimited: false, dailyExhausted: false);
+        tracker.RecordAttempt("openrouter", "vendor/first:free", 4, rateLimited: true, dailyExhausted: false, cooldownSeconds: 60);
+        tracker.RecordAttempt("openrouter", "vendor/second:free", 5, rateLimited: false, dailyExhausted: false);
+
+        var snapshots = tracker.GetAllSnapshots().Where(s => s.Provider == "openrouter").ToList();
+
+        Assert.Equal(3, snapshots.Count);
+        var aggregate = Assert.Single(snapshots, s => s.Model is null);
+        Assert.Equal(3, aggregate.UsedRequestsToday);
+        var first = Assert.Single(snapshots, s => s.Model == "vendor/first:free");
+        Assert.Equal(2, first.UsedRequestsToday);
+        var second = Assert.Single(snapshots, s => s.Model == "vendor/second:free");
+        Assert.Equal(1, second.UsedRequestsToday);
+        Assert.Equal(3, snapshots.Select(s => (s.Provider, s.Model)).Distinct().Count());
+    }
 }

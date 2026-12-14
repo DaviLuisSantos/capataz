@@ -137,4 +137,21 @@ public class FreeQuotaClientIntegrationTests
         Assert.Contains("free quota", gated.Error);
         Assert.Equal(1, handler.Calls);
     }
+
+    [Fact]
+    public async Task OpenRouterClient_skips_cooled_down_model_and_succeeds_on_next_free_model()
+    {
+        var tracker = Tracker();
+        tracker.RecordAttempt("openrouter", First, 0, rateLimited: true, dailyExhausted: false, cooldownSeconds: 60);
+        var sent = new List<string>();
+        var client = OpenRouterClient(_ => Answer("second answer"), tracker, sent);
+
+        var response = await client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        Assert.Equal([Second], sent);
+        Assert.Null(response.Error);
+        Assert.Equal("second answer", response.Content);
+        Assert.False(tracker.CanAccept("openrouter", First).Allowed);
+        Assert.True(tracker.CanAccept("openrouter", Second).Allowed);
+    }
 }

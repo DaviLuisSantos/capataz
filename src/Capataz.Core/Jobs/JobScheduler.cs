@@ -638,6 +638,10 @@ public sealed class JobScheduler(
         return chosen with { Route = route };
     }
 
+    /// <summary>True when the configured lead is a free-tier worker: the lead plan penalty then does not steer work away from plan-needing workers.</summary>
+    private bool LeadIsFree() =>
+        catalog is not null && catalog.Get(_options.Lead.Provider).Billing == WorkerBilling.Free;
+
     private async Task<PolicyChoice?> LegacyPickFallbackAsync(
         SubtaskRunRequest request, JobCreated job, HashSet<string> tried, int? largerThan, int? promptTokens, CancellationToken ct,
         string? failure = null)
@@ -652,7 +656,7 @@ public sealed class JobScheduler(
             DshPrice: _options.Lead.DshPrice, At: DateTimeOffset.UtcNow, Health: health, PreferNonDirect: preferNonDirect,
             PlanSkipSignals: _options.Lead.PlanSkipSignals,
             // Whatever just failed needs a stronger worker before a free one.
-            Simple: false, Order: _options.Router.OrderFor(false));
+            Simple: false, Order: _options.Router.OrderFor(false), LeadIsFree: LeadIsFree());
 
         async Task<IReadOnlyList<WorkerEntry>?> OrderedAsync(IEnumerable<string> names)
         {
