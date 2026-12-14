@@ -6,6 +6,7 @@ using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
 using Capataz.Core.Streaming;
 using Capataz.Core.Workers;
+using Capataz.Core.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -32,7 +33,8 @@ public sealed class DirectAnswerer(
     IWorkerHealth? health = null,
     IBudgetGuard? budget = null,
     SharedWorktreePool? pool = null,
-    ProcessSlots? slots = null)
+    ProcessSlots? slots = null,
+    IWorkspaceStore? workspaces = null)
 {
     /// <summary>The subtask id of the run in the job's events.</summary>
     public const string SubtaskId = "answer";
@@ -43,6 +45,17 @@ public sealed class DirectAnswerer(
     public const string RepoChangedReason = "o repositório mudou durante a resposta";
 
     private readonly GitClient _git = new();
+    private readonly IWorkspaceStore? _workspaces = workspaces;
+
+    private async Task<string?> BuildProjectContextAsync(string workspaceId, string repoPath, CancellationToken ct)
+    {
+        if (_workspaces is null)
+            return null;
+        var detail = await _workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false);
+        if (detail is null)
+            return null;
+        return await WorkspaceContextBuilder.BuildAsync(detail, repoPath, WorkspaceContextBuilder.DefaultMaxChars, ct).ConfigureAwait(false);
+    }
 
     private sealed record Snapshot(string Head, string Status);
 
@@ -83,7 +96,7 @@ public sealed class DirectAnswerer(
         var subtask = new Subtask(SubtaskId, "Answer the question", work.Prompt, [], [], "answered", worker.Name);
         var prompt = SubtaskPrompt.Build(new SubtaskRunRequest(
             jobId, subtask, job.RepoPath, work.Prompt, job.BaseRef, job.BaseCommit, "", [], null, timeout,
-            Question: true, RepoMap: await repoMap().ConfigureAwait(false), Context: context));
+            Question: true, RepoMap: await repoMap().ConfigureAwait(false), Context: context, ProjectContext: job.WorkspaceId is not null ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, ct).ConfigureAwait(false) : null));
         var before = await SnapshotAsync(job.RepoPath, ct).ConfigureAwait(false);
 
         // The same events as a subtask, so usage, history, conversation and route are read as usual.

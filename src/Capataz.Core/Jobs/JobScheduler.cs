@@ -4,6 +4,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 using Capataz.Core.Routing;
 using Capataz.Core.Workers;
+using Capataz.Core.Workspaces;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
@@ -27,7 +28,7 @@ public sealed class JobScheduler(
     IWorkerCatalog? catalog = null, IWorkerHealth? health = null, WorktreeManager? worktrees = null,
     IOptions<CapatazOptions>? options = null, IQuotaReservations? reservations = null,
     IScout? scout = null, IDiffCritic? waveCritic = null, WaveVerifier? waveVerifier = null, IQuotaWeights? quotaWeights = null,
-    IRouteSelector? selector = null, IRouteShadowSink? shadowSink = null)
+    IRouteSelector? selector = null, IRouteShadowSink? shadowSink = null, IWorkspaceStore? workspaces = null)
 {
     private readonly IRouteSelector? _selector = selector;
     private readonly IRouteShadowSink? _shadowSink = shadowSink;
@@ -37,6 +38,7 @@ public sealed class JobScheduler(
     private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, budget: budget);
     private readonly CapatazOptions _options = options?.Value ?? new CapatazOptions();
     private readonly ContextRoutingOptions _context = options?.Value.ContextRouting ?? new ContextRoutingOptions();
+    private readonly IWorkspaceStore? _workspaces = workspaces;
 
     /// <param name="alreadySucceeded">Subtasks of a resumed job that finished before the interruption; they are not run again.</param>
     /// <param name="context">The earlier conversation of the thread, given to every subtask; null for a first job.</param>
@@ -146,6 +148,10 @@ public sealed class JobScheduler(
                     if (!s.DependsOn.All(succeeded.Contains) || !WavesCleared(id))
                         continue;
                     pending.Remove(id);
+                    var projectContext = job.WorkspaceId is not null && _workspaces is not null
+                        ? await WorkspaceContextBuilder.BuildAsync(
+                            (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath, WorkspaceContextBuilder.DefaultMaxChars, ct).ConfigureAwait(false)
+                        : null;
                     var request = new SubtaskRunRequest(
                         jobId, s, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
                         branchOf[id],
@@ -159,7 +165,8 @@ public sealed class JobScheduler(
                         WholeJob: plan.Subtasks.Count == 1,
                         ReproTest: job.ReproTest,
                         Memory: memory,
-                        DependencyReports: DependencyReportsFor(s, byId, reports));
+                        DependencyReports: DependencyReportsFor(s, byId, reports),
+                        ProjectContext: projectContext);
                     var count = plan.Subtasks.Count;
                     running[StartAsync(request, job, () => count, repoMap, ct)] = id;
                 }
@@ -221,12 +228,16 @@ public sealed class JobScheduler(
     /// <param name="subtask">The subtask to run, already with the text of the issues it cites.</param>
     /// <param name="streamed">The subtask as the stream gave it, compared with the final plan.</param>
     /// <param name="subtaskCount">Subtasks known so far; the final plan updates it.</param>
-    public EarlySubtask StartEarly(
+    public async Task<EarlySubtask> StartEarly(
         string jobId, Subtask subtask, Subtask streamed, JobCreated job, int timeoutSeconds, int attempt, long elapsedMs,
         int subtaskCount, CancellationToken ct, string? context = null, string? memory = null)
     {
         var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var handle = new EarlySubtask(streamed, attempt, elapsedMs, cts, subtaskCount);
+        var projectContext = job.WorkspaceId is not null && _workspaces is not null
+            ? await WorkspaceContextBuilder.BuildAsync(
+                (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath, WorkspaceContextBuilder.DefaultMaxChars, ct).ConfigureAwait(false)
+            : null;
         var request = new SubtaskRunRequest(
             jobId, subtask, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
             BranchName(jobId, subtask.Id),
@@ -238,7 +249,8 @@ public sealed class JobScheduler(
             Context: context,
             WholeJob: false,
             ReproTest: job.ReproTest,
-            Memory: memory);
+            Memory: memory,
+            ProjectContext: projectContext);
         handle.Run = StartAsync(request, job, () => handle.SubtaskCount, null, cts.Token);
         return handle;
     }

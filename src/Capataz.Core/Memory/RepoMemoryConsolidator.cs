@@ -133,10 +133,10 @@ public sealed class RepoMemoryConsolidator(
         }
 
         if (negative is { } n)
-            items.Add(new RepoMemoryItem(repoKey, "negative", n.Text, n.Files, jobId, now, expires, null));
+            items.Add(new RepoMemoryItem(repoKey, "negative", n.Text, n.Files, jobId, now, expires, created.WorkspaceId));
 
         if (fixedBy is not null && !string.IsNullOrWhiteSpace(positiveText))
-            items.Add(new RepoMemoryItem(repoKey, "positive", positiveText, positiveFiles, jobId, now, expires, null));
+            items.Add(new RepoMemoryItem(repoKey, "positive", positiveText, positiveFiles, jobId, now, expires, created.WorkspaceId));
 
         foreach (var item in items)
             await memory.AddAsync(item, ct).ConfigureAwait(false);

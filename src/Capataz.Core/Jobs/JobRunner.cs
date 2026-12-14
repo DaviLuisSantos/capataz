@@ -323,7 +323,7 @@ public sealed class JobRunner(
                 var subtask = await WithCitedIssuesAsync(job, streamed, ct).ConfigureAwait(false);
                 await AppendAsync(jobId, JobEventTypes.PlanEarlyDispatched, new EarlySubtaskDispatched(attempt, streamed, elapsedMs))
                     .ConfigureAwait(false);
-                live.Add(scheduler.StartEarly(
+                live.Add(await scheduler.StartEarly(
                     jobId, subtask, streamed, job, options.Value.SubtaskTimeoutSeconds, attempt, elapsedMs, known, ct,
                     context, memoryBlock));
             }
