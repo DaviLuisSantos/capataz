@@ -4,6 +4,7 @@ import {
   CMDS, activeProject, checkRemote, drafts, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList,
   workers, type QueuedPrompt,
 } from './store';
+import { workspaces } from './workspaces';
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
 import { Icon, MenuPill, startPointerResize } from './ui';
 
@@ -176,11 +177,24 @@ export function Composer({
             <MenuPill label="Projeto desta sessão" value={projectPath ?? ''} placeholder="Escolher projeto…"
               options={[
                 ...projectList.value.map((p) => ({ value: p.path, label: p.name })),
+                ...workspaces.value.map((ws) => ({ value: `workspace:${ws.workspace.id}`, label: `${ws.workspace.name} (Projeto)` })),
                 { value: '__add', label: '+ Adicionar pasta…' },
               ]}
               onChange={(v) => {
                 if (v === '__add') openPicker(onPickProject);
-                else onPickProject(v);
+                else if (v?.startsWith('workspace:')) {
+                  const wsId = v.slice('workspace:'.length);
+                  const ws = workspaces.value.find(w => w.workspace.id === wsId);
+                  if (ws) {
+                    const draft = drafts.value[k];
+                    if (draft) {
+                      drafts.value = { ...drafts.value, [k]: { ...draft, workspaceId: wsId, projectPath: ws.workspace.repoPath ?? null } };
+                    }
+                    onPickProject(ws.workspace.repoPath ?? '');
+                  }
+                } else {
+                  onPickProject(v);
+                }
               }} />
           )}
           <Choice label="Modo do pedido" value={mode} onChange={onMode}

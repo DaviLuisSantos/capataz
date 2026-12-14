@@ -10,6 +10,12 @@ import {
   projectInfo, promotePane, queuePrompt, queuedPrompts, refreshJob, resumeJob, sendPrompt, setDraftText, setPaneMode, setPanePlan,
   setInspectorWidth, setPaneOptions, setPaneWorker, steerJob, syncJobBase, threadOfKey, toggleMaximize, unread, CMDS,
 } from './store';
+import {
+  workspaces,
+  threadMetaMap,
+  openWorkspaceHub,
+  splitThread,
+} from './workspaces';
 import { announce } from './store';
 import { mergeText } from './derive';
 import type { ModeChoice, PlanChoice, Thread } from './types';
@@ -78,7 +84,7 @@ export function Pane({ k }: { k: string }) {
     };
   };
 
-  const run = (name: string, arg: string) => {
+  const run = async (name: string, arg: string) => {
     if (!CMDS.some((c) => c.name === name)) { setError(`Comando desconhecido: /${name}. Digite / para ver a lista.`); return; }
     const noRun = () => setError('Não há pedido rodando nesta sessão.');
     const delivered = last && last.status === 'completed' && last.integrationBranch && !isDiscarded(last.id);
@@ -142,6 +148,21 @@ export function Pane({ k }: { k: string }) {
       case 'descartar':
         if (!delivered || !last) { setError('O último pedido desta sessão não tem branches para descartar.'); return; }
         reset(); { const id = last.id; dialog.value = { text: 'Apagar as branches deste pedido? Isso não mexe na sua branch.', okLabel: 'Apagar', danger: true, onOk: () => discardJob(id).catch(fail) }; } return;
+      case 'separar':
+        if (!delivered || !last) { setError('Apenas sessões concluídas podem ser separadas.'); return; }
+        reset();
+        const seed = await splitThread(last.id);
+        if (seed) {
+          newSession(seed.repoPath ?? undefined, {
+            workspaceId: seed.workspaceId ?? undefined,
+            baseRef: seed.suggestedBaseRef ?? undefined,
+            initialPrompt: seed.summaryCheckpoint || undefined,
+          });
+          setNote('Nova sessão criada com o resumo do contexto.');
+        } else {
+          setError('Não foi possível separar a sessão.');
+        }
+        return;
     }
   };
 
@@ -175,6 +196,12 @@ export function Pane({ k }: { k: string }) {
   const att = thread ? attentionMap.value[thread.rootId] : 'idle';
   const ringTone = !isFocus ? (unreadTone ?? (att === 'needs_attention' ? 'warn' : att === 'ready_merge' ? 'ok' : null)) : null;
   const single = panes.value.length === 1;
+
+  // Thread metadata for project badge and moved-from warning
+  const threadMeta = thread ? threadMetaMap.value[thread.rootId] : null;
+  const workspaceName = threadMeta?.workspaceId ? workspaces.value.find(w => w.workspace.id === threadMeta.workspaceId)?.workspace.name : null;
+  const movedFromName = threadMeta?.movedFromWorkspaceId ? workspaces.value.find(w => w.workspace.id === threadMeta.movedFromWorkspaceId)?.workspace.name : null;
+
   const startInspResize = (e: PointerEvent) => {
     startPointerResize(e, {
       axis: 'x', invert: true, initial: inspectorWidth.value, min: 280, max: 520,
@@ -195,6 +222,19 @@ export function Pane({ k }: { k: string }) {
         <Dot tone={st?.tone ?? 'muted'} />
         {!single && <h2 title={thread?.jobs[0].prompt}>{title}</h2>}
         {!single && projectPath && <span class="pane-proj">{baseName(projectPath)}</span>}
+        {/* Project badge */}
+        {workspaceName && !single && (
+          <button type="button" class="pane-proj-badge" title="Abrir projeto" aria-label={`Abrir projeto ${workspaceName}`}
+            onClick={() => { openWorkspaceHub(threadMeta?.workspaceId ?? null); }}>
+            <Icon name="folderPlus" size={11} /> {workspaceName}
+          </button>
+        )}
+        {/* Moved-from warning */}
+        {movedFromName && !single && (
+          <span class="pane-moved-from" title={`Esta sessão foi movida de ${movedFromName}`}>
+            <Icon name="move" size={11} /> Movida de {movedFromName}
+          </span>
+        )}
         <span class="grow" />
         {st && <Chip tone={st.tone}>{st.text}{live && last ? <> · <Elapsed since={last.createdAt} /></> : null}</Chip>}
         {thread && <Chip>{usd4(costAll)}</Chip>}

@@ -8,8 +8,17 @@ import {
   closeProjectPanel, createGroup, cycleTheme, deleteGroup, dialog, ensureProject, escalatedFrom, focused, groupOf, groups, health, isMerged,
   liveSummary, moveToGroup, newSession, notifyEnabled, openPicker, openSession, paletteOpen, panes, projectInfo,
   projectList, projectPanel, renameGroup, saveCommands, statsOpen, theme, toggleNotify, toggleProjectPanel, unread, type ProjectEntry,
+  threads,
 } from './store';
-import type { AttentionKind, HealthInfo, Thread } from './types';
+import {
+  threadMetaMap,
+  threadDisplayTitle,
+  patchThreadMeta,
+  splitThread,
+  workspaces,
+  openWorkspaceHub,
+} from './workspaces';
+import type { AttentionKind, HealthInfo, Thread, ThreadMetadata, WorkspaceSummary } from './types';
 import { Dot, Icon } from './ui';
 
 const GB = 1073741824;
@@ -81,43 +90,15 @@ const dropTarget = (name: string) => ({
   },
 });
 
-function ThreadRow({ t }: { t: Thread }) {
-  const last = liveSummary(t.last);
-  const st = statusOf(last, !!escalatedFrom.value[last.id]);
-  const screenOpen = statsOpen.value || boardOpen.value || settingsOpen.value;
-  const visible = panes.value.includes(t.rootId);
-  const sel = !screenOpen && focused.value === t.rootId;
-  const canAdd = !visible && panes.value.length < MAX_PANES;
-  const att = attentionMap.value[t.rootId];
-  const unreadTone = unread.value[t.rootId];
-  const merged = isMerged(last.id);
-
-  return (
-    <div class={`thread-row${visible ? ' vis' : ''}${sel ? ' sel' : ''}${unreadTone ? ' unread' : ''}`}>
-      <button
-        type="button"
-        class="thread"
-        title={`${t.jobs[0].prompt}\n${st.text}`}
-        aria-current={sel ? 'true' : undefined}
-        onClick={(e) => { openSession(t.rootId, e.shiftKey || e.ctrlKey || e.metaKey); sideOpen.value = false; }}
-      >
-        <Dot tone={unreadTone ?? st.tone} />
-        <span class="thread-text">{clip(t.jobs[0].prompt, 60)}</span>
-        {att === 'ready_merge' && <span class="t-badge ok">merge</span>}
-        {att === 'needs_attention' && <span class="t-badge warn">!</span>}
-        {merged && <span class="t-badge muted">ok</span>}
-        <small>{whenShort(t.last.createdAt)}</small>
-      </button>
-      {canAdd && (
-        <button type="button" class="icon-btn thread-add" title="Abrir no grid"
-          aria-label={`Abrir ${clip(t.jobs[0].prompt, 40)} no grid`}
-          onClick={() => { addToGrid(t.rootId); sideOpen.value = false; }}>
-          <Icon name="layoutGrid" size={13} />
-        </button>
-      )}
-    </div>
-  );
-}
+// Workspace drag-and-drop state
+const draggingThread = signal<string | null>(null); // rootJobId
+const overWorkspace = signal<string | null>(null); // workspaceId
+const hoverTimer = signal<number | null>(null);
+const endThreadDrag = () => {
+  draggingThread.value = null;
+  overWorkspace.value = null;
+  if (hoverTimer.value) { clearTimeout(hoverTimer.value); hoverTimer.value = null; }
+};
 
 function CommandsEditor({ path, onDone }: { path: string; onDone: () => void }) {
   const info = projectInfo(path);
@@ -200,6 +181,208 @@ function GroupChooser({ path, onDone }: { path: string; onDone: () => void }) {
   );
 }
 
+// ---- Workspace (Project) section components ----
+
+// Thread row with drag-and-drop and context menu
+function ThreadRow({ t, meta }: { t: Thread; meta: ThreadMetadata }) {
+  const last = liveSummary(t.last);
+  const st = statusOf(last, !!escalatedFrom.value[last.id]);
+  const screenOpen = statsOpen.value || boardOpen.value || settingsOpen.value;
+  const visible = panes.value.includes(t.rootId);
+  const sel = !screenOpen && focused.value === t.rootId;
+  const canAdd = !visible && panes.value.length < MAX_PANES;
+  const att = attentionMap.value[t.rootId];
+  const unreadTone = unread.value[t.rootId];
+  const merged = isMerged(last.id);
+  const isPinned = meta.pinned;
+  const isArchived = meta.archived;
+  const movedFrom = meta.movedFromWorkspaceId;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState(meta.title ?? '');
+
+  const threadDragHandlers = {
+    onDragStart: (e: DragEvent) => {
+      e.dataTransfer?.setData('text/plain', t.rootId);
+      draggingThread.value = t.rootId;
+      e.dataTransfer!.effectAllowed = 'move';
+    },
+    onDragEnd: endThreadDrag,
+  };
+
+  const handleRename = async () => {
+    if (!renameValue.trim()) return;
+    await patchThreadMeta(t.rootId, { title: renameValue.trim() });
+    setRenaming(false);
+  };
+
+  const handlePin = async () => {
+    await patchThreadMeta(t.rootId, { pinned: !isPinned });
+  };
+
+  const handleArchive = async () => {
+    await patchThreadMeta(t.rootId, { archived: !isArchived });
+  };
+
+  const handleRemoveFromProject = async () => {
+    await patchThreadMeta(t.rootId, { clearWorkspace: true });
+  };
+
+  const handleSplit = async () => {
+    const seed = await splitThread(t.rootId);
+    if (seed) {
+      newSession(seed.repoPath ?? undefined, {
+        workspaceId: seed.workspaceId ?? undefined,
+        baseRef: seed.suggestedBaseRef ?? undefined,
+        initialPrompt: seed.summaryCheckpoint || undefined,
+      });
+    }
+  };
+
+  const handleMoveToWorkspace = async (workspaceId: string | null) => {
+    if (workspaceId) {
+      await patchThreadMeta(t.rootId, { workspaceId });
+    } else {
+      await patchThreadMeta(t.rootId, { clearWorkspace: true });
+    }
+    setMenuOpen(false);
+  };
+
+  const title = threadDisplayTitle(t);
+
+  return (
+    <div class={`thread-row${visible ? ' vis' : ''}${sel ? ' sel' : ''}${unreadTone ? ' unread' : ''}${isPinned ? ' pinned' : ''}${isArchived ? ' archived' : ''}`}
+         draggable={true} {...threadDragHandlers}
+         onDragOver={(e) => { e.preventDefault(); e.dataTransfer!.dropEffect = 'move'; }}
+         onDragEnter={(e) => { e.preventDefault(); }}
+         onDragLeave={(e) => { e.preventDefault(); }}
+    >
+      <button
+        type="button"
+        class="thread"
+        title={`${t.jobs[0].prompt}\n${st.text}`}
+        aria-current={sel ? 'true' : undefined}
+        onClick={(e) => { openSession(t.rootId, e.shiftKey || e.ctrlKey || e.metaKey); sideOpen.value = false; }}
+      >
+        <Dot tone={unreadTone ?? st.tone} />
+        <span class="thread-text">{title}</span>
+        {movedFrom && <span class="hub-moved-from" title={`Movida de ${movedFrom}`}>← {movedFrom.slice(0, 8)}</span>}
+        {att === 'ready_merge' && <span class="t-badge ok">merge</span>}
+        {att === 'needs_attention' && <span class="t-badge warn">!</span>}
+        {merged && <span class="t-badge muted">ok</span>}
+        <small>{whenShort(t.last.createdAt)}</small>
+      </button>
+      {canAdd && (
+        <button type="button" class="icon-btn thread-add" title="Abrir no grid"
+          aria-label={`Abrir ${clip(t.jobs[0].prompt, 40)} no grid`}
+          onClick={() => { addToGrid(t.rootId); sideOpen.value = false; }}>
+          <Icon name="layoutGrid" size={13} />
+        </button>
+      )}
+      {/* Context menu */}
+      <div class="thread-menu-trigger" onClick={(e) => { e.stopPropagation(); setMenuOpen(!menuOpen); }}>
+        <Icon name="menu" size={14} />
+      </div>
+      {menuOpen && (
+        <div class="thread-menu" role="menu">
+          {renaming ? (
+            <form class="name-form" onSubmit={(e) => { e.preventDefault(); handleRename(); }}>
+              <input class="field" value={renameValue} placeholder="Título da sessão" aria-label="Título da sessão" maxLength={120} autoFocus
+                onInput={(e) => setRenameValue(e.currentTarget.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setRenaming(false); } }} />
+              <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
+              <button type="button" class="btn btn-sm" onClick={() => setRenaming(false)}>Cancelar</button>
+            </form>
+          ) : (
+            <>
+              <div role="menuitem" onClick={() => { setRenameValue(meta.title ?? ''); setRenaming(true); }}>Renomear</div>
+              <div role="menuitem" onClick={() => handleMoveToWorkspace(null)}>Mover para Sessões soltas</div>
+              {workspaces.value.map(ws => (
+                <div key={ws.workspace.id} role="menuitem" onClick={() => handleMoveToWorkspace(ws.workspace.id)}>
+                  Mover para: {ws.workspace.name}
+                </div>
+              ))}
+              <div role="menuitem" onClick={handlePin}>
+                {isPinned ? 'Desafixar' : 'Fixar'}
+              </div>
+              <div role="menuitem" onClick={handleArchive}>
+                {isArchived ? 'Desarquivar' : 'Arquivar'}
+              </div>
+              <div role="menuitem" onClick={handleRemoveFromProject}>Remover do projeto</div>
+              <div role="menuitem" onClick={() => { handleSplit(); setMenuOpen(false); }}>Separar sessão</div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Workspace item in the Projects section
+function WorkspaceItem({ ws, searching = false }: { ws: WorkspaceSummary; searching?: boolean }) {
+  const savedCollapsed = collapsed.value[ws.workspace.id];
+  const defaultOpen = ws.activeThreads > 0;
+  const open = searching || !(savedCollapsed ?? !defaultOpen);
+
+  // Get sessions for this workspace
+  const sessions = Object.entries(threadMetaMap.value)
+    .filter(([, meta]) => meta.workspaceId === ws.workspace.id && (!meta.archived || searching))
+    .map(([rootId, meta]) => {
+      const thread = threads.value.find(t => t.rootId === rootId);
+      return thread ? { thread, meta } : null;
+    })
+    .filter((x): x is { thread: Thread; meta: ThreadMetadata } => x !== null)
+    .sort((a, b) => {
+      if (a.meta.pinned !== b.meta.pinned) return b.meta.pinned ? 1 : -1;
+      return new Date(b.meta.updatedAt).getTime() - new Date(a.meta.updatedAt).getTime();
+    });
+
+  return (
+    <div class="workspace-item">
+      <div class={`workspace-row${overWorkspace.value === ws.workspace.id ? ' drop' : ''}`} draggable={false}
+           onDragOver={(e) => {
+             if (draggingThread.value) { e.preventDefault(); overWorkspace.value = ws.workspace.id; }
+           }}
+           onDragLeave={(e) => {
+             if (overWorkspace.value === ws.workspace.id && !(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) overWorkspace.value = null;
+           }}
+           onDrop={(e) => {
+             if (draggingThread.value) {
+               e.preventDefault();
+               patchThreadMeta(draggingThread.value, { workspaceId: ws.workspace.id });
+               endThreadDrag();
+             }
+           }}
+      >
+        <button type="button" class="workspace-main" aria-expanded={open}
+          title={ws.workspace.name}
+          onClick={() => { openWorkspaceHub(ws.workspace.id); sideOpen.value = false; }}>
+          <span class={`chev${open ? ' open' : ''}`}><Icon name="chevron" size={14} /></span>
+          <Icon name="folderPlus" size={14} />
+          <span class="workspace-name">{ws.workspace.name}</span>
+          <span class="count">{ws.activeThreads}</span>
+          {ws.workspace.memoryMode === 'project_only' && <span class="badge-pill t-warn">isolado</span>}
+        </button>
+        <span class="side-actions">
+          <button type="button" class="icon-btn" title="Nova sessão neste projeto" aria-label={`Nova sessão em ${ws.workspace.name}`}
+            onClick={(e) => { e.stopPropagation(); activeProject.value = ws.workspace.repoPath ?? ''; newSession(ws.workspace.repoPath ?? undefined, { workspaceId: ws.workspace.id }); sideOpen.value = false; }}>
+            <Icon name="plus" size={14} />
+          </button>
+        </span>
+      </div>
+      {open && (
+        <div class="workspace-body">
+          {sessions.length === 0 ? (
+            <p class="thread-empty">Sem sessões.</p>
+          ) : (
+            sessions.map(({ thread, meta }) => <ThreadRow key={thread.rootId} t={thread} meta={meta} />)
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ProjectItem({ p, searching = false }: { p: ProjectEntry; searching?: boolean }) {
   const savedCollapsed = collapsed.value[p.path];
   const active = activeProject.value === p.path;
@@ -236,7 +419,10 @@ function ProjectItem({ p, searching = false }: { p: ProjectEntry; searching?: bo
       </div>
       {shown === 'commands' && <CommandsEditor path={p.path} onDone={() => closeProjectPanel()} />}
       {shown === 'group' && groups.value && <GroupChooser path={p.path} onDone={() => closeProjectPanel()} />}
-      {open && p.threads.map((t) => <ThreadRow key={t.rootId} t={t} />)}
+      {open && p.threads.map((t) => {
+        const meta = threadMetaMap.value[t.rootId];
+        return <ThreadRow key={t.rootId} t={t} meta={meta ?? { rootJobId: t.rootId, workspaceId: null, title: null, pinned: false, archived: false, movedFromWorkspaceId: null, summaryCheckpoint: null, createdAt: t.last.createdAt, updatedAt: t.last.createdAt }} />;
+      })}
       {open && p.threads.length === 0 && <p class="thread-empty">Sem sessões.</p>}
     </div>
   );
@@ -365,14 +551,26 @@ export function Sidebar() {
       })
       .filter((p): p is ProjectEntry => p !== null)
     : projectList.value;
+
+  // Filter out threads that belong to workspaces or are archived from loose sessions
+  const loose = list.map(p => ({
+    ...p,
+    threads: p.threads.filter(t => {
+      const meta = threadMetaMap.value[t.rootId];
+      return !meta?.workspaceId && !meta?.archived;
+    })
+  })).filter(p => p.threads.length > 0 || words.length === 0);
+
   const sections = (groups.value ?? []).map((g) => {
     const keys = new Set(g.projects.map(norm));
     return { name: g.name, items: list.filter((p) => keys.has(norm(p.path))) };
   }).filter((s) => !words.length || s.items.length > 0);
-  const loose = list.filter((p) => !groupOf(p.path));
   const draggingGrouped = !!dragging.value && !!groupOf(dragging.value);
   const att = attentionThreads.value;
   const attBadge = att.needsAttention.length + att.readyMerge.length;
+
+  // Workspaces for the Projects section
+  const workspaceSummaries = workspaces.value.filter(ws => !ws.workspace.archivedAt);
 
   return (
     <aside class={`side${sideOpen.value ? ' open' : ''}`} aria-label="Projetos e sessões">
@@ -399,8 +597,27 @@ export function Sidebar() {
           onInput={(e) => setQuery(e.currentTarget.value)} />
       </div>
 
+      {/* Projects (Workspaces) section */}
       <div class="side-head">
         <span>Projetos</span>
+        <span class="side-actions">
+          <button type="button" class="icon-btn" title="Novo projeto" aria-label="Novo projeto"
+            onClick={() => { openWorkspaceHub(null); sideOpen.value = false; paletteOpen.value = true; }}>
+            <Icon name="folderPlus" />
+          </button>
+        </span>
+      </div>
+
+      <nav class="workspaces" aria-label="Projetos (Workspaces)">
+        {workspaceSummaries.length === 0 && (
+          <p class="side-empty">Nenhum projeto ainda. Use Ctrl+K → Novo projeto para criar.</p>
+        )}
+        {workspaceSummaries.map(ws => <WorkspaceItem key={ws.workspace.id} ws={ws} searching={words.length > 0} />)}
+      </nav>
+
+      {/* Repositories / Loose sessions section */}
+      <div class="side-head">
+        <span>Sessões soltas</span>
         <span class="side-actions">
           {groups.value && (
             <button type="button" class="icon-btn" title="Novo grupo" aria-label="Novo grupo" aria-expanded={adding}
@@ -411,8 +628,8 @@ export function Sidebar() {
       </div>
       {adding && <NameForm label="Nome do grupo" onSave={createGroup} onDone={() => setAdding(false)} />}
 
-      <nav class="projects" aria-label="Projetos">
-        {list.length === 0 && sections.length === 0 && (
+      <nav class="projects" aria-label="Projetos (repositórios)">
+        {loose.length === 0 && sections.length === 0 && (
           <p class="side-empty">{words.length ? 'Nenhum projeto ou sessão encontrada.' : 'Nenhum projeto ainda. Adicione uma pasta com o +.'}</p>
         )}
         {sections.map((s) => <GroupSection key={s.name} name={s.name} items={s.items} searching={words.length > 0} />)}
