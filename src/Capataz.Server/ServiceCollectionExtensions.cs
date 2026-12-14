@@ -11,6 +11,7 @@ using Capataz.Core.Projects;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
+using Capataz.Core.Workspaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -153,6 +154,8 @@ public static class ServiceCollectionExtensions
             Mergiraf = WorktreeManager.ResolveMergiraf(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Mergiraf),
         });
         services.AddSingleton<IRepoMemoryStore, SqliteRepoMemoryStore>();
+        services.AddSingleton<IWorkspaceStore, SqliteWorkspaceStore>();
+        services.AddSingleton<IThreadMetadataStore, SqliteThreadMetadataStore>();
         services.AddSingleton<IOllamaClient>(sp => new OllamaClient(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
             time: sp.GetService<TimeProvider>()));
@@ -297,7 +300,21 @@ public static class ServiceCollectionExtensions
         // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));
         services.AddSingleton<IJobEscalator, JobEscalator>();
-        services.AddSingleton<DirectAnswerer>();
+        services.AddSingleton<DirectAnswerer>(sp => new DirectAnswerer(
+            sp.GetRequiredService<IEventStore>(),
+            sp.GetRequiredService<TaskEventHub>(),
+            sp.GetRequiredService<WorkerRegistry>(),
+            sp.GetRequiredService<IWorkerCatalog>(),
+            sp.GetRequiredService<IModelPolicy>(),
+            sp.GetRequiredService<DataPaths>(),
+            sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<ILogger<DirectAnswerer>>(),
+            sp.GetService<IWorkerHealth>(),
+            sp.GetService<IBudgetGuard>(),
+            sp.GetService<SharedWorktreePool>(),
+            sp.GetService<ProcessSlots>(),
+            sp.GetService<IWorkspaceStore>()));
         services.AddSingleton<GitSyncer>();
         services.AddSingleton(sp => new DiffCritic(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
@@ -393,7 +410,24 @@ public static class ServiceCollectionExtensions
             sp.GetService<IGeminiClient>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.OpenRouter.RouterModel,
             sp.GetService<IOpenRouterClient>()));
-        services.AddSingleton<JobService>();
+        services.AddSingleton<JobService>(sp => new JobService(
+            sp.GetRequiredService<IEventStore>(),
+            sp.GetRequiredService<WorktreeManager>(),
+            sp.GetRequiredService<WorkerRegistry>(),
+            sp.GetRequiredService<IWorkerCatalog>(),
+            sp.GetRequiredService<JobRunnerHost>(),
+            sp.GetService<IOptions<CapatazOptions>>(),
+            sp.GetService<Capataz.Core.Jobs.IRouter>(),
+            sp.GetService<RemoteChecker>(),
+            sp.GetService<IssueReader>(),
+            sp.GetService<IRouteSignals>(),
+            sp.GetService<ProjectStore>(),
+            sp.GetService<BanditAdvisor>(),
+            sp.GetService<TimeProvider>(),
+            sp.GetService<JobAdmission>(),
+            sp.GetService<IApprovedJobs>(),
+            sp.GetService<IWorkspaceStore>(),
+            sp.GetService<IThreadMetadataStore>()));
         services.AddSingleton(sp => new AdvisorService(
             sp.GetRequiredService<IEventStore>(), sp.GetRequiredService<IOptions<CapatazOptions>>(),
             sp.GetService<IBudgetGuard>(), sp.GetRequiredService<RateLimitTelemetry>()));
