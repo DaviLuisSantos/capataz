@@ -102,8 +102,8 @@ public class WorkspaceMemoryTests
             // Add memories for ws2
             await memStore.AddAsync(new RepoMemoryItem(repoKey, "positive", "ws2 lesson 1", ["file2.cs"], "job2", now, now.AddDays(30), ws2.Workspace.Id), CancellationToken.None);
 
-            // Add global memories (no workspace)
-            await memStore.AddAsync(new RepoMemoryItem(repoKey, "positive", "global lesson", ["file1.cs"], "job3", now, now.AddDays(30), null), CancellationToken.None);
+            // Add global memories (no workspace) - include both files so both queries match
+            await memStore.AddAsync(new RepoMemoryItem(repoKey, "positive", "global lesson", ["file1.cs", "file2.cs"], "job3", now, now.AddDays(30), null), CancellationToken.None);
 
             // Query with inherit mode for ws1
             var results = await memStore.RelevantAsync(repoKey, "test", ["file1.cs"], 10, now.AddDays(1), ws1.Workspace.Id, WorkspaceMemoryModes.Inherit, CancellationToken.None);
