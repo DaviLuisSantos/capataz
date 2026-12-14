@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { clip, dur, plural, tokensLabel, upstreamLabel, usd4, workerShort } from './fmt';
 import {
-  CMDS, activeProject, checkRemote, drafts, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList,
+  CMDS, activeProject, checkRemote, drafts, ensureProject, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList,
   workers, type QueuedPrompt,
 } from './store';
 import { workspaces } from './workspaces';
@@ -173,30 +173,51 @@ export function Composer({
           <div class="composer-controls">
           {thread ? (
             <span class="pill" title={projectPath ?? ''}><Icon name="folder" size={13} /> {info?.name ?? projectPath?.split(/[\\/]/).pop()}</span>
-          ) : (
-            <MenuPill label="Projeto desta sessão" value={projectPath ?? ''} placeholder="Escolher projeto…"
+          ) : (() => {
+            const draft = isDraft(k) ? drafts.value[k] : null;
+            const selectedVal = draft?.workspaceId ? `workspace:${draft.workspaceId}` : (projectPath ?? '');
+            return (
+            <MenuPill label="Projeto desta sessão" value={selectedVal} placeholder="Escolher projeto…"
               options={[
                 ...projectList.value.map((p) => ({ value: p.path, label: p.name })),
                 ...workspaces.value.map((ws) => ({ value: `workspace:${ws.workspace.id}`, label: `${ws.workspace.name} (Projeto)` })),
                 { value: '__add', label: '+ Adicionar pasta…' },
               ]}
               onChange={(v) => {
-                if (v === '__add') openPicker(onPickProject);
+                if (v === '__add') openPicker((p) => {
+                  const cur = drafts.value[k];
+                  if (cur) drafts.value = { ...drafts.value, [k]: { ...cur, workspaceId: null, projectPath: p } };
+                  onPickProject(p);
+                });
                 else if (v?.startsWith('workspace:')) {
                   const wsId = v.slice('workspace:'.length);
                   const ws = workspaces.value.find(w => w.workspace.id === wsId);
                   if (ws) {
-                    const draft = drafts.value[k];
-                    if (draft) {
-                      drafts.value = { ...drafts.value, [k]: { ...draft, workspaceId: wsId, projectPath: ws.workspace.repoPath ?? null } };
+                    const cur = drafts.value[k];
+                    if (cur) {
+                      drafts.value = {
+                        ...drafts.value,
+                        [k]: {
+                          ...cur,
+                          workspaceId: wsId,
+                          projectPath: ws.workspace.repoPath ?? null,
+                          baseRef: ws.workspace.defaultBaseRef ?? cur.baseRef ?? null,
+                        },
+                      };
                     }
-                    onPickProject(ws.workspace.repoPath ?? '');
+                    if (ws.workspace.repoPath) {
+                      activeProject.value = ws.workspace.repoPath;
+                      ensureProject(ws.workspace.repoPath);
+                    }
                   }
                 } else {
+                  const cur = drafts.value[k];
+                  if (cur) drafts.value = { ...drafts.value, [k]: { ...cur, workspaceId: null, projectPath: v } };
                   onPickProject(v);
                 }
               }} />
-          )}
+            );
+          })()}
           <Choice label="Modo do pedido" value={mode} onChange={onMode}
             title={mode === 'read' ? 'Só responde, sem alterar arquivos' : mode === 'change' ? 'O pedido altera arquivos' : 'O Capataz decide se o pedido só lê ou altera'}
             options={[['auto', 'modo: auto', 'O Capataz decide se só lê ou altera'], ['read', 'só leitura', 'Sem alterar arquivos'], ['change', 'alterar', 'O pedido altera arquivos']]} />

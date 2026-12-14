@@ -27,7 +27,7 @@ import type {
   InstructionsMode,
 } from './types';
 import { Icon } from './ui';
-import { newSession, openPicker } from './store';
+import { focused, newSession, openPicker, sendPrompt } from './store';
 
 const WORKSPACE_HASH_PREFIX = '#/projeto/';
 
@@ -428,16 +428,17 @@ export function WorkspaceHub({ id }: { id: string }) {
 
   const handleNewSession = async () => {
     if (!detail) return;
+    const promptText = composerText.trim();
     newSession(detail.workspace.repoPath ?? undefined, {
       workspaceId: id,
       baseRef: detail.workspace.defaultBaseRef ?? undefined,
-      initialPrompt: composerText.trim() || undefined,
+      initialPrompt: promptText || undefined,
     });
-    if (composerText.trim()) {
-      // sendPrompt will be called by the pane
-    }
+    openWorkspaceHub(null);
     setComposerText('');
-    setSuccess('Nova sessão criada no projeto.');
+    if (promptText) {
+      sendPrompt(focused.value, promptText, 'auto').catch((e) => setError((e as Error).message));
+    }
     clearMessages();
   };
 

@@ -1092,7 +1092,7 @@ export async function sendPrompt(
     const draft = drafts.value[key];
     const path = thread ? thread.last.repoPath : draft?.projectPath;
     const workspaceId = draft?.workspaceId ?? null;
-    if (!path) throw new Error('Escolha o projeto desta sessão.');
+    if (!path) throw new Error(workspaceId ? 'Este projeto não tem repositório git vinculado. Vincule uma pasta nas configurações do projeto.' : 'Escolha o projeto desta sessão.');
     const info = (await ensureProject(path)) ?? null;
     if (!info) throw new Error('Não consegui ler o projeto.');
     if (!info.isRepo) throw new Error('Esta pasta não é um repositório git.');

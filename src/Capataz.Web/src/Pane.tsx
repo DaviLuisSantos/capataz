@@ -305,7 +305,7 @@ export function Pane({ k }: { k: string }) {
         queued={queued}
         onEditQueued={queued ? () => { setText(queued.text); clearQueuedPrompt(k); } : undefined}
         onClearQueued={queued ? () => clearQueuedPrompt(k) : undefined}
-        onPickProject={(p) => { if (isDraft(k)) { drafts.value = { ...drafts.value, [k]: { projectPath: p } }; activeProject.value = p; ensureProject(p); } }} />
+        onPickProject={(p) => { if (isDraft(k)) { drafts.value = { ...drafts.value, [k]: { ...drafts.value[k], projectPath: p } }; activeProject.value = p; if (p) ensureProject(p); } }} />
     </section>
   );
 }
