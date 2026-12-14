@@ -37,6 +37,7 @@ public static class StatsEndpoints
         app.MapGet("/stats/duels", async (IDuelSource duels, IOptions<CapatazOptions> options, CancellationToken ct) =>
             DuelReport.Build(await duels.ResultsAsync(ct), options.Value.Duel.Smoothing));
         app.MapGet("/budget", GetBudgetAsync);
+        app.MapGet("/free/usage", (IFreeQuotaTracker freeQuota) => Results.Ok(freeQuota.GetAllSnapshots()));
         app.MapGet("/claude/usage", GetClaudeUsageAsync);
         app.MapGet("/codex/usage", GetCodexUsageAsync);
         app.MapGet("/antigravity/usage", GetAntigravityUsageAsync);
@@ -86,8 +87,16 @@ public static class StatsEndpoints
         return problem is null;
     }
 
-    private static async Task<IResult> GetBudgetAsync(IBudgetGuard guard, ILambdaPacer pacer, CancellationToken ct) =>
-        Results.Ok(await guard.GetStatusAsync(null, ct) with { BanditLambdaPerUsd = await pacer.PacedAsync(ct) });
+    private static async Task<IResult> GetBudgetAsync(IBudgetGuard guard, ILambdaPacer pacer, CancellationToken ct,
+        IFreeQuotaTracker? freeQuota = null)
+    {
+        var status = await guard.GetStatusAsync(null, ct);
+        return Results.Ok(status with
+        {
+            BanditLambdaPerUsd = await pacer.PacedAsync(ct),
+            FreeQuotas = freeQuota?.GetAllSnapshots(),
+        });
+    }
 
     private static async Task<IResult> GetClaudeUsageAsync(ClaudeUsageReader usage, CancellationToken ct) =>
         Results.Ok(await usage.GetAsync(ct));
