@@ -11,10 +11,12 @@ import { Sidebar, sideOpen } from './Sidebar';
 import { Settings } from './Settings';
 import { Stats } from './Stats';
 import { TabBar } from './TabBar';
+import { WorkspaceHub } from './WorkspaceHub';
 import {
   BOARD_HASH, SETTINGS_HASH, STATS_HASH, settingsOpen, activeDiff, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen,
   panes, resetSplitRatios, setGridCols, setGridRows, setSidebarWidth, setSplitRatio, setSpotlightRows,
   sidebarCollapsed, sidebarWidth, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
+  workspaceHubId, WORKSPACE_HASH_PREFIX,
 } from './store';
 import { startPointerResize } from './ui';
 
@@ -56,6 +58,9 @@ export function App() {
       statsOpen.value = location.hash === STATS_HASH;
       boardOpen.value = location.hash === BOARD_HASH;
       settingsOpen.value = location.hash === SETTINGS_HASH;
+      workspaceHubId.value = location.hash.startsWith(WORKSPACE_HASH_PREFIX)
+        ? decodeURIComponent(location.hash.slice(WORKSPACE_HASH_PREFIX.length))
+        : null;
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -250,6 +255,7 @@ export function App() {
               onDblClick={() => resetSplitRatios('gridRows')} />
           ))}
         </main>
+        {workspaceHubId.value && <WorkspaceHub id={workspaceHubId.value} />}
         {boardOpen.value && <Board />}
         {statsOpen.value && <Stats />}
         {settingsOpen.value && <Settings />}
