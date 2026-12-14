@@ -28,7 +28,8 @@ public sealed class JobScheduler(
     IWorkerCatalog? catalog = null, IWorkerHealth? health = null, WorktreeManager? worktrees = null,
     IOptions<CapatazOptions>? options = null, IQuotaReservations? reservations = null,
     IScout? scout = null, IDiffCritic? waveCritic = null, WaveVerifier? waveVerifier = null, IQuotaWeights? quotaWeights = null,
-    IRouteSelector? selector = null, IRouteShadowSink? shadowSink = null, IWorkspaceStore? workspaces = null)
+    IRouteSelector? selector = null, IRouteShadowSink? shadowSink = null, IWorkspaceStore? workspaces = null,
+    DataPaths? paths = null)
 {
     private readonly IRouteSelector? _selector = selector;
     private readonly IRouteShadowSink? _shadowSink = shadowSink;
@@ -39,6 +40,7 @@ public sealed class JobScheduler(
     private readonly CapatazOptions _options = options?.Value ?? new CapatazOptions();
     private readonly ContextRoutingOptions _context = options?.Value.ContextRouting ?? new ContextRoutingOptions();
     private readonly IWorkspaceStore? _workspaces = workspaces;
+    private readonly DataPaths? _paths = paths;
 
     /// <param name="alreadySucceeded">Subtasks of a resumed job that finished before the interruption; they are not run again.</param>
     /// <param name="context">The earlier conversation of the thread, given to every subtask; null for a first job.</param>
@@ -150,7 +152,8 @@ public sealed class JobScheduler(
                     pending.Remove(id);
                     var projectContext = job.WorkspaceId is not null && _workspaces is not null
                         ? await WorkspaceContextBuilder.BuildAsync(
-                            (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath, WorkspaceContextBuilder.DefaultMaxChars, ct).ConfigureAwait(false)
+                            (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath, WorkspaceContextBuilder.DefaultMaxChars,
+                            Path.Combine(_paths!.Root, "workspace-files", job.WorkspaceId), ct).ConfigureAwait(false)
                         : null;
                     var request = new SubtaskRunRequest(
                         jobId, s, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
@@ -236,7 +239,8 @@ public sealed class JobScheduler(
         var handle = new EarlySubtask(streamed, attempt, elapsedMs, cts, subtaskCount);
         var projectContext = job.WorkspaceId is not null && _workspaces is not null
             ? await WorkspaceContextBuilder.BuildAsync(
-                (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath, WorkspaceContextBuilder.DefaultMaxChars, ct).ConfigureAwait(false)
+                (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath, WorkspaceContextBuilder.DefaultMaxChars,
+                Path.Combine(_paths!.Root, "workspace-files", job.WorkspaceId), ct).ConfigureAwait(false)
             : null;
         var request = new SubtaskRunRequest(
             jobId, subtask, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,

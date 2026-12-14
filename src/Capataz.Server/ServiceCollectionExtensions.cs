@@ -8,6 +8,7 @@ using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Projects;
+using Capataz.Core.Routing;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
@@ -296,7 +297,25 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>();
         services.AddSingleton<WaveVerifier>();
-        services.AddSingleton<JobScheduler>();
+        services.AddSingleton<JobScheduler>(sp => new JobScheduler(
+            sp.GetRequiredService<ISubtaskRunner>(),
+            sp.GetRequiredService<IEventStore>(),
+            sp.GetRequiredService<IRepairEngine>(),
+            sp.GetService<IBudgetGuard>(),
+            sp.GetService<IModelPolicy>(),
+            sp.GetService<IWorkerCatalog>(),
+            sp.GetService<IWorkerHealth>(),
+            sp.GetService<WorktreeManager>(),
+            sp.GetService<IOptions<CapatazOptions>>(),
+            sp.GetService<IQuotaReservations>(),
+            sp.GetService<IScout>(),
+            sp.GetService<IDiffCritic>(),
+            sp.GetService<WaveVerifier>(),
+            sp.GetService<IQuotaWeights>(),
+            sp.GetService<IRouteSelector>(),
+            sp.GetService<IRouteShadowSink>(),
+            sp.GetService<IWorkspaceStore>(),
+            sp.GetRequiredService<DataPaths>()));
         // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));
         services.AddSingleton<IJobEscalator, JobEscalator>();
