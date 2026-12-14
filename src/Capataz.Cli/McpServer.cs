@@ -169,6 +169,10 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
                 await client.SyncBaseAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), CapatazJson.Options),
             "capataz_ask_advisor" => await ToolAskAdvisorAsync(args, ct).ConfigureAwait(false),
             "capataz_workers" => (await client.GetWorkersAsync(ct).ConfigureAwait(false)).GetRawText(),
+            "capataz_list_workspaces" => await ToolListWorkspacesAsync(args, ct).ConfigureAwait(false),
+            "capataz_get_workspace" => await ToolGetWorkspaceAsync(args, ct).ConfigureAwait(false),
+            "capataz_create_workspace" => await ToolCreateWorkspaceAsync(args, ct).ConfigureAwait(false),
+            "capataz_refresh_instructions" => await ToolRefreshInstructionsAsync(args, ct).ConfigureAwait(false),
             _ => throw new KeyNotFoundException($"Unknown tool '{toolName}'."),
         };
 
@@ -221,6 +225,54 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
         var seconds = Math.Clamp(OptionalInt(args, "timeoutSeconds") ?? DefaultWaitSeconds, 1, MaxWaitSeconds);
         var job = await client.WaitJobAsync(RequiredString(args, "jobId"), TimeSpan.FromSeconds(seconds), ct).ConfigureAwait(false);
         return JsonSerializer.Serialize(job, CapatazJson.Options);
+    }
+
+    private async Task<string> ToolListWorkspacesAsync(JsonElement args, CancellationToken ct)
+    {
+        var includeArchived = OptionalBool(args, "includeArchived") ?? false;
+        var workspaces = await client.ListWorkspacesAsync(includeArchived, ct).ConfigureAwait(false);
+        return JsonSerializer.Serialize(workspaces, CapatazJson.Options);
+    }
+
+    private async Task<string> ToolGetWorkspaceAsync(JsonElement args, CancellationToken ct)
+    {
+        var workspace = await client.GetWorkspaceAsync(RequiredString(args, "workspaceId"), ct).ConfigureAwait(false);
+        if (workspace is null)
+            throw new KeyNotFoundException("Workspace not found.");
+        return JsonSerializer.Serialize(workspace, CapatazJson.Options);
+    }
+
+    private async Task<string> ToolCreateWorkspaceAsync(JsonElement args, CancellationToken ct)
+    {
+        var request = new
+        {
+            Name = RequiredString(args, "name"),
+            Description = OptionalString(args, "description"),
+            Icon = OptionalString(args, "icon"),
+            Color = OptionalString(args, "color"),
+            RepoPath = OptionalString(args, "repoPath"),
+            DefaultBaseRef = OptionalString(args, "defaultBaseRef"),
+            Instructions = OptionalString(args, "instructions"),
+            MemoryMode = OptionalString(args, "memoryMode"),
+            DefaultWorker = OptionalString(args, "defaultWorker"),
+            DefaultModel = OptionalString(args, "defaultModel"),
+            TestCommand = OptionalString(args, "testCommand"),
+            BuildCommand = OptionalString(args, "buildCommand"),
+            AutoMerge = OptionalBool(args, "autoMerge"),
+            InstructionsMode = OptionalString(args, "instructionsMode"),
+        };
+        var detail = await client.CreateWorkspaceAsync(request, ct).ConfigureAwait(false);
+        return JsonSerializer.Serialize(detail, CapatazJson.Options);
+    }
+
+    private async Task<string> ToolRefreshInstructionsAsync(JsonElement args, CancellationToken ct)
+    {
+        var workspaceId = RequiredString(args, "workspaceId");
+        var forceApply = OptionalBool(args, "forceApply") ?? false;
+        var result = await client.RefreshWorkspaceInstructionsAsync(workspaceId, forceApply, ct).ConfigureAwait(false);
+        if (result is null)
+            throw new KeyNotFoundException("Workspace not found.");
+        return JsonSerializer.Serialize(result, CapatazJson.Options);
     }
 
     private static object[] ToolDefinitions() =>
@@ -410,6 +462,72 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
             name = "capataz_workers",
             description = "List registered Capataz workers and circuit-breaker health.",
             inputSchema = new { type = "object", properties = new Dictionary<string, object>() },
+        },
+        new
+        {
+            name = "capataz_list_workspaces",
+            description = "List Capataz workspaces (projects).",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new Dictionary<string, object>
+                {
+                    ["includeArchived"] = new { type = "boolean", description = "Include archived workspaces." },
+                },
+            },
+        },
+        new
+        {
+            name = "capataz_get_workspace",
+            description = "Get full workspace detail including context items.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new Dictionary<string, object> { ["workspaceId"] = new { type = "string" } },
+                required = new[] { "workspaceId" },
+            },
+        },
+        new
+        {
+            name = "capataz_create_workspace",
+            description = "Create a new Capataz workspace (project).",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new Dictionary<string, object>
+                {
+                    ["name"] = new { type = "string", description = "Workspace name." },
+                    ["description"] = new { type = "string" },
+                    ["icon"] = new { type = "string" },
+                    ["color"] = new { type = "string" },
+                    ["repoPath"] = new { type = "string" },
+                    ["defaultBaseRef"] = new { type = "string" },
+                    ["instructions"] = new { type = "string" },
+                    ["memoryMode"] = new { type = "string", description = "inherit or project_only" },
+                    ["defaultWorker"] = new { type = "string" },
+                    ["defaultModel"] = new { type = "string" },
+                    ["testCommand"] = new { type = "string" },
+                    ["buildCommand"] = new { type = "string" },
+                    ["autoMerge"] = new { type = "boolean" },
+                    ["instructionsMode"] = new { type = "string", description = "manual, suggest, or auto" },
+                },
+                required = new[] { "name" },
+            },
+        },
+        new
+        {
+            name = "capataz_refresh_instructions",
+            description = "Trigger an instructions refresh for a workspace (synthesizes from job history).",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new Dictionary<string, object>
+                {
+                    ["workspaceId"] = new { type = "string" },
+                    ["forceApply"] = new { type = "boolean", description = "Apply the generated instructions immediately." },
+                },
+                required = new[] { "workspaceId" },
+            },
         },
     ];
 

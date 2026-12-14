@@ -26,6 +26,26 @@ public sealed class CliArgs
         ["window"] = ["stats"],
         ["repo"] = ["update"],
         ["install-dir"] = ["update"],
+        ["workspace"] = ["run"],
+        ["description"] = ["workspaces"],
+        ["icon"] = ["workspaces"],
+        ["color"] = ["workspaces"],
+        ["repo-path"] = ["workspaces"],
+        ["default-base-ref"] = ["workspaces"],
+        ["instructions"] = ["workspaces"],
+        ["memory-mode"] = ["workspaces"],
+        ["default-worker"] = ["workspaces"],
+        ["default-model"] = ["workspaces"],
+        ["test-command"] = ["workspaces"],
+        ["build-command"] = ["workspaces"],
+        ["auto-merge"] = ["workspaces"],
+        ["instructions-mode"] = ["workspaces"],
+        ["archived"] = ["workspaces"],
+        // workspaces context add options
+        ["kind"] = ["workspaces"],
+        ["label"] = ["workspaces"],
+        ["value"] = ["workspaces"],
+        ["sort-order"] = ["workspaces"],
     };
 
     /// <summary>Boolean flags, with the commands that accept them ("*" = all).</summary>
@@ -59,10 +79,12 @@ public sealed class CliArgs
         ["json"] = ["config"],
         ["force"] = ["golden"],
         ["help"] = ["*"],
+        ["pinned"] = ["workspaces"],
+        ["force-apply"] = ["workspaces"],
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "help"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "help", "workspaces"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -270,5 +292,24 @@ public sealed class CliArgs
           --no-scout                 Never run the scout (not with --scout)
 
         Environment: CAPATAZ_URL (default http://127.0.0.1:5317), CAPATAZ_TOKEN (sent as a Bearer token when set)
+        
+        workspaces [create|list|get|update|delete|context|instructions]  Manage workspaces (projects)
+          create <name> [--description <text>] [--icon <emoji>] [--color <hex>] [--repo-path <path>]
+               [--default-base-ref <ref>] [--instructions <text>] [--memory-mode inherit|project_only]
+               [--default-worker <name>] [--default-model <name>] [--test-command <cmd>] [--build-command <cmd>]
+               [--auto-merge true|false] [--instructions-mode manual|suggest|auto] [--archived true|false]
+          list [--include-archived]
+          get <id>
+          update <id> [--description <text>] [--icon <emoji>] [--color <hex>] [--repo-path <path>]
+               [--default-base-ref <ref>] [--instructions <text>] [--memory-mode inherit|project_only]
+               [--default-worker <name>] [--default-model <name>] [--test-command <cmd>] [--build-command <cmd>]
+               [--auto-merge true|false] [--instructions-mode manual|suggest|auto] [--archived true|false]
+          delete <id>
+          context <id> add [--kind repo_path|note|file] [--label <text>] [--value <text>] [--pinned] [--sort-order <n>]
+          context <id> remove <itemId>
+          instructions <id> refresh [--force-apply]
+          instructions <id> accept
+          instructions <id> discard
+          instructions <id> revert
         """;
 }
