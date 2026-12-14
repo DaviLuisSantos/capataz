@@ -1,5 +1,6 @@
 import { signal } from '@preact/signals';
 import { api, getJson, postJson, sendJson } from './api';
+import { statsOpen, boardOpen, settingsOpen } from './store';
 import type {
   Thread,
   ThreadMetadata,
@@ -18,14 +19,18 @@ export const workspaces = signal<WorkspaceSummary[]>([]);
 export const workspaceDetails = signal<Record<string, WorkspaceDetail>>({});
 export const threadMetaMap = signal<Record<string, ThreadMetadata>>({});
 export const activeWorkspaceId = signal<string | null>(null);
-export const workspaceHubId = signal<string | null>(null);
+export const WORKSPACE_HASH_PREFIX = '#/projeto/';
+export const workspaceHubId = signal<string | null>(
+  location.hash.startsWith(WORKSPACE_HASH_PREFIX)
+    ? decodeURIComponent(location.hash.slice(WORKSPACE_HASH_PREFIX.length))
+    : null
+);
 
 // ---------------------------------------------------------------- Helpers
 
 function threadWorkspaceId(t: Thread): string | null {
   const meta = threadMetaMap.value[t.rootId];
-  if (meta?.workspaceId) return meta.workspaceId;
-  // Fallback to first job's workspaceId
+  if (meta !== undefined) return meta.workspaceId ?? null;
   const firstJob = t.jobs[0];
   return firstJob?.workspaceId ?? null;
 }
@@ -183,6 +188,11 @@ export async function splitThread(rootId: string): Promise<ThreadSplitSeed | nul
 }
 
 export function openWorkspaceHub(id: string | null) {
+  if (id !== null) {
+    statsOpen.value = false;
+    boardOpen.value = false;
+    settingsOpen.value = false;
+  }
   workspaceHubId.value = id;
 }
 

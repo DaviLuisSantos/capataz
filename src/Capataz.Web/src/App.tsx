@@ -225,7 +225,7 @@ export function App() {
         <main ref={panesRef}
           class={`panes n${panes.value.length} mode-${mode}${hasMax ? ' has-max' : ''}`}
           style={panesStyle as any}
-          aria-label="Sessões" hidden={statsOpen.value || boardOpen.value || settingsOpen.value}>
+          aria-label="Sessões" hidden={statsOpen.value || boardOpen.value || settingsOpen.value || workspaceHubId.value !== null}>
           {panes.value.map((k) => <Pane key={k} k={k} />)}
           {hasSplit && (
             <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar painéis"
