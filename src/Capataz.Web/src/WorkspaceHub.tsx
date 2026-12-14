@@ -1,0 +1,651 @@
+// Workspace Hub (Project Hub) — tela dedicada ao projeto: contexto, configurações e sessões.
+import { useEffect, useState } from 'preact/hooks';
+import {
+  loadWorkspaceDetail,
+  updateWorkspace,
+  deleteWorkspace,
+  addWorkspaceContext,
+  removeWorkspaceContext,
+  patchThreadMeta,
+  threadMetaMap,
+  threadDisplayTitle,
+  openWorkspaceHub,
+} from './workspaces';
+import {
+  threads,
+} from './store';
+import type { WorkspaceDetail, WorkspaceContextItem, Thread, ThreadMetadata } from './types';
+import { Icon } from './ui';
+import { newSession, openPicker } from './store';
+
+const WORKSPACE_HASH_PREFIX = '#/projeto/';
+
+function SyncHash({ id }: { id: string | null }) {
+  useEffect(() => {
+    if (id) {
+      history.replaceState(null, '', WORKSPACE_HASH_PREFIX + encodeURIComponent(id));
+    } else if (location.hash.startsWith(WORKSPACE_HASH_PREFIX)) {
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+  }, [id]);
+  return null;
+}
+
+function Badge({ count, label }: { count: number; label: string }) {
+  return <span class="hub-badge">{count} {label}</span>;
+}
+
+function TabButton({ active, label, onClick, count }: { active: boolean; label: string; onClick: () => void; count?: number }) {
+  return (
+    <button type="button" class={`hub-tab${active ? ' active' : ''}`} onClick={onClick}>
+      {label}
+      {count !== undefined && <span class="hub-tab-count">{count}</span>}
+    </button>
+  );
+}
+
+function ContextItemRow({ item, onRemove }: { item: WorkspaceContextItem; onRemove: () => void }) {
+  const kindLabel = item.kind === 'repo_path' ? '📁' : '📝';
+  return (
+    <div class="hub-context-item">
+      <span class="hub-context-kind">{kindLabel}</span>
+      <div class="hub-context-main">
+        <strong>{item.label}</strong>
+        <span class="muted">{item.value}</span>
+        {item.pinned && <span class="hub-pin" title="Fixado">📌</span>}
+      </div>
+      <button type="button" class="icon-btn" title="Remover" onClick={onRemove}><Icon name="close" size={13} /></button>
+    </div>
+  );
+}
+
+function SessionRow({ thread, meta, onOpen, onRename, onPin, onArchive, onRemoveFromProject, onSplit }: {
+  thread: Thread;
+  meta: ThreadMetadata;
+  onOpen: () => void;
+  onRename: () => void;
+  onPin: () => void;
+  onArchive: () => void;
+  onRemoveFromProject: () => void;
+  onSplit: () => void;
+}) {
+  const title = threadDisplayTitle(thread);
+  const isPinned = meta.pinned;
+  const isArchived = meta.archived;
+  const movedFrom = meta.movedFromWorkspaceId;
+  return (
+    <div class={`hub-session-row${isPinned ? ' pinned' : ''}${isArchived ? ' archived' : ''}`} draggable={true}>
+      <div class="hub-session-main" onClick={onOpen}>
+        <span class="hub-session-title">{title}</span>
+        {movedFrom && <span class="hub-moved-from" title={`Movida de ${movedFrom}`}>← {movedFrom.slice(0, 8)}</span>}
+      </div>
+      <div class="hub-session-actions">
+        {isPinned ? (
+          <button type="button" class="icon-btn" title="Desafixar" onClick={onPin}><Icon name="star" size={13} /></button>
+        ) : (
+          <button type="button" class="icon-btn" title="Fixar" onClick={onPin}><Icon name="star" size={13} /></button>
+        )}
+        {isArchived ? (
+          <button type="button" class="icon-btn" title="Desarquivar" onClick={onArchive}><Icon name="folder" size={13} /></button>
+        ) : (
+          <button type="button" class="icon-btn" title="Arquivar" onClick={onArchive}><Icon name="folder" size={13} /></button>
+        )}
+        <button type="button" class="icon-btn" title="Renomear" onClick={onRename}><Icon name="pencil" size={13} /></button>
+        <button type="button" class="icon-btn" title="Separar sessão" onClick={onSplit}><Icon name="split" size={13} /></button>
+        <button type="button" class="icon-btn" title="Remover do projeto" onClick={onRemoveFromProject}><Icon name="close" size={13} /></button>
+      </div>
+    </div>
+  );
+}
+
+export function WorkspaceHub({ id }: { id: string }) {
+  const [detail, setDetail] = useState<WorkspaceDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<'instructions' | 'knowledge' | 'settings' | 'sessions'>('instructions');
+  const [sessionsFilter, setSessionsFilter] = useState<'active' | 'pinned' | 'archived'>('active');
+  const [sessionsSearch, setSessionsSearch] = useState('');
+  const [editName, setEditName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const [editDesc, setEditDesc] = useState(false);
+  const [descDraft, setDescDraft] = useState('');
+  const [editInstructions, setEditInstructions] = useState(false);
+  const [instructionsDraft, setInstructionsDraft] = useState('');
+  const [newContextKind, setNewContextKind] = useState<'repo_path' | 'note'>('repo_path');
+  const [newContextLabel, setNewContextLabel] = useState('');
+  const [newContextValue, setNewContextValue] = useState('');
+  const [editMemoryMode, setEditMemoryMode] = useState(false);
+  const [memoryModeDraft, setMemoryModeDraft] = useState<'inherit' | 'project_only'>('inherit');
+  const [editDefaults, setEditDefaults] = useState(false);
+  const [defaultWorkerDraft, setDefaultWorkerDraft] = useState('');
+  const [defaultModelDraft, setDefaultModelDraft] = useState('');
+  const [testCommandDraft, setTestCommandDraft] = useState('');
+  const [buildCommandDraft, setBuildCommandDraft] = useState('');
+  const [autoMergeDraft, setAutoMergeDraft] = useState(false);
+  const [defaultBaseRefDraft, setDefaultBaseRefDraft] = useState('');
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  // Composer fields for new session in this workspace
+  const [composerText, setComposerText] = useState('');
+  const [composerMode, setComposerMode] = useState<'auto' | 'read' | 'change'>('auto');
+  const [composerPlan, setComposerPlan] = useState<'auto' | 'plan-only' | 'plan' | 'direct'>('auto');
+  const [composerWorker, setComposerWorker] = useState<string>('auto');
+
+  useEffect(() => {
+    const load = async () => {
+      setLoading(true);
+      const d = await loadWorkspaceDetail(id);
+      setDetail(d);
+      setLoading(false);
+    };
+    load();
+  }, [id]);
+
+  useEffect(() => {
+    if (detail) {
+      setNameDraft(detail.workspace.name ?? '');
+      setDescDraft(detail.workspace.description ?? '');
+      setInstructionsDraft(detail.workspace.instructions ?? '');
+      setMemoryModeDraft((detail.workspace.memoryMode as 'inherit' | 'project_only') ?? 'inherit');
+      setDefaultWorkerDraft(detail.workspace.defaultWorker ?? '');
+      setDefaultModelDraft(detail.workspace.defaultModel ?? '');
+      setTestCommandDraft(detail.workspace.testCommand ?? '');
+      setBuildCommandDraft(detail.workspace.buildCommand ?? '');
+      setAutoMergeDraft(detail.workspace.autoMerge ?? false);
+      setDefaultBaseRefDraft(detail.workspace.defaultBaseRef ?? '');
+    }
+  }, [detail]);
+
+  // Close hub when navigating away
+  useEffect(() => {
+    const onHashChange = () => {
+      if (!location.hash.startsWith(WORKSPACE_HASH_PREFIX + encodeURIComponent(id))) {
+        openWorkspaceHub(null);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [id]);
+
+  const clearMessages = () => {
+    setError(null);
+    setSuccess(null);
+    setTimeout(() => { setError(null); setSuccess(null); }, 3000);
+  };
+
+  const handleSaveName = async () => {
+    if (!detail || !nameDraft.trim()) return;
+    const updated = await updateWorkspace(id, { ...detail.workspace, name: nameDraft.trim() });
+    if (updated) {
+      setDetail(updated);
+      setEditName(false);
+      setSuccess('Nome salvo.');
+    } else {
+      setError('Falha ao salvar nome.');
+    }
+    clearMessages();
+  };
+
+  const handleSaveDesc = async () => {
+    if (!detail) return;
+    const updated = await updateWorkspace(id, { ...detail.workspace, description: descDraft.trim() || null });
+    if (updated) {
+      setDetail(updated);
+      setEditDesc(false);
+      setSuccess('Descrição salva.');
+    } else {
+      setError('Falha ao salvar descrição.');
+    }
+    clearMessages();
+  };
+
+  const handleSaveInstructions = async () => {
+    if (!detail) return;
+    const updated = await updateWorkspace(id, { ...detail.workspace, instructions: instructionsDraft.trim() || null });
+    if (updated) {
+      setDetail(updated);
+      setEditInstructions(false);
+      setSuccess('Instruções salvas.');
+    } else {
+      setError('Falha ao salvar instruções.');
+    }
+    clearMessages();
+  };
+
+  const handleSaveMemoryMode = async () => {
+    if (!detail) return;
+    const updated = await updateWorkspace(id, { ...detail.workspace, memoryMode: memoryModeDraft });
+    if (updated) {
+      setDetail(updated);
+      setEditMemoryMode(false);
+      setSuccess('Modo de memória salvo.');
+    } else {
+      setError('Falha ao salvar modo de memória.');
+    }
+    clearMessages();
+  };
+
+  const handleSaveDefaults = async () => {
+    if (!detail) return;
+    const updated = await updateWorkspace(id, {
+      ...detail.workspace,
+      defaultWorker: defaultWorkerDraft.trim() || null,
+      defaultModel: defaultModelDraft.trim() || null,
+      testCommand: testCommandDraft.trim() || null,
+      buildCommand: buildCommandDraft.trim() || null,
+      autoMerge: autoMergeDraft,
+      defaultBaseRef: defaultBaseRefDraft.trim() || null,
+    });
+    if (updated) {
+      setDetail(updated);
+      setEditDefaults(false);
+      setSuccess('Defaults salvos.');
+    } else {
+      setError('Falha ao salvar defaults.');
+    }
+    clearMessages();
+  };
+
+  const handleAddContext = async () => {
+    if (!detail || !newContextLabel.trim() || !newContextValue.trim()) return;
+    const item = await addWorkspaceContext(id, { kind: newContextKind, label: newContextLabel.trim(), value: newContextValue.trim() });
+    if (item) {
+      setDetail({ ...detail, contextItems: [...detail.contextItems, item] });
+      setNewContextLabel('');
+      setNewContextValue('');
+      setSuccess('Item de contexto adicionado.');
+    } else {
+      setError('Falha ao adicionar item.');
+    }
+    clearMessages();
+  };
+
+  const handleRemoveContext = async (itemId: string) => {
+    if (!detail) return;
+    const ok = await removeWorkspaceContext(id, itemId);
+    if (ok) {
+      setDetail({ ...detail, contextItems: detail.contextItems.filter(i => i.id !== itemId) });
+      setSuccess('Item de contexto removido.');
+    } else {
+      setError('Falha ao remover item.');
+    }
+    clearMessages();
+  };
+
+  const handleArchive = async () => {
+    if (!detail) return;
+    const archived = !detail.workspace.archivedAt;
+    const updated = await updateWorkspace(id, { ...detail.workspace, archived: archived });
+    if (updated) {
+      setDetail(updated);
+      setSuccess(archived ? 'Projeto arquivado.' : 'Projeto desarquivado.');
+    } else {
+      setError('Falha ao arquivar/desarquivar.');
+    }
+    clearMessages();
+  };
+
+  const handleDelete = async () => {
+    const ok = await deleteWorkspace(id);
+    if (ok) {
+      openWorkspaceHub(null);
+      history.replaceState(null, '', location.pathname + location.search);
+      setSuccess('Projeto excluído.');
+    } else {
+      setError('Falha ao excluir projeto.');
+    }
+    clearMessages();
+  };
+
+  const handleNewSession = async () => {
+    if (!detail) return;
+    newSession(detail.workspace.repoPath ?? undefined, {
+      workspaceId: id,
+      baseRef: detail.workspace.defaultBaseRef ?? undefined,
+      initialPrompt: composerText.trim() || undefined,
+    });
+    if (composerText.trim()) {
+      // sendPrompt will be called by the pane
+    }
+    setComposerText('');
+    setSuccess('Nova sessão criada no projeto.');
+    clearMessages();
+  };
+
+  // Sessions list - filter by workspace
+  const storeThreads = threads.value;
+
+  // Compute sessions for this workspace from threadMetaMap
+  const sessions = Object.entries(threadMetaMap.value as Record<string, ThreadMetadata>)
+    .filter(([, meta]) => meta.workspaceId === id)
+    .map(([rootId, meta]) => {
+      const thread = storeThreads.find(t => t.rootId === rootId);
+      return thread ? { thread, meta } : null;
+    })
+    .filter((x): x is { thread: Thread; meta: ThreadMetadata } => x !== null);
+
+  const filteredSessions = sessions
+    .filter(({ meta }) => {
+      if (sessionsFilter === 'pinned') return meta.pinned;
+      if (sessionsFilter === 'archived') return meta.archived;
+      return !meta.archived;
+    })
+    .filter(({ thread }) => {
+      if (!sessionsSearch) return true;
+      const title = threadDisplayTitle(thread).toLowerCase();
+      return title.includes(sessionsSearch.toLowerCase());
+    })
+    .sort((a, b) => {
+      // Pinned first, then by updatedAt desc
+      if (a.meta.pinned !== b.meta.pinned) return b.meta.pinned ? 1 : -1;
+      return new Date(b.meta.updatedAt).getTime() - new Date(a.meta.updatedAt).getTime();
+    });
+
+  const activeCount = sessions.filter(s => !s.meta.archived && !s.meta.pinned).length;
+  const pinnedCount = sessions.filter(s => s.meta.pinned).length;
+  const archivedCount = sessions.filter(s => s.meta.archived).length;
+
+  if (loading) {
+    return (
+      <main class="hub hub-loading" aria-label="Carregando projeto">
+        <div class="hub-spinner" aria-busy="true">Carregando projeto…</div>
+      </main>
+    );
+  }
+
+  if (!detail) {
+    return (
+      <main class="hub" aria-label="Projeto não encontrado">
+        <div class="hub-empty">
+          <h2>Projeto não encontrado</h2>
+          <p class="muted">O projeto pode ter sido excluído ou o ID é inválido.</p>
+        </div>
+      </main>
+    );
+  }
+
+  const ws = detail.workspace;
+  const isArchived = !!ws.archivedAt;
+
+  return (
+    <>
+      <SyncHash id={id} />
+      <main class="hub" aria-label={`Projeto: ${ws.name}`}>
+        <header class="hub-header">
+          <div class="hub-header-main">
+            {editName ? (
+              <input class="hub-name-input" value={nameDraft} onInput={e => setNameDraft(e.currentTarget.value)}
+                onKeyDown={e => e.key === 'Enter' && handleSaveName()} onBlur={handleSaveName} autoFocus />
+            ) : (
+              <h1 class="hub-name" onDblClick={() => setEditName(true)}>{ws.name}</h1>
+            )}
+            {ws.description && !editDesc ? (
+              <p class="hub-desc" onDblClick={() => { setDescDraft(ws.description ?? ''); setEditDesc(true); }}>{ws.description}</p>
+            ) : editDesc && (
+              <textarea class="hub-desc-input" value={descDraft} onInput={e => setDescDraft(e.currentTarget.value)}
+                onKeyDown={e => e.key === 'Enter' && !e.shiftKey && handleSaveDesc()} onBlur={handleSaveDesc} autoFocus />
+            )}
+            <div class="hub-meta">
+              {ws.repoPath && (
+                <span class="hub-repo">
+                  <Icon name="folder" size={14} />
+                  <span onClick={() => openPicker(() => { /* update repo path */ })} class="hub-repo-path" title="Clique para alterar">{ws.repoPath}</span>
+                </span>
+              )}
+              {ws.defaultBaseRef && <span class="hub-branch"><Icon name="gitMerge" size={14} /> Base: {ws.defaultBaseRef}</span>}
+              <span class={`hub-memory-mode ${ws.memoryMode === 'project_only' ? 'project-only' : ''}`}>
+                Memória: {ws.memoryMode === 'project_only' ? 'Isolada no projeto' : 'Herda do repositório'}
+              </span>
+              <Badge count={detail.contextItems.length} label="itens de contexto" />
+            </div>
+          </div>
+          <div class="hub-header-actions">
+            <button type="button" class="btn" onClick={handleArchive}>
+              {isArchived ? 'Desarquivar' : 'Arquivar'}
+            </button>
+            <button type="button" class="btn btn-danger" onClick={() => setShowDeleteConfirm(true)}>Excluir</button>
+          </div>
+        </header>
+
+        {showDeleteConfirm && (
+          <div class="modal-back" onClick={() => setShowDeleteConfirm(false)}>
+            <div class="modal" onClick={e => e.stopPropagation()}>
+              <h3>Excluir projeto?</h3>
+              <p class="muted">Isso removerá o projeto e seus itens de contexto. As sessões vinculadas ficarão soltas (sem projeto).</p>
+              <div class="modal-actions">
+                <button type="button" class="btn" onClick={() => setShowDeleteConfirm(false)}>Cancelar</button>
+                <button type="button" class="btn btn-danger" onClick={handleDelete}>Excluir definitivamente</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Quick composer */}
+        <section class="hub-composer">
+          <h3>Iniciar sessão neste projeto</h3>
+          <div class="hub-composer-row">
+            <textarea class="hub-composer-text" placeholder="O que você quer fazer? (opcional — pode enviar vazio para abrir o painel)"
+              value={composerText} onInput={e => setComposerText(e.currentTarget.value)} rows={2} />
+            <div class="hub-composer-pills">
+              <select class="field" value={composerMode} onChange={e => setComposerMode(e.currentTarget.value as any)}>
+                <option value="auto">Auto</option>
+                <option value="read">Pergunta</option>
+                <option value="change">Mudança</option>
+              </select>
+              <select class="field" value={composerPlan} onChange={e => setComposerPlan(e.currentTarget.value as any)}>
+                <option value="auto">Plano: Auto</option>
+                <option value="plan-only">Somente plano</option>
+                <option value="plan">Planejar + executar</option>
+                <option value="direct">Direto</option>
+              </select>
+              <select class="field" value={composerWorker} onChange={e => setComposerWorker(e.currentTarget.value)}>
+                <option value="auto">Worker: Auto</option>
+                <option value="dsh">dsh</option>
+                <option value="opencode">opencode</option>
+                <option value="codex">codex</option>
+                <option value="claude">claude</option>
+              </select>
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary" onClick={handleNewSession}>Nova sessão</button>
+        </section>
+
+        {/* Context tabs */}
+        <nav class="hub-tabs" role="tablist" aria-label="Abas de contexto do projeto">
+          <TabButton active={activeTab === 'instructions'} label="Instruções" onClick={() => setActiveTab('instructions')} />
+          <TabButton active={activeTab === 'knowledge'} label="Conhecimento" onClick={() => setActiveTab('knowledge')} count={detail.contextItems.length} />
+          <TabButton active={activeTab === 'settings'} label="Configurações" onClick={() => setActiveTab('settings')} />
+          <TabButton active={activeTab === 'sessions'} label="Sessões" onClick={() => setActiveTab('sessions')} count={sessions.length} />
+        </nav>
+
+        {activeTab === 'instructions' && (
+          <section class="hub-panel" aria-label="Instruções do projeto">
+            {editInstructions ? (
+              <div class="hub-edit-instructions">
+                <textarea class="hub-instructions-text" value={instructionsDraft} onInput={e => setInstructionsDraft(e.currentTarget.value)}
+                  placeholder="Instruções persistentes do projeto (Markdown) — system prompt compartilhado por todas as sessões" rows={12} />
+                <div class="hub-panel-actions">
+                  <button type="button" class="btn" onClick={() => { setInstructionsDraft(ws.instructions ?? ''); setEditInstructions(false); }}>Cancelar</button>
+                  <button type="button" class="btn btn-primary" onClick={handleSaveInstructions}>Salvar</button>
+                </div>
+              </div>
+            ) : (
+              <div class="hub-instructions-view">
+                {ws.instructions ? (
+                  <div class="hub-markdown" dangerouslySetInnerHTML={{ __html: ws.instructions }} />
+                ) : (
+                  <p class="muted">Nenhuma instrução definida. Clique em Editar para adicionar.</p>
+                )}
+                <button type="button" class="btn btn-sm" onClick={() => { setInstructionsDraft(ws.instructions ?? ''); setEditInstructions(true); }}>Editar</button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'knowledge' && (
+          <section class="hub-panel" aria-label="Conhecimento do projeto">
+            <div class="hub-knowledge-add">
+              <h4>Adicionar item de conhecimento</h4>
+              <div class="hub-knowledge-form">
+                <select class="field" value={newContextKind} onChange={e => setNewContextKind(e.currentTarget.value as any)}>
+                  <option value="repo_path">Caminho do repositório (repo_path)</option>
+                  <option value="note">Nota livre (note)</option>
+                </select>
+                <input class="field" placeholder="Rótulo (ex: src/routes.ts, Spec da API)" value={newContextLabel} onInput={e => setNewContextLabel(e.currentTarget.value)} />
+                <input class="field" placeholder={newContextKind === 'repo_path' ? 'Caminho relativo no repo (ex: src/routes.ts)' : 'Conteúdo da nota (Markdown)'} value={newContextValue} onInput={e => setNewContextValue(e.currentTarget.value)} />
+                <button type="button" class="btn btn-primary" onClick={handleAddContext}>Adicionar</button>
+              </div>
+            </div>
+            <div class="hub-knowledge-list">
+              {detail.contextItems.length === 0 ? (
+                <p class="muted">Nenhum item de conhecimento. Adicione caminhos do repositório ou notas acima.</p>
+              ) : (
+                detail.contextItems
+                  .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || a.sortOrder - b.sortOrder)
+                  .map(item => (
+                    <ContextItemRow key={item.id} item={item} onRemove={() => handleRemoveContext(item.id)} />
+                  ))
+              )}
+            </div>
+          </section>
+        )}
+
+        {activeTab === 'settings' && (
+          <section class="hub-panel" aria-label="Configurações do projeto">
+            <div class="hub-settings-group">
+              <h4>Modo de memória</h4>
+              {editMemoryMode ? (
+                <div class="hub-settings-row">
+                  <label class="hub-radio"><input type="radio" name="memoryMode" value="inherit" checked={memoryModeDraft === 'inherit'} onChange={() => setMemoryModeDraft('inherit')} /> Herda do repositório (inherit)</label>
+                  <label class="hub-radio"><input type="radio" name="memoryMode" value="project_only" checked={memoryModeDraft === 'project_only'} onChange={() => setMemoryModeDraft('project_only')} /> Isolada neste projeto (project_only)</label>
+                  <div class="hub-panel-actions">
+                    <button type="button" class="btn" onClick={() => { setMemoryModeDraft(ws.memoryMode as 'inherit' | 'project_only'); setEditMemoryMode(false); }}>Cancelar</button>
+                    <button type="button" class="btn btn-primary" onClick={handleSaveMemoryMode}>Salvar</button>
+                  </div>
+                </div>
+              ) : (
+                <div class="hub-settings-row">
+                  <span class="hub-current-value">{ws.memoryMode === 'project_only' ? 'Isolada neste projeto (project_only)' : 'Herda do repositório (inherit)'}</span>
+                  <button type="button" class="btn btn-sm" onClick={() => setEditMemoryMode(true)}>Editar</button>
+                </div>
+              )}
+              <p class="muted hub-settings-desc">
+                <strong>inherit:</strong> sessões do projeto leem memórias globais do repo + memórias do próprio projeto.<br/>
+                <strong>project_only:</strong> sessões leem APENAS memórias criadas dentro deste projeto (isolamento total).
+              </p>
+            </div>
+
+            <div class="hub-settings-group">
+              <h4>Defaults operacionais</h4>
+              {editDefaults ? (
+                <div class="hub-settings-grid">
+                  <div>
+                    <label class="field-label">Worker padrão</label>
+                    <input class="field" value={defaultWorkerDraft} onInput={e => setDefaultWorkerDraft(e.currentTarget.value)} placeholder="ex: dsh, opencode, codex, claude" />
+                  </div>
+                  <div>
+                    <label class="field-label">Modelo padrão</label>
+                    <input class="field" value={defaultModelDraft} onInput={e => setDefaultModelDraft(e.currentTarget.value)} placeholder="ex: gpt-4o, claude-3.5-sonnet" />
+                  </div>
+                  <div>
+                    <label class="field-label">Branch base padrão</label>
+                    <input class="field" value={defaultBaseRefDraft} onInput={e => setDefaultBaseRefDraft(e.currentTarget.value)} placeholder="ex: main, feat/v2" />
+                  </div>
+                  <div>
+                    <label class="field-label">Comando de teste</label>
+                    <input class="field" value={testCommandDraft} onInput={e => setTestCommandDraft(e.currentTarget.value)} placeholder="ex: npm test, dotnet test" />
+                  </div>
+                  <div>
+                    <label class="field-label">Comando de build</label>
+                    <input class="field" value={buildCommandDraft} onInput={e => setBuildCommandDraft(e.currentTarget.value)} placeholder="ex: npm run build, dotnet build" />
+                  </div>
+                  <div class="hub-checkbox-row">
+                    <label class="hub-checkbox"><input type="checkbox" checked={autoMergeDraft} onChange={e => setAutoMergeDraft(e.currentTarget.checked)} /> Merge automático</label>
+                  </div>
+                  <div class="hub-panel-actions">
+                    <button type="button" class="btn" onClick={() => {
+                      setDefaultWorkerDraft(ws.defaultWorker ?? '');
+                      setDefaultModelDraft(ws.defaultModel ?? '');
+                      setDefaultBaseRefDraft(ws.defaultBaseRef ?? '');
+                      setTestCommandDraft(ws.testCommand ?? '');
+                      setBuildCommandDraft(ws.buildCommand ?? '');
+                      setAutoMergeDraft(ws.autoMerge ?? false);
+                      setEditDefaults(false);
+                    }}>Cancelar</button>
+                    <button type="button" class="btn btn-primary" onClick={handleSaveDefaults}>Salvar</button>
+                  </div>
+                </div>
+              ) : (
+                <div class="hub-settings-row">
+                  <div class="hub-defaults-summary">
+                    {ws.defaultWorker && <span><strong>Worker:</strong> {ws.defaultWorker}</span>}
+                    {ws.defaultModel && <span><strong>Modelo:</strong> {ws.defaultModel}</span>}
+                    {ws.defaultBaseRef && <span><strong>Branch base:</strong> {ws.defaultBaseRef}</span>}
+                    {ws.testCommand && <span><strong>Teste:</strong> {ws.testCommand}</span>}
+                    {ws.buildCommand && <span><strong>Build:</strong> {ws.buildCommand}</span>}
+                    {ws.autoMerge && <span><strong>Auto-merge:</strong> ligado</span>}
+                  </div>
+                  <button type="button" class="btn btn-sm" onClick={() => setEditDefaults(true)}>Editar</button>
+                </div>
+              )}
+            </div>
+
+            <div class="hub-settings-group">
+              <h4>Repositório vinculado</h4>
+              <div class="hub-settings-row">
+                {ws.repoPath ? (
+                  <span class="hub-repo-path">{ws.repoPath}</span>
+                ) : (
+                  <span class="muted">Nenhum repositório vinculado</span>
+                )}
+                <button type="button" class="btn btn-sm" onClick={() => openPicker(async (path) => {
+                  if (!detail) return;
+                  const updated = await updateWorkspace(id, { ...detail.workspace, repoPath: path });
+                  if (updated) setDetail(updated);
+                })}>
+                  <Icon name="folder" size={14} /> {ws.repoPath ? 'Alterar' : 'Escolher'}
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {activeTab === 'sessions' && (
+          <section class="hub-panel" aria-label="Sessões do projeto">
+            <div class="hub-sessions-toolbar">
+              <input class="field hub-search" type="search" placeholder="Filtrar sessões…" value={sessionsSearch} onInput={e => setSessionsSearch(e.currentTarget.value)} />
+              <div class="hub-sessions-filter" role="tablist" aria-label="Filtro de sessões">
+                <button type="button" role="tab" class={`chip${sessionsFilter === 'active' ? ' sel' : ''}`} onClick={() => setSessionsFilter('active')}>Ativas ({activeCount})</button>
+                <button type="button" role="tab" class={`chip${sessionsFilter === 'pinned' ? ' sel' : ''}`} onClick={() => setSessionsFilter('pinned')}>Fixadas ({pinnedCount})</button>
+                <button type="button" role="tab" class={`chip${sessionsFilter === 'archived' ? ' sel' : ''}`} onClick={() => setSessionsFilter('archived')}>Arquivadas ({archivedCount})</button>
+              </div>
+            </div>
+            <div class="hub-sessions-list">
+              {filteredSessions.length === 0 ? (
+                <p class="muted">Nenhuma sessão neste filtro.</p>
+              ) : (
+                filteredSessions.map(({ thread, meta }) => (
+                  <SessionRow
+                    key={thread.rootId}
+                    thread={thread}
+                    meta={meta}
+                    onOpen={() => { /* open session - handled by store */ }}
+                    onRename={() => { /* TODO: implement rename */ }}
+                    onPin={() => patchThreadMeta(thread.rootId, { pinned: !meta.pinned })}
+                    onArchive={() => patchThreadMeta(thread.rootId, { archived: !meta.archived })}
+                    onRemoveFromProject={() => patchThreadMeta(thread.rootId, { clearWorkspace: true })}
+                    onSplit={() => { /* TODO: implement split */ }}
+                  />
+                ))
+              )}
+            </div>
+          </section>
+        )}
+
+        {error && <div class="hub-error" role="alert">{error}</div>}
+        {success && <div class="hub-success" role="status">{success}</div>}
+      </main>
+    </>
+  );
+}

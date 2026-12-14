@@ -31,6 +31,10 @@ export const boardOpen = signal(location.hash === BOARD_HASH);
 export const SETTINGS_HASH = '#/config';
 /** The settings screen is shown instead of the sessions. */
 export const settingsOpen = signal(location.hash === SETTINGS_HASH);
+export const WORKSPACE_HASH_PREFIX = '#/projeto/';
+export const workspaceHubId = signal<string | null>(location.hash.startsWith(WORKSPACE_HASH_PREFIX)
+  ? decodeURIComponent(location.hash.slice(WORKSPACE_HASH_PREFIX.length))
+  : null);
 export const paletteOpen = signal(false);
 export const activeDiff = signal<{ key: string; id: string } | null>(null);
 
