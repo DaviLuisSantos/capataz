@@ -12,7 +12,9 @@ public sealed record GeminiResponse(
     decimal? CostUsd,
     long DurationMs,
     IReadOnlyList<GeminiGroundingSource> Sources,
-    string? Error);
+    string? Error,
+    bool RateLimited = false,
+    bool DailyQuotaExhausted = false);
 
 /// <summary>Google Gemini REST API client (<c>generateContent</c>), used for lead planning, routing, diff critique and Google Search grounding.</summary>
 public interface IGeminiClient
@@ -44,6 +46,20 @@ public sealed class GeminiClient(
     private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Func<string, string?> _env = environment ?? Environment.GetEnvironmentVariable;
+
+    /// <summary>True when <paramref name="model"/> is non-empty and starts (prefix match, case-insensitive) with any non-empty free-model prefix.</summary>
+    public static bool IsAllowedFreeModel(string? model, IReadOnlyList<string> freeModels)
+    {
+        if (string.IsNullOrWhiteSpace(model) || freeModels is null)
+            return false;
+        var name = model.Trim();
+        foreach (var prefix in freeModels)
+        {
+            if (!string.IsNullOrWhiteSpace(prefix) && name.StartsWith(prefix.Trim(), StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 
     public bool IsAvailable => options.Value.Gemini.Enabled && !string.IsNullOrWhiteSpace(ResolveApiKey());
 
@@ -83,6 +99,10 @@ public sealed class GeminiClient(
             ? "https://generativelanguage.googleapis.com/v1beta"
             : o.BaseUrl.Trim().TrimEnd('/');
         var effectiveModel = Clean(model) ?? DefaultModel;
+        if (o.FreeTierOnly && !IsAllowedFreeModel(effectiveModel, o.FreeModels))
+            return new GeminiResponse(null, null, null, ElapsedMs(started), [],
+                $"gemini model '{effectiveModel}' is blocked while Gemini:FreeTierOnly is enabled");
+
         var effectiveTimeout = timeout > TimeSpan.Zero
             ? timeout
             : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
@@ -139,7 +159,10 @@ public sealed class GeminiClient(
             if (!resp.IsSuccessStatusCode)
             {
                 var errMsg = TryExtractErrorMessage(body) ?? Clip(body);
-                return new GeminiResponse(null, null, null, elapsed, [], $"gemini HTTP {(int)resp.StatusCode}: {errMsg}");
+                var rateLimited = (int)resp.StatusCode == 429;
+                var daily = rateLimited && IsDailyQuotaError(body, errMsg);
+                return new GeminiResponse(null, null, null, elapsed, [], $"gemini HTTP {(int)resp.StatusCode}: {errMsg}",
+                    RateLimited: rateLimited, DailyQuotaExhausted: daily);
             }
 
             return ParseResponse(body, o, effectiveModel, elapsed, _time.GetUtcNow());
@@ -153,6 +176,18 @@ public sealed class GeminiClient(
         {
             return new GeminiResponse(null, null, null, ElapsedMs(started), [], $"gemini failed: {ex.Message}");
         }
+    }
+
+    private static bool IsDailyQuotaError(string? body, string? errMsg)
+    {
+        foreach (var marker in new[] { "per day", "RequestsPerDay", "RPD", "daily", "GenerateRequestsPerDay" })
+        {
+            if (!string.IsNullOrEmpty(body) && body.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (!string.IsNullOrEmpty(errMsg) && errMsg.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     private string? ResolveApiKey()

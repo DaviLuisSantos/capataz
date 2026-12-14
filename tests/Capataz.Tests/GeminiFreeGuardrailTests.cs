@@ -1,0 +1,94 @@
+using System.Net;
+using System.Text;
+using Capataz.Core;
+using Capataz.Core.Workers;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Tests;
+
+/// <summary>FF-T02: <c>FreeTierOnly</c> guardrail and 429 classification in <see cref="GeminiClient"/>.</summary>
+public class GeminiFreeGuardrailTests
+{
+    private sealed class CountingHandler(Func<HttpRequestMessage, HttpResponseMessage> respond)
+        : HttpMessageHandler
+    {
+        public int Calls;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(respond(request));
+        }
+    }
+
+    private static GeminiClient Client(CountingHandler handler, string? apiKey = "test-key")
+    {
+        var options = new CapatazOptions
+        {
+            Gemini = new GeminiOptions
+            {
+                Enabled = true,
+                FreeTierOnly = true,
+                Model = "gemini-4-hydrogen",
+            },
+        };
+        return new GeminiClient(Options.Create(options), new HttpClient(handler), environment: _ => apiKey);
+    }
+
+    private static HttpResponseMessage Json(HttpStatusCode status, string body) => new(status)
+    {
+        Content = new StringContent(body, Encoding.UTF8, "application/json"),
+    };
+
+    private const string OkBody =
+        """{"candidates":[{"content":{"parts":[{"text":"hello"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2}}""";
+
+    [Fact]
+    public async Task GenerateAsync_blocks_paid_model_without_http_call_when_FreeTierOnly_is_true()
+    {
+        var handler = new CountingHandler(_ => Json(HttpStatusCode.OK, OkBody));
+        var client = Client(handler);
+
+        foreach (var paid in new[] { "gemini-4-carbon", "gemini-4-neon" })
+        {
+            var response = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None, model: paid);
+            Assert.False(string.IsNullOrWhiteSpace(response.Error));
+            Assert.Contains("FreeTierOnly", response.Error);
+        }
+
+        Assert.Equal(0, handler.Calls);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_allows_hydrogen_and_flash_lite_when_FreeTierOnly_is_true()
+    {
+        var handler = new CountingHandler(_ => Json(HttpStatusCode.OK, OkBody));
+        var client = Client(handler);
+
+        var hydrogen = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None, model: "gemini-4-hydrogen");
+        Assert.Null(hydrogen.Error);
+        Assert.Equal("hello", hydrogen.Content);
+
+        var flashLite = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None, model: "gemini-3.5-flash-lite");
+        Assert.Null(flashLite.Error);
+        Assert.Equal("hello", flashLite.Content);
+
+        Assert.Equal(2, handler.Calls);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_classifies_429_per_minute_vs_daily_quota()
+    {
+        var rpmBody = """{"error":{"code":429,"message":"Resource exhausted. Please try again in 30s. RequestsPerMinutePerProjectPerModel-FreeTier","status":"RESOURCE_EXHAUSTED"}}""";
+        var rpmHandler = new CountingHandler(_ => Json(HttpStatusCode.TooManyRequests, rpmBody));
+        var rpm = await Client(rpmHandler).GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None, model: "gemini-4-hydrogen");
+        Assert.True(rpm.RateLimited);
+        Assert.False(rpm.DailyQuotaExhausted);
+
+        var dailyBody = """{"error":{"code":429,"message":"Quota exceeded for metric GenerateRequestsPerDayPerProjectPerModel limit: 250","status":"RESOURCE_EXHAUSTED"}}""";
+        var dailyHandler = new CountingHandler(_ => Json(HttpStatusCode.TooManyRequests, dailyBody));
+        var daily = await Client(dailyHandler).GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None, model: "gemini-4-hydrogen");
+        Assert.True(daily.RateLimited);
+        Assert.True(daily.DailyQuotaExhausted);
+    }
+}
