@@ -46,6 +46,7 @@ public sealed class DirectAnswerer(
 
     private readonly GitClient _git = new();
     private readonly IWorkspaceStore? _workspaces = workspaces;
+    private readonly DataPaths _paths = paths;
 
     private async Task<string?> BuildProjectContextAsync(string workspaceId, string repoPath, CancellationToken ct)
     {
@@ -54,7 +55,8 @@ public sealed class DirectAnswerer(
         var detail = await _workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false);
         if (detail is null)
             return null;
-        return await WorkspaceContextBuilder.BuildAsync(detail, repoPath, WorkspaceContextBuilder.DefaultMaxChars, ct).ConfigureAwait(false);
+        var filesRoot = Path.Combine(_paths.Root, "workspace-files", workspaceId);
+        return await WorkspaceContextBuilder.BuildAsync(detail, repoPath, WorkspaceContextBuilder.DefaultMaxChars, filesRoot, ct).ConfigureAwait(false);
     }
 
     private sealed record Snapshot(string Head, string Status);
