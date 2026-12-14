@@ -101,6 +101,9 @@ public sealed class CapatazOptions
 
     public RepoMemoryOptions Memory { get; set; } = new();
 
+    /// <summary>Workspace (Project) settings for Living Instructions, auto-titles, and file uploads.</summary>
+    public WorkspaceOptions Workspaces { get; set; } = new();
+
     /// <summary>OpenTelemetry export of job, task and repair spans; off unless an OTLP endpoint is set.</summary>
     public TelemetryOptions Telemetry { get; set; } = new();
 
@@ -1071,6 +1074,27 @@ public sealed class AntigravityProfileOptions
 
     /// <summary>null = the catalog default.</summary>
     public int? MaxContextTokens { get; set; }
+}
+
+public sealed class WorkspaceOptions
+{
+    /// <summary>After how many completed jobs in the workspace to attempt an instructions refresh (default: 5).</summary>
+    public int InstructionsRefreshEveryJobs { get; set; } = 5;
+
+    /// <summary>Minimum hours between instructions refresh attempts (default: 12).</summary>
+    public int InstructionsRefreshMinHours { get; set; } = 12;
+
+    /// <summary>Maximum characters for synthesized instructions (default: 6000).</summary>
+    public int MaxInstructionsChars { get; set; } = 6000;
+
+    /// <summary>Whether to generate titles for root jobs automatically (default: true).</summary>
+    public bool AutoTitleEnabled { get; set; } = true;
+
+    /// <summary>Maximum bytes for a single uploaded file (default: 512 KB).</summary>
+    public long MaxUploadedFileBytes { get; set; } = 524288;
+
+    /// <summary>Maximum total bytes for all uploaded files in a workspace (default: 5 MB).</summary>
+    public long MaxWorkspaceFilesBytes { get; set; } = 5242880;
 }
 
 public sealed class RepoMemoryOptions

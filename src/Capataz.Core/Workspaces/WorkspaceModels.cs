@@ -16,10 +16,25 @@ public static class WorkspaceContextKinds
 {
     public const string RepoPath = "repo_path";
     public const string Note = "note";
+    public const string File = "file";
 
     public static bool IsValid(string? value) =>
         string.Equals(value, RepoPath, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(value, Note, StringComparison.OrdinalIgnoreCase);
+        || string.Equals(value, Note, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(value, File, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>Valid instructions refresh modes for a workspace.</summary>
+public static class WorkspaceInstructionsModes
+{
+    public const string Manual = "manual";
+    public const string Suggest = "suggest";
+    public const string Auto = "auto";
+
+    public static bool IsValid(string? value) =>
+        string.Equals(value, Manual, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(value, Suggest, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(value, Auto, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -43,7 +58,14 @@ public sealed record Workspace(
     bool? AutoMerge,
     DateTimeOffset? ArchivedAt,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string InstructionsMode = WorkspaceInstructionsModes.Manual,
+    string? PendingInstructions = null,
+    string? PendingInstructionsReason = null,
+    DateTimeOffset? PendingInstructionsAt = null,
+    string? PreviousInstructions = null,
+    DateTimeOffset? InstructionsUpdatedAt = null,
+    int JobsSinceInstructionsUpdate = 0);
 
 /// <summary>Lightweight summary for list views, including active thread and context item counts.</summary>
 public sealed record WorkspaceSummary(
@@ -82,7 +104,8 @@ public sealed record WorkspaceUpsert(
     string? TestCommand = null,
     string? BuildCommand = null,
     bool? AutoMerge = null,
-    bool? Archived = null);
+    bool? Archived = null,
+    string? InstructionsMode = null);
 
 /// <summary>Input for adding a context item to a workspace.</summary>
 public sealed record WorkspaceContextItemCreate(
@@ -113,6 +136,15 @@ public sealed record ThreadMetadataPatch(
     bool? Pinned = null,
     bool? Archived = null,
     string? SummaryCheckpoint = null);
+
+/// <summary>Result of an instructions refresh operation.</summary>
+public sealed record InstructionsRefreshResult(
+    bool Updated,
+    bool Applied,
+    string? Instructions,
+    string? Reason,
+    string? Provider,
+    WorkspaceDetail Workspace);
 
 /// <summary>Seed returned when splitting a thread to start a new one in a project with context summary.</summary>
 public sealed record ThreadSplitSeed(
