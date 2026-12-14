@@ -1,0 +1,189 @@
+import { signal } from '@preact/signals';
+import { api, getJson, postJson, sendJson } from './api';
+import type {
+  Thread,
+  ThreadMetadata,
+  ThreadMetadataPatch,
+  ThreadSplitSeed,
+  WorkspaceContextItem,
+  WorkspaceContextItemCreate,
+  WorkspaceDetail,
+  WorkspaceSummary,
+  WorkspaceUpsert,
+} from './types';
+
+// ---------------------------------------------------------------- Workspaces (Projetos) signals
+
+export const workspaces = signal<WorkspaceSummary[]>([]);
+export const workspaceDetails = signal<Record<string, WorkspaceDetail>>({});
+export const threadMetaMap = signal<Record<string, ThreadMetadata>>({});
+export const activeWorkspaceId = signal<string | null>(null);
+export const workspaceHubId = signal<string | null>(null);
+
+// ---------------------------------------------------------------- Helpers
+
+function threadWorkspaceId(t: Thread): string | null {
+  const meta = threadMetaMap.value[t.rootId];
+  if (meta?.workspaceId) return meta.workspaceId;
+  // Fallback to first job's workspaceId
+  const firstJob = t.jobs[0];
+  return firstJob?.workspaceId ?? null;
+}
+
+function threadDisplayTitle(t: Thread): string {
+  const meta = threadMetaMap.value[t.rootId];
+  if (meta?.title) return meta.title;
+  return t.jobs[0]?.prompt ?? '(sem título)';
+}
+
+// ---------------------------------------------------------------- HTTP actions
+
+export async function loadWorkspaces(includeArchived = false): Promise<void> {
+  try {
+    const list = await getJson<WorkspaceSummary[]>(`/workspaces?includeArchived=${includeArchived}`);
+    workspaces.value = list ?? [];
+  } catch {
+    workspaces.value = [];
+  }
+}
+
+export async function loadWorkspaceDetail(id: string): Promise<WorkspaceDetail | null> {
+  try {
+    const detail = await getJson<WorkspaceDetail>(`/workspaces/${encodeURIComponent(id)}`);
+    if (detail) {
+      workspaceDetails.value = { ...workspaceDetails.value, [id]: detail };
+      return detail;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export async function loadWorkspaceDetailAsync(id: string): Promise<WorkspaceDetail | null> {
+  return loadWorkspaceDetail(id);
+}
+
+export async function createWorkspace(input: WorkspaceUpsert): Promise<WorkspaceDetail | null> {
+  try {
+    const detail = await postJson<WorkspaceDetail>('/workspaces', input);
+    if (detail) {
+      // Reload list to include the new workspace
+      await loadWorkspaces();
+      return detail;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export async function updateWorkspace(id: string, input: WorkspaceUpsert): Promise<WorkspaceDetail | null> {
+  try {
+    const response = await sendJson('PUT', `/workspaces/${encodeURIComponent(id)}`, input);
+    const detail = await response.json() as WorkspaceDetail;
+    if (detail) {
+      workspaceDetails.value = { ...workspaceDetails.value, [id]: detail };
+      await loadWorkspaces(); // Refresh counts
+      return detail;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export async function deleteWorkspace(id: string): Promise<boolean> {
+  try {
+    await api(`/workspaces/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    // Remove from local state
+    workspaces.value = workspaces.value.filter(w => w.workspace.id !== id);
+    const { [id]: _, ...restDetails } = workspaceDetails.value;
+    workspaceDetails.value = restDetails;
+    // Threads will be updated via loadThreadMeta
+    await loadThreadMeta();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function addWorkspaceContext(workspaceId: string, item: WorkspaceContextItemCreate): Promise<WorkspaceContextItem | null> {
+  try {
+    const created = await postJson<WorkspaceContextItem>(`/workspaces/${encodeURIComponent(workspaceId)}/context`, item);
+    if (created) {
+      // Invalidate detail cache
+      const detail = workspaceDetails.value[workspaceId];
+      if (detail) {
+        workspaceDetails.value = { ...workspaceDetails.value, [workspaceId]: { ...detail, contextItems: [...detail.contextItems, created] } };
+      }
+      return created;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export async function removeWorkspaceContext(workspaceId: string, itemId: string): Promise<boolean> {
+  try {
+    await api(`/workspaces/${encodeURIComponent(workspaceId)}/context/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
+    // Invalidate detail cache
+    const detail = workspaceDetails.value[workspaceId];
+    if (detail) {
+      workspaceDetails.value = { ...workspaceDetails.value, [workspaceId]: { ...detail, contextItems: detail.contextItems.filter(i => i.id !== itemId) } };
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function loadThreadMeta(workspaceId?: string, includeArchived = false): Promise<void> {
+  try {
+    const params = new URLSearchParams();
+    if (workspaceId) params.set('workspaceId', workspaceId);
+    if (includeArchived) params.set('includeArchived', 'true');
+    const list = await getJson<ThreadMetadata[]>(`/threads?${params.toString()}`);
+    if (list) {
+      const map: Record<string, ThreadMetadata> = {};
+      for (const t of list) map[t.rootJobId] = t;
+      threadMetaMap.value = map;
+    }
+  } catch {
+    threadMetaMap.value = {};
+  }
+}
+
+export async function patchThreadMeta(rootId: string, patch: ThreadMetadataPatch): Promise<ThreadMetadata | null> {
+  try {
+    const response = await sendJson('PATCH', `/threads/${encodeURIComponent(rootId)}`, patch);
+    const updated = await response.json() as ThreadMetadata;
+    if (updated) {
+      threadMetaMap.value = { ...threadMetaMap.value, [rootId]: updated };
+      return updated;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export async function patchThreadMetaAsync(rootId: string, patch: ThreadMetadataPatch): Promise<ThreadMetadata | null> {
+  return patchThreadMeta(rootId, patch);
+}
+
+export async function splitThread(rootId: string): Promise<ThreadSplitSeed | null> {
+  try {
+    const seed = await postJson<ThreadSplitSeed>(`/threads/${encodeURIComponent(rootId)}/split`, {});
+    return seed;
+  } catch {
+    return null;
+  }
+}
+
+export function openWorkspaceHub(id: string | null) {
+  workspaceHubId.value = id;
+}
+
+export { threadWorkspaceId, threadDisplayTitle };

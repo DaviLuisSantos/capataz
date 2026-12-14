@@ -486,3 +486,135 @@ export interface ApplyResult {
   status: 'restarting' | 'waiting' | 'launch_failed' | string;
   runningJobs: number;
 }
+
+// ---------------------------------------------------------------- Workspaces (Projetos)
+
+export type MemoryMode = 'inherit' | 'project_only';
+export type ContextKind = 'repo_path' | 'note';
+
+export interface Workspace {
+  id: string;
+  name: string;
+  description?: string | null;
+  icon?: string | null;
+  color?: string | null;
+  repoPath?: string | null;
+  defaultBaseRef?: string | null;
+  instructions?: string | null;
+  memoryMode: MemoryMode;
+  defaultWorker?: string | null;
+  defaultModel?: string | null;
+  testCommand?: string | null;
+  buildCommand?: string | null;
+  autoMerge?: boolean | null;
+  archivedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkspaceSummary {
+  workspace: Workspace;
+  activeThreads: number;
+  contextItemCount: number;
+}
+
+export interface WorkspaceContextItem {
+  id: string;
+  workspaceId: string;
+  kind: ContextKind;
+  label: string;
+  value: string;
+  pinned: boolean;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface WorkspaceDetail {
+  workspace: Workspace;
+  contextItems: WorkspaceContextItem[];
+}
+
+export interface WorkspaceUpsert {
+  name: string;
+  description?: string | null;
+  icon?: string | null;
+  color?: string | null;
+  repoPath?: string | null;
+  defaultBaseRef?: string | null;
+  instructions?: string | null;
+  memoryMode?: string | null;
+  defaultWorker?: string | null;
+  defaultModel?: string | null;
+  testCommand?: string | null;
+  buildCommand?: string | null;
+  autoMerge?: boolean | null;
+  archived?: boolean | null;
+}
+
+export interface WorkspaceContextItemCreate {
+  kind: ContextKind;
+  label: string;
+  value: string;
+  pinned?: boolean;
+  sortOrder?: number | null;
+}
+
+export interface ThreadMetadata {
+  rootJobId: string;
+  workspaceId?: string | null;
+  title?: string | null;
+  pinned: boolean;
+  archived: boolean;
+  movedFromWorkspaceId?: string | null;
+  summaryCheckpoint?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ThreadMetadataPatch {
+  workspaceId?: string | null;
+  clearWorkspace?: boolean;
+  title?: string | null;
+  clearTitle?: boolean;
+  pinned?: boolean | null;
+  archived?: boolean | null;
+  summaryCheckpoint?: string | null;
+}
+
+export interface ThreadSplitSeed {
+  sourceRootJobId: string;
+  workspaceId?: string | null;
+  repoPath?: string | null;
+  suggestedBaseRef?: string | null;
+  summaryCheckpoint: string;
+  contextCut: boolean;
+}
+
+export interface JobSummary {
+  merged?: boolean;
+  id: string;
+  status: JobStatus;
+  repoPath: string;
+  prompt: string;
+  estimatedCostUsd: number;
+  durationMs: number;
+  createdAt: string;
+  isTerminal: boolean;
+  deferred?: boolean;
+  reason?: string | null;
+  failureKind?: string | null;
+  skipPlan?: boolean;
+  unverified?: boolean;
+  escalatedTo?: string | null;
+  continuesFrom?: string | null;
+  integrationBranch?: string | null;
+  question?: boolean;
+  warning?: string | null;
+  decision?: RouteDecision | null;
+  noChanges?: boolean;
+  partial?: string | null;
+  contextCut?: boolean;
+  behind?: RemoteBehind | null;
+  discarded?: boolean;
+  workspaceId?: string | null;
+}
