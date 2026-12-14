@@ -365,7 +365,7 @@ function WorkspaceItem({ ws, searching = false }: { ws: WorkspaceSummary; search
         </button>
         <span class="side-actions">
           <button type="button" class="icon-btn" title="Nova sessão neste projeto" aria-label={`Nova sessão em ${ws.workspace.name}`}
-            onClick={(e) => { e.stopPropagation(); activeProject.value = ws.workspace.repoPath ?? ''; newSession(ws.workspace.repoPath ?? undefined, { workspaceId: ws.workspace.id }); sideOpen.value = false; }}>
+            onClick={(e) => { e.stopPropagation(); activeProject.value = ws.workspace.repoPath ?? ''; newSession(ws.workspace.repoPath ?? undefined, { workspaceId: ws.workspace.id }); openWorkspaceHub(null); sideOpen.value = false; }}>
             <Icon name="plus" size={14} />
           </button>
         </span>
