@@ -489,7 +489,7 @@ exclusion or the admission queue.
 O Capataz implementa **Projetos** (conhecidos como Workspaces no backend, estilo Claude/ChatGPT Projects) para organizar trabalho em múltiplas frentes no mesmo repositório.
 
 **Conceitos:**
-- **Projeto (Workspace)**: contêiner persistente com contexto compartilhado (instruções, arquivos do repo, notas), política de memória (`inherit` vs `project_only`) e defaults operacionais (branch base, worker/model padrão, comandos de teste/build, auto-merge).
+- **Projeto (Workspace)**: contêiner persistente com contexto compartilhado (instruções vivas, caminhos do repo, notas e arquivos externos), política de memória (`inherit` vs `project_only`) e defaults operacionais (branch base, worker/model padrão, comandos de teste/build, auto-merge).
 - **Repositório (repoPath)**: pasta git vinculada opcionalmente a um projeto; vários projetos podem apontar para o mesmo repositório.
 - **Sessão (Thread)**: histórico isolado de conversa, worktree e branch; pertence a zero ou um projeto.
 
@@ -497,14 +497,28 @@ O Capataz implementa **Projetos** (conhecidos como Workspaces no backend, estilo
 - `GET /workspaces?includeArchived=false` — lista projetos com contagem de sessões ativas e itens de contexto
 - `POST /workspaces` — cria projeto (`201` + detalhes)
 - `GET /workspaces/{id}` — detalhes do projeto com itens de contexto
-- `PUT /workspaces/{id}` — atualiza nome, descrição, repo, branch base, instruções, `memoryMode`, defaults e `archived`
+- `PUT /workspaces/{id}` — atualiza nome, descrição, repo, branch base, instruções, `instructionsMode`, `memoryMode`, defaults e `archived`
 - `DELETE /workspaces/{id}` — exclui projeto; sessões vinculadas ficam soltas (`WorkspaceId = null`)
-- `POST /workspaces/{id}/context` — adiciona item `repo_path` ou `note`
+- `POST /workspaces/{id}/context` — adiciona item `repo_path`, `note` ou `file`
 - `DELETE /workspaces/{id}/context/{itemId}` — remove item de contexto
+- `POST /workspaces/{id}/files` — anexa um arquivo de texto/markdown como item de contexto `file`
+- `POST /workspaces/{id}/instructions/refresh` — sintetiza uma nova versão das instruções com IA (`forceApply` opcional)
+- `POST /workspaces/{id}/instructions/accept` — aplica a proposta pendente como instruções ativas
+- `POST /workspaces/{id}/instructions/discard` — descarta a proposta pendente e mantém as instruções atuais
+- `POST /workspaces/{id}/instructions/revert` — restaura a versão anterior (`previousInstructions`) como proposta
 - `GET /threads?workspaceId=&includeArchived=false` — lista metadados de sessões
 - `PATCH /threads/{rootId}` — atualiza `workspaceId` (ou `clearWorkspace: true` para solta), `title`, `pinned`, `archived`; registra `movedFromWorkspaceId` ao mover
 - `POST /threads/{rootId}/split` — gera `ThreadSplitSeed` com resumo da conversa (~4k chars), `workspaceId`, `repoPath`, `suggestedBaseRef`
 - `POST /jobs` — aceita `workspaceId` opcional no corpo
+
+**Instruções vivas (`instructionsMode`):**
+- `manual`: só muda quando você edita as instruções no Hub (ou via `PUT /workspaces/{id}`)
+- `suggest`: a IA propõe novas instruções ao final de cada sessão; a proposta fica em `pendingInstructions` e você aprova (Aplicar) ou Descarta no Hub
+- `auto`: a IA atualiza e aplica as instruções sozinha ao final das sessões, mantendo `previousInstructions` para Reverter
+
+Campos de suporte: `pendingInstructions`, `pendingInstructionsReason`, `pendingInstructionsAt`, `previousInstructions`,
+`instructionsUpdatedAt` e `jobsSinceInstructionsUpdate`. O botão **Atualizar com IA** dispara `instructions/refresh`
+imediatamente, sem esperar o fim de uma sessão.
 
 **Isolamento de memória (`memoryMode`):**
 - `inherit` (padrão): sessões leem memórias globais do repo + memórias do próprio projeto
@@ -512,12 +526,24 @@ O Capataz implementa **Projetos** (conhecidos como Workspaces no backend, estilo
 
 **Web UI:**
 - **Project Hub** (`#/projeto/<id>`): composer ancorado, abas Instruções/Conhecimento/Configurações, lista filtrável de sessões (Ativas/Fixadas/Arquivadas)
+- **Instruções**: seletor de modo (Manual/Sugerir/Automático), botão **Atualizar com IA**, banner **Proposta pendente** com Aplicar/Descartar e botão Reverter
+- **Conhecimento**: formulário de nota/caminho, upload de arquivo externo (Markdown/texto/código) e colagem de texto como arquivo
+- **Sessões**: títulos automáticos gerados por IA ao criar a sessão (`ThreadTitleGenerator`)
 - **Sidebar** (3 zonas): Atenção → Projetos (colapsáveis, com `+` para nova sessão) → Sessões soltas (sem duplicação: sessões em projetos saem da lista solta)
 - **Drag-and-drop**: arraste sessão sobre projeto (auto-expand 500 ms) ou zona solta
 - **Menu `...` na sessão**: Renomear, Mover para projeto…, Fixar/Desafixar, Arquivar, Separar
 - **Pane header**: badge do projeto (abre Hub) + aviso "Movida de X" quando aplicável
 - **Composer `/separar`**: bifurca a sessão atual criando nova com resumo de contexto (`POST /threads/{rootId}/split`)
 - **CommandPalette (`Ctrl+K`)**: Novo projeto, Abrir projeto…, Mover sessão atual para projeto…, Separar sessão atual
+
+**CLI (`capataz` / `capataz mcp`):**
+- `capataz workspaces create|list|get|update|delete|context|instructions`
+- `capataz workspaces list [--include-archived]`, `capataz workspaces get <id>`
+- `capataz workspaces context <id> add [--kind repo_path|note|file]`
+- `capataz workspaces instructions <id> refresh [--force-apply]|accept|discard|revert`
+- `capataz --workspace <id> run "<prompt>"` — cria a sessão já vinculada ao projeto
+- Tools MCP: `capataz_create_workspace`, `capataz_list_workspaces`, `capataz_get_workspace`,
+  `capataz_refresh_instructions` (e demais operações de workspace expostas pelo servidor MCP)
 
 **Jobs sem plano.** `POST /jobs` aceita `"skipPlan": true`: o lead não é chamado; o job recebe uma subtarefa
 
