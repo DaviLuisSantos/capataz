@@ -9,7 +9,7 @@ public static class SubtaskPrompt
     public static string Build(SubtaskRunRequest request)
     {
         if (request.Question)
-            return BuildQuestion(request.JobPrompt, request.RepoMap, request.Context, request.Memory);
+            return BuildQuestion(request.JobPrompt, request.RepoMap, request.Context, request.Memory, request.ProjectContext);
 
         var s = request.Subtask;
         var sb = new StringBuilder();
@@ -17,6 +17,14 @@ public static class SubtaskPrompt
             ? "You are carrying out the whole request. No other worker will do what you leave out: do all of it."
             : "You are implementing one subtask of a larger job. Other subtasks are handled separately; do only this one.");
         sb.AppendLine();
+
+        // Project context (stable per project, shared across sessions).
+        if (!string.IsNullOrWhiteSpace(request.ProjectContext))
+        {
+            sb.AppendLine(request.ProjectContext.TrimEnd());
+            sb.AppendLine();
+        }
+
         AppendConversation(sb, request.Context);
         AppendMemory(sb, request.Memory);
         sb.AppendLine("## Overall job (context only)");
@@ -116,7 +124,7 @@ public static class SubtaskPrompt
         sb.AppendLine();
     }
 
-    private static string BuildQuestion(string question, string? repoMap, string? context, string? memory)
+    private static string BuildQuestion(string question, string? repoMap, string? context, string? memory, string? projectContext)
     {
         var sb = new StringBuilder();
         sb.AppendLine("Answer the question below about the code in this repository.");
@@ -137,6 +145,14 @@ public static class SubtaskPrompt
             sb.AppendLine(repoMap);
             sb.AppendLine();
         }
+
+        // Project context (stable per project, shared across sessions).
+        if (!string.IsNullOrWhiteSpace(projectContext))
+        {
+            sb.AppendLine(projectContext.TrimEnd());
+            sb.AppendLine();
+        }
+
         // Fixed instructions and the map come first (stable prefix); what changes per question comes last.
         AppendConversation(sb, context);
         AppendMemory(sb, memory);

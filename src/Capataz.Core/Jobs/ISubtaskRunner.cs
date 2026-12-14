@@ -29,7 +29,8 @@ public sealed record SubtaskRunRequest(
     bool ReproTest = false,
     string? Memory = null,
     string? Handoff = null,
-    string? DependencyReports = null);
+    string? DependencyReports = null,
+    string? ProjectContext = null);
 
 public sealed record SubtaskOutcome(
     string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false,
