@@ -1,12 +1,13 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Capataz.Core.Persistence;
+using Capataz.Core.Workspaces;
 using Microsoft.EntityFrameworkCore;
 
 namespace Capataz.Core.Memory;
 
 /// <summary>Repo memories in the repo_memories table (SQLite).</summary>
-public sealed partial class SqliteRepoMemoryStore(IDbContextFactory<CapatazDbContext> factory) : IRepoMemoryStore
+public sealed partial class SqliteRepoMemoryStore(IDbContextFactory<CapatazDbContext> factory) : IRepoMemoryStore, IAsyncDisposable
 {
     private const int FileScore = 6; // above MaxTermHits: one shared file outweighs any number of terms
     private const int MentionedFileScore = 2;
@@ -49,6 +50,7 @@ public sealed partial class SqliteRepoMemoryStore(IDbContextFactory<CapatazDbCon
                     SourceJobId = item.SourceJobId,
                     CreatedAt = item.CreatedAt,
                     ExpiresAt = item.ExpiresAt,
+                    WorkspaceId = item.WorkspaceId,
                 });
             }
 
@@ -68,13 +70,38 @@ public sealed partial class SqliteRepoMemoryStore(IDbContextFactory<CapatazDbCon
     public async Task<IReadOnlyList<RepoMemoryItem>> RelevantAsync(
         string repoKey, string prompt, IReadOnlyList<string> files, int max, DateTimeOffset now, CancellationToken ct)
     {
+        return await RelevantAsync(repoKey, prompt, files, max, now, null, WorkspaceMemoryModes.Inherit, ct);
+    }
+
+    public async Task<IReadOnlyList<RepoMemoryItem>> RelevantAsync(
+        string repoKey, string prompt, IReadOnlyList<string> files, int max, DateTimeOffset now,
+        string? workspaceId, string memoryMode, CancellationToken ct)
+    {
         if (max <= 0)
             return [];
 
         await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
-        var rows = await db.RepoMemories.AsNoTracking()
-            .Where(x => x.RepoKey == repoKey)
-            .ToListAsync(ct).ConfigureAwait(false);
+        var query = db.RepoMemories.AsNoTracking().Where(x => x.RepoKey == repoKey);
+
+        // Apply workspace filtering based on memory mode
+        if (workspaceId is not null)
+        {
+            if (string.Equals(memoryMode, WorkspaceMemoryModes.ProjectOnly, StringComparison.OrdinalIgnoreCase))
+            {
+                query = query.Where(x => x.WorkspaceId == workspaceId);
+            }
+            else // inherit (default)
+            {
+                query = query.Where(x => x.WorkspaceId == null || x.WorkspaceId == workspaceId);
+            }
+        }
+        else
+        {
+            // No workspace: only global memories (WorkspaceId == null)
+            query = query.Where(x => x.WorkspaceId == null);
+        }
+
+        var rows = await query.ToListAsync(ct).ConfigureAwait(false);
 
         var wanted = new HashSet<string>((files ?? []).Select(NormalizePath).Where(p => p.Length > 0), StringComparer.OrdinalIgnoreCase);
         var terms = Terms(prompt);
@@ -128,7 +155,7 @@ public sealed partial class SqliteRepoMemoryStore(IDbContextFactory<CapatazDbCon
         {
             files = [];
         }
-        return new RepoMemoryItem(r.RepoKey, r.Polarity, r.Text, files, r.SourceJobId, r.CreatedAt, r.ExpiresAt);
+        return new RepoMemoryItem(r.RepoKey, r.Polarity, r.Text, files, r.SourceJobId, r.CreatedAt, r.ExpiresAt, r.WorkspaceId);
     }
 
     private static IReadOnlyList<string> Terms(string? prompt)
@@ -160,4 +187,9 @@ public sealed partial class SqliteRepoMemoryStore(IDbContextFactory<CapatazDbCon
 
     [GeneratedRegex(@"[\p{L}\p{N}_]+")]
     private static partial Regex WordRegex();
+
+    public async ValueTask DisposeAsync()
+    {
+        _writeLock.Dispose();
+    }
 }

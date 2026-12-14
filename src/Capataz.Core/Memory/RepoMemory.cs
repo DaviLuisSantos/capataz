@@ -10,7 +10,8 @@ public sealed record RepoMemoryItem(
     IReadOnlyList<string> Files,
     string SourceJobId,
     DateTimeOffset CreatedAt,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    string? WorkspaceId = null);
 
 public interface IRepoMemoryStore
 {
@@ -18,6 +19,14 @@ public interface IRepoMemoryStore
 
     Task<IReadOnlyList<RepoMemoryItem>> RelevantAsync(
         string repoKey, string prompt, IReadOnlyList<string> files, int max, DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>
+    /// Overload with workspace isolation support. Default implementation delegates to the base method.
+    /// </summary>
+    Task<IReadOnlyList<RepoMemoryItem>> RelevantAsync(
+        string repoKey, string prompt, IReadOnlyList<string> files, int max, DateTimeOffset now,
+        string? workspaceId, string memoryMode, CancellationToken ct)
+        => RelevantAsync(repoKey, prompt, files, max, now, ct);
 }
 
 public static class RepoMemoryFormat
