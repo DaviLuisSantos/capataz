@@ -87,6 +87,16 @@ public sealed class UnifiedRouteSelector(
         // Phase C: shadow price of each provider.
         var pressures = entries.ToDictionary(e => e.Name, e => Pressure(e, routeSignals, o, monthSpentUsd), StringComparer.OrdinalIgnoreCase);
 
+        // An exhausted free pool is out before scoring whenever anything else can run.
+        var freeExhausted = entries.Where(e => e.Billing == WorkerBilling.Free
+            && pressures[e.Name].SoftBlockedForUnprotected).ToList();
+        if (freeExhausted.Count > 0 && freeExhausted.Count < entries.Count)
+        {
+            foreach (var e in freeExhausted)
+                excluded.Add(new WorkerExclusion(e.Name, WorkerExclusions.QuotaExhausted));
+            entries = entries.Except(freeExhausted).ToList();
+        }
+
         // Unprotected actions leave the last points of a pressed subscription to the protected ones.
         var softBlocked = new List<WorkerEntry>();
         if (!policy.ProtectedUnderQuotaPressure && !request.ForceClaude)
@@ -192,7 +202,7 @@ public sealed class UnifiedRouteSelector(
             scored = scored.Where(s => s.Score.QualityEstimate >= floor).ToList();
 
         var ordered = scored
-            .OrderByDescending(s => s.Score.TotalScore)
+            .OrderByDescending(s => s.Score.TotalScore + (IsFreeFirstEligible(s.Score, request, floor) ? 0.05 : 0.0))
             .ThenBy(s => s.Score.ShadowPrice)
             .ThenBy(s => s.Idle ? 0 : 1)
             .ThenBy(s => s.Score.Candidate.Provider, StringComparer.Ordinal)
@@ -276,6 +286,8 @@ public sealed class UnifiedRouteSelector(
         {
             var lead = WorkerDefaults.Resolve(name, o);
             var price = pressures.TryGetValue(lead.Name, out var known) ? known.ShadowPrice : Pressure(lead, routeSignals, o).ShadowPrice;
+            if (lead.Billing == WorkerBilling.Free && price == 0)
+                return 0.0;
             return price * lead.CostRank / 100.0;
         }
         catch (Exception)
@@ -311,6 +323,14 @@ public sealed class UnifiedRouteSelector(
         var own = routeSignals.Quotas.Where(q => Same(q.Worker, entry.Name)).ToList();
         if (own.Count == 0 && entry.QuotaSource is { } src)
             own = routeSignals.Quotas.Where(q => Same(q.Worker, src)).ToList();
+        if (entry.Billing == WorkerBilling.Free)
+        {
+            if (own.Count == 0)
+                return ShadowPriceCalculator.ForFreeTier(entry.Name, 0, false, null, router);
+            var freeWindow = own.OrderByDescending(q => q.PacedPercent).ThenByDescending(q => q.UsedPercent).First();
+            return ShadowPriceCalculator.ForFreeTier(entry.Name, freeWindow.UsedPercent,
+                freeWindow.UsedPercent >= 100.0, freeWindow.ResetsAt, router);
+        }
         if (own.Count == 0)
             return ShadowPriceCalculator.Unknown(entry.Name, entry.Billing, router);
 
@@ -381,6 +401,15 @@ public sealed class UnifiedRouteSelector(
         var picked = allowed.Where(e => wanted.Contains(e, StringComparer.OrdinalIgnoreCase)).ToList();
         return picked.Count > 0 ? picked.Cast<string?>().ToList() : allowed.Cast<string?>().ToList();
     }
+
+    /// <summary>Free-First tie-break: a healthy free candidate meeting the floor, on a non-complex task.</summary>
+    private static bool IsFreeFirstEligible(RouteScoreBreakdown score, RouteSelectionRequest request, double floor) =>
+        score.Candidate.Entry.Billing == WorkerBilling.Free
+        && score.ShadowPrice < 1e9 // pressure below the exhausted level is checked via SoftBlocked upstream
+        && request.Action is RouteAction.Triage or RouteAction.Scout or RouteAction.Answer
+            or RouteAction.Direct or RouteAction.Subtask
+        && !string.Equals(request.Complexity, "complex", StringComparison.OrdinalIgnoreCase)
+        && score.QualityEstimate >= floor;
 
     private static int EffortRank(string? effort)
     {
