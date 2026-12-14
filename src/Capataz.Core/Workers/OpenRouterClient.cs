@@ -33,7 +33,8 @@ public sealed partial class OpenRouterClient(
     IOptions<CapatazOptions> options,
     HttpClient? http = null,
     TimeProvider? time = null,
-    Func<string, string?>? environment = null) : IOpenRouterClient
+    Func<string, string?>? environment = null,
+    IFreeQuotaTracker? freeQuota = null) : IOpenRouterClient
 {
     private const string FallbackModel = "openrouter/free";
     private static readonly TimeSpan RateWindow = TimeSpan.FromMinutes(1);
@@ -46,7 +47,7 @@ public sealed partial class OpenRouterClient(
     private readonly Queue<long> _sent = new();
 
     /// <param name="DailyFreeLimit">The account's daily allowance of free models is used up (<c>free-models-per-day</c>).</param>
-    private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext, bool DailyFreeLimit = false);
+    private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext, bool DailyFreeLimit = false, int? StatusCode = null);
 
     public bool IsEnabled => options.Value.OpenRouter.Enabled && ResolveApiKey() is not null;
 
@@ -86,7 +87,15 @@ public sealed partial class OpenRouterClient(
         // The daily allowance of free models belongs to the account: once it is used up, every other free model and
         // the free router answer the same 429, so only a paid model of the list is still worth a request.
         var freeUsedUp = false;
-        foreach (var candidate in Candidates(model))
+        var candidates = Candidates(model).ToList();
+        if (freeQuota is not null && candidates.Count > 0 && candidates.All(OpenRouterLimits.IsFreeModel))
+        {
+            var firstFree = candidates[0];
+            if (!freeQuota.CanAccept("openrouter", firstFree).Allowed)
+                return Failure("openrouter daily free limit reached", firstFree, started, exhausted: true);
+        }
+
+        foreach (var candidate in candidates)
         {
             ct.ThrowIfCancellationRequested();
             if (freeUsedUp && OpenRouterLimits.IsFreeModel(candidate))
@@ -106,6 +115,13 @@ public sealed partial class OpenRouterClient(
                 $"{baseUrl}/chat/completions", apiKey, candidate, prompt, schema,
                 remaining < perAttempt ? remaining : perAttempt, ct).ConfigureAwait(false);
 
+            // Every free-model attempt counts toward the account's daily allowance, including 429s.
+            if (freeQuota is not null && OpenRouterLimits.IsFreeModel(candidate))
+                freeQuota.RecordAttempt("openrouter", candidate, attempt.Tokens?.InputTokens ?? 0,
+                    rateLimited: attempt.StatusCode == 429,
+                    dailyExhausted: attempt.DailyFreeLimit,
+                    cooldownSeconds: attempt.StatusCode == 429 && !attempt.DailyFreeLimit ? 60 : null);
+
             if (attempt.Error is null)
                 return new OpenRouterResponse(
                     attempt.Content, attempt.Tokens, ElapsedMs(started), attempt.Model ?? candidate, null, false);
@@ -118,6 +134,46 @@ public sealed partial class OpenRouterClient(
         }
 
         return Failure($"openrouter: no model available; last error: {lastError}", lastModel, started, exhausted: true);
+    }
+
+    /// <summary>Syncs the tracker's daily counter from <c>GET /key</c> (<c>limit_remaining</c>); never throws.</summary>
+    public async Task<bool> SyncKeyQuotaAsync(CancellationToken ct = default)
+    {
+        if (freeQuota is null || ResolveApiKey() is not { } apiKey || !options.Value.OpenRouter.SyncKeyEndpoint)
+            return false;
+
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{BaseUrl}/key");
+            req.Headers.Add("Authorization", $"Bearer {apiKey}");
+
+            using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+                return false;
+
+            var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("data", out var data)
+                || data.ValueKind != JsonValueKind.Object)
+                return false;
+
+            var daily = options.Value.OpenRouter.DailyFreeLimit;
+            var used = GetDecimal(data, "usage_daily") is { } spend && GetDecimal(data, "limit_remaining") is { } remaining && remaining + spend > 0
+                ? (int)Math.Round(daily * (double)(spend / (spend + remaining)))
+                : GetDecimal(data, "limit_remaining") is { } left
+                    ? Math.Max(0, daily - (int)Math.Round((double)left))
+                    : 0;
+            freeQuota.SyncProviderDailyUsage("openrouter", used, daily);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     /// <summary>Queries <c>GET /key</c> on OpenRouter for the active API key's spend and limits; returns null on missing key, timeout, or error.</summary>
@@ -202,8 +258,8 @@ public sealed partial class OpenRouterClient(
                 return ParseResponse(body, model);
 
             var status = (int)resp.StatusCode;
-            return Failed($"openrouter HTTP {status} ({model}): {Clip(body)}", IsUnavailable(status, body),
-                OpenRouterLimits.SaysDailyFreeLimit(body));
+            return new Attempt(null, null, null, $"openrouter HTTP {status} ({model}): {Clip(body)}",
+                IsUnavailable(status, body), OpenRouterLimits.SaysDailyFreeLimit(body), status);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -230,8 +286,8 @@ public sealed partial class OpenRouterClient(
                 var code = (int)GetLong(error, "code");
                 var message = GetString(error, "message") ?? "unknown error";
                 var fatal = code is >= 400 and < 500 && !IsUnavailable(code, message);
-                return Failed($"openrouter error {code} ({model}): {Clip(message)}", !fatal,
-                    OpenRouterLimits.SaysDailyFreeLimit(message));
+                return new Attempt(null, null, null, $"openrouter error {code} ({model}): {Clip(message)}", !fatal,
+                    OpenRouterLimits.SaysDailyFreeLimit(message), code);
             }
 
             var content = ExtractContent(root);

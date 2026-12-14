@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Capataz.Core.Budget;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -41,7 +42,8 @@ public sealed class GeminiClient(
     IOptions<CapatazOptions> options,
     HttpClient? http = null,
     TimeProvider? time = null,
-    Func<string, string?>? environment = null) : IGeminiClient
+    Func<string, string?>? environment = null,
+    IFreeQuotaTracker? freeQuota = null) : IGeminiClient
 {
     private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -103,6 +105,15 @@ public sealed class GeminiClient(
             return new GeminiResponse(null, null, null, ElapsedMs(started), [],
                 $"gemini model '{effectiveModel}' is blocked while Gemini:FreeTierOnly is enabled");
 
+        var estimatedInputTokens = Math.Max(1, prompt.Length / 4);
+        if (o.FreeTierOnly && freeQuota is not null)
+        {
+            var gate = freeQuota.CanAccept("gemini", effectiveModel, estimatedInputTokens);
+            if (!gate.Allowed)
+                return new GeminiResponse(null, null, null, ElapsedMs(started), [],
+                    $"gemini free quota blocked: {gate.Reason ?? "quota unavailable"}", RateLimited: true);
+        }
+
         var effectiveTimeout = timeout > TimeSpan.Zero
             ? timeout
             : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
@@ -161,11 +172,17 @@ public sealed class GeminiClient(
                 var errMsg = TryExtractErrorMessage(body) ?? Clip(body);
                 var rateLimited = (int)resp.StatusCode == 429;
                 var daily = rateLimited && IsDailyQuotaError(body, errMsg);
+                freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, rateLimited, daily,
+                    cooldownSeconds: rateLimited && !daily ? 60 : null);
                 return new GeminiResponse(null, null, null, elapsed, [], $"gemini HTTP {(int)resp.StatusCode}: {errMsg}",
                     RateLimited: rateLimited, DailyQuotaExhausted: daily);
             }
 
-            return ParseResponse(body, o, effectiveModel, elapsed, _time.GetUtcNow());
+            var parsed = ParseResponse(body, o, effectiveModel, elapsed, _time.GetUtcNow());
+            freeQuota?.RecordAttempt("gemini", effectiveModel, parsed.Tokens?.InputTokens ?? estimatedInputTokens,
+                parsed.RateLimited, parsed.DailyQuotaExhausted,
+                cooldownSeconds: parsed.RateLimited && !parsed.DailyQuotaExhausted ? 60 : null);
+            return parsed;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
