@@ -16,7 +16,12 @@
       "Providers": [ "gemini", "openrouter", "ollama" ],
       "PlanForWorkers": [ "opencode" ]
     },
-    "Gemini": { "Enabled": true },
+    "Gemini": {
+      "Enabled": true,
+      "FreeTierOnly": true,
+      "Model": "gemini-4-hydrogen",
+      "RouterModel": "gemini-3.5-flash-lite"
+    },
     "Ollama": { "Enabled": true },
     "Antigravity": {
       "Profiles": {
@@ -36,7 +41,16 @@
       "claude": { "Direct": false }
     },
     "OpenCode": { "Enabled": true },
-    "OpenRouter": { "Enabled": true },
+    "OpenRouter": {
+      "Enabled": true,
+      "Models": [
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "meta/muse-ember-1.1:free",
+        "google/gemma-4-31b-it:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "openrouter/free"
+      ]
+    },
     "Memory": {
       "Providers": [ "ollama", "openrouter" ]
     },

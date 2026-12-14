@@ -545,6 +545,14 @@ public sealed class OllamaOptions
     public int TimeoutSeconds { get; set; } = 30;
 }
 
+/// <summary>Free-tier rate limits for a single Gemini model on Google AI Studio.</summary>
+public sealed class GeminiFreeLimitOptions
+{
+    public int RequestsPerMinute { get; set; } = 10;
+    public int TokensPerMinute { get; set; } = 250_000;
+    public int RequestsPerDay { get; set; } = 250;
+}
+
 /// <summary>Google Gemini REST API integration (API key read from environment variable; used for lead, router, critic, tie judge and Google Search grounding).</summary>
 public sealed class GeminiOptions
 {
@@ -571,6 +579,22 @@ public sealed class GeminiOptions
     public string? CriticEffort { get; set; } = "high";
     public string ResearchModel { get; set; } = "gemini-4-hydrogen";
     public int TimeoutSeconds { get; set; } = 120;
+
+    /// <summary>When true, only models in <see cref="FreeModels"/> are sent to the Gemini REST API — a hard guardrail against accidental billing on AI Studio.</summary>
+    public bool FreeTierOnly { get; set; }
+
+    /// <summary>Models served by the AI Studio free tier (prefix-matched, case-insensitive).</summary>
+    public List<string> FreeModels { get; set; } =
+    [
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+        "gemma-4"
+    ];
+
+    /// <summary>Per-model free-tier limits; models without an entry fall back to <see cref="GeminiFreeLimitOptions"/> defaults.</summary>
+    public Dictionary<string, GeminiFreeLimitOptions> FreeLimits { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public ModelPrice Price { get; set; } = FlatPrice(0.15m, 1.50m, 7.50m);
 
@@ -628,6 +652,12 @@ public sealed class OpenRouterOptions
     public string? CriticModel { get; set; }
     public int MaxRequestsPerMinute { get; set; } = 20;
     public int TimeoutSeconds { get; set; } = 60;
+
+    /// <summary>Daily free-request allowance for the account (1.000 RPD on a free OpenRouter account).</summary>
+    public int DailyFreeLimit { get; set; } = 1000;
+
+    /// <summary>When true, sync used/remaining quota from the OpenRouter <c>/key</c> endpoint.</summary>
+    public bool SyncKeyEndpoint { get; set; } = false;
 }
 
 /// <summary>The OpenCode CLI worker.</summary>
