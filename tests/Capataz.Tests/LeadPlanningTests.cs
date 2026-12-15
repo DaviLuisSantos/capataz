@@ -4,7 +4,9 @@ using Capataz.Cli;
 using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
 using Capataz.Core.Workers;
+using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
 
@@ -117,5 +119,34 @@ public class LeadPlanningTests
         Assert.Null(Doctor.DescribeClaudeAuth("error: unknown command 'auth'"));
         Assert.Null(Doctor.DescribeClaudeAuth("{\"something\":1}"));
         Assert.Null(Doctor.DescribeClaudeAuth(""));
+    }
+
+    [Fact]
+    public async Task PlanCache_skips_cancelled_jobs_and_reuses_completed_jobs()
+    {
+        await using var h = await CoreHarness.CreateAsync();
+        const string key = "plan-test-cancel-check";
+        var plan = new Plan([new Subtask("impl", "T", "D", ["a.txt"], [], "ok", "opencode")]);
+
+        // Job 1 completed with this key -> reusable.
+        var completedJob = "job-completed-1";
+        await h.Store.AppendAsync(completedJob, JobEventTypes.PlanCreated,
+            new PlanCreated(1, plan, [], [], key), new EventScope(completedJob, null), CancellationToken.None);
+        await h.Store.AppendAsync(completedJob, JobEventTypes.JobCompleted,
+            new JobCompleted(false, ["impl"], []), new EventScope(completedJob, null), CancellationToken.None);
+
+        var hit1 = await PlanCache.FindAsync(h.Store, key, "job-new-1", DateTimeOffset.UtcNow.AddDays(-1), CancellationToken.None);
+        Assert.NotNull(hit1);
+        Assert.Equal(completedJob, hit1!.Value.JobId);
+
+        // Newer Job 2 with the same key was cancelled -> must NOT reuse.
+        var cancelledJob = "job-cancelled-2";
+        await h.Store.AppendAsync(cancelledJob, JobEventTypes.PlanCreated,
+            new PlanCreated(1, plan, [], [], key), new EventScope(cancelledJob, null), CancellationToken.None);
+        await h.Store.AppendAsync(cancelledJob, JobEventTypes.JobCancelled,
+            new JobCancelled("cancelled", []), new EventScope(cancelledJob, null), CancellationToken.None);
+
+        var hit2 = await PlanCache.FindAsync(h.Store, key, "job-new-2", DateTimeOffset.UtcNow.AddDays(-1), CancellationToken.None);
+        Assert.Null(hit2);
     }
 }

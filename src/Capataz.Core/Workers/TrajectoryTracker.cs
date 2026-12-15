@@ -50,7 +50,7 @@ public sealed partial class TrajectoryTracker
 
     private static readonly HashSet<string> EditTools = new(StringComparer.OrdinalIgnoreCase)
     {
-        "edit", "write", "multiedit", "notebookedit", "file_change", "edit_file", "write_file", "create_file",
+        "edit", "write", "patch", "multiedit", "notebookedit", "file_change", "edit_file", "write_file", "create_file",
         "apply_patch", "str_replace_editor", "str_replace_based_edit_tool", "replace_file_content",
         "multi_replace_file_content", "write_to_file",
     };
@@ -88,6 +88,14 @@ public sealed partial class TrajectoryTracker
     /// <summary>Whether the tool of an activity changes files.</summary>
     public static bool IsFileChange(string tool) => EditTools.Contains(tool.Trim());
 
+    /// <summary>Whether an activity (by tool name or ACP kind) changes files.</summary>
+    public static bool IsFileChange(WorkerActivity activity) =>
+        IsFileChange(activity.Tool)
+        || (activity.Kind is { Length: > 0 } k && (
+            string.Equals(k, "edit", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(k, "delete", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(k, "move", StringComparison.OrdinalIgnoreCase)));
+
     /// <summary>Records one tool call; returns the rule reason when early escalation is on and the rule fires.</summary>
     public string? FeedActivity(WorkerActivity activity)
     {
@@ -102,7 +110,8 @@ public sealed partial class TrajectoryTracker
                 _consecutiveErrors = 0;
             _lastCallFailed = false;
             _calls++;
-            if (IsFileChange(tool))
+            var fileChange = IsFileChange(activity);
+            if (fileChange)
             {
                 _fileChanges++;
                 _firstChangeAt ??= _calls;
@@ -123,7 +132,7 @@ public sealed partial class TrajectoryTracker
                     _reverts++;
             }
             _maxWithout = Math.Max(_maxWithout, _calls - _lastChangeAt);
-            Evaluate(tool, target);
+            Evaluate(tool, target, fileChange);
             return TriggeredReason;
         }
     }
@@ -147,7 +156,7 @@ public sealed partial class TrajectoryTracker
         }
     }
 
-    private void Evaluate(string tool, string? target)
+    private void Evaluate(string tool, string? target, bool isFileChange)
     {
         if (_rule is not null)
             return;
@@ -158,7 +167,7 @@ public sealed partial class TrajectoryTracker
                 : $"{ReasonPrefix}: {_calls - _lastChangeAt} tool calls since the last file change");
             return;
         }
-        if (_options.MaxRepeatedCall > 0 && !IsFileChange(tool)
+        if (_options.MaxRepeatedCall > 0 && !isFileChange
             && _callCounts.GetValueOrDefault((tool.ToLowerInvariant(), target)) >= _options.MaxRepeatedCall)
             Fire($"{ReasonPrefix}: '{tool}'{(target is null ? "" : $" on '{Clip(target)}'")} called {_options.MaxRepeatedCall} times");
     }
@@ -206,6 +215,10 @@ public sealed partial class TrajectoryTracker
                 case "tool_result":
                     return Str(root, "status") is { } status && status != "completed"
                         ? Normalize(Str(root, "result") ?? status) : null;
+                case "tool_use" when root.TryGetProperty("part", out var part) && part.ValueKind == JsonValueKind.Object
+                    && part.TryGetProperty("state", out var state) && state.ValueKind == JsonValueKind.Object
+                    && Str(state, "status") == "error":
+                    return Normalize(Str(state, "error") ?? Str(state, "output") ?? "tool error");
                 case "item.completed" when root.TryGetProperty("item", out var item):
                     return FailedCommand(item, "command_execution", "exit_code", "aggregated_output");
                 case "user":

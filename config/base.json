@@ -3,14 +3,15 @@
     "Lead": {
       "Provider": "gemini",
       "Fallback": "openrouter",
-      "EscalationProvider": "claude",
+      "EscalationProvider": "agy-gemini",
       "WebResearch": true,
       "Primer": true,
       "PlanSkipSignals": true,
       "Explorer": "opencode"
     },
     "Critic": {
-      "Provider": "gemini"
+      "Provider": "gemini",
+      "FallbackProvider": "openrouter"
     },
     "Router": {
       "Providers": [ "gemini", "openrouter", "ollama" ],

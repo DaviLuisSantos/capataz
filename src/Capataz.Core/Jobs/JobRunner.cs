@@ -628,6 +628,8 @@ public sealed class JobRunner(
         "gemini" => string.IsNullOrWhiteSpace(root.Lead.GeminiModel) ? root.Gemini.Model : root.Lead.GeminiModel,
         "openrouter" => root.OpenRouter.Models.FirstOrDefault(),
         "opencode" => root.OpenCode.Models.FirstOrDefault(),
+        _ when root.Antigravity.Profiles.TryGetValue(leadName, out var profile) => profile.Model,
+        _ when root.AcpWorkers.TryGetValue(leadName, out var acp) => acp.Model,
         _ => root.Lead.Model,
     };
 
@@ -768,6 +770,12 @@ public sealed class JobRunner(
                 string.Equals(q.Worker, w, StringComparison.OrdinalIgnoreCase) && q.PacedPercent >= router.EffectiveWarnAtPercent)).ToList();
             if (within.Count > 0)
                 workers = within;
+            if (catalog is not null)
+            {
+                var freeOnly = workers.Where(w => catalog.Get(w).Billing == WorkerBilling.Free).ToList();
+                if (freeOnly.Count > 0)
+                    workers = freeOnly;
+            }
             workers = [.. workers.OrderBy(w => string.Equals(w, job.Decision!.Worker, StringComparison.OrdinalIgnoreCase) ? 0 : 1)];
         }
 

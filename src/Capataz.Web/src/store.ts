@@ -343,6 +343,69 @@ export async function refreshJob(id: string) {
   } catch { /* ignore */ }
 }
 
+function shortWorktreePath(p: string): string {
+  const normalized = p.replace(/\\/g, '/');
+  const marker = '/worktrees/';
+  const idx = normalized.indexOf(marker);
+  if (idx >= 0) {
+    const after = normalized.slice(idx + marker.length);
+    const slash = after.indexOf('/');
+    if (slash >= 0) return after.slice(slash + 1);
+  }
+  return p;
+}
+
+function firstLine(s: unknown): string | null {
+  if (typeof s !== 'string') return null;
+  const line = s.trimStart().split(/\r?\n/, 1)[0].trimEnd();
+  return line || null;
+}
+
+function formatWorkerOutput(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!trimmed.startsWith('{')) return raw;
+
+  let obj: any;
+  try {
+    obj = JSON.parse(trimmed);
+  } catch {
+    return raw;
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return raw;
+
+  const t = obj.type;
+  if (t === 'step_start' || t === 'step_finish' || t === 'status' || t === 'agent_message_chunk') {
+    return null;
+  }
+  if (t === 'tool_use' && obj.part && typeof obj.part === 'object') {
+    const tool = typeof obj.part.tool === 'string' ? obj.part.tool : '';
+    if (!tool) return null;
+    const state = obj.part.state && typeof obj.part.state === 'object' ? obj.part.state : {};
+    const inp = state.input && typeof state.input === 'object' ? state.input : {};
+    const rawTarget = inp.filePath ?? inp.file_path ?? inp.pattern ?? inp.path ?? firstLine(inp.command);
+    const target = typeof rawTarget === 'string' && rawTarget.trim() ? shortWorktreePath(rawTarget.trim()) : '';
+    const errSuffix = state.status === 'error' ? ' [erro]' : '';
+    return target ? `${tool} ${target}${errSuffix}` : `${tool}${errSuffix}`;
+  }
+  if (t === 'text') {
+    const text = typeof obj.part?.text === 'string' ? obj.part.text : typeof obj.text === 'string' ? obj.text : '';
+    return text.trim() || null;
+  }
+  if (t === 'error') {
+    const err = obj.error?.data?.message ?? obj.error?.message ?? (typeof obj.error === 'string' ? obj.error : null)
+      ?? obj.part?.message ?? obj.message;
+    return typeof err === 'string' && err.trim() ? `erro: ${err.trim()}` : raw;
+  }
+  if (t === 'tool_call' && typeof obj.tool === 'string' && obj.tool.trim()) {
+    const inp = obj.input && typeof obj.input === 'object' ? obj.input : {};
+    const rawTarget = inp.file_path ?? inp.filePath ?? inp.pattern ?? inp.path ?? firstLine(inp.command);
+    const target = typeof rawTarget === 'string' && rawTarget.trim() ? shortWorktreePath(rawTarget.trim()) : '';
+    return target ? `${obj.tool.trim()} ${target}` : obj.tool.trim();
+  }
+  return raw;
+}
+
 function outputText(data: unknown): string {
   if (typeof data === 'string') return data;
   if (data && typeof data === 'object') {
@@ -382,7 +445,8 @@ function onFrame(id: string, type: string, e: MessageEvent) {
     }
     // Worker and test output goes to the log only.
     if (type !== 'worker.output' && type !== 'verify.output') return;
-    const text = outputText(f.data).replace(/\s+$/, '');
+    const raw = outputText(f.data).replace(/\s+$/, '');
+    const text = type === 'worker.output' ? formatWorkerOutput(raw) : raw;
     if (!text) return;
     const line: LogLine = {
       key: 'o' + Math.random().toString(36).slice(2), at: f.occurredAt || new Date().toISOString(), subtaskId: f.subtaskId || null,

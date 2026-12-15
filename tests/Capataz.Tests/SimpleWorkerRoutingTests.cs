@@ -5,16 +5,23 @@ using Capataz.Core.Workers;
 
 namespace Capataz.Tests;
 
-/// <summary>Simple tasks go to the free worker (SimpleOnly); the others keep to the stronger ones.</summary>
+/// <summary>Free workers beat paid ones; within the same billing tier, simple tasks go to SimpleOnly and hard tasks to stronger ones.</summary>
 public class SimpleWorkerRoutingTests
 {
     private static readonly CapatazOptions Options = new() { OpenCode = { Enabled = true } };
+    private static readonly CapatazOptions FreeTierOptions = new() { OpenCode = { Enabled = true }, Gemini = { FreeTierOnly = true } };
 
     private static IReadOnlyList<WorkerEntry> Workers(params string[] names) =>
         names.Select(n => WorkerDefaults.Resolve(n, Options)).ToList();
 
+    private static IReadOnlyList<WorkerEntry> FreeWorkers(params string[] names) =>
+        names.Select(n => WorkerDefaults.Resolve(n, FreeTierOptions)).ToList();
+
     private static string Pick(string prompt, string? previous = null, string? conversation = null, RouteSignals? signals = null) =>
         RuleAdvisor.Suggest(new AdvisorInput(prompt, conversation, Workers("gemini", "opencode"), signals ?? RouteSignals.Empty, previous)).Worker;
+
+    private static string PickWithinFree(string prompt, string? previous = null, string? conversation = null, RouteSignals? signals = null) =>
+        RuleAdvisor.Suggest(new AdvisorInput(prompt, conversation, FreeWorkers("gemini", "opencode"), signals ?? RouteSignals.Empty, previous)).Worker;
 
     [Theory]
     [InlineData("fix the typo in README.md")]
@@ -30,21 +37,25 @@ public class SimpleWorkerRoutingTests
     [InlineData("refatore o roteador")]
     [InlineData("adicione a biblioteca Polly ao projeto")]
     [InlineData("Implemente:\n- exportar em CSV\n- tema escuro na tela inicial")]
-    public void A_harder_task_goes_to_the_stronger_worker(string prompt) => Assert.Equal("gemini", Pick(prompt));
+    public void A_harder_task_prefers_free_over_paid_and_stronger_within_same_tier(string prompt)
+    {
+        Assert.Equal("opencode", Pick(prompt));
+        Assert.Equal("gemini", PickWithinFree(prompt));
+    }
 
     [Fact]
     public void Thread_affinity_does_not_hold_a_simple_task_on_the_paid_worker() =>
         Assert.Equal("opencode", Pick("fix the typo in README.md", previous: "gemini", conversation: "before"));
 
     [Fact]
-    public void Thread_affinity_does_not_hold_a_hard_task_on_the_free_worker() =>
-        Assert.Equal("gemini", Pick("corrija o deadlock do agendador", previous: "opencode", conversation: "before"));
+    public void Thread_affinity_does_not_hold_a_hard_task_on_the_simple_only_worker_in_same_tier() =>
+        Assert.Equal("gemini", PickWithinFree("corrija o deadlock do agendador", previous: "opencode", conversation: "before"));
 
     [Fact]
     public void A_follow_up_that_only_points_at_the_conversation_is_not_simple()
     {
-        Assert.Equal("gemini", Pick("pode fazer isso", previous: "gemini", conversation: "a long design"));
-        Assert.Equal("gemini", Pick("Execute", previous: "gemini", conversation: "a long design"));
+        Assert.Equal("gemini", PickWithinFree("pode fazer isso", previous: "gemini", conversation: "a long design"));
+        Assert.Equal("gemini", PickWithinFree("Execute", previous: "gemini", conversation: "a long design"));
     }
 
     [Fact]
@@ -73,8 +84,8 @@ public class SimpleWorkerRoutingTests
     [Fact]
     public void The_rules_router_follows_the_same_split()
     {
-        Assert.Equal("opencode", RuleRouter.Decide(Workers("gemini", "opencode"), "r", "fix the typo in README.md").Worker);
-        Assert.Equal("gemini", RuleRouter.Decide(Workers("gemini", "opencode"), "r", "corrija o deadlock do agendador").Worker);
+        Assert.Equal("opencode", RuleRouter.Decide(FreeWorkers("gemini", "opencode"), "r", "fix the typo in README.md").Worker);
+        Assert.Equal("gemini", RuleRouter.Decide(FreeWorkers("gemini", "opencode"), "r", "corrija o deadlock do agendador").Worker);
     }
 
     [Fact]

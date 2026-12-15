@@ -503,7 +503,10 @@ public sealed class JobService(
         var planSignals = !chat && !racing && !planOnly && request.Question != true && askedSkipPlan is null
             ? await PlanSignalsAsync(request.Prompt!, repoRoot, settings.Lead, ct).ConfigureAwait(false)
             : null;
-        var skipSignals = settings.Lead.PlanSkipSignals ? planSignals : null;
+        var cheapSkipSignals = settings.Lead.PlanSkipSignals
+            && PlanHeuristic.IsSimple(request.Prompt!, !string.IsNullOrWhiteSpace(conversation?.Text))
+                ? planSignals
+                : null;
         var previousWorker = PreviousWorkerOf(previous);
         var now = (time ?? TimeProvider.System).GetUtcNow();
         Task<(AdvisorSuggestion Suggestion, IReadOnlyList<WorkerEntry> Usable)> Advise(
@@ -523,7 +526,7 @@ public sealed class JobService(
         if (advice is { Exit: "direct", Worker.Length: > 0 } && askedSkipPlan != true
             && ClaudeRouter.WithPlanForCheapWorker(
                 new RouteDecision(false, advice.Worker, null, null, false, RouteReasons.Advisor, RouteReasons.Advisor, true),
-                settings.Router, catalog.Get(advice.Worker), skipSignals: skipSignals).Plan)
+                settings.Router, catalog.Get(advice.Worker), skipSignals: cheapSkipSignals).Plan)
             advice = advice with { Exit = "plan" };
 
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
@@ -539,7 +542,7 @@ public sealed class JobService(
             if (advisorOn)
             {
                 var (suggestion, usable) = await Advise(candidates, autoWorkers: given is null).ConfigureAwait(false);
-                route = AdvisedRoute(suggestion, usable, candidates, given is null, settings.Router, skipSignals);
+                route = AdvisedRoute(suggestion, usable, candidates, given is null, settings.Router, cheapSkipSignals);
             }
             else
             {
@@ -550,13 +553,13 @@ public sealed class JobService(
                         : null;
                 if (advisorHybrid && advised is { } a
                     && string.Equals(a.Suggestion.Confidence, "high", StringComparison.OrdinalIgnoreCase) && a.Suggestion.Worker.Length > 0)
-                    route = AdvisedRoute(a.Suggestion, a.Usable, candidates, given is null, settings.Router, skipSignals);
+                    route = AdvisedRoute(a.Suggestion, a.Usable, candidates, given is null, settings.Router, cheapSkipSignals);
                 else
                     route = await router.DecideAsync(new RouteRequest(
                         request.Prompt!, repoRoot, candidates, forceClaude, previous?.Prompt,
                         AutoWorkers: given is null, Conversation: conversation?.Text, PreviousWorker: previousWorker,
                         RuleWorker: settings.Router.WorkerByRules && advised?.Suggestion.Worker is { Length: > 0 } w ? w : null,
-                        SkipSignals: skipSignals, JobId: jobId),
+                        SkipSignals: cheapSkipSignals, JobId: jobId),
                         ct).ConfigureAwait(false);
             }
             // The router only names its candidates; should it name a spent worker, a usable one takes the job.

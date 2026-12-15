@@ -387,6 +387,93 @@ public class AcpWorkerTests
         Assert.Equal(0, result.ExitCode);
         Assert.Single(activities);
     }
+
+    [Fact]
+    public async Task Paginated_reads_with_distinct_rawInput_do_not_trip_stuck_detector_and_edit_kind_tracks_file_changes()
+    {
+        using var dir = new TempDir("capataz-acp-fingerprint");
+        var scriptPath = Path.Combine(dir.Path, "acp-fp.mjs");
+        await File.WriteAllTextAsync(scriptPath, """
+            import readline from 'node:readline';
+            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+            rl.on('line', (line) => {
+              if (!line.trim()) return;
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') {
+                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } }));
+              } else if (msg.method === 'session/new') {
+                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-1' } }));
+              } else if (msg.method === 'session/prompt') {
+                for (let i = 0; i < 4; i++) {
+                  console.log(JSON.stringify({
+                    jsonrpc: '2.0',
+                    method: 'session/update',
+                    params: {
+                      update: {
+                        sessionUpdate: 'tool_call',
+                        title: 'File src/Job.tsx',
+                        kind: 'read',
+                        locations: [{ path: 'src/Job.tsx', line: i * 100 + 1 }],
+                        rawInput: { file_path: 'src/Job.tsx', StartLine: i * 100 + 1, EndLine: (i + 1) * 100 }
+                      }
+                    }
+                  }));
+                }
+                console.log(JSON.stringify({
+                  jsonrpc: '2.0',
+                  method: 'session/update',
+                  params: {
+                    update: {
+                      sessionUpdate: 'tool_call',
+                      title: 'File src/App.tsx',
+                      kind: 'edit',
+                      locations: [{ path: 'src/App.tsx' }],
+                      rawInput: { file_path: 'src/App.tsx', Replacement: 'new' }
+                    }
+                  }
+                }));
+                console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } } }));
+                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }));
+                process.exit(0);
+              }
+            });
+            """);
+
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "acp-fp.cmd");
+            await File.WriteAllTextAsync(exe, "@echo off\r\nnode \"%~dp0acp-fp.mjs\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "acp-fp.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\nexec node \"$(dirname \"$0\")/acp-fp.mjs\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        var worker = new AcpWorker("custom-acp", new AcpWorkerOptions { Executable = exe });
+        var parser = new WorkerActivityParser();
+        var detector = new StuckDetector(new StuckDetectionOptions { Enabled = true, RepeatToolThreshold = 4 });
+        var tracker = new TrajectoryTracker();
+        var activities = new List<WorkerActivity>();
+
+        var result = await worker.RunAsync(dir.Path, "Inspect and edit", TimeSpan.FromSeconds(15), line =>
+        {
+            if (line.Stream == OutputStream.StdOut && parser.Feed(line.Text) is { } act)
+            {
+                activities.Add(act);
+                Assert.Null(detector.FeedActivity(act));
+                tracker.FeedActivity(act);
+            }
+            return ValueTask.CompletedTask;
+        }, CancellationToken.None);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(5, activities.Count);
+        Assert.Equal(4, activities.Take(4).Select(a => a.Input).Distinct().Count());
+        Assert.Equal(1, tracker.Summary().FileChanges);
+    }
 }
 
 /// <summary>Interrupting an ACP run: <c>session/cancel</c> within <see cref="ProcessRunner.InterruptGrace"/>, else a kill.</summary>

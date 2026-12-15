@@ -9,4 +9,5 @@ namespace Capataz.Core.Workers;
 /// </param>
 public sealed record WorkerActivity(
     int? Step, string Tool, string? Target, string? Scope, string? Description,
-    [property: JsonIgnore] string? Input = null);
+    [property: JsonIgnore] string? Input = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind = null);

@@ -214,6 +214,8 @@ public sealed class TaskOrchestrator(
                                 PublishActivity(state, activity);
                                 tripped = detector?.FeedActivity(activity);
                                 var early = trajectory.FeedActivity(activity);
+                                if (line.Text.TrimStart().StartsWith('{'))
+                                    trajectory.FeedLine(line.Text);
                                 tripped ??= early;
                             }
                             else if (line.Stream == OutputStream.StdErr || !line.Text.TrimStart().StartsWith('{'))

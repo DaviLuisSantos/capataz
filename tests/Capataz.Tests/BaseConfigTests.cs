@@ -254,7 +254,7 @@ public class BaseConfigTests
         Assert.Equal("opencode", options.Lead.Explorer);
         Assert.Equal(40000, options.Lead.ExplorerMaxContextChars);
         Assert.Equal("gemini", options.Critic.Provider);
-        Assert.Equal("claude", options.Critic.FallbackProvider);
+        Assert.Equal("openrouter", options.Critic.FallbackProvider);
         Assert.Equal(new[] { "gemini", "openrouter", "ollama" }, options.Router.Providers);
         Assert.Equal(90, options.Router.AvoidAtPercent);
         Assert.Equal(0.5, options.Router.PlanTrialRate);

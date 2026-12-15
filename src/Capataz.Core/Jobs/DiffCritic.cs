@@ -41,7 +41,8 @@ public sealed class DiffCritic(
     IOpenRouterClient? openRouter = null,
     IRouteSelector? selector = null,
     IRouteShadowSink? shadowSink = null,
-    IWorkerCatalog? catalog = null) : IDiffCritic
+    IWorkerCatalog? catalog = null,
+    WorkerRegistry? workers = null) : IDiffCritic
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -98,8 +99,9 @@ public sealed class DiffCritic(
         var isGemini = provider.Equals("gemini", StringComparison.OrdinalIgnoreCase);
         var isOpenRouter = provider.Equals("openrouter", StringComparison.OrdinalIgnoreCase);
         var viaAppServer = appServer is not null && provider.Equals("codex", StringComparison.OrdinalIgnoreCase);
+        var acpWorker = workers?.Find(provider) as AcpWorker;
         string? exe = null;
-        if (!isOllama && !isGemini && !isOpenRouter && !viaAppServer)
+        if (!isOllama && !isGemini && !isOpenRouter && !viaAppServer && acpWorker is null)
         {
             var exeName = !string.IsNullOrWhiteSpace(critic.Executable)
                 ? critic.Executable!
@@ -157,7 +159,9 @@ public sealed class DiffCritic(
                     (rawJson, tokens, cost) = await RunOpenRouterAsync(openRouter, prompt, ReviewSchema, o.OpenRouter.CriticModel, timeout, ct).ConfigureAwait(false);
                     break;
                 default:
-                    rawJson = null;
+                    (rawJson, tokens, cost) = acpWorker is not null
+                        ? await RunAcpAsync(acpWorker, request.RepoPath, prompt, ReviewSchema, timeout, ct).ConfigureAwait(false)
+                        : (null, null, null);
                     break;
             }
 
@@ -165,7 +169,7 @@ public sealed class DiffCritic(
             if (string.IsNullOrWhiteSpace(rawJson))
             {
                 // Provider ran without a usable answer (non-zero exit, timeout or empty output).
-                if (provider.ToLowerInvariant() is "codex" or "claude" or "dsh" or "ollama" or "gemini" or "openrouter")
+                if (acpWorker is not null || provider.ToLowerInvariant() is "codex" or "claude" or "dsh" or "ollama" or "gemini" or "openrouter")
                     SafeHealth(h => h.RecordFailure(provider, "critic: no response from provider"));
                 return null;
             }
@@ -340,8 +344,9 @@ public sealed class DiffCritic(
             var isGemini = provider == "gemini";
             var isOpenRouter = provider == "openrouter";
             var viaAppServer = appServer is not null && provider == "codex";
+            var acpWorker = workers?.Find(provider) as AcpWorker;
             string? exe = null;
-            if (!isOllama && !isGemini && !isOpenRouter && !viaAppServer)
+            if (!isOllama && !isGemini && !isOpenRouter && !viaAppServer && acpWorker is null)
             {
                 var exeName = isCriticProvider && !string.IsNullOrWhiteSpace(critic.Executable)
                     ? critic.Executable!
@@ -379,7 +384,9 @@ public sealed class DiffCritic(
                 case "openrouter":
                     return (await RunOpenRouterAsync(openRouter, prompt, schema, o.OpenRouter.CriticModel, timeout, ct).ConfigureAwait(false)).Raw;
                 default:
-                    return null;
+                    return acpWorker is not null
+                        ? (await RunAcpAsync(acpWorker, repoPath, prompt, schema, timeout, ct).ConfigureAwait(false)).Raw
+                        : null;
             }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -417,6 +424,19 @@ public sealed class DiffCritic(
         var effectiveModel = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
         var resp = await openRouter.ChatAsync(prompt, schema, timeout, ct, effectiveModel).ConfigureAwait(false);
         return (resp.Content, resp.Tokens, 0m);
+    }
+
+    private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunAcpAsync(
+        AcpWorker worker, string repoPath, string prompt, string schema, TimeSpan timeout, CancellationToken ct)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine(WorkerPrompts.ReadOnly).AppendLine();
+        sb.Append(prompt).AppendLine();
+        sb.AppendLine("Respond ONLY with a single JSON object matching this schema:").AppendLine(schema);
+        var res = await worker.RunAsync(repoPath, sb.ToString(), timeout, _ => ValueTask.CompletedTask, ct).ConfigureAwait(false);
+        if (res.TimedOut || res.Cancelled || res.ExitCode != 0 || string.IsNullOrWhiteSpace(res.FinalMessage))
+            return (null, res.Tokens, res.EstimatedCostUsd);
+        return (DshLead.ExtractJson(res.FinalMessage), res.Tokens, res.EstimatedCostUsd);
     }
 
     private static readonly string[] GeneratedFileNames =["package-lock.json", "pnpm-lock.yaml", "yarn.lock"];
