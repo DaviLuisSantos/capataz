@@ -56,7 +56,7 @@ public static class ProviderRanking
             .ThenBy(w => ctx.Health?.IsAvailable(w.Name) == false ? 1 : 0)
             .ThenBy(Position)
             .ThenBy(w => ctx.Simple is { } simple && w.SimpleOnly != simple ? 1 : 0)
-            .ThenBy(w => ctx.Simple == true && w.Billing == WorkerBilling.Free ? 0 : 1)
+            .ThenBy(w => w.Billing == WorkerBilling.Free ? 0 : 1)
             .ThenBy(w => ctx.PreferIdle && IdleQuota(w, quotas) ? 0 : 1)
             .ThenBy(w => EffectiveCost(w, ctx))
             .ThenBy(w => w.Billing == WorkerBilling.Money ? 1 : 0)

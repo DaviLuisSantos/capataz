@@ -65,13 +65,27 @@ public sealed class GeminiClient(
 
     public bool IsAvailable => options.Value.Gemini.Enabled && !string.IsNullOrWhiteSpace(ResolveApiKey());
 
-    public string DefaultModel => Clean(options.Value.Gemini.Model) ?? "gemini-4-hydrogen";
+    private string FirstFreeModel() =>
+        options.Value.Gemini.FreeModels?
+            .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m))?.Trim()
+        ?? "gemini-4-hydrogen";
 
-    public string RouterModel => Clean(options.Value.Gemini.RouterModel) ?? DefaultModel;
+    private string ResolveConfiguredModel(string? configured, string fallback)
+    {
+        var o = options.Value.Gemini;
+        var candidate = Clean(configured) ?? fallback;
+        if (o.FreeTierOnly && !IsAllowedFreeModel(candidate, o.FreeModels))
+            return FirstFreeModel();
+        return candidate;
+    }
 
-    public string CriticModel => Clean(options.Value.Gemini.CriticModel) ?? DefaultModel;
+    public string DefaultModel => ResolveConfiguredModel(options.Value.Gemini.Model, "gemini-4-hydrogen");
 
-    public string ResearchModel => Clean(options.Value.Gemini.ResearchModel) ?? "gemini-3.8-flash";
+    public string RouterModel => ResolveConfiguredModel(options.Value.Gemini.RouterModel, DefaultModel);
+
+    public string CriticModel => ResolveConfiguredModel(options.Value.Gemini.CriticModel, DefaultModel);
+
+    public string ResearchModel => ResolveConfiguredModel(options.Value.Gemini.ResearchModel, "gemini-3.8-flash");
 
     public string? RouterEffort => Clean(options.Value.Gemini.RouterEffort);
 

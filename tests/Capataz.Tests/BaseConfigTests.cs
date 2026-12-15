@@ -276,7 +276,8 @@ public class BaseConfigTests
         Assert.Equal(90, WorkerDefaults.Resolve("claude", options).CostRank);
         Assert.Equal(50, WorkerDefaults.Resolve("agy-claude", options).CostRank);
         Assert.Equal(40, WorkerDefaults.Resolve("agy-gemini", options).CostRank);
-        Assert.True(options.Antigravity.Profiles["agy-claude"].Enabled);
+        Assert.False(options.Antigravity.Profiles["agy-claude"].Enabled);
+        Assert.False(options.Antigravity.Profiles["agy-gemini"].Enabled);
         Assert.Equal("shadow", options.Router.Multidimensional.Mode);
         Assert.True(options.Router.PreferIdleSubscription);
         Assert.Equal(new[] { "ollama", "openrouter" }, options.Memory.Providers);

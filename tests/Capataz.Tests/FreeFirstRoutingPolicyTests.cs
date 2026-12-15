@@ -56,10 +56,10 @@ public class FreeFirstRoutingPolicyTests
             new RankContext(Quotas: quotas, PreferIdle: true, Simple: true));
         Assert.Equal("opencode", ranked[0].Name);
 
-        // Not simple: PreferIdle puts the idle subscription first.
+        // Not simple: Free still beats idle subscription.
         var rankedComplex = ProviderRanking.Rank(workers,
             new RankContext(Quotas: quotas, PreferIdle: true, Simple: false));
-        Assert.Equal("codex", rankedComplex[0].Name);
+        Assert.Equal("opencode", rankedComplex[0].Name);
     }
 
     [Fact]
@@ -134,5 +134,34 @@ public class FreeFirstRoutingPolicyTests
         Assert.True(result.Found);
         Assert.Equal("codex", result.Selected!.Provider);
         Assert.Contains(result.Excluded, e => e.Name == "freesvc" && e.Reason == WorkerExclusions.QuotaExhausted);
+    }
+
+    [Fact]
+    public void IsFreeModel_recognizes_opencode_free_models_and_resolves_opencode_as_Free()
+    {
+        Assert.True(UnifiedRouteSelector.IsFreeModel("opencode/deepseek-v4.1-flash-free"));
+        Assert.True(UnifiedRouteSelector.IsFreeModel("opencode/nemotron-3.5-lightning-free"));
+        Assert.True(UnifiedRouteSelector.IsFreeModel("opencode/big-pickle"));
+
+        var options = new CapatazOptions
+        {
+            OpenCode = new OpenCodeOptions
+            {
+                Enabled = true,
+                Models =
+                [
+                    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+                    "openrouter/google/gemma-4-31b-it:free",
+                    "openrouter/openrouter/free",
+                    "opencode/deepseek-v4.1-flash-free",
+                    "opencode/big-pickle",
+                    "opencode/nemotron-3.5-lightning-free",
+                ],
+            },
+        };
+
+        var entry = WorkerDefaults.Resolve(OpenCodeWorker.WorkerName, options);
+        Assert.Equal(WorkerBilling.Free, entry.Billing);
+        Assert.Equal(5, entry.CostRank);
     }
 }

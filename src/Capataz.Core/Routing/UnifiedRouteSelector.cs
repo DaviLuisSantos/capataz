@@ -430,12 +430,15 @@ public sealed class UnifiedRouteSelector(
 
     /// <summary>Prior by the tier of model and effort, moved toward the observed success rate by the weight of the runs.</summary>
     /// <summary>
-    /// An OpenRouter free model: a <c>:free</c> variant or the free router <c>openrouter/free</c>, with or without the
-    /// provider prefix.
+    /// A free model: an OpenRouter <c>:free</c> / <c>openrouter/free</c> variant, an OpenCode <c>-free</c> variant,
+    /// or <c>opencode/big-pickle</c>, with or without a provider prefix.
     /// </summary>
     public static bool IsFreeModel(string? model) =>
         model?.Trim() is { Length: > 0 } m
-        && (m.EndsWith(":free", StringComparison.OrdinalIgnoreCase) || m.EndsWith("openrouter/free", StringComparison.OrdinalIgnoreCase));
+        && (m.EndsWith(":free", StringComparison.OrdinalIgnoreCase)
+            || m.EndsWith("-free", StringComparison.OrdinalIgnoreCase)
+            || m.EndsWith("openrouter/free", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(m, "opencode/big-pickle", StringComparison.OrdinalIgnoreCase));
 
     private static double Quality(RouteCandidate candidate, int modelIndex, HistorySignal? history, double kappa,
         MultidimensionalRoutingOptions md)
