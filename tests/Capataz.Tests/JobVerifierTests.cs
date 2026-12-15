@@ -172,4 +172,43 @@ public class JobVerifierTests : IAsyncLifetime
         // The command should have been replaced with npm build
         Assert.True(result.Passed, $"Command failed: {string.Join('\n', result.OutputTail)}");
     }
+
+    [Fact]
+    public void IsDocsOnlyChange_matches_only_non_empty_documentation_diffs()
+    {
+        Assert.True(JobVerifier.IsDocsOnlyChange(["README.md", "docs/notes.txt", @"docs\guide.MD", "spec.rst", "arch.adoc"]));
+        Assert.False(JobVerifier.IsDocsOnlyChange(["README.md", "src/App.cs"]));
+        Assert.False(JobVerifier.IsDocsOnlyChange([]));
+        Assert.False(JobVerifier.IsDocsOnlyChange(null!));
+    }
+
+    [Fact]
+    public async Task VerifyAsync_skips_dotnet_test_when_docs_only()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_repo.Path, "README.md"), "base");
+        await _repo.Git.RunAsync(_repo.Path, ["add", "."], CancellationToken.None);
+        await _repo.Git.RunAsync(_repo.Path, ["commit", "-m", "Base readme"], CancellationToken.None);
+        var baseCommit = (await _repo.Git.RunAsync(_repo.Path, ["rev-parse", "HEAD"], CancellationToken.None)).StdOut.Trim();
+
+        await File.WriteAllTextAsync(Path.Combine(_repo.Path, "README.md"), "updated docs");
+        await File.WriteAllTextAsync(Path.Combine(_repo.Path, "NOTES.txt"), "extra");
+        await _repo.Git.RunAsync(_repo.Path, ["add", "."], CancellationToken.None);
+        await _repo.Git.RunAsync(_repo.Path, ["commit", "-m", "Update docs"], CancellationToken.None);
+        var commit = (await _repo.Git.RunAsync(_repo.Path, ["rev-parse", "HEAD"], CancellationToken.None)).StdOut.Trim();
+
+        var verifier = new JobVerifier(
+            new Verifier(new WorktreeManager(_repo.Git)),
+            new WorktreeManager(_repo.Git),
+            _store,
+            Options.Create(new CapatazOptions()),
+            _paths);
+
+        // No .sln/.csproj exists in TempGitRepo, so running `dotnet test` would fail; skipping passes immediately.
+        var result = await verifier.VerifyAsync(
+            "docs-job-id", _repo.Path, commit, "dotnet test", CancellationToken.None,
+            baseCommit: baseCommit);
+
+        Assert.True(result.Passed);
+        Assert.Contains("docs-only", string.Join('\n', result.OutputTail));
+    }
 }

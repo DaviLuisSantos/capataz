@@ -35,6 +35,11 @@ public sealed class WorkerActivityParser
                     if (root.TryGetProperty("step", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt32(out var step))
                         _step = step;
                     return null;
+                case "step_start":
+                    _step = (_step ?? 0) + 1;
+                    return null;
+                case "tool_use" when root.TryGetProperty("part", out var part) && part.ValueKind == JsonValueKind.Object:
+                    return FromOpenCodePart(part);
                 case "tool_call" when GetString(root, "tool") is { Length: > 0 } tool:
                     root.TryGetProperty("input", out var input);
                     return new WorkerActivity(
@@ -43,7 +48,8 @@ public sealed class WorkerActivityParser
                         GetString(input, "file_path") ?? GetString(input, "pattern") ?? FirstLine(GetString(input, "command")),
                         GetString(input, "path"),
                         GetString(input, "description"),
-                        Fingerprint(input));
+                        Fingerprint(input),
+                        GetString(root, "kind"));
                 case "item.started" when root.TryGetProperty("item", out var codexItem):
                     return FromCodexItem(codexItem, "command_execution", "file_change");
                 case "assistant":
@@ -60,6 +66,24 @@ public sealed class WorkerActivityParser
                 return FromCodexItem(appItem, "commandExecution", "fileChange");
             return null;
         }
+    }
+
+    private WorkerActivity? FromOpenCodePart(JsonElement part)
+    {
+        if (GetString(part, "tool") is not { Length: > 0 } tool)
+            return null;
+        JsonElement input = default;
+        if (part.TryGetProperty("state", out var state) && state.ValueKind == JsonValueKind.Object)
+            state.TryGetProperty("input", out input);
+        var pattern = GetString(input, "pattern");
+        var path = GetString(input, "path");
+        var target = GetString(input, "filePath")
+            ?? GetString(input, "file_path")
+            ?? pattern
+            ?? path
+            ?? FirstLine(GetString(input, "command"));
+        var scope = pattern is not null ? path : null;
+        return new WorkerActivity(_step, tool, target, scope, GetString(input, "description"), Fingerprint(input));
     }
 
     private WorkerActivity? FromCodexItem(JsonElement item, string commandType, string fileType)

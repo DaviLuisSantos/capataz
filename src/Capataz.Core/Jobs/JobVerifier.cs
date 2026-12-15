@@ -9,6 +9,26 @@ namespace Capataz.Core.Jobs;
 /// <summary>Runs the job's test command against the integration commit, in a clean worktree, with a timeout.</summary>
 public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IEventStore store, IOptions<CapatazOptions> options, DataPaths paths)
 {
+    private static readonly string[] DocsExtensions = [".md", ".markdown", ".txt", ".rst", ".adoc"];
+
+    /// <summary>
+    /// Returns true when <paramref name="changedFiles"/> is non-empty and every path (normalized to forward slashes)
+    /// is a documentation/plain-text file.
+    /// </summary>
+    public static bool IsDocsOnlyChange(IReadOnlyList<string> changedFiles)
+    {
+        if (changedFiles is null || changedFiles.Count == 0)
+            return false;
+
+        foreach (var file in changedFiles)
+        {
+            var normalized = file.Replace('\\', '/');
+            if (!DocsExtensions.Any(ext => normalized.EndsWith(ext, StringComparison.OrdinalIgnoreCase)))
+                return false;
+        }
+        return true;
+    }
+
     /// <summary>
     /// Returns true when <paramref name="changedFiles"/> is non-empty and every path (normalized to forward slashes)
     /// starts with "src/Capataz.Web/".
@@ -54,22 +74,31 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
     public async Task<VerificationResult> VerifyAsync(
         string jobId, string repoPath, string commit, string testCommand, CancellationToken ct, TestOverlay? overlay = null, string? baseCommit = null)
     {
-        // Web-only optimization: if the test command is "dotnet test" and the diff only touches src/Capataz.Web/
-        // and src/Capataz.Web/package.json exists, run "npm --prefix src/Capataz.Web run build" instead.
+        // Web-only and docs-only optimizations: when the command is "dotnet test", inspect the diff once.
         var effectiveCommand = testCommand;
+        var docsOnly = false;
         if (!string.IsNullOrWhiteSpace(baseCommit) && IsDotnetTestCommand(testCommand))
         {
             var changedFiles = await GetChangedFilesAsync(worktrees, repoPath, baseCommit, commit, ct).ConfigureAwait(false);
-            if (IsWebOnlyChange(changedFiles) && File.Exists(Path.Combine(repoPath, "src", "Capataz.Web", "package.json")))
-            {
+            if (IsDocsOnlyChange(changedFiles))
+                docsOnly = true;
+            else if (IsWebOnlyChange(changedFiles) && File.Exists(Path.Combine(repoPath, "src", "Capataz.Web", "package.json")))
                 effectiveCommand = "npm --prefix src/Capataz.Web run build";
-            }
         }
 
         var repair = options.Value.Repair;
         var scope = new EventScope(jobId, null);
         await store.AppendAsync(jobId, JobEventTypes.JobVerifyStarted, new JobVerifyStarted(effectiveCommand, commit), scope, CancellationToken.None)
             .ConfigureAwait(false);
+
+        if (docsOnly)
+        {
+            string[] docsTail = ["Skipped test command: docs-only change."];
+            await store.AppendAsync(jobId, JobEventTypes.JobVerifyFinished,
+                new JobVerifyFinished(true, 0, false, docsTail), scope, CancellationToken.None)
+                .ConfigureAwait(false);
+            return new VerificationResult(true, 0, false, false, TimeSpan.Zero, docsTail);
+        }
 
         var verifyPath = paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}");
         var result = await verifier.VerifyAsync(
@@ -131,6 +160,8 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
         if (!string.IsNullOrWhiteSpace(baseCommit) && IsDotnetTestCommand(command))
         {
             var changedFiles = await GetChangedFilesAsync(worktrees, repoPath, baseCommit, commit, ct).ConfigureAwait(false);
+            if (IsDocsOnlyChange(changedFiles))
+                return new VerificationResult(true, 0, false, false, TimeSpan.Zero, ["Skipped test command: docs-only change."]);
             if (IsWebOnlyChange(changedFiles) && File.Exists(Path.Combine(repoPath, "src", "Capataz.Web", "package.json")))
             {
                 effectiveCommand = "npm --prefix src/Capataz.Web run build";

@@ -84,4 +84,40 @@ public class WorkerActivityParserTests
     public void A_tool_call_without_input_keeps_the_tool_name() =>
         Assert.Equal(new WorkerActivity(null, "todo", null, null, null),
             new WorkerActivityParser().Feed("""{"type":"tool_call","tool":"todo"}"""));
+
+    [Fact]
+    public void OpenCode_events_increment_step_and_extract_tool_activities_and_errors()
+    {
+        var parser = new WorkerActivityParser();
+        var tracker = new TrajectoryTracker();
+
+        Assert.Null(parser.Feed("""{"type":"step_start","timestamp":1000}"""));
+        var read = parser.Feed("""{"type":"tool_use","part":{"type":"tool","tool":"read","state":{"status":"completed","input":{"filePath":"C:\\repo\\src\\Job.tsx"}}}}""");
+        Assert.Equal(new WorkerActivity(1, "read", @"C:\repo\src\Job.tsx", null, null), read! with { Input = null });
+
+        Assert.Null(parser.Feed("""{"type":"step_finish","part":{"reason":"tool-calls"}}"""));
+        Assert.Null(parser.Feed("""{"type":"step_start","timestamp":2000}"""));
+
+        var grep = parser.Feed("""{"type":"tool_use","part":{"type":"tool","tool":"grep","state":{"status":"completed","input":{"pattern":"LiveLog","path":"src"}}}}""");
+        Assert.Equal(new WorkerActivity(2, "grep", "LiveLog", "src", null), grep! with { Input = null });
+
+        var bash = parser.Feed("""{"type":"tool_use","part":{"type":"tool","tool":"bash","state":{"status":"error","input":{"command":"dotnet test\necho done"},"error":"exit 1"}}}""");
+        Assert.Equal(new WorkerActivity(2, "bash", "dotnet test", null, null), bash! with { Input = null });
+
+        var edit1 = parser.Feed("""{"type":"tool_use","part":{"type":"tool","tool":"edit","state":{"status":"completed","input":{"filePath":"src/A.cs","oldString":"a","newString":"b"}}}}""");
+        var edit2 = parser.Feed("""{"type":"tool_use","part":{"type":"tool","tool":"edit","state":{"status":"completed","input":{"filePath":"src/A.cs","oldString":"b","newString":"c"}}}}""");
+        Assert.NotNull(edit1!.Input);
+        Assert.NotEqual(edit1.Input, edit2!.Input);
+
+        Assert.Null(parser.Feed("""{"type":"text","part":{"text":"done"}}"""));
+
+        tracker.FeedActivity(read);
+        tracker.FeedActivity(bash);
+        tracker.FeedLine("""{"type":"tool_use","part":{"type":"tool","tool":"bash","state":{"status":"error","input":{"command":"dotnet test"},"error":"exit 1"}}}""");
+        tracker.FeedActivity(edit1);
+        var summary = tracker.Summary();
+        Assert.Equal(3, summary.ToolCalls);
+        Assert.Equal(1, summary.FileChanges);
+        Assert.Equal(1, summary.ToolErrors);
+    }
 }

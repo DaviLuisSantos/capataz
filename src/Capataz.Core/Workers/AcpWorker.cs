@@ -960,24 +960,33 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         }
         else if (kind == "tool_call")
         {
+            var acpKind = update.TryGetProperty("kind", out var k) ? k.GetString() : null;
             var tool = (update.TryGetProperty("title", out var t) ? t.GetString() : null)
-                ?? (update.TryGetProperty("kind", out var k) ? k.GetString() : null)
+                ?? acpKind
                 ?? "tool";
             string? path = null;
             string? cmd = null;
+            int? locLine = null;
+            string? rawDigest = null;
             if (update.TryGetProperty("locations", out var locs) && locs.ValueKind == JsonValueKind.Array && locs.GetArrayLength() > 0)
+            {
                 if (locs[0].TryGetProperty("path", out var lp)) path = lp.GetString();
+                if (locs[0].TryGetProperty("line", out var ll) && ll.ValueKind == JsonValueKind.Number && ll.TryGetInt32(out var lineVal))
+                    locLine = lineVal;
+            }
             if (update.TryGetProperty("rawInput", out var ri) && ri.ValueKind == JsonValueKind.Object)
             {
                 path ??= ri.TryGetProperty("file_path", out var fp) ? fp.GetString()
                     : ri.TryGetProperty("path", out var pp) ? pp.GetString() : null;
                 cmd = ri.TryGetProperty("command", out var cp) ? cp.GetString() : null;
+                rawDigest = WorkerActivityParser.Fingerprint(ri);
             }
             var activityJson = JsonSerializer.Serialize(new
             {
                 type = "tool_call",
                 tool,
-                input = new { file_path = path, command = cmd },
+                kind = acpKind,
+                input = new { file_path = path, command = cmd, line = locLine, digest = rawDigest },
             });
             await onProgress(new OutputLine(OutputStream.StdOut, activityJson)).ConfigureAwait(false);
         }

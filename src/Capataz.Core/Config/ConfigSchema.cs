@@ -47,7 +47,7 @@ public static class ConfigSchema
 
     private static readonly string[] SecretSuffixes = ["Token", "Secret", "Password", "Headers", "Environment", "ApiKey", "Env"];
     private static readonly string[] BuiltinWorkerChoices = ["claude", "codex", "dsh", "gemini", "opencode", "copilot", "antigravity"];
-    private static readonly string[] LeadProviderChoices = ["claude", "codex", "dsh", "gemini"];
+    private static readonly string[] LeadProviderChoices = ["claude", "codex", "dsh", "gemini", "openrouter"];
     private static readonly string[] CriticProviderChoices = ["codex", "claude", "gemini", "ollama", "openrouter", "dsh"];
     private static readonly string[] EffortChoices = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
     private static readonly string[] GeminiEffortChoices = ["low", "medium", "high"];
@@ -562,7 +562,7 @@ public static class ConfigSchema
             if (string.Equals(path, "Lead.Provider", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Lead.Fallback", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Lead.EscalationProvider", StringComparison.OrdinalIgnoreCase))
-                return [.. LeadProviderChoices];
+                return MergeWithAcpChoices(LeadProviderChoices);
             if (string.Equals(path, "Gemini.RouterEffort", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Gemini.CriticEffort", StringComparison.OrdinalIgnoreCase))
                 return [.. GeminiEffortChoices];
@@ -575,7 +575,7 @@ public static class ConfigSchema
                 return [.. EffortChoices];
             if (string.Equals(path, "Critic.Provider", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Critic.FallbackProvider", StringComparison.OrdinalIgnoreCase))
-                return [.. CriticProviderChoices];
+                return MergeWithAcpChoices(CriticProviderChoices);
             if (string.Equals(path, "Router.Provider", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Router.Fallback", StringComparison.OrdinalIgnoreCase))
                 return [.. ProviderChoices];
@@ -605,7 +605,7 @@ public static class ConfigSchema
             return type.IsEnum ? Enum.GetNames(type) : null;
         }
 
-        private string[] WorkerChoices()
+        private string[] MergeWithAcpChoices(IEnumerable<string> baseChoices)
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var list = new List<string>();
@@ -614,7 +614,7 @@ public static class ConfigSchema
                 if (!string.IsNullOrWhiteSpace(name) && seen.Add(name))
                     list.Add(name);
             }
-            foreach (var name in BuiltinWorkerChoices)
+            foreach (var name in baseChoices)
                 Add(name);
             foreach (var name in DictionaryKeys(["Antigravity", "Profiles"], null))
                 Add(name);
@@ -622,6 +622,8 @@ public static class ConfigSchema
                 Add(name);
             return [.. list];
         }
+
+        private string[] WorkerChoices() => MergeWithAcpChoices(BuiltinWorkerChoices);
 
         private static List<string> Full(List<string> segments) => [CapatazOptions.Section, .. segments];
 

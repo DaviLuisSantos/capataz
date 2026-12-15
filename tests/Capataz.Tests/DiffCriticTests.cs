@@ -196,6 +196,63 @@ public class DiffCriticTests
         Assert.Empty(health.Successes);
     }
 
+    [Fact]
+    public async Task ReviewAsync_supports_registered_acp_worker_provider()
+    {
+        using var dir = new TempDir("capataz-critic-acp");
+        var scriptPath = Path.Combine(dir.Path, "acp-critic.mjs");
+        await File.WriteAllTextAsync(scriptPath, """
+            import readline from 'node:readline';
+            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+            rl.on('line', (line) => {
+              if (!line.trim()) return;
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') {
+                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } }));
+              } else if (msg.method === 'session/new') {
+                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's1' } }));
+              } else if (msg.method === 'session/prompt') {
+                const payload = JSON.stringify({ approved: true, summary: 'Looks good', findings: [] });
+                console.log(JSON.stringify({
+                  jsonrpc: '2.0',
+                  method: 'session/update',
+                  params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: payload } } }
+                }));
+                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }));
+                process.exit(0);
+              }
+            });
+            """);
+
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "fake-acp.cmd");
+            await File.WriteAllTextAsync(exe, "@echo off\r\nnode \"%~dp0acp-critic.mjs\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "fake-acp.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\nexec node \"$(dirname \"$0\")/acp-critic.mjs\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        var options = new CapatazOptions();
+        options.AcpWorkers["agy-gemini"] = new AcpWorkerOptions { Executable = exe, Enabled = true };
+        options.Critic.Provider = "agy-gemini";
+        options.Critic.FallbackProvider = "";
+        var acpWorker = new AcpWorker("agy-gemini", options.AcpWorkers["agy-gemini"]);
+        var registry = new WorkerRegistry([acpWorker]);
+        var critic = new DiffCritic(Microsoft.Extensions.Options.Options.Create(options), workers: registry);
+
+        var review = await critic.ReviewAsync(new CriticRequest(dir.Path, "Fix it", CodeSection, "opencode"), CancellationToken.None);
+
+        Assert.NotNull(review);
+        Assert.True(review!.Approved);
+        Assert.Equal("agy-gemini", review.Provider);
+        Assert.Equal("Looks good", review.Summary);
+    }
+
     private sealed class ThrowingOllama : IOllamaClient
     {
         public bool IsEnabled => true;

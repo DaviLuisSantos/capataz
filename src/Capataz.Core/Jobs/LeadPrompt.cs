@@ -47,6 +47,7 @@ public static class LeadPrompt
         sb.AppendLine("- \"files\" is a closed list: the worker edits only those files and must stop and say so if it needs another one.");
         sb.AppendLine("- Chained work (each step needs the result of the previous one) goes into ONE subtask. Parallelize only across disjoint sets of files.");
         sb.AppendLine("- Effort rules: a small request is 1 subtask; a medium one, 2 to 3; a large one, up to 6. Never split work only to parallelize what is sequential.");
+        sb.AppendLine("- Never create read-only exploration or \"read the plan\" subtasks. Every subtask must produce concrete file changes; exploration belongs to planning, not to a subtask.");
         sb.AppendLine("- Workers only edit files. They do not run tests, builds or any command that compiles or executes the project; verification happens afterwards.");
 
         // 2. Format.

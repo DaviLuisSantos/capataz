@@ -366,7 +366,7 @@ public class ConfigEndpointsTests
             field.GetProperty("choices").EnumerateArray().Select(c => c.GetString()!).ToArray();
 
         Assert.Equal(["auto", "multi", "claude-only"], ChoicesOf(Host.Field(view, "Profile")));
-        Assert.Equal(["claude", "codex", "dsh", "gemini"], ChoicesOf(Host.Field(view, "Lead.Provider")));
+        Assert.Equal(["claude", "codex", "dsh", "gemini", "openrouter"], ChoicesOf(Host.Field(view, "Lead.Provider")));
         Assert.Equal(["off", "shadow", "hybrid", "on", "bandit"], ChoicesOf(Host.Field(view, "Router.Advisor")));
         Assert.Equal(["auto", "off"], ChoicesOf(Host.Field(view, "Repro.Mode")));
         Assert.Equal(["grpc", "http"], ChoicesOf(Host.Field(view, "Telemetry.Otlp.Protocol")));

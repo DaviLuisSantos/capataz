@@ -77,10 +77,10 @@ public static partial class PlanCache
             var created = e.GetPayload<PlanCreated>();
             if (created.CacheKey != key)
                 continue;
-            // The newest plan for this request decides: when its job failed, the request is planned again.
+            // The newest plan for this request decides: when its job failed or was cancelled, the request is planned again.
             var events = await store.ReadJobAsync(source, 0, ct).ConfigureAwait(false);
             var terminal = events.LastOrDefault(x => JobEventTypes.IsTerminal(x.Type));
-            return terminal?.Type == JobEventTypes.JobFailed ? null : (created, source);
+            return terminal?.Type is JobEventTypes.JobFailed or JobEventTypes.JobCancelled ? null : (created, source);
         }
         return null;
     }

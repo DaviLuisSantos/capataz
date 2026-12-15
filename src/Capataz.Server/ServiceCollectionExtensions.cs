@@ -277,8 +277,9 @@ public static class ServiceCollectionExtensions
             var telemetry = sp.GetRequiredService<RateLimitTelemetry>();
             var gemini = sp.GetService<IGeminiClient>();
             var openRouter = sp.GetService<IOpenRouterClient>();
-            return CreateLead(opts, opts.Value.Lead.Provider, telemetry, gemini, openRouter)
-                ?? CreateLead(opts, "claude", telemetry, gemini, openRouter)
+            var workers = sp.GetService<WorkerRegistry>();
+            return CreateLead(opts, opts.Value.Lead.Provider, telemetry, gemini, openRouter, workers)
+                ?? CreateLead(opts, "claude", telemetry, gemini, openRouter, workers)
                 ?? new ClaudeLead(opts.Value.Lead, telemetry);
         });
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
@@ -361,7 +362,8 @@ public static class ServiceCollectionExtensions
             sp.GetService<IOpenRouterClient>(),
             sp.GetService<Capataz.Core.Routing.IRouteSelector>(),
             sp.GetService<Capataz.Core.Routing.IRouteShadowSink>(),
-            sp.GetService<IWorkerCatalog>()));
+            sp.GetService<IWorkerCatalog>(),
+            sp.GetService<WorkerRegistry>()));
         services.AddSingleton<IDiffCritic>(sp => sp.GetRequiredService<DiffCritic>());
         services.AddSingleton<IRaceTieJudge>(sp => new RaceTieJudge(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
@@ -387,10 +389,11 @@ public static class ServiceCollectionExtensions
             var telemetry = sp.GetRequiredService<RateLimitTelemetry>();
             var gemini = sp.GetService<IGeminiClient>();
             var openRouter = sp.GetService<IOpenRouterClient>();
+            var workers = sp.GetService<WorkerRegistry>();
             // The fallback must be the other provider: a Claude lead falls back to Codex and the reverse.
             var fallback = o.Lead.Fallback is { } name && !string.IsNullOrWhiteSpace(name)
                 && !string.Equals(name.Trim(), lead.Name, StringComparison.OrdinalIgnoreCase)
-                    ? CreateLead(opts, name.Trim(), telemetry, gemini, openRouter)
+                    ? CreateLead(opts, name.Trim(), telemetry, gemini, openRouter, workers)
                     : null;
             var extraLeads = new System.Collections.Concurrent.ConcurrentDictionary<string, ILead?>(StringComparer.OrdinalIgnoreCase);
             return new JobRunner(
@@ -428,7 +431,7 @@ public static class ServiceCollectionExtensions
                         return lead;
                     if (fallback is not null && string.Equals(providerName, fallback.Name, StringComparison.OrdinalIgnoreCase))
                         return fallback;
-                    return extraLeads.GetOrAdd(providerName, n => CreateLead(opts, n, telemetry, gemini, openRouter));
+                    return extraLeads.GetOrAdd(providerName, n => CreateLead(opts, n, telemetry, gemini, openRouter, workers));
                 },
                 sp.GetService<IWebResearcher>(),
                 sp.GetService<IWorkerHealth>());
@@ -496,15 +499,20 @@ public static class ServiceCollectionExtensions
             : [];
 
     /// <summary>The list the configuration sets under the Capataz section; null when it sets none.</summary>
-    /// <summary>The lead for a provider name ("claude", "codex", "dsh", "gemini" or "openrouter"); null for an unknown name.</summary>
+    /// <summary>The lead for a provider name ("claude", "codex", "dsh", "gemini", "openrouter", or an ACP/Antigravity profile); null for an unknown name.</summary>
     private static ILead? CreateLead(
         IOptions<CapatazOptions> options, string? provider, RateLimitTelemetry? telemetry = null, IGeminiClient? gemini = null,
-        IOpenRouterClient? openRouter = null)
+        IOpenRouterClient? openRouter = null, WorkerRegistry? workers = null)
     {
         var o = options.Value;
         var key = provider?.Trim().ToLowerInvariant();
         if (key is "claude" or "codex" or "dsh" && !WorkerDefaults.IsEnabled(key, o))
             return null;
+        if (!string.IsNullOrEmpty(key)
+            && (o.Antigravity.Profiles.ContainsKey(key) || o.AcpWorkers.ContainsKey(key))
+            && WorkerDefaults.IsEnabled(key, o)
+            && workers?.Find(key) is AcpWorker acpWorker)
+            return new AcpLead(acpWorker.Name, acpWorker, options);
         return key switch
         {
             "claude" => new ClaudeLead(o.Lead, telemetry),
@@ -524,7 +532,9 @@ public static class ServiceCollectionExtensions
             }),
             "gemini" => gemini is null ? null : new GeminiLead(gemini, options),
             "openrouter" => openRouter is null ? null : new OpenRouterLead(openRouter, options),
-            _ => null,
+            _ => workers?.Find(provider?.Trim() ?? "") is AcpWorker registeredAcp && WorkerDefaults.IsEnabled(registeredAcp.Name, o)
+                ? new AcpLead(registeredAcp.Name, registeredAcp, options)
+                : null,
         };
     }
 }

@@ -1,7 +1,11 @@
+using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Processes;
+using Capataz.Core.Workers;
 using Capataz.Tests.Support;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
 
@@ -74,5 +78,75 @@ public sealed class LeadWorkersTests
         Assert.NotEqual(repo.Path, request.RepoPath);
         Assert.False(Directory.Exists(request.RepoPath));
         Assert.Contains(await h.JobStreamEventsAsync(jobId), e => e.Type == JobEventTypes.JobCompleted);
+    }
+
+    [Fact]
+    public async Task Auto_workers_keep_only_free_workers_when_available()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        h.Options.Workers["fake"] = new WorkerEntryOptions { Billing = "Free" };
+        h.Options.Workers["fake-noop"] = new WorkerEntryOptions { Billing = "Subscription" };
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with
+        {
+            AllowedWorkers = ["fake", "fake-noop"],
+            PlanOnly = true,
+            Decision = new RouteDecision(false, "fake", null, null, true, "r", "rule", AutoWorkers: true),
+        });
+        var lead = new FakeLead().Enqueue(new Plan([new Subtask("a", "A", "Do a", ["a.txt"], [], "done", "fake")]));
+        var runner = h.CreateJobRunner(lead);
+
+        await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
+
+        var request = Assert.Single(lead.Requests);
+        Assert.Equal(["fake"], request.AllowedWorkers);
+    }
+
+    [Fact]
+    public async Task AcpLead_plans_in_read_only_mode_using_acp_worker()
+    {
+        var seenPrompt = "";
+        var worker = new StubWorker("agy-gemini", prompt =>
+        {
+            seenPrompt = prompt;
+            return """
+                {
+                  "summary": "Plan summary",
+                  "atomic": false,
+                  "subtasks": [
+                    {
+                      "id": "impl",
+                      "title": "Implement",
+                      "description": "Edit a.txt",
+                      "files": ["a.txt"],
+                      "dependsOn": [],
+                      "acceptance": "a.txt updated",
+                      "worker": "opencode",
+                      "verifyAlone": true,
+                      "decisions": []
+                    }
+                  ]
+                }
+                """;
+        });
+        var acpLead = new AcpLead("agy-gemini", worker, Options.Create(new CapatazOptions()));
+        var result = await acpLead.PlanAsync(
+            new LeadRequest(".", "Implement feature", ["opencode"], null, null),
+            CancellationToken.None);
+
+        Assert.NotNull(result.Plan);
+        Assert.Equal("agy-gemini", result.Usage.Provider);
+        Assert.True(WorkerPrompts.IsReadOnly(seenPrompt));
+        Assert.Equal("opencode", Assert.Single(result.Plan!.Subtasks).Worker);
+    }
+
+    private sealed class StubWorker(string name, Func<string, string> answer) : IWorker
+    {
+        public string Name => name;
+
+        public Task<WorkerResult> RunAsync(
+            string workingDirectory, string prompt, TimeSpan timeLimit,
+            Func<OutputLine, ValueTask> onProgress, CancellationToken cancellationToken, WorkerSettings? settings = null) =>
+            Task.FromResult(new WorkerResult(0, new TokenUsage(10, 0, 0, 5, 0), answer(prompt), false, false, TimeSpan.FromMilliseconds(20)));
     }
 }
