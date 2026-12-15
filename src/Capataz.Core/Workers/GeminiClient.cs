@@ -15,7 +15,8 @@ public sealed record GeminiResponse(
     IReadOnlyList<GeminiGroundingSource> Sources,
     string? Error,
     bool RateLimited = false,
-    bool DailyQuotaExhausted = false);
+    bool DailyQuotaExhausted = false,
+    bool ModelUnavailable = false);
 
 /// <summary>Google Gemini REST API client (<c>generateContent</c>), used for lead planning, routing, diff critique and Google Search grounding.</summary>
 public interface IGeminiClient
@@ -125,6 +126,10 @@ public sealed class GeminiClient(
             ? timeout
             : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
 
+        // One silent model must not use up the time of the others.
+        var perAttempt = TimeSpan.FromTicks(Math.Max(
+            TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds)).Ticks, effectiveTimeout.Ticks / 2));
+
         GeminiResponse? lastFailure = null;
         foreach (var candidate in candidates)
         {
@@ -148,13 +153,13 @@ public sealed class GeminiClient(
 
             var attempt = await SendSingleAsync(
                 baseUrl, apiKey, o, candidate, prompt, jsonSchema, googleSearch, thinkingLevel,
-                estimatedInputTokens, remaining, started, ct).ConfigureAwait(false);
+                estimatedInputTokens, remaining < perAttempt ? remaining : perAttempt, started, ct).ConfigureAwait(false);
 
             if (attempt.Error is null)
                 return attempt;
 
             lastFailure = attempt;
-            if (!o.FreeTierOnly || !attempt.RateLimited || ct.IsCancellationRequested)
+            if (!o.FreeTierOnly || !(attempt.RateLimited || attempt.ModelUnavailable) || ct.IsCancellationRequested)
                 return attempt;
         }
 
@@ -255,7 +260,8 @@ public sealed class GeminiClient(
                     ? " (per minute rate limit)"
                     : "";
                 return new GeminiResponse(null, null, null, elapsed, [], $"gemini HTTP {(int)resp.StatusCode}: {errMsg}{hint}",
-                    RateLimited: rateLimited, DailyQuotaExhausted: daily);
+                    RateLimited: rateLimited, DailyQuotaExhausted: daily,
+                    ModelUnavailable: IsModelUnavailable((int)resp.StatusCode));
             }
 
             var parsed = ParseResponse(body, o, effectiveModel, elapsed, _time.GetUtcNow());
@@ -267,13 +273,17 @@ public sealed class GeminiClient(
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return new GeminiResponse(null, null, null, ElapsedMs(started), [],
-                $"gemini timed out after {(int)effectiveTimeout.TotalSeconds}s");
+                $"gemini timed out after {(int)effectiveTimeout.TotalSeconds}s", ModelUnavailable: true);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            return new GeminiResponse(null, null, null, ElapsedMs(started), [], $"gemini failed: {ex.Message}");
+            return new GeminiResponse(null, null, null, ElapsedMs(started), [], $"gemini failed: {ex.Message}",
+                ModelUnavailable: ex is HttpRequestException or IOException);
         }
     }
+
+    /// <summary>This model cannot answer now (not served, overloaded, down), while another one of the same key may.</summary>
+    internal static bool IsModelUnavailable(int status) => status is 404 or 408 or >= 500;
 
     internal static bool IsDailyQuotaError(string? body, string? errMsg)
     {
@@ -337,7 +347,8 @@ public sealed class GeminiClient(
             }
 
             if (string.IsNullOrWhiteSpace(content))
-                return new GeminiResponse(null, tokens, costUsd, elapsedMs, sources, "gemini returned empty content");
+                return new GeminiResponse(null, tokens, costUsd, elapsedMs, sources, "gemini returned empty content",
+                    ModelUnavailable: true);
 
             return new GeminiResponse(content, tokens, costUsd, elapsedMs, sources, null);
         }

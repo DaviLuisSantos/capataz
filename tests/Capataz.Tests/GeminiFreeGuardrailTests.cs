@@ -180,4 +180,73 @@ public class GeminiFreeGuardrailTests
         Assert.Contains("gemini-4-hydrogen", tried[0]);
         Assert.Contains("gemini-3.8-flash", tried[1]);
     }
+
+    /// <summary>Hydrogen answers with the given status, or never when it is 0; the other models work.</summary>
+    private sealed class BrokenHydrogen(int status) : HttpMessageHandler
+    {
+        public List<string> Tried { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var uri = request.RequestUri!.ToString();
+            Tried.Add(uri);
+            if (!uri.Contains("gemini-4-hydrogen"))
+                return Json(HttpStatusCode.OK, OkBody);
+            if (status == 0)
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            return Json((HttpStatusCode)status, """{"error":{"message":"The model is down."}}""");
+        }
+    }
+
+    private static IOptions<CapatazOptions> FreeOptions(int timeoutSeconds) => Options.Create(new CapatazOptions
+    {
+        Gemini = new GeminiOptions
+        {
+            Enabled = true, FreeTierOnly = true, Model = "gemini-4-hydrogen", TimeoutSeconds = timeoutSeconds,
+        },
+    });
+
+    [Theory]
+    [InlineData(503)]
+    [InlineData(404)]
+    [InlineData(0)]
+    public async Task GenerateAsync_fails_over_when_the_model_is_down_missing_or_silent(int status)
+    {
+        var handler = new BrokenHydrogen(status);
+        var client = new GeminiClient(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
+
+        var response = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(4), CancellationToken.None);
+
+        Assert.Null(response.Error);
+        Assert.Equal("hello", response.Content);
+        Assert.Equal(2, handler.Tried.Count);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_does_not_try_other_models_with_a_bad_key()
+    {
+        var handler = new BrokenHydrogen(401);
+        var client = new GeminiClient(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
+
+        var response = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(4), CancellationToken.None);
+
+        Assert.NotNull(response.Error);
+        Assert.Single(handler.Tried);
+    }
+
+    [Theory]
+    [InlineData(503)]
+    [InlineData(404)]
+    [InlineData(0)]
+    public async Task GeminiWorker_fails_over_when_the_model_is_down_missing_or_silent(int status)
+    {
+        var handler = new BrokenHydrogen(status);
+        var worker = new GeminiWorker(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
+
+        var result = await worker.RunAsync(".", "hi", TimeSpan.FromSeconds(20), _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("hello", result.FinalMessage);
+        Assert.Equal(2, handler.Tried.Count);
+    }
 }

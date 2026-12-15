@@ -344,7 +344,8 @@ public sealed class JobRunner(
         var replanned = false;
         var outOfTurns = false;
         var maxAttempts = MaxPlanAttempts;
-        string? failedLead = null;
+        // Leads out for this job: each one that failed on its provider hands the plan to the next that has not.
+        var failedLeads = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var escalatedFromDirect = !string.IsNullOrWhiteSpace(job.PriorFailure);
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
@@ -371,13 +372,10 @@ public sealed class JobRunner(
             // A lead that failed on the provider (quota, rate limit, auth, infrastructure) or whose circuit is open does not
             // get the next attempt: the reserve lead takes it, with a model of its own.
             var planModel = choice.Route.Model;
-            if (fallbackLead is not null && !SameLead(active, fallbackLead)
-                && ((failedLead is not null && string.Equals(active.Name, failedLead, StringComparison.OrdinalIgnoreCase))
-                    || health?.IsAvailable(active.Name) == false)
-                && health?.IsAvailable(fallbackLead.Name) != false
-                && await ReserveLeadAllowedAsync(jobId, job.ForceClaude, ct).ConfigureAwait(false))
+            if ((failedLeads.Contains(active.Name) || health?.IsAvailable(active.Name) == false)
+                && await NextLeadAsync(jobId, job.ForceClaude, failedLeads, active.Name, ct).ConfigureAwait(false) is { } next)
             {
-                active = fallbackLead;
+                active = next;
                 planModel = null;
             }
 
@@ -430,13 +428,16 @@ public sealed class JobRunner(
             if (result.Plan is not null)
             {
                 health?.RecordSuccess(active.Name);
-                if (string.Equals(failedLead, active.Name, StringComparison.OrdinalIgnoreCase))
-                    failedLead = null;
+                failedLeads.Remove(active.Name);
             }
             else if (IsProviderFailure(result.Error))
             {
-                failedLead = active.Name;
+                failedLeads.Add(active.Name);
                 health?.RecordFailure(active.Name, result.Error!);
+                // A provider that is down says nothing about the request: it does not use up one of the planning attempts
+                // while another lead is left.
+                if (await NextLeadAsync(jobId, job.ForceClaude, failedLeads, active.Name, ct).ConfigureAwait(false) is not null)
+                    maxAttempts++;
             }
 
             if (result.Plan is null)
@@ -484,11 +485,34 @@ public sealed class JobRunner(
     }
 
     /// <summary>A Claude reserve lead takes over only while the Claude quota and call limits allow it.</summary>
-    private async Task<bool> ReserveLeadAllowedAsync(string jobId, bool force, CancellationToken ct) =>
-        budget is null || !string.Equals(fallbackLead?.Name, "claude", StringComparison.OrdinalIgnoreCase)
+    private Task<bool> ReserveLeadAllowedAsync(string jobId, bool force, CancellationToken ct) =>
+        LeadAllowedAsync(fallbackLead?.Name, jobId, force, ct);
+
+    private async Task<bool> LeadAllowedAsync(string? name, string jobId, bool force, CancellationToken ct) =>
+        budget is null || !string.Equals(name, "claude", StringComparison.OrdinalIgnoreCase)
         || (await budget.CheckClaudeCallAsync(jobId, force, ct).ConfigureAwait(false)).Action != BudgetAction.Refuse;
 
-    private static bool SameLead(ILead a, ILead b) => ReferenceEquals(a, b);
+    /// <summary>
+    /// The lead that takes over from <paramref name="current"/>: the reserve, the configured one or the escalation one,
+    /// whichever first has not failed in this job, has no open circuit and is within the budget; null when none is left.
+    /// </summary>
+    private async Task<ILead?> NextLeadAsync(
+        string jobId, bool force, HashSet<string> failed, string current, CancellationToken ct)
+    {
+        var escalation = options.Value.Lead.EscalationProvider is { } name && !string.IsNullOrWhiteSpace(name)
+            ? resolveLead?.Invoke(name.Trim()) : null;
+        foreach (var candidate in new[] { fallbackLead, lead, escalation })
+        {
+            if (candidate is null or GeminiLead { IsAvailable: false } or OpenRouterLead { IsAvailable: false }
+                || failed.Contains(candidate.Name)
+                || string.Equals(candidate.Name, current, StringComparison.OrdinalIgnoreCase)
+                || health?.IsAvailable(candidate.Name) == false)
+                continue;
+            if (await LeadAllowedAsync(candidate.Name, jobId, force, ct).ConfigureAwait(false))
+                return candidate;
+        }
+        return null;
+    }
 
     /// <summary>Model/effort configured for the complexity the router estimated; null without one (current behavior) or for a non-Claude lead.</summary>
     public static LeadTier? ComplexityTier(CapatazOptions root, string leadName, string? complexity) =>

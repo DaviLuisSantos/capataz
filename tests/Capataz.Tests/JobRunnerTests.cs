@@ -120,7 +120,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
         string[] subtasks, Dictionary<string, (string File, string Content)> files, string? testCommand,
         CancellationToken ct = default, FakeLead? leadOverride = null, Func<JobCreated, JobCreated>? configureJob = null,
         CapatazOptions? capatazOptions = null, IJobEscalator? escalator = null, ILead? fallbackLead = null,
-        IWorkerHealth? health = null, IUsageSource? claudeUsage = null)
+        IWorkerHealth? health = null, IUsageSource? claudeUsage = null, Func<string, ILead?>? resolveLead = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var job = new JobCreated(_repo.Path, "Build the thing", testCommand, null, ["fake"], "HEAD", _repo.InitialCommit, false);
@@ -137,7 +137,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
             new JobVerifier(new Verifier(_wt), _wt, _store, options, _paths),
             _repair, _wt, _paths,
             budget: claudeUsage is null ? null : new BudgetGuard(_store, options, TimeProvider.System, claudeUsage: claudeUsage),
-            escalator: escalator, fallbackLead: fallbackLead, health: health);
+            escalator: escalator, fallbackLead: fallbackLead, health: health, resolveLead: resolveLead);
 
         await runner.RunAsync(jobId, job, ct, CancellationToken.None).WaitAsync(TestTimeout);
         return (jobId, [.. (await _store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)]);
@@ -182,6 +182,25 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Equal("primary", failure.Worker);
         Assert.Contains("429", failure.Reason);
         Assert.Equal(["reserve"], health.Successes);
+        Assert.Contains(events, e => e.Type == JobEventTypes.JobCompleted);
+    }
+
+    [Fact]
+    public async Task Every_configured_lead_is_tried_before_a_provider_failure_ends_the_job()
+    {
+        var health = new RecordingHealth();
+        var lead = new FakeLead("primary").EnqueueError("gemini timed out after 300s");
+        var escalation = new FakeLead("escalation").EnqueueError("HTTP 503 service unavailable");
+        var fallback = new FakeLead("reserve").Enqueue(new Plan([S("A")]));
+        var options = new CapatazOptions();
+        options.Lead.EscalationProvider = "escalation";
+
+        var (_, events) = await RunJobAsync(
+            ["A"], Files(("A", "a.txt", "a\n")), null, leadOverride: lead, fallbackLead: fallback, health: health,
+            capatazOptions: options, resolveLead: name => name == "escalation" ? escalation : null);
+
+        Assert.Equal((1, 1, 1), (lead.Calls, escalation.Calls, fallback.Calls));
+        Assert.Equal(["primary", "escalation"], health.Failures.Select(f => f.Worker));
         Assert.Contains(events, e => e.Type == JobEventTypes.JobCompleted);
     }
 
