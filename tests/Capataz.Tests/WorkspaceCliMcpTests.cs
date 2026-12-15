@@ -182,10 +182,23 @@ public class WorkspaceCliMcpTests
     public void McpServer_exposes_workspace_tools()
     {
         // The MCP server advertises workspace tools alongside the job tools.
-        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Capataz.Cli", "McpServer.cs"));
+        var source = File.ReadAllText(FindRepoFile(Path.Combine("src", "Capataz.Cli", "McpServer.cs")));
         Assert.Contains("capataz_list_workspaces", source);
         Assert.Contains("capataz_get_workspace", source);
         Assert.Contains("capataz_create_workspace", source);
         Assert.Contains("capataz_refresh_instructions", source);
+    }
+
+    private static string FindRepoFile(string relativePath)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, relativePath);
+            if (File.Exists(candidate))
+                return candidate;
+            dir = dir.Parent;
+        }
+        throw new FileNotFoundException($"Could not find repository file '{relativePath}' starting from '{AppContext.BaseDirectory}'.");
     }
 }
