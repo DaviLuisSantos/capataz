@@ -194,7 +194,7 @@ public sealed class JobBaseSyncer(
         var wasRepaired = false;
         if (!string.IsNullOrWhiteSpace(state.TestCommand))
         {
-            var check = await VerifyAsync(jobId, state.RepoPath, finalCommit, state.TestCommand, ct).ConfigureAwait(false);
+            var check = await VerifyAsync(jobId, state.RepoPath, finalCommit, state.TestCommand, ct, state.BaseCommit).ConfigureAwait(false);
             if (!check.Passed)
             {
                 var repaired = await repair.RepairAsync(
@@ -222,10 +222,10 @@ public sealed class JobBaseSyncer(
     /// Same as <see cref="JobVerifier.VerifyAsync"/> (same events, same worktree), plus the live verify.output of the
     /// command when this syncer has the raw verifier and the hub.
     /// </summary>
-    private async Task<VerificationResult> VerifyAsync(string jobId, string repoPath, string commit, string testCommand, CancellationToken ct)
+    private async Task<VerificationResult> VerifyAsync(string jobId, string repoPath, string commit, string testCommand, CancellationToken ct, string? baseCommit = null)
     {
         if (rawVerifier is null || hub is null)
-            return await verifier.VerifyAsync(jobId, repoPath, commit, testCommand, ct).ConfigureAwait(false);
+            return await verifier.VerifyAsync(jobId, repoPath, commit, testCommand, ct, baseCommit: baseCommit).ConfigureAwait(false);
 
         var clock = time ?? TimeProvider.System;
         var repairOptions = options.Value.Repair;

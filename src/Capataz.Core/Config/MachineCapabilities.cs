@@ -138,12 +138,16 @@ public static class DetectedLayer
             Set(false, "Ollama", "Enabled");
             DropProvider("ollama", "Router", "Providers");
             DropProvider("ollama", "Memory", "Providers");
+            // Also disable any ollama providers in the new unified Providers catalog
+            DisableProviderInCatalog("ollama", @base, machine, detected);
         }
 
         if (!caps.OpenCodeFound)
         {
             Set(false, "OpenCode", "Enabled");
             Set(false, "Workers", "opencode", "Enabled");
+            // Also disable any opencode providers in the new unified Providers catalog
+            DisableProviderInCatalog("opencode", @base, machine, detected);
         }
 
         // The explorer is a worker that runs on its own: with the opencode worker (free OpenRouter models) it needs the
@@ -159,6 +163,8 @@ public static class DetectedLayer
             Set(false, "OpenRouter", "Enabled");
             DropProvider("openrouter", "Router", "Providers");
             DropProvider("openrouter", "Memory", "Providers");
+            // Also disable any openrouter providers in the new unified Providers catalog
+            DisableProviderInCatalog("openrouter", @base, machine, detected);
         }
 
         if (caps.AgyPath is not null)
@@ -171,12 +177,70 @@ public static class DetectedLayer
             // Antigravity has no switch of its own: each profile is turned off.
             foreach (var profile in profiles.Select(p => p.Key))
                 Set(false, "Antigravity", "Profiles", profile, "Enabled");
+            // Also disable any antigravity providers in the new unified Providers catalog
+            DisableProviderInCatalog("antigravity", @base, machine, detected);
         }
 
         if (caps.DshPath is not null && Find(baseAndMachine, [CapatazOptions.Section, "Dsh", "Executable"]) is null)
             Set(caps.DshPath, "Dsh", "Executable");
+        else if (caps.DshPath is null)
+        {
+            // Disable dsh providers if dsh is not found
+            DisableProviderInCatalog("dsh", @base, machine, detected);
+        }
 
         return detected;
+    }
+
+    /// <summary>Disables providers of a specific type in the new unified Providers catalog when the capability is missing.</summary>
+    private static void DisableProviderInCatalog(string providerType, JsonObject @base, JsonObject machine, JsonObject detected)
+    {
+        var path = new[] { CapatazOptions.Section, "Providers" };
+        // Check if machine layer already sets Providers
+        if (Find(machine, path) is not null)
+            return;
+        
+        var lowest = ConfigLayers.Merge(CodeDefaults.Build(), @base);
+        var withCode = ConfigLayers.Merge(lowest, machine);
+        
+        // Look for providers of this type in the base layer
+        if (Find(@base, path) is JsonObject baseProviders)
+        {
+            var updatedProviders = new JsonObject();
+            bool changed = false;
+            
+            foreach (var provider in baseProviders)
+            {
+                if (provider.Value is JsonObject providerConfig &&
+                    providerConfig["Type"] is JsonValue typeValue &&
+                    typeValue.TryGetValue<string>(out var type) &&
+                    string.Equals(type, providerType, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Disable this provider
+                    var disabledConfig = providerConfig.DeepClone();
+                    disabledConfig["Enabled"] = JsonValue.Create(false);
+                    updatedProviders[provider.Key] = disabledConfig;
+                    changed = true;
+                }
+                else
+                {
+                    updatedProviders[provider.Key] = provider.Value!.DeepClone();
+                }
+            }
+            
+            if (changed)
+            {
+                var node = detected;
+                var full = new[] { CapatazOptions.Section, "Providers" };
+                for (var i = 0; i < full.Length - 1; i++)
+                {
+                    if (node[full[i]] is not JsonObject next)
+                        node[full[i]] = next = new JsonObject();
+                    node = next;
+                }
+                node[full[^1]] = updatedProviders;
+            }
+        }
     }
 
     /// <summary>The node at <paramref name="path"/>, comparing keys without regard to case; null when absent.</summary>

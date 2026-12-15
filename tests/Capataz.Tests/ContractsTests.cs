@@ -2,6 +2,7 @@ using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
 using Capataz.Core.Verification;
 using Capataz.Tests.Support;
 using Microsoft.Extensions.Options;
@@ -34,8 +35,9 @@ public class ContractsTests
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-quiet");
         var paths = new DataPaths(data.Path);
+        var wt = new WorktreeManager(repo.Git);
         var verifier = new JobVerifier(
-            new Verifier(new WorktreeManager(repo.Git)), null!, Options.Create(new CapatazOptions()), paths);
+            new Verifier(wt), wt, null!, Options.Create(new CapatazOptions()), paths);
 
         var results = await Task.WhenAll(
             verifier.VerifyQuietAsync("job-12345678", repo.Path, repo.InitialCommit, SlowPass, "a", CancellationToken.None),

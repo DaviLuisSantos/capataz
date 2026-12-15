@@ -44,7 +44,7 @@ public class ReproFlowTests
         var runner = new JobRunner(
             new FakeLead().Enqueue(plan), h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
-            new JobVerifier(new Capataz.Core.Verification.Verifier(h.Worktrees), h.Store, options, h.Paths),
+            new JobVerifier(new Capataz.Core.Verification.Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
             h.Repair, h.Worktrees, h.Paths, h.Guard, policy: h.Policy, merger: new BranchMerger(new GitClient()), projects: projects);
 
         await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);

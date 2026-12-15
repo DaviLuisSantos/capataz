@@ -74,7 +74,7 @@ public class ReproCheckerTests : IAsyncLifetime
         options.Repair.JobVerifyTimeoutSeconds = timeoutSeconds;
         var paths = new DataPaths(_data.Path);
         var worktrees = new WorktreeManager(_repo.Git);
-        var verifier = new JobVerifier(new Verifier(worktrees), null!, Options.Create(options), paths);
+        var verifier = new JobVerifier(new Verifier(worktrees), worktrees, null!, Options.Create(options), paths);
         return new ReproChecker(worktrees, verifier, paths);
     }
 

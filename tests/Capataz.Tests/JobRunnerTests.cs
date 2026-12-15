@@ -134,7 +134,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
         var runner = new JobRunner(
             lead, scheduler, _store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(_wt, _paths, _store),
-            new JobVerifier(new Verifier(_wt), _store, options, _paths),
+            new JobVerifier(new Verifier(_wt), _wt, _store, options, _paths),
             _repair, _wt, _paths,
             budget: claudeUsage is null ? null : new BudgetGuard(_store, options, TimeProvider.System, claudeUsage: claudeUsage),
             escalator: escalator, fallbackLead: fallbackLead, health: health);

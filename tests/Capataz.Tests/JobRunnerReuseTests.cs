@@ -42,7 +42,7 @@ public sealed class JobRunnerReuseTests : IDisposable
         return new JobRunner(
             lead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
-            new JobVerifier(new Verifier(h.Worktrees), h.Store, options, h.Paths),
+            new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
             repair, h.Worktrees, h.Paths, h.Guard, policy: h.Policy, critic: critic,
             merger: projects is null ? null : new BranchMerger(new GitClient()), projects: projects);
     }

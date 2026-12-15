@@ -87,6 +87,9 @@ public sealed class CapatazOptions
     /// <summary>Catalog of MCP servers workspaces can select by name (see <see cref="McpServerConfig"/>). Secrets here are never exposed by the API.</summary>
     public Dictionary<string, McpServerConfig> McpServers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Unified catalog of model providers (see <see cref="ProviderConfig"/>). Replaces the per-provider sections.</summary>
+    public Dictionary<string, ProviderConfig> Providers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Overrides the data directory (default: %LOCALAPPDATA%\Capataz or ~/.local/share/capataz).</summary>
     public string? DataDirectory { get; set; }
 
@@ -289,6 +292,19 @@ public sealed class McpServerConfig
     public string? Command { get; set; }
     public List<string>? Args { get; set; }
     public Dictionary<string, string>? Env { get; set; }
+}
+
+/// <summary>One provider in the <c>Providers</c> catalog (unified model providers).</summary>
+public sealed class ProviderConfig
+{
+    /// <summary>Provider type: "gemini", "openrouter", "ollama", "opencode", "claude", "codex", "dsh", "copilot", "antigravity", "custom".</summary>
+    public string Type { get; set; } = "gemini";
+
+    /// <summary>Whether this provider is enabled.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Provider-specific configuration (key-value pairs).</summary>
+    public Dictionary<string, JsonNode?> Settings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
