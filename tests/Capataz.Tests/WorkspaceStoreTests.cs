@@ -88,6 +88,55 @@ public class WorkspaceStoreTests
     }
 
     [Fact]
+    public async Task Create_normalizes_default_mode_and_mcp_servers()
+    {
+        var tempFile = CreateTempDbFile();
+        SqliteWorkspaceStore? store = null;
+        try
+        {
+            store = await CreateStoreAsync(tempFile);
+
+            var created = await store.CreateAsync(new WorkspaceUpsert(
+                Name: "Chat Project",
+                DefaultMode: "Chat",
+                McpServers: [" greet ", "echo", "GREET", " ", "echo"]));
+            Assert.Equal(WorkspaceModes.Chat, created.Workspace.DefaultMode);
+            Assert.Equal(["greet", "echo"], created.Workspace.McpServers);
+
+            var fetched = await store.GetAsync(created.Workspace.Id);
+            Assert.NotNull(fetched);
+            Assert.Equal(WorkspaceModes.Chat, fetched.Workspace.DefaultMode);
+            Assert.Equal(["greet", "echo"], fetched.Workspace.McpServers);
+
+            // An invalid mode is refused.
+            await Assert.ThrowsAsync<ArgumentException>(() => store.CreateAsync(new WorkspaceUpsert(
+                Name: "Bad", DefaultMode: "bogus")));
+
+            // Omitted: code mode and no servers.
+            var plain = await store.CreateAsync(new WorkspaceUpsert(Name: "Plain"));
+            Assert.Equal(WorkspaceModes.Code, plain.Workspace.DefaultMode);
+            Assert.Null(plain.Workspace.McpServers);
+
+            // Update replaces both fields.
+            await store.UpdateAsync(created.Workspace.Id, new WorkspaceUpsert("Chat Project")
+            {
+                DefaultMode = "code",
+                McpServers = ["solo"],
+            });
+            var updated = await store.GetAsync(created.Workspace.Id);
+            Assert.NotNull(updated);
+            Assert.Equal(WorkspaceModes.Code, updated.Workspace.DefaultMode);
+            Assert.Equal(["solo"], updated.Workspace.McpServers);
+        }
+        finally
+        {
+            if (store is not null) await store.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
     public async Task List_filters_archived_and_counts_active_threads_and_items()
     {
         var tempFile = CreateTempDbFile();

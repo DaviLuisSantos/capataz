@@ -47,7 +47,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         var effectiveLimit = options.TimeoutSeconds is { } sec && sec > 0
             ? TimeSpan.FromSeconds(sec)
             : timeLimit;
-        var readOnly = WorkerPrompts.IsReadOnly(prompt);
+        var readOnly = WorkerPrompts.IsReadOnly(prompt) || settings?.ChatMode == true;
         var model = (settings?.Model ?? options.Model) is { } m && !string.IsNullOrWhiteSpace(m) ? m.Trim() : null;
         var pooled = options.Pooled;
 
@@ -85,7 +85,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                         }
 
                         connection.BeginRun(onProgress);
-                        session = new AcpSession(connection, realWorkDir, readOnly, onProgress, state, linked.Token, settings?.Steering);
+                        session = new AcpSession(connection, realWorkDir, readOnly, onProgress, state, linked.Token, settings?.Steering, settings?.McpServers);
                         await session.ExecuteAsync(prompt, model).ConfigureAwait(false);
                         break;
                     }
@@ -213,7 +213,8 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         Func<OutputLine, ValueTask> onProgress,
         RunState state,
         CancellationToken ct,
-        WorkerSteering? steering = null)
+        WorkerSteering? steering = null,
+        IReadOnlyList<ResolvedMcpServer>? mcpServers = null)
     {
         /// <summary>What <see cref="ReadUntilIdAsync"/> returns when a correction arrived before the awaited answer.</summary>
         private static readonly JsonElement Steered = JsonDocument.Parse("\"steered\"").RootElement.Clone();
@@ -315,7 +316,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 jsonrpc = "2.0",
                 id = newId,
                 method = "session/new",
-                @params = new { cwd = realWorkDir, mcpServers = Array.Empty<object>() },
+                @params = new { cwd = realWorkDir, mcpServers = BuildAcpMcpServers(mcpServers) },
             }, _ct).ConfigureAwait(false);
             var sessionResp = await ReadUntilIdAsync(newId).ConfigureAwait(false)
                 ?? throw new AcpConnectionLostException("ACP agent exited before answering session/new.");
@@ -326,8 +327,44 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 || !sr.TryGetProperty("result", out var sres)
                 || !sres.TryGetProperty("sessionId", out var sidEl)
                 || sidEl.GetString() is not { Length: > 0 } sessionId)
-                throw new InvalidOperationException("ACP session/new did not return sessionId.");
+            throw new InvalidOperationException("ACP session/new did not return sessionId.");
             _sessionId = sessionId;
+
+            static object[] BuildAcpMcpServers(IReadOnlyList<ResolvedMcpServer>? servers)
+            {
+                if (servers is not { Count: > 0 })
+                    return Array.Empty<object>();
+                var result = new List<object>();
+                foreach (var server in servers)
+                {
+                    var type = string.IsNullOrWhiteSpace(server.Type) ? "http" : server.Type.Trim();
+                    if (type.Equals("stdio", StringComparison.OrdinalIgnoreCase))
+                    {
+                        result.Add(new
+                        {
+                            name = server.Name,
+                            command = server.Command ?? "",
+                            args = server.Args ?? (IReadOnlyList<string>)Array.Empty<string>(),
+                            env = server.Env is { Count: > 0 }
+                                ? server.Env.Select(kv => new { name = kv.Key, value = kv.Value }).ToArray()
+                                : Array.Empty<object>(),
+                        });
+                    }
+                    else
+                    {
+                        result.Add(new
+                        {
+                            type,
+                            name = server.Name,
+                            url = server.Url ?? "",
+                            headers = server.Headers is { Count: > 0 }
+                                ? server.Headers.Select(kv => new { name = kv.Key, value = kv.Value }).ToArray()
+                                : Array.Empty<object>(),
+                        });
+                    }
+                }
+                return result.ToArray();
+            }
 
             // 2b. model (best effort: an agent that does not know session/set_model, or the model, just keeps its own)
             if (model is not null && AgentMayAcceptModel(sres, model))

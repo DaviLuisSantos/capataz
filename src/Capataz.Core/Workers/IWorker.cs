@@ -43,7 +43,19 @@ public static class WorkerValues
 /// Corrections a person sends while the run is going (<c>/corrigir</c>); a worker that can apply them in its running
 /// session accepts them (see <see cref="WorkerSteering"/>), the others are restarted by the orchestrator.
 /// </param>
-public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null, WorkerSteering? Steering = null);
+/// <param name="McpServers">MCP servers resolved for this run (from the workspace's allowlist); null/empty = none.</param>
+/// <param name="ChatMode">True for a chat run: read-only local tools, no edit-only instruction.</param>
+public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null, WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false);
+
+/// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
+public sealed record ResolvedMcpServer(
+    string Name,
+    string Type,
+    string? Url = null,
+    IReadOnlyDictionary<string, string>? Headers = null,
+    string? Command = null,
+    IReadOnlyList<string>? Args = null,
+    IReadOnlyDictionary<string, string>? Env = null);
 
 public sealed record WorkerResult(
     int ExitCode,

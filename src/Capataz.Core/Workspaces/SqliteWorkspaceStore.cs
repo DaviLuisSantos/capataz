@@ -1,5 +1,6 @@
 using Capataz.Core.Persistence;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace Capataz.Core.Workspaces;
 
@@ -53,7 +54,16 @@ public sealed class SqliteWorkspaceStore(
                 w.AutoMerge,
                 w.ArchivedAt,
                 w.CreatedAt,
-                w.UpdatedAt),
+                w.UpdatedAt,
+                string.IsNullOrWhiteSpace(w.InstructionsMode) ? WorkspaceInstructionsModes.Manual : w.InstructionsMode,
+                w.PendingInstructions,
+                w.PendingInstructionsReason,
+                w.PendingInstructionsAt,
+                w.PreviousInstructions,
+                w.InstructionsUpdatedAt,
+                w.JobsSinceInstructionsUpdate,
+                string.IsNullOrWhiteSpace(w.DefaultMode) ? WorkspaceModes.Code : w.DefaultMode,
+                DeserializeMcpServers(w.McpServersJson)),
             threadCounts.GetValueOrDefault(w.Id, 0),
             itemCounts.GetValueOrDefault(w.Id, 0)
         )).ToList();
@@ -97,7 +107,9 @@ public sealed class SqliteWorkspaceStore(
                 ws.PendingInstructionsAt,
                 ws.PreviousInstructions,
                 ws.InstructionsUpdatedAt,
-                ws.JobsSinceInstructionsUpdate),
+                ws.JobsSinceInstructionsUpdate,
+                string.IsNullOrWhiteSpace(ws.DefaultMode) ? WorkspaceModes.Code : ws.DefaultMode,
+                DeserializeMcpServers(ws.McpServersJson)),
             items.Select(i => new WorkspaceContextItem(
                 i.Id,
                 i.WorkspaceId,
@@ -153,7 +165,9 @@ public sealed class SqliteWorkspaceStore(
                 CreatedAt = now,
                 UpdatedAt = now,
                 InstructionsMode = instructionsMode,
-                JobsSinceInstructionsUpdate = 0
+                JobsSinceInstructionsUpdate = 0,
+                DefaultMode = NormalizeMode(input.DefaultMode),
+                McpServersJson = SerializeMcpServers(input.McpServers)
             };
             db.Workspaces.Add(record);
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
@@ -216,6 +230,16 @@ public sealed class SqliteWorkspaceStore(
 
             if (input.BuildCommand is not null)
                 ws.BuildCommand = input.BuildCommand.Trim();
+
+            if (input.DefaultMode is not null)
+            {
+                if (!WorkspaceModes.IsValid(input.DefaultMode))
+                    throw new ArgumentException($"Invalid DefaultMode: {input.DefaultMode}. Must be 'code' or 'chat'.", nameof(input.DefaultMode));
+                ws.DefaultMode = input.DefaultMode.Trim().ToLowerInvariant();
+            }
+
+            if (input.McpServers is not null)
+                ws.McpServersJson = SerializeMcpServers(input.McpServers);
 
             if (input.AutoMerge.HasValue)
                 ws.AutoMerge = input.AutoMerge;
@@ -482,5 +506,40 @@ public sealed class SqliteWorkspaceStore(
     public async ValueTask DisposeAsync()
     {
         _writeLock.Dispose();
+    }
+
+    private static string NormalizeMode(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return WorkspaceModes.Code;
+        if (!WorkspaceModes.IsValid(value))
+            throw new ArgumentException($"Invalid DefaultMode: {value}. Must be 'code' or 'chat'.", nameof(value));
+        return value.Trim().ToLowerInvariant();
+    }
+
+    private static string? SerializeMcpServers(IReadOnlyList<string>? servers)
+    {
+        if (servers is null)
+            return null;
+        var cleaned = servers
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return cleaned.Count == 0 ? null : JsonSerializer.Serialize(cleaned);
+    }
+
+    private static IReadOnlyList<string>? DeserializeMcpServers(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+        try
+        {
+            return JsonSerializer.Deserialize<List<string>>(json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 }

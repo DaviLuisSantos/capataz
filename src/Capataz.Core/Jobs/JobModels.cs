@@ -57,4 +57,6 @@ public sealed record CreateJobRequest(
     bool? Deferrable = null,
     /// <summary>A run of a paired set: never merged on its own and left out of the advisor report.</summary>
     PairedRun? Paired = null,
-    string? WorkspaceId = null);
+    string? WorkspaceId = null,
+    /// <summary>Chat mode: a conversational run answered by a worker with the workspace MCP servers, possibly with no repository.</summary>
+    bool? Chat = null);

@@ -1,5 +1,16 @@
 namespace Capataz.Core.Workspaces;
 
+/// <summary>Valid default modes for a workspace.</summary>
+public static class WorkspaceModes
+{
+    public const string Code = "code";
+    public const string Chat = "chat";
+
+    public static bool IsValid(string? value) =>
+        string.Equals(value, Code, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(value, Chat, StringComparison.OrdinalIgnoreCase);
+}
+
 /// <summary>Valid memory isolation modes for a workspace.</summary>
 public static class WorkspaceMemoryModes
 {
@@ -65,7 +76,9 @@ public sealed record Workspace(
     DateTimeOffset? PendingInstructionsAt = null,
     string? PreviousInstructions = null,
     DateTimeOffset? InstructionsUpdatedAt = null,
-    int JobsSinceInstructionsUpdate = 0);
+    int JobsSinceInstructionsUpdate = 0,
+    string DefaultMode = WorkspaceModes.Code,
+    IReadOnlyList<string>? McpServers = null);
 
 /// <summary>Lightweight summary for list views, including active thread and context item counts.</summary>
 public sealed record WorkspaceSummary(
@@ -105,7 +118,9 @@ public sealed record WorkspaceUpsert(
     string? BuildCommand = null,
     bool? AutoMerge = null,
     bool? Archived = null,
-    string? InstructionsMode = null);
+    string? InstructionsMode = null,
+    string? DefaultMode = null,
+    IReadOnlyList<string>? McpServers = null);
 
 /// <summary>Input for adding a context item to a workspace.</summary>
 public sealed record WorkspaceContextItemCreate(

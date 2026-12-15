@@ -7,6 +7,7 @@ import type {
   ThreadMetadataPatch,
   ThreadSplitSeed,
   InstructionsRefreshResult,
+  McpServerCatalogItem,
   WorkspaceContextItem,
   WorkspaceContextItemCreate,
   WorkspaceDetail,
@@ -68,6 +69,16 @@ export async function loadWorkspaceDetail(id: string): Promise<WorkspaceDetail |
 
 export async function loadWorkspaceDetailAsync(id: string): Promise<WorkspaceDetail | null> {
   return loadWorkspaceDetail(id);
+}
+
+/** The MCP servers configured on the server (names and types only — credentials stay server-side). */
+export async function loadMcpServers(): Promise<McpServerCatalogItem[]> {
+  try {
+    const list = await getJson<McpServerCatalogItem[]>('/workspaces/mcp-servers');
+    return list ?? [];
+  } catch {
+    return [];
+  }
 }
 
 export async function createWorkspace(input: WorkspaceUpsert): Promise<WorkspaceDetail | null> {

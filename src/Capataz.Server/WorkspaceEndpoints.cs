@@ -1,20 +1,29 @@
 using System.Net;
+using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workspaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Server;
 
 /// <summary>Endpoints para gerenciamento de Workspaces (Projetos) e Thread Metadata.</summary>
 public static class WorkspaceEndpoints
 {
+    /// <summary>
+    /// One entry of the MCP server catalog as exposed to the UI: name, transport and target only.
+    /// Headers and environment (which may carry credentials) are never included.
+    /// </summary>
+    public sealed record McpServerCatalogItem(string Name, string Type, string? Url, string? Command);
+
     public static IEndpointRouteBuilder MapWorkspaceEndpoints(this IEndpointRouteBuilder app)
     {
         var ws = app.MapGroup("/workspaces");
         ws.MapGet("/", GetWorkspacesAsync);
         ws.MapPost("/", CreateWorkspaceAsync);
+        ws.MapGet("/mcp-servers", GetMcpServersAsync);
         ws.MapGet("/{id}", GetWorkspaceAsync);
         ws.MapPut("/{id}", UpdateWorkspaceAsync);
         ws.MapDelete("/{id}", DeleteWorkspaceAsync);
@@ -42,6 +51,19 @@ public static class WorkspaceEndpoints
         return Results.Ok(workspaces);
     }
 
+    private static Task<IResult> GetMcpServersAsync(IOptions<CapatazOptions> options)
+    {
+        var items = options.Value.McpServers
+            .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(kv => new McpServerCatalogItem(
+                kv.Key,
+                string.IsNullOrWhiteSpace(kv.Value.Type) ? "http" : kv.Value.Type.Trim(),
+                kv.Value.Url,
+                kv.Value.Command))
+            .ToList();
+        return Task.FromResult(Results.Ok(items));
+    }
+
     private static async Task<IResult> CreateWorkspaceAsync(IWorkspaceStore store, WorkspaceUpsert request, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -49,6 +71,9 @@ public static class WorkspaceEndpoints
 
         if (request.MemoryMode is not null && !WorkspaceMemoryModes.IsValid(request.MemoryMode))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["memoryMode"] = ["MemoryMode inválido. Use 'inherit' ou 'project_only'."] });
+
+        if (request.DefaultMode is not null && !WorkspaceModes.IsValid(request.DefaultMode))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["defaultMode"] = ["DefaultMode inválido. Use 'code' ou 'chat'."] });
 
         try
         {
@@ -71,6 +96,9 @@ public static class WorkspaceEndpoints
     {
         if (request.MemoryMode is not null && !WorkspaceMemoryModes.IsValid(request.MemoryMode))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["memoryMode"] = ["MemoryMode inválido. Use 'inherit' ou 'project_only'."] });
+
+        if (request.DefaultMode is not null && !WorkspaceModes.IsValid(request.DefaultMode))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["defaultMode"] = ["DefaultMode inválido. Use 'code' ou 'chat'."] });
 
         var workspace = await store.UpdateAsync(id, request);
         return workspace is not null ? Results.Ok(workspace) : Results.NotFound();

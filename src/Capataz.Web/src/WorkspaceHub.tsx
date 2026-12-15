@@ -11,6 +11,7 @@ import {
   discardWorkspaceInstructions,
   revertWorkspaceInstructions,
   uploadWorkspaceFile,
+  loadMcpServers,
   patchThreadMeta,
   threadMetaMap,
   threadDisplayTitle,
@@ -25,6 +26,8 @@ import type {
   Thread,
   ThreadMetadata,
   InstructionsMode,
+  McpServerCatalogItem,
+  WorkspaceMode,
 } from './types';
 import { Icon } from './ui';
 import { focused, newSession, openPicker, sendPrompt } from './store';
@@ -155,6 +158,9 @@ export function WorkspaceHub({ id }: { id: string }) {
   const [buildCommandDraft, setBuildCommandDraft] = useState('');
   const [autoMergeDraft, setAutoMergeDraft] = useState(false);
   const [defaultBaseRefDraft, setDefaultBaseRefDraft] = useState('');
+  const [defaultModeDraft, setDefaultModeDraft] = useState<WorkspaceMode>('code');
+  const [mcpServersDraft, setMcpServersDraft] = useState<string[]>([]);
+  const [mcpCatalog, setMcpCatalog] = useState<McpServerCatalogItem[]>([]);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -164,6 +170,7 @@ export function WorkspaceHub({ id }: { id: string }) {
   const [composerMode, setComposerMode] = useState<'auto' | 'read' | 'change'>('auto');
   const [composerPlan, setComposerPlan] = useState<'auto' | 'plan-only' | 'plan' | 'direct'>('auto');
   const [composerWorker, setComposerWorker] = useState<string>('auto');
+  const [composerMode2, setComposerMode2] = useState<'code' | 'chat'>('code');
 
   useEffect(() => {
     const load = async () => {
@@ -174,6 +181,10 @@ export function WorkspaceHub({ id }: { id: string }) {
     };
     load();
   }, [id]);
+
+  useEffect(() => {
+    loadMcpServers().then(setMcpCatalog).catch(() => setMcpCatalog([]));
+  }, []);
 
   useEffect(() => {
     if (detail) {
@@ -188,6 +199,9 @@ export function WorkspaceHub({ id }: { id: string }) {
       setBuildCommandDraft(detail.workspace.buildCommand ?? '');
       setAutoMergeDraft(detail.workspace.autoMerge ?? false);
       setDefaultBaseRefDraft(detail.workspace.defaultBaseRef ?? '');
+      setDefaultModeDraft((detail.workspace.defaultMode as WorkspaceMode) ?? 'code');
+      setMcpServersDraft(detail.workspace.mcpServers ?? []);
+      setComposerMode2((detail.workspace.defaultMode as WorkspaceMode) ?? 'code');
     }
   }, [detail]);
 
@@ -326,6 +340,8 @@ export function WorkspaceHub({ id }: { id: string }) {
       buildCommand: buildCommandDraft.trim() || null,
       autoMerge: autoMergeDraft,
       defaultBaseRef: defaultBaseRefDraft.trim() || null,
+      defaultMode: defaultModeDraft,
+      mcpServers: mcpServersDraft,
     });
     if (updated) {
       setDetail(updated);
@@ -335,6 +351,10 @@ export function WorkspaceHub({ id }: { id: string }) {
       setError('Falha ao salvar defaults.');
     }
     clearMessages();
+  };
+
+  const toggleMcpServer = (name: string) => {
+    setMcpServersDraft(prev => prev.includes(name) ? prev.filter(n => n !== name) : [...prev, name]);
   };
 
   const handleAddContext = async () => {
@@ -433,6 +453,9 @@ export function WorkspaceHub({ id }: { id: string }) {
       workspaceId: id,
       baseRef: detail.workspace.defaultBaseRef ?? undefined,
       initialPrompt: promptText || undefined,
+      // The chat/code choice of this composer (seeded from the workspace default) decides how the
+      // first message is sent: chat=true skips planning and goes straight to conversation.
+      defaultMode: composerMode2,
     });
     openWorkspaceHub(null);
     setComposerText('');
@@ -557,6 +580,10 @@ export function WorkspaceHub({ id }: { id: string }) {
             <textarea class="hub-composer-text" placeholder="O que você quer fazer? (opcional — pode enviar vazio para abrir o painel)"
               value={composerText} onInput={e => setComposerText(e.currentTarget.value)} rows={2} />
             <div class="hub-composer-pills">
+              <select class="field" value={composerMode2} onChange={e => setComposerMode2(e.currentTarget.value as 'code' | 'chat')} aria-label="Modo da sessão">
+                <option value="code">Code</option>
+                <option value="chat">Chat</option>
+              </select>
               <select class="field" value={composerMode} onChange={e => setComposerMode(e.currentTarget.value as any)}>
                 <option value="auto">Auto</option>
                 <option value="read">Pergunta</option>
@@ -759,6 +786,29 @@ export function WorkspaceHub({ id }: { id: string }) {
                   <div class="hub-checkbox-row">
                     <label class="hub-checkbox"><input type="checkbox" checked={autoMergeDraft} onChange={e => setAutoMergeDraft(e.currentTarget.checked)} /> Merge automático</label>
                   </div>
+                  <div>
+                    <label class="field-label">Modo padrão das novas sessões</label>
+                    <select class="field" value={defaultModeDraft} onChange={e => setDefaultModeDraft(e.currentTarget.value as WorkspaceMode)}>
+                      <option value="code">Code — planeja e executa (requer repositório git)</option>
+                      <option value="chat">Chat — conversa direta com project context e MCP</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="field-label">Servidores MCP</label>
+                    {mcpCatalog.length === 0 ? (
+                      <p class="muted">Nenhum servidor MCP configurado no servidor.</p>
+                    ) : (
+                      <div class="hub-checkbox-row" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}>
+                        {mcpCatalog.map(s => (
+                          <label key={s.name} class="hub-checkbox">
+                            <input type="checkbox" checked={mcpServersDraft.includes(s.name)} onChange={() => toggleMcpServer(s.name)} />
+                            {s.name} <span class="muted">({s.type}{s.url ? `: ${s.url}` : s.command ? `: ${s.command}` : ''})</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                    <p class="muted">Os MCPs ativados são injetados nas sessões de chat deste projeto.</p>
+                  </div>
                   <div class="hub-panel-actions">
                     <button type="button" class="btn" onClick={() => {
                       setDefaultWorkerDraft(ws.defaultWorker ?? '');
@@ -767,6 +817,8 @@ export function WorkspaceHub({ id }: { id: string }) {
                       setTestCommandDraft(ws.testCommand ?? '');
                       setBuildCommandDraft(ws.buildCommand ?? '');
                       setAutoMergeDraft(ws.autoMerge ?? false);
+                      setDefaultModeDraft((ws.defaultMode as WorkspaceMode) ?? 'code');
+                      setMcpServersDraft(ws.mcpServers ?? []);
                       setEditDefaults(false);
                     }}>Cancelar</button>
                     <button type="button" class="btn btn-primary" onClick={handleSaveDefaults}>Salvar</button>
@@ -781,6 +833,8 @@ export function WorkspaceHub({ id }: { id: string }) {
                     {ws.testCommand && <span><strong>Teste:</strong> {ws.testCommand}</span>}
                     {ws.buildCommand && <span><strong>Build:</strong> {ws.buildCommand}</span>}
                     {ws.autoMerge && <span><strong>Auto-merge:</strong> ligado</span>}
+                    <span><strong>Modo padrão:</strong> {ws.defaultMode === 'chat' ? 'Chat' : 'Code'}</span>
+                    {ws.mcpServers && ws.mcpServers.length > 0 && <span><strong>MCP:</strong> {ws.mcpServers.join(', ')}</span>}
                   </div>
                   <button type="button" class="btn btn-sm" onClick={() => setEditDefaults(true)}>Editar</button>
                 </div>

@@ -17,6 +17,8 @@ export interface RequestOptions {
   reproTest?: boolean;
   model?: string;
   effort?: string;
+  /** Force a direct chat answer (no repo required, no plan); server maps it to CreateJobRequest.chat. */
+  chat?: boolean;
 }
 
 export interface WorkerInfo {
@@ -104,6 +106,7 @@ export interface JobSummary {
   continuesFrom?: string | null;
   integrationBranch?: string | null;
   question?: boolean;
+  chat?: boolean;
   warning?: string | null;
   decision?: RouteDecision | null;
   noChanges?: boolean;
@@ -440,7 +443,7 @@ export interface FolderListing { path?: string | null; parent?: string | null; i
 
 // ---------------------------------------------------------------- settings (GET /config and friends)
 export type ConfigFieldType = 'bool' | 'int' | 'number' | 'string' | 'list' | 'map' | 'object';
-export type ConfigOrigin = 'default' | 'base' | 'detected' | 'machine' | 'env';
+export type ConfigOrigin = 'default' | 'base' | 'detected' | 'machine' | 'env' | 'cli';
 
 /** One setting with the value of every layer. Secret values are never sent: API-key fields carry only the variable name. */
 export interface ConfigField {
@@ -454,6 +457,8 @@ export interface ConfigField {
   machine?: unknown;
   effective?: unknown;
   origin: ConfigOrigin;
+  nullable?: boolean;
+  secret?: boolean;
 }
 
 export interface ConfigView {
@@ -465,6 +470,8 @@ export interface ConfigView {
   pendingRestart: boolean;
   /** Only after a write to the base: `git diff` of config/base.json. */
   diff?: string | null;
+  dataDirectory?: string | null;
+  machinePath?: string | null;
 }
 
 /** Body of PUT /config/machine and PUT /config/base: dotted paths. */
@@ -493,6 +500,15 @@ export type MemoryMode = 'inherit' | 'project_only';
 export type InstructionsMode = 'manual' | 'suggest' | 'auto';
 export type ContextKind = 'repo_path' | 'note' | 'file';
 
+export type WorkspaceMode = 'code' | 'chat';
+
+export interface McpServerCatalogItem {
+  name: string;
+  type: string;
+  url?: string | null;
+  command?: string | null;
+}
+
 export interface Workspace {
   id: string;
   name: string;
@@ -518,6 +534,8 @@ export interface Workspace {
   previousInstructions?: string | null;
   instructionsUpdatedAt?: string | null;
   jobsSinceInstructionsUpdate?: number | null;
+  defaultMode?: WorkspaceMode;
+  mcpServers?: string[] | null;
 }
 
 export interface WorkspaceSummary {
@@ -558,6 +576,8 @@ export interface WorkspaceUpsert {
   autoMerge?: boolean | null;
   archived?: boolean | null;
   instructionsMode?: InstructionsMode | string | null;
+  defaultMode?: WorkspaceMode | null;
+  mcpServers?: string[] | null;
 }
 
 export interface InstructionsRefreshResult {
@@ -627,6 +647,7 @@ export interface JobSummary {
   continuesFrom?: string | null;
   integrationBranch?: string | null;
   question?: boolean;
+  chat?: boolean;
   warning?: string | null;
   decision?: RouteDecision | null;
   noChanges?: boolean;

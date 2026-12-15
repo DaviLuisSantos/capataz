@@ -93,7 +93,8 @@ public sealed record JobCreated(
     bool Duel = false,
     ExplorerTrial? ExplorerTrial = null,
     bool ExecutesPlan = false,
-    string? WorkspaceId = null);
+    string? WorkspaceId = null,
+    bool Chat = false);
 
 public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
 
