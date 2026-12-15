@@ -1,17 +1,29 @@
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Server;
+using Capataz.Tests.Support;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
 
-public class FreeQuotaObservabilityTests
+public sealed class FreeQuotaObservabilityTests : IDisposable
 {
-    private static ServiceProvider BuildProvider(IFreeQuotaTracker? tracker = null)
+    private readonly TempDir _data = new();
+
+    public void Dispose()
     {
-        var config = new ConfigurationBuilder().Build();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        _data.Dispose();
+    }
+
+    private ServiceProvider BuildProvider(IFreeQuotaTracker? tracker = null)
+    {
+        // Without it the services open the real data directory of this machine.
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Capataz:DataDirectory"] = _data.Path })
+            .Build();
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddCapataz(config);
@@ -49,6 +61,7 @@ public class FreeQuotaObservabilityTests
         Assert.Same(tracker, provider.GetService<IFreeQuotaTracker>());
 
         // /budget carries the snapshots on BudgetStatus.FreeQuotas.
+        await provider.GetRequiredService<Capataz.Core.Orchestration.CapatazInitializer>().InitializeAsync();
         var guard = provider.GetRequiredService<IBudgetGuard>();
         var status = await guard.GetStatusAsync(null, CancellationToken.None);
         var withFree = status with { FreeQuotas = tracker.GetAllSnapshots() };

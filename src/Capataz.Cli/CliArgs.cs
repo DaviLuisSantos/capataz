@@ -85,7 +85,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "help", "workspaces"];
+        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "help", "version", "workspaces"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -104,14 +104,16 @@ public sealed class CliArgs
 
     /// <summary>
     /// Whether the executable's arguments belong to the command-line client: a subcommand other than <c>serve</c>, or
-    /// a help option. Anything else (no arguments, <c>serve</c>, configuration options) is for the server.
+    /// a help or version option. Anything else (no arguments, <c>serve</c>, configuration options) is for the server.
     /// </summary>
     public static bool IsClientCommand(string[] args) =>
         args.Length > 0
-        && (IsHelpOption(args[0])
+        && (IsHelpOption(args[0]) || IsVersionOption(args[0])
             || (!args[0].StartsWith('-') && !string.Equals(args[0], "serve", StringComparison.OrdinalIgnoreCase)));
 
     private static bool IsHelpOption(string arg) => arg is "--help" or "-h" or "-?";
+
+    private static bool IsVersionOption(string arg) => arg is "--version" or "-v";
 
     public static CliArgs Parse(string[] args)
     {
@@ -125,6 +127,8 @@ public sealed class CliArgs
         var first = args[0];
         if (IsHelpOption(first))
             first = "help";
+        else if (IsVersionOption(first))
+            first = "version";
         result.Command = first;
         if (!Commands.Contains(first))
         {
@@ -255,6 +259,7 @@ public sealed class CliArgs
           config show [prefix]       Effective configuration as key = value (--origin: layer of each value;
                                      --json: raw JSON); prefix filters keys (e.g. Router)
           doctor                     Check git, codex, dsh and claude
+          version                    Print the version (also --version, -v)
           remote token [--rotate]    Print the access token of remote mode (Capataz:Remote:Listen), creating it
                                      when missing; --rotate replaces it (the old one stops working at once)
           desktop                    Open the desktop app (Windows: capataz-desktop.exe next to capataz.exe), which
