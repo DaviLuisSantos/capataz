@@ -223,6 +223,24 @@ public class GeminiFreeGuardrailTests
     }
 
     [Fact]
+    public async Task GenerateAsync_never_fails_over_to_the_main_model()
+    {
+        var tried = new List<string>();
+        var handler = new CountingHandler(req =>
+        {
+            tried.Add(req.RequestUri!.ToString());
+            return Json(HttpStatusCode.ServiceUnavailable, """{"error":{"message":"The model is down."}}""");
+        });
+        var client = new GeminiClient(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
+
+        var response = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(4), CancellationToken.None, model: "gemini-3.6-flash");
+
+        Assert.NotNull(response.Error);
+        Assert.True(tried.Count > 1);
+        Assert.DoesNotContain(tried, u => u.Contains("gemini-4-hydrogen"));
+    }
+
+    [Fact]
     public async Task GenerateAsync_does_not_try_other_models_with_a_bad_key()
     {
         var handler = new BrokenHydrogen(401);
