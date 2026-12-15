@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { clip, dur, plural, tokensLabel, upstreamLabel, usd4, workerShort } from './fmt';
 import {
-  CMDS, activeProject, checkRemote, drafts, ensureProject, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList,
+  CMDS, activeProject, checkPending, checkRemote, drafts, ensureProject, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList,
   workers, type QueuedPrompt,
 } from './store';
+import { parseInput } from './commands';
 import { workspaces } from './workspaces';
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
 import { Icon, MenuPill, startPointerResize } from './ui';
@@ -15,7 +16,7 @@ interface Props {
   thread: Thread | null;
   value: string;
   onValue: (v: string) => void;
-  onSubmit: () => void;
+  onSubmit: (text?: string) => void;
   sending: boolean;
   live: boolean;
   mode: ModeChoice;
@@ -26,9 +27,9 @@ interface Props {
   onWorker: (w: WorkerChoice) => void;
   options?: RequestOptions;
   onOptions?: (patch: RequestOptions) => void;
-  queued?: QueuedPrompt | null;
-  onEditQueued?: () => void;
-  onClearQueued?: () => void;
+  queued?: QueuedPrompt[];
+  onEditQueued?: (index: number) => void;
+  onClearQueued?: (index: number) => void;
   onPickProject: (path: string) => void;
   autoFocus?: boolean;
 }
@@ -37,7 +38,7 @@ interface Props {
 export function Composer({
   k, thread, value, onValue, onSubmit, sending, live, mode, onMode, plan, onPlan, worker, onWorker,
   options = {}, onOptions,
-  queued, onEditQueued, onClearQueued, onPickProject,
+  queued = [], onEditQueued, onClearQueued, onPickProject,
 }: Props) {
   const ta = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -76,7 +77,7 @@ export function Composer({
     setSlashOff(false);
     if ('arg' in c && c.arg || !run) { onValue('/' + c.name + ('arg' in c && c.arg ? ' ' : '')); ta.current?.focus(); return; }
     onValue('/' + c.name);
-    setTimeout(onSubmit, 0);
+    onSubmit('/' + c.name);
   };
 
   const onKey = (e: KeyboardEvent) => {
@@ -93,11 +94,13 @@ export function Composer({
   };
 
   const draft = isDraft(k) ? drafts.value[k] : null;
-  const projectPath = thread ? thread.last.repoPath : draft?.projectPath ?? activeProject.value;
+  // A draft started from a project (workspace) shows that project's folder only, never the active one.
+  const projectPath = thread ? thread.last.repoPath : draft?.workspaceId ? draft.projectPath ?? undefined : draft?.projectPath ?? activeProject.value;
   const info = projectInfo(projectPath);
 
   // Checked when the folder is chosen and when the text gets focus; sending never waits for it.
   const [remote, setRemote] = useState<{ path: string; behind: RemoteBehind | null } | null>(null);
+  const [pending, setPending] = useState<{ path: string; count: number } | null>(null);
   const askedAt = useRef<{ path: string; at: number } | null>(null);
   const askRemote = (onlyIfStale = false) => {
     const path = projectPath;
@@ -107,10 +110,13 @@ export function Composer({
     if (onlyIfStale && last && last.path === path && Date.now() - last.at < REMOTE_DEBOUNCE_MS) return;
     askedAt.current = { path, at: Date.now() };
     checkRemote(path).then((behind) => setRemote({ path, behind }));
+    checkPending(path).then((count) => setPending({ path, count }));
   };
   useEffect(() => askRemote(), [projectPath]);
   // An answer for a folder that is no longer selected is ignored.
   const behind = remote && remote.path === projectPath ? remote.behind : null;
+  const isChat = thread ? thread.last.chat === true : draft?.defaultMode === 'chat';
+  const pendingCount = pending && pending.path === projectPath && mode !== 'read' && !isChat ? pending.count : 0;
 
   let placeholder = 'Diga o que você quer que seja feito. Enter envia, / mostra os comandos';
   if (live) placeholder = 'Pedido rodando: escreva a próxima mensagem para enfileirar ao terminar, ou /cancelar';
@@ -134,7 +140,7 @@ export function Composer({
     : 'O Capataz escolhe o executor';
   const raceBlocked = mode === 'read' || plan === 'plan-only' || plan === 'plan';
   const optionsOn = !!options.race || !!options.reproTest || !!options.model?.trim() || !!options.effort;
-  const willQueue = live && !!value.trim() && !value.trim().startsWith('/');
+  const willQueue = live && !!value.trim() && parseInput(value, CMDS.map((c) => c.name)).kind === 'prompt';
 
   return (
     <div class="composer-wrap">
@@ -153,14 +159,19 @@ export function Composer({
           O repositório está atrás de {upstreamLabel(behind)}. Atualize com git pull antes de enviar, se o pedido depender disso.
         </div>
       )}
-      {queued && (
-        <div class="queue-band" role="status">
-          <Icon name="clock" size={13} />
-          <span class="queue-text">Na fila para enviar ao terminar: <b>{clip(queued.text, 80)}</b></span>
-          {onEditQueued && <button type="button" class="link-btn" onClick={onEditQueued}>Editar</button>}
-          {onClearQueued && <button type="button" class="link-btn t-bad" onClick={onClearQueued}>Cancelar</button>}
+      {pendingCount > 0 && (
+        <div class="warn-band" role="status">
+          {plural(pendingCount, 'alteração', 'alterações')} sem commit não {pendingCount === 1 ? 'será vista' : 'serão vistas'} pelos workers.
         </div>
       )}
+      {queued.map((q, i) => (
+        <div class="queue-band" role="status" key={i}>
+          <Icon name="clock" size={13} />
+          <span class="queue-text">Na fila ({i + 1}/{queued.length}) para enviar ao terminar: <b>{clip(q.text, 80)}</b></span>
+          {onEditQueued && <button type="button" class="link-btn" onClick={() => onEditQueued(i)}>Editar</button>}
+          {onClearQueued && <button type="button" class="link-btn t-bad" onClick={() => onClearQueued(i)}>Cancelar</button>}
+        </div>
+      ))}
       <div class="composer" ref={boxRef}>
         <div class="composer-resizer" role="separator" aria-orientation="horizontal" aria-label="Redimensionar caixa de texto"
           title="Arraste para redimensionar a caixa de texto · duplo-clique restaura o tamanho automático"
@@ -201,6 +212,7 @@ export function Composer({
                           ...cur,
                           workspaceId: wsId,
                           projectPath: ws.workspace.repoPath ?? null,
+                          defaultMode: ws.workspace.defaultMode ?? null,
                           baseRef: ws.workspace.defaultBaseRef ?? cur.baseRef ?? null,
                         },
                       };
@@ -240,7 +252,7 @@ export function Composer({
           <button type="button" class={`send${willQueue ? ' queue' : ''}`}
             title={willQueue ? 'Enfileirar mensagem para enviar ao terminar' : 'Enviar'}
             aria-label={willQueue ? 'Enfileirar mensagem' : 'Enviar'}
-            disabled={sending || !value.trim()} onClick={onSubmit}>
+            disabled={sending || !value.trim()} onClick={() => onSubmit()}>
             <Icon name={willQueue ? 'clock' : 'send'} size={16} />
           </button>
         </div>

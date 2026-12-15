@@ -30,7 +30,7 @@ import type {
   WorkspaceMode,
 } from './types';
 import { Icon } from './ui';
-import { focused, newSession, openPicker, sendPrompt } from './store';
+import { focused, newSession, openPicker, sendPrompt, setPaneError } from './store';
 
 const WORKSPACE_HASH_PREFIX = '#/projeto/';
 
@@ -460,7 +460,8 @@ export function WorkspaceHub({ id }: { id: string }) {
     openWorkspaceHub(null);
     setComposerText('');
     if (promptText) {
-      sendPrompt(focused.value, promptText, 'auto').catch((e) => setError((e as Error).message));
+      const sessionKey = focused.value;
+      sendPrompt(sessionKey, promptText, 'auto').catch((e) => setPaneError(sessionKey, (e as Error).message));
     }
     clearMessages();
   };

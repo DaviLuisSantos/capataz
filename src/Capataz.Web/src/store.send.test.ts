@@ -1,0 +1,273 @@
+// Sending a prompt: queue, draft, continuation and new sessions. The store needs a browser, so its globals are simulated.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+type Store = typeof import('./store');
+interface Call { method: string; url: string; body: any }
+
+const job = (id: string, over: Record<string, unknown> = {}): any => ({
+  id, status: 'running', isTerminal: false, prompt: 'p-' + id, repoPath: 'C:\\repo', createdAt: '2026-01-01T10:00:0' + id.replace(/\D/g, '') + 'Z',
+  question: true, ...over,
+});
+const done = (id: string, over: Record<string, unknown> = {}) => job(id, { status: 'completed', isTerminal: true, ...over });
+
+let calls: Call[];
+let listing: any[];
+let details: Record<string, any>;
+let onPost: (body: any) => any;
+let project: Record<string, unknown>;
+let pending: number | 'error';
+let storage: Record<string, string>;
+
+const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
+
+function fakeFetch(input: string, init?: RequestInit): Promise<Response> {
+  const method = init?.method ?? 'GET';
+  const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+  calls.push({ method, url: input, body });
+  if (method === 'POST' && input === '/jobs') {
+    try { return Promise.resolve(json(onPost(body))); } catch (e) { return Promise.resolve(json({ detail: (e as Error).message }, 400)); }
+  }
+  if (input.startsWith('/jobs?')) return Promise.resolve(json(listing));
+  const m = /^\/jobs\/([^/?]+)$/.exec(input);
+  if (m && details[m[1]]) return Promise.resolve(json(details[m[1]]));
+  if (input.startsWith('/ui/project?')) return Promise.resolve(json({ path: 'C:\\repo', isRepo: true, ...project }));
+  if (input.startsWith('/ui/pending?')) return Promise.resolve(pending === 'error' ? json({}, 500) : json({ count: pending }));
+  return Promise.resolve(json({ title: 'not found' }, 404));
+}
+
+async function boot(): Promise<Store> {
+  vi.resetModules();
+  const noop = () => undefined;
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => storage[k] ?? null, setItem: (k: string, v: string) => { storage[k] = v; }, removeItem: noop,
+  });
+  vi.stubGlobal('document', { hidden: false, getElementById: () => null, documentElement: { dataset: {} }, addEventListener: noop });
+  vi.stubGlobal('location', { hash: '' });
+  vi.stubGlobal('history', { replaceState: noop, pushState: noop });
+  vi.stubGlobal('window', { addEventListener: noop, setTimeout, clearTimeout, focus: noop });
+  vi.stubGlobal('fetch', fakeFetch);
+  return import('./store');
+}
+
+/** Loads the job list while `id` runs, so the store knows it was not terminal. */
+async function startRunning(s: Store, id: string, extra: any[] = []) {
+  listing = [job(id), ...extra];
+  details[id] = job(id);
+  await s.refreshJobs();
+  await s.refreshJob(id);
+}
+
+const posts = () => calls.filter((c) => c.method === 'POST' && c.url === '/jobs');
+const queued = (text: string, over: Record<string, unknown> = {}) => ({ text, mode: 'auto' as const, ...over });
+
+beforeEach(() => {
+  calls = []; listing = []; details = {}; project = {}; pending = 0; storage = {};
+  onPost = (b) => job('n' + (posts().length), { prompt: b.prompt, continuesFrom: b.continuesFrom ?? null });
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('newSession', () => {
+  it('gives a workspace draft no folder of another project and reads its default mode', async () => {
+    const s = await boot();
+    s.activeProject.value = 'C:\\other';
+    (await import('./workspaces')).workspaces.value = [{ workspace: { id: 'w1', defaultMode: 'chat' }, activeThreads: 0, contextItemCount: 0 } as any];
+    s.newSession(null, { workspaceId: 'w1' });
+    const draft = Object.values(s.drafts.value).at(-1)!;
+    expect(draft.projectPath).toBeNull();
+    expect(draft.defaultMode).toBe('chat');
+    s.newSession(null);
+    expect(Object.values(s.drafts.value).at(-1)!.projectPath).toBe('C:\\other');
+  });
+});
+
+describe('queue', () => {
+  it('flushes after the detail arrives when the list shows the end first', async () => {
+    const s = await boot();
+    await startRunning(s, '1');
+    s.queuePrompt('1', queued('next'));
+    listing = [done('1')];
+    // The list says terminal while the detail we hold is still running.
+    s.jobs.value = [];
+    await s.refreshJobs();
+    await vi.waitFor(() => expect(posts()).toHaveLength(0));
+    expect(s.queuedPrompts.value['1']).toHaveLength(1);
+    details['1'] = done('1');
+    await s.refreshJobs();
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0].body).toMatchObject({ prompt: 'next', continuesFrom: '1' });
+  });
+
+  it('sends one message at a time, in order', async () => {
+    const s = await boot();
+    await startRunning(s, '1');
+    s.queuePrompt('1', queued('first'));
+    s.queuePrompt('1', queued('second'));
+    details['1'] = done('1');
+    listing = [done('1')];
+    onPost = (b) => { listing = [done('1'), job('2', { continuesFrom: '1', prompt: b.prompt })]; return listing[1]; };
+    await s.refreshJobs();
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    await vi.waitFor(() => expect(s.autoSending.value['1']).toBeUndefined());
+    expect(posts()[0].body.prompt).toBe('first');
+    expect(s.queuedPrompts.value['1'].map((q) => q.text)).toEqual(['second']);
+    // The first one ends: the second goes, continuing from it.
+    details['2'] = done('2', { continuesFrom: '1' });
+    listing = [done('1'), done('2', { continuesFrom: '1' })];
+    onPost = (b) => { listing = [...listing, job('3', { continuesFrom: '2', prompt: b.prompt })]; return listing[2]; };
+    await s.refreshJobs();
+    await s.refreshJob('2');
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1].body).toMatchObject({ prompt: 'second', continuesFrom: '2' });
+    expect(s.queuedPrompts.value['1']).toBeUndefined();
+  });
+
+  it('sends the next message when the one just sent ends before the send finishes', async () => {
+    const s = await boot();
+    await startRunning(s, '1');
+    s.queuePrompt('1', queued('first'));
+    s.queuePrompt('1', queued('second'));
+    details['1'] = done('1');
+    listing = [done('1')];
+    onPost = (b) => {
+      const first = b.prompt === 'first';
+      listing = [...listing, first ? done('2', { continuesFrom: '1' }) : job('3', { continuesFrom: '2' })];
+      return first ? job('2', { continuesFrom: '1' }) : listing.at(-1);
+    };
+    details['2'] = done('2', { continuesFrom: '1' });
+    await s.refreshJobs();
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1].body).toMatchObject({ prompt: 'second', continuesFrom: '2' });
+  });
+
+  it('migrates the old single-message format into a list', async () => {
+    storage['capataz.queued'] = JSON.stringify({ a: { text: 'old', mode: 'auto' }, b: [{ text: 'x', mode: 'auto' }, { text: 'y', mode: 'auto' }] });
+    const s = await boot();
+    expect(s.queuedPrompts.value.a).toEqual([{ text: 'old', mode: 'auto' }]);
+    expect(s.queuedPrompts.value.b).toHaveLength(2);
+  });
+
+  it('manages the list: append, remove one, clear', async () => {
+    const s = await boot();
+    s.queuePrompt('k', queued('a')); s.queuePrompt('k', queued('b')); s.queuePrompt('k', queued('c'));
+    s.removeQueuedPrompt('k', 1);
+    expect(s.queuedPrompts.value.k.map((q) => q.text)).toEqual(['a', 'c']);
+    s.clearQueuedPrompts('k');
+    expect(s.queuedPrompts.value.k).toBeUndefined();
+  });
+
+  it('returns the whole queue to the draft, after the text already there, when a send fails', async () => {
+    const s = await boot();
+    await startRunning(s, '1');
+    s.setDraftText('1', 'typed');
+    s.queuePrompt('1', queued('first'));
+    s.queuePrompt('1', queued('second'));
+    details['1'] = done('1');
+    listing = [done('1')];
+    onPost = () => { throw new Error('servidor recusou'); };
+    await s.refreshJobs();
+    await vi.waitFor(() => expect(s.getDraftText('1')).toBe('typed\n\nfirst\n\nsecond'));
+    expect(s.queuedPrompts.value['1']).toBeUndefined();
+    expect(s.paneErrors.value['1']).toBe('servidor recusou');
+    expect(s.autoSending.value['1']).toBeUndefined();
+  });
+
+  it('returns every message to the draft when the previous request did not conclude', async () => {
+    const s = await boot();
+    await startRunning(s, '1');
+    s.queuePrompt('1', queued('first'));
+    s.queuePrompt('1', queued('second'));
+    details['1'] = job('1', { status: 'failed', isTerminal: true, question: false });
+    listing = [details['1']];
+    await s.refreshJobs();
+    await vi.waitFor(() => expect(s.getDraftText('1')).toBe('first\n\nsecond'));
+    expect(posts()).toHaveLength(0);
+    expect(s.queuedPrompts.value['1']).toBeUndefined();
+  });
+});
+
+describe('draft', () => {
+  it('is cleared after the send only when it did not change meanwhile', async () => {
+    const s = await boot();
+    s.setDraftText('draft:x', 'hello');
+    s.drafts.value = { 'draft:x': { projectPath: 'C:\\repo' } };
+    await s.sendPrompt('draft:x', 'hello');
+    expect(s.getDraftText('n1')).toBe('');
+
+    s.setDraftText('draft:y', 'one');
+    s.drafts.value = { ...s.drafts.value, 'draft:y': { projectPath: 'C:\\repo' } };
+    onPost = (b) => { s.setDraftText('draft:y', 'typed meanwhile'); return job('n9', { prompt: b.prompt }); };
+    await s.sendPrompt('draft:y', 'one');
+    expect(s.getDraftText('n9')).toBe('typed meanwhile');
+  });
+
+  it('is kept when keepDraft is true', async () => {
+    const s = await boot();
+    s.setDraftText('draft:x', 'keep me');
+    s.drafts.value = { 'draft:x': { projectPath: 'C:\\repo' } };
+    await s.sendPrompt('draft:x', 'sent', 'auto', undefined, undefined, undefined, undefined, true);
+    expect(s.getDraftText('n1')).toBe('keep me');
+  });
+});
+
+describe('continuation', () => {
+  it('continues a failed or cancelled request and sends the current test and build commands', async () => {
+    const s = await boot();
+    project = { testCommand: 'npm test', buildCommand: 'npm run build' };
+    for (const status of ['failed', 'cancelled'] as const) {
+      const failed = job('1', { status, isTerminal: true, question: false });
+      expect(s.canContinue(failed)).toBe(true);
+      s.jobs.value = [failed];
+      s.extra.value = {};
+      await s.sendPrompt('1', 'fix it');
+      const body = posts().at(-1)!.body;
+      expect(body).toMatchObject({ continuesFrom: '1', testCommand: 'npm test', buildCommand: 'npm run build' });
+      expect(body.repoPath).toBeUndefined();
+    }
+  });
+
+  it('does not send the commands in read mode', async () => {
+    const s = await boot();
+    project = { testCommand: 'npm test' };
+    s.jobs.value = [job('1', { status: 'failed', isTerminal: true, question: false })];
+    await s.sendPrompt('1', 'why?', 'read');
+    expect(posts()[0].body.testCommand).toBeUndefined();
+  });
+});
+
+describe('chat without repository', () => {
+  it('sends chat and workspaceId without a folder', async () => {
+    const s = await boot();
+    s.newSession(null, { workspaceId: 'w1', defaultMode: 'chat' });
+    const key = Object.keys(s.drafts.value).at(-1)!;
+    await s.sendPrompt(key, 'oi');
+    expect(posts()[0].body).toMatchObject({ prompt: 'oi', chat: true, workspaceId: 'w1' });
+    expect(posts()[0].body.repoPath).toBeUndefined();
+    expect(calls.some((c) => c.url.startsWith('/ui/project'))).toBe(false);
+  });
+
+  it('sends chat false for a workspace draft whose default mode is code', async () => {
+    const s = await boot();
+    s.newSession('C:\\repo', { workspaceId: 'w1', defaultMode: 'code' });
+    const key = Object.keys(s.drafts.value).at(-1)!;
+    await s.sendPrompt(key, 'faça');
+    expect(posts()[0].body).toMatchObject({ chat: false, workspaceId: 'w1', repoPath: 'C:\\repo' });
+  });
+});
+
+describe('pending changes and pane errors', () => {
+  it('checkPending returns the count and 0 on any error', async () => {
+    const s = await boot();
+    pending = 3;
+    expect(await s.checkPending('C:\\repo')).toBe(3);
+    pending = 'error';
+    expect(await s.checkPending('C:\\repo')).toBe(0);
+  });
+
+  it('setPaneError sets and removes', async () => {
+    const s = await boot();
+    s.setPaneError('k', 'falhou');
+    expect(s.paneErrors.value.k).toBe('falhou');
+    s.setPaneError('k', '');
+    expect(s.paneErrors.value.k).toBeUndefined();
+  });
+});

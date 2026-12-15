@@ -117,20 +117,13 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
-    public async Task Continuing_a_job_that_did_not_complete_is_a_400_on_continuesFrom()
+    public async Task Continuing_a_job_that_does_not_exist_is_a_400_on_continuesFrom()
     {
-        using var repo = await TempGitRepo.CreateAsync();
-        var failed = await RunJobAsync(repo.Path, "fake-silent");
-        Assert.Equal(JobStatus.Failed, failed.Status);
-
-        foreach (var id in new[] { failed.Id, "no-such-job" })
-        {
-            var response = await _client.PostAsJsonAsync("/jobs", new { prompt = "Go on", continuesFrom = id });
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-            Assert.True(body.GetProperty("errors").TryGetProperty("continuesFrom", out _));
-            Assert.False(body.GetProperty("errors").TryGetProperty("repoPath", out _));
-        }
+        var response = await _client.PostAsJsonAsync("/jobs", new { prompt = "Go on", continuesFrom = "no-such-job" });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(body.GetProperty("errors").TryGetProperty("continuesFrom", out _));
+        Assert.False(body.GetProperty("errors").TryGetProperty("repoPath", out _));
     }
 
     [Fact]

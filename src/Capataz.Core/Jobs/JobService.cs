@@ -128,7 +128,14 @@ public sealed class JobService(
         var jobId = Guid.CreateVersion7().ToString("N");
         // The resolved repository and base stand in for the job until job.created carries them.
         var accepted = await store.AppendAsync(jobId, JobEventTypes.JobAccepted,
-            new JobAccepted(request with { RepoPath = validated.RepoRoot, BaseRef = validated.BaseRef }),
+            new JobAccepted(request with
+            {
+                RepoPath = validated.RepoRoot,
+                BaseRef = validated.BaseRef,
+                // What was settled (inherited or not) stands in for the request until job.created carries it.
+                WorkspaceId = validated.WorkspaceId,
+                Chat = validated.Chat,
+            }),
             new EventScope(jobId, null), ct).ConfigureAwait(false);
         if (request.Deferrable == true && admission is not null)
             StartDeferred(jobId, validated, accepted.OccurredAt, alreadyDeferred: false);
@@ -277,47 +284,70 @@ public sealed class JobService(
 
         // A continuation starts from the integration branch of a finished job and inherits its repo, commands and workers.
         // A finished question, or a job that changed no file, has no integration branch: only its repo (and the base it
-        // continued from) carries over.
+        // continued from) carries over. A job that failed or was cancelled has no delivery to build on: the continuation
+        // starts from the base of that job.
         JobState? previous = null;
+        string? unfinishedCommit = null;
         if (!string.IsNullOrWhiteSpace(request.ContinuesFrom))
         {
             var id = request.ContinuesFrom.Trim();
             previous = await GetAsync(id, ct).ConfigureAwait(false);
             if (previous is null)
                 Error("continuesFrom", $"No job with id '{id}'.");
-            else if (previous.Status != JobStatus.Completed && previous.Status != JobStatus.Planned)
-                Error("continuesFrom", $"Job '{id}' did not complete, so it cannot be continued.");
-            else if (!ChangedNoFile(previous) && (previous.IntegrationBranch is null || previous.IntegrationCommit is null))
+            else if (previous.Status is not (JobStatus.Completed or JobStatus.Planned or JobStatus.Failed or JobStatus.Cancelled))
+                Error("continuesFrom", $"Job '{id}' has not finished, so it cannot be continued.");
+            else if (!string.IsNullOrWhiteSpace(previous.RepoPath) && !Directory.Exists(previous.RepoPath))
+                Error("continuesFrom", $"The repository of job '{id}' no longer exists: '{previous.RepoPath}'.");
+            else if (!DidNotComplete(previous) && !ChangedNoFile(previous)
+                && (previous.IntegrationBranch is null || previous.IntegrationCommit is null))
                 Error("continuesFrom", $"Job '{id}' has no integration branch to continue from.");
             else if (CarriedBranch(previous) is { } carried
                 && !await worktrees.BranchExistsAsync(previous.RepoPath, carried, ct).ConfigureAwait(false))
                 Error("continuesFrom", $"The integration branch of job '{id}' no longer exists.");
+            else if (DidNotComplete(previous) && !string.IsNullOrWhiteSpace(previous.RepoPath)
+                && (unfinishedCommit = await worktrees.ResolveCommitAsync(
+                    previous.RepoPath, string.IsNullOrWhiteSpace(previous.BaseCommit) ? BaseRefOf(previous) : previous.BaseCommit, ct)
+                    .ConfigureAwait(false)) is null)
+                Error("continuesFrom", $"The base of job '{id}' no longer resolves to a commit in '{previous.RepoPath}'.");
             if (errors.ContainsKey("continuesFrom"))
                 previous = null;
         }
 
-        // Workers named by the request, or inherited from the continued job. A routed choice is never inherited: the
-        // continuation is routed again.
-        var given = request.AllowedWorkers is { Count: > 0 } requested ? requested
-            : previous is not null && !ChangedNoFile(previous) && previous.Decision?.AutoWorkers != true ? previous.AllowedWorkers
-            : null;
-        List<string> allowed = given is null ? [] : ResolveWorkers(given, Error);
-
-        // Resolve workspace early: chat mode needs it, and a chat job may have no repository at all.
-        string? workspaceId = request.WorkspaceId?.Trim();
+        // The workspace of the request, or the one the thread belongs to now. A workspace that was inherited and no
+        // longer exists is ignored; one that the request named must exist.
+        var explicitWorkspace = !string.IsNullOrWhiteSpace(request.WorkspaceId);
+        string? workspaceId = explicitWorkspace
+            ? request.WorkspaceId!.Trim()
+            : previous is not null ? await InheritedWorkspaceIdAsync(previous, ct).ConfigureAwait(false) : null;
         Workspaces.WorkspaceDetail? workspaceDetail = null;
         if (workspaceId is not null && _workspaces is not null)
         {
             workspaceDetail = await _workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false);
             if (workspaceDetail is null)
-                Error("workspaceId", $"Workspace '{workspaceId}' not found.");
-            else if (request.AllowedWorkers is null && workspaceDetail.Workspace.DefaultWorker is not null)
-                allowed = [workspaceDetail.Workspace.DefaultWorker];
+            {
+                if (explicitWorkspace)
+                    Error("workspaceId", $"Workspace '{workspaceId}' not found.");
+                else
+                    workspaceId = null;
+            }
         }
+
+        // Workers named by the request, or inherited from the continued job, or the default of the workspace. A routed
+        // choice is never inherited: the continuation is routed again. A race picks its own contestants.
+        IReadOnlyList<string>? given = request.AllowedWorkers is { Count: > 0 } requested ? requested
+            : previous is not null && !ChangedNoFile(previous) && previous.Decision?.AutoWorkers != true
+                && previous.AllowedWorkers is { Count: > 0 } inherited ? inherited
+            : null;
+        if (given is null && race is null && workspaceDetail?.Workspace.DefaultWorker is { Length: > 0 } defaultWorker)
+            given = [defaultWorker];
+        List<string> allowed = given is null ? [] : ResolveWorkers(given, Error);
+
+        // A continuation keeps the kind of its thread: a code thread in a chat workspace stays code.
         var isChat = request.Chat
-            ?? (previous?.Chat == true
-                || (workspaceDetail is not null
-                    && string.Equals(workspaceDetail.Workspace.DefaultMode, Workspaces.WorkspaceModes.Chat, StringComparison.OrdinalIgnoreCase)));
+            ?? (previous is not null
+                ? previous.Chat
+                : workspaceDetail is not null
+                    && string.Equals(workspaceDetail.Workspace.DefaultMode, Workspaces.WorkspaceModes.Chat, StringComparison.OrdinalIgnoreCase));
 
         string? repoRoot = null;
         string? baseCommit = null;
@@ -327,7 +357,14 @@ public sealed class JobService(
             repoPath = workspaceDetail.Workspace.RepoPath;
         if (isChat && request.BaseRef is null && workspaceDetail?.Workspace.DefaultBaseRef is not null)
             baseRef = workspaceDetail.Workspace.DefaultBaseRef;
-        if (previous is not null && !ChangedNoFile(previous))
+        if (previous is not null && DidNotComplete(previous) && !string.IsNullOrWhiteSpace(previous.RepoPath))
+        {
+            // Never the integration branch of the job itself: what it left is not a delivery.
+            repoRoot = previous.RepoPath;
+            baseRef = BaseRefOf(previous);
+            baseCommit = unfinishedCommit;
+        }
+        else if (previous is not null && !DidNotComplete(previous) && !ChangedNoFile(previous))
         {
             repoRoot = previous.RepoPath;
             baseRef = previous.IntegrationBranch!;
@@ -605,7 +642,11 @@ public sealed class JobService(
             // The default workers that cannot be used now or cannot hold the prompt are left out.
             var defaults = await TryEligible(DefaultWorkers.Select(catalog.Get), skipPlan ? null : routingTokens).ConfigureAwait(false);
             IReadOnlyList<string> chosen;
-            if (skipPlan)
+            // A chat without a repository can only be answered in place: the first worker that may do so.
+            if (chat && string.IsNullOrWhiteSpace(repoRoot)
+                && await TryEligible(catalog.All.Where(e => e.AnswersInPlace), null).ConfigureAwait(false) is { Eligible: [var inPlace, ..] })
+                chosen = [inPlace.Name];
+            else if (skipPlan)
                 // Without a router, the first default that can be used; a direct worker only when the others have no quota.
                 chosen = [route?.Worker ?? defaults?.Eligible.FirstOrDefault()?.Name
                     ?? (OutOfQuota(defaults) ? available?.Eligible.FirstOrDefault()?.Name : null) ?? DefaultWorkers[0]];
@@ -987,9 +1028,40 @@ public sealed class JobService(
 
     /// <summary>The integration branch a continuation of <paramref name="previous"/> builds on, if it builds on one.</summary>
     private static string? CarriedBranch(JobState previous) =>
-        !ChangedNoFile(previous) ? previous.IntegrationBranch
+        DidNotComplete(previous)
+            ? (previous.BaseRef.StartsWith("capataz/", StringComparison.Ordinal) ? previous.BaseRef : null)
+        : !ChangedNoFile(previous) ? previous.IntegrationBranch
         : previous.ContinuesFrom is not null && previous.BaseRef.StartsWith("capataz/", StringComparison.Ordinal) ? previous.BaseRef
         : null;
+
+    /// <summary>A job that ended without finishing its work: it has no delivery, only the base it started from.</summary>
+    private static bool DidNotComplete(JobState job) => job.Status is JobStatus.Failed or JobStatus.Cancelled;
+
+    private static string BaseRefOf(JobState job) => string.IsNullOrWhiteSpace(job.BaseRef) ? "HEAD" : job.BaseRef;
+
+    /// <summary>
+    /// The workspace a continuation of <paramref name="previous"/> belongs to: the one the thread (its root job) is in now,
+    /// none when the thread was moved out of its workspace, else the one the job itself was made in.
+    /// </summary>
+    private async Task<string?> InheritedWorkspaceIdAsync(JobState previous, CancellationToken ct)
+    {
+        if (_threads is not null)
+        {
+            var root = previous;
+            var seen = new HashSet<string>(StringComparer.Ordinal) { root.Id };
+            while (!string.IsNullOrWhiteSpace(root.ContinuesFrom) && seen.Add(root.ContinuesFrom.Trim())
+                && await GetAsync(root.ContinuesFrom.Trim(), ct).ConfigureAwait(false) is { } parent)
+                root = parent;
+            if (await _threads.GetAsync(root.Id, ct).ConfigureAwait(false) is { } thread)
+            {
+                if (thread.WorkspaceId is not null)
+                    return thread.WorkspaceId;
+                if (thread.MovedFromWorkspaceId is not null)
+                    return null;
+            }
+        }
+        return previous.WorkspaceId;
+    }
 
     public static string? PreviousWorkerOf(JobState? previous) =>
         previous?.Subtasks.LastOrDefault(s => s.Status == SubtaskStatus.Succeeded)?.Worker

@@ -132,6 +132,15 @@ public sealed class JobRunner(
                 }
             }
 
+            // A chat without a repository has no folder of its own for the scheduler: if it was not answered above it ends
+            // here, never in the folder of the server.
+            if (job.Chat && string.IsNullOrWhiteSpace(job.RepoPath))
+            {
+                await AppendAsync(jobId, JobEventTypes.JobFailed,
+                    new JobFailed("A conversa sem repositório não pôde ser respondida: nenhum worker respondeu direto.", [])).ConfigureAwait(false);
+                return;
+            }
+
             // A command whose program cannot be found would fail every verification after the lead and the workers were
             // paid for: the job stops here instead.
             if (CommandNotFoundReason(job) is { } missing)

@@ -2,13 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Composer } from './Composer';
 import { JobBlock } from './Job';
 import { PlanBar } from './PlanBar';
+import { parseInput } from './commands';
 import { statusOf } from './derive';
 import { baseName, clip, plural, providerModelLabel, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from './fmt';
 import {
-  activeProject, attentionMap, cancelJob, clearQueuedPrompt, closePane, dialog, discardJob, drafts,
+  activeProject, attentionMap, autoSending, cancelJob, closePane, dialog, discardJob, drafts,
   ensureProject, escalatedFrom, executePlan, focused, getDraftText, getPaneMode, getPaneOptions, getPanePlan, getPaneWorker, isDiscarded, isDraft,
   inspectorWidth, isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, openProjectCommands, panes,
-  projectInfo, promotePane, queuePrompt, queuedPrompts, refreshJob, resumeJob, sendPrompt, setDraftText, setPaneMode, setPanePlan,
+  paneErrors, projectInfo, promotePane, queuePrompt, queuedPrompts, refreshJob, removeQueuedPrompt, resumeJob, sendPrompt, setDraftText, setPaneError, setPaneMode, setPanePlan,
   setInspectorWidth, setPaneOptions, setPaneWorker, steerJob, syncJobBase, threadOfKey, toggleMaximize, unread, CMDS,
 } from './store';
 import {
@@ -34,7 +35,7 @@ export function Pane({ k }: { k: string }) {
   const modeChoice = getPaneMode(k);
   const plan = getPanePlan(k);
   const worker = getPaneWorker(k);
-  const queued = queuedPrompts.value[k] ?? null;
+  const queued = queuedPrompts.value[k] ?? [];
   const scroller = useRef<HTMLDivElement>(null);
   const near = useRef(true);
   const multi = panes.value.length > 1;
@@ -46,9 +47,10 @@ export function Pane({ k }: { k: string }) {
   const isSpotlightMain = layoutMode.value === 'spotlight' && multi && idx === 0;
 
   const last = thread ? liveSummary(thread.last) : null;
-  const live = !!last && !last.isTerminal;
+  const live = (!!last && !last.isTerminal) || !!autoSending.value[k];
   const lastJobState = thread ? (jobData.value[thread.jobs.at(-1)?.id ?? '']?.j ?? null) : null;
-  const projectPath = thread ? thread.last.repoPath : draft?.projectPath ?? activeProject.value;
+  // A draft started from a project (workspace) shows that project's folder only, never the active one.
+  const projectPath = thread ? thread.last.repoPath : draft?.workspaceId ? draft.projectPath ?? undefined : draft?.projectPath ?? activeProject.value;
 
   useEffect(() => { if (projectPath) ensureProject(projectPath); }, [projectPath]);
 
@@ -66,7 +68,7 @@ export function Pane({ k }: { k: string }) {
 
   const fail = (e: unknown) => setError((e as Error).message);
 
-  const reset = () => { setText(''); setError(''); setNote(''); };
+  const reset = () => { setText(''); setError(''); setNote(''); setPaneError(k, ''); };
 
   // What the selector shows follows what Enter would send: /pergunta means read, the plan commands with text drop it.
   const typed = text.trim();
@@ -74,9 +76,9 @@ export function Pane({ k }: { k: string }) {
     : /^\/(planejar|sem-plano)\s/i.test(typed) && modeChoice === 'read' ? 'auto'
       : modeChoice;
 
-  const send = async (t: string, asMode: ModeChoice, planOverride?: PlanChoice, review?: boolean) => {
-    setSending(true); setError(''); setNote('');
-    try { await sendPrompt(k, t, asMode, planOverride, worker, review); setText(''); setPaneMode(k, 'auto'); } catch (e) { fail(e); } finally { setSending(false); }
+  const send = async (t: string, asMode: ModeChoice, planOverride?: PlanChoice, review?: boolean, keepDraft = false) => {
+    setSending(true); setError(''); setNote(''); setPaneError(k, '');
+    try { await sendPrompt(k, t, asMode, planOverride, worker, review, undefined, keepDraft); setPaneMode(k, 'auto'); } catch (e) { fail(e); } finally { setSending(false); }
   };
 
   const mergeNow = (id: string) => {
@@ -169,12 +171,13 @@ export function Pane({ k }: { k: string }) {
     }
   };
 
-  const submit = () => {
-    const t = text.trim();
+  const submit = (textOverride?: string) => {
+    const t = (typeof textOverride === 'string' ? textOverride : text).trim();
     if (!t || sending) return;
-    setError(''); setNote('');
-    const m = /^\/([^\s]*)(?:\s+([\s\S]*))?$/.exec(t);
-    if (m) { run(m[1].toLowerCase(), (m[2] || '').trim()); return; }
+    setError(''); setNote(''); setPaneError(k, '');
+    const parsed = parseInput(t, CMDS.map((c) => c.name));
+    if (parsed.kind === 'command') { run(parsed.name, parsed.arg); return; }
+    if (parsed.kind === 'unknown') { setError(`Comando desconhecido: /${parsed.name}. Digite / para ver a lista.`); return; }
     if (live) {
       queuePrompt(k, {
         text: t,
@@ -270,7 +273,7 @@ export function Pane({ k }: { k: string }) {
           {thread
             ? thread.jobs.map((s, i) => (
               <JobBlock key={s.id} sum={s} isLast={i === thread.jobs.length - 1} onDiff={(id, file) => openDiff(k, id, file)} onError={setError}
-                onRetryWithPlan={live ? undefined : (p, pMode) => send(p, 'change', pMode ?? 'plan-only')}
+                onRetryWithPlan={live ? undefined : (p, pMode) => send(p, 'change', pMode ?? 'plan-only', undefined, true)}
                 onAdjustPlan={live ? undefined : () => {
                   setPanePlan(k, 'plan-only');
                   setNote('Descreva o que deseja ajustar no plano acima e aperte Enter.');
@@ -298,7 +301,9 @@ export function Pane({ k }: { k: string }) {
       )}
       </div>
 
-      {(error || note) && <p class={`pane-msg ${error ? 't-bad' : 't-ok'}`} role={error ? 'alert' : 'status'}>{error || note}</p>}
+      {(error || paneErrors.value[k] || note) && (
+        <p class={`pane-msg ${error || paneErrors.value[k] ? 't-bad' : 't-ok'}`} role={error || paneErrors.value[k] ? 'alert' : 'status'}>{error || paneErrors.value[k] || note}</p>
+      )}
 
       <PlanBar job={lastJobState} onSelectSubtask={(id) => {
         near.current = false;
@@ -311,8 +316,13 @@ export function Pane({ k }: { k: string }) {
         worker={worker} onWorker={(w) => setPaneWorker(k, w)}
         options={getPaneOptions(k)} onOptions={(o) => setPaneOptions(k, o)}
         queued={queued}
-        onEditQueued={queued ? () => { setText(queued.text); clearQueuedPrompt(k); } : undefined}
-        onClearQueued={queued ? () => clearQueuedPrompt(k) : undefined}
+        onEditQueued={(i) => {
+          const item = queued[i];
+          if (!item) return;
+          setText(text.trim() ? `${text.replace(/\s+$/, '')}\n\n${item.text}` : item.text);
+          removeQueuedPrompt(k, i);
+        }}
+        onClearQueued={(i) => removeQueuedPrompt(k, i)}
         onPickProject={(p) => { if (isDraft(k)) { drafts.value = { ...drafts.value, [k]: { ...drafts.value[k], projectPath: p } }; activeProject.value = p; if (p) ensureProject(p); } }} />
     </section>
   );
