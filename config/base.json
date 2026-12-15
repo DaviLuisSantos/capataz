@@ -25,13 +25,11 @@
     "Antigravity": {
       "Profiles": {
         "agy-gemini": {
-          "Enabled": false,
           "Model": "gemini-4-hydrogen-medium",
           "QuotaScope": "gemini",
           "CostRank": 40
         },
         "agy-claude": {
-          "Enabled": false,
           "Model": "claude-sonnet-5-5-low",
           "QuotaScope": "claude"
         }
