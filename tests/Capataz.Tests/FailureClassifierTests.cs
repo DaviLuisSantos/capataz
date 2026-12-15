@@ -75,6 +75,10 @@ public sealed class FailureClassifierTests
 
         Assert.Equal(FailureClass.QuotaExhausted,
             FailureClassifier.Classify("HTTP 429: You exceeded your current quota, please check your plan").Class);
+        Assert.Equal(FailureClass.RateLimited,
+            FailureClassifier.Classify("gemini HTTP 429: You exceeded your current quota, please check your plan and billing details. (per minute rate limit)").Class);
+        Assert.Equal(FailureClass.RateLimited,
+            FailureClassifier.Classify("HTTP 429: please check your billing details").Class);
         Assert.Equal(TimeSpan.FromSeconds(21.5), FailureClassifier.ParseRetryAfter("retry in 21.5s"));
     }
 

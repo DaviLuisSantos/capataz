@@ -211,7 +211,8 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<IWorkerBalance>()));
         if (configuration.GetValue($"{CapatazOptions.Section}:Gemini:Enabled", new CapatazOptions().Gemini.Enabled))
             services.AddSingleton<IWorker>(sp =>
-                new GeminiWorker(sp.GetRequiredService<IOptions<CapatazOptions>>(), time: sp.GetRequiredService<TimeProvider>()));
+                new GeminiWorker(sp.GetRequiredService<IOptions<CapatazOptions>>(), time: sp.GetRequiredService<TimeProvider>(),
+                    freeQuota: sp.GetService<Capataz.Core.Budget.IFreeQuotaTracker>()));
         if (configuration.GetValue<bool>($"{CapatazOptions.Section}:{nameof(CapatazOptions.EnableFakeWorker)}"))
             services.AddSingleton<IWorker>(new FakeWorker());
         // Claude as a subtask worker: only a routed or explicit choice puts it in a job's allowed workers.

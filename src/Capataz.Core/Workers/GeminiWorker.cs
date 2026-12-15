@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Capataz.Core.Budget;
 using Capataz.Core.Processes;
 using Microsoft.Extensions.Options;
 
@@ -15,7 +16,8 @@ public sealed class GeminiWorker(
     IOptions<CapatazOptions> options,
     HttpClient? http = null,
     TimeProvider? time = null,
-    Func<string, string?>? environment = null) : IWorker, IWorkerDefaults
+    Func<string, string?>? environment = null,
+    IFreeQuotaTracker? freeQuota = null) : IWorker, IWorkerDefaults
 {
     private const int MaxTurns = 25;
     private const int MaxCommandOutputChars = 12_000;
@@ -27,7 +29,22 @@ public sealed class GeminiWorker(
     private readonly Func<string, string?> _env = environment ?? Environment.GetEnvironmentVariable;
 
     public string Name => "gemini";
-    public string? DefaultModel => WorkerValues.Clean(options.Value.Gemini.Model) ?? "gemini-4-hydrogen";
+    public string? DefaultModel
+    {
+        get
+        {
+            var o = options.Value.Gemini;
+            var configured = WorkerValues.Clean(o.Model);
+            if (!o.FreeTierOnly)
+                return configured ?? "gemini-4-hydrogen";
+            if (configured is not null && GeminiClient.IsAllowedFreeModel(configured, o.FreeModels))
+                return configured;
+            return o.FreeModels
+                .Select(WorkerValues.Clean)
+                .FirstOrDefault(m => m is not null && !m.StartsWith("gemma", StringComparison.OrdinalIgnoreCase))
+                ?? "gemini-4-hydrogen";
+        }
+    }
     public string? DefaultEffort => null;
 
     public async Task<WorkerResult> RunAsync(
@@ -51,7 +68,17 @@ public sealed class GeminiWorker(
         var baseUrl = string.IsNullOrWhiteSpace(o.BaseUrl)
             ? "https://generativelanguage.googleapis.com/v1beta"
             : o.BaseUrl.Trim().TrimEnd('/');
-        var model = WorkerValues.Clean(settings?.Model) ?? DefaultModel ?? "gemini-4-hydrogen";
+        var requestedModel = WorkerValues.Clean(settings?.Model);
+        if (requestedModel is not null && o.FreeTierOnly && !GeminiClient.IsAllowedFreeModel(requestedModel, o.FreeModels))
+            return Fail($"gemini model '{requestedModel}' is blocked while Gemini:FreeTierOnly is enabled", Elapsed(started));
+
+        var primaryModel = requestedModel ?? DefaultModel ?? "gemini-4-hydrogen";
+        if (o.FreeTierOnly && !GeminiClient.IsAllowedFreeModel(primaryModel, o.FreeModels))
+            return Fail($"gemini model '{primaryModel}' is blocked while Gemini:FreeTierOnly is enabled", Elapsed(started));
+
+        var modelCandidates = BuildCandidates(primaryModel, o);
+        var modelIndex = 0;
+        var model = modelCandidates[0];
         var thinkingLevel = ThinkingLevel(settings?.Effort);
         var effectiveLimit = timeLimit > TimeSpan.Zero ? timeLimit : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         var rootDir = Path.GetFullPath(workingDirectory);
@@ -88,6 +115,15 @@ public sealed class GeminiWorker(
             {
                 ct.ThrowIfCancellationRequested();
 
+                if (o.FreeTierOnly && freeQuota is not null)
+                {
+                    while (modelIndex < modelCandidates.Count && !freeQuota.CanAccept("gemini", modelCandidates[modelIndex]).Allowed)
+                        modelIndex++;
+                    if (modelIndex >= modelCandidates.Count)
+                        return Fail("gemini free quota exhausted across all free models", Elapsed(started), totalIn, totalOut);
+                    model = modelCandidates[modelIndex];
+                }
+
                 var payload = new Dictionary<string, object?>
                 {
                     ["contents"] = contents,
@@ -107,6 +143,25 @@ public sealed class GeminiWorker(
 
                 if (!resp.IsSuccessStatusCode)
                 {
+                    if ((int)resp.StatusCode == 429)
+                    {
+                        var daily = GeminiClient.IsDailyQuotaError(body, body);
+                        freeQuota?.RecordAttempt("gemini", model, 0, rateLimited: true, dailyExhausted: daily,
+                            cooldownSeconds: daily ? null : 60);
+                        if (o.FreeTierOnly && modelIndex + 1 < modelCandidates.Count)
+                        {
+                            modelIndex++;
+                            model = modelCandidates[modelIndex];
+                            turn--;
+                            await onProgress(new OutputLine(OutputStream.StdErr,
+                                $"gemini: model {modelCandidates[modelIndex - 1]} rate limited (429), trying {model}")).ConfigureAwait(false);
+                            continue;
+                        }
+                        var hint = !daily && !WorkerFailures.SaysShortLimit(body) ? " (per minute rate limit)" : "";
+                        var err429 = $"Gemini API HTTP 429 ({resp.StatusCode}){hint}: {Truncate(body, 500)}";
+                        return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                            ErrorTail: err429, FailureReason: err429);
+                    }
                     var err = $"Gemini API HTTP {(int)resp.StatusCode} ({resp.StatusCode}): {Truncate(body, 500)}";
                     return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                         ErrorTail: err, FailureReason: err);
@@ -115,13 +170,19 @@ public sealed class GeminiWorker(
                 using var doc = JsonDocument.Parse(body);
                 var root = doc.RootElement;
 
+                long turnIn = 0;
                 if (root.TryGetProperty("usageMetadata", out var usage))
                 {
                     if (usage.TryGetProperty("promptTokenCount", out var pt) && pt.TryGetInt64(out var pVal))
+                    {
+                        turnIn = pVal;
                         totalIn += pVal;
+                    }
                     if (usage.TryGetProperty("candidatesTokenCount", out var ctEl) && ctEl.TryGetInt64(out var cVal))
                         totalOut += cVal;
                 }
+                if (o.FreeTierOnly)
+                    freeQuota?.RecordAttempt("gemini", model, turnIn, rateLimited: false, dailyExhausted: false);
 
                 if (!root.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
                     return Fail("Gemini returned no candidates.", Elapsed(started), totalIn, totalOut);
@@ -216,6 +277,23 @@ public sealed class GeminiWorker(
             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                 ErrorTail: err, FailureReason: err);
         }
+    }
+
+    private static List<string> BuildCandidates(string primary, GeminiOptions o)
+    {
+        var list = new List<string> { primary };
+        if (!o.FreeTierOnly || o.FreeModels is not { Count: > 0 })
+            return list;
+
+        var seen = new HashSet<string>(list, StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in o.FreeModels)
+        {
+            var m = WorkerValues.Clean(raw);
+            if (m is null || !seen.Add(m) || m.StartsWith("gemma", StringComparison.OrdinalIgnoreCase))
+                continue;
+            list.Add(m);
+        }
+        return list;
     }
 
     /// <summary>Maps the router effort to a Gemini thinking level (minimal/low/medium/high); null leaves the model default.</summary>
