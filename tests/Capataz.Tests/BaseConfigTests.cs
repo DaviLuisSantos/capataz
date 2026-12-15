@@ -259,6 +259,9 @@ public class BaseConfigTests
         Assert.Equal(90, options.Router.AvoidAtPercent);
         Assert.Equal(0.5, options.Router.PlanTrialRate);
         Assert.Equal(["opencode"], options.Router.PlanForWorkers);
+        Assert.Equal(["agy-gemini", "agy-claude", "claude"], options.Router.ComplexOnly);
+        // The list has OpenCode Zen models too, so OpenRouter's allowance alone does not take the worker out.
+        Assert.Equal("opencode", WorkerDefaults.Resolve("opencode", options).QuotaSource);
         Assert.Equal("gemini-3.5-flash-lite", options.Gemini.RouterModel);
         Assert.Equal("gemini-4-hydrogen", options.Gemini.Model);
         Assert.Equal("gemini-4-hydrogen", options.Gemini.CriticModel);

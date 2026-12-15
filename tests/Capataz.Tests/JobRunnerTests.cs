@@ -204,6 +204,27 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Contains(events, e => e.Type == JobEventTypes.JobCompleted);
     }
 
+    [Theory]
+    [InlineData("simple", 0)]
+    [InlineData("complex", 1)]
+    public async Task A_lead_kept_for_complex_tasks_takes_over_only_those(string complexity, int calls)
+    {
+        var lead = new FakeLead("primary").EnqueueError("gemini timed out after 300s");
+        var fallback = new FakeLead("reserve").EnqueueError("HTTP 503 service unavailable").EnqueueError("HTTP 503 service unavailable");
+        var escalation = new FakeLead("escalation").Enqueue(new Plan([S("A")]));
+        var options = new CapatazOptions();
+        options.Lead.EscalationProvider = "escalation";
+        options.Router.ComplexOnly = ["escalation"];
+
+        var (_, events) = await RunJobAsync(
+            ["A"], Files(("A", "a.txt", "a\n")), null, leadOverride: lead, fallbackLead: fallback, health: new RecordingHealth(),
+            configureJob: j => j with { Decision = new RouteDecision(false, "fake", null, null, true, "r", "rules", Complexity: complexity) },
+            capatazOptions: options, resolveLead: name => name == "escalation" ? escalation : null);
+
+        Assert.Equal(calls, escalation.Calls);
+        Assert.Equal(calls == 1, events.Any(e => e.Type == JobEventTypes.JobCompleted));
+    }
+
     private sealed class ClaudeWeek(double used) : IUsageSource
     {
         public ClaudeUsageStatus? Peek() => new([new ClaudeUsageWindow("week", null, used, null, null)], DateTimeOffset.UtcNow);

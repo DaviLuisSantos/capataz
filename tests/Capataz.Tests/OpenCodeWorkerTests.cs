@@ -259,7 +259,7 @@ public class OpenCodeWorkerTests
     }
 
     [Fact]
-    public async Task The_daily_free_limit_skips_the_other_free_models_and_tries_a_paid_one()
+    public async Task After_the_daily_limit_of_one_free_model_the_next_free_one_is_tried()
     {
         using var dir = new TempDir("capataz-opencode-daily");
         var exe = await CreateFakeOpenCodeAsync(dir.Path);
@@ -270,20 +270,20 @@ public class OpenCodeWorkerTests
             dir.Path, lines: lines);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Equal(new[] { "openrouter/a/daily:free", "openrouter/c/paid-good" }, Calls(dir.Path));
-        Assert.Contains(lines, l => l.Text.Contains("daily limit of OpenRouter free models") && l.Text.Contains("paid-good"));
+        Assert.Equal(new[] { "openrouter/a/daily:free", "openrouter/b/good:free" }, Calls(dir.Path));
+        Assert.Contains(lines, l => l.Text.Contains("free allowance of openrouter/a/daily:free") && l.Text.Contains("b/good:free"));
     }
 
     [Fact]
-    public async Task The_daily_free_limit_with_only_free_models_is_an_exhausted_quota_after_one_call()
+    public async Task The_daily_free_limit_of_every_model_is_an_exhausted_quota()
     {
         using var dir = new TempDir("capataz-opencode-daily-only");
         var exe = await CreateFakeOpenCodeAsync(dir.Path);
 
-        var result = await RunAsync(Worker(exe, "openrouter/a/daily:free", "openrouter/b/good:free", "openrouter/openrouter/free"), dir.Path);
+        var result = await RunAsync(Worker(exe, "openrouter/a/daily:free", "openrouter/b/daily:free"), dir.Path);
 
         Assert.NotEqual(0, result.ExitCode);
-        Assert.Equal(new[] { "openrouter/a/daily:free" }, Calls(dir.Path));
+        Assert.Equal(new[] { "openrouter/a/daily:free", "openrouter/b/daily:free" }, Calls(dir.Path));
         Assert.Contains("free-models-per-day", result.FailureReason);
         Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(result.FailureReason).Class);
     }
@@ -298,7 +298,7 @@ public class OpenCodeWorkerTests
         var result = await RunAsync(Worker(exe, "openrouter/a/dailylog119:free", "openrouter/b/good:free", "openrouter/c/paid-good"), dir.Path);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Equal(new[] { "openrouter/a/dailylog119:free", "openrouter/c/paid-good" }, Calls(dir.Path));
+        Assert.Equal(new[] { "openrouter/a/dailylog119:free", "openrouter/b/good:free" }, Calls(dir.Path));
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(25), $"the retrying run was not stopped ({watch.Elapsed})");
     }
 

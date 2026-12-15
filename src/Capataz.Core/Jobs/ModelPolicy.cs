@@ -262,7 +262,8 @@ public sealed class ModelPolicy(
         if (health is not null && !health.IsAvailable(request.PlannedWorker))
         {
             var reserve = request.AllowedWorkers.FirstOrDefault(w =>
-                !Is(w, request.PlannedWorker) && Entry(w).Enabled && health.IsAvailable(w));
+                !Is(w, request.PlannedWorker) && Entry(w).Enabled && health.IsAvailable(w)
+                && !ReservedWorkers.Blocks(w, Current, request.Complexity, request.ForceClaude));
             if (reserve is not null && (!Is(reserve, ClaudeName) || budget is null
                 || (await budget.CheckClaudeCallAsync(request.JobId, request.ForceClaude, ct).ConfigureAwait(false)).Action != BudgetAction.Refuse))
                 return Go(planned, reserve, null, null, RouteReasons.LeadFallback);
@@ -272,6 +273,7 @@ public sealed class ModelPolicy(
         var escProvider = lead.EscalationProvider?.Trim().ToLowerInvariant();
         if (!string.IsNullOrWhiteSpace(escProvider)
             && !Is(escProvider, request.PlannedWorker)
+            && !ReservedWorkers.Blocks(escProvider, Current, request.Complexity, request.ForceClaude)
             && (request.Attempt > 1 || (request.EscalatedFromDirect && lead.EscalatePriorFailure)))
         {
             var escIsClaude = Is(escProvider, ClaudeName);
@@ -377,7 +379,9 @@ public sealed class ModelPolicy(
         if (catalog is null)
             return null;
         var skip = new HashSet<string>(request.ExcludedWorkers ?? [], StringComparer.OrdinalIgnoreCase) { spent };
-        var pool = catalog.All.Select(e => e.Name).Where(n => !skip.Contains(n)).ToList();
+        var complexity = await ComplexityAsync(request).ConfigureAwait(false);
+        var pool = catalog.All.Select(e => e.Name)
+            .Where(n => !skip.Contains(n) && !ReservedWorkers.Blocks(n, Current, complexity, request.ForceClaude)).ToList();
         if (pool.Count == 0)
             return null;
 
@@ -548,7 +552,8 @@ public sealed class ModelPolicy(
         // explicit AllowedWorkers (and jobs without an auto-routed decision) stay constrained to AllowedWorkers.
         var decision = await JobDecisionAsync(request.JobId).ConfigureAwait(false);
         var pool = decision?.AutoWorkers == true || request.AllowedWorkers.Count == 0
-            ? catalog.All.Select(e => e.Name).ToList()
+            ? catalog.All.Select(e => e.Name)
+                .Where(n => !ReservedWorkers.Blocks(n, Current, request.Complexity ?? decision?.Complexity, request.ForceClaude)).ToList()
             : request.AllowedWorkers.ToList();
         if (pool.Count == 0)
             return null;
@@ -582,6 +587,8 @@ public sealed class ModelPolicy(
         var repair = Current.Repair;
         if (request.Attempt > repair.Rung2Attempts)
             return Stop(request, null);
+        if (ReservedWorkers.Blocks(request.PlannedWorker, Current, await ComplexityAsync(request).ConfigureAwait(false), request.ForceClaude))
+            return Stop(request, $"{request.PlannedWorker} is kept for complex tasks (Router:ComplexOnly)");
 
         // Before any Claude call is reserved or counted. Claude is the last rung: a run of failures in the history
         // never cuts it (only the cost against solving by hand does).
@@ -636,6 +643,9 @@ public sealed class ModelPolicy(
     /// <summary>The routing decision saved with the job; null without one.</summary>
     private async Task<RouteDecision?> JobDecisionAsync(string jobId) =>
         (await CreatedAsync(jobId).ConfigureAwait(false))?.Decision;
+
+    private async Task<string?> ComplexityAsync(PolicyRequest request) =>
+        request.Complexity ?? (await JobDecisionAsync(request.JobId).ConfigureAwait(false))?.Complexity;
 
     /// <summary>The prompt size estimated when the job was created; null without one.</summary>
     private async Task<int?> JobPromptTokensAsync(string jobId) =>

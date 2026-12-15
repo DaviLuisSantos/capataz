@@ -204,10 +204,12 @@ public sealed class FreeQuotaTracker(
         }
         var isGemini = string.Equals(state.Provider, "gemini", StringComparison.OrdinalIgnoreCase);
         var hasModel = !string.IsNullOrWhiteSpace(model);
-        if (dailyExhausted && hasModel && isGemini)
+        // OpenRouter's daily 429 is not the end of every free model: some (and the free router, which picks among them)
+        // keep answering after it, so each model is out on its own and the provider only when all of the list are.
+        var perModel = isGemini || string.Equals(state.Provider, "openrouter", StringComparison.OrdinalIgnoreCase);
+        if (dailyExhausted && hasModel && perModel && (isGemini || !AllOpenRouterFreeModelsOutLocked(state)))
         {
-            // Gemini exhausted the daily quota only for this model: keep other
-            // Gemini free models usable (ModelExhausted already set above).
+            // Only this model is out (ModelExhausted already set above): the others stay usable.
         }
         else if (dailyExhausted)
         {
@@ -222,11 +224,17 @@ public sealed class FreeQuotaTracker(
         {
             // Account-level cap: for OpenRouter/provider checks this is a provider
             // exhaustion; for Gemini, per-model counters gate via EffectiveDailyLimit.
-            if (!isGemini || !hasModel)
+            if (!perModel || !hasModel)
                 state.DailyExhausted = true;
             else if (hasModel && state.ModelUsedToday.GetValueOrDefault(model!) >= limit)
                 state.ModelExhausted[model!] = true;
         }
+    }
+
+    private bool AllOpenRouterFreeModelsOutLocked(ProviderState state)
+    {
+        var free = _options.OpenRouter.Models.Where(Workers.OpenRouterLimits.IsFreeModel).ToList();
+        return free.Count > 0 && free.All(m => state.ModelExhausted.GetValueOrDefault(m.Trim()));
     }
 
     private FreeQuotaSnapshot BuildSnapshotLocked(ProviderState state, string? model, DateTimeOffset now)

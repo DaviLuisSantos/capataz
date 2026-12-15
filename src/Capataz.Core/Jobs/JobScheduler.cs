@@ -554,12 +554,16 @@ public sealed class JobScheduler(
         if (catalog is null)
             return [];
         if (job.Decision?.AutoWorkers == true)
-            return catalog.All.Select(e => e.Name).ToList();
+            return Unreserved(catalog.All, job).Select(e => e.Name).ToList();
         // The explicit pool has nobody left and the provider itself refused: the rest of the catalog may still do the work.
         return widen && failure is not null && IsProviderFailure(failure)
-            ? catalog.All.Where(e => !e.Direct).Select(e => e.Name).ToList()
+            ? Unreserved(catalog.All, job).Where(e => !e.Direct).Select(e => e.Name).ToList()
             : job.AllowedWorkers;
     }
+
+    /// <summary>Without the workers kept for complex tasks, unless the job is one.</summary>
+    private IEnumerable<WorkerEntry> Unreserved(IEnumerable<WorkerEntry> entries, JobCreated job) =>
+        entries.Where(e => !ReservedWorkers.Blocks(e.Name, _options, job.Decision?.Complexity, job.ForceClaude));
 
     private RouteSelectionRequest BuildSelection(
         SubtaskRunRequest request, JobCreated job, HashSet<string> tried, int? largerThan, int? promptTokens, string? failure,
@@ -691,13 +695,13 @@ public sealed class JobScheduler(
                 rank);
         }
 
-        var ordered = await OrderedAsync(autoWorkers ? catalog.All.Select(e => e.Name) : job.AllowedWorkers).ConfigureAwait(false);
+        var ordered = await OrderedAsync(autoWorkers ? Unreserved(catalog.All, job).Select(e => e.Name) : job.AllowedWorkers).ConfigureAwait(false);
         if (ordered is null)
             return null;
         // The explicit pool has nobody left and the provider itself refused: the rest of the catalog may still do the work.
         if (ordered.Count == 0 && providerFailure && !autoWorkers)
         {
-            ordered = await OrderedAsync(catalog.All.Where(e => !e.Direct).Select(e => e.Name)).ConfigureAwait(false);
+            ordered = await OrderedAsync(Unreserved(catalog.All, job).Where(e => !e.Direct).Select(e => e.Name)).ConfigureAwait(false);
             if (ordered is null)
                 return null;
         }

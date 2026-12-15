@@ -70,17 +70,30 @@ public sealed class OpenRouterClientTests
     });
 
     [Fact]
-    public async Task The_daily_free_limit_stops_at_the_first_free_model()
+    public async Task The_daily_free_limit_on_every_free_model_is_an_exhausted_quota()
     {
         var sent = new List<string>();
         var client = Client(_ => DailyLimit(), sent);
 
         var response = await client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), CancellationToken.None);
 
-        Assert.Equal(new[] { First }, sent);
+        Assert.Contains(Second, sent);
         Assert.True(response.Exhausted);
         Assert.Contains("free-models-per-day", response.Error);
         Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(response.Error).Class);
+    }
+
+    /// <summary>Measured on 15/12/2026: with the daily allowance at 0, some free models and the free router still answered.</summary>
+    [Fact]
+    public async Task After_the_daily_free_limit_of_one_model_another_free_model_still_answers()
+    {
+        var sent = new List<string>();
+        var client = Client(m => m == First ? DailyLimit() : Answer("free answer"), sent);
+
+        var response = await client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        Assert.Equal(new[] { First, Second }, sent);
+        Assert.Equal("free answer", response.Content);
     }
 
     [Fact]
@@ -93,13 +106,13 @@ public sealed class OpenRouterClientTests
 
         var response = await client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), CancellationToken.None);
 
-        Assert.Equal(new[] { First, paid }, sent);
+        Assert.Equal(new[] { First, Second, "openrouter/free", paid }, sent);
         Assert.Null(response.Error);
         Assert.Equal("paid answer", response.Content);
     }
 
     [Fact]
-    public async Task The_daily_free_limit_in_an_error_body_of_status_200_also_stops()
+    public async Task The_daily_free_limit_in_an_error_body_of_status_200_is_read_too()
     {
         var sent = new List<string>();
         var client = Client(_ => Json(HttpStatusCode.OK, new
@@ -109,8 +122,9 @@ public sealed class OpenRouterClientTests
 
         var response = await client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), CancellationToken.None);
 
-        Assert.Equal(new[] { First }, sent);
+        Assert.Contains(Second, sent);
         Assert.True(response.Exhausted);
+        Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(response.Error).Class);
     }
 
     [Fact]

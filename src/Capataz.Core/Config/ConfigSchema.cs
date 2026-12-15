@@ -599,6 +599,7 @@ public static class ConfigSchema
                 || string.Equals(path, "Scout.Worker", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Repair.Rung1Worker", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Router.PlanForWorkers", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Router.ComplexOnly", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Budget.MoneyWorkers", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Budget.SubscriptionWorkers", StringComparison.OrdinalIgnoreCase))
                 return WorkerChoices();

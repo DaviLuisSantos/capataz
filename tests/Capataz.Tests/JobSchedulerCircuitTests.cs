@@ -85,9 +85,24 @@ public class JobSchedulerCircuitTests
         Assert.Equal(["gemini", "codex"], runner.Calls);
     }
 
+    [Theory]
+    [InlineData("simple", new[] { "opencode" })]
+    [InlineData(null, new[] { "opencode" })]
+    [InlineData("complex", new[] { "opencode", "agy" })]
+    public async Task Failover_reaches_a_worker_kept_for_complex_tasks_only_for_one(string? complexity, string[] calls)
+    {
+        var (_, runner) = await RunQuestionAsync(
+            new StubHealth(), ["opencode", "agy"],
+            worker => worker == "opencode" ? "HTTP 503 service unavailable" : null,
+            o => o.Router.ComplexOnly = ["agy"],
+            decision: new RouteDecision(true, "opencode", null, null, false, "r", "rules", Complexity: complexity));
+
+        Assert.Equal(calls, runner.Calls);
+    }
+
     private static async Task<(ScheduleResult Result, StubRunner Runner)> RunQuestionAsync(
         StubHealth health, string[] workers, Func<string, string?> failureOf, Action<Capataz.Core.CapatazOptions>? configure = null,
-        string[]? allowed = null, bool question = true)
+        string[]? allowed = null, bool question = true, RouteDecision? decision = null)
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
@@ -96,12 +111,13 @@ public class JobSchedulerCircuitTests
         var registry = new WorkerRegistry(workers.Select(w => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = w })));
         var catalog = new WorkerCatalog(registry, options, health: health);
         var runner = new StubRunner(failureOf);
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, health);
+        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, health, options: options);
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
         {
             Question = question,
             SkipPlan = true,
             AllowedWorkers = allowed ?? workers,
+            Decision = decision,
         });
         var plan = new Plan([new Subtask("main", "Title", "Do it", [], [], "done", workers[0])]);
 

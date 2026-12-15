@@ -139,7 +139,9 @@ public static class WorkerDefaults
                 {
                     Billing = WorkerBilling.Free,
                     CostRank = 5,
-                    QuotaSource = "openrouter",
+                    // Only a list served by OpenRouter alone ends with its allowance: OpenCode Zen models have their own.
+                    QuotaSource = options.OpenCode.Models.All(m => m.Trim().StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase))
+                        ? "openrouter" : "opencode",
                 };
             }
         }
