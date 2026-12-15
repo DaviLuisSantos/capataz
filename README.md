@@ -284,7 +284,7 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Lead:EscalatePriorFailure` | `true` | Starts on `EscalationProvider` when planning a job that already failed a direct run |
 | `Capataz:Lead:CodexModel` | unset | Passed as `-m` to the Codex lead |
 | `Capataz:Lead:GeminiModel` | unset | Model override for the Gemini lead (defaults to `Capataz:Gemini:Model`) |
-| `Capataz:Lead:GeminiGoogleSearch` | `true` | Enables Google Search grounding inside the Gemini lead |
+| `Capataz:Lead:GeminiGoogleSearch` | `true` | Enables Google Search grounding inside the Gemini lead. Off in `config/base.json`: a free key answers 429 to every request with it |
 | `Capataz:Lead:WebResearch` | `false` | Runs a pre-plan web research step via Gemini Google Search when a prompt mentions external APIs/SDKs/versions |
 | `Capataz:Lead:WebResearchMaxChars` | `4000` | Maximum characters kept from external web research in the lead prompt |
 | `Capataz:Lead:RepoMap` | `true` | Sends a map of the repository files (at the base commit) in the lead prompt, so it explores less |
