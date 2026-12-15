@@ -19,6 +19,8 @@ public sealed record WorkerUiInfo(
     string Name, string Description, string Billing, int CostRank, bool Direct, bool NeedsPlan, bool AnswersInPlace,
     bool Healthy = true, DateTimeOffset? CircuitOpenUntil = null);
 
+public sealed record PendingResponse(int Count);
+
 /// <param name="Behind">Always written, also as null.</param>
 public sealed record RemoteResponse([property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] RemoteBehind? Behind);
 
@@ -38,6 +40,7 @@ public static class ProjectEndpoints
         ui.MapGet("/browse", Browse);
         ui.MapGet("/repos", GetRepositoriesAsync);
         ui.MapGet("/remote", GetRemoteAsync);
+        ui.MapGet("/pending", GetPendingAsync);
         ui.MapGet("/workers", GetWorkers);
         return app;
     }
@@ -154,6 +157,16 @@ public static class ProjectEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["path"] = ["A pasta é obrigatória."] });
         // A folder that is missing, not a repository or offline simply has no warning.
         return Results.Ok(new RemoteResponse(await remote.CheckAsync(path.Trim().Trim('"'), ct)));
+    }
+
+    private static readonly PendingChanges Pending = new();
+
+    private static async Task<IResult> GetPendingAsync(string? path, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["path"] = ["A pasta é obrigatória."] });
+        // A folder that is missing, not a repository or slow to answer simply has nothing pending.
+        return Results.Ok(new PendingResponse(await Pending.CountAsync(path.Trim().Trim('"'), ct)));
     }
 
     private static Task<ProjectInfo> InspectAsync(ProjectStore store, string raw, CancellationToken ct)

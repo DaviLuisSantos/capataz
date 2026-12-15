@@ -11,6 +11,7 @@ import {
   loadWorkspaces,
   loadThreadMeta,
   workspaceHubId,
+  workspaces,
 } from './workspaces';
 import type {
   AnswerDelta, AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, ThemeName, Thread, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
@@ -181,6 +182,8 @@ export const canContinue = (s: JobSummary | null | undefined) =>
   !!s && (
     (s.status === 'completed' && (!!s.integrationBranch || !!s.question || !!s.noChanges))
     || s.status === 'planned'
+    || s.status === 'failed'
+    || s.status === 'cancelled'
   ) && !isDiscarded(s.id);
 
 // ---------------------------------------------------------------- attention, unread & notifications
@@ -208,6 +211,8 @@ export function markRead(rootId: string) {
 
 function noteTransition(j: JobSummary) {
   const was = prevTerminal.get(j.id);
+  // The list may show the end before the detail does: the transition is noted when the detail arrives (the next cycle retries a failed read).
+  if (was === false && j.isTerminal && !jobData.value[j.id]?.j?.isTerminal) { refreshJob(j.id); return; }
   prevTerminal.set(j.id, j.isTerminal);
   if (was !== false || !j.isTerminal) return;
   const rootId = threadOfJob.value.get(j.id)?.rootId ?? j.id;
@@ -233,27 +238,48 @@ function noteTransition(j: JobSummary) {
   flushQueued(rootId, j);
 }
 
+/** Puts texts back in the draft of a thread: after what is already typed, each one apart by a blank line. */
+function returnToDraft(k: string, texts: string[]) {
+  setDraftText(k, [getDraftText(k), ...texts].filter((t) => t.trim()).join('\n\n'));
+}
+
 /**
- * Sends the message queued behind a running request once the thread's last request ended. A request that failed and was
- * replanned (`escalatedTo`) is not the end: the message keeps waiting for the replanned one.
+ * Sends the first message queued behind a running request once the thread's last request ended, one at a time: the next one
+ * leaves when the one sent ends. A request that failed and was replanned (`escalatedTo`) is not the end: the messages keep
+ * waiting for the replanned one. If the previous request did not conclude or the send fails, the queue goes back to the draft.
  */
-function flushQueued(rootId: string, fallback?: JobSummary) {
+async function flushQueued(rootId: string, fallback?: JobSummary): Promise<void> {
+  if (autoSending.value[rootId]) return;
   const queued = queuedPrompts.value[rootId];
-  if (!queued) return;
+  if (!queued?.length) return;
   const t = threadOfJob.value.get(rootId);
   const j = t ? liveSummary(t.last) : fallback;
   if (!j || !j.isTerminal) return;
   if (j.status === 'failed' && j.escalatedTo) return;
-  clearQueuedPrompt(rootId);
-  if ((j.status === 'completed' || j.status === 'planned') && canContinue(j)) {
-    sendPrompt(rootId, queued.text, queued.mode, queued.planOverride, queued.workerOverride, queued.review, queued.options).catch((e) => {
-      setDraftText(rootId, queued.text);
-      announce((e as Error).message);
-    });
-  } else {
-    setDraftText(rootId, queued.text);
-    announce('A mensagem na fila voltou para o rascunho porque o pedido anterior não foi concluído.');
+  if (!((j.status === 'completed' || j.status === 'planned') && canContinue(j))) {
+    clearQueuedPrompts(rootId);
+    returnToDraft(rootId, queued.map((q) => q.text));
+    announce('As mensagens na fila voltaram para o rascunho porque o pedido anterior não foi concluído.');
+    return;
   }
+  const [first] = queued;
+  // Taken off the queue and flagged before the first await, so a concurrent call neither sends it twice nor skips ahead.
+  removeQueuedPrompt(rootId, 0);
+  setAutoSending(rootId, true);
+  try {
+    await sendPrompt(rootId, first.text, first.mode, first.planOverride, first.workerOverride, first.review, first.options, true);
+  } catch (e) {
+    const rest = queuedPrompts.value[rootId] ?? [];
+    clearQueuedPrompts(rootId);
+    returnToDraft(rootId, [first.text, ...rest.map((q) => q.text)]);
+    const message = (e as Error).message;
+    setPaneError(rootId, message);
+    announce(message);
+  } finally {
+    setAutoSending(rootId, false);
+  }
+  // The request just sent may have ended while the flag was on, and that transition was ignored: check the queue again.
+  await flushQueued(rootId);
 }
 
 export const attentionMap = computed<Record<string, AttentionKind>>(() => {
@@ -674,6 +700,14 @@ export async function checkRemote(path: string): Promise<RemoteBehind | null> {
   } catch { return null; }
 }
 
+/** How many files have uncommitted changes in the folder. Only a hint: any failure means 0. */
+export async function checkPending(path: string): Promise<number> {
+  try {
+    const n = (await getJson<{ count?: number }>('/ui/pending?path=' + encodeURIComponent(path))).count;
+    return typeof n === 'number' && n > 0 ? n : 0;
+  } catch { return 0; }
+}
+
 export async function addFolder(path: string): Promise<ProjectInfo> {
   const info = await postJson<ProjectInfo>('/ui/folders', { path });
   projectInfos.value = { ...projectInfos.value, [norm(info.path)]: info };
@@ -906,8 +940,11 @@ effect(() => { tabs.value; panes.value; focused.value; layoutMode.value; saveLay
 
 export function newSession(projectPath?: string | null, opts?: { workspaceId?: string | null; baseRef?: string | null; initialPrompt?: string | null; defaultMode?: 'code' | 'chat' | null }) {
   const key = `draft:${++draftCounter}`;
-  const path = projectPath ?? activeProject.value ?? projectList.value[0]?.path ?? null;
-  drafts.value = { ...drafts.value, [key]: { projectPath: path, workspaceId: opts?.workspaceId ?? null, baseRef: opts?.baseRef ?? null, initialPrompt: opts?.initialPrompt ?? null, defaultMode: opts?.defaultMode ?? null } };
+  // A workspace never borrows the folder of another project: without its own folder it has none.
+  const path = opts?.workspaceId ? (projectPath ?? null) : (projectPath ?? activeProject.value ?? projectList.value[0]?.path ?? null);
+  const defaultMode = opts?.defaultMode
+    ?? (opts?.workspaceId ? workspaces.value.find((w) => w.workspace.id === opts.workspaceId)?.workspace.defaultMode ?? null : null);
+  drafts.value = { ...drafts.value, [key]: { projectPath: path, workspaceId: opts?.workspaceId ?? null, baseRef: opts?.baseRef ?? null, initialPrompt: opts?.initialPrompt ?? null, defaultMode } };
   if (opts?.initialPrompt) {
     setDraftText(key, opts.initialPrompt);
   }
@@ -1045,7 +1082,7 @@ function replaceKey(from: string, to: string) {
   }
   if (queuedPrompts.value[from]) {
     const { [from]: q, ...rest } = queuedPrompts.value;
-    queuedPrompts.value = { ...rest, [to]: q };
+    queuedPrompts.value = { ...rest, [to]: [...(rest[to] ?? []), ...q] };
   }
   if (isDraft(from)) { const { [from]: _, ...rest } = drafts.value; drafts.value = rest; }
 }
@@ -1135,26 +1172,56 @@ export interface QueuedPrompt {
   review?: boolean;
   options?: RequestOptions;
 }
-function readQueued(): Record<string, QueuedPrompt> {
+function readQueued(): Record<string, QueuedPrompt[]> {
   try {
     const parsed = JSON.parse(lsGet('capataz.queued') || '{}');
-    const out: Record<string, QueuedPrompt> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, QueuedPrompt>)) {
-      if (!isDraft(k) && v && typeof v.text === 'string' && v.text) out[k] = v;
+    const out: Record<string, QueuedPrompt[]> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, QueuedPrompt | QueuedPrompt[]>)) {
+      if (isDraft(k)) continue;
+      // The first version kept a single message per thread.
+      const list = (Array.isArray(v) ? v : [v]).filter((q) => q && typeof q.text === 'string' && q.text);
+      if (list.length) out[k] = list;
     }
     return out;
   } catch { return {}; }
 }
-/** Kept in this browser: a reload does not lose the message waiting behind a running request. */
-export const queuedPrompts = signal<Record<string, QueuedPrompt>>(readQueued());
+/** Kept in this browser: a reload does not lose the messages waiting behind a running request. */
+export const queuedPrompts = signal<Record<string, QueuedPrompt[]>>(readQueued());
 effect(() => { lsSet('capataz.queued', JSON.stringify(queuedPrompts.value)); });
 export function queuePrompt(k: string, item: QueuedPrompt) {
-  queuedPrompts.value = { ...queuedPrompts.value, [k]: item };
+  queuedPrompts.value = { ...queuedPrompts.value, [k]: [...(queuedPrompts.value[k] ?? []), item] };
 }
-export function clearQueuedPrompt(k: string) {
+export function removeQueuedPrompt(k: string, index: number) {
+  const list = queuedPrompts.value[k];
+  if (!list || index < 0 || index >= list.length) return;
+  const { [k]: _, ...rest } = queuedPrompts.value;
+  const next = list.filter((_q, i) => i !== index);
+  queuedPrompts.value = next.length ? { ...rest, [k]: next } : rest;
+}
+export function clearQueuedPrompts(k: string) {
   if (!queuedPrompts.value[k]) return;
   const { [k]: _, ...rest } = queuedPrompts.value;
   queuedPrompts.value = rest;
+}
+
+/** The queue of the thread is being sent (one message at a time). */
+export const autoSending = signal<Record<string, boolean>>({});
+function setAutoSending(k: string, on: boolean) {
+  if (!!autoSending.value[k] === on) return;
+  const { [k]: _, ...rest } = autoSending.value;
+  autoSending.value = on ? { ...rest, [k]: true } : rest;
+}
+
+/** Send error to show in the pane of a thread (the text stays in the draft). */
+export const paneErrors = signal<Record<string, string>>({});
+export function setPaneError(k: string, text: string) {
+  if (!text) {
+    if (paneErrors.value[k] === undefined) return;
+    const { [k]: _, ...rest } = paneErrors.value;
+    paneErrors.value = rest;
+    return;
+  }
+  paneErrors.value = { ...paneErrors.value, [k]: text };
 }
 
 export const CMDS = [
@@ -1186,7 +1253,9 @@ export async function sendPrompt(
   workerOverride?: WorkerChoice,
   review?: boolean,
   options?: RequestOptions,
+  keepDraft = false,
 ): Promise<void> {
+  const draftAtStart = getDraftText(key);
   const thread = threadOfKey(key);
   const last = thread ? liveSummary(thread.last) : null;
   if (last && !last.isTerminal) throw new Error('Há um pedido rodando nesta sessão. Use /cancelar para interromper.');
@@ -1204,6 +1273,7 @@ export async function sendPrompt(
   const body: Record<string, unknown> = { prompt: text };
   if (mode !== 'auto') body.question = read;
   if (draftChat) body.chat = true;
+  else if (!canContinue(last) && drafts.value[key]?.workspaceId && drafts.value[key]?.defaultMode === 'code') body.chat = false;
   if (review) body.review = true;
   // A race does not plan: it takes neither a plan nor "plan only".
   const race = !read && opts.race && opts.race >= 2 && plan !== 'plan-only' && plan !== 'plan' ? opts.race : 0;
@@ -1221,24 +1291,38 @@ export async function sendPrompt(
   if (worker !== 'auto') body.allowedWorkers = [worker];
   if (last && canContinue(last)) {
     body.continuesFrom = last.id;
+    // After a failure the commands may have been fixed: the current ones of the project count.
+    if (!read && (last.status === 'failed' || last.status === 'cancelled') && last.repoPath) {
+      const info = await ensureProject(last.repoPath);
+      if (info?.testCommand) body.testCommand = info.testCommand;
+      if (info?.buildCommand) body.buildCommand = info.buildCommand;
+    }
   } else {
     const draft = drafts.value[key];
     const path = thread ? thread.last.repoPath : draft?.projectPath;
     const workspaceId = draft?.workspaceId ?? null;
-    if (!path) throw new Error(workspaceId ? 'Este projeto não tem repositório git vinculado. Vincule uma pasta nas configurações do projeto.' : 'Escolha o projeto desta sessão.');
-    const info = (await ensureProject(path)) ?? null;
-    if (!info) throw new Error('Não consegui ler o projeto.');
-    if (!info.isRepo) throw new Error('Esta pasta não é um repositório git.');
-    body.repoPath = info.path;
-    if (workspaceId) body.workspaceId = workspaceId;
-    if (draft?.baseRef) body.baseRef = draft.baseRef;
-    if (!read && info.testCommand) body.testCommand = info.testCommand;
-    if (!read && info.buildCommand) body.buildCommand = info.buildCommand;
+    if (!path && draftChat && workspaceId) {
+      // A chat without a folder is plain conversation: it needs no repository.
+      body.workspaceId = workspaceId;
+    } else {
+      if (!path) throw new Error(workspaceId ? 'Este projeto não tem repositório git vinculado. Vincule uma pasta nas configurações do projeto.' : 'Escolha o projeto desta sessão.');
+      const info = (await ensureProject(path)) ?? null;
+      if (!info) throw new Error('Não consegui ler o projeto.');
+      if (!info.isRepo) throw new Error('Esta pasta não é um repositório git.');
+      body.repoPath = info.path;
+      if (workspaceId) body.workspaceId = workspaceId;
+      if (draft?.baseRef) body.baseRef = draft.baseRef;
+      if (!read && info.testCommand) body.testCommand = info.testCommand;
+      if (!read && info.buildCommand) body.buildCommand = info.buildCommand;
+    }
   }
   const s = await postJson<JobState>('/jobs', body);
+  // Known as running from now on: if it is already over in the next list, that still counts as a transition.
+  prevTerminal.set(s.id, s.isTerminal);
   extra.value = { ...extra.value, [s.id]: summaryOf(s) };
   patchJob(s.id, (d) => ({ ...d, j: s }));
-  setDraftText(key, '');
+  // The draft is cleared only if it is still what was sent: what the user typed meanwhile is kept.
+  if (!keepDraft && getDraftText(key) === draftAtStart) setDraftText(key, '');
   await refreshJobs();
   const root = threadOfJob.value.get(s.id)?.rootId ?? s.id;
   replaceKey(key, root);
