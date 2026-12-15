@@ -121,4 +121,63 @@ public class GeminiFreeGuardrailTests
         Assert.NotNull(requestedUri);
         Assert.Contains("gemini-4-hydrogen", requestedUri!.ToString());
     }
+
+    [Fact]
+    public async Task GenerateAsync_fails_over_to_next_free_model_on_429()
+    {
+        var tried = new List<string>();
+        var handler = new CountingHandler(req =>
+        {
+            var uri = req.RequestUri!.ToString();
+            tried.Add(uri);
+            if (uri.Contains("gemini-4-hydrogen"))
+                return Json(HttpStatusCode.TooManyRequests, """{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details."}}""");
+            return Json(HttpStatusCode.OK, OkBody);
+        });
+
+        var response = await Client(handler).GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None, model: "gemini-4-hydrogen");
+
+        Assert.Null(response.Error);
+        Assert.Equal("hello", response.Content);
+        Assert.Equal(2, tried.Count);
+        Assert.Contains("gemini-4-hydrogen", tried[0]);
+        Assert.Contains("gemini-3.8-flash", tried[1]);
+    }
+
+    [Fact]
+    public async Task GeminiWorker_blocks_paid_model_and_fails_over_on_429_when_FreeTierOnly_is_true()
+    {
+        var tried = new List<string>();
+        var handler = new CountingHandler(req =>
+        {
+            var uri = req.RequestUri!.ToString();
+            tried.Add(uri);
+            if (uri.Contains("gemini-4-hydrogen"))
+                return Json(HttpStatusCode.TooManyRequests, """{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details."}}""");
+            return Json(HttpStatusCode.OK, OkBody);
+        });
+        var options = new CapatazOptions
+        {
+            Gemini = new GeminiOptions
+            {
+                Enabled = true,
+                FreeTierOnly = true,
+                Model = "gemini-4-hydrogen",
+            },
+        };
+        var worker = new GeminiWorker(Options.Create(options), new HttpClient(handler), environment: _ => "test-key");
+
+        var blocked = await worker.RunAsync(".", "hi", TimeSpan.FromSeconds(5), _ => ValueTask.CompletedTask, CancellationToken.None,
+            new WorkerSettings(Model: "gemini-4-carbon"));
+        Assert.NotEqual(0, blocked.ExitCode);
+        Assert.Contains("FreeTierOnly", blocked.FailureReason);
+        Assert.Empty(tried);
+
+        var ok = await worker.RunAsync(".", "hi", TimeSpan.FromSeconds(5), _ => ValueTask.CompletedTask, CancellationToken.None);
+        Assert.Equal(0, ok.ExitCode);
+        Assert.Equal("hello", ok.FinalMessage);
+        Assert.Equal(2, tried.Count);
+        Assert.Contains("gemini-4-hydrogen", tried[0]);
+        Assert.Contains("gemini-3.8-flash", tried[1]);
+    }
 }

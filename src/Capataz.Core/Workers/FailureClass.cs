@@ -169,10 +169,10 @@ public static partial class FailureClassifier
             || (status is "429" && reason.Contains("enforced_spend_limit", StringComparison.OrdinalIgnoreCase)
                 && ParseRetryAfter(reason) is null))
             return FailureClass.QuotaExhausted;
-        if (status is "401" or "402" or "403" || Has(reason, AuthOrBilling) || ModelNotAvailable().IsMatch(reason))
-            return FailureClass.ProviderAuthOrBilling;
         if (status is "429" || reason.Contains("rate limit", StringComparison.OrdinalIgnoreCase))
             return FailureClass.RateLimited;
+        if (status is "401" or "402" or "403" || Has(reason, AuthOrBilling) || ModelNotAvailable().IsMatch(reason))
+            return FailureClass.ProviderAuthOrBilling;
         if (status is not null || timedOut || Has(reason, Transient)
             || Starts(reason, "worker timed out") || Starts(reason, "worker error:") || Starts(reason, "gemini worker error:"))
             return FailureClass.TransientInfra;

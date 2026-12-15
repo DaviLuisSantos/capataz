@@ -119,19 +119,82 @@ public sealed class GeminiClient(
             return new GeminiResponse(null, null, null, ElapsedMs(started), [],
                 $"gemini model '{effectiveModel}' is blocked while Gemini:FreeTierOnly is enabled");
 
+        var candidates = BuildCandidates(effectiveModel, o, !string.IsNullOrWhiteSpace(jsonSchema) || googleSearch);
         var estimatedInputTokens = Math.Max(1, prompt.Length / 4);
-        if (o.FreeTierOnly && freeQuota is not null)
-        {
-            var gate = freeQuota.CanAccept("gemini", effectiveModel, estimatedInputTokens);
-            if (!gate.Allowed)
-                return new GeminiResponse(null, null, null, ElapsedMs(started), [],
-                    $"gemini free quota blocked: {gate.Reason ?? "quota unavailable"}", RateLimited: true);
-        }
-
         var effectiveTimeout = timeout > TimeSpan.Zero
             ? timeout
             : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
 
+        GeminiResponse? lastFailure = null;
+        foreach (var candidate in candidates)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (o.FreeTierOnly && freeQuota is not null)
+            {
+                var gate = freeQuota.CanAccept("gemini", candidate, estimatedInputTokens);
+                if (!gate.Allowed)
+                {
+                    lastFailure = new GeminiResponse(null, null, null, ElapsedMs(started), [],
+                        $"gemini free quota blocked: {gate.Reason ?? "quota unavailable"}", RateLimited: true);
+                    continue;
+                }
+            }
+
+            var remaining = effectiveTimeout - _time.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero)
+                return lastFailure ?? new GeminiResponse(null, null, null, ElapsedMs(started), [],
+                    $"gemini timed out after {(int)effectiveTimeout.TotalSeconds}s");
+
+            var attempt = await SendSingleAsync(
+                baseUrl, apiKey, o, candidate, prompt, jsonSchema, googleSearch, thinkingLevel,
+                estimatedInputTokens, remaining, started, ct).ConfigureAwait(false);
+
+            if (attempt.Error is null)
+                return attempt;
+
+            lastFailure = attempt;
+            if (!o.FreeTierOnly || !attempt.RateLimited || ct.IsCancellationRequested)
+                return attempt;
+        }
+
+        return lastFailure ?? new GeminiResponse(null, null, null, ElapsedMs(started), [],
+            "gemini: no free model available", RateLimited: true);
+    }
+
+    private static List<string> BuildCandidates(string primary, GeminiOptions o, bool needsStructuredOrSearch)
+    {
+        var list = new List<string> { primary };
+        if (!o.FreeTierOnly || o.FreeModels is not { Count: > 0 })
+            return list;
+
+        var seen = new HashSet<string>(list, StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in o.FreeModels)
+        {
+            var m = Clean(raw);
+            if (m is null || !seen.Add(m))
+                continue;
+            if (needsStructuredOrSearch && m.StartsWith("gemma", StringComparison.OrdinalIgnoreCase))
+                continue;
+            list.Add(m);
+        }
+        return list;
+    }
+
+    private async Task<GeminiResponse> SendSingleAsync(
+        string baseUrl,
+        string apiKey,
+        GeminiOptions o,
+        string effectiveModel,
+        string prompt,
+        string? jsonSchema,
+        bool googleSearch,
+        string? thinkingLevel,
+        int estimatedInputTokens,
+        TimeSpan effectiveTimeout,
+        long started,
+        CancellationToken ct)
+    {
         try
         {
             var payload = new Dictionary<string, object?>
@@ -188,7 +251,10 @@ public sealed class GeminiClient(
                 var daily = rateLimited && IsDailyQuotaError(body, errMsg);
                 freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, rateLimited, daily,
                     cooldownSeconds: rateLimited && !daily ? 60 : null);
-                return new GeminiResponse(null, null, null, elapsed, [], $"gemini HTTP {(int)resp.StatusCode}: {errMsg}",
+                var hint = rateLimited && !daily && !WorkerFailures.SaysShortLimit(errMsg)
+                    ? " (per minute rate limit)"
+                    : "";
+                return new GeminiResponse(null, null, null, elapsed, [], $"gemini HTTP {(int)resp.StatusCode}: {errMsg}{hint}",
                     RateLimited: rateLimited, DailyQuotaExhausted: daily);
             }
 
@@ -209,7 +275,7 @@ public sealed class GeminiClient(
         }
     }
 
-    private static bool IsDailyQuotaError(string? body, string? errMsg)
+    internal static bool IsDailyQuotaError(string? body, string? errMsg)
     {
         foreach (var marker in new[] { "per day", "RequestsPerDay", "RPD", "daily", "GenerateRequestsPerDay" })
         {
@@ -369,7 +435,32 @@ public sealed class GeminiClient(
         if (err.ValueKind == JsonValueKind.Object
             && err.TryGetProperty("message", out var msg)
             && msg.ValueKind == JsonValueKind.String)
-            return msg.GetString();
+        {
+            var baseMsg = msg.GetString();
+            if (string.IsNullOrWhiteSpace(baseMsg))
+                return baseMsg;
+            if (err.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Array)
+            {
+                var extras = new List<string>();
+                foreach (var detail in details.EnumerateArray())
+                {
+                    if (detail.ValueKind != JsonValueKind.Object) continue;
+                    if (detail.TryGetProperty("retryDelay", out var rd) && rd.ValueKind == JsonValueKind.String && rd.GetString() is { Length: > 0 } delay)
+                        extras.Add($"retry in {delay}");
+                    if (detail.TryGetProperty("violations", out var viols) && viols.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var v in viols.EnumerateArray())
+                        {
+                            if (v.ValueKind == JsonValueKind.Object && v.TryGetProperty("quotaId", out var qid) && qid.ValueKind == JsonValueKind.String && qid.GetString() is { Length: > 0 } id)
+                                extras.Add(id);
+                        }
+                    }
+                }
+                if (extras.Count > 0)
+                    return $"{baseMsg} [{string.Join(", ", extras.Distinct(StringComparer.Ordinal))}]";
+            }
+            return baseMsg;
+        }
         return null;
     }
 
