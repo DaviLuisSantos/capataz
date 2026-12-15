@@ -77,6 +77,26 @@ public sealed class StatusClient : IDisposable
         }
     }
 
+    /// <summary>Whether the config files were edited after the server started; false when it cannot tell.</summary>
+    public async Task<bool> IsConfigRestartPendingAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(3));
+            using var response = await _http.GetAsync("health", cts.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return false;
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("configPendingRestart", out var pending) && pending.ValueKind == JsonValueKind.True;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return false;
+        }
+    }
+
     /// <summary>The newest <paramref name="limit"/> jobs; null when the server is not reachable or answered badly.</summary>
     public async Task<IReadOnlyList<JobSnapshot>?> TryListJobsAsync(int limit, CancellationToken ct)
     {
@@ -99,12 +119,20 @@ public sealed class StatusClient : IDisposable
     /// POST /admin/update: asks the server to publish its checkout and restart itself (it waits for the running jobs
     /// first). Null on success; otherwise one readable line with the reason.
     /// </summary>
-    public async Task<string?> TryUpdateAsync(bool whenIdle, CancellationToken ct)
+    public Task<string?> TryUpdateAsync(bool whenIdle, CancellationToken ct) => TryPostAsync("admin/update", whenIdle, ct);
+
+    /// <summary>
+    /// POST /config/apply: asks the server to restart itself so it reads the edited config. Null on success; otherwise
+    /// one readable line with the reason.
+    /// </summary>
+    public Task<string?> TryRestartAsync(bool whenIdle, CancellationToken ct) => TryPostAsync("config/apply", whenIdle, ct);
+
+    private async Task<string?> TryPostAsync(string path, bool whenIdle, CancellationToken ct)
     {
         try
         {
             using var response = await _http
-                .PostAsync($"admin/update?whenIdle={(whenIdle ? "true" : "false")}", null, ct)
+                .PostAsync($"{path}?whenIdle={(whenIdle ? "true" : "false")}", null, ct)
                 .ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
                 return null;

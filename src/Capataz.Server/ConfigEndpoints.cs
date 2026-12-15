@@ -19,6 +19,31 @@ public sealed class ConfigState
         get => _pendingRestart;
         set => _pendingRestart = value;
     }
+
+    /// <summary><see cref="PendingRestart"/>, or a config file edited by hand: its content is no longer what the server started with.</summary>
+    public bool IsRestartPending(LayerSnapshot startup, DataPaths paths) =>
+        PendingRestart
+        || Differs(Path.Combine(paths.Root, LayeredConfig.MachineFileName), startup.Machine)
+        || (startup.BaseSource.FilePath is { } file && Differs(file, startup.Base));
+
+    /// <summary>Compares the content, not the timestamp: a file saved again without changes needs no restart.</summary>
+    private static bool Differs(string path, JsonObject startup)
+    {
+        try
+        {
+            return !JsonNode.DeepEquals(ConfigFileWriter.ReadLayer(path), startup);
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or ArgumentException)
+        {
+            // The server started with a readable file, so a broken one (ArgumentException: a repeated key) was edited since.
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Locked for a moment by whoever is saving it: the next call tells.
+            return false;
+        }
+    }
 }
 
 /// <summary>The view of <see cref="ConfigView"/> after a save of the base, with the git diff of the file.</summary>
@@ -48,12 +73,18 @@ public static class ConfigEndpoints
         return app;
     }
 
-    private static IResult Apply(HttpContext context, ServerRestart restart, ConfigState state, bool whenIdle = true)
+    private static IResult Apply(
+        HttpContext context, ServerRestart restart, ConfigState state, LayerSnapshot startup, DataPaths paths, bool whenIdle = true)
     {
         if (!IsLocal(context))
             return Forbidden();
         if (IsCrossSite(context))
             return CrossSiteForbidden();
+
+        // This server stops once the replacement is launched, so a file that fails its startup would leave none running.
+        if (StartupProblem(startup, paths) is { } problem)
+            return Results.Problem(
+                statusCode: StatusCodes.Status409Conflict, title: "O servidor não foi reiniciado: a configuração é inválida.", detail: problem);
 
         var result = restart.Request(whenIdle);
         // Only a started replacement makes the pending edits take effect; on a failed launch this server keeps running with the old ones.
@@ -199,7 +230,7 @@ public static class ConfigEndpoints
             current.BaseSource.Origin,
             current.BaseSource.Error,
             IsBaseDirty(current.BaseSource),
-            state.PendingRestart,
+            state.IsRestartPending(startup, paths),
             paths.Root,
             MachinePath(paths));
 
@@ -243,6 +274,14 @@ public static class ConfigEndpoints
         if (errors.Count > 0)
             return errors;
 
+        if (BindProblem(merged) is { } message)
+            errors[FieldOf(message)] = [message];
+        return errors;
+    }
+
+    /// <summary>Why the merged layers do not bind to <see cref="CapatazOptions"/>; null when they do.</summary>
+    private static string? BindProblem(JsonObject merged)
+    {
         try
         {
             using var stream = new MemoryStream(Encoding.UTF8.GetBytes(merged.ToJsonString()));
@@ -251,12 +290,40 @@ public static class ConfigEndpoints
             var options = new CapatazOptions();
             section.Bind(options);
             ConfiguredLists.Apply(options, section);
+            return null;
         }
         catch (InvalidOperationException ex)
         {
-            errors[FieldOf(ex.Message)] = [ex.Message];
+            return ex.Message;
         }
-        return errors;
+    }
+
+    /// <summary>
+    /// Why a server started with the files as they are now would fail: the machine file does not parse, or a value does not
+    /// fit its option. Null when it would start. An unreadable base is not a problem: startup falls back to the embedded copy.
+    /// </summary>
+    private static string? StartupProblem(LayerSnapshot startup, DataPaths paths)
+    {
+        var path = MachinePath(paths);
+        try
+        {
+            ConfigFileWriter.ReadLayer(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
+        {
+            return $"{path}: {ex.Message}";
+        }
+        try
+        {
+            var current = Current(startup, paths);
+            var merged = ConfigLayers.Merge(ConfigLayers.Merge(current.Base, current.Detected), current.Machine);
+            return BindProblem(merged) is { } problem ? $"{path}: {problem}" : null;
+        }
+        catch (ArgumentException ex)
+        {
+            // A key written twice parses, and only fails when the object is read.
+            return $"{path}: {ex.Message}";
+        }
     }
 
     /// <summary>The dotted path a binder error names ("... at 'Capataz:Lead:ExplorerTrialRate' ..."); "config" when it names none.</summary>

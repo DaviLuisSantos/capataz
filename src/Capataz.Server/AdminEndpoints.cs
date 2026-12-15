@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Reflection;
+using Capataz.Core;
 using Capataz.Core.Api;
+using Capataz.Core.Config;
+using Capataz.Core.Jobs;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Processes;
 
@@ -15,7 +18,7 @@ public static class AdminEndpoints
         return app;
     }
 
-    private static HealthInfo Health()
+    private static HealthInfo Health(JobRunnerHost jobs, ConfigState config, LayerSnapshot startup, DataPaths paths)
     {
         var asm = typeof(AdminEndpoints).Assembly;
         var version = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -40,7 +43,9 @@ public static class AdminEndpoints
             serverBytes + workersBytes,
             sysTotal,
             sysAvail,
-            workers);
+            workers,
+            jobs.Running,
+            config.IsRestartPending(startup, paths));
     }
 
     private static IResult Stop(IHostApplicationLifetime lifetime)

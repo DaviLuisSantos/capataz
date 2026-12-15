@@ -370,6 +370,13 @@ public sealed class CapatazClient : IDisposable
         await SendTextAsync(HttpMethod.Post, "admin/stop", null, ct).ConfigureAwait(false);
 
     /// <summary>
+    /// POST /config/apply: the server starts its replacement and stops, now or (<paramref name="whenIdle"/>) once no job
+    /// runs. Returns status and runningJobs.
+    /// </summary>
+    public Task<JsonElement> RestartAsync(bool whenIdle, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Post, $"config/apply?whenIdle={(whenIdle ? "true" : "false")}", null, ct);
+
+    /// <summary>
     /// POST /admin/update: starts the detached updater. With <paramref name="whenIdle"/> it starts only when no job is
     /// running (otherwise the server answers "waiting" and starts it later). Returns status and runningJobs.
     /// </summary>
