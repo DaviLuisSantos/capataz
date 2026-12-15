@@ -22,7 +22,10 @@
     "Gemini": {
       "Enabled": true,
       "FreeTierOnly": true,
-      "RouterModel": "gemini-3.5-flash-lite"
+      "RouterModel": "gemini-3.5-flash-lite",
+      "CriticModel": "gemini-3.6-flash",
+      "ResearchModel": "gemini-3.6-flash",
+      "FreeLimits": { "gemini-4-hydrogen": { "RequestsPerDay": 20 } }
     },
     "Ollama": { "Enabled": true },
     "Antigravity": {

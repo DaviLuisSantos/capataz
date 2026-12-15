@@ -174,6 +174,10 @@ public sealed class GeminiClient(
             return list;
 
         var seen = new HashSet<string>(list, StringComparer.OrdinalIgnoreCase);
+        // The main model plans and has the smallest free allowance (20 a day for Hydrogen): a router, critic or research
+        // call that fails on its own model must not spend it.
+        if (Clean(o.Model) is { } main)
+            seen.Add(main);
         foreach (var raw in o.FreeModels)
         {
             var m = Clean(raw);
