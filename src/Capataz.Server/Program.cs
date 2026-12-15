@@ -119,6 +119,9 @@ if (app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>
     return 1;
 }
 
+if (await Capataz.Core.Git.GitVersionCheck.CheckAsync(app.Services.GetRequiredService<Capataz.Core.Git.GitClient>()) is { } oldGit)
+    app.Logger.LogError("{Problem}", oldGit);
+
 if (configLayers.BaseSource.Error is { } baseError)
     app.Logger.LogWarning("Base config ({Origin}): {Error}", configLayers.BaseSource.Origin, baseError);
 
