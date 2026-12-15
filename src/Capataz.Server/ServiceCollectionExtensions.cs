@@ -40,6 +40,7 @@ public static class ServiceCollectionExtensions
             o.UseSqlite($"Data Source={sp.GetRequiredService<DataPaths>().DatabasePath}"));
 
         services.AddSingleton<TaskEventHub>();
+        services.AddSingleton<ToolCallRecorder>();
         services.AddSingleton<RateLimitTelemetry>();
         // One warm `codex app-server` for the workers and the quota reading; absent unless configured.
         services.AddSingleton<CodexAppServerClient>(sp =>
@@ -303,7 +304,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IWorkerHealth>(),
             sp.GetRequiredService<ProcessSlots>(),
             sp.GetRequiredService<TaskEventHub>(),
-            sp.GetRequiredService<IWorkerCatalog>()));
+            sp.GetRequiredService<IWorkerCatalog>(),
+            recorder: sp.GetRequiredService<ToolCallRecorder>()));
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>(sp => new JobVerifier(
             sp.GetRequiredService<Verifier>(),
@@ -348,7 +350,8 @@ public static class ServiceCollectionExtensions
             sp.GetService<IBudgetGuard>(),
             sp.GetService<SharedWorktreePool>(),
             sp.GetService<ProcessSlots>(),
-            sp.GetService<IWorkspaceStore>()));
+            sp.GetService<IWorkspaceStore>(),
+            recorder: sp.GetRequiredService<ToolCallRecorder>()));
         services.AddSingleton<GitSyncer>();
         services.AddSingleton(sp => new DiffCritic(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
@@ -435,7 +438,8 @@ public static class ServiceCollectionExtensions
                     return extraLeads.GetOrAdd(providerName, n => CreateLead(opts, n, telemetry, gemini, openRouter, workers));
                 },
                 sp.GetService<IWebResearcher>(),
-                sp.GetService<IWorkerHealth>());
+                sp.GetService<IWorkerHealth>(),
+                recorder: sp.GetRequiredService<ToolCallRecorder>());
         });
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<JobAdmission>();

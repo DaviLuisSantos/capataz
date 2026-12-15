@@ -33,7 +33,8 @@ public sealed class TaskOrchestrator(
     SharedWorktreePool? sharedWorktrees = null,
     IWorkerHealth? health = null,
     IOptions<CapatazOptions>? options = null,
-    WorkerSteeringRegistry? steeringRegistry = null)
+    WorkerSteeringRegistry? steeringRegistry = null,
+    ToolCallRecorder? recorder = null)
 {
     /// <summary>Shortest time limit a run restarted by a correction gets, even when the task's limit is almost used up.</summary>
     private static readonly TimeSpan MinRestartLimit = TimeSpan.FromSeconds(30);
@@ -196,6 +197,8 @@ public sealed class TaskOrchestrator(
             {
                 using var runCts = CancellationTokenSource.CreateLinkedTokenSource(stuckCts.Token);
                 var prompt = steering is null ? state.Prompt : WorkerSteering.WithCorrections(state.Prompt, steering.BeginRun(runCts));
+                // One recorded run per execution of the worker, restarts included; Dispose closes what stayed running.
+                using var calls = recorder?.Begin(state.JobId, taskId, state.SubtaskId, ToolCallSource.Worker, worker.Name);
                 try
                 {
                     result = await worker.RunAsync(
@@ -208,6 +211,8 @@ public sealed class TaskOrchestrator(
                             PublishOutput(state, EventTypes.WorkerOutput, line);
                             // Live quota/rate-limit signals (Claude api_retry, Codex rate limits) open the circuit before the run ends.
                             QuotaSignalParser.Report(health, worker.Name, state.Model, line.Text);
+                            if (line.Stream == OutputStream.StdOut)
+                                calls?.Feed(line.Text);
                             string? tripped = null;
                             if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
                             {

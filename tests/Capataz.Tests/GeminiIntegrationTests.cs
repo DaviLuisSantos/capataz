@@ -272,6 +272,59 @@ public sealed class GeminiIntegrationTests
         Assert.Equal(FailureClass.TransientInfra, FailureClassifier.Classify(network.FailureReason).Class);
     }
 
+    [Fact]
+    public async Task GeminiWorker_gives_every_call_an_id_and_ends_it_after_the_tool_ran_without_touching_the_stuck_detector()
+    {
+        using var dir = new TempDir("capataz-gemini-calls");
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "a.txt"), "x");
+        var opts = Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } });
+        var step = 0;
+        var http = new HttpClient(new StubHttpMessageHandler((_, _) =>
+        {
+            var json = step++ == 0
+                ? """{"candidates":[{"content":{"parts":[{"functionCall":{"name":"read_file","args":{"path":"a.txt"}}},{"functionCall":{"name":"read_file","args":{"path":"missing.txt"}}}]}}]}"""
+                : """{"candidates":[{"content":{"parts":[{"text":"done"}]}}]}""";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            });
+        }));
+        var lines = new List<string>();
+
+        var result = await new GeminiWorker(opts, http, environment: _ => "key")
+            .RunAsync(dir.Path, "go", TimeSpan.FromSeconds(10), l => { lines.Add(l.Text); return ValueTask.CompletedTask; }, CancellationToken.None);
+
+        Assert.Equal(0, result.ExitCode);
+        var docs = lines.Select(l => JsonDocument.Parse(l).RootElement).ToList();
+        var starts = docs.Where(d => d.GetProperty("type").GetString() == "tool_call").ToList();
+        var ends = docs.Where(d => d.GetProperty("type").GetString() == "tool_call_update").ToList();
+        Assert.Equal(2, starts.Count);
+        Assert.Equal(2, ends.Count);
+        Assert.NotEqual(starts[0].GetProperty("callId").GetString(), starts[1].GetProperty("callId").GetString());
+        Assert.Equal(starts[0].GetProperty("callId").GetString(), ends[0].GetProperty("callId").GetString());
+        Assert.Equal("completed", ends[0].GetProperty("status").GetString());
+        Assert.Equal("failed", ends[1].GetProperty("status").GetString());
+        // The end lines are not tool calls for the activity parser, so the stuck detector sees what it saw before.
+        var parser = new WorkerActivityParser();
+        Assert.Equal(2, lines.Count(l => parser.Feed(l) is not null));
+    }
+
+    [Theory]
+    [InlineData("exit=0\nok", "completed", 0, null)]
+    [InlineData("exit=2\nboom", "failed", 2, "exit 2")]
+    [InlineData("Tool error: nope\nmore", "failed", null, "Tool error: nope")]
+    [InlineData("1: line", "completed", null, null)]
+    public void EndLine_reads_the_outcome_from_the_tool_text(string result, string status, int? exit, string? error)
+    {
+        var root = JsonDocument.Parse(GeminiWorker.EndLine("g0-0", result)).RootElement;
+
+        Assert.Equal("tool_call_update", root.GetProperty("type").GetString());
+        Assert.Equal("g0-0", root.GetProperty("callId").GetString());
+        Assert.Equal(status, root.GetProperty("status").GetString());
+        Assert.Equal(exit, root.GetProperty("exitCode").ValueKind == JsonValueKind.Null ? null : root.GetProperty("exitCode").GetInt32());
+        Assert.Equal(error, root.GetProperty("error").GetString());
+    }
+
     // ---- GeminiLead, ModelPolicy & Stats -------------------------------------------------------------------
 
     [Theory]

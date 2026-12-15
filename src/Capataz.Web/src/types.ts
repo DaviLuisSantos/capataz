@@ -388,15 +388,6 @@ export interface JobEvent {
   payload: Record<string, any>;
 }
 
-/** What a worker is doing right now (`worker.activity`, live only). */
-export interface WorkerActivity {
-  step?: number | null;
-  tool: string;
-  target?: string | null;
-  scope?: string | null;
-  description?: string | null;
-}
-
 /** A piece of the answer of a question as it is written (`answer.delta`, live only). `reset` discards the draft. */
 export interface AnswerDelta {
   text: string;
@@ -656,4 +647,29 @@ export interface JobSummary {
   behind?: RemoteBehind | null;
   discarded?: boolean;
   workspaceId?: string | null;
+}
+
+export type ToolCallKind = 'read' | 'search' | 'edit' | 'command' | 'web' | 'other';
+export type ToolCallState = 'running' | 'ok' | 'error' | 'unknown';
+export type ToolCallSource = 'worker' | 'repair' | 'lead' | 'answer';
+
+/** One action of a worker (`tool.call` over SSE, `GET /jobs/{id}/activity` over HTTP). `unknown` = ended without a reported result. */
+export interface ToolCall {
+  id: string;
+  seq: number;
+  taskId: string;
+  subtaskId?: string | null;
+  source: ToolCallSource;
+  worker?: string | null;
+  kind: ToolCallKind;
+  tool: string;
+  target?: string | null;
+  scope?: string | null;
+  description?: string | null;
+  state: ToolCallState;
+  at: string;
+  endedAt?: string | null;
+  durationMs?: number | null;
+  exitCode?: number | null;
+  error?: string | null;
 }

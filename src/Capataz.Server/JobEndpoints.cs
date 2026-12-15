@@ -23,6 +23,7 @@ public static class JobEndpoints
         jobs.MapGet("", ListAsync);
         jobs.MapGet("/{id}", GetAsync);
         jobs.MapGet("/{id}/events", StreamEventsAsync);
+        jobs.MapGet("/{id}/activity", ActivityAsync);
         jobs.MapPost("/{id}/cancel", CancelAsync);
         jobs.MapPost("/{id}/resume", ResumeAsync);
         jobs.MapPost("/{id}/execute", ExecutePlanAsync);
@@ -228,6 +229,13 @@ public static class JobEndpoints
             return Results.ValidationProblem(ex.Errors);
         }
     }
+
+    /// <summary>The tool calls of a job, in order of start (the 1000 most recent); 404 for an unknown job.</summary>
+    private static async Task<IResult> ActivityAsync(
+        string id, IEventStore store, ToolCallRecorder recorder, DataPaths paths, CancellationToken ct) =>
+        await JobActivityReader.ReadAsync(id, store, recorder, paths, ct) is { } r
+            ? Results.Json(r, CapatazJson.Options)
+            : JobNotFound(id);
 
     private static async Task<IResult> GetAsync(string id, JobService service, CancellationToken ct) =>
         await service.GetAsync(id, ct) is { } state ? Results.Ok(state) : JobNotFound(id);

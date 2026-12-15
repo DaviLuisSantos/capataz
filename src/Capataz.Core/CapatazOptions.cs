@@ -1459,6 +1459,8 @@ public sealed class DataPaths
 
     public string WorkerLog(string taskId) => Path.Combine(LogsDirectory, $"{taskId}.jsonl");
     public string WorkerStderrLog(string taskId) => Path.Combine(LogsDirectory, $"{taskId}.stderr.log");
+    /// <summary>The tool calls of a job (the key is the job id, or the task id for a task without a job).</summary>
+    public string ActivityLog(string jobId) => Path.Combine(LogsDirectory, $"{jobId}.activity.jsonl");
     public string TaskWorktree(string taskId) => Path.Combine(WorktreesDirectory, taskId);
     public string VerifyWorktree(string taskId) => Path.Combine(VerifyDirectory, taskId);
 

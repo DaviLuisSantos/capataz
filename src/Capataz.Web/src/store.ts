@@ -1,5 +1,10 @@
 import { computed, effect, signal } from '@preact/signals';
 import { api, getJson, postJson, sendJson } from './api';
+import {
+  applyPending, clearLive, emptyPending, isCheckEvent, isPendingEmpty, jobKey, mergeCalls, mergeEvents, mergeMarks, parseDetail,
+  parseView, startsRun,
+} from './activity';
+import type { ActivityDetail, ActivityView, HistoryState, Pending } from './activity';
 import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import {
@@ -8,8 +13,8 @@ import {
   workspaceHubId,
 } from './workspaces';
 import type {
-  AnswerDelta, AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, ThemeName, Thread, WorkerActivity, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
-  RemoteBehind, ProjectGroup, RequestOptions,
+  AnswerDelta, AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, ThemeName, Thread, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
+  RemoteBehind, ProjectGroup, RequestOptions, ToolCall,
 } from './types';
 
 // ---------------------------------------------------------------- small persistence helpers
@@ -34,10 +39,10 @@ export const SETTINGS_HASH = '#/config';
 export const settingsOpen = signal(location.hash === SETTINGS_HASH);
 export { workspaceHubId, WORKSPACE_HASH_PREFIX } from './workspaces';
 export const paletteOpen = signal(false);
-export const activeDiff = signal<{ key: string; id: string } | null>(null);
+export const activeDiff = signal<{ key: string; id: string; file?: string } | null>(null);
 
-export function openDiff(key: string, id: string) {
-  activeDiff.value = { key, id };
+export function openDiff(key: string, id: string, file?: string) {
+  activeDiff.value = file ? { key, id, file } : { key, id };
 }
 
 export function closeDiff() {
@@ -118,13 +123,30 @@ export async function loadWorkers() {
 export interface JobData {
   j: JobState | null;
   events: JobEvent[];
-  log: LogLine[];
-  /** Latest live activity of each running subtask. */
-  activity: Record<string, WorkerActivity>;
   /** Answer of a question as it is written (`answer.delta`, live only); the final answer replaces it. */
   draft: string;
+  /** Worker actions per `jobKey` (`subtaskId ?? 'job'`), in order of start. */
+  calls: Record<string, ToolCall[]>;
+  /** Live test output per `jobKey` (last 200 lines); feeds only the last test run of that key. */
+  live: Record<string, string[]>;
+  /** Raw worker output for the Console (last 2000 lines). */
+  raw: LogLine[];
+  /** Milestones of the durable events (no test cards: those come from `checkRuns`). */
+  marks: LogLine[];
+  /** Whether the durable history of a finished request was read (`loadHistory`). */
+  history: HistoryState;
+  /** The actions were rebuilt from the raw log: their times are those of the start of the worker. */
+  approximate?: boolean;
+  /** Only the most recent actions came from the server. */
+  truncated?: boolean;
 }
 export const jobData = signal<Record<string, JobData>>({});
+
+// ---------------------------------------------------------------- activity preferences
+export const activityDetail = signal<ActivityDetail>(parseDetail(lsGet('capataz.activityDetail')));
+export const activityView = signal<ActivityView>(parseView(lsGet('capataz.activityView')));
+export function setActivityDetail(v: ActivityDetail) { activityDetail.value = v; lsSet('capataz.activityDetail', v); }
+export function setActivityView(v: ActivityView) { activityView.value = v; lsSet('capataz.activityView', v); }
 
 const allSummaries = computed(() => {
   const map = new Map<string, JobSummary>();
@@ -309,21 +331,119 @@ const TYPES = [
   'job.completed', 'job.failed', 'job.cancelled',
   'worker.started', 'worker.finished', 'changes.committed', 'verify.started', 'verify.finished',
   'task.completed', 'task.failed', 'task.cancelled',
-  'worker.output', 'verify.output', 'worker.activity', 'answer.delta',
+  'worker.output', 'verify.output', 'answer.delta', 'tool.call',
   'job.accepted', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro',
   'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started', 'subtask.steered',
 ];
 const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
-// Events after which a subtask's last activity is stale.
-const ACTIVITY_END = ['worker.started', 'worker.finished', 'task.completed', 'task.failed', 'task.cancelled', ...TERMINAL];
-const MAX_LOG = 400;
 
 interface Stream { es: EventSource | null; seen: Set<number>; timer: number | null; retry: number | null; fails: number; ended: boolean }
 const streams = new Map<string, Stream>();
 
+const newJobData = (): JobData => ({
+  j: null, events: [], draft: '', calls: {}, live: {}, raw: [], marks: [], history: 'none',
+});
+
 function patchJob(id: string, f: (d: JobData) => JobData) {
-  const cur = jobData.value[id] ?? { j: null, events: [], log: [], activity: {}, draft: '' };
+  const cur = jobData.value[id] ?? newJobData();
   jobData.value = { ...jobData.value, [id]: f(cur) };
+}
+
+// ---------------------------------------------------------------- live frames, applied once per frame
+interface Buffer { pending: Pending; raf: number | null; timer: number | null }
+const buffers = new Map<string, Buffer>();
+
+function bufferOf(id: string): Buffer {
+  let b = buffers.get(id);
+  if (!b) { b = { pending: emptyPending(), raf: null, timer: null }; buffers.set(id, b); }
+  return b;
+}
+
+/** Applies what was buffered for a job, now. */
+function flushFrames(id: string) {
+  const b = buffers.get(id);
+  if (!b) return;
+  if (b.raf !== null) { cancelAnimationFrame(b.raf); b.raf = null; }
+  if (b.timer !== null) { clearTimeout(b.timer); b.timer = null; }
+  const p = b.pending;
+  if (isPendingEmpty(p)) return;
+  b.pending = emptyPending();
+  patchJob(id, (d) => applyPending(d, p));
+}
+
+/** One redraw per animation frame; a hidden tab gets no frames, so it flushes on a 250 ms timer instead. */
+function scheduleFrames(id: string) {
+  const b = bufferOf(id);
+  if (b.raf !== null || b.timer !== null) return;
+  const hidden = typeof document !== 'undefined' && document.hidden;
+  if (!hidden && typeof requestAnimationFrame === 'function') b.raf = requestAnimationFrame(() => { b.raf = null; flushFrames(id); });
+  b.timer = window.setTimeout(() => { b.timer = null; flushFrames(id); }, 250);
+}
+
+/** Reads the actions of the request over HTTP and merges them with the ones already known (same id: the higher `seq` wins). */
+async function fetchActivity(id: string): Promise<void> {
+  const page = await getJson<{ items?: ToolCall[]; approximate?: boolean; truncated?: boolean }>('/jobs/' + encodeURIComponent(id) + '/activity');
+  const items = Array.isArray(page?.items) ? page.items : [];
+  patchJob(id, (d) => {
+    const calls = mergeCalls(d.calls, items);
+    const approximate = !!page?.approximate && items.length > 0;
+    const truncated = !!page?.truncated;
+    if (calls === d.calls && approximate === !!d.approximate && truncated === !!d.truncated) return d;
+    return { ...d, calls, approximate, truncated };
+  });
+}
+
+const histories = new Map<string, Promise<void>>();
+
+/** Reads the durable events of a request over SSE, once. The server closes the stream after the last one. */
+function readEvents(id: string, lastId: number): Promise<JobEvent[]> {
+  return new Promise((resolve, reject) => {
+    if (typeof EventSource === 'undefined') { reject(new Error('EventSource indisponível')); return; }
+    const events: JobEvent[] = [];
+    const es = new EventSource('/jobs/' + encodeURIComponent(id) + '/events');
+    let done = false;
+    const finish = (err?: Error) => {
+      if (done) return;
+      done = true;
+      es.close();
+      clearTimeout(timer);
+      if (err && !events.length) reject(err); else resolve(events);
+    };
+    const timer = window.setTimeout(() => finish(new Error('Tempo esgotado lendo o histórico')), 20000);
+    TYPES.forEach((t) => es.addEventListener(t, (e) => {
+      let f: any;
+      try { f = JSON.parse((e as MessageEvent).data); } catch { return; }
+      if (!f || f.id === undefined || f.id === null) return;
+      events.push({ id: f.id, type: t, at: f.occurredAt, subtaskId: f.subtaskId || null, payload: f.payload || {} });
+      // A terminal event in the middle of a resumed request's history is not the end: only the last id is.
+      if (lastId > 0 && f.id >= lastId) finish();
+    }));
+    es.onerror = () => finish(new Error('Não consegui ler o histórico'));
+  });
+}
+
+/** Loads the actions and durable events of a request that is not being followed live. Safe to call again: it reads once. */
+export function loadHistory(id: string): Promise<void> {
+  const state = jobData.value[id]?.history;
+  const running = histories.get(id);
+  if (running) return running;
+  if (state === 'ready') return Promise.resolve();
+  patchJob(id, (d) => ({ ...d, history: 'loading' }));
+  const run = (async () => {
+    try {
+      if (!jobData.value[id]?.j) await refreshJob(id);
+      const last = jobData.value[id]?.j?.lastEventId ?? 0;
+      const [events] = await Promise.all([readEvents(id, last), fetchActivity(id)]);
+      const marks = events.filter((e) => !isCheckEvent(e.type)).map(describeEvent).filter((l): l is LogLine => !!l);
+      patchJob(id, (d) => ({ ...d, events: mergeEvents(d.events, events), marks: mergeMarks(d.marks, marks), history: 'ready' }));
+    } catch {
+      patchJob(id, (d) => ({ ...d, history: 'error' }));
+    } finally {
+      histories.delete(id);
+    }
+  })();
+  histories.set(id, run);
+  return run;
 }
 
 export async function refreshJob(id: string) {
@@ -343,69 +463,6 @@ export async function refreshJob(id: string) {
   } catch { /* ignore */ }
 }
 
-function shortWorktreePath(p: string): string {
-  const normalized = p.replace(/\\/g, '/');
-  const marker = '/worktrees/';
-  const idx = normalized.indexOf(marker);
-  if (idx >= 0) {
-    const after = normalized.slice(idx + marker.length);
-    const slash = after.indexOf('/');
-    if (slash >= 0) return after.slice(slash + 1);
-  }
-  return p;
-}
-
-function firstLine(s: unknown): string | null {
-  if (typeof s !== 'string') return null;
-  const line = s.trimStart().split(/\r?\n/, 1)[0].trimEnd();
-  return line || null;
-}
-
-function formatWorkerOutput(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (!trimmed.startsWith('{')) return raw;
-
-  let obj: any;
-  try {
-    obj = JSON.parse(trimmed);
-  } catch {
-    return raw;
-  }
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return raw;
-
-  const t = obj.type;
-  if (t === 'step_start' || t === 'step_finish' || t === 'status' || t === 'agent_message_chunk') {
-    return null;
-  }
-  if (t === 'tool_use' && obj.part && typeof obj.part === 'object') {
-    const tool = typeof obj.part.tool === 'string' ? obj.part.tool : '';
-    if (!tool) return null;
-    const state = obj.part.state && typeof obj.part.state === 'object' ? obj.part.state : {};
-    const inp = state.input && typeof state.input === 'object' ? state.input : {};
-    const rawTarget = inp.filePath ?? inp.file_path ?? inp.pattern ?? inp.path ?? firstLine(inp.command);
-    const target = typeof rawTarget === 'string' && rawTarget.trim() ? shortWorktreePath(rawTarget.trim()) : '';
-    const errSuffix = state.status === 'error' ? ' [erro]' : '';
-    return target ? `${tool} ${target}${errSuffix}` : `${tool}${errSuffix}`;
-  }
-  if (t === 'text') {
-    const text = typeof obj.part?.text === 'string' ? obj.part.text : typeof obj.text === 'string' ? obj.text : '';
-    return text.trim() || null;
-  }
-  if (t === 'error') {
-    const err = obj.error?.data?.message ?? obj.error?.message ?? (typeof obj.error === 'string' ? obj.error : null)
-      ?? obj.part?.message ?? obj.message;
-    return typeof err === 'string' && err.trim() ? `erro: ${err.trim()}` : raw;
-  }
-  if (t === 'tool_call' && typeof obj.tool === 'string' && obj.tool.trim()) {
-    const inp = obj.input && typeof obj.input === 'object' ? obj.input : {};
-    const rawTarget = inp.file_path ?? inp.filePath ?? inp.pattern ?? inp.path ?? firstLine(inp.command);
-    const target = typeof rawTarget === 'string' && rawTarget.trim() ? shortWorktreePath(rawTarget.trim()) : '';
-    return target ? `${obj.tool.trim()} ${target}` : obj.tool.trim();
-  }
-  return raw;
-}
-
 function outputText(data: unknown): string {
   if (typeof data === 'string') return data;
   if (data && typeof data === 'object') {
@@ -413,13 +470,6 @@ function outputText(data: unknown): string {
     for (const k of ['line', 'text', 'data', 'message']) if (typeof o[k] === 'string') return o[k] as string;
   }
   return JSON.stringify(data);
-}
-
-/** Drops one subtask's activity, or all of them for a job-wide event. */
-function withoutActivity(all: Record<string, WorkerActivity>, subtaskId: string | null) {
-  if (!subtaskId) return {};
-  const { [subtaskId]: _, ...rest } = all;
-  return rest;
 }
 
 function onFrame(id: string, type: string, e: MessageEvent) {
@@ -431,38 +481,48 @@ function onFrame(id: string, type: string, e: MessageEvent) {
 
   if (f.id === undefined || f.id === null) {
     // Live frames have no id (they are not stored).
-    if (type === 'worker.activity') {
-      const sub: string | undefined = f.subtaskId;
-      const a = f.data as WorkerActivity | undefined;
-      if (sub && a?.tool) patchJob(id, (d) => ({ ...d, activity: { ...d.activity, [sub]: a } }));
-      return;
-    }
     if (type === 'answer.delta') {
       const delta = f.data as AnswerDelta | undefined;
       if (!delta) return;
       patchJob(id, (d) => ({ ...d, draft: delta.reset ? '' : d.draft + (delta.text ?? '') }));
       return;
     }
-    // Worker and test output goes to the log only.
+    if (type === 'tool.call') {
+      const call = f.data as ToolCall | undefined;
+      if (!call?.id) return;
+      bufferOf(id).pending.calls.push(call);
+      scheduleFrames(id);
+      return;
+    }
+    // Worker output goes to the Console, test output to the live lines of the run.
     if (type !== 'worker.output' && type !== 'verify.output') return;
     const raw = outputText(f.data).replace(/\s+$/, '');
-    const text = type === 'worker.output' ? formatWorkerOutput(raw) : raw;
-    if (!text) return;
-    const line: LogLine = {
-      key: 'o' + Math.random().toString(36).slice(2), at: f.occurredAt || new Date().toISOString(), subtaskId: f.subtaskId || null,
-      tag: type === 'verify.output' ? 'teste' : 'saída', tone: 'muted', text: text.length > 400 ? text.slice(0, 399) + '…' : text,
-    };
-    patchJob(id, (d) => ({ ...d, log: [...d.log, line].slice(-MAX_LOG) }));
+    const at = f.occurredAt || new Date().toISOString();
+    const pending = bufferOf(id).pending;
+    if (type === 'verify.output') {
+      if (!raw) return;
+      const k = jobKey(f.subtaskId);
+      (pending.live[k] ??= []).push(raw);
+    } else {
+      if (raw) {
+        pending.raw.push({ key: 'r' + Math.random().toString(36).slice(2), at, subtaskId: f.subtaskId || null, tag: 'saída', tone: 'muted', text: raw.length > 2000 ? raw.slice(0, 1999) + '…' : raw });
+      }
+    }
+    scheduleFrames(id);
     return;
   }
 
+  // A durable event: what was buffered before it is applied first, so the order of the frames is kept.
+  flushFrames(id);
   if (st.seen.has(f.id)) return;
   st.seen.add(f.id);
   const ev: JobEvent = { id: f.id, type, at: f.occurredAt, subtaskId: f.subtaskId || null, payload: f.payload || {} };
   const line = describeEvent(ev);
   patchJob(id, (d) => ({
-    ...d, events: [...d.events, ev], log: line ? [...d.log, line].slice(-MAX_LOG) : d.log,
-    activity: ACTIVITY_END.includes(type) ? withoutActivity(d.activity, ev.subtaskId) : d.activity,
+    ...d, events: [...d.events, ev],
+    marks: line && !isCheckEvent(type) ? mergeMarks(d.marks, [line]) : d.marks,
+    // A new test run starts: the lines of the previous one in that key are dropped.
+    live: startsRun(type) ? clearLive(d.live, jobKey(ev.subtaskId)) : d.live,
   }));
   if (st.timer) clearTimeout(st.timer);
   st.timer = window.setTimeout(() => { st.timer = null; refreshJob(id); }, 300);
@@ -477,6 +537,8 @@ function connect(id: string, st: Stream) {
   const es = new EventSource('/jobs/' + encodeURIComponent(id) + '/events' + (last > 0 ? `?lastEventId=${last}` : ''));
   st.es = es;
   TYPES.forEach((t) => es.addEventListener(t, (e) => { st.fails = 0; onFrame(id, t, e as MessageEvent); }));
+  // Frames without an id are not replayed: on every (re)connection the actions are read over HTTP as well.
+  es.onopen = () => { fetchActivity(id).catch(() => { /* the job may still be preparing */ }); };
   es.onerror = () => {
     // The server closes the stream after the job's terminal event; the browser would reconnect forever.
     if (jobData.value[id]?.j?.isTerminal || st.ended) { closeStream(id); return; }
@@ -506,7 +568,8 @@ function closeStream(id: string) {
   if (st.timer) clearTimeout(st.timer);
   if (st.retry) clearTimeout(st.retry);
   streams.delete(id);
-  patchJob(id, (d) => ({ ...d, activity: {} }));
+  flushFrames(id);
+  buffers.delete(id);
 }
 
 /** Loads the job and follows it live; a job that already ended gets no stream at all. */

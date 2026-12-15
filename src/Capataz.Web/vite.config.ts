@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import preact from '@preact/preset-vite';
 
 // The build goes straight into the server's wwwroot, with fixed file names: the server serves
@@ -18,6 +18,11 @@ export default defineConfig({
         assetFileNames: (info) => (info.names?.some((n) => n.endsWith('.css')) ? 'app.css' : '[name][extname]'),
       },
     },
+  },
+  // Pure-logic tests only (node, no DOM). The production build starts at index.html, so tests never reach the bundle.
+  test: {
+    environment: 'node',
+    include: ['src/**/*.test.ts'],
   },
   server: {
     port: 5173,

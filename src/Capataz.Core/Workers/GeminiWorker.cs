@@ -288,10 +288,13 @@ public sealed class GeminiWorker(
                 contents.Add(new { role = "model", parts = modelParts });
 
                 var responseParts = new List<object>();
+                var callIndex = 0;
                 foreach (var (fnName, fnArgs) in functionCalls)
                 {
-                    await onProgress(new OutputLine(OutputStream.StdOut, ProgressLine(fnName, fnArgs))).ConfigureAwait(false);
+                    var callId = $"g{turn}-{callIndex++}";
+                    await onProgress(new OutputLine(OutputStream.StdOut, ProgressLine(fnName, fnArgs, callId))).ConfigureAwait(false);
                     var result = await ExecuteToolAsync(rootDir, fnName, fnArgs, ct).ConfigureAwait(false);
+                    await onProgress(new OutputLine(OutputStream.StdOut, EndLine(callId, result))).ConfigureAwait(false);
                     responseParts.Add(new
                     {
                         functionResponse = new
@@ -361,13 +364,14 @@ public sealed class GeminiWorker(
     /// different edits of one file, or three reads of different lines, are progress and not a loop. Large texts
     /// (file contents, edit texts) stay out of the line; only their hash goes in.
     /// </summary>
-    public static string ProgressLine(string tool, JsonElement args)
+    public static string ProgressLine(string tool, JsonElement args, string? callId = null)
     {
         var path = Str(args, "path");
         var isDirectory = tool == "list_files";
         return JsonSerializer.Serialize(new
         {
             type = "tool_call",
+            callId,
             tool,
             input = new
             {
@@ -379,6 +383,44 @@ public sealed class GeminiWorker(
                 end_line = Int(args, "end_line"),
                 digest = WorkerActivityParser.Fingerprint(args),
             },
+        });
+    }
+
+    /// <summary>
+    /// The end of one tool call as a synthetic <c>tool_call_update</c> line (not <c>tool_result</c>: that would feed the
+    /// trajectory tracker). The tools answer with plain text, so a failure is read from the text: the
+    /// <c>exit=N</c> head of a command, or one of the tool's own error messages.
+    /// </summary>
+    public static string EndLine(string callId, string result)
+    {
+        int? exitCode = null;
+        string? error = null;
+        if (result.StartsWith("exit=", StringComparison.Ordinal))
+        {
+            var end = result.IndexOf('\n');
+            var head = end < 0 ? result[5..] : result[5..end];
+            if (int.TryParse(head.Trim(), out var code))
+            {
+                exitCode = code;
+                if (code != 0) error = $"exit {code}";
+            }
+        }
+        else if (result.StartsWith("Tool error:", StringComparison.Ordinal)
+                 || result.StartsWith("Unknown tool", StringComparison.Ordinal)
+                 || result.StartsWith("File not found", StringComparison.Ordinal)
+                 || result.StartsWith("Failed to start", StringComparison.Ordinal)
+                 || result == "command is required.")
+        {
+            var line = result.Split('\n', 2)[0].Trim();
+            error = line.Length <= 160 ? line : line[..160];
+        }
+        return JsonSerializer.Serialize(new
+        {
+            type = "tool_call_update",
+            callId,
+            status = error is null ? "completed" : "failed",
+            exitCode,
+            error,
         });
     }
 

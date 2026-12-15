@@ -54,6 +54,28 @@ public class UiCapture
         await page.Locator("button[aria-label^='Comandos de']").First.ClickAsync();
         await page.Locator(".cmd-editor").WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
         await Shot(page, outDir, "edicao-comandos.png");
+
+        // The activity timeline of the five seeded cases. Best effort: a case whose timeline does not show up (the UI changed)
+        // is skipped, so the pictures above are never lost to it.
+        foreach (var key in new[] { "activity-running", "activity-done", "activity-failed", "activity-old", "activity-big" })
+        {
+            if (!ids.TryGetValue(key, out var jobId))
+                continue;
+            var timeline = await context.NewPageAsync();
+            await timeline.GotoAsync($"{baseUrl}/#/job/{jobId}");
+            try
+            {
+                var more = timeline.GetByText("Ver atividade").First;
+                if (await more.CountAsync() > 0)
+                    await more.ClickAsync(new LocatorClickOptions { Timeout = 5_000 });
+                await timeline.Locator(".tl-wrap").First.WaitForAsync(new LocatorWaitForOptions { Timeout = 20_000 });
+                await Shot(timeline, outDir, $"{key}.png");
+            }
+            catch (TimeoutException)
+            {
+                // The timeline did not render for this case.
+            }
+        }
     }
 
     private static async Task<IPage> OpenJobAsync(IBrowserContext context, string baseUrl, string jobId, string waitForText)

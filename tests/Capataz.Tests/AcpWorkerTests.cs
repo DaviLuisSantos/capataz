@@ -389,6 +389,79 @@ public class AcpWorkerTests
     }
 
     [Fact]
+    public async Task Tool_calls_carry_their_id_and_end_once_with_the_final_status()
+    {
+        using var dir = new TempDir("capataz-acp-ids");
+        var scriptPath = Path.Combine(dir.Path, "acp-ids.mjs");
+        await File.WriteAllTextAsync(scriptPath, """
+            import readline from 'node:readline';
+            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+            const up = (update) => console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update } }));
+            rl.on('line', (line) => {
+              if (!line.trim()) return;
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') {
+                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } }));
+              } else if (msg.method === 'session/new') {
+                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-1' } }));
+              } else if (msg.method === 'session/prompt') {
+                up({ sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'git status', kind: 'execute', status: 'pending' });
+                up({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'in_progress' });
+                up({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', rawOutput: { exit_code: 0 } });
+                up({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed' });
+                up({ sessionUpdate: 'tool_call', toolCallId: 'c2', title: 'Read x', kind: 'read', status: 'pending' });
+                up({ sessionUpdate: 'tool_call_update', toolCallId: 'c2', status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'no such file\nsecond line' } }] });
+                up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }));
+                process.exit(0);
+              }
+            });
+            """);
+
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "acp-ids.cmd");
+            await File.WriteAllTextAsync(exe, "@echo off\r\nnode \"%~dp0acp-ids.mjs\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "acp-ids.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\nexec node \"$(dirname \"$0\")/acp-ids.mjs\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        var worker = new AcpWorker("custom-acp", new AcpWorkerOptions { Executable = exe });
+        var lines = new List<string>();
+        var parser = new WorkerActivityParser();
+        var activities = new List<WorkerActivity>();
+
+        var result = await worker.RunAsync(dir.Path, "Run", TimeSpan.FromSeconds(15), line =>
+        {
+            if (line.Stream == OutputStream.StdOut)
+            {
+                lines.Add(line.Text);
+                if (parser.Feed(line.Text) is { } act) activities.Add(act);
+            }
+            return ValueTask.CompletedTask;
+        }, CancellationToken.None);
+
+        Assert.Equal(0, result.ExitCode);
+        var docs = lines.Select(l => JsonDocument.Parse(l).RootElement).ToList();
+        var starts = docs.Where(d => d.GetProperty("type").GetString() == "tool_call").ToList();
+        var ends = docs.Where(d => d.GetProperty("type").GetString() == "tool_call_update").ToList();
+        Assert.Equal(["c1", "c2"], starts.Select(d => d.GetProperty("callId").GetString()!).ToArray());
+        Assert.Equal(2, ends.Count);
+        Assert.Equal("c1", ends[0].GetProperty("callId").GetString());
+        Assert.Equal("completed", ends[0].GetProperty("status").GetString());
+        Assert.Equal(0, ends[0].GetProperty("exitCode").GetInt32());
+        Assert.Equal("c2", ends[1].GetProperty("callId").GetString());
+        Assert.Equal("failed", ends[1].GetProperty("status").GetString());
+        Assert.Equal("no such file", ends[1].GetProperty("error").GetString());
+        Assert.Equal(2, activities.Count); // the end lines are not activities: the stuck detector is unaffected
+    }
+
+    [Fact]
     public async Task Paginated_reads_with_distinct_rawInput_do_not_trip_stuck_detector_and_edit_kind_tracks_file_changes()
     {
         using var dir = new TempDir("capataz-acp-fingerprint");
