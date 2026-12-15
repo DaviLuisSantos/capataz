@@ -1049,7 +1049,7 @@ public sealed class JobRunner(
                     && overlay is null
                     && string.Equals(prior.Commit, commit, StringComparison.OrdinalIgnoreCase)
                         ? await verifier.ReuseAsync(jobId, commit, testCommand, prior.Result).ConfigureAwait(false)
-                        : await verifier.VerifyAsync(jobId, job.RepoPath, commit, testCommand, ct, overlay).ConfigureAwait(false);
+                        : await verifier.VerifyAsync(jobId, job.RepoPath, commit, testCommand, ct, overlay, job.BaseCommit).ConfigureAwait(false);
             }
             if (verification?.Cancelled == true || ct.IsCancellationRequested)
             {

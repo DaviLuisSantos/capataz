@@ -303,7 +303,12 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<TaskEventHub>(),
             sp.GetRequiredService<IWorkerCatalog>()));
         services.AddSingleton<JobIntegrator>();
-        services.AddSingleton<JobVerifier>();
+        services.AddSingleton<JobVerifier>(sp => new JobVerifier(
+            sp.GetRequiredService<Verifier>(),
+            sp.GetRequiredService<WorktreeManager>(),
+            sp.GetRequiredService<IEventStore>(),
+            sp.GetRequiredService<IOptions<CapatazOptions>>(),
+            sp.GetRequiredService<DataPaths>()));
         services.AddSingleton<WaveVerifier>();
         services.AddSingleton<JobScheduler>(sp => new JobScheduler(
             sp.GetRequiredService<ISubtaskRunner>(),

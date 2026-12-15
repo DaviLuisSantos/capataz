@@ -4,6 +4,7 @@ import { ApiError, getJson, postJson, sendJson } from './api';
 import {
   AcpWorkersEditor, AntigravityProfilesEditor, DependencySyncRulesEditor, LeadComplexityEditor,
   McpServersEditor, NotifiersEditor, RouterOrderEditor, SemanticControl, WorkersCatalogEditor,
+  ProvidersListEditor,
   formatValue, isSameValue, type EditorContext, type PendingChange,
 } from './SettingsControls';
 import {
@@ -162,6 +163,7 @@ function MachineDiagnostics({ caps, fields, view }: {
 const STRUCTURED_CARDS: Array<{
   id: StructuredEditorId; category: SettingsCategoryId; title: string; subtitle: string; keywords: string;
 }> = [
+  { id: 'providers-list', category: 'provedores', title: 'Provedores de Modelos', subtitle: 'Lista unificada de provedores (Gemini, OpenRouter, Ollama, OpenCode, Claude, Codex, Dsh, Copilot, Antigravity, Custom).', keywords: 'providers models gemini openrouter ollama opencode claude codex dsh copilot antigravity' },
   { id: 'antigravity-profiles', category: 'provedores', title: 'Perfis Antigravity (agy acp)', subtitle: 'Modelos e escopos de cota expostos via ACP.', keywords: 'antigravity profiles agy acp model quotascope' },
   { id: 'lead-complexity', category: 'orquestracao', title: 'Lead por complexidade', subtitle: 'Modelo e esforço do Lead para cada nível de complexidade.', keywords: 'lead bycomplexity trivial simple moderate complex model effort' },
   { id: 'router-order', category: 'roteamento', title: 'Ordem de preferência dos workers', subtitle: 'Prioridade de escolha para tarefas simples e padrão.', keywords: 'router order simple default workers preferencia' },
@@ -174,6 +176,7 @@ const STRUCTURED_CARDS: Array<{
 
 function renderStructuredEditor(id: StructuredEditorId, ctx: EditorContext) {
   switch (id) {
+    case 'providers-list': return <ProvidersListEditor ctx={ctx} />;
     case 'router-order': return <RouterOrderEditor ctx={ctx} />;
     case 'lead-complexity': return <LeadComplexityEditor ctx={ctx} />;
     case 'antigravity-profiles': return <AntigravityProfilesEditor ctx={ctx} />;
