@@ -22,7 +22,7 @@ public class RaceArbiterTests
         CoreHarness h, IDiffCritic? critic = null, IRaceTieJudge? tieJudge = null, bool repro = false, Random? random = null)
     {
         var options = Options.Create(h.Options);
-        var verifier = new JobVerifier(new Verifier(h.Worktrees), h.Store, options, h.Paths);
+        var verifier = new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths);
         return new RaceArbiter(
             verifier, h.Worktrees, h.Store, options, critic, NullLogger.Instance,
             tieJudge, repro ? new ReproChecker(h.Worktrees, verifier, h.Paths) : null, random);

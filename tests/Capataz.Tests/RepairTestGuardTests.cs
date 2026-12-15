@@ -147,7 +147,7 @@ public sealed class JobRunnerTestGuardTests
         return new JobRunner(
             new FakeLead(), h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
-            new JobVerifier(new Verifier(h.Worktrees), h.Store, options, h.Paths),
+            new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
             h.Repair, h.Worktrees, h.Paths, h.Guard, policy: h.Policy, critic: critic);
     }
 

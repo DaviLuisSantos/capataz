@@ -57,7 +57,7 @@ public sealed class JobRunnerMemoryTests
         return new JobRunner(
             lead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
-            new JobVerifier(verifier ?? new Verifier(h.Worktrees), h.Store, options, h.Paths),
+            new JobVerifier(verifier ?? new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
             h.Repair, h.Worktrees, h.Paths, hub: hub, memory: memory);
     }
 

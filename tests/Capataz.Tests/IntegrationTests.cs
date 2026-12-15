@@ -138,7 +138,7 @@ public sealed class IntegrationTests : IAsyncLifetime
     }
 
     private JobVerifier MakeVerifier(int timeoutSeconds = 60, int tailLines = 60) =>
-        new(new Verifier(_wt), _store,
+        new JobVerifier(new Verifier(_wt), _wt, _store,
             Options.Create(new CapatazOptions { Repair = new RepairOptions { JobVerifyTimeoutSeconds = timeoutSeconds, OutputTailLines = tailLines } }),
             _paths);
 

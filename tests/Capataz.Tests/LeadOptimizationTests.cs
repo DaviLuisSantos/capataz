@@ -126,7 +126,7 @@ public sealed class LeadOptimizationTests
         var runner = new JobRunner(
             cheapLead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
-            new JobVerifier(new Verifier(h.Worktrees), h.Store, options, h.Paths),
+            new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
             h.Repair, h.Worktrees, h.Paths, h.Guard,
             resolveLead: name => name == "claude" ? claudeLead : null);
 
@@ -252,7 +252,7 @@ public sealed class LeadOptimizationTests
         var runner = new JobRunner(
             lead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
-            new JobVerifier(new Verifier(h.Worktrees), h.Store, options, h.Paths),
+            new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
             h.Repair, h.Worktrees, h.Paths, explorer: explorer);
 
         await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);

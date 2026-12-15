@@ -1,0 +1,12 @@
+{
+  "collection": "ms_capataz_3fec0484",
+  "last_started_at": "2026-12-15T03:06:17.859216Z",
+  "milvus_uri": "~/.memsearch/milvus.db",
+  "operation": "index",
+  "paths": [
+    "D:\\Projetos\\capataz\\.memsearch\\memory"
+  ],
+  "schema_version": 1,
+  "status": "running",
+  "updated_at": "2026-12-15T03:06:17.859216Z"
+}

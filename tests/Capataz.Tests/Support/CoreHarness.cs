@@ -160,7 +160,7 @@ public sealed class CoreHarness : IAsyncDisposable
         return new JobRunner(
             lead, Scheduler, Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(Worktrees, Paths, Store),
-            new JobVerifier(new Verifier(Worktrees), Store, options, Paths),
+            new JobVerifier(new Verifier(Worktrees), Worktrees, Store, options, Paths),
             Repair, Worktrees, Paths, Guard, fallbackLead, escalator, signals,
             new WorkerCatalog(_registry, options, signals, Guard), Policy, issueReader: issueReader, critic: critic);
     }

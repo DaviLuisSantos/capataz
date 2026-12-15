@@ -547,7 +547,7 @@ public sealed class GeminiIntegrationTests
         var runner = new JobRunner(
             unavailableGeminiLead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
-            new JobVerifier(new Verifier(h.Worktrees), h.Store, options, h.Paths),
+            new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
             h.Repair, h.Worktrees, h.Paths, h.Guard,
             fallbackLead: fallbackCodexLead);
 

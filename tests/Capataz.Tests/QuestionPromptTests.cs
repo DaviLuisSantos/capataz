@@ -79,7 +79,7 @@ public class QuestionPromptTests
         var runner = new JobRunner(
             new FakeLead(), harness.Scheduler, harness.Store, options, logger,
             new JobIntegrator(harness.Worktrees, harness.Paths, harness.Store),
-            new JobVerifier(new Verifier(harness.Worktrees), harness.Store, options, harness.Paths),
+            new JobVerifier(new Verifier(harness.Worktrees), harness.Worktrees, harness.Store, options, harness.Paths),
             harness.Repair, harness.Worktrees, harness.Paths);
 
         await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
