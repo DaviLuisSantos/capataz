@@ -91,12 +91,33 @@ public class CliArgsTests
     [InlineData("-h", true)]
     [InlineData("-?", true)]
     [InlineData("help", true)]
+    [InlineData("--version", true)]
+    [InlineData("-v", true)]
+    [InlineData("version", true)]
     [InlineData("status", true)]
     [InlineData("serve", false)]
     [InlineData("--urls=http://127.0.0.1:1", false)]
     [InlineData("--Capataz:Port=5318", false)]
     public void The_executable_tells_client_commands_from_server_arguments(string arg, bool client) =>
         Assert.Equal(client, CliArgs.IsClientCommand([arg]));
+
+    [Theory]
+    [InlineData("--version")]
+    [InlineData("-v")]
+    [InlineData("version")]
+    public async Task Version_is_printed_without_a_server(string arg)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var launched = false;
+        var cli = new CliRunner(output, error, serverLauncher: _ => Task.FromResult(launched = true));
+
+        Assert.Equal(0, await cli.RunAsync([arg], CancellationToken.None));
+
+        Assert.StartsWith("capataz ", output.ToString());
+        Assert.Equal("", error.ToString());
+        Assert.False(launched);
+    }
 
     [Fact]
     public void Help_flag_after_a_command_is_kept()

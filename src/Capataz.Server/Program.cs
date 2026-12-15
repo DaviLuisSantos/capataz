@@ -108,6 +108,17 @@ builder.Services.ConfigureHttpJsonOptions(o => CapatazJson.Apply(o.SerializerOpt
 
 var app = builder.Build();
 
+// The hosted services open and migrate the database before Kestrel binds the port, so a second server would touch the
+// files of the running one before failing on "address in use". Test hosts bind no port.
+if (app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().GetType().Namespace
+        ?.StartsWith("Microsoft.AspNetCore.Server.Kestrel", StringComparison.Ordinal) == true
+    && PortGuard.FirstInUse(endpoints) is { } busy)
+{
+    Console.Error.WriteLine($"Not starting: {busy} is already in use, probably by another Capataz server.");
+    await app.DisposeAsync();
+    return 1;
+}
+
 if (configLayers.BaseSource.Error is { } baseError)
     app.Logger.LogWarning("Base config ({Origin}): {Error}", configLayers.BaseSource.Origin, baseError);
 

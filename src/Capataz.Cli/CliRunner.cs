@@ -70,6 +70,16 @@ public sealed class CliRunner(
             return 0;
         }
 
+        if (parsed.Command == "version")
+        {
+            var assembly = typeof(CliRunner).Assembly;
+            var version = System.Reflection.CustomAttributeExtensions
+                .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(assembly)?.InformationalVersion
+                ?? assembly.GetName().Version?.ToString() ?? "unknown";
+            stdout.WriteLine($"capataz {version}");
+            return 0;
+        }
+
         if (parsed.Command == "serve")
             return RunServerExitCode;
 
