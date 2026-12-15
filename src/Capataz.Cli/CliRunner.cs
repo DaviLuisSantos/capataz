@@ -28,11 +28,14 @@ public sealed class CliRunner(
     /// <summary>Overrides the data directory used to find <c>config.json</c> (default: env or the platform default).</summary>
     public string? DataDirectory { get; init; }
 
-    /// <summary>Pause between SSE reconnects while a job is still running.</summary>
+    /// <summary>Pause between SSE reconnects while a job is still running, and between health checks of <c>restart</c>.</summary>
     public TimeSpan ReconnectDelay { get; init; } = TimeSpan.FromSeconds(1);
 
     /// <summary>How long to wait for a freshly started server to answer /health.</summary>
     public TimeSpan ServerStartTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long <c>restart</c> waits for the new server once no job holds the old one (its drain plus the start).</summary>
+    public TimeSpan RestartTimeout { get; init; } = TimeSpan.FromMinutes(3);
 
     /// <summary>Where the interactive session reads its lines (default: the console). Set by tests.</summary>
     public TextReader? Input { get; init; }
@@ -84,7 +87,7 @@ public sealed class CliRunner(
             return RunServerExitCode;
 
         if (parsed.Command == "doctor")
-            return await Doctor.RunAsync(stdout, DataDirectory, ct).ConfigureAwait(false);
+            return await DoctorAsync(ct).ConfigureAwait(false);
 
         if (parsed.Command == "remote")
             return RemoteTokenCommand(parsed);
@@ -100,6 +103,7 @@ public sealed class CliRunner(
                 "run" => await RunJobAsync(parsed, client, ct, continuesFrom).ConfigureAwait(false),
                 "chat" => await ChatAsync(parsed, client, ct).ConfigureAwait(false),
                 "stop" => await StopAsync(client, ct).ConfigureAwait(false),
+                "restart" => await RestartAsync(parsed, client, ct).ConfigureAwait(false),
                 "update" => await UpdateAsync(parsed, client, ct).ConfigureAwait(false),
                 "list" => await ListAsync(client, ct).ConfigureAwait(false),
                 "status" => await StatusAsync(parsed, client, ct).ConfigureAwait(false),
@@ -621,6 +625,97 @@ public sealed class CliRunner(
         await client.StopAsync(ct).ConfigureAwait(false);
         stdout.WriteLine("Server stopping.");
         return 0;
+    }
+
+    /// <summary>The local checks, plus what only a running server knows: whether it still uses an older config.</summary>
+    private async Task<int> DoctorAsync(CancellationToken ct)
+    {
+        var code = await Doctor.RunAsync(stdout, DataDirectory, ct).ConfigureAwait(false);
+        using var client = new CapatazClient(CapatazClient.ResolveBaseUri(), handler, CapatazClient.ResolveToken());
+        Reports.WriteConfigPending(stdout, await client.TryHealthAsync(ct).ConfigureAwait(false));
+        return code;
+    }
+
+    /// <summary>
+    /// <c>capataz restart [--wait|--now]</c>: asks the server to replace itself, so it reads the edited config, and
+    /// follows <c>/health</c> until another pid answers. Without a server it starts one.
+    /// </summary>
+    private async Task<int> RestartAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Has("now") && args.Has("wait"))
+            return Usage("Use either --now or --wait.");
+
+        if (await client.TryHealthAsync(ct).ConfigureAwait(false) is not { } old)
+        {
+            if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
+                return 2;
+            if (await client.TryHealthAsync(ct).ConfigureAwait(false) is { } started)
+                stdout.WriteLine($"Server running: pid {started.Pid} at {client.BaseUri}.");
+            return 0;
+        }
+
+        JsonElement result;
+        try
+        {
+            result = await client.RestartAsync(!args.Has("now"), ct).ConfigureAwait(false);
+        }
+        catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.InternalServerError)
+        {
+            stderr.WriteLine($"The server could not start its replacement ({ex.Message}); the current one (pid {old.Pid}) keeps running with the old config.");
+            return 1;
+        }
+
+        var running = result.TryGetProperty("runningJobs", out var count) && count.TryGetInt32(out var n) ? n : 0;
+        switch (Prop(result, "status"))
+        {
+            case "restarting":
+                stdout.WriteLine($"Restarting the server (pid {old.Pid}).");
+                if (running > 0)
+                    stdout.WriteLine($"  {running} running job(s) get up to about 30 s to stop; resume an interrupted one with 'capataz resume <id>'.");
+                break;
+            case "waiting":
+                stdout.WriteLine($"Waiting for the running jobs to finish ({running} running). Ctrl+C stops following; the restart stays scheduled.");
+                break;
+            default:
+                stderr.WriteLine("The server did not accept the restart.");
+                return 1;
+        }
+        return await WaitForRestartAsync(client, old.Pid, Prop(result, "status") == "waiting" ? running : 0, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Follows <c>/health</c> until a pid other than <paramref name="oldPid"/> answers. <see cref="RestartTimeout"/> only
+    /// counts while no job holds the restart, so a long job does not end the wait.
+    /// </summary>
+    private async Task<int> WaitForRestartAsync(CapatazClient client, int oldPid, int waitingFor, CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow + RestartTimeout;
+        while (true)
+        {
+            var health = await client.TryHealthAsync(ct).ConfigureAwait(false);
+            if (health is not null && health.Pid != oldPid)
+            {
+                stdout.WriteLine($"Server restarted: pid {health.Pid} at {client.BaseUri}.");
+                return 0;
+            }
+            if (waitingFor > 0)
+            {
+                var running = health is null ? 0 : health.RunningJobs ?? waitingFor;
+                if (running != waitingFor && running > 0)
+                    stdout.WriteLine($"  {running} running");
+                waitingFor = running;
+                deadline = DateTime.UtcNow + RestartTimeout;
+            }
+            else if (DateTime.UtcNow >= deadline)
+            {
+                var serverLog = Path.Combine(Path.GetDirectoryName(Doctor.ConfigPath(DataDirectory))!, "logs", "server.log");
+                stderr.WriteLine(health is null
+                    ? $"The new server did not answer in time. See {serverLog}."
+                    : $"The old server (pid {oldPid}) is still running with the old config. See {serverLog}.");
+                return 1;
+            }
+            await Task.Delay(ReconnectDelay, ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>

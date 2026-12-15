@@ -66,6 +66,7 @@ internal sealed class MainForm : Form
     private WebView2 _web;
     private DesktopTheme _theme = DesktopTheme.For(null);
     private TrayState _lastTray = DesktopMonitor.Offline();
+    private bool _configPending;
     private string? _capatazExe;
     private double _zoom = 1;
     private bool _maximized;
@@ -275,6 +276,19 @@ internal sealed class MainForm : Form
             return;
         }
         _tray.ShowBalloonTip(6_000, "Capataz", "Atualização pedida. Se houver jobs, começa quando terminarem; depois o app reabre na bandeja.", ToolTipIcon.Info);
+    }
+
+    /// <summary>The tray menu action shown while a config edit waits: the server restarts once no job runs.</summary>
+    private async Task RequestConfigRestartAsync()
+    {
+        if (_exiting) return;
+        var error = await _client.TryRestartAsync(whenIdle: true, _cts.Token);
+        if (_disposed) return;
+        _balloonJobId = null;
+        if (error is not null)
+            _tray.ShowBalloonTip(8_000, "Capataz", $"Não foi possível reiniciar: {error}", ToolTipIcon.Error);
+        else
+            _tray.ShowBalloonTip(6_000, "Capataz", "Reinício pedido. Se houver jobs, acontece quando terminarem.", ToolTipIcon.Info);
     }
 
     private async Task RestartServerAsync()
@@ -602,6 +616,7 @@ internal sealed class MainForm : Form
             if (_disposed) return;
             if (jobs is null)
             {
+                _configPending = false;
                 ApplyTray(DesktopMonitor.Offline());
                 // Before the UI loads, the status panel already says what is wrong.
                 _banner.Visible = _uiLoaded;
@@ -616,6 +631,8 @@ internal sealed class MainForm : Form
             var update = _monitor.Update(jobs);
             ApplyTray(update.Tray);
             Notify(update.Notifications);
+            _configPending = await _client.IsConfigRestartPendingAsync(_cts.Token);
+            if (_disposed) return;
             if (_pendingFocusNeeds)
             {
                 _pendingFocusNeeds = false;
@@ -657,6 +674,7 @@ internal sealed class MainForm : Form
         }
         if (state.Running > 0) AddHeader($"● {state.Running} rodando");
         if (state.Status == TrayStatus.Offline) AddHeader("Servidor fora do ar");
+        if (_configPending) AddHeader("Config editada em disco, reinício pendente");
         if (_menu.Items.Count > 0) _menu.Items.Add(new ToolStripSeparator());
 
         _menu.Items.Add("Abrir Capataz", null, (_, _) => ShowWindow(null));
@@ -680,6 +698,8 @@ internal sealed class MainForm : Form
         startup.Click += (_, _) => StartupRegistration.Set(!StartupRegistration.IsEnabled());
         _menu.Items.Add(startup);
         _menu.Items.Add(new ToolStripSeparator());
+        if (_configPending)
+            _menu.Items.Add("Reiniciar e aplicar a config", null, async (_, _) => await RequestConfigRestartAsync());
         var update = new ToolStripMenuItem("Atualizar e reiniciar") { Enabled = state.Status != TrayStatus.Offline };
         update.Click += async (_, _) => await RequestUpdateAsync();
         _menu.Items.Add(update);

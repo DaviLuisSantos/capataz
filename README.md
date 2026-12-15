@@ -451,6 +451,7 @@ is packed or published yet.
 | `stats --trajectory [--from --to]` | How the early-escalation rule would have fired on past runs (see "Trajectory early escalation") |
 | `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists; for claude, `claude auth status` when the CLI has it: logged in or not, method and plan, never the account) |
 | `stop` | `POST /admin/stop` |
+| `restart [--wait\|--now]` | `POST /config/apply`, so the server reads the edited config; follows `/health` and prints the new pid. `--wait` (default) waits for the running jobs, `--now` does not. Starts the server when none is running |
 | `update [--repo <path>] [--install-dir <path>] [--now] [--wait] [--status]` | Publishes this checkout into the installed folder and restarts (Windows; see "Update and restart"). Without a server it runs the updater directly |
 | `desktop [--job <id>] [--hotkey <keys>] [--tray]` | Opens the desktop app (Windows; see "Desktop app") |
 
@@ -602,6 +603,12 @@ the layer its value comes from, saves a change to the machine file after validat
 equals the base or the detection. API key values are never returned or shown. "Aplicar" restarts the server (waiting
 for running jobs when asked). The endpoints are `GET /config`, `GET /config/capabilities`, `POST /config/machine/prune`
 and `POST /config/apply`; writes are accepted from loopback only (remote callers get 403).
+
+**Editing the file by hand.** An edit of `config.json` or `config/base.json` only takes effect after a restart:
+`capataz restart`. While one waits, `capataz status`, `capataz doctor`, the desktop tray menu and the settings screen
+say so (`configPendingRestart` in `GET /health`, which compares the content of the files with what the server started
+with). A `config.json` the new server could not start with (broken JSON, a value of the wrong type) is refused with 409
+and the running server stays up.
 
 **Exceptions per machine.** Keep in `config.json` only what differs on that machine, such as
 `Budget.MonthlyMoneyUsd` and `Dsh.Executable`. `capataz doctor` prints the base in use (`base:`, with its origin:

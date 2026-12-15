@@ -69,9 +69,9 @@ public sealed class CliArgs
         ["trajectory"] = ["stats"],
         ["duels"] = ["stats"],
         ["quota-weights"] = ["stats"],
-        ["now"] = ["paired", "golden", "update"],
+        ["now"] = ["paired", "golden", "update", "restart"],
         ["again"] = ["paired"],
-        ["wait"] = ["update"],
+        ["wait"] = ["update", "restart"],
         ["status"] = ["update"],
         ["rotate"] = ["remote"],
         ["tray"] = ["desktop"],
@@ -85,7 +85,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "help", "version", "workspaces"];
+        ["serve", "stop", "restart", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "help", "version", "workspaces"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -218,6 +218,8 @@ public sealed class CliArgs
         Commands:
           serve                      Run the server in the foreground
           stop                       Stop the running server
+          restart [--wait|--now]     Restart the server so it reads the edited config, and follow it until the new one
+                                     answers; --wait (default) waits for the running jobs, --now does not
           update [--repo <path>] [--install-dir <path>] [--now] [--wait] [--status]
                                      Publish this checkout into the installed folder and restart it (Windows).
                                      By default it waits for the running jobs, then the server publishes and

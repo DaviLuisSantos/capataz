@@ -386,6 +386,36 @@ public class DesktopClientTests
         Assert.Null(await client.TryListJobsAsync(50, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("""{"status":"ok","configPendingRestart":true}""", true)]
+    [InlineData("""{"status":"ok","configPendingRestart":false}""", false)]
+    [InlineData("""{"status":"ok"}""", false)]
+    [InlineData("not json", false)]
+    public async Task Status_client_reads_whether_a_config_edit_waits_for_a_restart(string health, bool expected)
+    {
+        using var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(health) });
+        using var client = new StatusClient(new Uri("http://127.0.0.1:5317/"), handler);
+        Assert.Equal(expected, await client.IsConfigRestartPendingAsync(CancellationToken.None));
+        Assert.Equal("/health", handler.LastPathAndQuery);
+    }
+
+    [Fact]
+    public async Task Status_client_asks_for_a_restart_and_returns_the_reason_of_a_refusal()
+    {
+        var status = HttpStatusCode.OK;
+        using var handler = new StubHandler(_ => new HttpResponseMessage(status)
+        {
+            Content = new StringContent(status == HttpStatusCode.OK ? "{}" : """{"title":"Inválida.","detail":"config.json: x"}"""),
+        });
+        using var client = new StatusClient(new Uri("http://127.0.0.1:5317/"), handler);
+
+        Assert.Null(await client.TryRestartAsync(whenIdle: true, CancellationToken.None));
+        Assert.Equal("/config/apply?whenIdle=true", handler.LastPathAndQuery);
+
+        status = HttpStatusCode.Conflict;
+        Assert.Equal("Inválida. config.json: x", await client.TryRestartAsync(whenIdle: true, CancellationToken.None));
+    }
+
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
         public string? LastPathAndQuery { get; private set; }

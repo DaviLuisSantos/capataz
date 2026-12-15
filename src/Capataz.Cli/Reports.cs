@@ -132,6 +132,14 @@ public static class Reports
         if (h.SystemTotalBytes is { } sysTotal && h.SystemAvailableBytes is { } sysAvail)
             parts.Add($"system {(sysTotal - sysAvail) / 1073741824.0:0.#}/{sysTotal / 1073741824.0:0.#} GB");
         w.WriteLine($"Server {h.Status}: version {h.Version}, pid {h.Pid}, {string.Join(", ", parts)}");
+        WriteConfigPending(w, h);
+    }
+
+    /// <summary>One line when the config files were edited after the server started; nothing otherwise.</summary>
+    public static void WriteConfigPending(TextWriter w, HealthInfo? h)
+    {
+        if (h?.ConfigPendingRestart == true)
+            w.WriteLine("config editada em disco, reinício pendente (rode `capataz restart`)");
     }
 
     public static void WriteBudget(TextWriter w, BudgetStatus b)

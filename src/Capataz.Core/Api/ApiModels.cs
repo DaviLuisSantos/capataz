@@ -51,6 +51,10 @@ public static class MergeStatuses
 
 public sealed record WorkerMemoryInfo(string Name, int Pid, long Bytes);
 
+/// <summary>
+/// <c>GET /health</c>. <c>RunningJobs</c> is null from a server older than that field; <c>ConfigPendingRestart</c> says
+/// that the config files differ from what the server started with.
+/// </summary>
 public sealed record HealthInfo(
     string Status,
     string Version,
@@ -60,7 +64,9 @@ public sealed record HealthInfo(
     long TotalBytes = 0,
     long? SystemTotalBytes = null,
     long? SystemAvailableBytes = null,
-    IReadOnlyList<WorkerMemoryInfo>? Workers = null);
+    IReadOnlyList<WorkerMemoryInfo>? Workers = null,
+    int? RunningJobs = null,
+    bool ConfigPendingRestart = false);
 
 /// <summary>API spend reported for the currently active key of a provider.</summary>
 public sealed record KeySpendDto(

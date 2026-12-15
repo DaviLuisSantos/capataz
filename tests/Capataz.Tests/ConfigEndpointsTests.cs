@@ -279,6 +279,58 @@ public class ConfigEndpointsTests
         Assert.True((await host.ViewAsync()).GetProperty("pendingRestart").GetBoolean());
     }
 
+    private static async Task<bool> HealthPendingAsync(Host host) =>
+        (await host.Client.GetFromJsonAsync<JsonElement>("/health")).GetProperty("configPendingRestart").GetBoolean();
+
+    [Fact]
+    public async Task Hand_edit_of_the_machine_file_is_pending_until_it_is_undone()
+    {
+        using var host = new Host();
+        var original = await File.ReadAllTextAsync(host.MachinePath);
+        Assert.False(await HealthPendingAsync(host));
+
+        var edited = JsonNode.Parse(original)!;
+        edited["Capataz"]!["VerifyEachWave"] = false;
+        await File.WriteAllTextAsync(host.MachinePath, edited.ToJsonString());
+
+        Assert.True(await HealthPendingAsync(host));
+        Assert.True((await host.ViewAsync()).GetProperty("pendingRestart").GetBoolean());
+
+        // Same content with a new timestamp and other whitespace is not an edit.
+        await File.WriteAllTextAsync(host.MachinePath, original + "\n\n");
+        Assert.False(await HealthPendingAsync(host));
+    }
+
+    [Fact]
+    public async Task Hand_edit_of_the_base_file_is_pending()
+    {
+        using var host = new Host();
+
+        await File.WriteAllTextAsync(host.BasePath, BaseJson.Replace("gemini-4-carbon", "outro"));
+
+        Assert.True(await HealthPendingAsync(host));
+    }
+
+    [Theory]
+    [InlineData("{ \"Capataz\": ")]
+    [InlineData("{ \"Capataz\": { \"Port\": 1, \"Port\": 2 } }")]
+    [InlineData("{ \"Capataz\": { \"MaxConcurrentVerifications\": \"muitas\" } }")]
+    public async Task Apply_refuses_a_machine_file_the_replacement_could_not_start_with(string broken)
+    {
+        var launched = false;
+        using var host = new Host(configureServices: services => services.AddSingleton(sp => new ServerRestart(
+            () => 0, sp.GetRequiredService<IHostApplicationLifetime>(), (_, _) => { launched = true; return false; },
+            TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(10))));
+        await File.WriteAllTextAsync(host.MachinePath, broken);
+
+        var response = await host.Client.SendAsync(host.Local(HttpMethod.Post, "/config/apply"));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("config.json", await response.Content.ReadAsStringAsync());
+        Assert.False(launched);
+        Assert.True(await HealthPendingAsync(host));
+    }
+
     [Theory]
     [InlineData("same-origin")]
     [InlineData("none")]
