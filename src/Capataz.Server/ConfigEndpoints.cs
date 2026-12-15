@@ -24,7 +24,7 @@ public sealed class ConfigState
 /// <summary>The view of <see cref="ConfigView"/> after a save of the base, with the git diff of the file.</summary>
 public sealed record ConfigBaseView(
     IReadOnlyList<ConfigField> Fields, string? BasePath, string BaseOrigin, string? BaseError, bool BaseDirty, bool PendingRestart,
-    string? Diff);
+    string? Diff, string? DataDirectory = null, string? MachinePath = null);
 
 /// <summary>The paths <c>POST /config/machine/prune</c> took out of the machine file.</summary>
 public sealed record ConfigPruneResult(IReadOnlyList<string> Removed);
@@ -68,7 +68,7 @@ public static class ConfigEndpoints
         LayerSnapshot startup, IConfiguration configuration, DataPaths paths, ConfigState state, StartupSources sources)
     {
         var current = Current(startup, paths);
-        return Results.Ok(BuildView(startup, current, configuration, state, sources));
+        return Results.Ok(BuildView(startup, current, configuration, paths, state, sources));
     }
 
     /// <summary>Every key the server uses with the layer that decides it; secrets are masked and only the Capataz section is listed.</summary>
@@ -105,7 +105,7 @@ public static class ConfigEndpoints
 
         ConfigFileWriter.Write(MachinePath(paths), machine, time);
         state.PendingRestart = true;
-        return Results.Ok(BuildView(startup, current with { Machine = machine }, configuration, state, sources));
+        return Results.Ok(BuildView(startup, current with { Machine = machine }, configuration, paths, state, sources));
     }
 
     private static IResult PutBase(
@@ -133,10 +133,11 @@ public static class ConfigEndpoints
         state.PendingRestart = true;
 
         var written = current with { Base = baseLayer };
-        var view = BuildView(startup, written, configuration, state, sources);
+        var view = BuildView(startup, written, configuration, paths, state, sources);
         var diff = source.RepoRoot is { } repo ? Git(repo, "diff", "--", "config/base.json") : null;
         return Results.Ok(new ConfigBaseView(
-            view.Fields, view.BasePath, view.BaseOrigin, view.BaseError, view.BaseDirty, view.PendingRestart, diff));
+            view.Fields, view.BasePath, view.BaseOrigin, view.BaseError, view.BaseDirty, view.PendingRestart, diff,
+            view.DataDirectory, view.MachinePath));
     }
 
     private static IResult PruneMachine(
@@ -191,14 +192,16 @@ public static class ConfigEndpoints
     }
 
     private static ConfigView BuildView(
-        LayerSnapshot startup, LayerSnapshot current, IConfiguration configuration, ConfigState state, StartupSources sources) =>
+        LayerSnapshot startup, LayerSnapshot current, IConfiguration configuration, DataPaths paths, ConfigState state, StartupSources sources) =>
         new(
             ConfigSchema.Describe(current, configuration, startup, sources.Env, sources.Cli),
             current.BaseSource.FilePath,
             current.BaseSource.Origin,
             current.BaseSource.Error,
             IsBaseDirty(current.BaseSource),
-            state.PendingRestart);
+            state.PendingRestart,
+            paths.Root,
+            MachinePath(paths));
 
     private static bool IsBaseDirty(BaseConfigSource source) =>
         source.Origin == "repo" && source.RepoRoot is { } repo

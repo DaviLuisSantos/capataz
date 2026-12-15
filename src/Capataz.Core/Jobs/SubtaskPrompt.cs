@@ -8,6 +8,8 @@ public static class SubtaskPrompt
 {
     public static string Build(SubtaskRunRequest request)
     {
+        if (request.Chat)
+            return BuildChat(request.JobPrompt, request.Context, request.ProjectContext);
         if (request.Question)
             return BuildQuestion(request.JobPrompt, request.RepoMap, request.Context, request.Memory, request.ProjectContext);
 
@@ -161,6 +163,23 @@ public static class SubtaskPrompt
         sb.AppendLine();
         sb.AppendLine(WorkerStatus.Instruction);
         sb.Append(WorkerPrompts.ReadOnly);
+        return sb.ToString();
+    }
+
+    /// <summary>Neutral chat prompt: project context, earlier conversation and the message — no repository framing.</summary>
+    public static string BuildChat(string message, string? context, string? projectContext)
+    {
+        var sb = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(projectContext))
+        {
+            sb.AppendLine(projectContext.TrimEnd());
+            sb.AppendLine();
+        }
+        AppendConversation(sb, context);
+        sb.AppendLine("## Message");
+        sb.AppendLine(message.Trim());
+        sb.AppendLine();
+        sb.AppendLine(WorkerStatus.Instruction);
         return sb.ToString();
     }
 }

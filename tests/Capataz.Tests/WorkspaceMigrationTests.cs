@@ -46,6 +46,7 @@ public class WorkspaceMigrationTests
                 CreatedAt = DateTimeOffset.UtcNow,
                 UpdatedAt = DateTimeOffset.UtcNow,
                 InstructionsMode = WorkspaceInstructionsModes.Manual,
+                DefaultMode = WorkspaceModes.Code,
                 JobsSinceInstructionsUpdate = 0
             };
             ctx.Workspaces.Add(ws);
@@ -124,6 +125,7 @@ public class WorkspaceMigrationTests
                 CreatedAt = DateTimeOffset.UtcNow,
                 UpdatedAt = DateTimeOffset.UtcNow,
                 InstructionsMode = WorkspaceInstructionsModes.Manual,
+                DefaultMode = WorkspaceModes.Code,
                 JobsSinceInstructionsUpdate = 0
             };
             ctx.Workspaces.Add(ws);
@@ -198,6 +200,7 @@ public class WorkspaceMigrationTests
                 CreatedAt = DateTimeOffset.UtcNow,
                 UpdatedAt = DateTimeOffset.UtcNow,
                 InstructionsMode = WorkspaceInstructionsModes.Manual,
+                DefaultMode = WorkspaceModes.Code,
                 JobsSinceInstructionsUpdate = 0
             };
             ctx.Workspaces.Add(ws);

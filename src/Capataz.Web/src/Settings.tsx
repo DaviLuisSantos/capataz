@@ -1,167 +1,85 @@
-// Settings screen: every option with the layer it comes from, edits held as pending until reviewed and saved to the machine layer.
-import { useEffect, useMemo, useState } from 'preact/hooks';
+// Settings screen: master-detail UX with progressive disclosure, semantic controls, CRUD editors, and pending machine edits.
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ApiError, getJson, postJson, sendJson } from './api';
+import {
+  AcpWorkersEditor, AntigravityProfilesEditor, DependencySyncRulesEditor, LeadComplexityEditor,
+  McpServersEditor, NotifiersEditor, RouterOrderEditor, SemanticControl, WorkersCatalogEditor,
+  formatValue, isSameValue, type EditorContext, type PendingChange,
+} from './SettingsControls';
+import {
+  SETTINGS_CATEGORIES, metaFor, type SettingMeta, type SettingsCategoryId, type StructuredEditorId,
+} from './settingsMeta';
 import { antigravityUsage, claudeUsage, codexUsage, refreshHeader } from './store';
-import type { ApplyResult, ClaudeUsageStatus, ConfigField, ConfigOrigin, ConfigPatch, ConfigView, MachineCapabilities } from './types';
-import { Icon } from './ui';
+import type {
+  ApplyResult, ClaudeUsageStatus, ConfigField, ConfigOrigin, ConfigPatch, ConfigView, MachineCapabilities,
+} from './types';
 
 const ORIGIN_LABEL: Record<ConfigOrigin, string> = {
-  default: 'padrão', base: 'base', detected: 'detectado', machine: 'máquina', env: 'ambiente',
+  default: 'padrão', base: 'base', detected: 'detectado', machine: 'máquina', env: 'ambiente', cli: 'cli',
 };
 const ORIGIN_TONE: Record<ConfigOrigin, string> = {
-  default: 't-muted', base: 't-ok', detected: 't-info', machine: 't-warn', env: 't-info',
+  default: 't-muted', base: 't-ok', detected: 't-info', machine: 't-warn', env: 't-info', cli: 't-info',
 };
-const DIFFERS: ConfigOrigin[] = ['machine', 'detected', 'env'];
+const MODIFIED_ORIGINS: ConfigOrigin[] = ['machine', 'detected', 'env', 'cli'];
 
-/** A change held until it is saved: a new value for the machine layer, or the removal of the machine's value. */
-type Pending = { kind: 'set'; value: unknown } | { kind: 'remove' };
+type FilterMode = 'all' | 'modified' | 'pending';
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const isLoopback = () => ['localhost', '127.0.0.1', '[::1]', '::1'].includes(location.hostname);
-const sectionOf = (path: string) => path.split('.')[0];
-const isSecret = (f: ConfigField) => /ApiKey$/i.test(f.path);
+const isSecretField = (f: ConfigField) => f.secret === true || /ApiKey$/i.test(f.path);
 
-function show(v: unknown): string {
-  if (v === null || v === undefined) return '—';
-  if (typeof v === 'string') return v === '' ? '""' : v;
-  if (typeof v === 'boolean') return v ? 'ligado' : 'desligado';
-  return JSON.stringify(v);
-}
-
-/** What the field would be without the machine's value: the next layer down. */
 const fallbackOf = (f: ConfigField) => (f.detected ?? f.base ?? f.default);
-
-/** The value the server will have after the pending restart: first defined of machine, detected, base, default (a null machine value removes it). */
 const nextOf = (f: ConfigField) => (f.machine ?? f.detected ?? f.base ?? f.default);
-/** What to show as the current value: the next value while a restart is pending, else the running one (env always wins). */
-const currentOf = (f: ConfigField, restartPending: boolean) => (restartPending && f.origin !== 'env' ? nextOf(f) : f.effective);
+const currentOf = (f: ConfigField, restartPending: boolean) =>
+  (restartPending && f.origin !== 'env' && f.origin !== 'cli' ? nextOf(f) : f.effective);
 
 function Badge({ origin }: { origin: ConfigOrigin }) {
-  return <span class={`origin-badge ${ORIGIN_TONE[origin]}`} title={`Valor vindo de: ${ORIGIN_LABEL[origin]}`}>{ORIGIN_LABEL[origin]}</span>;
-}
-
-function ListEditor({ f, value, disabled, onChange }: { f: ConfigField; value: unknown[]; disabled: boolean; onChange: (v: unknown[]) => void }) {
-  const [draft, setDraft] = useState('');
-  const choices = f.choices ?? null;
-  const free = choices ? choices.filter((c) => !value.includes(c)) : [];
-  const move = (i: number, d: number) => {
-    const j = i + d;
-    if (j < 0 || j >= value.length) return;
-    const next = [...value];
-    [next[i], next[j]] = [next[j], next[i]];
-    onChange(next);
-  };
-  const add = (v: string) => {
-    const t = v.trim();
-    if (!t || value.includes(t)) return;
-    onChange([...value, t]);
-    setDraft('');
-  };
   return (
-    <div class="cfg-list">
-      <ol>
-        {value.length === 0 && <li class="muted">lista vazia</li>}
-        {value.map((item, i) => (
-          <li key={`${String(item)}:${i}`}>
-            <span class="cfg-list-item">{show(item)}</span>
-            <button type="button" class="icon-btn" disabled={disabled || i === 0} title="Subir" aria-label={`Subir ${show(item)}`}
-              onClick={() => move(i, -1)}><span aria-hidden="true">↑</span></button>
-            <button type="button" class="icon-btn" disabled={disabled || i === value.length - 1} title="Descer" aria-label={`Descer ${show(item)}`}
-              onClick={() => move(i, 1)}><span aria-hidden="true">↓</span></button>
-            <button type="button" class="icon-btn" disabled={disabled} title="Remover" aria-label={`Remover ${show(item)}`}
-              onClick={() => onChange(value.filter((_, k) => k !== i))}><Icon name="close" size={13} /></button>
-          </li>
-        ))}
-      </ol>
-      {!disabled && (choices ? free.length > 0 && (
-        <select class="field" aria-label={`Adicionar a ${f.path}`} value="" onChange={(e) => add(e.currentTarget.value)}>
-          <option value="">Adicionar…</option>
-          {free.map((c) => <option key={c} value={c}>{c}</option>)}
-        </select>
-      ) : (
-        <form class="cfg-add" onSubmit={(e) => { e.preventDefault(); add(draft); }}>
-          <input class="field" placeholder="Novo item" aria-label={`Adicionar a ${f.path}`} value={draft}
-            onInput={(e) => setDraft(e.currentTarget.value)} />
-          <button type="submit" class="btn btn-sm" disabled={!draft.trim()}>Adicionar</button>
-        </form>
-      ))}
-    </div>
+    <span class={`origin-badge ${ORIGIN_TONE[origin]}`} title={`Valor vindo de: ${ORIGIN_LABEL[origin]}`}>
+      {ORIGIN_LABEL[origin]}
+    </span>
   );
 }
 
-function JsonEditor({ f, value, disabled, onChange }: { f: ConfigField; value: unknown; disabled: boolean; onChange: (v: unknown) => void }) {
-  const [text, setText] = useState(() => JSON.stringify(value ?? {}, null, 2));
-  const [bad, setBad] = useState(false);
-  return (
-    <div class="cfg-json">
-      <textarea class="field mono" rows={4} disabled={disabled} aria-label={f.path} aria-invalid={bad} value={text}
-        onInput={(e) => {
-          const t = e.currentTarget.value;
-          setText(t);
-          try { onChange(JSON.parse(t)); setBad(false); } catch { setBad(true); }
-        }} />
-      {bad && <span class="field-err">JSON inválido: a edição não foi guardada.</span>}
-    </div>
-  );
-}
-
-function Control({ f, value, disabled, onChange }: { f: ConfigField; value: unknown; disabled: boolean; onChange: (v: unknown) => void }) {
-  if (isSecret(f)) return <span class="muted">oculto</span>;
-  if (f.type === 'bool') {
-    const on = value === true;
-    return (
-      <button type="button" role="switch" aria-checked={on} aria-label={f.path} disabled={disabled}
-        class={`cfg-switch${on ? ' on' : ''}`} onClick={() => onChange(!on)}><span class="knob" /></button>
-    );
-  }
-  if (f.type === 'list') return <ListEditor f={f} value={Array.isArray(value) ? value : []} disabled={disabled} onChange={onChange} />;
-  if (f.type === 'map' || f.type === 'object') return <JsonEditor f={f} value={value} disabled={disabled} onChange={onChange} />;
-  if (f.type === 'int' || f.type === 'number') {
-    return (
-      <input class="field cfg-num" type="number" step={f.type === 'int' ? 1 : 'any'} aria-label={f.path} disabled={disabled}
-        value={value === null || value === undefined ? '' : String(value)}
-        onInput={(e) => {
-          const raw = e.currentTarget.value;
-          if (raw === '') return;
-          const n = f.type === 'int' ? Math.trunc(Number(raw)) : Number(raw);
-          if (Number.isFinite(n)) onChange(n);
-        }} />
-    );
-  }
-  if (f.choices && f.choices.length > 0) {
-    const cur = typeof value === 'string' ? value : '';
-    return (
-      <select class="field" aria-label={f.path} disabled={disabled} value={cur} onChange={(e) => onChange(e.currentTarget.value)}>
-        {!f.choices.includes(cur) && <option value={cur}>{cur || '—'}</option>}
-        {f.choices.map((c) => <option key={c} value={c}>{c}</option>)}
-      </select>
-    );
-  }
-  return (
-    <input class="field" type="text" aria-label={f.path} disabled={disabled} value={value === null || value === undefined ? '' : String(value)}
-      onInput={(e) => onChange(e.currentTarget.value)} />
-  );
-}
-
-function FieldRow({ f, pending, readOnly, canPromote, restartPending, onEdit, onRevert, onPromote }: {
-  f: ConfigField; pending?: Pending; readOnly: boolean; canPromote: boolean; restartPending: boolean;
+function FieldRow({
+  f, meta, pending, error, readOnly, canPromote, restartPending, showBreadcrumb,
+  onEdit, onRevert, onPromote,
+}: {
+  f: ConfigField; meta: SettingMeta; pending?: PendingChange; error?: string;
+  readOnly: boolean; canPromote: boolean; restartPending: boolean; showBreadcrumb?: boolean;
   onEdit: (v: unknown) => void; onRevert: () => void; onPromote: () => void;
 }) {
   const current = currentOf(f, restartPending);
-  const afterRestart = restartPending && !same(current, f.effective);
+  const afterRestart = restartPending && !isSameValue(current, f.effective);
   const value = pending ? (pending.kind === 'set' ? pending.value : fallbackOf(f)) : current;
   const hasMachine = f.machine !== null && f.machine !== undefined;
-  const locked = readOnly || f.origin === 'env';
+  const locked = readOnly || f.origin === 'env' || f.origin === 'cli';
+  const modified = MODIFIED_ORIGINS.includes(f.origin);
+  const secret = isSecretField(f);
+  const categoryTitle = showBreadcrumb
+    ? SETTINGS_CATEGORIES.find((c) => c.id === meta.category)?.title
+    : null;
+
   return (
-    <div class={`cfg-row${pending ? ' dirty' : ''}`} data-path={f.path}>
+    <div class={`cfg-row${modified ? ' modified' : ''}${pending ? ' dirty' : ''}${error ? ' has-error' : ''}`}
+      data-path={f.path} tabIndex={-1}>
       <div class="cfg-meta">
-        <span class="cfg-name">{f.path}</span>
-        <Badge origin={f.origin} />
-        {pending && <span class="origin-badge t-warn">pendente</span>}
-        {f.description && <p class="muted cfg-desc">{f.description}</p>}
+        {categoryTitle && <span class="cfg-breadcrumb">{categoryTitle} › {meta.group}</span>}
+        <div class="cfg-title-line">
+          <span class="cfg-label">{meta.label}</span>
+          <Badge origin={f.origin} />
+          {pending && <span class="origin-badge t-warn">pendente</span>}
+          {meta.legacy && <span class="origin-badge t-muted">legado</span>}
+          {meta.tier === 'expert' && !meta.legacy && <span class="origin-badge t-muted">especialista</span>}
+        </div>
+        <code class="cfg-path">{f.path}</code>
+        {meta.description && <p class="muted cfg-desc">{meta.description}</p>}
       </div>
       <div class="cfg-control">
-        <Control f={f} value={value} disabled={locked} onChange={onEdit} />
+        <SemanticControl f={f} meta={meta} value={value} disabled={locked} onChange={onEdit} />
+        {(f.origin === 'env' || f.origin === 'cli') && (
+          <span class="muted cfg-base">Bloqueado por {ORIGIN_LABEL[f.origin]} — altere na variável/comando de inicialização.</span>
+        )}
+        {error && <span class="field-err" role="alert">{error}</span>}
         <div class="cfg-actions">
           {(hasMachine || pending?.kind === 'set') && !readOnly && (
             <button type="button" class="btn btn-sm" title="Remove o valor desta máquina e volta ao da base"
@@ -172,11 +90,11 @@ function FieldRow({ f, pending, readOnly, canPromote, restartPending, onEdit, on
               onClick={onPromote}>Promover pra base</button>
           )}
         </div>
-        {afterRestart && !isSecret(f) && (
-          <span class="muted cfg-base">vale após reiniciar (em execução: {show(f.effective)})</span>
+        {afterRestart && !secret && (
+          <span class="muted cfg-base">vale após reiniciar (em execução: {formatValue(f.effective)})</span>
         )}
-        {f.origin !== 'default' && f.base !== null && f.base !== undefined && !same(f.base, current) && !isSecret(f) && (
-          <span class="muted cfg-base">base: {show(f.base)}</span>
+        {f.origin !== 'default' && f.base !== null && f.base !== undefined && !isSameValue(f.base, current) && !secret && (
+          <span class="muted cfg-base">base: {formatValue(f.base)}</span>
         )}
       </div>
     </div>
@@ -187,37 +105,98 @@ function windowsOf(s: ClaudeUsageStatus | null): string {
   if (!s) return 'indisponível';
   if (s.error && s.windows.length === 0) return 'indisponível';
   if (s.windows.length === 0) return 'sem janelas';
-  return s.windows.map((w) => `${w.scope ? w.scope + ' ' : ''}${w.kind === 'session' ? '5h' : w.kind === 'week' ? 'semana' : w.resetsText || w.kind}: ${Math.round(w.usedPercent)}% usado`).join(' · ');
+  return s.windows.map((w) =>
+    `${w.scope ? w.scope + ' ' : ''}${w.kind === 'session' ? '5h' : w.kind === 'week' ? 'semana' : w.resetsText || w.kind}: ${Math.round(w.usedPercent)}% usado`,
+  ).join(' · ');
 }
 
-function Machine({ caps, fields }: { caps: MachineCapabilities | null; fields: ConfigField[] }) {
+function MachineDiagnostics({ caps, fields, view }: {
+  caps: MachineCapabilities | null; fields: ConfigField[]; view: ConfigView | null;
+}) {
   const keys = fields.filter((f) => /ApiKeyVariable$/i.test(f.path));
   const yes = (b: boolean) => <span class={b ? 't-ok' : 't-warn'}>{b ? 'sim' : 'não'}</span>;
   return (
-    <section class="cfg-machine" aria-label="Esta máquina">
-      <h2>Esta máquina</h2>
-      {caps ? (
+    <div class="cfg-diag-grid">
+      <section class="cfg-card" aria-label="Capacidades desta máquina">
+        <h3>Capacidades desta máquina</h3>
+        {caps ? (
+          <dl class="cfg-caps">
+            <dt>Ollama respondendo</dt><dd>{yes(caps.ollamaUp)}</dd>
+            <dt>OpenCode encontrado</dt><dd>{yes(caps.openCodeFound)}</dd>
+            <dt>Antigravity (agy)</dt><dd>{caps.agyPath ? <code>{caps.agyPath}</code> : yes(false)}</dd>
+            <dt>Dsh</dt><dd>{caps.dshPath ? <code>{caps.dshPath}</code> : yes(false)}</dd>
+            <dt>Chave OpenRouter</dt><dd>{yes(caps.openRouterKey)}</dd>
+            {keys.map((f) => (
+              <><dt key={f.path + ':t'}>{f.path}</dt>
+                <dd key={f.path + ':d'}>{yes(!/ausente/i.test(f.description ?? '') && !!f.effective)}</dd></>
+            ))}
+            {Object.entries(caps.notes ?? {}).map(([k, v]) => (
+              <><dt key={k + ':t'}>{k}</dt><dd key={k + ':d'} class="muted">{v}</dd></>
+            ))}
+          </dl>
+        ) : <p class="muted" role="status">Detectando…</p>}
+        <h4>Cota dos workers</h4>
         <dl class="cfg-caps">
-          <dt>Ollama respondendo</dt><dd>{yes(caps.ollamaUp)}</dd>
-          <dt>OpenCode encontrado</dt><dd>{yes(caps.openCodeFound)}</dd>
-          <dt>Antigravity</dt><dd>{caps.agyPath ? <code>{caps.agyPath}</code> : yes(false)}</dd>
-          <dt>Dsh</dt><dd>{caps.dshPath ? <code>{caps.dshPath}</code> : yes(false)}</dd>
-          <dt>Chave do OpenRouter</dt><dd>{yes(caps.openRouterKey)}</dd>
-          {keys.map((f) => (
-            <><dt key={f.path + ':t'}>{f.path}</dt>
-              <dd key={f.path + ':d'}>{yes(!/ausente/i.test(f.description ?? '') && !!f.effective)}</dd></>
-          ))}
-          {Object.entries(caps.notes ?? {}).map(([k, v]) => <><dt key={k + ':t'}>{k}</dt><dd key={k + ':d'} class="muted">{v}</dd></>)}
+          <dt>Claude</dt><dd>{windowsOf(claudeUsage.value)}</dd>
+          <dt>Codex</dt><dd>{windowsOf(codexUsage.value)}</dd>
+          <dt>Antigravity</dt><dd>{windowsOf(antigravityUsage.value)}</dd>
         </dl>
-      ) : <p class="muted" role="status">Detectando…</p>}
-      <h3>Cota dos workers</h3>
-      <dl class="cfg-caps">
-        <dt>Claude</dt><dd>{windowsOf(claudeUsage.value)}</dd>
-        <dt>Codex</dt><dd>{windowsOf(codexUsage.value)}</dd>
-        <dt>Antigravity</dt><dd>{windowsOf(antigravityUsage.value)}</dd>
-      </dl>
-    </section>
+      </section>
+
+      <section class="cfg-card" aria-label="Caminhos e arquivos de configuração">
+        <h3>Caminhos e camadas (somente leitura)</h3>
+        <dl class="cfg-caps">
+          <dt>Diretório de dados</dt><dd><code>{view?.dataDirectory ?? '—'}</code></dd>
+          <dt>Arquivo da máquina</dt><dd><code>{view?.machinePath ?? '—'}</code></dd>
+          <dt>Base ({view?.baseOrigin ?? '—'})</dt><dd><code>{view?.basePath ?? 'embutida no executável'}</code></dd>
+        </dl>
+        <p class="muted cfg-desc">
+          Comandos de build/teste por repositório (<code>.capataz.json</code>) são configurados diretamente em cada projeto na barra lateral ou no Hub do Projeto.
+          Configurações de infraestrutura (<code>appsettings.json</code>) e flags CLI de inicialização não são editadas aqui.
+        </p>
+      </section>
+    </div>
   );
+}
+
+const STRUCTURED_CARDS: Array<{
+  id: StructuredEditorId; category: SettingsCategoryId; title: string; subtitle: string; keywords: string;
+}> = [
+  { id: 'antigravity-profiles', category: 'provedores', title: 'Perfis Antigravity (agy acp)', subtitle: 'Modelos e escopos de cota expostos via ACP.', keywords: 'antigravity profiles agy acp model quotascope' },
+  { id: 'lead-complexity', category: 'orquestracao', title: 'Lead por complexidade', subtitle: 'Modelo e esforço do Lead para cada nível de complexidade.', keywords: 'lead bycomplexity trivial simple moderate complex model effort' },
+  { id: 'router-order', category: 'roteamento', title: 'Ordem de preferência dos workers', subtitle: 'Prioridade de escolha para tarefas simples e padrão.', keywords: 'router order simple default workers preferencia' },
+  { id: 'workers-catalog', category: 'roteamento', title: 'Overrides por worker', subtitle: 'Ajustes de catálogo (enabled, direct, cheapRepair, modelos, contexto).', keywords: 'workers catalog override direct cheaprepair simpleonly models' },
+  { id: 'acp-workers', category: 'roteamento', title: 'Workers ACP customizados', subtitle: 'Agentes compatíveis com Agent Client Protocol.', keywords: 'acp workers custom executable pooled' },
+  { id: 'dependency-sync-rules', category: 'reparo', title: 'Regras de sincronização de lockfiles', subtitle: 'Comandos executados após alteração em manifestos.', keywords: 'dependency sync rules manifest lockfile npm pnpm' },
+  { id: 'mcp-servers', category: 'integracoes', title: 'Catálogo de servidores MCP', subtitle: 'Servidores HTTP, SSE ou Stdio compartilhados entre projetos.', keywords: 'mcp servers http sse stdio tools context7' },
+  { id: 'notifiers', category: 'integracoes', title: 'Webhooks de notificação', subtitle: 'Envio de eventos de conclusão/falha para Discord, Slack ou JSON.', keywords: 'notifiers webhooks discord slack json' },
+];
+
+function renderStructuredEditor(id: StructuredEditorId, ctx: EditorContext) {
+  switch (id) {
+    case 'router-order': return <RouterOrderEditor ctx={ctx} />;
+    case 'lead-complexity': return <LeadComplexityEditor ctx={ctx} />;
+    case 'antigravity-profiles': return <AntigravityProfilesEditor ctx={ctx} />;
+    case 'workers-catalog': return <WorkersCatalogEditor ctx={ctx} />;
+    case 'mcp-servers': return <McpServersEditor ctx={ctx} />;
+    case 'acp-workers': return <AcpWorkersEditor ctx={ctx} />;
+    case 'dependency-sync-rules': return <DependencySyncRulesEditor ctx={ctx} />;
+    case 'notifiers': return <NotifiersEditor ctx={ctx} />;
+  }
+}
+
+function parseFieldErrors(e: ApiError): Record<string, string[]> {
+  try {
+    const parsed = JSON.parse(e.body) as { errors?: Record<string, string[] | string> };
+    if (!parsed.errors || typeof parsed.errors !== 'object') return {};
+    const out: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(parsed.errors)) {
+      out[k] = Array.isArray(v) ? v.map(String) : [String(v)];
+    }
+    return out;
+  } catch {
+    return {};
+  }
 }
 
 export function Settings() {
@@ -225,16 +204,19 @@ export function Settings() {
   const [caps, setCaps] = useState<MachineCapabilities | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [saveErr, setSaveErr] = useState<string | null>(null);
-  const [pending, setPending] = useState<Record<string, Pending>>({});
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [pending, setPending] = useState<Record<string, PendingChange>>({});
+  const [category, setCategory] = useState<SettingsCategoryId>('geral');
   const [query, setQuery] = useState('');
-  const [onlyDiff, setOnlyDiff] = useState(false);
-  const [section, setSection] = useState('');
+  const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [forbidden, setForbidden] = useState(!isLoopback());
   const [note, setNote] = useState<string | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
   const [forceJobs, setForceJobs] = useState<number | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
 
   const load = async () => {
     try {
@@ -249,36 +231,88 @@ export function Settings() {
   }, []);
 
   const fields = view?.fields ?? [];
-  const sections = useMemo(() => [...new Set(fields.map((f) => sectionOf(f.path)))], [fields]);
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const visible = fields.filter((f) => {
-    if (section && sectionOf(f.path) !== section) return false;
-    if (onlyDiff && !DIFFERS.includes(f.origin) && !pending[f.path]) return false;
-    const hay = `${f.path} ${f.description ?? ''}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
-  });
+  const metas = useMemo(() => {
+    const map = new Map<string, SettingMeta>();
+    for (const f of fields) map.set(f.path, metaFor(f));
+    return map;
+  }, [fields]);
+
   const readOnly = forbidden || busy;
   const pendingCount = Object.keys(pending).length;
-  const byPath = (p: string) => fields.find((f) => f.path === p);
   const restartPending = view?.pendingRestart === true;
+  const baseWritable = view?.baseOrigin === 'repo';
+  const byPath = (p: string) => fields.find((f) => f.path.toLowerCase() === p.toLowerCase());
 
   const fail = (e: unknown) => {
     if (e instanceof ApiError && e.status === 403) {
       setForbidden(true);
       setSaveErr('Escrita liberada só no computador onde o servidor roda (acesso remoto é somente leitura).');
-    } else setSaveErr((e as Error).message);
+      return;
+    }
+    if (e instanceof ApiError && e.status === 400) {
+      const errs = parseFieldErrors(e);
+      const nextFieldErrs: Record<string, string> = {};
+      for (const [k, msgs] of Object.entries(errs)) nextFieldErrs[k] = msgs.join('; ');
+      setFieldErrors(nextFieldErrs);
+      const firstKey = Object.keys(nextFieldErrs)[0];
+      if (firstKey) {
+        const matched = byPath(firstKey);
+        if (matched) {
+          const m = metas.get(matched.path);
+          if (m) {
+            setCategory(m.category);
+            if (m.tier !== 'essential') setShowAdvanced(true);
+          }
+        }
+        requestAnimationFrame(() => {
+          const el = contentRef.current?.querySelector(`[data-path="${CSS.escape(firstKey)}"]`) as HTMLElement | null;
+          el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el?.focus();
+        });
+      }
+    }
+    setSaveErr((e as Error).message);
   };
 
-  const edit = (f: ConfigField, v: unknown) => setPending((p) => {
-    const next = { ...p };
-    if (same(v, currentOf(f, restartPending)) && f.origin !== 'default') delete next[f.path];
-    else next[f.path] = { kind: 'set', value: v };
-    return next;
-  });
-  const revert = (f: ConfigField) => setPending((p) => {
+  const setPath = (path: string, v: unknown) => {
+    setFieldErrors((prev) => {
+      if (!(path in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[path];
+      return copy;
+    });
+    const f = byPath(path);
+    setPending((p) => {
+      const next = { ...p };
+      if (f && !isSecretField(f) && isSameValue(v, currentOf(f, restartPending))) delete next[f.path];
+      else next[f?.path ?? path] = { kind: 'set', value: v };
+      return next;
+    });
+  };
+
+  const revertField = (f: ConfigField) => setPending((p) => {
     const next = { ...p };
     if (f.machine === null || f.machine === undefined) delete next[f.path];
     else next[f.path] = { kind: 'remove' };
+    return next;
+  });
+
+  const removePendingPrefix = (prefix: string) => setPending((p) => {
+    const next = { ...p };
+    const low = prefix.toLowerCase();
+    for (const k of Object.keys(next)) {
+      if (k.toLowerCase() === low || k.toLowerCase().startsWith(low + '.')) delete next[k];
+    }
+    return next;
+  });
+
+  const deletePath = (path: string) => setPending((p) => {
+    const next = { ...p };
+    const low = path.toLowerCase();
+    for (const k of Object.keys(next)) {
+      if (k.toLowerCase().startsWith(low + '.')) delete next[k];
+    }
+    next[path] = { kind: 'remove' };
     return next;
   });
 
@@ -288,6 +322,7 @@ export function Settings() {
   };
 
   const save = () => run(async () => {
+    setFieldErrors({});
     const body: ConfigPatch = { set: {}, remove: [] };
     for (const [path, p] of Object.entries(pending)) {
       if (p.kind === 'set') body.set[path] = p.value; else body.remove.push(path);
@@ -338,19 +373,107 @@ export function Settings() {
       setNote(r.status === 'waiting' ? `Reinício aguardando ${r.runningJobs} job(s) terminarem.` : 'Reiniciando o servidor…');
     }
   });
-  const applyNow = () => apply(true, true);
 
-  const baseWritable = view?.baseOrigin === 'repo';
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, { modified: number; pending: number }> = {};
+    for (const c of SETTINGS_CATEGORIES) counts[c.id] = { modified: 0, pending: 0 };
+    for (const f of fields) {
+      const m = metas.get(f.path);
+      if (!m) continue;
+      if (MODIFIED_ORIGINS.includes(f.origin)) counts[m.category].modified++;
+      if (pending[f.path]) counts[m.category].pending++;
+    }
+    for (const p of Object.keys(pending)) {
+      if (byPath(p)) continue;
+      const fake = metaFor({ path: p, type: 'string', origin: 'machine' });
+      counts[fake.category].pending++;
+    }
+    return counts;
+  }, [fields, metas, pending]);
+
+  const editorCtx: EditorContext = {
+    fields, pending, restartPending, readOnly,
+    onSet: setPath, onRevert: revertField, onRemovePending: removePendingPrefix, onDeletePath: deletePath,
+  };
+
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const isGlobalView = words.length > 0 || filterMode !== 'all';
+
+  const matchingFields = useMemo(() => {
+    return fields.filter((f) => {
+      const m = metas.get(f.path)!;
+      if (!isGlobalView && m.structuredEditor) return false;
+      if (!isGlobalView && m.category !== category) return false;
+      if (filterMode === 'modified' && !MODIFIED_ORIGINS.includes(f.origin) && !pending[f.path]) return false;
+      if (filterMode === 'pending' && !pending[f.path]) return false;
+      if (words.length > 0) {
+        const catTitle = SETTINGS_CATEGORIES.find((c) => c.id === m.category)?.title ?? '';
+        const hay = `${f.path} ${m.label} ${m.description ?? ''} ${m.group} ${catTitle}`.toLowerCase();
+        if (!words.every((w) => hay.includes(w))) return false;
+      }
+      return true;
+    });
+  }, [fields, metas, isGlobalView, category, filterMode, pending, words]);
+
+  const essentialGroups = useMemo(() => {
+    const groups = new Map<string, ConfigField[]>();
+    for (const f of matchingFields) {
+      const m = metas.get(f.path)!;
+      if (!isGlobalView && m.tier !== 'essential') continue;
+      const list = groups.get(m.group) ?? [];
+      list.push(f);
+      groups.set(m.group, list);
+    }
+    return groups;
+  }, [matchingFields, metas, isGlobalView]);
+
+  const advancedFields = useMemo(() => {
+    if (isGlobalView) return [];
+    return matchingFields.filter((f) => metas.get(f.path)!.tier !== 'essential');
+  }, [matchingFields, metas, isGlobalView]);
+
+  const advancedHasPendingOrError = advancedFields.some((f) => !!pending[f.path] || !!fieldErrors[f.path]);
+
+  const matchingStructured = useMemo(() => {
+    if (filterMode !== 'all') return [];
+    if (words.length > 0) {
+      return STRUCTURED_CARDS.filter((sc) => {
+        const hay = `${sc.title} ${sc.subtitle} ${sc.keywords}`.toLowerCase();
+        return words.every((w) => hay.includes(w));
+      });
+    }
+    return STRUCTURED_CARDS.filter((sc) => sc.category === category);
+  }, [category, filterMode, words]);
+
+  const currentCat = SETTINGS_CATEGORIES.find((c) => c.id === category)!;
 
   return (
     <main class="stats settings" aria-label="Configurações">
-      <div class="stats-inner">
+      <div class="stats-inner cfg-shell">
         <div class="stats-head">
           <h1>Configurações</h1>
           <button type="button" class="btn" disabled={readOnly || !view} onClick={prune}
             title="Tira da máquina o que já é igual ao que a base e a detecção dão">Limpar redundâncias</button>
-          <button type="button" class="btn" onClick={() => { load(); }}>Atualizar</button>
+          <button type="button" class="btn" onClick={() => load()}>Atualizar</button>
         </div>
+
+        <search class="cfg-toolbar" aria-label="Filtrar configurações">
+          <input class="field cfg-search" type="search" placeholder="Buscar configuração por nome, chave ou descrição…"
+            aria-label="Buscar configuração" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />
+          <div class="cfg-filter-pills" role="group" aria-label="Filtro de alterações">
+            <button type="button" class={`chip${filterMode === 'all' ? ' sel' : ''}`} onClick={() => setFilterMode('all')}>Todas</button>
+            <button type="button" class={`chip${filterMode === 'modified' ? ' sel' : ''}`} onClick={() => setFilterMode('modified')}>Modificadas</button>
+            <button type="button" class={`chip${filterMode === 'pending' ? ' sel' : ''}`} onClick={() => setFilterMode('pending')}>
+              Pendentes{pendingCount > 0 ? ` (${pendingCount})` : ''}
+            </button>
+          </div>
+          {!isGlobalView && (
+            <label class="cfg-check">
+              <input type="checkbox" checked={showAdvanced} onChange={(e) => setShowAdvanced(e.currentTarget.checked)} />
+              Mostrar avançados
+            </label>
+          )}
+        </search>
 
         {forbidden && <p class="warn-band" role="alert">Modo somente leitura: só o computador do servidor pode alterar a configuração.</p>}
         {loadErr && <p class="warn-band" role="alert">Não consegui ler a configuração: {loadErr}</p>}
@@ -364,7 +487,7 @@ export function Settings() {
         {view?.pendingRestart && (
           <div class="cfg-band" role="status">
             <span>Há alterações salvas que só valem depois de reiniciar o servidor.</span>
-            <button type="button" class="btn btn-primary btn-sm" disabled={readOnly} onClick={applyNow}>Aplicar agora</button>
+            <button type="button" class="btn btn-primary btn-sm" disabled={readOnly} onClick={() => apply(true, true)}>Aplicar agora</button>
             <button type="button" class="btn btn-sm" disabled={readOnly} onClick={() => apply(true)}>Aplicar quando ocioso</button>
           </div>
         )}
@@ -382,44 +505,106 @@ export function Settings() {
           </div>
         )}
 
-        <Machine caps={caps} fields={fields} />
+        <div class="cfg-layout">
+          <nav class="cfg-nav" aria-label="Categorias de configuração">
+            {SETTINGS_CATEGORIES.map((c) => {
+              const cnt = categoryCounts[c.id];
+              const active = !isGlobalView && category === c.id;
+              return (
+                <button key={c.id} type="button" class={`cfg-nav-item${active ? ' sel' : ''}`}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => { setCategory(c.id); setQuery(''); setFilterMode('all'); }}>
+                  <span class="cfg-nav-title">{c.title}</span>
+                  <span class="cfg-nav-badges">
+                    {cnt?.pending > 0 && <span class="badge-pill t-warn" title="Alterações pendentes">{cnt.pending}</span>}
+                    {cnt?.modified > 0 && !cnt.pending && <span class="cfg-nav-dot" title={`${cnt.modified} configurada(s)`} />}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
 
-        <div class="cfg-filters">
-          <input class="field" type="search" placeholder="Buscar opção…" aria-label="Buscar opção" value={query}
-            onInput={(e) => setQuery(e.currentTarget.value)} />
-          <label class="cfg-check"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.currentTarget.checked)} /> só o que difere da base</label>
-        </div>
-        <div class="cfg-sections" role="tablist" aria-label="Seções">
-          <button type="button" role="tab" aria-selected={section === ''} class={`chip${section === '' ? ' sel' : ''}`} onClick={() => setSection('')}>Todas</button>
-          {sections.map((s) => (
-            <button key={s} type="button" role="tab" aria-selected={section === s} class={`chip${section === s ? ' sel' : ''}`}
-              onClick={() => setSection(s)}>{s}</button>
-          ))}
-        </div>
+          <div class="cfg-content" ref={contentRef}>
+            {!view && !loadErr && <p class="muted" role="status">Carregando…</p>}
 
-        {!view && !loadErr && <p class="muted" role="status">Carregando…</p>}
-        {view && visible.length === 0 && <p class="muted">Nenhuma opção encontrada.</p>}
-        <div class="cfg-fields">
-          {visible.map((f) => (
-            <FieldRow key={f.path} f={f} pending={pending[f.path]} readOnly={readOnly}
-              canPromote={baseWritable} restartPending={restartPending} onEdit={(v) => edit(f, v)} onRevert={() => revert(f)} onPromote={() => promote(f)} />
-          ))}
+            {view && !isGlobalView && (
+              <header class="cfg-cat-head">
+                <h2>{currentCat.title}</h2>
+                <p class="muted">{currentCat.subtitle}</p>
+              </header>
+            )}
+
+            {view && isGlobalView && (
+              <header class="cfg-cat-head">
+                <h2>{words.length > 0 ? `Resultados para "${query}"` : filterMode === 'pending' ? 'Alterações pendentes' : 'Configurações modificadas'}</h2>
+                <p class="muted">{matchingFields.length + matchingStructured.length} item(ns) encontrado(s) em todas as categorias e níveis.</p>
+              </header>
+            )}
+
+            {view && !isGlobalView && category === 'sistema' && (
+              <MachineDiagnostics caps={caps} fields={fields} view={view} />
+            )}
+
+            {view && Array.from(essentialGroups.entries()).map(([groupName, groupFields]) => (
+              <section key={groupName} class="cfg-card">
+                <h3>{groupName}</h3>
+                <div class="cfg-fields">
+                  {groupFields.map((f) => (
+                    <FieldRow key={f.path} f={f} meta={metas.get(f.path)!} pending={pending[f.path]}
+                      error={fieldErrors[f.path]} readOnly={readOnly} canPromote={baseWritable}
+                      restartPending={restartPending} showBreadcrumb={isGlobalView}
+                      onEdit={(v) => setPath(f.path, v)} onRevert={() => revertField(f)} onPromote={() => promote(f)} />
+                  ))}
+                </div>
+              </section>
+            ))}
+
+            {view && matchingStructured.map((sc) => (
+              <section key={sc.id} class="cfg-card">
+                <h3>{sc.title}</h3>
+                <p class="muted cfg-card-sub">{sc.subtitle}</p>
+                {renderStructuredEditor(sc.id, editorCtx)}
+              </section>
+            ))}
+
+            {view && !isGlobalView && advancedFields.length > 0 && (
+              <details class="cfg-advanced" open={showAdvanced || advancedHasPendingOrError}>
+                <summary>
+                  Configurações avançadas & especialista ({advancedFields.length})
+                </summary>
+                <div class="cfg-card cfg-advanced-body">
+                  <div class="cfg-fields">
+                    {advancedFields.map((f) => (
+                      <FieldRow key={f.path} f={f} meta={metas.get(f.path)!} pending={pending[f.path]}
+                        error={fieldErrors[f.path]} readOnly={readOnly} canPromote={baseWritable}
+                        restartPending={restartPending}
+                        onEdit={(v) => setPath(f.path, v)} onRevert={() => revertField(f)} onPromote={() => promote(f)} />
+                    ))}
+                  </div>
+                </div>
+              </details>
+            )}
+
+            {view && isGlobalView && matchingFields.length === 0 && matchingStructured.length === 0 && (
+              <p class="muted">Nenhuma configuração encontrada.</p>
+            )}
+          </div>
         </div>
 
         {pendingCount > 0 && (
-          <div class="cfg-savebar">
+          <div class="cfg-savebar" role="region" aria-label="Alterações pendentes">
             {reviewing && (
-              <table class="cfg-review" aria-label="Alterações pendentes">
+              <table class="cfg-review" aria-label="Resumo das alterações">
                 <thead><tr><th>Opção</th><th>De</th><th>Para</th></tr></thead>
                 <tbody>
                   {Object.entries(pending).map(([path, p]) => {
                     const f = byPath(path);
-                    const secret = !!f && isSecret(f);
+                    const secret = !!f && isSecretField(f);
                     return (
                       <tr key={path}>
                         <td><code>{path}</code></td>
-                        <td>{secret ? 'oculto' : show(f ? currentOf(f, restartPending) : null)}</td>
-                        <td>{secret ? 'oculto' : p.kind === 'set' ? show(p.value) : `${show(f ? fallbackOf(f) : null)} (volta pra base)`}</td>
+                        <td>{secret ? 'oculto' : formatValue(f ? currentOf(f, restartPending) : null)}</td>
+                        <td>{secret ? 'oculto' : p.kind === 'set' ? formatValue(p.value) : `${formatValue(f ? fallbackOf(f) : null)} (volta pra base)`}</td>
                       </tr>
                     );
                   })}
@@ -427,11 +612,15 @@ export function Settings() {
               </table>
             )}
             <div class="cfg-savebar-row">
-              <span>{pendingCount} alteração(ões) pendente(s)</span>
-              <button type="button" class="btn" onClick={() => { setPending({}); setReviewing(false); }}>Descartar</button>
-              <button type="button" class="btn" onClick={() => setReviewing(!reviewing)}>{reviewing ? 'Ocultar revisão' : 'Revisar'}</button>
-              <button type="button" class="btn btn-primary" disabled={readOnly || !reviewing} onClick={save}
-                title={reviewing ? undefined : 'Revise antes de salvar'}>Salvar na máquina</button>
+              <span><strong>{pendingCount}</strong> alteração(ões) pendente(s)</span>
+              <button type="button" class="btn" disabled={busy}
+                onClick={() => { setPending({}); setFieldErrors({}); setReviewing(false); }}>Descartar</button>
+              <button type="button" class="btn" onClick={() => setReviewing(!reviewing)}>
+                {reviewing ? 'Ocultar detalhes' : 'Ver alterações'}
+              </button>
+              <button type="button" class="btn btn-primary" disabled={readOnly} onClick={save}>
+                {busy ? 'Salvando…' : 'Salvar na máquina'}
+              </button>
             </div>
           </div>
         )}

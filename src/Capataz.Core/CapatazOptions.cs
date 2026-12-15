@@ -84,6 +84,9 @@ public sealed class CapatazOptions
     /// <summary>"auto" | "multi" | "claude-only" (see <see cref="Profiles"/>).</summary>
     public string Profile { get; set; } = Profiles.Auto;
 
+    /// <summary>Catalog of MCP servers workspaces can select by name (see <see cref="McpServerConfig"/>). Secrets here are never exposed by the API.</summary>
+    public Dictionary<string, McpServerConfig> McpServers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Overrides the data directory (default: %LOCALAPPDATA%\Capataz or ~/.local/share/capataz).</summary>
     public string? DataDirectory { get; set; }
 
@@ -274,6 +277,18 @@ public sealed class CapatazOptions
     /// broken combination fails before the next wave starts instead of at integration. The next wave waits for it.
     /// </summary>
     public bool VerifyEachWave { get; set; } = true;
+}
+
+/// <summary>One MCP server in the <c>McpServers</c> catalog (<c>http</c>/<c>sse</c> remote, or <c>stdio</c> local process).</summary>
+public sealed class McpServerConfig
+{
+    /// <summary>"http", "sse" or "stdio".</summary>
+    public string Type { get; set; } = "http";
+    public string? Url { get; set; }
+    public Dictionary<string, string>? Headers { get; set; }
+    public string? Command { get; set; }
+    public List<string>? Args { get; set; }
+    public Dictionary<string, string>? Env { get; set; }
 }
 
 /// <summary>

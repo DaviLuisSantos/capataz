@@ -28,7 +28,8 @@ public sealed record JobSummary(
     RemoteBehind? Behind = null,
     bool Merged = false,
     bool Discarded = false,
-    string? WorkspaceId = null);
+    string? WorkspaceId = null,
+    bool Chat = false);
 
 /// <summary>Body of <c>POST /jobs/{id}/review</c>: Verdict is correct, wrong or partial (or certo, errado, parcial).</summary>
 public sealed record JobReviewRequest(string? Verdict, string? Note);

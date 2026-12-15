@@ -59,6 +59,42 @@ public sealed class DirectAnswerer(
         return await WorkspaceContextBuilder.BuildAsync(detail, repoPath, WorkspaceContextBuilder.DefaultMaxChars, filesRoot, ct).ConfigureAwait(false);
     }
 
+    private string ChatWorkDir(string? workspaceId)
+    {
+        var dir = string.IsNullOrWhiteSpace(workspaceId)
+            ? Path.Combine(_paths.Root, "chat")
+            : Path.Combine(_paths.Root, "workspace-files", workspaceId);
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private async Task<IReadOnlyList<ResolvedMcpServer>?> ResolveMcpServersAsync(string? workspaceId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(workspaceId) || _workspaces is null)
+            return null;
+        var detail = await _workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false);
+        var names = detail?.Workspace.McpServers;
+        if (names is null || names.Count == 0)
+            return null;
+        var resolved = new List<ResolvedMcpServer>();
+        foreach (var name in names)
+        {
+            if (string.IsNullOrWhiteSpace(name)
+                || !options.Value.McpServers.TryGetValue(name.Trim(), out var cfg)
+                || cfg is null)
+                continue;
+            resolved.Add(new ResolvedMcpServer(
+                name.Trim(),
+                string.IsNullOrWhiteSpace(cfg.Type) ? "http" : cfg.Type.Trim(),
+                cfg.Url,
+                cfg.Headers is { Count: > 0 } headers ? new Dictionary<string, string>(headers, StringComparer.OrdinalIgnoreCase) : null,
+                cfg.Command,
+                cfg.Args is { Count: > 0 } args ? args.ToList() : null,
+                cfg.Env is { Count: > 0 } env ? new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase) : null));
+        }
+        return resolved.Count == 0 ? null : resolved;
+    }
+
     private sealed record Snapshot(string Head, string Status);
 
     /// <summary>
@@ -76,9 +112,12 @@ public sealed class DirectAnswerer(
             || !await CanAnswerAsync(jobId, decision.Worker, job, acquire: false, ct).ConfigureAwait(false))
             return null;
 
-        var head = await _git.RunAsync(job.RepoPath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
-        if (!head.Success || !string.Equals(head.StdOut.Trim(), job.BaseCommit, StringComparison.OrdinalIgnoreCase))
-            return null;
+        if (!job.Chat)
+        {
+            var head = await _git.RunAsync(job.RepoPath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
+            if (!head.Success || !string.Equals(head.StdOut.Trim(), job.BaseCommit, StringComparison.OrdinalIgnoreCase))
+                return null;
+        }
 
         var choice = await policy.ChooseAsync(
             new PolicyRequest(CallRole.Subtask, jobId, SubtaskId, 1, 0, decision.Worker, null, null,
@@ -96,10 +135,14 @@ public sealed class DirectAnswerer(
         var taskId = Guid.CreateVersion7().ToString("N");
         var timeout = options.Value.SubtaskTimeoutSeconds;
         var subtask = new Subtask(SubtaskId, "Answer the question", work.Prompt, [], [], "answered", worker.Name);
+        var resolvedMcp = job.Chat ? await ResolveMcpServersAsync(job.WorkspaceId, ct).ConfigureAwait(false) : null;
         var prompt = SubtaskPrompt.Build(new SubtaskRunRequest(
             jobId, subtask, job.RepoPath, work.Prompt, job.BaseRef, job.BaseCommit, "", [], null, timeout,
-            Question: true, RepoMap: await repoMap().ConfigureAwait(false), Context: context, ProjectContext: job.WorkspaceId is not null ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, ct).ConfigureAwait(false) : null));
-        var before = await SnapshotAsync(job.RepoPath, ct).ConfigureAwait(false);
+            Question: job.Chat ? false : true,
+            RepoMap: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await repoMap().ConfigureAwait(false),
+            Context: context, ProjectContext: job.WorkspaceId is not null ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, ct).ConfigureAwait(false) : null,
+            Chat: job.Chat));
+        var before = job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await SnapshotAsync(job.RepoPath, ct).ConfigureAwait(false);
 
         // The same events as a subtask, so usage, history, conversation and route are read as usual.
         await store.AppendAsync(jobId, JobEventTypes.SubtaskScheduled,
@@ -115,7 +158,7 @@ public sealed class DirectAnswerer(
         {
             try
             {
-                var result = await RunWorkerAsync(jobId, runTaskId, worker, dir, prompt, timeout, route, ct)
+                var result = await RunWorkerAsync(jobId, runTaskId, worker, dir, prompt, timeout, route, ct, resolvedMcp, job.Chat)
                     .ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 var report = WorkerStatus.Parse(result.FinalMessage);
@@ -137,18 +180,22 @@ public sealed class DirectAnswerer(
             }
         }
 
-        var (answer, partial, failure, timedOut, exitNonZero) = await RunOnceAsync(job.RepoPath, taskId).ConfigureAwait(false);
+        var runDir = !string.IsNullOrWhiteSpace(job.RepoPath) ? job.RepoPath : ChatWorkDir(job.WorkspaceId);
+        var (answer, partial, failure, timedOut, exitNonZero) = await RunOnceAsync(runDir, taskId).ConfigureAwait(false);
 
         // Checked after a failed run too: a change in the user's folder matters more than why the worker failed.
-        try
+        if (before is not null)
         {
-            if (await SnapshotAsync(job.RepoPath, CancellationToken.None).ConfigureAwait(false) != before)
-                failure = RepoChangedReason;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Job {JobId}: could not check {Repo} after the answer", jobId, job.RepoPath);
-            failure = $"could not check the repository after the answer: {ex.Message}";
+            try
+            {
+                if (await SnapshotAsync(job.RepoPath, CancellationToken.None).ConfigureAwait(false) != before)
+                    failure = RepoChangedReason;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Job {JobId}: could not check {Repo} after the answer", jobId, job.RepoPath);
+                failure = $"could not check the repository after the answer: {ex.Message}";
+            }
         }
 
         // The folder changed (the user kept working, or the worker wrote): the question is answered again, at the base
@@ -287,7 +334,8 @@ public sealed class DirectAnswerer(
 
     private async Task<WorkerResult> RunWorkerAsync(
         string jobId, string taskId, IWorker worker, string repo, string prompt, int timeoutSeconds,
-        RouteResolution route, CancellationToken ct)
+        RouteResolution route, CancellationToken ct,
+        IReadOnlyList<ResolvedMcpServer>? mcpServers = null, bool chat = false)
     {
         using var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name,
@@ -323,7 +371,9 @@ public sealed class DirectAnswerer(
                         Publish(EventTypes.AnswerDelta, new AnswerDelta(delta));
                 },
                 ct,
-                route.Model is null && route.Effort is null ? null : new WorkerSettings(route.Model, route.Effort)).ConfigureAwait(false);
+                route.Model is null && route.Effort is null && mcpServers is null && !chat
+                    ? null
+                    : new WorkerSettings(route.Model, route.Effort, McpServers: mcpServers, ChatMode: chat)).ConfigureAwait(false);
         }
 
         await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(

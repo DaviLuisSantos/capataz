@@ -98,7 +98,8 @@ public sealed class JobService(
         string RepoRoot,
         string BaseRef,
         string BaseCommit,
-        string? WorkspaceId = null);
+        string? WorkspaceId = null,
+        bool Chat = false);
 
     /// <summary>Validates, prepares and starts the job before returning (tests and git sync rely on it).</summary>
     public async Task<JobState> CreateAsync(CreateJobRequest request, CancellationToken ct = default)
@@ -294,10 +295,30 @@ public sealed class JobService(
             : null;
         List<string> allowed = given is null ? [] : ResolveWorkers(given, Error);
 
+        // Resolve workspace early: chat mode needs it, and a chat job may have no repository at all.
+        string? workspaceId = request.WorkspaceId?.Trim();
+        Workspaces.WorkspaceDetail? workspaceDetail = null;
+        if (workspaceId is not null && _workspaces is not null)
+        {
+            workspaceDetail = await _workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false);
+            if (workspaceDetail is null)
+                Error("workspaceId", $"Workspace '{workspaceId}' not found.");
+            else if (request.AllowedWorkers is null && workspaceDetail.Workspace.DefaultWorker is not null)
+                allowed = [workspaceDetail.Workspace.DefaultWorker];
+        }
+        var isChat = request.Chat
+            ?? (previous?.Chat == true
+                || (workspaceDetail is not null
+                    && string.Equals(workspaceDetail.Workspace.DefaultMode, Workspaces.WorkspaceModes.Chat, StringComparison.OrdinalIgnoreCase)));
+
         string? repoRoot = null;
         string? baseCommit = null;
         var baseRef = string.IsNullOrWhiteSpace(request.BaseRef) ? "HEAD" : request.BaseRef.Trim();
         var repoPath = previous?.RepoPath ?? request.RepoPath;
+        if (isChat && string.IsNullOrWhiteSpace(repoPath) && workspaceDetail?.Workspace.RepoPath is not null)
+            repoPath = workspaceDetail.Workspace.RepoPath;
+        if (isChat && request.BaseRef is null && workspaceDetail?.Workspace.DefaultBaseRef is not null)
+            baseRef = workspaceDetail.Workspace.DefaultBaseRef;
         if (previous is not null && !ChangedNoFile(previous))
         {
             repoRoot = previous.RepoPath;
@@ -314,6 +335,12 @@ public sealed class JobService(
         else if (previous is null && !string.IsNullOrWhiteSpace(request.ContinuesFrom))
         {
             // The continuation was rejected above; there is nothing more to validate.
+        }
+        else if (isChat && string.IsNullOrWhiteSpace(repoPath))
+        {
+            repoRoot = "";
+            baseRef = "";
+            baseCommit = "";
         }
         else if (string.IsNullOrWhiteSpace(repoPath))
             Error("repoPath", "repoPath is required.");
@@ -335,48 +362,7 @@ public sealed class JobService(
         if (errors.Count > 0)
             throw new JobValidationException(errors);
 
-        // Resolve workspace and inherit defaults
-        string? workspaceId = request.WorkspaceId?.Trim();
-        if (workspaceId is not null && _workspaces is not null)
-        {
-            var detail = await _workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false);
-            if (detail is null)
-                Error("workspaceId", $"Workspace '{workspaceId}' not found.");
-            else
-            {
-                // Inherit defaults from workspace when not explicitly provided
-                if (request.RepoPath is null)
-                    repoRoot = detail.Workspace.RepoPath ?? repoRoot;
-
-                if (request.BaseRef is null)
-                    baseRef = detail.Workspace.DefaultBaseRef ?? baseRef;
-
-                if (request.TestCommand is null && detail.Workspace.TestCommand is not null)
-                {
-                    // We'll need to update testCommand in the request
-                }
-
-                if (request.BuildCommand is null && detail.Workspace.BuildCommand is not null)
-                {
-                    // We'll need to update buildCommand in the request
-                }
-
-                if (request.AllowedWorkers is null && detail.Workspace.DefaultWorker is not null)
-                {
-                    allowed = [detail.Workspace.DefaultWorker];
-                }
-
-                if (request.Model is null && detail.Workspace.DefaultModel is not null)
-                {
-                    // Will be handled in routing
-                }
-            }
-        }
-
-        if (errors.Count > 0)
-            throw new JobValidationException(errors);
-
-        return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!, workspaceId);
+        return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!, workspaceId, isChat);
     }
 
     /// <summary>
@@ -400,10 +386,11 @@ public sealed class JobService(
         var repoRoot = validated.RepoRoot;
         var baseRef = validated.BaseRef;
         var baseCommit = validated.BaseCommit;
+        var chat = validated.Chat;
 
         // Pull and push are done by the server itself: no router, lead or worker. Like a question, such a job leaves
         // nothing to build on; the commands are kept to verify what gets pushed.
-        if (settings.GitSync && !planOnly && request.Question != true
+        if (!chat && settings.GitSync && !planOnly && request.Question != true
             && GitSyncRequest.Parse(request.Prompt) is { } sync)
         {
             var head = await worktrees.ResolveCommitAsync(repoRoot, "HEAD", ct).ConfigureAwait(false);
@@ -428,7 +415,7 @@ public sealed class JobService(
         var advisorOn = string.Equals(advisorMode, AdvisorOn, StringComparison.OrdinalIgnoreCase);
         var advisorBandit = string.Equals(advisorMode, AdvisorBandit, StringComparison.OrdinalIgnoreCase);
         var advisorHybrid = advisorBandit || string.Equals(advisorMode, AdvisorHybrid, StringComparison.OrdinalIgnoreCase);
-        var advising = !planOnly && !racing
+        var advising = !chat && !planOnly && !racing
             && (advisorOn || advisorHybrid || string.Equals(advisorMode, AdvisorShadow, StringComparison.OrdinalIgnoreCase));
 
         // The issues the request cites (or, for a follow-up that cites none, the previous request): not every worker can
@@ -441,9 +428,9 @@ public sealed class JobService(
         // whether the remote is ahead (only a warning recorded on the job), the cited issues and the signals of the
         // advice: none depends on another, so they are read at the same time.
         var conversationTask = ConversationBuilder.BuildAsync(store, previous?.Id, settings.ContextMaxChars, ct);
-        var behindTask = remote is null ? Task.FromResult<RemoteBehind?>(null) : remote.CheckAsync(repoRoot, ct);
-        var issuesTask = issueReader is null ? Task.FromResult<string?>(null) : issueReader.ReadAsync(repoRoot, cited, ct);
-        var signalsTask = advising || settings.Router.WorkerByRules || settings.Duel.Enabled ? ReadSignalsAsync(repoRoot, ct) : Task.FromResult(RouteSignals.Empty);
+        var behindTask = chat || remote is null ? Task.FromResult<RemoteBehind?>(null) : remote.CheckAsync(repoRoot, ct);
+        var issuesTask = chat || issueReader is null ? Task.FromResult<string?>(null) : issueReader.ReadAsync(repoRoot, cited, ct);
+        var signalsTask = !chat && (advising || settings.Router.WorkerByRules || settings.Duel.Enabled) ? ReadSignalsAsync(repoRoot, ct) : Task.FromResult(RouteSignals.Empty);
         await Task.WhenAll(conversationTask, behindTask, issuesTask, signalsTask).ConfigureAwait(false);
         var conversation = await conversationTask.ConfigureAwait(false);
         var behind = await behindTask.ConfigureAwait(false);
@@ -453,7 +440,7 @@ public sealed class JobService(
         // How big the first prompt is: a worker whose context window cannot hold it is not offered, unless the request
         // named the workers.
         var promptTokens = TokenEstimator.ForJob(
-            request.Prompt!, conversation?.Text, issues, request.Question == true ? settings.Lead.RepoMapMaxChars : 0,
+            request.Prompt!, conversation?.Text, issues, chat || request.Question == true ? settings.Lead.RepoMapMaxChars : 0,
             settings.ContextRouting);
         int? routingTokens = given is null ? promptTokens : null;
 
@@ -497,7 +484,7 @@ public sealed class JobService(
 
         // Carrying out an earlier plan has several steps: unless the request says otherwise, the lead splits it. A request
         // that names only direct workers cannot be planned.
-        var executesPlan = !planOnly && !racing && request.SkipPlan is null && request.Question != true && previous is not null
+        var executesPlan = !chat && !planOnly && !racing && request.SkipPlan is null && request.Question != true && previous is not null
             && (given is null || allowed.Any(name => !catalog.Get(name).Direct))
             && PlanExecutionRequest.Matches(request.Prompt!, previous.Prompt, previous.Answer);
         var askedSkipPlan = executesPlan ? false : request.SkipPlan;
@@ -513,7 +500,7 @@ public sealed class JobService(
 
         // The plan-skip signals of a change whose plan nobody asked for: recorded on the decision either way, used to
         // skip the plan only with Lead:PlanSkipSignals on.
-        var planSignals = !racing && !planOnly && request.Question != true && askedSkipPlan is null
+        var planSignals = !chat && !racing && !planOnly && request.Question != true && askedSkipPlan is null
             ? await PlanSignalsAsync(request.Prompt!, repoRoot, settings.Lead, ct).ConfigureAwait(false)
             : null;
         var skipSignals = settings.Lead.PlanSkipSignals ? planSignals : null;
@@ -541,7 +528,7 @@ public sealed class JobService(
 
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
         RouteDecision? route = null;
-        if (router is not null && settings.Router.Enabled && !planOnly && !racing
+        if (!chat && router is not null && settings.Router.Enabled && !planOnly && !racing
             && (request.Question is null || askedSkipPlan is null || request.AllowedWorkers is not { Count: > 0 }))
         {
             // Workers named by the request are never dropped for their quota or window; the others are, without quota or
@@ -578,7 +565,7 @@ public sealed class JobService(
         }
 
         // A question only reads the repository: it never plans, verifies or escalates. Asking for a plan means a change.
-        var question = !racing && (request.Question ?? (askedSkipPlan != false && route?.Question == true));
+        var question = chat || (!racing && (request.Question ?? (askedSkipPlan != false && route?.Question == true)));
 
         // Without a router, the classifier skips planning for small single-action requests (and then also retries them
         // through the lead if they fail). A plan-only job exists to produce a plan, so it is never skipped.
@@ -643,6 +630,12 @@ public sealed class JobService(
                 PlanSignals = question ? null : planSignals,
             };
         }
+        else if (chat)
+        {
+            // A chat job has no routing: it runs on the first allowed worker with whatever model/effort was named.
+            decision = new RouteDecision(true, allowed[0], model, effort, false, ExplicitRequestReason, RuleRouter.Source,
+                AutoWorkers: false, Exit: ClaudeRouter.ExitOf(true, false));
+        }
         else if (!racing && (model is not null || effort is not null))
         {
             // The decision is what carries model and effort to the worker.
@@ -665,7 +658,7 @@ public sealed class JobService(
         }
 
         // Who was left out of the automatic choice, and why.
-        if (decision is not null && given is null
+        if (!chat && decision is not null && given is null
             && await TryEligible(catalog.All, routingTokens).ConfigureAwait(false) is { } choice
             && await DescribeAsync(choice.Excluded, read, repoRoot, ct).ConfigureAwait(false) is { Count: > 0 } left)
             decision = decision with { Excluded = left };
@@ -732,7 +725,9 @@ public sealed class JobService(
             Paired: request.Paired,
             Duel: duel,
             ExplorerTrial: explorerTrial,
-            ExecutesPlan: executesPlan && !skipPlan);
+            ExecutesPlan: executesPlan && !skipPlan,
+            WorkspaceId: validated.WorkspaceId,
+            Chat: chat);
     }
 
     /// <summary>

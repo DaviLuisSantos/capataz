@@ -37,7 +37,7 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
 
     /// <summary>Builds the argument list. The prompt is sent on stdin, never as an argument.</summary>
     public static IReadOnlyList<string> BuildArguments(
-        ClaudeWorkerOptions options, string workingDirectory, WorkerSettings? settings = null, bool readOnly = false)
+        ClaudeWorkerOptions options, string workingDirectory, WorkerSettings? settings = null, bool readOnly = false, string? mcpConfigPath = null)
     {
         var args = new List<string>
         {
@@ -45,6 +45,7 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
             "--output-format", "stream-json",
             "--verbose",
         };
+        if (settings?.ChatMode == true) readOnly = true;
         if (!readOnly) args.AddRange(["--permission-mode", "acceptEdits"]);
         args.AddRange(
         [
@@ -56,6 +57,17 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
         ]);
         if (options.Lean) args.Add("--safe-mode");
         if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
+        if (!string.IsNullOrWhiteSpace(mcpConfigPath))
+        {
+            args.AddRange(["--mcp-config", mcpConfigPath]);
+            if (!options.StablePrefix) args.Add("--strict-mcp-config");
+            var servers = settings?.McpServers;
+            if (servers is { Count: > 0 })
+            {
+                var allowed = string.Join(",", servers.Select(s => $"mcp__{s.Name}__*"));
+                args.AddRange(["--allowedTools", allowed]);
+            }
+        }
         var model = string.IsNullOrWhiteSpace(settings?.Model) ? options.Model : settings.Model;
         if (!string.IsNullOrWhiteSpace(model)) args.AddRange(["--model", model]);
         if (!string.IsNullOrWhiteSpace(options.FallbackModel)
@@ -67,6 +79,37 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
         if (options.MaxBudgetUsd is > 0)
             args.AddRange(["--max-budget-usd", options.MaxBudgetUsd.Value.ToString(CultureInfo.InvariantCulture)]);
         return args;
+    }
+
+    /// <summary>Serializes resolved MCP servers in the <c>--mcp-config</c> file format (<c>{"mcpServers":{...}}</c>).</summary>
+    public static string BuildMcpConfigJson(IReadOnlyList<ResolvedMcpServer> servers)
+    {
+        var mcpServers = new Dictionary<string, object>(StringComparer.Ordinal);
+        foreach (var server in servers)
+        {
+            var type = string.IsNullOrWhiteSpace(server.Type) ? "http" : server.Type.Trim();
+            if (type.Equals("stdio", StringComparison.OrdinalIgnoreCase))
+            {
+                var entry = new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    ["command"] = server.Command ?? "",
+                };
+                if (server.Args is { Count: > 0 }) entry["args"] = server.Args;
+                if (server.Env is { Count: > 0 }) entry["env"] = new Dictionary<string, string>(server.Env, StringComparer.Ordinal);
+                mcpServers[server.Name] = entry;
+            }
+            else
+            {
+                var entry = new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    ["type"] = type,
+                    ["url"] = server.Url ?? "",
+                };
+                if (server.Headers is { Count: > 0 }) entry["headers"] = new Dictionary<string, string>(server.Headers, StringComparer.Ordinal);
+                mcpServers[server.Name] = entry;
+            }
+        }
+        return JsonSerializer.Serialize(new Dictionary<string, object> { ["mcpServers"] = mcpServers });
     }
 
     public async Task<WorkerResult> RunAsync(
@@ -81,39 +124,57 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
             ?? throw new InvalidOperationException($"Claude executable '{options.Executable}' was not found on PATH.");
         workingDirectory = RealPath.Resolve(workingDirectory);
 
-        var spec = new ProcessSpec
+        string? mcpConfigPath = null;
+        try
         {
-            FileName = exe,
-            Arguments = BuildArguments(options, workingDirectory, settings, WorkerPrompts.IsReadOnly(prompt)),
-            WorkingDirectory = workingDirectory,
-            StandardInput = WorkerPrompts.EnsureEditOnly(prompt),
-            // Force the subscription login; an API key in the environment would bill the API instead.
-            Environment = ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix),
-        };
-
-        var stdout = new System.Text.StringBuilder();
-        var stderr = new System.Text.StringBuilder();
-        using var call = telemetry?.BeginCall(Source);
-        var result = await ProcessRunner.RunAsync(
-            spec,
-            line =>
+            if (settings?.McpServers is { Count: > 0 } mcpServers)
             {
-                (line.Stream == OutputStream.StdOut ? stdout : stderr).AppendLine(line.Text);
-                if (line.Stream == OutputStream.StdOut) ReportRateLimit(call, line.Text);
-                return onProgress(line);
-            },
-            timeLimit,
-            cancellationToken).ConfigureAwait(false);
+                mcpConfigPath = Path.Combine(Path.GetTempPath(), $"capataz-mcp-{Guid.CreateVersion7():N}.json");
+                await File.WriteAllTextAsync(mcpConfigPath, BuildMcpConfigJson(mcpServers), cancellationToken).ConfigureAwait(false);
+            }
 
-        if (result.TimedOut || result.Cancelled)
-            return new WorkerResult(result.ExitCode, null, null, result.TimedOut, result.Cancelled, result.Duration, Quota: call?.Delta);
+            var chatMode = settings?.ChatMode == true;
+            var spec = new ProcessSpec
+            {
+                FileName = exe,
+                Arguments = BuildArguments(options, workingDirectory, settings, WorkerPrompts.IsReadOnly(prompt) || chatMode, mcpConfigPath),
+                WorkingDirectory = workingDirectory,
+                StandardInput = chatMode ? prompt : WorkerPrompts.EnsureEditOnly(prompt),
+                // Force the subscription login; an API key in the environment would bill the API instead.
+                Environment = ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix),
+            };
 
-        var parsed = Parse(stdout.ToString(), stderr.ToString());
-        var exitCode = result.ExitCode;
-        if (parsed.IsError && exitCode == 0) exitCode = 1;
-        // The per-run cost cap ends the run like a step limit: what it changed is kept and verification decides.
-        return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, result.Duration, parsed.CostUsd,
-            StepLimitHit: parsed.BudgetHit, Quota: call?.Delta);
+            var stdout = new System.Text.StringBuilder();
+            var stderr = new System.Text.StringBuilder();
+            using var call = telemetry?.BeginCall(Source);
+            var result = await ProcessRunner.RunAsync(
+                spec,
+                line =>
+                {
+                    (line.Stream == OutputStream.StdOut ? stdout : stderr).AppendLine(line.Text);
+                    if (line.Stream == OutputStream.StdOut) ReportRateLimit(call, line.Text);
+                    return onProgress(line);
+                },
+                timeLimit,
+                cancellationToken).ConfigureAwait(false);
+
+            if (result.TimedOut || result.Cancelled)
+                return new WorkerResult(result.ExitCode, null, null, result.TimedOut, result.Cancelled, result.Duration, Quota: call?.Delta);
+
+            var parsed = Parse(stdout.ToString(), stderr.ToString());
+            var exitCode = result.ExitCode;
+            if (parsed.IsError && exitCode == 0) exitCode = 1;
+            // The per-run cost cap ends the run like a step limit: what it changed is kept and verification decides.
+            return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, result.Duration, parsed.CostUsd,
+                StepLimitHit: parsed.BudgetHit, Quota: call?.Delta);
+        }
+        finally
+        {
+            if (mcpConfigPath is not null)
+            {
+                try { File.Delete(mcpConfigPath); } catch (IOException) { /* best effort */ } catch (UnauthorizedAccessException) { /* best effort */ }
+            }
+        }
     }
 
     /// <summary>Result subtype of a run stopped by <c>--max-budget-usd</c>.</summary>

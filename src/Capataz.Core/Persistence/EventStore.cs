@@ -103,6 +103,8 @@ public sealed class WorkspaceRecord
     public string? PreviousInstructions { get; set; }
     public DateTimeOffset? InstructionsUpdatedAt { get; set; }
     public required int JobsSinceInstructionsUpdate { get; set; } = 0;
+    public required string DefaultMode { get; set; } = Workspaces.WorkspaceModes.Code;
+    public string? McpServersJson { get; set; }
 }
 
 /// <summary>Context item attached to a workspace (repo_path or note).</summary>
@@ -164,6 +166,7 @@ public sealed class CapatazDbContext(DbContextOptions<CapatazDbContext> options)
         w.Property(x => x.UpdatedAt).IsRequired();
         w.Property(x => x.InstructionsMode).IsRequired().HasDefaultValue(WorkspaceInstructionsModes.Manual);
         w.Property(x => x.JobsSinceInstructionsUpdate).IsRequired().HasDefaultValue(0);
+        w.Property(x => x.DefaultMode).IsRequired().HasDefaultValue(WorkspaceModes.Code);
         w.HasIndex(x => new { x.ArchivedAt, x.UpdatedAt });
 
         var ci = modelBuilder.Entity<WorkspaceContextItemRecord>();

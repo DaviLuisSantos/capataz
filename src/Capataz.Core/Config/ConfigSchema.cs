@@ -21,13 +21,17 @@ namespace Capataz.Core.Config;
 /// <param name="Machine">The value in this machine's exceptions file.</param>
 /// <param name="Effective">The value the running server uses.</param>
 /// <param name="Origin">default, base, detected, machine, env or cli: what decides <paramref name="Effective"/>.</param>
+/// <param name="Nullable">True when the option accepts <c>null</c> (for example, an optional cap or override).</param>
+/// <param name="Secret">True when values are redacted on read and only accepted write-only.</param>
 public sealed record ConfigField(
     string Path, string Type, string? Description, string[]? Choices,
-    JsonNode? Default, JsonNode? Base, JsonNode? Detected, JsonNode? Machine, JsonNode? Effective, string Origin);
+    JsonNode? Default, JsonNode? Base, JsonNode? Detected, JsonNode? Machine, JsonNode? Effective, string Origin,
+    bool Nullable = false, bool Secret = false);
 
 /// <summary>The configuration screen's data: every field plus where the base came from.</summary>
 public sealed record ConfigView(
-    IReadOnlyList<ConfigField> Fields, string? BasePath, string BaseOrigin, string? BaseError, bool BaseDirty, bool PendingRestart);
+    IReadOnlyList<ConfigField> Fields, string? BasePath, string BaseOrigin, string? BaseError, bool BaseDirty, bool PendingRestart,
+    string? DataDirectory = null, string? MachinePath = null);
 
 /// <summary>Changes to one layer file: values to set and paths to remove (dotted, below <c>Capataz</c>).</summary>
 public sealed record ConfigPatch(Dictionary<string, JsonNode?> Set, List<string> Remove);
@@ -41,7 +45,20 @@ public static class ConfigSchema
     /// <summary>Paths of the lists whose items must be one of <see cref="ProviderChoices"/>.</summary>
     public static readonly IReadOnlyList<string> ProviderListPaths = ["Router.Providers", "Memory.Providers"];
 
-    private static readonly string[] SecretSuffixes = ["Token", "Secret", "Password", "Headers", "Environment", "ApiKey"];
+    private static readonly string[] SecretSuffixes = ["Token", "Secret", "Password", "Headers", "Environment", "ApiKey", "Env"];
+    private static readonly string[] BuiltinWorkerChoices = ["claude", "codex", "dsh", "gemini", "opencode", "copilot"];
+    private static readonly string[] LeadProviderChoices = ["claude", "codex", "dsh", "gemini"];
+    private static readonly string[] CriticProviderChoices = ["codex", "claude", "gemini", "ollama", "openrouter", "dsh"];
+    private static readonly string[] EffortChoices = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+    private static readonly string[] GeminiEffortChoices = ["low", "medium", "high"];
+    private static readonly string[] ProfileChoices = [Profiles.Auto, Profiles.Multi, Profiles.ClaudeOnly];
+    private static readonly string[] AdvisorChoices = ["off", "shadow", "hybrid", "on", "bandit"];
+    private static readonly string[] MultidimensionalModeChoices = [Routing.RoutingModes.Legacy, Routing.RoutingModes.Shadow, Routing.RoutingModes.Active];
+    private static readonly string[] QuotaWeightsChoices = ["off", "fitted"];
+    private static readonly string[] ReproModeChoices = ["auto", "off"];
+    private static readonly string[] OtlpProtocolChoices = ["grpc", "http"];
+    private static readonly string[] McpTypeChoices = ["http", "sse", "stdio"];
+    private static readonly NullabilityInfoContext Nullability = new();
     private const int MaxDepth = 10;
 
     /// <summary>
@@ -438,8 +455,12 @@ public static class ConfigSchema
         {
             var path = string.Join('.', segments);
             var full = Full(segments);
-            // Names that hold credentials, and lists of objects (webhooks carry URLs and headers): the values never leave the server.
-            var secret = IsSecret(property.Name) || (kind == "list" && TryList(type, out var element) && !IsScalar(element));
+            var nullable = Nullable.GetUnderlyingType(property.PropertyType) is not null
+                || Nullability.Create(property).WriteState == NullabilityState.Nullable;
+            // Names that hold credentials, and lists of objects containing URLs/headers (webhooks): the values never leave the server.
+            var isObjectList = kind == "list" && TryList(type, out var element) && !IsScalar(element);
+            var secret = IsSecret(property.Name)
+                || (isObjectList && !string.Equals(path, "DependencySync.Rules", StringComparison.OrdinalIgnoreCase));
 
             var defaultNode = secret ? null : ToNode(defaultValue);
             var effective = secret ? null : Effective(full, type, kind, defaultNode);
@@ -473,7 +494,7 @@ public static class ConfigSchema
                 description = $"{description} (variável {variable}: {(string.IsNullOrWhiteSpace(env(variable)) ? "ausente" : "definida")})".Trim();
 
             Fields.Add(new ConfigField(
-                path, kind, description, ChoicesFor(path, type), Clone(defaultNode), baseNode, detected, machine, effective, origin));
+                path, kind, description, ChoicesFor(path, segments, type), Clone(defaultNode), baseNode, detected, machine, effective, origin, nullable, secret));
         }
 
         private JsonNode? Effective(List<string> full, Type type, string kind, JsonNode? defaultNode)
@@ -485,7 +506,14 @@ public static class ConfigSchema
                     var items = section.GetChildren().ToList();
                     if (items.Count > 0)
                     {
-                        if (items.Any(c => c.Value is null || !int.TryParse(c.Key, out _)))
+                        if (items.Any(c => !int.TryParse(c.Key, out _)))
+                            return defaultNode;
+                        if (TryList(type, out var elementType) && !IsScalar(elementType))
+                        {
+                            return new JsonArray(items.OrderBy(c => int.Parse(c.Key))
+                                .Select(c => (JsonNode?)(ToObject(c) ?? new JsonObject())).ToArray());
+                        }
+                        if (items.Any(c => c.Value is null))
                             return defaultNode;
                         return new JsonArray(items.OrderBy(c => int.Parse(c.Key))
                             .Select(c => (JsonNode?)JsonValue.Create(c.Value)).ToArray());
@@ -525,11 +553,74 @@ public static class ConfigSchema
             return result;
         }
 
-        private static string[]? ChoicesFor(string path, Type type)
+        private string[]? ChoicesFor(string path, IReadOnlyList<string> segments, Type type)
         {
             if (ProviderListPaths.Contains(path, StringComparer.OrdinalIgnoreCase))
                 return [.. ProviderChoices];
+            if (string.Equals(path, "Profile", StringComparison.OrdinalIgnoreCase))
+                return [.. ProfileChoices];
+            if (string.Equals(path, "Lead.Provider", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Lead.Fallback", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Lead.EscalationProvider", StringComparison.OrdinalIgnoreCase))
+                return [.. LeadProviderChoices];
+            if (string.Equals(path, "Gemini.RouterEffort", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Gemini.CriticEffort", StringComparison.OrdinalIgnoreCase))
+                return [.. GeminiEffortChoices];
+            if (string.Equals(path, "Lead.Effort", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Repair.ClaudeRung1Effort", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Repair.ClaudeRung2Effort", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".Effort", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".DefaultEffort", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".MaxEffort", StringComparison.OrdinalIgnoreCase))
+                return [.. EffortChoices];
+            if (string.Equals(path, "Critic.Provider", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Critic.FallbackProvider", StringComparison.OrdinalIgnoreCase))
+                return [.. CriticProviderChoices];
+            if (string.Equals(path, "Router.Provider", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Router.Fallback", StringComparison.OrdinalIgnoreCase))
+                return [.. ProviderChoices];
+            if (string.Equals(path, "Router.Advisor", StringComparison.OrdinalIgnoreCase))
+                return [.. AdvisorChoices];
+            if (string.Equals(path, "Router.Multidimensional.Mode", StringComparison.OrdinalIgnoreCase))
+                return [.. MultidimensionalModeChoices];
+            if (string.Equals(path, "Router.Multidimensional.ActiveActions", StringComparison.OrdinalIgnoreCase))
+                return Enum.GetNames<Routing.RouteAction>();
+            if (string.Equals(path, "Budget.QuotaWeights", StringComparison.OrdinalIgnoreCase))
+                return [.. QuotaWeightsChoices];
+            if (string.Equals(path, "Repro.Mode", StringComparison.OrdinalIgnoreCase))
+                return [.. ReproModeChoices];
+            if (string.Equals(path, "Telemetry.Otlp.Protocol", StringComparison.OrdinalIgnoreCase))
+                return [.. OtlpProtocolChoices];
+            if (segments.Count == 3
+                && string.Equals(segments[0], "McpServers", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(segments[2], "Type", StringComparison.OrdinalIgnoreCase))
+                return [.. McpTypeChoices];
+            if (string.Equals(path, "Lead.Explorer", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Scout.Worker", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Repair.Rung1Worker", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Router.PlanForWorkers", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Budget.MoneyWorkers", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Budget.SubscriptionWorkers", StringComparison.OrdinalIgnoreCase))
+                return WorkerChoices();
             return type.IsEnum ? Enum.GetNames(type) : null;
+        }
+
+        private string[] WorkerChoices()
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var list = new List<string>();
+            void Add(string name)
+            {
+                if (!string.IsNullOrWhiteSpace(name) && seen.Add(name))
+                    list.Add(name);
+            }
+            foreach (var name in BuiltinWorkerChoices)
+                Add(name);
+            foreach (var name in DictionaryKeys(["Antigravity", "Profiles"], null))
+                Add(name);
+            foreach (var name in DictionaryKeys(["AcpWorkers"], null))
+                Add(name);
+            return [.. list];
         }
 
         private static List<string> Full(List<string> segments) => [CapatazOptions.Section, .. segments];

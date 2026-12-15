@@ -641,7 +641,7 @@ export const projectList = computed<ProjectEntry[]>(() => {
 });
 
 // ---------------------------------------------------------------- layout: tabs, panes, focus, modes
-export interface Draft { projectPath: string | null; workspaceId?: string | null; baseRef?: string | null; initialPrompt?: string | null }
+export interface Draft { projectPath: string | null; workspaceId?: string | null; baseRef?: string | null; initialPrompt?: string | null; defaultMode?: 'code' | 'chat' | null }
 export const drafts = signal<Record<string, Draft>>({});
 export const tabs = signal<string[]>([]);
 export const panes = signal<string[]>([]);
@@ -777,10 +777,10 @@ function saveLayout() {
 }
 effect(() => { tabs.value; panes.value; focused.value; layoutMode.value; saveLayout(); });
 
-export function newSession(projectPath?: string | null, opts?: { workspaceId?: string | null; baseRef?: string | null; initialPrompt?: string | null }) {
+export function newSession(projectPath?: string | null, opts?: { workspaceId?: string | null; baseRef?: string | null; initialPrompt?: string | null; defaultMode?: 'code' | 'chat' | null }) {
   const key = `draft:${++draftCounter}`;
   const path = projectPath ?? activeProject.value ?? projectList.value[0]?.path ?? null;
-  drafts.value = { ...drafts.value, [key]: { projectPath: path, workspaceId: opts?.workspaceId ?? null, baseRef: opts?.baseRef ?? null, initialPrompt: opts?.initialPrompt ?? null } };
+  drafts.value = { ...drafts.value, [key]: { projectPath: path, workspaceId: opts?.workspaceId ?? null, baseRef: opts?.baseRef ?? null, initialPrompt: opts?.initialPrompt ?? null, defaultMode: opts?.defaultMode ?? null } };
   if (opts?.initialPrompt) {
     setDraftText(key, opts.initialPrompt);
   }
@@ -1065,13 +1065,19 @@ export async function sendPrompt(
   if (last && !last.isTerminal) throw new Error('Há um pedido rodando nesta sessão. Use /cancelar para interromper.');
 
   // Only explicit choices go in the body; whatever is missing the server decides.
+  const opts = options ?? getPaneOptions(key);
+  // A draft started from a workspace declared as chat (DefaultMode) or a continued chat job sends
+  // a direct chat job: plain conversation, no planning and no code planning.
+  const draftChat = opts.chat === true
+    || (!canContinue(last) && drafts.value[key]?.defaultMode === 'chat')
+    || (canContinue(last) && last?.chat === true);
   const read = mode === 'read';
   const plan = planOverride ?? getPanePlan(key);
   const worker = workerOverride ?? getPaneWorker(key);
   const body: Record<string, unknown> = { prompt: text };
   if (mode !== 'auto') body.question = read;
+  if (draftChat) body.chat = true;
   if (review) body.review = true;
-  const opts = options ?? getPaneOptions(key);
   // A race does not plan: it takes neither a plan nor "plan only".
   const race = !read && opts.race && opts.race >= 2 && plan !== 'plan-only' && plan !== 'plan' ? opts.race : 0;
   if (race) body.race = race;
@@ -1265,4 +1271,3 @@ export async function start() {
   // A message queued before a reload may be due already.
   Object.keys(queuedPrompts.value).forEach((k) => flushQueued(k));
 }
-

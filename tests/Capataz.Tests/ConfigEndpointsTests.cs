@@ -352,4 +352,92 @@ public class ConfigEndpointsTests
             Environment.SetEnvironmentVariable(variable, previous);
         }
     }
+
+    [Fact]
+    public async Task Get_config_includes_choices_nullability_secrets_and_paths()
+    {
+        using var host = new Host();
+        var view = await host.ViewAsync();
+
+        Assert.False(string.IsNullOrWhiteSpace(view.GetProperty("dataDirectory").GetString()));
+        Assert.Equal(host.MachinePath, view.GetProperty("machinePath").GetString());
+
+        static string[] ChoicesOf(JsonElement field) =>
+            field.GetProperty("choices").EnumerateArray().Select(c => c.GetString()!).ToArray();
+
+        Assert.Equal(["auto", "multi", "claude-only"], ChoicesOf(Host.Field(view, "Profile")));
+        Assert.Equal(["claude", "codex", "dsh", "gemini"], ChoicesOf(Host.Field(view, "Lead.Provider")));
+        Assert.Equal(["off", "shadow", "hybrid", "on", "bandit"], ChoicesOf(Host.Field(view, "Router.Advisor")));
+        Assert.Equal(["auto", "off"], ChoicesOf(Host.Field(view, "Repro.Mode")));
+        Assert.Equal(["grpc", "http"], ChoicesOf(Host.Field(view, "Telemetry.Otlp.Protocol")));
+
+        var monthly = Host.Field(view, "Budget.MonthlyMoneyUsd");
+        Assert.True(monthly.GetProperty("nullable").GetBoolean());
+        Assert.False(monthly.GetProperty("secret").GetBoolean());
+
+        var notifiers = Host.Field(view, "Notifiers");
+        Assert.True(notifiers.GetProperty("secret").GetBoolean());
+
+        var rules = Host.Field(view, "DependencySync.Rules");
+        Assert.False(rules.GetProperty("secret").GetBoolean());
+        Assert.True(rules.GetProperty("nullable").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Put_machine_supports_mcp_servers_profiles_rules_and_nullable_clear()
+    {
+        using var host = new Host(machineExtra: """
+            { "Budget": { "MonthlyMoneyUsd": 25 } }
+            """);
+
+        var createPatch = Patch(new Dictionary<string, object?>
+        {
+            ["McpServers.my-mcp"] = new
+            {
+                type = "stdio",
+                command = "npx",
+                args = new[] { "-y", "my-mcp" },
+                env = new Dictionary<string, string> { ["MCP_SECRET"] = "top-secret-token" },
+            },
+            ["Antigravity.Profiles.custom-agy"] = new
+            {
+                enabled = true,
+                model = "gemini-4-hydrogen-medium",
+                quotaScope = "gemini",
+                costRank = 42,
+            },
+            ["DependencySync.Rules"] = new[]
+            {
+                new { manifest = "package.json", lockfile = "package-lock.json", command = "npm install --package-lock-only" },
+            },
+            ["Budget.MonthlyMoneyUsd"] = null,
+        });
+
+        var put = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine", createPatch));
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+
+        var bodyText = await put.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("top-secret-token", bodyText);
+
+        var view = JsonDocument.Parse(bodyText).RootElement;
+        Assert.Equal("stdio", Host.Field(view, "McpServers.my-mcp.Type").GetProperty("machine").GetString());
+        Assert.True(Host.Field(view, "McpServers.my-mcp.Env").GetProperty("secret").GetBoolean());
+        Assert.Equal("gemini-4-hydrogen-medium", Host.Field(view, "Antigravity.Profiles.custom-agy.Model").GetProperty("machine").GetString());
+        Assert.Single(Host.Field(view, "DependencySync.Rules").GetProperty("machine").EnumerateArray());
+        var monthly = Host.Field(view, "Budget.MonthlyMoneyUsd");
+        Assert.False(monthly.TryGetProperty("machine", out _));
+        Assert.Equal(25, monthly.GetProperty("effective").GetDecimal());
+        Assert.True(view.GetProperty("pendingRestart").GetBoolean());
+        var machineWritten = JsonNode.Parse(await File.ReadAllTextAsync(host.MachinePath))!["Capataz"]!;
+        Assert.True((machineWritten["Budget"] as JsonObject)!.ContainsKey("MonthlyMoneyUsd"));
+        Assert.Null(machineWritten["Budget"]!["MonthlyMoneyUsd"]);
+
+        var removePatch = Patch(new Dictionary<string, object?>(), "McpServers.my-mcp", "Antigravity.Profiles.custom-agy");
+        var removed = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine", removePatch));
+        Assert.Equal(HttpStatusCode.OK, removed.StatusCode);
+
+        var after = await host.ViewAsync();
+        Assert.DoesNotContain(after.GetProperty("fields").EnumerateArray(),
+            f => f.GetProperty("path").GetString()!.StartsWith("McpServers.my-mcp", StringComparison.OrdinalIgnoreCase));
+    }
 }

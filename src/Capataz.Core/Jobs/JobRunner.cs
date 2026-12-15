@@ -116,7 +116,8 @@ public sealed class JobRunner(
             var work = WithIssues(job);
 
             // A resumed job that already has a plan stays on it.
-            if (job.Question && !job.PlanOnly && options.Value.DirectAnswer && answerer is not null && resume?.Plan is null)
+            // Chat jobs also arrive here: the answerer runs them against the workspace MCP servers, no repository needed.
+            if ((job.Question || job.Chat) && !job.PlanOnly && options.Value.DirectAnswer && answerer is not null && resume?.Plan is null)
             {
                 var direct = await answerer.TryAnswerAsync(
                     jobId, job, work, context, () => RepoMapAsync(job, ct), ct, shutdown).ConfigureAwait(false);

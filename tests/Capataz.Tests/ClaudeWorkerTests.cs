@@ -111,6 +111,62 @@ public class ClaudeWorkerTests
     }
 
     [Fact]
+    public void Chat_mode_forces_read_only_tools_even_with_edit_settings()
+    {
+        var args = ClaudeWorker.BuildArguments(
+            new ClaudeWorkerOptions(), "/w", new WorkerSettings(Model: "sonnet", ChatMode: true));
+
+        Assert.Equal("Read,Glob,Grep", ValueAfter(args, "--tools"));
+        Assert.DoesNotContain("--permission-mode", args);
+        Assert.DoesNotContain("acceptEdits", args);
+        Assert.Equal("sonnet", ValueAfter(args, "--model"));
+    }
+
+    [Fact]
+    public void Mcp_servers_add_a_config_and_allow_only_their_tools()
+    {
+        var servers = new ResolvedMcpServer[]
+        {
+            new("figma", "http", Url: "https://mcp.figma.com/mcp", Headers: new Dictionary<string, string> { ["X-Api-Key"] = "k" }),
+            new("local", "stdio", Command: "node", Args: ["server.js"], Env: new Dictionary<string, string> { ["TOKEN"] = "t" }),
+        };
+        var settings = new WorkerSettings(Model: "sonnet", McpServers: servers, ChatMode: true);
+        var args = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", settings, mcpConfigPath: "/tmp/mcp.json");
+
+        Assert.Equal("/tmp/mcp.json", ValueAfter(args, "--mcp-config"));
+        Assert.Contains("--strict-mcp-config", args);
+        Assert.Equal("mcp__figma__*,mcp__local__*", ValueAfter(args, "--allowedTools"));
+        Assert.Equal("Read,Glob,Grep", ValueAfter(args, "--tools"));
+    }
+
+    [Fact]
+    public void Mcp_config_serializes_remote_and_stdio_servers()
+    {
+        var json = ClaudeWorker.BuildMcpConfigJson(
+        [
+            new ResolvedMcpServer("figma", "http", Url: "https://mcp.figma.com/mcp", Headers: new Dictionary<string, string> { ["X-Api-Key"] = "k" }),
+            new ResolvedMcpServer("local", "stdio", Command: "node", Args: ["server.js"], Env: new Dictionary<string, string> { ["TOKEN"] = "t" }),
+            new ResolvedMcpServer("bare", "sse", Url: "https://example.test/sse"),
+        ]);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var root = doc.RootElement.GetProperty("mcpServers");
+
+        var figma = root.GetProperty("figma");
+        Assert.Equal("http", figma.GetProperty("type").GetString());
+        Assert.Equal("https://mcp.figma.com/mcp", figma.GetProperty("url").GetString());
+        Assert.Equal("k", figma.GetProperty("headers").GetProperty("X-Api-Key").GetString());
+
+        var local = root.GetProperty("local");
+        Assert.Equal("node", local.GetProperty("command").GetString());
+        Assert.Equal("server.js", local.GetProperty("args")[0].GetString());
+        Assert.Equal("t", local.GetProperty("env").GetProperty("TOKEN").GetString());
+
+        var bare = root.GetProperty("bare");
+        Assert.Equal("sse", bare.GetProperty("type").GetString());
+        Assert.False(bare.TryGetProperty("headers", out _));
+    }
+
+    [Fact]
     public void Worker_is_named_claude()
     {
         Assert.Equal("claude", new ClaudeWorker(new ClaudeWorkerOptions()).Name);
