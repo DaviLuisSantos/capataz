@@ -31,7 +31,10 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
 
         var prompt = LeadPrompt.Build(request);
         var schema = PlanSchema.ForStrict(request.AllowedWorkers);
-        var timeout = TimeSpan.FromSeconds(Math.Max(5, o.Lead.TimeoutSeconds));
+        var seconds = o.Lead.TimeoutSeconds;
+        if (o.Gemini.FreeTierOnly && o.Lead.GeminiFreeTimeoutSeconds > 0 && !string.IsNullOrWhiteSpace(o.Lead.Fallback))
+            seconds = Math.Min(seconds, o.Lead.GeminiFreeTimeoutSeconds);
+        var timeout = TimeSpan.FromSeconds(Math.Max(5, seconds));
         var resp = await gemini.GenerateAsync(
             prompt,
             schema,

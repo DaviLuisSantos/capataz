@@ -1349,6 +1349,12 @@ public sealed class LeadOptions
     /// <summary>Allows the Gemini lead to invoke Google Search grounding when needed.</summary>
     public bool GeminiGoogleSearch { get; set; } = true;
 
+    /// <summary>
+    /// Most seconds one plan waits for free Gemini models (<see cref="GeminiOptions.FreeTierOnly"/>) when there is a
+    /// <see cref="Fallback"/>: overloaded, they stay silent for minutes. 0 = <see cref="TimeoutSeconds"/>.
+    /// </summary>
+    public int GeminiFreeTimeoutSeconds { get; set; } = 60;
+
     /// <summary>Runs an external web research pre-step via Gemini Google Search when a prompt mentions external APIs/SDKs/versions.</summary>
     public bool WebResearch { get; set; }
 
