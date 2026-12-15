@@ -2,7 +2,7 @@
   "Capataz": {
     "Lead": {
       "Provider": "gemini",
-      "Fallback": "claude",
+      "Fallback": "openrouter",
       "EscalationProvider": "claude",
       "WebResearch": true,
       "Primer": true,

@@ -250,7 +250,7 @@ public class BaseConfigTests
         var options = Bind(resource);
 
         Assert.Equal("gemini", options.Lead.Provider);
-        Assert.Equal("claude", options.Lead.Fallback);
+        Assert.Equal("openrouter", options.Lead.Fallback);
         Assert.Equal("opencode", options.Lead.Explorer);
         Assert.Equal(40000, options.Lead.ExplorerMaxContextChars);
         Assert.Equal("gemini", options.Critic.Provider);

@@ -276,8 +276,9 @@ public static class ServiceCollectionExtensions
             var opts = sp.GetRequiredService<IOptions<CapatazOptions>>();
             var telemetry = sp.GetRequiredService<RateLimitTelemetry>();
             var gemini = sp.GetService<IGeminiClient>();
-            return CreateLead(opts, opts.Value.Lead.Provider, telemetry, gemini)
-                ?? CreateLead(opts, "claude", telemetry, gemini)
+            var openRouter = sp.GetService<IOpenRouterClient>();
+            return CreateLead(opts, opts.Value.Lead.Provider, telemetry, gemini, openRouter)
+                ?? CreateLead(opts, "claude", telemetry, gemini, openRouter)
                 ?? new ClaudeLead(opts.Value.Lead, telemetry);
         });
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
@@ -380,10 +381,11 @@ public static class ServiceCollectionExtensions
             var lead = sp.GetRequiredService<ILead>();
             var telemetry = sp.GetRequiredService<RateLimitTelemetry>();
             var gemini = sp.GetService<IGeminiClient>();
+            var openRouter = sp.GetService<IOpenRouterClient>();
             // The fallback must be the other provider: a Claude lead falls back to Codex and the reverse.
             var fallback = o.Lead.Fallback is { } name && !string.IsNullOrWhiteSpace(name)
                 && !string.Equals(name.Trim(), lead.Name, StringComparison.OrdinalIgnoreCase)
-                    ? CreateLead(opts, name.Trim(), telemetry, gemini)
+                    ? CreateLead(opts, name.Trim(), telemetry, gemini, openRouter)
                     : null;
             var extraLeads = new System.Collections.Concurrent.ConcurrentDictionary<string, ILead?>(StringComparer.OrdinalIgnoreCase);
             return new JobRunner(
@@ -421,7 +423,7 @@ public static class ServiceCollectionExtensions
                         return lead;
                     if (fallback is not null && string.Equals(providerName, fallback.Name, StringComparison.OrdinalIgnoreCase))
                         return fallback;
-                    return extraLeads.GetOrAdd(providerName, n => CreateLead(opts, n, telemetry, gemini));
+                    return extraLeads.GetOrAdd(providerName, n => CreateLead(opts, n, telemetry, gemini, openRouter));
                 },
                 sp.GetService<IWebResearcher>(),
                 sp.GetService<IWorkerHealth>());
@@ -489,9 +491,10 @@ public static class ServiceCollectionExtensions
             : [];
 
     /// <summary>The list the configuration sets under the Capataz section; null when it sets none.</summary>
-    /// <summary>The lead for a provider name ("claude", "codex", "dsh" or "gemini"); null for an unknown name.</summary>
+    /// <summary>The lead for a provider name ("claude", "codex", "dsh", "gemini" or "openrouter"); null for an unknown name.</summary>
     private static ILead? CreateLead(
-        IOptions<CapatazOptions> options, string? provider, RateLimitTelemetry? telemetry = null, IGeminiClient? gemini = null)
+        IOptions<CapatazOptions> options, string? provider, RateLimitTelemetry? telemetry = null, IGeminiClient? gemini = null,
+        IOpenRouterClient? openRouter = null)
     {
         var o = options.Value;
         var key = provider?.Trim().ToLowerInvariant();
@@ -515,6 +518,7 @@ public static class ServiceCollectionExtensions
                 Price = o.Lead.DshPrice,
             }),
             "gemini" => gemini is null ? null : new GeminiLead(gemini, options),
+            "openrouter" => openRouter is null ? null : new OpenRouterLead(openRouter, options),
             _ => null,
         };
     }
