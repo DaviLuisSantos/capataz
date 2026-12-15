@@ -40,13 +40,13 @@ public sealed record ConfigPatch(Dictionary<string, JsonNode?> Set, List<string>
 public static class ConfigSchema
 {
     /// <summary>The provider names a provider list accepts.</summary>
-    public static readonly IReadOnlyList<string> ProviderChoices = ["claude", "codex", "dsh", "ollama", "gemini", "openrouter"];
+    public static readonly IReadOnlyList<string> ProviderChoices = ["claude", "codex", "dsh", "ollama", "gemini", "openrouter", "opencode", "copilot", "antigravity", "custom"];
 
     /// <summary>Paths of the lists whose items must be one of <see cref="ProviderChoices"/>.</summary>
     public static readonly IReadOnlyList<string> ProviderListPaths = ["Router.Providers", "Memory.Providers"];
 
     private static readonly string[] SecretSuffixes = ["Token", "Secret", "Password", "Headers", "Environment", "ApiKey", "Env"];
-    private static readonly string[] BuiltinWorkerChoices = ["claude", "codex", "dsh", "gemini", "opencode", "copilot"];
+    private static readonly string[] BuiltinWorkerChoices = ["claude", "codex", "dsh", "gemini", "opencode", "copilot", "antigravity"];
     private static readonly string[] LeadProviderChoices = ["claude", "codex", "dsh", "gemini"];
     private static readonly string[] CriticProviderChoices = ["codex", "claude", "gemini", "ollama", "openrouter", "dsh"];
     private static readonly string[] EffortChoices = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
