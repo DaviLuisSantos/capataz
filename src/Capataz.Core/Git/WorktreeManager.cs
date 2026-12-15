@@ -11,9 +11,9 @@ public sealed record MergeResult(bool Succeeded, string? HeadCommit, string? Con
 /// <summary>Creates, commits in and removes git worktrees for tasks.</summary>
 public sealed class WorktreeManager(GitClient git)
 {
-    // Commits made by Capataz must not depend on the machine's identity or signing setup.
-    private static readonly string[] CommitConfig =
-        ["-c", "user.name=Capataz", "-c", "user.email=capataz@localhost", "-c", "commit.gpgsign=false"];
+    // Commits made by Capataz carry the identity of the repository's owner and never wait on a signing prompt.
+    private async Task<string[]> CommitConfigAsync(string worktree, CancellationToken ct) =>
+        [.. (await GitIdentity.ResolveAsync(git, worktree, ct).ConfigureAwait(false)).Config, "-c", "commit.gpgsign=false"];
 
     /// <summary>
     /// Resolved path of the <c>mergiraf</c> executable used as a structural merge driver; null leaves git's own merge alone.
@@ -228,7 +228,7 @@ public sealed class WorktreeManager(GitClient git)
     /// </summary>
     public async Task<IReadOnlyList<string>> StartMergeAsync(string worktree, string branch, CancellationToken ct = default)
     {
-        var merge = await git.RunAsync(worktree, [.. CommitConfig, .. MergeDriverConfig(), "merge", "--no-commit", "--no-ff", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
+        var merge = await git.RunAsync(worktree, [.. await CommitConfigAsync(worktree, ct).ConfigureAwait(false), .. MergeDriverConfig(), "merge", "--no-commit", "--no-ff", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
         if (merge.Success)
             return [];
         var unmerged = await git.RunAsync(worktree, ["diff", "--name-only", "--diff-filter=U"], ct).ConfigureAwait(false);
@@ -242,7 +242,7 @@ public sealed class WorktreeManager(GitClient git)
     public async Task<string> CommitMergeAsync(string worktree, string message, CancellationToken ct = default)
     {
         await git.RunCheckedAsync(worktree, ["add", "-A"], ct).ConfigureAwait(false);
-        await git.RunCheckedAsync(worktree, [.. CommitConfig, "commit", "--quiet", "--allow-empty", "-m", message], ct).ConfigureAwait(false);
+        await git.RunCheckedAsync(worktree, [.. await CommitConfigAsync(worktree, ct).ConfigureAwait(false), "commit", "--quiet", "--allow-empty", "-m", message], ct).ConfigureAwait(false);
         return (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
     }
 
@@ -254,7 +254,7 @@ public sealed class WorktreeManager(GitClient git)
         var files = staged.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (files.Length == 0)
             return null;
-        await git.RunCheckedAsync(worktree, [.. CommitConfig, "commit", "--quiet", "-m", message], ct).ConfigureAwait(false);
+        await git.RunCheckedAsync(worktree, [.. await CommitConfigAsync(worktree, ct).ConfigureAwait(false), "commit", "--quiet", "-m", message], ct).ConfigureAwait(false);
         var head = (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
         return new CommitInfo(head, files);
     }
@@ -267,7 +267,7 @@ public sealed class WorktreeManager(GitClient git)
     {
         foreach (var branch in branches)
         {
-            var merge = await git.RunAsync(worktree, [.. CommitConfig, .. MergeDriverConfig(), "merge", "--no-edit", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
+            var merge = await git.RunAsync(worktree, [.. await CommitConfigAsync(worktree, ct).ConfigureAwait(false), .. MergeDriverConfig(), "merge", "--no-edit", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
             if (merge.Success)
                 continue;
 

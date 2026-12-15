@@ -1,3 +1,5 @@
+using Capataz.Core.Git;
+
 namespace Capataz.Cli;
 
 /// <summary>
@@ -23,13 +25,15 @@ public static class UncommittedSnapshot
     public static async Task<string> CreateAsync(string repoDir, CancellationToken ct)
     {
         var tempIndex = Path.Combine(Path.GetTempPath(), $"capataz-index-{Guid.NewGuid():N}");
+        // The job's branch is built on this commit, so it reaches the user's history when the branch is merged.
+        var identity = await GitIdentity.ResolveAsync(new GitClient(), repoDir, ct);
         var env = new Dictionary<string, string?>
         {
             ["GIT_INDEX_FILE"] = tempIndex,
-            ["GIT_AUTHOR_NAME"] = "capataz",
-            ["GIT_AUTHOR_EMAIL"] = "capataz@localhost",
-            ["GIT_COMMITTER_NAME"] = "capataz",
-            ["GIT_COMMITTER_EMAIL"] = "capataz@localhost",
+            ["GIT_AUTHOR_NAME"] = identity.Name,
+            ["GIT_AUTHOR_EMAIL"] = identity.Email,
+            ["GIT_COMMITTER_NAME"] = identity.Name,
+            ["GIT_COMMITTER_EMAIL"] = identity.Email,
         };
         try
         {
