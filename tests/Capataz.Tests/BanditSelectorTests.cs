@@ -64,6 +64,34 @@ public sealed class BanditSelectorTests
     }
 
     [Fact]
+    public async Task Efforts_are_recorded_without_changing_the_choice()
+    {
+        ArmObservation[] runs = [.. Runs("a", true, 10), .. Runs("a", false, 10), .. Runs("b", true, 10)];
+        ArmObservation[] withEffort =
+        [
+            .. runs.Take(10).Select(r => r with { Effort = "high" }),
+            .. runs.Skip(10).Take(10).Select(r => r with { Effort = "low" }),
+            // "b" lists no effort, so the one recorded for it means nothing.
+            .. runs.Skip(20).Select(r => r with { Effort = "high" }),
+        ];
+        WorkerEntry[] workers = [Worker("a") with { Efforts = ["low", "medium", "high"] }, Worker("b")];
+
+        var before = await Suggest(new Source(runs), workers);
+        var after = await Suggest(new Source(withEffort), workers);
+
+        Assert.Null(before!.Efforts);
+        Assert.Equal(before.EligibleArms, after!.EligibleArms);
+        Assert.Equal(before.Propensities, after.Propensities);
+        Assert.Equal(before.SuggestedArm, after.SuggestedArm);
+        Assert.Equal([("a", "low"), ("a", "high")], after.Efforts!.Select(e => (e.ArmId, e.Effort)));
+        var (low, high) = (after.Efforts![0], after.Efforts[1]);
+        Assert.Equal(0, low.Succeeded);
+        Assert.Equal(high.Runs, high.Succeeded, 9);
+        // Shrunk to the arm's own rate, so never 0 or 1.
+        Assert.True(0 < low.Mean && low.Mean < 0.5 && 0.5 < high.Mean && high.Mean < 1);
+    }
+
+    [Fact]
     public async Task A_dominant_arm_gets_the_highest_propensity()
     {
         var source = new Source([.. Runs("a", false, 30), .. Runs("b", true, 30), .. Runs("c", false, 30)]);

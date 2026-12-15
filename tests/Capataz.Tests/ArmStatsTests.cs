@@ -20,6 +20,20 @@ public sealed class ArmStatsTests
     }
 
     [Fact]
+    public void Efforts_are_counted_apart_and_leave_the_arm_alone()
+    {
+        var plain = new[] { Obs(true), Obs(false), Obs(true, ageDays: 21) };
+        var stats = ScopedArmStats.Build([plain[0] with { Effort = "High" }, plain[1] with { Effort = "low" }, plain[2]], Now, 21);
+
+        Assert.Equal(ScopedArmStats.Build(plain, Now, 21).Get("dsh", "kind:change"), stats.Get("dsh", "kind:change"));
+        Assert.Equal((1, 0), stats.GetEffort("dsh", "high", "kind:change"));
+        Assert.Equal((0, 1), stats.GetEffort("dsh", "LOW", "kind:change"));
+        Assert.Equal((0, 0), stats.GetEffort("dsh", "medium", "kind:change"));
+        // A model without runs of its own reads the worker's, as the arm counts do.
+        Assert.Equal((1, 0), stats.GetEffort("dsh:pro", "high", "kind:change"));
+    }
+
+    [Fact]
     public void Weight_halves_every_half_life()
     {
         Assert.Equal(1, ArmStatistics.Decay(TimeSpan.Zero, 21), 6);

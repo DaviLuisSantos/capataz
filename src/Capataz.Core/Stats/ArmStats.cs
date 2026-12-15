@@ -20,10 +20,11 @@ public static class ArmIds
 
 /// <summary>
 /// One past run of an arm. TaskKind: "question" | "change". Prompt: the text the run was given, when known (read by the
-/// bandit's kNN prior).
+/// bandit's kNN prior). Effort: the one the run was started with, when known; it is not part of the arm.
 /// </summary>
 public sealed record ArmObservation(string ArmId, string Worker, string? Model, string TaskKind, string RepoKey,
-    bool Success, decimal? CostUsd, long DurationMs, DateTimeOffset At, string? Prompt = null);
+    bool Success, decimal? CostUsd, long DurationMs, DateTimeOffset At, string? Prompt = null,
+    string? Effort = null);
 
 public interface IArmStatsSource
 {
@@ -32,7 +33,7 @@ public interface IArmStatsSource
 
 /// <summary>
 /// Successes and failures per arm, weighted by age (2^(-days/H)), in the scopes "global", "kind:{k}" and
-/// "repo:{r}|kind:{k}".
+/// "repo:{r}|kind:{k}". The runs with a known effort are also counted per effort, apart from the counts of the arm.
 /// </summary>
 public sealed class ScopedArmStats
 {
@@ -42,6 +43,7 @@ public sealed class ScopedArmStats
     }
 
     private readonly Dictionary<(string Arm, string Scope), (double S, double F)> _counts = [];
+    private readonly Dictionary<(string Arm, string Scope), Dictionary<string, (double S, double F)>> _efforts = [];
     private readonly Dictionary<string, Totals> _totals = new(StringComparer.Ordinal);
 
     private ScopedArmStats() { }
@@ -62,6 +64,14 @@ public sealed class ScopedArmStats
                 var key = (arm, Normalize(scope));
                 var (s, f) = stats._counts.GetValueOrDefault(key);
                 stats._counts[key] = o.Success ? (s + weight, f) : (s, f + weight);
+
+                if (string.IsNullOrWhiteSpace(o.Effort))
+                    continue;
+                if (!stats._efforts.TryGetValue(key, out var efforts))
+                    stats._efforts[key] = efforts = new(StringComparer.Ordinal);
+                var effort = Normalize(o.Effort.Trim());
+                var (es, ef) = efforts.GetValueOrDefault(effort);
+                efforts[effort] = o.Success ? (es + weight, ef) : (es, ef + weight);
             }
 
             if (!stats._totals.TryGetValue(arm, out var totals))
@@ -89,6 +99,18 @@ public sealed class ScopedArmStats
         if (_counts.TryGetValue((arm, key), out var own))
             return own;
         return Fallback(arm) is { } worker ? _counts.GetValueOrDefault((worker, key)) : default;
+    }
+
+    /// <summary>
+    /// The counts of one effort (any case) of the arm; (0, 0) when it never ran with it. Reads the runs of the same arm as
+    /// <see cref="Get"/>: the worker's own only when the arm has none in the scope.
+    /// </summary>
+    public (double S, double F) GetEffort(string armId, string effort, string scope)
+    {
+        var arm = Normalize(armId);
+        var key = Normalize(scope);
+        var source = _counts.ContainsKey((arm, key)) ? arm : Fallback(arm) ?? arm;
+        return _efforts.TryGetValue((source, key), out var efforts) ? efforts.GetValueOrDefault(Normalize(effort)) : default;
     }
 
     /// <summary>Weighted mean over the runs that report a cost; 0 without any. Falls back like <see cref="Get"/>.</summary>

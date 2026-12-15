@@ -392,10 +392,12 @@ public sealed class TaskOrchestrator(
         IReadOnlyList<string> gateFiles = modifiedTests.Count == 0
             ? commit.Files
             : commit.Files.Where(f => !modifiedTests.Contains(f, StringComparer.Ordinal)).ToList();
-        var gateCommand = options?.Value.FastGate == true
-            ? TestImpact.Narrow(state.TestCommand, gateFiles) ?? state.TestCommand
-            : state.TestCommand;
-        var passed = await VerifyAsync(state, gateCommand, commit.Commit, timeout, overlay, cancellationToken).ConfigureAwait(false);
+        var narrowed = options?.Value.FastGate == true ? TestImpact.Narrow(state.TestCommand, gateFiles) : null;
+        var (passed, testsRan) = await VerifyAsync(
+            state, narrowed ?? state.TestCommand, commit.Commit, timeout, overlay, cancellationToken).ConfigureAwait(false);
+        // The filter matched no test, so the pass says nothing: the complete command decides.
+        if (narrowed is not null && passed && !testsRan)
+            (passed, _) = await VerifyAsync(state, state.TestCommand, commit.Commit, timeout, overlay, cancellationToken).ConfigureAwait(false);
         // A rejected partial work stays on the branch, so a repair can continue from it.
         if (!passed && result.StepLimitHit)
             return StepLimitFailure(report.Message);
@@ -486,12 +488,16 @@ public sealed class TaskOrchestrator(
             : Failed("Worker finished without an answer.");
     }
 
-    /// <summary>Verifies the commit in a clean worktree, recording the start and the result.</summary>
-    private async Task<bool> VerifyAsync(
+    /// <summary>
+    /// Verifies the commit in a clean worktree, recording the start and the result. TestsRan: the output showed at least
+    /// one test (see <see cref="TestImpact.ShowsTestsRan"/>).
+    /// </summary>
+    private async Task<(bool Passed, bool TestsRan)> VerifyAsync(
         TaskState state, string command, string commit, TimeSpan timeout, TestOverlay? overlay, CancellationToken cancellationToken)
     {
         var taskId = state.Id;
         await AppendAsync(taskId, EventTypes.VerifyStarted, new VerifyStarted(command, commit)).ConfigureAwait(false);
+        var testsRan = false;
         var verification = await verifier.VerifyAsync(
             state.RepoPath,
             commit,
@@ -500,6 +506,8 @@ public sealed class TaskOrchestrator(
             timeout,
             line =>
             {
+                if (TestImpact.ShowsTestsRan(line.Text))
+                    Volatile.Write(ref testsRan, true);
                 PublishOutput(state, EventTypes.VerifyOutput, line);
                 return ValueTask.CompletedTask;
             },
@@ -513,7 +521,7 @@ public sealed class TaskOrchestrator(
             verification.TimedOut,
             (long)verification.Duration.TotalMilliseconds,
             verification.OutputTail)).ConfigureAwait(false);
-        return verification.Passed;
+        return (verification.Passed, Volatile.Read(ref testsRan));
     }
 
     private Task AppendAsync<T>(string taskId, string type, T payload)

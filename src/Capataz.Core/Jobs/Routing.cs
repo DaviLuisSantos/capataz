@@ -49,10 +49,19 @@ public interface IWorkerHistory
     Task<IReadOnlyList<HistorySignal>> GetAsync(string repoPath, CancellationToken ct);
 }
 
-/// <summary>What the bandit saw and suggested; <see cref="Applied"/> when its arm was the one used.</summary>
+/// <summary>
+/// What the past says of one effort of an arm for this kind of task: Runs and Succeeded are weighted by age, Mean is the
+/// expected success rate, shrunk to the arm's own.
+/// </summary>
+public sealed record EffortEstimate(string ArmId, string Effort, double Runs, double Succeeded, double Mean);
+
+/// <summary>
+/// What the bandit saw and suggested; <see cref="Applied"/> when its arm was the one used. <see cref="Efforts"/> is only
+/// recorded: neither the arm nor the effort of the job is chosen by it. Null when no eligible arm has runs with a known effort.
+/// </summary>
 public sealed record BanditTrace(string PolicyVersion, IReadOnlyList<string> EligibleArms,
     IReadOnlyDictionary<string, double> Propensities, string SuggestedArm, double SuggestedPropensity, bool Applied,
-    string TaskKind, string RepoKey, int PromptChars);
+    string TaskKind, string RepoKey, int PromptChars, IReadOnlyList<EffortEstimate>? Efforts = null);
 
 /// <summary>
 /// The draw of <see cref="RouterOptions.PlanTrialRate"/> for a change the cheap-worker rule would plan: the arm taken
