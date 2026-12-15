@@ -1,6 +1,6 @@
 {
   "collection": "ms_capataz_3fec0484",
-  "last_started_at": "2026-12-15T03:06:17.859216Z",
+  "last_started_at": "2026-12-15T03:11:02.364567Z",
   "milvus_uri": "~/.memsearch/milvus.db",
   "operation": "index",
   "paths": [
@@ -8,5 +8,5 @@
   ],
   "schema_version": 1,
   "status": "running",
-  "updated_at": "2026-12-15T03:06:17.859216Z"
+  "updated_at": "2026-12-15T03:11:02.364567Z"
 }

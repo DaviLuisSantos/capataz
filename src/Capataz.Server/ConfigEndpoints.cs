@@ -188,7 +188,150 @@ public static class ConfigEndpoints
             {
             }
         }
+        // Migrate old provider sections to new unified Providers format
+        current = MigrateProviders(current);
         return current;
+    }
+
+    /// <summary>
+    /// Migrates old per-provider configuration sections (Gemini, OpenRouter, Ollama, OpenCode, Claude, Codex, Dsh, Copilot, Antigravity)
+    /// to the new unified Providers dictionary format.
+    /// </summary>
+    private static LayerSnapshot MigrateProviders(LayerSnapshot snapshot)
+    {
+        var baseLayer = snapshot.Base;
+        var machineLayer = snapshot.Machine;
+        var detectedLayer = snapshot.Detected;
+
+        // Check if migration is needed (old sections exist but Providers doesn't)
+        var hasOldSections = HasOldProviderSections(baseLayer) || HasOldProviderSections(machineLayer);
+        var hasNewProviders = HasProvidersSection(baseLayer) || HasProvidersSection(machineLayer);
+
+        if (!hasOldSections || hasNewProviders)
+            return snapshot;
+
+        // Perform migration on base layer
+        var migratedBase = MigrateLayer(baseLayer);
+        var migratedMachine = MigrateLayer(machineLayer);
+
+        return snapshot with { Base = migratedBase, Machine = migratedMachine };
+    }
+
+    private static bool HasOldProviderSections(JsonObject layer)
+    {
+        var capataz = layer[CapatazOptions.Section] as JsonObject;
+        if (capataz == null) return false;
+
+        var oldSections = new[] { "Gemini", "OpenRouter", "Ollama", "OpenCode", "Claude", "Codex", "Dsh", "Copilot", "Antigravity" };
+        return oldSections.Any(s => capataz.ContainsKey(s));
+    }
+
+    private static bool HasProvidersSection(JsonObject layer)
+    {
+        var capataz = layer[CapatazOptions.Section] as JsonObject;
+        if (capataz == null) return false;
+        return capataz.ContainsKey("Providers");
+    }
+
+    private static JsonObject MigrateLayer(JsonObject layer)
+    {
+        var cloned = layer.DeepClone() as JsonObject ?? new JsonObject();
+        var capataz = cloned[CapatazOptions.Section] as JsonObject;
+        if (capataz == null) return cloned;
+
+        var providers = new JsonObject();
+        int providerIndex = 0;
+
+        var providerMappings = new[]
+        {
+            ("Gemini", "gemini", new[] { "Enabled", "Model", "RouterModel", "CriticModel", "ApiKeyVariable", "FreeTierOnly", "FreeModels", "FreeLimits", "TimeoutSeconds", "MaxContextTokens" }),
+            ("OpenRouter", "openrouter", new[] { "Enabled", "Models", "ApiKeyVariable", "FreeDailyLimit", "TimeoutSeconds", "MaxContextTokens" }),
+            ("Ollama", "ollama", new[] { "Enabled", "BaseUrl", "Model", "KeepAlive", "NumCtx", "Think", "TimeoutSeconds" }),
+            ("OpenCode", "opencode", new[] { "Enabled", "Executable", "Arguments" }),
+            ("Claude", "claude", new[] { "Enabled", "Model", "ModelFamily", "Executable", "TimeoutSeconds", "MaxContextTokens" }),
+            ("Codex", "codex", new[] { "Enabled", "Executable", "UseAppServer", "AppServerIdleSeconds", "AppServerReuseThreads" }),
+            ("Dsh", "dsh", new[] { "Enabled", "Executable", "MaxSteps", "Price", "Model", "ModelPrices", "CheckBalance", "BalanceUrl", "ApiKeyVariable", "MinBalance", "BalanceCacheSeconds" }),
+            ("Copilot", "copilot", new[] { "Enabled", "Executable", "Model", "TimeoutSeconds", "MaxAiCredits", "Arguments" }),
+            ("Antigravity", "antigravity", new[] { "Executable", "TimeoutSeconds", "Pooled", "PoolIdleSeconds" }),
+        };
+
+        foreach (var (oldName, newType, fields) in providerMappings)
+        {
+            if (capataz[oldName] is JsonObject oldConfig)
+            {
+                var settings = new JsonObject();
+                bool enabled = true;
+
+                foreach (var field in fields)
+                {
+                    if (oldConfig[field] is JsonNode value)
+                    {
+                        if (field == "Enabled")
+                        {
+                            if (value is JsonValue jv && jv.TryGetValue<bool>(out var b))
+                                enabled = b;
+                        }
+                        settings[field] = value.DeepClone();
+                    }
+                }
+
+                // For Antigravity, enabled is per-profile, handled differently
+                if (oldName == "Antigravity")
+                {
+                    if (oldConfig["Profiles"] is JsonObject profiles)
+                    {
+                        foreach (var profile in profiles)
+                        {
+                            if (profile.Value is JsonObject profileConfig)
+                            {
+                                var profileSettings = new JsonObject();
+                                bool profileEnabled = true;
+                                
+                                if (profileConfig["Enabled"] is JsonValue ev && ev.TryGetValue<bool>(out var be))
+                                    profileEnabled = be;
+                                
+                                foreach (var prop in profileConfig)
+                                {
+                                    if (prop.Key != "Enabled")
+                                        profileSettings[prop.Key] = prop.Value?.DeepClone();
+                                }
+                                profileSettings["ProfileName"] = JsonValue.Create(profile.Key);
+                                
+                                var providerId = $"antigravity-{profile.Key.ToLowerInvariant()}";
+                                var providerConfig = new JsonObject
+                                {
+                                    ["Type"] = JsonValue.Create(newType),
+                                    ["Enabled"] = JsonValue.Create(profileEnabled),
+                                    ["Settings"] = profileSettings
+                                };
+                                providers[providerId] = providerConfig;
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    var providerId = $"{newType}-{++providerIndex}";
+                    var providerConfig = new JsonObject
+                    {
+                        ["Type"] = JsonValue.Create(newType),
+                        ["Enabled"] = JsonValue.Create(enabled),
+                        ["Settings"] = settings
+                    };
+                    providers[providerId] = providerConfig;
+                }
+
+                // Remove the old section
+                capataz.Remove(oldName);
+            }
+        }
+
+        if (providers.Count > 0)
+        {
+            capataz["Providers"] = providers;
+        }
+
+        return cloned;
     }
 
     private static ConfigView BuildView(

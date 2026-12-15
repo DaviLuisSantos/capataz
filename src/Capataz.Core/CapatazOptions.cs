@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Capataz.Core.Routing;
 
 namespace Capataz.Core;
