@@ -412,7 +412,8 @@ public sealed class JobRunner(
                         SingleShot: singleShot,
                         WebResearch: webResearch,
                         ExecutesPlan: job.ExecutesPlan,
-                        SimpleWorkers: catalog is null ? null : [.. workers.Where(w => catalog.Get(w).SimpleOnly)]),
+                        SimpleWorkers: catalog is null ? null : [.. workers.Where(w => catalog.Get(w).SimpleOnly)],
+                        Complexity: job.Decision?.Complexity),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -431,10 +432,11 @@ public sealed class JobRunner(
                 health?.RecordSuccess(active.Name);
                 failedLeads.Remove(active.Name);
             }
-            else if (IsProviderFailure(result.Error))
+            else if (result.ModelOnly || IsProviderFailure(result.Error))
             {
                 failedLeads.Add(active.Name);
-                health?.RecordFailure(active.Name, result.Error!);
+                if (!result.ModelOnly)
+                    health?.RecordFailure(active.Name, result.Error!);
                 // A provider that is down says nothing about the request: it does not use up one of the planning attempts
                 // while another lead is left.
                 if (await NextLeadAsync(jobId, job.ForceClaude, job.Decision?.Complexity, failedLeads, active.Name, ct).ConfigureAwait(false) is not null)

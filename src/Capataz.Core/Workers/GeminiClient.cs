@@ -16,7 +16,8 @@ public sealed record GeminiResponse(
     string? Error,
     bool RateLimited = false,
     bool DailyQuotaExhausted = false,
-    bool ModelUnavailable = false);
+    bool ModelUnavailable = false,
+    string? Model = null /* the one that gave this answer, which may not be the one asked for */);
 
 /// <summary>Google Gemini REST API client (<c>generateContent</c>), used for lead planning, routing, diff critique and Google Search grounding.</summary>
 public interface IGeminiClient
@@ -29,6 +30,10 @@ public interface IGeminiClient
     string? RouterEffort => null;
     string? CriticEffort => null;
 
+    /// <param name="failover">
+    /// The free models to try after <paramref name="model"/>, in order; empty = none, null = those of
+    /// <see cref="GeminiOptions.FreeModels"/>.
+    /// </param>
     Task<GeminiResponse> GenerateAsync(
         string prompt,
         string? jsonSchema,
@@ -36,7 +41,8 @@ public interface IGeminiClient
         CancellationToken ct,
         string? model = null,
         bool googleSearch = false,
-        string? thinkingLevel = null);
+        string? thinkingLevel = null,
+        IReadOnlyList<string>? failover = null);
 }
 
 public sealed class GeminiClient(
@@ -99,7 +105,8 @@ public sealed class GeminiClient(
         CancellationToken ct,
         string? model = null,
         bool googleSearch = false,
-        string? thinkingLevel = null)
+        string? thinkingLevel = null,
+        IReadOnlyList<string>? failover = null)
     {
         var started = _time.GetTimestamp();
         var o = options.Value.Gemini;
@@ -120,7 +127,7 @@ public sealed class GeminiClient(
             return new GeminiResponse(null, null, null, ElapsedMs(started), [],
                 $"gemini model '{effectiveModel}' is blocked while Gemini:FreeTierOnly is enabled");
 
-        var candidates = BuildCandidates(effectiveModel, o, !string.IsNullOrWhiteSpace(jsonSchema) || googleSearch);
+        var candidates = BuildCandidates(effectiveModel, o, !string.IsNullOrWhiteSpace(jsonSchema) || googleSearch, failover);
         var estimatedInputTokens = Math.Max(1, prompt.Length / 4);
         var effectiveTimeout = timeout > TimeSpan.Zero
             ? timeout
@@ -153,7 +160,8 @@ public sealed class GeminiClient(
 
             var attempt = await SendSingleAsync(
                 baseUrl, apiKey, o, candidate, prompt, jsonSchema, googleSearch, thinkingLevel,
-                estimatedInputTokens, remaining < perAttempt ? remaining : perAttempt, started, ct).ConfigureAwait(false);
+                estimatedInputTokens, remaining < perAttempt ? remaining : perAttempt, started, ct).ConfigureAwait(false)
+                with { Model = candidate };
 
             if (attempt.Error is null)
                 return attempt;
@@ -167,7 +175,7 @@ public sealed class GeminiClient(
             "gemini: no free model available", RateLimited: true);
     }
 
-    private static List<string> BuildCandidates(string primary, GeminiOptions o, bool needsStructuredOrSearch)
+    private static List<string> BuildCandidates(string primary, GeminiOptions o, bool needsStructuredOrSearch, IReadOnlyList<string>? failover)
     {
         var list = new List<string> { primary };
         if (!o.FreeTierOnly || o.FreeModels is not { Count: > 0 })
@@ -178,7 +186,7 @@ public sealed class GeminiClient(
         // call that fails on its own model must not spend it.
         if (Clean(o.Model) is { } main)
             seen.Add(main);
-        foreach (var raw in o.FreeModels)
+        foreach (var raw in failover?.Where(f => IsAllowedFreeModel(f, o.FreeModels)) ?? o.FreeModels)
         {
             var m = Clean(raw);
             if (m is null || !seen.Add(m))

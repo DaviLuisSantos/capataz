@@ -31,10 +31,12 @@ public sealed record LeadRequest(
     bool ExecutesPlan = false,
     IReadOnlyList<string>? SimpleWorkers = null /* the allowed workers that are WorkerEntry.SimpleOnly */,
     string? Effort = null,
-    string? ProjectContext = null);
+    string? ProjectContext = null,
+    string? Complexity = null /* one of Complexities; null when the router gave none */);
 
 /// <summary>
 /// A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why. <see cref="HitMaxTurns"/>:
-/// the lead ran out of turns before answering.
+/// the lead ran out of turns before answering. <see cref="ModelOnly"/>: the failure is of the one model tried, so another
+/// lead takes the plan but the provider is not marked as failing.
 /// </summary>
-public sealed record LeadResult(Plan? Plan, string? Error, LeadUsage Usage, bool HitMaxTurns = false);
+public sealed record LeadResult(Plan? Plan, string? Error, LeadUsage Usage, bool HitMaxTurns = false, bool ModelOnly = false);

@@ -34,13 +34,16 @@ public sealed class GeminiIntegrationTests
         public Func<string, string?, string?, bool, GeminiResponse>? Handler { get; set; }
         public List<(string Prompt, string? Schema, string? Model, bool GoogleSearch)> Calls { get; } = [];
         public TimeSpan LastTimeout { get; private set; }
+        public IReadOnlyList<string>? LastFailover { get; private set; }
 
         public Task<GeminiResponse> GenerateAsync(
             string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct,
-            string? model = null, bool googleSearch = false, string? thinkingLevel = null)
+            string? model = null, bool googleSearch = false, string? thinkingLevel = null,
+            IReadOnlyList<string>? failover = null)
         {
             Calls.Add((prompt, jsonSchema, model, googleSearch));
             LastTimeout = timeout;
+            LastFailover = failover;
             return Task.FromResult(Handler?.Invoke(prompt, jsonSchema, model, googleSearch)
                 ?? new GeminiResponse(null, null, null, 15, [], "no handler"));
         }
@@ -290,6 +293,78 @@ public sealed class GeminiIntegrationTests
             new LeadRequest("/repo", "Edit a.cs", ["codex"], null, null), CancellationToken.None);
 
         Assert.Equal(TimeSpan.FromSeconds(expected), gemini.LastTimeout);
+    }
+
+    [Theory]
+    [InlineData("trivial", true)]
+    [InlineData("simple", true)]
+    [InlineData("moderate", false)]
+    [InlineData("complex", false)]
+    [InlineData(null, false)]
+    public async Task GeminiLead_lets_the_light_model_plan_only_simple_tasks(string? complexity, bool light)
+    {
+        var gemini = new FakeGeminiClient
+        {
+            RouterModel = "gemini-3.5-flash-lite",
+            Handler = (_, _, _, _) => new GeminiResponse(null, null, null, 5, [], "gemini free quota blocked: daily", RateLimited: true),
+        };
+        var options = new CapatazOptions();
+        options.Gemini.FreeTierOnly = true;
+        options.Lead.Fallback = "openrouter";
+
+        var result = await new GeminiLead(gemini, Options.Create(options)).PlanAsync(
+            new LeadRequest("/repo", "Edit a.cs", ["codex"], null, null, Model: "gemini-3.8-flash", Complexity: complexity),
+            CancellationToken.None);
+
+        Assert.Equal(light ? ["gemini-3.5-flash-lite"] : [], gemini.LastFailover);
+        Assert.Equal(light ? "gemini-3.8-flash" : "gemini-4-hydrogen", gemini.Calls[0].Model);
+        Assert.Equal(!light, result.ModelOnly);
+    }
+
+    [Fact]
+    public async Task GeminiLead_reports_the_model_that_answered()
+    {
+        var gemini = new FakeGeminiClient
+        {
+            Handler = (_, _, _, _) => new GeminiResponse("not a plan", null, null, 5, [], null, Model: "gemini-3.5-flash-lite"),
+        };
+
+        var result = await new GeminiLead(gemini, Options.Create(new CapatazOptions())).PlanAsync(
+            new LeadRequest("/repo", "Edit a.cs", ["codex"], null, null), CancellationToken.None);
+
+        Assert.Equal("gemini-3.5-flash-lite", result.Usage.Model);
+    }
+
+    [Fact]
+    public async Task JobRunner_hands_a_plan_over_without_pausing_gemini_when_only_its_model_is_out()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        h.Options.Lead.ReusePlans = false;
+        h.Options.Lead.Provider = "gemini";
+        h.Options.Lead.Fallback = "openrouter";
+        var health = new WorkerHealthTracker(Options.Create(h.Options));
+        var gemini = new RecordingLead("gemini", _ => new LeadResult(
+            null, "gemini HTTP 429: quota exceeded (requests per day)", new LeadUsage(null, 0m, 5, "gemini-4-hydrogen", false, null, "gemini"),
+            ModelOnly: true));
+        var reserve = new RecordingLead("openrouter", _ =>
+            new LeadResult(new Plan([new Subtask("main", "T", "D", ["a.txt"], [], "ok", "fake")]),
+                null, new LeadUsage(null, 0m, 40, "nvidia/nemotron", false, null, "openrouter")));
+
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { PlanOnly = true });
+        var options = Options.Create(h.Options);
+        var runner = new JobRunner(
+            gemini, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
+            new JobIntegrator(h.Worktrees, h.Paths, h.Store),
+            new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
+            h.Repair, h.Worktrees, h.Paths, h.Guard,
+            fallbackLead: reserve, health: health);
+
+        await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
+
+        Assert.Single(gemini.Requests);
+        Assert.Single(reserve.Requests);
+        Assert.True(health.IsAvailable("gemini"));
     }
 
     [Fact]
