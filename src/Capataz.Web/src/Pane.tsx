@@ -55,7 +55,8 @@ export function Pane({ k }: { k: string }) {
   // Follow the conversation while the reader is at the bottom; leave the scroll alone otherwise.
   const sig = thread ? thread.jobs.map((s) => {
     const d = jobData.value[s.id];
-    return `${s.id}:${d?.j?.status ?? ''}:${d?.log.length ?? 0}:${d?.j?.subtasks.length ?? 0}`;
+    const acts = d ? Object.values(d.calls).reduce((n, l) => n + l.length, 0) : 0;
+    return `${s.id}:${d?.j?.status ?? ''}:${d?.events.length ?? 0}:${acts}:${d?.j?.subtasks.length ?? 0}`;
   }).join('|') : '';
   useLayoutEffect(() => {
     const n = scroller.current;
@@ -267,8 +268,8 @@ export function Pane({ k }: { k: string }) {
         onScroll={(e) => { const n = e.currentTarget; near.current = n.scrollHeight - n.scrollTop - n.clientHeight < 90; }}>
         <div class="pane-inner">
           {thread
-            ? thread.jobs.map((s) => (
-              <JobBlock key={s.id} sum={s} onDiff={(id) => openDiff(k, id)} onError={setError}
+            ? thread.jobs.map((s, i) => (
+              <JobBlock key={s.id} sum={s} isLast={i === thread.jobs.length - 1} onDiff={(id, file) => openDiff(k, id, file)} onError={setError}
                 onRetryWithPlan={live ? undefined : (p, pMode) => send(p, 'change', pMode ?? 'plan-only')}
                 onAdjustPlan={live ? undefined : () => {
                   setPanePlan(k, 'plan-only');

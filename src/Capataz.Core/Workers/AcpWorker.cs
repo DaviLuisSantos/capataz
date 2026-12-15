@@ -164,6 +164,10 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
     private sealed class RunState
     {
         public StringBuilder FinalMessage { get; private set; } = new();
+
+        /// <summary>Tool calls whose end was already reported, so a repeated final update emits nothing.</summary>
+        public HashSet<string> EndedCalls { get; } = new(StringComparer.Ordinal);
+
         /// <summary>Why the prompt itself failed (an error answer to <c>session/prompt</c>).</summary>
         public string? PromptError { get; set; }
 
@@ -188,6 +192,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
         public void Reset()
         {
             FinalMessage = new StringBuilder();
+            EndedCalls.Clear();
             DeniedReason = null;
             ReadOnlyEditDenied = null;
             PromptError = null;
@@ -575,7 +580,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                     {
                         if (noteMethod.GetString() == "session/update" && root.TryGetProperty("params", out var @params)
                             && !IsOtherSession(@params))
-                            await HandleUpdateAsync(@params, state.FinalMessage, onProgress).ConfigureAwait(false);
+                            await HandleUpdateAsync(@params, state.FinalMessage, state.EndedCalls, onProgress).ConfigureAwait(false);
                         continue;
                     }
 
@@ -935,7 +940,7 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
     }
 
     private static async Task HandleUpdateAsync(
-        JsonElement @params, StringBuilder finalMessage, Func<OutputLine, ValueTask> onProgress)
+        JsonElement @params, StringBuilder finalMessage, HashSet<string> endedCalls, Func<OutputLine, ValueTask> onProgress)
     {
         if (@params.ValueKind != JsonValueKind.Object)
             return;
@@ -957,6 +962,10 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
                 var chunkJson = JsonSerializer.Serialize(new { type = "agent_message_chunk", text = chunk });
                 await onProgress(new OutputLine(OutputStream.StdOut, chunkJson)).ConfigureAwait(false);
             }
+        }
+        else if (kind == "tool_call_update")
+        {
+            await EmitToolCallEndAsync(update, endedCalls, onProgress).ConfigureAwait(false);
         }
         else if (kind == "tool_call")
         {
@@ -984,11 +993,86 @@ public sealed class AcpWorker(string name, AcpWorkerOptions options, TimeProvide
             var activityJson = JsonSerializer.Serialize(new
             {
                 type = "tool_call",
+                callId = ToolCallId(update),
                 tool,
                 kind = acpKind,
                 input = new { file_path = path, command = cmd, line = locLine, digest = rawDigest },
             });
             await onProgress(new OutputLine(OutputStream.StdOut, activityJson)).ConfigureAwait(false);
+            // Some agents announce a call that is already over.
+            await EmitToolCallEndAsync(update, endedCalls, onProgress).ConfigureAwait(false);
         }
+    }
+
+    private static string? ToolCallId(JsonElement update) =>
+        update.TryGetProperty("toolCallId", out var id) && id.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(id.GetString())
+            ? id.GetString()
+            : null;
+
+    /// <summary>
+    /// The end of a tool call as a synthetic <c>tool_call_update</c> line (not <c>tool_result</c>, which would feed the
+    /// trajectory tracker), once per call: ACP agents send several updates per call, and only the final status counts.
+    /// </summary>
+    private static async Task EmitToolCallEndAsync(
+        JsonElement update, HashSet<string> endedCalls, Func<OutputLine, ValueTask> onProgress)
+    {
+        var status = update.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString() : null;
+        if (status is not ("completed" or "failed"))
+            return;
+        var callId = ToolCallId(update);
+        if (callId is null || !endedCalls.Add(callId))
+            return;
+
+        int? exitCode = null;
+        string? error = null;
+        if (update.TryGetProperty("rawOutput", out var ro))
+        {
+            if (ro.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var name in new[] { "exit_code", "exitCode" })
+                    if (ro.TryGetProperty(name, out var ec) && ec.ValueKind == JsonValueKind.Number && ec.TryGetInt32(out var code))
+                    {
+                        exitCode = code;
+                        break;
+                    }
+                foreach (var name in new[] { "error", "stderr", "message" })
+                    if (ro.TryGetProperty(name, out var em) && em.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(em.GetString()))
+                    {
+                        error = em.GetString();
+                        break;
+                    }
+            }
+            else if (ro.ValueKind == JsonValueKind.String && status == "failed")
+                error = ro.GetString();
+        }
+        if (status == "failed")
+            error = FirstLineOf(error, 160) ?? FirstLineOf(ContentText(update), 160);
+        else
+            error = null;
+
+        var json = JsonSerializer.Serialize(new { type = "tool_call_update", callId, status, exitCode, error });
+        await onProgress(new OutputLine(OutputStream.StdOut, json)).ConfigureAwait(false);
+    }
+
+    private static string? ContentText(JsonElement update)
+    {
+        if (!update.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+            return null;
+        foreach (var item in content.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            if (item.TryGetProperty("content", out var inner) && inner.ValueKind == JsonValueKind.Object
+                && inner.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(t.GetString()))
+                return t.GetString();
+        }
+        return null;
+    }
+
+    private static string? FirstLineOf(string? text, int max)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var line = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[0];
+        return line.Length <= max ? line : line[..max];
     }
 }

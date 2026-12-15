@@ -1,4 +1,4 @@
-import type { ExcludedWorker, JobRoute, JobState, RemoteBehind, RouteDecision, RouteResolution, WorkerActivity } from './types';
+import type { ExcludedWorker, JobRoute, JobState, RemoteBehind, RouteDecision, RouteResolution } from './types';
 
 const nf2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf4 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
@@ -202,16 +202,6 @@ export function decisionLine(d: RouteDecision, routes?: JobRoute[]): string {
   const parts = [d.question ? 'leitura' : 'alteração', who, d.plan ? 'com plano' : 'direto'];
   if (d.source === 'rules') parts.push('regras');
   return parts.join(' · ');
-}
-
-/** One line saying what a worker is doing, e.g. "passo 3 · lendo README.md". */
-export function activityText(a: WorkerActivity): string {
-  let text = a.tool;
-  if (a.tool === 'read' && a.target) text = `lendo ${a.target}`;
-  else if (a.tool === 'grep' && a.target) text = `buscando "${a.target}"` + (a.scope ? ` em ${a.scope}` : '');
-  else if (a.tool === 'glob' && a.target) text = `listando ${a.target}`;
-  else if (a.tool === 'pwsh' || a.tool === 'bash' || a.tool === 'shell') text = a.description || 'executando comando';
-  return a.step != null ? `passo ${a.step} · ${text}` : text;
 }
 
 export function groupOf(iso: string): 'Hoje' | 'Ontem' | 'Anteriores' {
