@@ -31,7 +31,7 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
         JobEventTypes.JobVerifyFinished,
     ];
 
-    private sealed record Run(string RepoKey, string Worker, string? Model, bool Question, bool Succeeded, long? DurationMs,
+    private sealed record Run(string RepoKey, string Worker, string? Model, string? Effort, bool Question, bool Succeeded, long? DurationMs,
         decimal? CostUsd, DateTimeOffset At, string Prompt);
 
     private sealed record Snapshot(DateTimeOffset At, IReadOnlyList<Run> Runs);
@@ -60,7 +60,7 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
         [
             .. runs.Where(r => r.At >= since).Select(r => new ArmObservation(
                 ArmIds.Of(r.Worker, r.Model), r.Worker, r.Model, r.Question ? "question" : "change", r.RepoKey,
-                r.Succeeded, r.CostUsd, r.DurationMs ?? 0, r.At, r.Prompt)),
+                r.Succeeded, r.CostUsd, r.DurationMs ?? 0, r.At, r.Prompt, r.Effort)),
         ];
     }
 
@@ -142,11 +142,12 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
 
             var ran = started?.GetPayload<WorkerStarted>();
             var worker = ran?.Worker ?? created.Worker;
-            // The model the run reported; in older logs, the task's, which belongs to the worker it was created for.
-            var model = ran?.Model
-                ?? (string.Equals(worker, created.Worker, StringComparison.OrdinalIgnoreCase) ? created.Model : null);
+            // The model and effort the run reported; in older logs, the task's, which belong to the worker it was created for.
+            var sameWorker = string.Equals(worker, created.Worker, StringComparison.OrdinalIgnoreCase);
+            var model = ran?.Model ?? (sameWorker ? created.Model : null);
+            var effort = ran?.Effort ?? (sameWorker ? created.Effort : null);
             var result = threw ? null : finished?.GetPayload<WorkerFinished>();
-            runs.Add(new Run(ArmStatistics.RepoKey(created.RepoPath), worker, model, question, succeeded,
+            runs.Add(new Run(ArmStatistics.RepoKey(created.RepoPath), worker, model, effort, question, succeeded,
                 result?.DurationMs, result?.EstimatedCostUsd, end.OccurredAt, created.Prompt));
         }
         return runs;

@@ -4,7 +4,9 @@ namespace Capataz.Core.Verification;
 
 /// <summary>
 /// Narrows a test command to the tests the changed files can affect (the fast verification gate of a subtask). The
-/// narrowed command is only a first gate: integration and repairs keep running the complete command.
+/// narrowed command is only a first gate: integration and repairs keep running the complete command. A filter that matches
+/// no test still exits 0 (VSTest, <c>vitest related</c>), so a pass only counts when the output shows that a test ran
+/// (<see cref="ShowsTestsRan"/>).
 /// </summary>
 public static partial class TestImpact
 {
@@ -26,6 +28,21 @@ public static partial class TestImpact
     [GeneratedRegex(@"^[A-Za-z0-9_.]+$")]
     private static partial Regex SafeTypeName();
 
+    [GeneratedRegex(@"\x1B\[[0-9;]*[A-Za-z]")]
+    private static partial Regex AnsiCode();
+
+    // VSTest's summary by its shape, since its words are translated: "Passed! - Failed: 0, Passed: 8, Skipped: 0, Total: 8, ...".
+    [GeneratedRegex(@"!\s+[-\u2013]\s+(?:[^:,]+:\s*\d+,\s*){3}[^:,]+:\s*0*[1-9]\d*\b")]
+    private static partial Regex VstestSummary();
+
+    // "Total tests: 8" (verbose VSTest) and "Test summary: total: 8, ..." (terminal logger).
+    [GeneratedRegex(@"^\s*(?:Total tests|Test summary: total):\s*0*[1-9]", RegexOptions.IgnoreCase)]
+    private static partial Regex DotnetTotal();
+
+    // "Tests  5 passed (5)" (vitest; its "Test Files" line does not count) and "== 5 passed in 0.12s ==" (pytest).
+    [GeneratedRegex(@"^\s*(?:Tests\s|=+\s).*\b0*[1-9]\d* (?:passed|failed)\b")]
+    private static partial Regex VitestOrPytestSummary();
+
     /// <summary>
     /// The command filtered to the changed files, or null when it cannot be narrowed safely (unknown runner, no usable
     /// file, a filter already there): null means "run the complete command".
@@ -42,6 +59,19 @@ public static partial class TestImpact
         if (Pytest().IsMatch(command))
             return NarrowPytest(command);
         return null;
+    }
+
+    /// <summary>
+    /// True when <paramref name="line"/>, of the output of a narrowed command, is a summary that counts at least one test.
+    /// An unknown format is false, which costs a complete run and never lets a gate pass without tests.
+    /// </summary>
+    public static bool ShowsTestsRan(string line)
+    {
+        // Same cap as FailureDigest: a summary is short, a huge line is not one.
+        if (line.Length is 0 or >= 2000)
+            return false;
+        var text = AnsiCode().Replace(line, "");
+        return VstestSummary().IsMatch(text) || DotnetTotal().IsMatch(text) || VitestOrPytestSummary().IsMatch(text);
     }
 
     private static string? NarrowDotnet(string command, IReadOnlyList<string> changedFiles)

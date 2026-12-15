@@ -64,6 +64,26 @@ public class TestImpactTests
         Assert.Null(TestImpact.Narrow("pytest --testmon", ["app.py"]));
     }
 
+    [Theory]
+    [InlineData("Passed!  - Failed:     0, Passed:     8, Skipped:     0, Total:     8, Duration: 12 s - Capataz.Tests.dll (net10.0)")]
+    [InlineData("Com falha! \u2013 Com falha:     2, Aprovado:     8, Ignorado:     0, Total:    10, Dura\u00e7\u00e3o: 12 s - Capataz.Tests.dll (net10.0)")]
+    [InlineData("Total tests: 3")]
+    [InlineData("Test summary: total: 12, failed: 0, succeeded: 12, skipped: 0, duration: 1.2s")]
+    [InlineData("\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m5 passed\u001b[39m\u001b[22m\u001b[90m (5)\u001b[39m")]
+    [InlineData("============ 5 passed in 0.12s ============")]
+    public void A_summary_that_counts_a_test_shows_that_tests_ran(string line) => Assert.True(TestImpact.ShowsTestsRan(line));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("No test matches the given testcase filter `FullyQualifiedName~Foo` in C:\\x\\Foo.Tests.dll")]
+    [InlineData("Passed!  - Failed:     0, Passed:     0, Skipped:     0, Total:     0, Duration: 1 ms - Foo.Tests.dll (net10.0)")]
+    [InlineData("Total tests: 0")]
+    [InlineData("No test files found, exiting with code 0")]
+    [InlineData(" Test Files  1 passed (1)")]
+    [InlineData("============ no tests ran in 0.01s ============")]
+    [InlineData("Build succeeded.")]
+    public void Other_lines_do_not_show_that_tests_ran(string line) => Assert.False(TestImpact.ShowsTestsRan(line));
+
     [Fact]
     public void Other_runners_and_empty_lists_run_complete()
     {

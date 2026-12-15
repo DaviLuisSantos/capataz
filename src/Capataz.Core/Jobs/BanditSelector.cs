@@ -201,12 +201,31 @@ public sealed class BanditAdvisor(
         var selector = new HierarchicalBanditSelector(bandit.PriorKappa, lambda, bandit.MuPerSec,
             bandit.QuotaPenalty, bandit.ExploreFloor, bandit.Samples);
         var knn = KnnPrior(observations, candidates, prompt, repoKey, taskKind);
-        var selection = selector.Select(candidates, await WithDuelPriorAsync(stats, ct).ConfigureAwait(false), repoKey, taskKind,
-            rng, knn);
+        var statsForScope = await WithDuelPriorAsync(stats, ct).ConfigureAwait(false);
+        var selection = selector.Select(candidates, statsForScope, repoKey, taskKind, rng, knn);
+
+        // Recorded for later analysis only; computed after the draw and without touching it.
+        var efforts = arms.SelectMany(a => EffortsOf(a.Worker, ArmIds.Of(a.Worker.Name, a.Model))).ToList();
 
         var policy = knn is null ? bandit.PolicyVersion : bandit.PolicyVersion + KnnPolicySuffix;
         return new BanditTrace(policy, candidates.Select(c => c.ArmId).ToList(), selection.Propensities,
-            selection.Chosen.ArmId, selection.Propensities[selection.Chosen.ArmId], apply, taskKind, repoKey, promptChars);
+            selection.Chosen.ArmId, selection.Propensities[selection.Chosen.ArmId], apply, taskKind, repoKey, promptChars,
+            efforts.Count > 0 ? efforts : null);
+
+        // Only the efforts the worker has: one that ignores the setting may still have a run recorded with it.
+        IEnumerable<EffortEstimate> EffortsOf(WorkerEntry worker, string armId)
+        {
+            foreach (var effort in worker.Efforts)
+            {
+                var (s, f) = stats.GetEffort(armId, effort, $"kind:{taskKind}");
+                if (s + f <= 0)
+                    continue;
+                var arm = HierarchicalBanditSelector.Posterior(armId, statsForScope, repoKey, taskKind, bandit.PriorKappa,
+                    knn?.GetValueOrDefault(armId) ?? default).Mean;
+                var kappa = Math.Max(0, bandit.PriorKappa);
+                yield return new EffortEstimate(armId, effort, s + f, s, (arm * kappa + s) / (kappa + s + f));
+            }
+        }
     }
 
     public const string KnnPolicySuffix = "+knn";

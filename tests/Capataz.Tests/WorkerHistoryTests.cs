@@ -350,6 +350,26 @@ public class WorkerHistoryTests
         Assert.Empty(await history.GetAsync(Repo, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("codex", "high", "low", "high")] // the one the run reported
+    [InlineData("codex", null, "low", "low")] // older log: the task's
+    [InlineData("claude", null, "low", null)] // another worker ran: the task's effort was not for it
+    public async Task Observations_carry_the_effort_of_the_run(string ran, string? started, string? created, string? expected)
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        env.Time.Now = Now;
+        await env.Store.AppendAsync("t", EventTypes.TaskCreated,
+            new TaskCreated(Repo, "change it", "codex", null, 60, "main", "abc", Effort: created));
+        await env.Store.AppendAsync("t", EventTypes.WorkerStarted, new WorkerStarted(ran, Effort: started));
+        await env.Store.AppendAsync("t", EventTypes.WorkerFinished, new WorkerFinished(0, null, 2500, false, false, null, null));
+        await env.Store.AppendAsync("t", EventTypes.TaskCompleted, Approved);
+
+        var observation = Assert.Single(await History(env).ObservationsAsync(Now, CancellationToken.None));
+
+        Assert.Equal(expected, observation.Effort);
+        Assert.Equal(ran, observation.ArmId);
+    }
+
     [Fact]
     public async Task The_log_is_read_again_after_one_minute()
     {
