@@ -823,6 +823,12 @@ public sealed class RouterOptions
     public List<string> PlanForWorkers { get; set; } = ["dsh"];
 
     /// <summary>
+    /// Workers kept for complex tasks: never the automatic first choice, and a fallback, escalation lead or repair only
+    /// when the router called the task complex. A worker named by the request still runs. Empty = no reservation.
+    /// </summary>
+    public List<string> ComplexOnly { get; set; } = [];
+
+    /// <summary>
     /// Share (0 to 1) of the changes <see cref="PlanForCheapWorkers"/> would send to the lead that run directly
     /// instead, drawn at random and recorded in the decision (<c>planTrial</c>), to measure whether the lead pays on
     /// small jobs. A direct job that fails still gets its planned retry. 0 = no trial.

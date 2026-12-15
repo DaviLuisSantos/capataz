@@ -723,6 +723,7 @@ worker did recently, and is asked to cite in `reason` the signal that weighed in
 | `Capataz:Router:Executable` | `claude` | The router CLI |
 | `Capataz:Router:Model` | `haiku` | Passed as `--model` |
 | `Capataz:Router:WorkerByRules` | `true` | The worker is chosen by rule; the model only classifies the request. `false` = the model also picks the worker |
+| `Capataz:Router:ComplexOnly` | empty (`config/base.json`: `agy-gemini`, `agy-claude`, `claude`) | Workers kept for complex tasks: never the automatic first choice; a fallback, escalation lead or repair only when the router called the task `complex`. A worker named by the request still runs |
 | `Capataz:Router:TimeoutSeconds` | `30` | Time limit of the call; beyond it the local rules decide |
 | `Capataz:Router:AvoidAtPercent` | `90` | A worker with this much of its quota used is not a candidate |
 | `Capataz:Router:WarnAtPercent` | `75` | From this much used, the router is told to prefer another worker |

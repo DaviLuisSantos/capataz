@@ -263,6 +263,7 @@ public sealed class DirectAnswerer(
     {
         var pool = (job.Decision?.AutoWorkers == true
                 ? catalog.All.Select(e => e.Name)
+                    .Where(w => !ReservedWorkers.Blocks(w, options.Value, job.Decision.Complexity, job.ForceClaude))
                 : job.AllowedWorkers)
             .Where(w => !string.Equals(w, failedWorker, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase)

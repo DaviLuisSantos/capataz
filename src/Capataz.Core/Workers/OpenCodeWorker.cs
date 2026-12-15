@@ -81,16 +81,16 @@ public sealed partial class OpenCodeWorker(
         var idleLimit = options.IdleTimeoutSeconds > 0
             ? TimeSpan.FromSeconds(options.IdleTimeoutSeconds) : Timeout.InfiniteTimeSpan;
         var limited = false;
+        var down = false;
         TokenUsage? tokens = null;
         string? lastError = null;
-        // The daily allowance of free models belongs to the OpenRouter account: once it is used up, the free models
-        // left in the list would only hit the same limit, so only a paid one is still tried.
-        var freeUsedUp = false;
+        // Models out of their free allowance. Each is out on its own: after OpenRouter's daily 429 some free models still
+        // answer, and the OpenCode Zen ones have an allowance of their own.
+        var usedUp = 0;
+        string? otherError = null;
 
         for (var i = 0; i < models.Count; i++)
         {
-            if (freeUsedUp && OpenRouterLimits.IsFreeModel(models[i]))
-                continue;
             var remaining = limit - clock.GetElapsedTime(started);
             if (remaining <= TimeSpan.Zero)
                 return new WorkerResult(-1, tokens, null, TimedOut: true, Cancelled: false, clock.GetElapsedTime(started),
@@ -146,7 +146,8 @@ public sealed partial class OpenCodeWorker(
             tokens = run.Tokens is { } used ? tokens?.Add(used) ?? used : tokens;
             lastError = run.ErrorTail;
             var dailyLimit = free && run.DailyFreeLimit;
-            freeUsedUp |= dailyLimit;
+            if (dailyLimit)
+                usedUp++;
             var gaveUp = (run.RateLimitHits >= MaxRateLimitHits || run.FailedCalls >= MaxFailedCalls || dailyLimit || stalled)
                 && !cancellationToken.IsCancellationRequested && !process.TimedOut;
             var interrupted = !gaveUp && (process.TimedOut || process.Cancelled);
@@ -159,11 +160,18 @@ public sealed partial class OpenCodeWorker(
                 if (stalled)
                     lastError = $"{models[i]} gave no output for {options.IdleTimeoutSeconds}s {lastError}".TrimEnd();
                 if (!dailyLimit)
-                    _coolingUntil[models[i]] = clock.GetUtcNow() + ModelCooldown;
-                var next = models.Skip(i + 1).FirstOrDefault(m => !freeUsedUp || !OpenRouterLimits.IsFreeModel(m));
+                {
+                    otherError = lastError;
+                    down |= !run.ModelUnavailable;
+                }
+                // The free allowance comes back at 00:00 UTC: until then the model goes last.
+                _coolingUntil[models[i]] = dailyLimit
+                    ? new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date.AddDays(1), TimeSpan.Zero)
+                    : clock.GetUtcNow() + ModelCooldown;
+                var next = models.Skip(i + 1).FirstOrDefault();
                 if (next is not null)
                     await onProgress(new OutputLine(OutputStream.StdErr, dailyLimit
-                        ? $"opencode: the daily limit of OpenRouter free models is used up, trying {next}"
+                        ? $"opencode: the free allowance of {models[i]} is used up, trying {next}"
                         : $"opencode: model {models[i]} is unavailable, trying {next}")).ConfigureAwait(false);
                 continue;
             }
@@ -187,8 +195,13 @@ public sealed partial class OpenCodeWorker(
 
         return new WorkerResult(1, tokens, null, TimedOut: false, Cancelled: false, clock.GetElapsedTime(started),
             EstimatedCostUsd: 0m, ErrorTail: lastError,
-            FailureReason: freeUsedUp
-                ? $"quota exceeded: the daily limit of OpenRouter free models (free-models-per-day) is used up and no paid model is left ({string.Join(", ", models)}). Last error: {lastError}"
+            FailureReason: usedUp == models.Count
+                ? $"quota exceeded: the daily limit of free models (free-models-per-day) is used up and no other model is left ({string.Join(", ", models)}). Last error: {lastError}"
+                // Part of the list is only down or briefly limited: the quota circuit, which stays open for hours, is not for it.
+                : usedUp > 0
+                ? down
+                    ? $"service unavailable: no opencode model answered; {usedUp} of {models.Count} are out of their free allowance. Last error: {otherError}"
+                    : $"HTTP 429: no opencode model answered; {usedUp} of {models.Count} are out of their free allowance. Last error: {otherError}"
                 : !limited
                 ? $"service unavailable: every opencode model failed or stopped answering ({string.Join(", ", models)}). Last error: {lastError}"
                 : $"quota exceeded: every opencode model is rate limited or unavailable ({string.Join(", ", models)}). Last error: {lastError}");

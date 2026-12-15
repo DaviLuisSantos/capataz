@@ -78,7 +78,15 @@ public sealed class JobService(
     /// the cheapest first.
     /// </summary>
     public IReadOnlyList<string> DefaultWorkers =>
-        catalog.All.Where(e => !e.Direct).Select(e => e.Name).ToList() is { Count: > 0 } names ? names : FallbackWorkers;
+        First(catalog.All.Where(e => !e.Direct)).Select(e => e.Name).ToList() is { Count: > 0 } names ? names : FallbackWorkers;
+
+    /// <summary>Without the workers kept for complex tasks, which are never a first choice; all of them when only those exist.</summary>
+    private IReadOnlyList<WorkerEntry> First(IEnumerable<WorkerEntry> entries)
+    {
+        var all = entries.ToList();
+        var first = options is null ? all : all.Where(e => !ReservedWorkers.IsListed(e.Name, options.Value)).ToList();
+        return first.Count > 0 ? first : all;
+    }
 
     private IReadOnlyList<string> FallbackWorkers =>
         options?.Value is { } o && Profiles.IsSingleProvider(o, out var single) && single is not null ? [single] : DefaultAllowedWorkers;
@@ -491,7 +499,9 @@ public sealed class JobService(
 
         // When Capataz chooses the worker and quota leaves it nobody, the job ends here, before any call is paid for. A
         // direct worker (`claude`) is never part of a plan, so it does not count when the request asks for one.
-        IReadOnlyList<WorkerEntry> offered = [.. catalog.All.Where(e => askedSkipPlan != false || !e.Direct)];
+        IReadOnlyList<WorkerEntry> offered = forceClaude
+            ? [.. catalog.All.Where(e => askedSkipPlan != false || !e.Direct)]
+            : First(catalog.All.Where(e => askedSkipPlan != false || !e.Direct));
         var available = given is null && !racing ? await TryEligible(offered, null).ConfigureAwait(false) : null;
         if (!planOnly && OutOfQuota(available))
             throw await NoQuotaAsync(available!.Excluded, read, repoRoot, ct).ConfigureAwait(false);

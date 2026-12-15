@@ -432,6 +432,46 @@ public class ModelPolicyTests : IAsyncLifetime
         Assert.True(choice.Route.Diverged);
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("moderate", false)]
+    [InlineData("complex", true)]
+    public async Task Quota_swap_reaches_a_reserved_worker_only_for_a_complex_task(string? complexity, bool proceeds)
+    {
+        _options.Router.ComplexOnly = ["dsh"];
+        await CreateJobAsync("job", new RouteDecision(false, "codex", null, null, true, "r", "rules", Complexity: complexity));
+
+        var choice = await SpentCodexPolicy("dsh", "codex").ChooseAsync(SubtaskCall("codex"), CancellationToken.None);
+
+        Assert.Equal(proceeds, choice.Proceed);
+        if (proceeds)
+            Assert.Equal("dsh", choice.Route.Worker);
+    }
+
+    [Theory]
+    [InlineData("simple", false)]
+    [InlineData("complex", true)]
+    public async Task Claude_kept_for_complex_tasks_repairs_only_those(string complexity, bool proceeds)
+    {
+        _options.Router.ComplexOnly = ["claude"];
+        await CreateJobAsync("job", new RouteDecision(false, "codex", null, null, true, "r", "rules", Complexity: complexity));
+
+        Assert.Equal(proceeds, (await ChooseAsync(Repair(2, "claude"))).Proceed);
+    }
+
+    [Theory]
+    [InlineData("simple", "gemini")]
+    [InlineData("complex", "agy-gemini")]
+    public async Task Escalation_lead_kept_for_complex_tasks_plans_only_those(string complexity, string expected)
+    {
+        _options.Router.ComplexOnly = ["agy-gemini"];
+        _options.Lead.EscalationProvider = "agy-gemini";
+
+        var choice = await ChooseAsync(Lead("gemini", attempt: 2) with { Complexity = complexity });
+
+        Assert.Equal(expected, choice.Route.Worker);
+    }
+
     [Fact]
     public async Task Subtask_of_a_spent_worker_without_an_alternative_stops_naming_the_quota()
     {

@@ -366,6 +366,7 @@ public sealed class JobRunner(
                 : string.Equals(choice.Route.Worker, fallbackLead?.Name, StringComparison.OrdinalIgnoreCase) ? fallbackLead!
                 : resolveLead?.Invoke(choice.Route.Worker) ?? lead;
             if (active is GeminiLead { IsAvailable: false } && fallbackLead is not null
+                && !ReservedWorkers.Blocks(fallbackLead.Name, options.Value, job.Decision?.Complexity, job.ForceClaude)
                 && await ReserveLeadAllowedAsync(jobId, job.ForceClaude, ct).ConfigureAwait(false))
                 active = fallbackLead;
 
@@ -373,7 +374,7 @@ public sealed class JobRunner(
             // get the next attempt: the reserve lead takes it, with a model of its own.
             var planModel = choice.Route.Model;
             if ((failedLeads.Contains(active.Name) || health?.IsAvailable(active.Name) == false)
-                && await NextLeadAsync(jobId, job.ForceClaude, failedLeads, active.Name, ct).ConfigureAwait(false) is { } next)
+                && await NextLeadAsync(jobId, job.ForceClaude, job.Decision?.Complexity, failedLeads, active.Name, ct).ConfigureAwait(false) is { } next)
             {
                 active = next;
                 planModel = null;
@@ -436,7 +437,7 @@ public sealed class JobRunner(
                 health?.RecordFailure(active.Name, result.Error!);
                 // A provider that is down says nothing about the request: it does not use up one of the planning attempts
                 // while another lead is left.
-                if (await NextLeadAsync(jobId, job.ForceClaude, failedLeads, active.Name, ct).ConfigureAwait(false) is not null)
+                if (await NextLeadAsync(jobId, job.ForceClaude, job.Decision?.Complexity, failedLeads, active.Name, ct).ConfigureAwait(false) is not null)
                     maxAttempts++;
             }
 
@@ -494,10 +495,11 @@ public sealed class JobRunner(
 
     /// <summary>
     /// The lead that takes over from <paramref name="current"/>: the reserve, the configured one or the escalation one,
-    /// whichever first has not failed in this job, has no open circuit and is within the budget; null when none is left.
+    /// whichever first has not failed in this job, has no open circuit, is within the budget and is not kept for complex
+    /// tasks (<see cref="RouterOptions.ComplexOnly"/>); null when none is left.
     /// </summary>
     private async Task<ILead?> NextLeadAsync(
-        string jobId, bool force, HashSet<string> failed, string current, CancellationToken ct)
+        string jobId, bool force, string? complexity, HashSet<string> failed, string current, CancellationToken ct)
     {
         var escalation = options.Value.Lead.EscalationProvider is { } name && !string.IsNullOrWhiteSpace(name)
             ? resolveLead?.Invoke(name.Trim()) : null;
@@ -505,6 +507,7 @@ public sealed class JobRunner(
         {
             if (candidate is null or GeminiLead { IsAvailable: false } or OpenRouterLead { IsAvailable: false }
                 || failed.Contains(candidate.Name)
+                || (!ReferenceEquals(candidate, lead) && ReservedWorkers.Blocks(candidate.Name, options.Value, complexity, force))
                 || string.Equals(candidate.Name, current, StringComparison.OrdinalIgnoreCase)
                 || health?.IsAvailable(candidate.Name) == false)
                 continue;

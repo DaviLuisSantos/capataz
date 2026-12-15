@@ -120,6 +120,10 @@ public class FreeQuotaTrackerTests
         Assert.False(tracker.CanAccept("gemini", "gemini-4-hydrogen").Allowed);
         Assert.True(tracker.CanAccept("gemini", "gemini-3.5-flash-lite").Allowed);
         Assert.True(tracker.GetSnapshot("gemini", "gemini-4-hydrogen").DailyExhausted);
+        tracker.RecordAttempt("openrouter", "vendor/first:free", 0, rateLimited: true, dailyExhausted: true);
+        Assert.False(tracker.CanAccept("openrouter", "vendor/first:free").Allowed);
+        Assert.True(tracker.CanAccept("openrouter", "openrouter/free").Allowed);
+        Assert.False(tracker.GetSnapshot("openrouter").DailyExhausted);
         Assert.False(tracker.GetSnapshot("gemini", "gemini-3.5-flash-lite").DailyExhausted);
         Assert.False(tracker.GetSnapshot("gemini").DailyExhausted);
     }

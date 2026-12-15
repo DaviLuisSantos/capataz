@@ -86,16 +86,12 @@ public sealed partial class OpenRouterClient(
 
         string? lastModel = null;
         string? lastError = null;
-        // The daily allowance of free models belongs to the account: once it is used up, every other free model and
-        // the free router answer the same 429, so only a paid model of the list is still worth a request.
-        var freeUsedUp = false;
+        // A daily 429 takes out only the model that got it: others, and the free router, may still answer after it.
         var candidates = Candidates(model).ToList();
 
         foreach (var candidate in candidates)
         {
             ct.ThrowIfCancellationRequested();
-            if (freeUsedUp && OpenRouterLimits.IsFreeModel(candidate))
-                continue;
 
             // Per-model gate: a cooled-down/exhausted free model is skipped, the
             // next candidate (possibly another free model) is still tried. A
@@ -108,8 +104,6 @@ public sealed partial class OpenRouterClient(
                 {
                     lastError = gate.Reason ?? "openrouter free quota exhausted";
                     lastModel = candidate;
-                    if (gate.RetryAt is { } retry && retry > DateTimeOffset.UtcNow.AddHours(1))
-                        freeUsedUp = true;
                     continue;
                 }
             }
@@ -143,7 +137,6 @@ public sealed partial class OpenRouterClient(
                 return Failure(attempt.Error, candidate, started);
 
             lastError = attempt.Error;
-            freeUsedUp |= attempt.DailyFreeLimit && OpenRouterLimits.IsFreeModel(candidate);
         }
 
         return Failure($"openrouter: no model available; last error: {lastError}", lastModel, started, exhausted: true);
@@ -433,11 +426,11 @@ public static partial class OpenRouterLimits
     public static bool IsFreeModel(string? model) => Routing.UnifiedRouteSelector.IsFreeModel(model);
 
     /// <summary>
-    /// Whether an error says the account's daily allowance of free models is used up (<c>free-models-per-day</c>). It
-    /// counts every free model together, unlike a per-minute limit or one model rate limited upstream.
+    /// Whether an error says the free allowance is used up and waiting a minute will not help: OpenRouter's
+    /// <c>free-models-per-day</c> or OpenCode Zen's <c>FreeUsageLimitError</c>.
     /// </summary>
     public static bool SaysDailyFreeLimit(string? text) => text is not null && DailyFreeLimit().IsMatch(text);
 
-    [GeneratedRegex(@"free-models-per-day", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"free-models-per-day|FreeUsageLimitError", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DailyFreeLimit();
 }

@@ -67,7 +67,7 @@ public class FreeQuotaClientIntegrationTests
     }
 
     [Fact]
-    public async Task OpenRouterClient_records_429_attempts_and_stops_immediately_when_daily_limit_reached()
+    public async Task OpenRouterClient_stops_asking_a_model_whose_daily_limit_was_reached()
     {
         var tracker = Tracker();
         var sent = new List<string>();
@@ -78,8 +78,11 @@ public class FreeQuotaClientIntegrationTests
 
         var response = await client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), CancellationToken.None);
 
-        Assert.Equal([First], sent);
+        Assert.Equal([First, Second], sent.Take(2));
         Assert.True(response.Exhausted);
+        var asked = sent.Count(m => m == First);
+        await client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), CancellationToken.None);
+        Assert.Equal(asked, sent.Count(m => m == First));
         var snapshot = tracker.GetSnapshot("openrouter", First);
         Assert.Equal(1, snapshot.UsedRequestsToday);
         Assert.True(snapshot.DailyExhausted);

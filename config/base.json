@@ -15,7 +15,8 @@
     },
     "Router": {
       "Providers": [ "gemini", "openrouter", "ollama" ],
-      "PlanForWorkers": [ "opencode" ]
+      "PlanForWorkers": [ "opencode" ],
+      "ComplexOnly": [ "agy-gemini", "agy-claude", "claude" ]
     },
     "Gemini": {
       "Enabled": true,
@@ -44,6 +45,7 @@
       "Enabled": true,
       "Models": [
         "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openrouter/meta/muse-ember-1.1:free",
         "openrouter/google/gemma-4-31b-it:free",
         "openrouter/openrouter/free",
         "opencode/deepseek-v4.1-flash-free",
