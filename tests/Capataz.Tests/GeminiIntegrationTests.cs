@@ -33,12 +33,14 @@ public sealed class GeminiIntegrationTests
         public string ResearchModel { get; set; } = "gemini-3.8-flash";
         public Func<string, string?, string?, bool, GeminiResponse>? Handler { get; set; }
         public List<(string Prompt, string? Schema, string? Model, bool GoogleSearch)> Calls { get; } = [];
+        public TimeSpan LastTimeout { get; private set; }
 
         public Task<GeminiResponse> GenerateAsync(
             string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct,
             string? model = null, bool googleSearch = false, string? thinkingLevel = null)
         {
             Calls.Add((prompt, jsonSchema, model, googleSearch));
+            LastTimeout = timeout;
             return Task.FromResult(Handler?.Invoke(prompt, jsonSchema, model, googleSearch)
                 ?? new GeminiResponse(null, null, null, 15, [], "no handler"));
         }
@@ -268,6 +270,27 @@ public sealed class GeminiIntegrationTests
     }
 
     // ---- GeminiLead, ModelPolicy & Stats -------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(true, "openrouter", 60, 60)]
+    [InlineData(true, null, 60, 300)] // nobody to hand the plan to: waiting is all that is left
+    [InlineData(false, "openrouter", 60, 300)]
+    [InlineData(true, "openrouter", 0, 300)]
+    public async Task GeminiLead_waits_little_for_free_models_when_there_is_a_fallback(
+        bool freeOnly, string? fallback, int freeTimeout, int expected)
+    {
+        var gemini = new FakeGeminiClient();
+        var options = new CapatazOptions();
+        options.Gemini.FreeTierOnly = freeOnly;
+        options.Lead.Fallback = fallback;
+        options.Lead.TimeoutSeconds = 300;
+        options.Lead.GeminiFreeTimeoutSeconds = freeTimeout;
+
+        await new GeminiLead(gemini, Options.Create(options)).PlanAsync(
+            new LeadRequest("/repo", "Edit a.cs", ["codex"], null, null), CancellationToken.None);
+
+        Assert.Equal(TimeSpan.FromSeconds(expected), gemini.LastTimeout);
+    }
 
     [Fact]
     public async Task GeminiLead_plans_valid_json_and_reports_unavailable_without_key()
