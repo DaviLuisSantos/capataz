@@ -658,7 +658,9 @@ branch checked out in your repository. It is the only action that changes your b
 `merged`; `404` `not_found`; `409` for `not_finished` (job still running), `no_integration` (no integration
 branch), `dirty` (tracked files with uncommitted changes; untracked files are ignored), `detached` (detached HEAD)
 and `conflict` (the merge is aborted and the repository is left as it was, the message lists the files). One merge
-runs at a time. If your git identity is not configured, a fallback identity is used for the merge commit.
+runs at a time. Every commit Capataz writes (subtasks, repairs,
+integration, `--include-uncommitted` snapshot and merge) uses the git identity configured for the repository; without
+one, the fallback `Capataz <capataz@localhost>` is used.
 
 **Automatic merge.** Off by default; turn it on per project ("Merge automático" in the project commands, or
 `autoMerge` in `PUT /ui/project`). A job is then merged as soon as it ends if it has a test command that passed, nothing

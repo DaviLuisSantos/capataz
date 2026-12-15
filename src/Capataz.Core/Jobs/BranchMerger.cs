@@ -43,7 +43,7 @@ public sealed class BranchMerger(GitClient git)
                     $"'{current}' is not where this job started: it has new commits, or earlier work of the thread is not merged.");
 
             var message = $"Merge {branch} {JobKey(jobId)}";
-            var merge = await git.RunAsync(repo, [.. await IdentityAsync(repo, ct).ConfigureAwait(false),
+            var merge = await git.RunAsync(repo, [.. (await GitIdentity.ResolveAsync(git, repo, ct).ConfigureAwait(false)).Config,
                 "merge", "--no-ff", "-m", message, "--end-of-options", branch], ct).ConfigureAwait(false);
             if (merge.Success)
             {
@@ -89,14 +89,4 @@ public sealed class BranchMerger(GitClient git)
     private async Task<bool> HasContentOfAsync(string repo, string commit, CancellationToken ct) =>
         (await git.RunAsync(repo, ["merge-base", "--is-ancestor", commit, "HEAD"], ct).ConfigureAwait(false)).Success
         && (await git.RunAsync(repo, ["diff", "--quiet", commit, "HEAD"], ct).ConfigureAwait(false)).Success;
-
-    /// <summary>The user's own git identity when configured; otherwise a fallback so the merge commit can be written.</summary>
-    private async Task<string[]> IdentityAsync(string repo, CancellationToken ct)
-    {
-        var name = await git.RunAsync(repo, ["config", "user.name"], ct).ConfigureAwait(false);
-        var email = await git.RunAsync(repo, ["config", "user.email"], ct).ConfigureAwait(false);
-        return name.Success && email.Success && !string.IsNullOrWhiteSpace(name.StdOut) && !string.IsNullOrWhiteSpace(email.StdOut)
-            ? []
-            : ["-c", "user.name=Capataz", "-c", "user.email=capataz@localhost"];
-    }
 }
