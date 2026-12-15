@@ -43,7 +43,8 @@ public sealed class RepairEngine(
     IWorkerHealth? health = null,
     ProcessSlots? slots = null,
     TaskEventHub? hub = null,
-    IWorkerCatalog? catalog = null) : IRepairEngine
+    IWorkerCatalog? catalog = null,
+    ToolCallRecorder? recorder = null) : IRepairEngine
 {
     /// <summary>The rung of the race run when a subtask's escalation failed too (<c>Repair.RaceAfterRung2</c>).</summary>
     public const int RaceRung = 3;
@@ -543,6 +544,7 @@ public sealed class RepairEngine(
                 : null;
             WorkerResult work;
             await using (var workerLog = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
+            using (var calls = recorder?.Begin(request.JobId, taskId, request.SubtaskId, ToolCallSource.Repair, workerName))
             {
                 try
                 {
@@ -552,6 +554,8 @@ public sealed class RepairEngine(
                         {
                             await workerLog.WriteAsync(line).ConfigureAwait(false);
                             PublishOutput(request, taskId, EventTypes.WorkerOutput, line);
+                            if (line.Stream == OutputStream.StdOut)
+                                calls?.Feed(line.Text);
                             // A quota notice is read while the repair still runs, as on the subtask path.
                             QuotaSignalParser.Report(health, workerName, route.Model, line.Text);
                             string? tripped = null;

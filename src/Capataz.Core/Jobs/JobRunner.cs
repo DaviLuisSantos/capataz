@@ -58,7 +58,8 @@ public sealed class JobRunner(
     ILeadExplorer? explorer = null,
     Func<string, ILead?>? resolveLead = null,
     IWebResearcher? webResearcher = null,
-    IWorkerHealth? health = null)
+    IWorkerHealth? health = null,
+    ToolCallRecorder? recorder = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -398,6 +399,18 @@ public sealed class JobRunner(
                 };
             }
 
+            // One recorded run per planning attempt: the lead's tool calls go to the job's activity log.
+            var calls = recorder?.Begin(jobId, jobId, LeadSubtaskId, ToolCallSource.Lead, active.Name);
+            if (calls is not null)
+            {
+                var inner = onLine;
+                onLine = line =>
+                {
+                    calls.Feed(line);
+                    return inner is null ? ValueTask.CompletedTask : inner(line);
+                };
+            }
+
             var singleShot = outOfTurns
                 || (attempt == 1 && !string.IsNullOrWhiteSpace(explorerHandoff) && options.Value.Lead.ExplorerSingleShot);
             LeadResult result;
@@ -423,6 +436,10 @@ public sealed class JobRunner(
             catch (Exception ex)
             {
                 result = new LeadResult(null, $"lead failed: {ex.Message}", new LeadUsage(null, null, 0, null, lean));
+            }
+            finally
+            {
+                calls?.Dispose();
             }
             attempts.Add(result.Usage);
             outOfTurns = false;

@@ -144,6 +144,18 @@ For DSH runs, each tool call is also streamed as a transient `worker.activity` e
 `{ step, tool, target, scope, description }` (unknown values are `null`), for example
 `{"step":12,"tool":"read","target":"scripts/status.ts","scope":null,"description":null}`.
 
+Every worker (Claude, Codex, Antigravity, DSH, ACP, Gemini, OpenCode), the repairs, the lead and the direct answer also emit a
+transient `tool.call` event on the job stream, one per change of state of a call (it starts as `running`, then ends `ok`, `error` or
+`unknown`). Its `data` is the whole call, not a delta: `{ id, seq, taskId, subtaskId?, source, worker?, kind, tool, target?, scope?,
+description?, state, at, endedAt?, durationMs?, exitCode?, error? }` (camelCase, nulls omitted). `kind` is `read`, `search`, `edit`,
+`command`, `web` or `other`; `source` is `worker`, `repair`, `lead` or `answer`. A reader keeps the record of highest `seq` per `id`.
+`target` and `error` are one line, and tokens such as `Bearer ...`, `sk-...`, `ghp_...` and `key=value` pairs for key, token,
+password and secret are masked (common formats only, not every secret). The CLI ignores the event.
+
+**Activity file.** The same records are appended to `logs/<jobId>.activity.jsonl`, one file per job (the id of a repair task is not
+durable, so a file per task would lose the repairs). It is what `GET /jobs/{id}/activity` reads and what the Web UI timeline loads for a
+finished job; the raw `logs/<taskId>.jsonl` stays as the source of the Console tab. Failing to write it never stops a worker.
+
 ```
 id: 8
 event: task.completed
@@ -228,6 +240,7 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
 | `POST` | `/jobs` | `202` + job state. Body: `{ repoPath, prompt, testCommand, buildCommand?, allowedWorkers?, baseRef?, planOnly?, question?, skipPlan?, model?, effort? }` (see "Router"). Omitted choices are made by the router; a planned job gets `["dsh","codex"]` unless `allowedWorkers` says otherwise; **list them from cheapest to most expensive**, the lead prefers the first |
 | `GET` | `/jobs/{id}` | State, folded from the events (404 if unknown) |
 | `GET` | `/jobs/{id}/events` | SSE of the whole job: its own events plus every subtask's task events and live worker output |
+| `GET` | `/jobs/{id}/activity` | The tool calls of the job: `{ truncated, approximate, lastSeq, items: ToolCall[] }`, in order of start, the 1,000 most recent at most (`truncated`). Read from the job's activity file; `approximate: true` when rebuilt from the raw logs of a job that predates it (no durations). `404` unknown job |
 | `POST` | `/jobs/{id}/cancel` | `202` cancelling, `200` cancelled before start, `409` already finished, `404` unknown |
 | `POST` | `/jobs/{id}/subtasks/{sid}/steer` | Body `{ text }`: corrects the running worker without cancelling the job (`/corrigir`). `202 { subtaskId, taskId, method }`, `409` subtask not running, `404` unknown job or subtask. `POST /jobs/{id}/steer` targets the running subtask scheduled last |
 
@@ -453,6 +466,12 @@ under the data directory (`GET`/`PUT /ui/groups`). It is written in Preact + Typ
 `src/Capataz.Web` and **the built files are committed** in `src/Capataz.Server/wwwroot` (fixed names `app.js`,
 `app.css`), so building the exe needs no Node. To change the UI: `cd src/Capataz.Web && npm install --include=dev`,
 `npm run dev` (Vite on :5173, proxying the API to a server on :5317) and `npm run build` to refresh `wwwroot`.
+`npm test` runs the unit tests (Vitest, in `src/Capataz.Web`) and `npm run typecheck` the types. The chat shows the activity of each
+subtask as a timeline (actions, test cards, failures) built from `tool.call` events, with the raw output in a separate Console.
+To check it by eye without touching your data, seed a throwaway data directory with `UiDemoSeeder` (a test that does nothing unless
+`CAPATAZ_UI_SEED` and `CAPATAZ_UI_REPO` are set): it writes a running job, a finished one, one with a failed test, an old one with only the
+raw log and one with 2,000 calls, and lists their ids in `seeded.txt`. Start the server on it with `Capataz__DataDirectory=<dir>` and
+`Capataz__Port=<other port>`; `UiCapture` takes the screenshots.
 The server answers only to the hosts `127.0.0.1`, `localhost` and `[::1]` (421 otherwise).
 
 New routes: `GET /health`, `GET /jobs?limit=`, `GET /stats?from=&to=`, `GET /stats/advisor?from=&to=`, `GET /budget`, `POST /admin/stop`.

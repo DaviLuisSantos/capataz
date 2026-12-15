@@ -34,7 +34,8 @@ public sealed class DirectAnswerer(
     IBudgetGuard? budget = null,
     SharedWorktreePool? pool = null,
     ProcessSlots? slots = null,
-    IWorkspaceStore? workspaces = null)
+    IWorkspaceStore? workspaces = null,
+    ToolCallRecorder? recorder = null)
 {
     /// <summary>The subtask id of the run in the job's events.</summary>
     public const string SubtaskId = "answer";
@@ -350,6 +351,7 @@ public sealed class DirectAnswerer(
         var activities = new WorkerActivityParser();
         var deltas = new AnswerDeltaParser();
         await using (var log = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
+        using (var calls = recorder?.Begin(jobId, taskId, SubtaskId, ToolCallSource.Answer, worker.Name))
         {
             result = await worker.RunAsync(
                 repo,
@@ -358,6 +360,8 @@ public sealed class DirectAnswerer(
                 async line =>
                 {
                     await log.WriteAsync(line).ConfigureAwait(false);
+                    if (line.Stream == OutputStream.StdOut)
+                        calls?.Feed(line.Text);
                     // Live quota/rate-limit signals open the circuit before the run ends, as in TaskOrchestrator.
                     QuotaSignalParser.Report(health, worker.Name, route.Model, line.Text);
                     Publish(EventTypes.WorkerOutput, new

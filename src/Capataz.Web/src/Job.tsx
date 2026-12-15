@@ -1,8 +1,9 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { callText } from './activity';
 import { integrationInfo, mergeText, pipeline, testInfo } from './derive';
 import {
-  activityText, clip, decisionLine, dur, excludedLine, modelEffortLabel, plural, providerModelLabel, routeFor, routeReasonLabel,
+  clip, decisionLine, dur, excludedLine, modelEffortLabel, plural, providerModelLabel, routeFor, routeReasonLabel,
   routeSourceLabel, routeTargetLabel, secs, stepLimited, tokensLabel, unique, upstreamLabel, usd4, whenLong,
   workerChain, workerFull, workerShort,
 } from './fmt';
@@ -12,8 +13,8 @@ import {
 } from './store';
 import type { JobBaseSyncResult, JobState, JobSummary, MergeResponse, PlanChoice, RouteResolution, SubtaskState, Tone } from './types';
 import { Dot, Elapsed, Icon } from './ui';
-import { hms } from './derive';
 import { enhanceMarkdown, markdownHtml } from './markdown';
+import { Timeline } from './Timeline';
 
 const SUB_STATE: Record<string, [string, Tone]> = {
   succeeded: ['aprovada', 'ok'], running: ['rodando', 'run'], verifying: ['verificando', 'run'], failed: ['falhou', 'bad'],
@@ -75,74 +76,39 @@ function SimpleCard({ title, text, line, tone, mono }: { title: string; text: st
   );
 }
 
-function LiveLog({
-  id, running, succeeded, open, onToggle, subtaskFilter, onClearFilter,
+function ActivityPanel({
+  job, sum, open, onToggle, subtaskFilter, onClearFilter, onOpenFile,
 }: {
-  id: string;
-  running: boolean;
-  succeeded: boolean;
+  job: JobState;
+  sum: JobSummary;
   open: boolean;
   onToggle: (v: boolean) => void;
   subtaskFilter: string | null;
   onClearFilter: () => void;
+  onOpenFile?: (file: string) => void;
 }) {
-  const log = jobData.value[id]?.log ?? [];
-  const [expanded, setExpanded] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const near = useRef(true);
+  const running = !job.isTerminal;
+  const succeeded = job.status === 'completed';
   const wasRunning = useRef(running);
+  // The reader's own choice is never undone: the panel only opens and closes by itself until the reader touches it.
+  const touched = useRef(false);
 
   useEffect(() => {
-    if (!wasRunning.current && running) onToggle(true);
-    else if (wasRunning.current && !running && succeeded) onToggle(false);
+    if (!touched.current) {
+      if (!wasRunning.current && running) onToggle(true);
+      else if (wasRunning.current && !running && succeeded) onToggle(false);
+    }
     wasRunning.current = running;
   }, [running, succeeded]);
 
-  const lines = subtaskFilter ? log.filter((l) => l.subtaskId === subtaskFilter) : log;
-
-  useEffect(() => {
-    const n = box.current;
-    if (n && near.current) n.scrollTop = n.scrollHeight;
-  }, [lines.length, open, expanded]);
-
-  if (!log.length) return null;
   return (
-    <div class="logwrap">
-      <div class="log-bar">
-        <button type="button" class="link-btn" aria-expanded={open} onClick={() => onToggle(!open)}>
-          {open ? 'Esconder o log' : `Ver o log (${log.length})`}
+    <div class="activity-wrap">
+      <div class="activity-bar">
+        <button type="button" class="link-btn" aria-expanded={open} onClick={() => { touched.current = true; onToggle(!open); }}>
+          {open ? 'Esconder atividade' : 'Ver atividade'}
         </button>
-        {subtaskFilter && (
-          <button type="button" class="filter-pill" title="Remover filtro de subtarefa" onClick={onClearFilter}>
-            <span>{subtaskFilter}</span>
-            <Icon name="close" size={11} />
-          </button>
-        )}
-        {open && (
-          <>
-            <span class="grow" />
-            <button type="button" class="act-btn log-expand-btn" aria-pressed={expanded}
-              title={expanded ? 'Alternar log para modo compacto' : 'Alternar log para modo expandido'}
-              onClick={() => setExpanded((v) => !v)}>
-              <Icon name={expanded ? 'compress' : 'expand'} size={12} />
-              <span>{expanded ? 'Compacto' : 'Expandido'}</span>
-            </button>
-          </>
-        )}
       </div>
-      {open && (
-        <div class={`log${expanded ? ' log--expanded' : ''}`} ref={box} tabIndex={0} aria-label="Log do pedido"
-          onScroll={(e) => { const n = e.currentTarget; near.current = n.scrollHeight - n.scrollTop - n.clientHeight < 40; }}>
-          {lines.length === 0
-            ? <div class="muted">Nenhuma linha registrada para {subtaskFilter}.</div>
-            : lines.map((l) => (
-              <div class="log-line" key={l.key}>
-                <b>{hms(l.at)}</b>
-                <span><span class={`log-tag t-${l.tone}`}>{l.tag}</span> {l.subtaskId && l.tag === 'saída' ? <span class="log-sub">{l.subtaskId} </span> : null}{l.text}</span>
-              </div>
-            ))}
-        </div>
-      )}
+      {open && <Timeline job={job} sum={sum} subtaskFilter={subtaskFilter} onClearFilter={onClearFilter} onOpenFile={onOpenFile} />}
     </div>
   );
 }
@@ -196,20 +162,23 @@ function repairNote(j: JobState, id: string): string {
 
 interface JobBlockProps {
   sum: JobSummary;
-  onDiff: (id: string) => void;
+  /** The last request of the session: if it failed, its activity opens by itself. */
+  isLast?: boolean;
+  onDiff: (id: string, file?: string) => void;
   onError: (msg: string) => void;
   onRetryWithPlan?: (prompt: string, plan?: PlanChoice) => void;
   onAdjustPlan?: () => void;
   onEditPrompt?: (prompt: string) => void;
 }
 
-export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, onEditPrompt }: JobBlockProps) {
+export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdjustPlan, onEditPrompt }: JobBlockProps) {
   const d = jobData.value[sum.id];
   const j = d?.j ?? null;
   const [planOpen, setPlanOpen] = useState(false);
   const [detail, setDetail] = useState<DetailKind | null>(null);
   const [selectedSub, setSelectedSub] = useState<string | null>(null);
-  const [logOpen, setLogOpen] = useState<boolean>(() => !sum.isTerminal);
+  // Opening a finished request's activity reads its history: only a failure in the last request does it unasked.
+  const [activityOpen, setActivityOpen] = useState<boolean>(() => !sum.isTerminal || (!!isLast && sum.status === 'failed'));
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [merge, setMerge] = useState<{ busy?: boolean; res?: MergeResponse } | null>(null);
   const [sync, setSync] = useState<{ busy?: boolean; res?: JobBaseSyncResult } | null>(null);
@@ -219,8 +188,10 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
 
   // Only while the subtask runs; a question stops showing it once the answer is there.
   const activityOf = (s: SubtaskState) => {
-    const a = d?.activity[s.id];
-    return a && s.status === 'running' && !(j?.question && j.answer) ? activityText(a) : '';
+    if (s.status !== 'running' || (j?.question && j.answer)) return '';
+    const list = d?.calls[s.id];
+    const current = list ? [...list].reverse().find((c) => c.state === 'running') : undefined;
+    return current ? callText(current) : '';
   };
 
   const fail = (e: unknown) => onError((e as Error).message);
@@ -260,10 +231,14 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
   const selectSub = (id: string) => {
     setSelectedSub((cur) => {
       const next = cur === id ? null : id;
-      if (next && (d?.log.length ?? 0) > 0) setLogOpen(true);
+      if (next) setActivityOpen(true);
       return next;
     });
   };
+
+  // An edit opens the diff at its file, once there is a diff to open.
+  const openFile = (job: JobState) => (job.status === 'completed' && !!job.integrationBranch && !job.question && !job.noChanges && !isDiscarded(job.id)
+    ? (file: string) => onDiff(job.id, file) : undefined);
 
   const collapseCompleted = j?.status === 'completed';
   const isNaturalAnswer = !!j && j.status === 'completed' && (!!j.question || !!j.noChanges);
@@ -287,7 +262,7 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
       || '';
     const answerModel = modelEffortLabel(answerRoute?.model ?? job.decision?.model, answerRoute?.effort ?? job.decision?.effort);
     const assistantName = workerId ? workerShort(workerId) : 'Capataz';
-    const hasProcessDetails = !!job.decision || (job.routes?.length ?? 0) > 0 || job.subtasks.length > 0 || (d?.log.length ?? 0) > 0 || (d?.events.length ?? 0) > 0;
+    const hasProcessDetails = !!job.decision || (job.routes?.length ?? 0) > 0 || job.subtasks.length > 0 || job.lastEventId > 0 || (d?.events.length ?? 0) > 0;
     const pill = job.partial
       ? { text: 'Parcial', cls: 'warn' }
       : limited
@@ -349,9 +324,8 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
                 ))}
               </div>
             )}
-            <LiveLog id={job.id} running={false} succeeded={true}
-              open={logOpen} onToggle={setLogOpen}
-              subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} />
+            <ActivityPanel job={job} sum={sum} open={activityOpen} onToggle={setActivityOpen}
+              subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} onOpenFile={openFile(job)} />
             {ig && detail === 'integration' && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />}
             {ts && detail === 'tests' && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />}
             {detail === 'review' && <ReviewCards j={job} />}
@@ -388,9 +362,8 @@ export function JobBlock({ sum, onDiff, onError, onRetryWithPlan, onAdjustPlan, 
               ))}
             </div>
           )}
-          <LiveLog id={j.id} running={!j.isTerminal} succeeded={j.status === 'completed'}
-            open={logOpen} onToggle={setLogOpen}
-            subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} />
+          <ActivityPanel job={j} sum={sum} open={activityOpen} onToggle={setActivityOpen}
+            subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} onOpenFile={openFile(j)} />
           {showIg && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />}
           {showTs && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />}
           {j.reviewSkipped

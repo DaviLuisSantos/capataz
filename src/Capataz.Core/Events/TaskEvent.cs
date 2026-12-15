@@ -41,6 +41,8 @@ public static class EventTypes
     public const string VerifyOutput = "verify.output";
     public const string WorkerActivity = "worker.activity";
     public const string AnswerDelta = "answer.delta";
+    /// <summary>The state of one tool call (payload: <c>ToolCall</c>); recorded in <c>logs/&lt;jobId&gt;.activity.jsonl</c>, not in the event store.</summary>
+    public const string ToolCall = "tool.call";
 
     public static bool IsTerminal(string type) =>
         type is TaskCompleted or TaskFailed or TaskCancelled;

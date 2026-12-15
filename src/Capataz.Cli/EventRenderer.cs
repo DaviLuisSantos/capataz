@@ -20,6 +20,7 @@ public sealed class EventRenderer(TextWriter output)
         EventTypes.VerifyOutput,
         EventTypes.WorkerActivity,
         EventTypes.AnswerDelta,
+        EventTypes.ToolCall,
         // A diagnostic record of the route selector in shadow; it is not a step of the job.
         Capataz.Core.Routing.EventStoreRouteShadowSink.EventType,
     };

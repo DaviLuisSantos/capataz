@@ -29,10 +29,22 @@ function renderCodeHtml(line: DiffLine, ext: string): { sig: string; html: strin
 
 export function DiffView() {
   const req = activeDiff.value;
-  return req ? <DiffModal key={`${req.key}:${req.id}`} paneKey={req.key} id={req.id} /> : null;
+  return req ? <DiffModal key={`${req.key}:${req.id}`} paneKey={req.key} id={req.id} file={req.file} /> : null;
 }
 
-function DiffModal({ paneKey, id }: { paneKey: string; id: string }) {
+function normDiffPath(p: string): string {
+  const n = p.replace(/\\/g, '/');
+  const marker = '/worktrees/';
+  const idx = n.indexOf(marker);
+  if (idx >= 0) {
+    const after = n.slice(idx + marker.length);
+    const slash = after.indexOf('/');
+    if (slash >= 0) return after.slice(slash + 1);
+  }
+  return n.replace(/^\.\//, '').replace(/^\/+/, '');
+}
+
+function DiffModal({ paneKey, id, file }: { paneKey: string; id: string; file?: string }) {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [sel, setSel] = useState(0);
   const [filter, setFilter] = useState('');
@@ -93,6 +105,13 @@ function DiffModal({ paneKey, id }: { paneKey: string; id: string }) {
   }, [id]);
 
   const files = load.state === 'ready' ? load.files : [];
+  useEffect(() => {
+    if (load.state !== 'ready') return;
+    const want = file ? normDiffPath(file) : '';
+    const i = want ? load.files.findIndex((f) => normDiffPath(f.name) === want) : -1;
+    setFilter('');
+    setSel(i >= 0 ? i : 0);
+  }, [load, file]);
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   const visible = words.length ? files.filter((f) => words.every((w) => f.name.toLowerCase().includes(w))) : files;
   const safeSel = Math.min(sel, Math.max(0, visible.length - 1));
