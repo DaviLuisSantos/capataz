@@ -222,6 +222,22 @@ public class GeminiFreeGuardrailTests
         Assert.Equal(2, handler.Tried.Count);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GenerateAsync_fails_over_only_to_the_models_given(bool light)
+    {
+        var handler = new BrokenHydrogen(503);
+        var client = new GeminiClient(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
+
+        var response = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(4), CancellationToken.None,
+            failover: light ? ["gemini-3.5-flash-lite"] : []);
+
+        Assert.Equal(light ? "gemini-3.5-flash-lite" : "gemini-4-hydrogen", response.Model);
+        Assert.Equal(light, response.Error is null);
+        Assert.Equal(light ? 2 : 1, handler.Tried.Count);
+    }
+
     [Fact]
     public async Task GenerateAsync_never_fails_over_to_the_main_model()
     {

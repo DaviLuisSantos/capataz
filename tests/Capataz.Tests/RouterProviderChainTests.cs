@@ -23,7 +23,8 @@ public sealed class RouterProviderChainTests
 
         public Task<GeminiResponse> GenerateAsync(
             string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct,
-            string? model = null, bool googleSearch = false, string? thinkingLevel = null)
+            string? model = null, bool googleSearch = false, string? thinkingLevel = null,
+            IReadOnlyList<string>? failover = null)
         {
             Calls++;
             return Task.FromResult(Handler?.Invoke() ?? new GeminiResponse(null, null, null, 15, [], "no handler"));

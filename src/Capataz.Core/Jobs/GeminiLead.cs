@@ -31,8 +31,15 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
 
         var prompt = LeadPrompt.Build(request);
         var schema = PlanSchema.ForStrict(request.AllowedWorkers);
+        var handsOver = o.Gemini.FreeTierOnly && !string.IsNullOrWhiteSpace(o.Lead.Fallback);
+        // Without the main model the light one still plans a small task well and in seconds. For anything else (or an
+        // unknown complexity) its plans are too vague for the cheap workers: the reserve lead takes it.
+        var simple = request.Complexity?.Trim().ToLowerInvariant() is Complexities.Trivial or Complexities.Simple;
+        if (handsOver && !simple)
+            model = ResolveModel(null, o); // not a lighter one the route picked
+        IReadOnlyList<string>? failover = !handsOver ? null : simple ? [gemini.RouterModel] : [];
         var seconds = o.Lead.TimeoutSeconds;
-        if (o.Gemini.FreeTierOnly && o.Lead.GeminiFreeTimeoutSeconds > 0 && !string.IsNullOrWhiteSpace(o.Lead.Fallback))
+        if (handsOver && o.Lead.GeminiFreeTimeoutSeconds > 0)
             seconds = Math.Min(seconds, o.Lead.GeminiFreeTimeoutSeconds);
         var timeout = TimeSpan.FromSeconds(Math.Max(5, seconds));
         var resp = await gemini.GenerateAsync(
@@ -41,13 +48,15 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
             timeout,
             ct,
             model: model,
-            googleSearch: o.Lead.GeminiGoogleSearch).ConfigureAwait(false);
+            googleSearch: o.Lead.GeminiGoogleSearch,
+            failover: failover).ConfigureAwait(false);
 
-        var usage = new LeadUsage(resp.Tokens, resp.CostUsd ?? 0m, resp.DurationMs, model, false, null, Name);
+        var usage = new LeadUsage(resp.Tokens, resp.CostUsd ?? 0m, resp.DurationMs, resp.Model ?? model, false, null, Name);
         if (ct.IsCancellationRequested)
             return new LeadResult(null, "Lead was cancelled.", usage);
         if (string.IsNullOrWhiteSpace(resp.Content))
-            return new LeadResult(null, resp.Error ?? "Gemini lead wrote no plan.", usage);
+            return new LeadResult(null, resp.Error ?? "Gemini lead wrote no plan.", usage,
+                ModelOnly: failover is { Count: 0 } && (resp.RateLimited || resp.DailyQuotaExhausted || resp.ModelUnavailable));
 
         return LeadPlanParser.FromJson(DshLead.ExtractJson(resp.Content), usage);
     }
