@@ -52,6 +52,7 @@
     },
     "OpenRouter": {
       "Enabled": true,
+      "RouterModel": "nvidia/nemotron-3.5-lightning:free",
       "Models": [
         "nvidia/nemotron-3-ultra-550b-a55b:free",
         "meta/muse-ember-1.1:free",
