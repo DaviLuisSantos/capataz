@@ -1,4 +1,5 @@
 using Capataz.Core.Events;
+using Capataz.Core.Git;
 using Capataz.Core.Persistence;
 using Capataz.Core.Verification;
 using Microsoft.Extensions.Options;
@@ -6,20 +7,73 @@ using Microsoft.Extensions.Options;
 namespace Capataz.Core.Jobs;
 
 /// <summary>Runs the job's test command against the integration commit, in a clean worktree, with a timeout.</summary>
-public sealed class JobVerifier(Verifier verifier, IEventStore store, IOptions<CapatazOptions> options, DataPaths paths)
+public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IEventStore store, IOptions<CapatazOptions> options, DataPaths paths)
 {
-    /// <param name="overlay">Existing tests to bring back from the base before the command runs (see <see cref="TestGuard"/>).</param>
-    public async Task<VerificationResult> VerifyAsync(
-        string jobId, string repoPath, string commit, string testCommand, CancellationToken ct, TestOverlay? overlay = null)
+    /// <summary>
+    /// Returns true when <paramref name="changedFiles"/> is non-empty and every path (normalized to forward slashes)
+    /// starts with "src/Capataz.Web/".
+    /// </summary>
+    public static bool IsWebOnlyChange(IReadOnlyList<string> changedFiles)
     {
+        if (changedFiles is null || changedFiles.Count == 0)
+            return false;
+
+        foreach (var file in changedFiles)
+        {
+            var normalized = file.Replace('\\', '/');
+            if (!normalized.StartsWith("src/Capataz.Web/", StringComparison.Ordinal))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Gets the changed files between <paramref name="baseCommit"/> and <paramref name="commit"/> in <paramref name="repoPath"/>.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>> GetChangedFilesAsync(
+        WorktreeManager worktrees, string repoPath, string baseCommit, string commit, CancellationToken ct)
+    {
+        var nameStatus = await worktrees.DiffNameStatusAsync(repoPath, baseCommit, commit, ct).ConfigureAwait(false);
+        return ChangedPaths(nameStatus);
+    }
+
+    private static List<string> ChangedPaths(string nameStatus)
+    {
+        var result = new List<string>();
+        foreach (var line in nameStatus.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var parts = line.Split('\t');
+            if (parts.Length > 0)
+                result.Add(parts[^1].Replace('\\', '/'));
+        }
+        return result;
+    }
+
+    /// <param name="overlay">Existing tests to bring back from the base before the command runs (see <see cref="TestGuard"/>).</param>
+    /// <param name="baseCommit">Optional base commit to compute the diff and enable web-only optimization.</param>
+    public async Task<VerificationResult> VerifyAsync(
+        string jobId, string repoPath, string commit, string testCommand, CancellationToken ct, TestOverlay? overlay = null, string? baseCommit = null)
+    {
+        // Web-only optimization: if the test command is "dotnet test" and the diff only touches src/Capataz.Web/
+        // and src/Capataz.Web/package.json exists, run "npm --prefix src/Capataz.Web run build" instead.
+        var effectiveCommand = testCommand;
+        if (!string.IsNullOrWhiteSpace(baseCommit) && IsDotnetTestCommand(testCommand))
+        {
+            var changedFiles = await GetChangedFilesAsync(worktrees, repoPath, baseCommit, commit, ct).ConfigureAwait(false);
+            if (IsWebOnlyChange(changedFiles) && File.Exists(Path.Combine(repoPath, "src", "Capataz.Web", "package.json")))
+            {
+                effectiveCommand = "npm --prefix src/Capataz.Web run build";
+            }
+        }
+
         var repair = options.Value.Repair;
         var scope = new EventScope(jobId, null);
-        await store.AppendAsync(jobId, JobEventTypes.JobVerifyStarted, new JobVerifyStarted(testCommand, commit), scope, CancellationToken.None)
+        await store.AppendAsync(jobId, JobEventTypes.JobVerifyStarted, new JobVerifyStarted(effectiveCommand, commit), scope, CancellationToken.None)
             .ConfigureAwait(false);
 
         var verifyPath = paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}");
         var result = await verifier.VerifyAsync(
-            repoPath, commit, verifyPath, testCommand,
+            repoPath, commit, verifyPath, effectiveCommand,
             TimeSpan.FromSeconds(repair.JobVerifyTimeoutSeconds),
             _ => ValueTask.CompletedTask,
             ct, overlay).ConfigureAwait(false);
@@ -30,6 +84,16 @@ public sealed class JobVerifier(Verifier verifier, IEventStore store, IOptions<C
             new JobVerifyFinished(result.Passed, result.ExitCode, result.TimedOut, tail), scope, CancellationToken.None)
             .ConfigureAwait(false);
         return result;
+    }
+
+    private static bool IsDotnetTestCommand(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+            return false;
+        // Match "dotnet test" as a command (not part of another word)
+        var trimmed = command.Trim();
+        return trimmed.StartsWith("dotnet test", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains(" dotnet test", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -59,13 +123,24 @@ public sealed class JobVerifier(Verifier verifier, IEventStore store, IOptions<C
     }
 
     /// <summary>Same as <see cref="VerifyAsync"/>, in the worktree <c>job-{id8}-{slot}</c>, writing no event.</summary>
+    /// <param name="baseCommit">Optional base commit to compute the diff and enable web-only optimization.</param>
     public async Task<VerificationResult> VerifyQuietAsync(
-        string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct, TestOverlay? overlay = null)
+        string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct, TestOverlay? overlay = null, string? baseCommit = null)
     {
+        var effectiveCommand = command;
+        if (!string.IsNullOrWhiteSpace(baseCommit) && IsDotnetTestCommand(command))
+        {
+            var changedFiles = await GetChangedFilesAsync(worktrees, repoPath, baseCommit, commit, ct).ConfigureAwait(false);
+            if (IsWebOnlyChange(changedFiles) && File.Exists(Path.Combine(repoPath, "src", "Capataz.Web", "package.json")))
+            {
+                effectiveCommand = "npm --prefix src/Capataz.Web run build";
+            }
+        }
+
         var repair = options.Value.Repair;
         var verifyPath = paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}-{slot}");
         var result = await verifier.VerifyAsync(
-            repoPath, commit, verifyPath, command,
+            repoPath, commit, verifyPath, effectiveCommand,
             TimeSpan.FromSeconds(repair.JobVerifyTimeoutSeconds),
             _ => ValueTask.CompletedTask,
             ct, overlay).ConfigureAwait(false);

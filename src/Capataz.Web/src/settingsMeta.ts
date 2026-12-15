@@ -39,7 +39,8 @@ export type StructuredEditorId =
   | 'mcp-servers'
   | 'acp-workers'
   | 'dependency-sync-rules'
-  | 'notifiers';
+  | 'notifiers'
+  | 'providers-list';
 
 export interface SettingsCategory {
   id: SettingsCategoryId;
@@ -429,6 +430,7 @@ const STRUCTURED_PATTERNS: Array<{ match: (path: string) => boolean; category: S
   { match: (p) => /^Router\.Order(\.|$)/i.test(p), category: 'roteamento', editor: 'router-order', group: 'Ordem de Preferência dos Workers' },
   { match: (p) => /^Lead\.ByComplexity\./i.test(p), category: 'orquestracao', editor: 'lead-complexity', group: 'Lead por Complexidade' },
   { match: (p) => /^Antigravity\.Profiles\./i.test(p), category: 'provedores', editor: 'antigravity-profiles', group: 'Antigravity (agy acp)' },
+  { match: (p) => /^Providers\./i.test(p), category: 'provedores', editor: 'providers-list', group: 'Provedores de Modelos' },
   { match: (p) => /^Workers\./i.test(p), category: 'roteamento', editor: 'workers-catalog', group: 'Overrides por Worker' },
   { match: (p) => /^McpServers\./i.test(p), category: 'integracoes', editor: 'mcp-servers', group: 'Servidores MCP' },
   { match: (p) => /^AcpWorkers\./i.test(p), category: 'roteamento', editor: 'acp-workers', group: 'Workers ACP Customizados' },

@@ -161,7 +161,7 @@ public sealed class GitSyncer(
                 steps.Add("Sem comando de teste ou build: enviado sem verificação.");
             else
             {
-                var verification = await verifier.VerifyAsync(jobId, repo, target, verifyCommand, ct).ConfigureAwait(false);
+                var verification = await verifier.VerifyAsync(jobId, repo, target, verifyCommand, ct, baseCommit: start).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 if (!verification.Passed)
                 {
