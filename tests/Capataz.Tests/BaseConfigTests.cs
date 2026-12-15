@@ -251,6 +251,8 @@ public class BaseConfigTests
 
         Assert.Equal("gemini", options.Lead.Provider);
         Assert.Equal("openrouter", options.Lead.Fallback);
+        // A free Gemini key answers 429 to every request with search grounding, so the lead would never plan.
+        Assert.False(options.Lead.GeminiGoogleSearch);
         Assert.Equal("opencode", options.Lead.Explorer);
         Assert.Equal(40000, options.Lead.ExplorerMaxContextChars);
         Assert.Equal("gemini", options.Critic.Provider);

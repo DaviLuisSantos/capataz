@@ -1,6 +1,7 @@
 {
   "Capataz": {
     "Lead": {
+      "GeminiGoogleSearch": false,
       "Provider": "gemini",
       "Fallback": "openrouter",
       "EscalationProvider": "agy-gemini",
