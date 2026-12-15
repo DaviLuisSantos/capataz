@@ -65,8 +65,10 @@ public sealed partial class OpenRouterClient(
             return Failure($"openrouter API key not found in environment variable '{ApiKeyVariable}'", null, started);
 
         var baseUrl = BaseUrl;
-        var perAttempt = TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
-        var total = timeout > TimeSpan.Zero ? timeout : perAttempt;
+        var configured = TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
+        var total = timeout > TimeSpan.Zero ? timeout : configured;
+        // A long call (a plan) needs more than the limit of the short ones, and still leaves time for another model.
+        var perAttempt = configured > total / 2 ? configured : total / 2;
 
         JsonElement? schema = null;
         if (!string.IsNullOrWhiteSpace(jsonSchema))
@@ -291,7 +293,7 @@ public sealed partial class OpenRouterClient(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            return Failed($"openrouter failed ({model}): {ex.Message}", tryNext: false);
+            return Failed($"openrouter failed ({model}): {ex.Message}", tryNext: ex is HttpRequestException or IOException);
         }
     }
 

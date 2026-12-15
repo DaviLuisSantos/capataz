@@ -81,6 +81,7 @@ public sealed class GeminiWorker(
         var model = modelCandidates[0];
         var thinkingLevel = ThinkingLevel(settings?.Effort);
         var effectiveLimit = timeLimit > TimeSpan.Zero ? timeLimit : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
+        var callLimit = TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         var rootDir = Path.GetFullPath(workingDirectory);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -117,10 +118,18 @@ public sealed class GeminiWorker(
 
                 if (o.FreeTierOnly && freeQuota is not null)
                 {
-                    while (modelIndex < modelCandidates.Count && !freeQuota.CanAccept("gemini", modelCandidates[modelIndex]).Allowed)
+                    string? blocked = null;
+                    while (modelIndex < modelCandidates.Count
+                        && freeQuota.CanAccept("gemini", modelCandidates[modelIndex]) is { Allowed: false } gate)
+                    {
+                        // A gate that clears in a minute says more than a daily one: the worker is worth asking again soon.
+                        if (blocked is null || gate.Reason?.Contains("daily", StringComparison.OrdinalIgnoreCase) == false)
+                            blocked = gate.Reason;
                         modelIndex++;
+                    }
                     if (modelIndex >= modelCandidates.Count)
-                        return Fail("gemini free quota exhausted across all free models", Elapsed(started), totalIn, totalOut);
+                        return Fail($"gemini free quota exhausted across all free models: {blocked ?? "no model left"}",
+                            Elapsed(started), totalIn, totalOut);
                     model = modelCandidates[modelIndex];
                 }
 
@@ -138,8 +147,47 @@ public sealed class GeminiWorker(
                     Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
                 };
 
-                using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-                var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                // Each call has its own limit: a model that hangs would otherwise hold the run for all of its time.
+                HttpResponseMessage? answer = null;
+                string body;
+                string? unreachable = null;
+                using (var callCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    callCts.CancelAfter(callLimit);
+                    try
+                    {
+                        answer = await _http.SendAsync(req, callCts.Token).ConfigureAwait(false);
+                        body = await answer.Content.ReadAsStringAsync(callCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        body = "";
+                        unreachable = $"Gemini API timed out after {callLimit.TotalSeconds:F0}s ({model})";
+                    }
+                    catch (HttpRequestException ex)
+                    {
+                        body = "";
+                        unreachable = $"Gemini worker error: {ex.Message}";
+                    }
+                }
+                using var resp = answer;
+
+                if (unreachable is null && resp is { IsSuccessStatusCode: false } && GeminiClient.IsModelUnavailable((int)resp.StatusCode))
+                    unreachable = $"Gemini API HTTP {(int)resp.StatusCode} ({resp.StatusCode}): {Truncate(body, 500)}";
+                if (unreachable is not null || resp is null)
+                {
+                    if (o.FreeTierOnly && modelIndex + 1 < modelCandidates.Count)
+                    {
+                        modelIndex++;
+                        turn--;
+                        await onProgress(new OutputLine(OutputStream.StdErr,
+                            $"gemini: {model} is unavailable, trying {modelCandidates[modelIndex]}")).ConfigureAwait(false);
+                        model = modelCandidates[modelIndex];
+                        continue;
+                    }
+                    return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                        ErrorTail: unreachable, FailureReason: unreachable);
+                }
 
                 if (!resp.IsSuccessStatusCode)
                 {

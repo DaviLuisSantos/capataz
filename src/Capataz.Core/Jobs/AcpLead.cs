@@ -33,6 +33,9 @@ public sealed class AcpLead(string name, IWorker worker, IOptions<CapatazOptions
         if (ct.IsCancellationRequested)
             return new LeadResult(null, "Lead was cancelled.", usage);
 
+        if (res.TimedOut)
+            return new LeadResult(null, $"Lead timed out after {(int)timeout.TotalSeconds}s.", usage);
+
         if (res.ExitCode != 0 || string.IsNullOrWhiteSpace(res.FinalMessage))
             return new LeadResult(null, res.FailureReason ?? res.ErrorTail ?? $"{Name} lead wrote no plan.", usage);
 

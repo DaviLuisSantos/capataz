@@ -23,6 +23,15 @@ public sealed partial class OpenCodeWorker(
     private const int ErrorTailChars = 600;
     private const int MaxRateLimitHits = 3;
 
+    /// <summary>Failed model calls in a row, with no progress between them, before the next model takes the run.</summary>
+    private const int MaxFailedCalls = 3;
+
+    /// <summary>How long a model that just failed goes after the others in the next runs.</summary>
+    private static readonly TimeSpan ModelCooldown = TimeSpan.FromMinutes(5);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _coolingUntil =
+        new(StringComparer.OrdinalIgnoreCase);
+
     public string Name => WorkerName;
     public string Executable => options.Executable;
     public string? DefaultModel => WorkerValues.Clean(options.Models.FirstOrDefault());
@@ -66,6 +75,12 @@ public sealed partial class OpenCodeWorker(
         var limit = cap > TimeSpan.Zero && cap < timeLimit ? cap : timeLimit;
         var clock = time ?? TimeProvider.System;
         var started = clock.GetTimestamp();
+        // A model that failed moments ago would fail again and cost every run the same wait: it goes last, not out.
+        var now = clock.GetUtcNow();
+        models = [.. models.OrderBy(m => _coolingUntil.TryGetValue(m, out var until) && until > now ? 1 : 0)];
+        var idleLimit = options.IdleTimeoutSeconds > 0
+            ? TimeSpan.FromSeconds(options.IdleTimeoutSeconds) : Timeout.InfiniteTimeSpan;
+        var limited = false;
         TokenUsage? tokens = null;
         string? lastError = null;
         // The daily allowance of free models belongs to the OpenRouter account: once it is used up, the free models
@@ -102,6 +117,12 @@ public sealed partial class OpenCodeWorker(
             var run = new Transcript();
             var free = OpenRouterLimits.IsFreeModel(models[i]);
             using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var stalled = false;
+            using var idle = clock.CreateTimer(_ =>
+            {
+                stalled = true;
+                try { giveUp.Cancel(); } catch (ObjectDisposedException) { }
+            }, null, idleLimit, Timeout.InfiniteTimeSpan);
             var process = await ProcessRunner.RunAsync(
                 spec,
                 async line =>
@@ -110,9 +131,13 @@ public sealed partial class OpenCodeWorker(
                     var isLog = line.Stream == OutputStream.StdErr && LogLine().IsMatch(Ansi().Replace(line.Text, ""));
                     run.Read(line);
                     if (!isLog)
+                    {
+                        idle.Change(idleLimit, Timeout.InfiniteTimeSpan);
                         await onProgress(line).ConfigureAwait(false);
+                    }
                     // OpenCode keeps retrying a 429: a used-up daily allowance will not come back during this run.
-                    if ((isLog && run.RateLimitHits >= MaxRateLimitHits) || (free && run.DailyFreeLimit))
+                    if ((isLog && (run.RateLimitHits >= MaxRateLimitHits || run.FailedCalls >= MaxFailedCalls))
+                        || (free && run.DailyFreeLimit))
                         await giveUp.CancelAsync().ConfigureAwait(false);
                 },
                 remaining,
@@ -122,11 +147,19 @@ public sealed partial class OpenCodeWorker(
             lastError = run.ErrorTail;
             var dailyLimit = free && run.DailyFreeLimit;
             freeUsedUp |= dailyLimit;
-            var gaveUp = (run.RateLimitHits >= MaxRateLimitHits || dailyLimit) && !cancellationToken.IsCancellationRequested;
+            var gaveUp = (run.RateLimitHits >= MaxRateLimitHits || run.FailedCalls >= MaxFailedCalls || dailyLimit || stalled)
+                && !cancellationToken.IsCancellationRequested && !process.TimedOut;
             var interrupted = !gaveUp && (process.TimedOut || process.Cancelled);
             var succeeded = !interrupted && run.Stopped && !run.HasError;
-            if (!succeeded && !interrupted && (run.ModelUnavailable || dailyLimit))
+            if (succeeded)
+                _coolingUntil.TryRemove(models[i], out _);
+            if (!succeeded && !interrupted && (run.ModelUnavailable || run.ServerError || dailyLimit || gaveUp))
             {
+                limited |= run.ModelUnavailable;
+                if (stalled)
+                    lastError = $"{models[i]} gave no output for {options.IdleTimeoutSeconds}s {lastError}".TrimEnd();
+                if (!dailyLimit)
+                    _coolingUntil[models[i]] = clock.GetUtcNow() + ModelCooldown;
                 var next = models.Skip(i + 1).FirstOrDefault(m => !freeUsedUp || !OpenRouterLimits.IsFreeModel(m));
                 if (next is not null)
                     await onProgress(new OutputLine(OutputStream.StdErr, dailyLimit
@@ -156,6 +189,8 @@ public sealed partial class OpenCodeWorker(
             EstimatedCostUsd: 0m, ErrorTail: lastError,
             FailureReason: freeUsedUp
                 ? $"quota exceeded: the daily limit of OpenRouter free models (free-models-per-day) is used up and no paid model is left ({string.Join(", ", models)}). Last error: {lastError}"
+                : !limited
+                ? $"service unavailable: every opencode model failed or stopped answering ({string.Join(", ", models)}). Last error: {lastError}"
                 : $"quota exceeded: every opencode model is rate limited or unavailable ({string.Join(", ", models)}). Last error: {lastError}");
     }
 
@@ -175,6 +210,12 @@ public sealed partial class OpenCodeWorker(
         public bool HasError { get; private set; }
         public bool ModelUnavailable { get; private set; }
         public int RateLimitHits { get; private set; }
+
+        /// <summary>Model calls that failed for a reason other than a rate limit since the last event of the run.</summary>
+        public int FailedCalls { get; private set; }
+
+        /// <summary>The provider answered with a 5xx: it is down, whatever the key or the request.</summary>
+        public bool ServerError { get; private set; }
 
         /// <summary>The account's daily allowance of free models is used up (<c>free-models-per-day</c>).</summary>
         public bool DailyFreeLimit { get; private set; }
@@ -229,6 +270,7 @@ public sealed partial class OpenCodeWorker(
                 var isError = ErrorLine().IsMatch(text);
                 HasError |= isError;
                 Keep(text, isError);
+                ServerError |= isError && ServerFailure().IsMatch(text);
                 var unavailable = Unavailable().IsMatch(text);
                 ModelUnavailable |= unavailable;
                 if (isError || unavailable)
@@ -275,6 +317,8 @@ public sealed partial class OpenCodeWorker(
                     RateLimitHits++;
                     ModelUnavailable = true;
                 }
+                else
+                    FailedCalls++;
                 return;
             }
             if (!text.Contains("service=llm ", StringComparison.Ordinal))
@@ -288,6 +332,8 @@ public sealed partial class OpenCodeWorker(
                 RateLimitHits++;
                 ModelUnavailable = true;
             }
+            else if (status.Success && status.Groups[1].Value[0] == '5')
+                FailedCalls++;
         }
 
         private void ReadEvent(JsonElement root)
@@ -301,10 +347,12 @@ public sealed partial class OpenCodeWorker(
                 HasError = true;
                 Keep(message, isError: true);
                 ModelUnavailable |= Unavailable().IsMatch(message);
+                ServerError |= ServerFailure().IsMatch(message);
                 NoteDailyLimit(message);
                 return;
             }
 
+            FailedCalls = 0;
             if (type == "text" && part is { } textPart && Text(textPart, "text") is { Length: > 0 } said)
                 _texts.Add(said);
             if (type == "step_finish" && part is { } finished && Text(finished, "reason") == "stop")
@@ -393,6 +441,10 @@ public sealed partial class OpenCodeWorker(
     /// <summary>"Error: ...","AI_APICallError: ..." or a line that starts with an error's name.</summary>
     [GeneratedRegex(@"\w*Error\s*:|^\w+Error\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ErrorLine();
+
+    [GeneratedRegex(@"(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*5\d\d\b|overloaded|service unavailable|bad gateway",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ServerFailure();
 
     /// <summary>The model is rate limited or not served: another one may work.</summary>
     [GeneratedRegex(

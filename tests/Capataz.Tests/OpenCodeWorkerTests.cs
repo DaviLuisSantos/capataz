@@ -38,6 +38,22 @@ public class OpenCodeWorkerTests
             return;
           }
           if (model.includes('recovers119')) limited();
+          if (model.includes('silent')) {
+            // Accepts the request and never answers, logs or exits.
+            setInterval(() => {}, 1000);
+            return;
+          }
+          if (model.includes('failing500')) {
+            // OpenCode on a provider that is down: logs each 5xx and keeps retrying.
+            for (let i = 0; i < 3; i++) log('llm providerID=openrouter', 503);
+            setInterval(() => {}, 1000);
+            return;
+          }
+          if (model.includes('overloaded')) {
+            console.error('AI_APICallError: Provider returned error (status 502)');
+            process.exitCode = 1;
+            return;
+          }
           if (model.includes('dailylog119')) {
             console.error('timestamp=2026-12-12T11:10:25.149Z level=ERROR run=5f43007a message="stream error"' +
               ' providerID=openrouter modelID=a/dailylog119:free agent=build error.error="AI_APICallError: Rate limit exceeded:' +
@@ -167,6 +183,52 @@ public class OpenCodeWorkerTests
         Assert.False(result.Cancelled);
         Assert.False(result.TimedOut);
         Assert.Equal(new[] { "openrouter/a/retrying:free", "openrouter/c/good:free" }, Calls(dir.Path));
+    }
+
+    [Theory]
+    [InlineData("openrouter/a/silent:free")]
+    [InlineData("openrouter/a/failing500:free")]
+    [InlineData("openrouter/a/overloaded:free")]
+    public async Task A_model_that_stops_answering_or_is_down_hands_over_to_the_next(string broken)
+    {
+        using var dir = new TempDir("capataz-opencode-down");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var worker = new OpenCodeWorker(
+            new OpenCodeOptions { Executable = exe, Models = [broken, "openrouter/c/good:free"], IdleTimeoutSeconds = 5 },
+            environment: _ => "test-key");
+
+        var result = await RunAsync(worker, dir.Path);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.False(result.TimedOut);
+        Assert.Equal(new[] { broken, "openrouter/c/good:free" }, Calls(dir.Path));
+    }
+
+    [Fact]
+    public async Task When_every_model_is_down_another_worker_may_take_over()
+    {
+        using var dir = new TempDir("capataz-opencode-all-down");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/overloaded:free"), dir.Path);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Equal(FailureClass.TransientInfra,
+            FailureClassifier.Classify($"{WorkerFailures.Denied}: {result.FailureReason}").Class);
+    }
+
+    [Fact]
+    public async Task The_next_run_does_not_start_on_the_model_that_was_just_unavailable()
+    {
+        using var dir = new TempDir("capataz-opencode-cooldown");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var worker = Worker(exe, "openrouter/a/limited:free", "openrouter/c/good:free");
+
+        await RunAsync(worker, dir.Path);
+        var second = await RunAsync(worker, dir.Path);
+
+        Assert.Equal(0, second.ExitCode);
+        Assert.Equal(new[] { "openrouter/a/limited:free", "openrouter/c/good:free", "openrouter/c/good:free" }, Calls(dir.Path));
     }
 
     [Fact]

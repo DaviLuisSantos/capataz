@@ -35,6 +35,8 @@ public static partial class FailureClassifier
         "quota reached", "quota exceeded", "usage limit", "hit your limit",
         // OpenRouter: the allowance of the free models is used up.
         "free-models-per-day", "rate limit exceeded: free",
+        // Capataz's own count of the free tiers (FreeQuotaTracker).
+        "daily free quota exhausted", "daily free limit reached",
     ];
 
     /// <summary>
@@ -45,6 +47,21 @@ public static partial class FailureClassifier
         ["error_max_budget_usd", "reached maximum budget", "exceeded usd budget", "per-run budget cap"];
 
     private static readonly string[] Overflow = ["context_length_exceeded", "context window", "prompt is too long"];
+
+    /// <summary>The per-minute gates of Capataz itself (FreeQuotaTracker, OpenRouterClient): they clear in about a minute.</summary>
+    private static readonly string[] ShortGate =
+        ["free quota cooldown", "free requests-per-minute limit", "free tokens-per-minute limit", "requests per minute reached"];
+
+    /// <summary>
+    /// How the API clients and the leads report a provider that did not answer. Only as the start of the reason: a build
+    /// or test output may quote them.
+    /// </summary>
+    private static readonly string[] ProviderDown =
+    [
+        "gemini timed out", "gemini failed:", "gemini returned", "gemini api timed out",
+        "openrouter timed out", "openrouter failed", "openrouter returned", "openrouter: no model available",
+        "lead timed out", "lead failed:",
+    ];
 
     private static readonly string[] Transient = ["overloaded", "service unavailable", "econnrefused", "connection refused"];
 
@@ -169,11 +186,11 @@ public static partial class FailureClassifier
             || (status is "429" && reason.Contains("enforced_spend_limit", StringComparison.OrdinalIgnoreCase)
                 && ParseRetryAfter(reason) is null))
             return FailureClass.QuotaExhausted;
-        if (status is "429" || reason.Contains("rate limit", StringComparison.OrdinalIgnoreCase))
+        if (status is "429" || reason.Contains("rate limit", StringComparison.OrdinalIgnoreCase) || Has(reason, ShortGate))
             return FailureClass.RateLimited;
         if (status is "401" or "402" or "403" || Has(reason, AuthOrBilling) || ModelNotAvailable().IsMatch(reason))
             return FailureClass.ProviderAuthOrBilling;
-        if (status is not null || timedOut || Has(reason, Transient)
+        if (status is not null || timedOut || Has(reason, Transient) || ProviderDown.Any(p => Starts(reason, p))
             || Starts(reason, "worker timed out") || Starts(reason, "worker error:") || Starts(reason, "gemini worker error:"))
             return FailureClass.TransientInfra;
 

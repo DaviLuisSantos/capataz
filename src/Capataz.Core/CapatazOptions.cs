@@ -706,6 +706,13 @@ public sealed class OpenCodeOptions
     ];
 
     public int TimeoutSeconds { get; set; } = 900;
+
+    /// <summary>
+    /// Seconds a model may go without any output before the next one of <see cref="Models"/> takes the run; 0 = off.
+    /// A free model that hangs would otherwise hold the run for all of <see cref="TimeoutSeconds"/>.
+    /// </summary>
+    public int IdleTimeoutSeconds { get; set; } = 180;
+
     public int MaxContextTokens { get; set; } = 128000;
     public List<string> Arguments { get; set; } = [];
 }
