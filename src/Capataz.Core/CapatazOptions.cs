@@ -583,7 +583,7 @@ public sealed class GeminiOptions
     public bool Enabled { get; set; }
     public string BaseUrl { get; set; } = "https://generativelanguage.googleapis.com/v1beta";
     public string ApiKeyVariable { get; set; } = "GEMINI_API_KEY";
-    public string Model { get; set; } = "gemini-4-carbon";
+    public string Model { get; set; } = "gemini-4-hydrogen";
     public string RouterModel { get; set; } = "gemini-3.8-flash";
     public string? CriticModel { get; set; } = "gemini-4-hydrogen";
 

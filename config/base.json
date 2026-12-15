@@ -19,18 +19,19 @@
     "Gemini": {
       "Enabled": true,
       "FreeTierOnly": true,
-      "Model": "gemini-4-hydrogen",
       "RouterModel": "gemini-3.5-flash-lite"
     },
     "Ollama": { "Enabled": true },
     "Antigravity": {
       "Profiles": {
         "agy-gemini": {
+          "Enabled": false,
           "Model": "gemini-4-hydrogen-medium",
           "QuotaScope": "gemini",
           "CostRank": 40
         },
         "agy-claude": {
+          "Enabled": false,
           "Model": "claude-sonnet-5-5-low",
           "QuotaScope": "claude"
         }
@@ -40,7 +41,17 @@
       "codex": { "Enabled": false },
       "claude": { "Direct": false }
     },
-    "OpenCode": { "Enabled": true },
+    "OpenCode": {
+      "Enabled": true,
+      "Models": [
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openrouter/google/gemma-4-31b-it:free",
+        "openrouter/openrouter/free",
+        "opencode/deepseek-v4.1-flash-free",
+        "opencode/big-pickle",
+        "opencode/nemotron-3.5-lightning-free"
+      ]
+    },
     "OpenRouter": {
       "Enabled": true,
       "Models": [

@@ -91,4 +91,34 @@ public class GeminiFreeGuardrailTests
         Assert.True(daily.RateLimited);
         Assert.True(daily.DailyQuotaExhausted);
     }
+
+    [Fact]
+    public async Task GenerateAsync_falls_back_to_free_model_when_default_model_is_paid_and_FreeTierOnly_is_true()
+    {
+        Uri? requestedUri = null;
+        var handler = new CountingHandler(req =>
+        {
+            requestedUri = req.RequestUri;
+            return Json(HttpStatusCode.OK, OkBody);
+        });
+        var options = new CapatazOptions
+        {
+            Gemini = new GeminiOptions
+            {
+                Enabled = true,
+                FreeTierOnly = true,
+                Model = "gemini-4-carbon",
+            },
+        };
+        var client = new GeminiClient(Options.Create(options), new HttpClient(handler), environment: _ => "test-key");
+
+        Assert.Equal("gemini-4-hydrogen", client.DefaultModel);
+
+        var response = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None, model: null);
+        Assert.Null(response.Error);
+        Assert.Equal("hello", response.Content);
+        Assert.Equal(1, handler.Calls);
+        Assert.NotNull(requestedUri);
+        Assert.Contains("gemini-4-hydrogen", requestedUri!.ToString());
+    }
 }

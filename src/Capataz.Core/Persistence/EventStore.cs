@@ -325,9 +325,10 @@ public sealed class SqliteEventStore(IDbContextFactory<CapatazDbContext> factory
         await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
         var jobs = db.Events.Where(x => x.JobId == x.TaskId).Select(x => x.TaskId);
         return await db.Events.AsNoTracking()
-            // The quota log and the route shadow records outside a job are streams of their own, not tasks.
+            // The quota logs and the route shadow records outside a job are streams of their own, not tasks.
             .Where(x => !jobs.Contains(x.TaskId)
                         && x.TaskId != Capataz.Core.Budget.QuotaLog.StreamId
+                        && x.TaskId != Capataz.Core.Budget.FreeQuotaTracker.StreamId
                         && x.TaskId != Capataz.Core.Routing.EventStoreRouteShadowSink.StreamId)
             .Select(x => x.TaskId).Distinct()
             .ToListAsync(ct).ConfigureAwait(false);
