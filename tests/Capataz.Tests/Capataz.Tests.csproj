@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -33,4 +33,11 @@
     <ProjectReference Include="..\..\src\Capataz.Client\Capataz.Client.csproj" />
   </ItemGroup>
 
+  <!-- DesktopTheme is pure logic; linked so its tests run without referencing the WinForms project. -->
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);DESKTOP_THEME_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\Capataz.Desktop\DesktopTheme.cs" Link="Desktop\DesktopTheme.cs" />
+  </ItemGroup>
 </Project>

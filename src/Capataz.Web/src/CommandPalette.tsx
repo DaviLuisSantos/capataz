@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { statusOf } from './derive';
 import { baseName, norm } from './fmt';
 import {
-  THEMES, THEME_LABELS, addToGrid, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, focused, isDiscarded, isMerged,
+  addToGrid, appearance, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, focused, isDiscarded, isMerged,
   layoutMode, liveSummary, mergeJob, newSession, notifyEnabled, openBoard, openDiff, openPicker, openSession, openSettings, openStats,
-  paletteOpen, projectList, resumeJob, setLayoutMode, setTheme, sidebarCollapsed, theme, threads, threadOfKey, toggleNotify, toggleSidebar,
+  paletteOpen, projectList, resumeJob, setAppearance, setLayoutMode, sidebarCollapsed, threads, threadOfKey, toggleNotify, toggleSidebar,
   announce,
 } from './store';
 import { mergeText } from './derive';
+import { toggleZen, zen } from './shell';
+import { PRESETS } from './theme';
+import type { ThemeId } from './theme';
 import { SETTINGS_CATEGORIES } from './settings/meta';
 import { settingsHash } from './settings/route';
 import type { Tone } from './types';
@@ -91,6 +94,12 @@ function PaletteModal() {
       run: () => { close(); toggleSidebar(); },
     },
     {
+      id: 'act:zen', group: 'Ações',
+      label: zen.value ? 'Mostrar tudo' : 'Só a conversa', meta: 'Ctrl+.',
+      search: 'so a conversa zen foco esconder lista abas mostrar tudo',
+      run: () => { close(); toggleZen(); },
+    },
+    {
       id: 'act:notify', group: 'Ações',
       label: notifyEnabled.value ? 'Desativar notificações do navegador' : 'Ativar notificações do navegador',
       search: 'notificacoes alertas sino desktop',
@@ -120,13 +129,16 @@ function PaletteModal() {
       search: 'layout grid grade multiplos chats',
       run: () => { close(); setLayoutMode('grid'); },
     },
-    ...THEMES.map((t): PaletteItem => ({
-      id: 'thm:' + t,
+    ...[
+      ...PRESETS.map((p): { id: ThemeId; label: string } => ({ id: p.id, label: p.label })),
+      ...(appearance.value.custom ? [{ id: 'meu' as ThemeId, label: appearance.value.custom.nome }] : []),
+    ].map((t): PaletteItem => ({
+      id: 'thm:' + t.id,
       group: 'Tema',
-      label: `Tema: ${THEME_LABELS[t]}`,
-      meta: theme.value === t ? 'ativo' : undefined,
-      search: `tema theme aparencia ${THEME_LABELS[t]} ${t}`,
-      run: () => { close(); setTheme(t); },
+      label: `Tema: ${t.label}`,
+      meta: appearance.value.theme === t.id ? 'ativo' : undefined,
+      search: `tema theme aparencia ${t.label} ${t.id}`,
+      run: () => { close(); setAppearance({ theme: t.id }); },
     })),
     // Workspace (Project) actions
     {

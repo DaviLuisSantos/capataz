@@ -1,8 +1,10 @@
 ﻿import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { statusOf } from './derive';
 import { baseName, clip, dec2, norm, plural, unique, usd2 } from './fmt';
+import { SpinIcon } from './Rail';
+import { toggleZen } from './shell';
 import {
-  MAX_PANES, addToGrid, boardOpen, budget, closeTab, drafts, escalatedFrom, focused, isDraft, layoutMode, liveSummary, newSession,
+  MAX_PANES, addToGrid, attentionMap, boardOpen, budget, closeTab, drafts, escalatedFrom, focused, isDraft, layoutMode, liveSummary, newSession,
   openSession, panes, setLayoutMode, sidebarCollapsed, statsOpen, tabs, threadOfKey, toggleSidebar, unread,
 } from './store';
 import {
@@ -14,6 +16,23 @@ import { sideOpen } from './Sidebar';
 import type { BudgetStatus, LayoutMode, Tone } from './types';
 import { Dot, Icon } from './ui';
 
+/** State of a tab as a shape plus a color; the text goes to screen readers. */
+function TabState({ tone, turn, text }: { tone: Tone; turn: boolean; text: string }) {
+  const icon = turn ? <Icon name="move" size={14} />
+    : tone === 'run' ? <SpinIcon size={14} />
+    : tone === 'bad' ? <Icon name="close" size={14} />
+    : tone === 'ok' ? <Icon name="check" size={14} />
+    : tone === 'warn' ? <Icon name="alert" size={14} />
+    : <Dot tone={tone} />;
+  const label = turn ? `Sua vez${text ? `: ${text}` : ''}` : text;
+  return (
+    <span class={`tab-state ${turn ? 'turn' : `s-${tone}`}`} title={label || undefined}>
+      {icon}
+      {label && <span class="sr-only">{label}</span>}
+    </span>
+  );
+}
+
 function Tab({ k, showProj }: { k: string; showProj: boolean }) {
   const draft = isDraft(k) ? drafts.value[k] : null;
   const thread = threadOfKey(k);
@@ -24,13 +43,19 @@ function Tab({ k, showProj }: { k: string; showProj: boolean }) {
 
   let label = 'Nova sessão';
   let tone = 'muted' as ReturnType<typeof statusOf>['tone'];
+  let stateText = '';
+  let turn = false;
   let repoPath: string | null | undefined = draft?.projectPath;
   let workspaceName: string | null = null;
 
   if (thread) {
     const last = liveSummary(thread.last);
     label = clip(threadDisplayTitle(thread), 28);
-    tone = statusOf(last, !!escalatedFrom.value[last.id]).tone;
+    const st = statusOf(last, !!escalatedFrom.value[last.id]);
+    tone = st.tone;
+    stateText = st.text;
+    const att = attentionMap.value[thread.rootId];
+    turn = att === 'needs_attention' || att === 'ready_merge';
     repoPath = thread.last.repoPath;
     const threadMeta = threadMetaMap.value[thread.rootId];
     if (threadMeta?.workspaceId) {
@@ -53,7 +78,7 @@ function Tab({ k, showProj }: { k: string; showProj: boolean }) {
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeTab(k); } }}>
       <button type="button" class="tab-main" title={thread?.jobs[0].prompt ?? label} aria-current={on ? 'true' : undefined}
         onClick={(e) => openSession(k, e.shiftKey || e.ctrlKey || e.metaKey)}>
-        <Dot tone={unreadTone && !on ? unreadTone : tone} />
+        <TabState tone={unreadTone && !on ? unreadTone : tone} turn={turn} text={stateText} />
         {proj && <span class="tab-proj">{proj}</span>}
         <span class="tab-label">{label}</span>
       </button>
@@ -104,8 +129,6 @@ function QuotaSummary({ b }: { b: BudgetStatus }) {
   const frac = limit > 0 ? Math.min(1, b.moneySpentUsd / limit) : 0;
   const blocked = b.moneyBlocked || b.claudeBlocked;
   const warn = !blocked && limit > 0 && frac >= 0.8;
-  const tone: Tone = blocked ? 'bad' : warn ? 'warn' : 'ok';
-
   const summaryText = limit > 0
     ? `${usd2(b.moneySpentUsd)} / ${dec2(limit)}`
     : b.moneySpentUsd > 0
@@ -182,14 +205,15 @@ function QuotaSummary({ b }: { b: BudgetStatus }) {
         ref={btnRef}
         type="button"
         class={`pill quota-summary-pill${blocked ? ' bad' : warn ? ' warn' : ''}${open ? ' open' : ''}`}
-        title="Cotas e orçamento"
-        aria-label="Cotas e orçamento"
+        title={`Cotas e orçamento: ${summaryText}`}
+        aria-label={`Cotas e orçamento: ${summaryText}${blocked ? ', bloqueado' : warn ? ', perto do limite' : ''}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <Dot tone={tone} />
-        <span class="mono">{summaryText}</span>
+        {(blocked || warn) && <Icon name="alert" size={14} />}
+        <span class="month-value">{usd2(b.moneySpentUsd)}</span>
+        <span class="month-label">{blocked ? 'bloqueado' : 'no mês'}</span>
       </button>
       {open && (
         <div
@@ -250,6 +274,10 @@ export function TabBar() {
           <Icon name="plus" size={14} />
         </button>
       </div>
+      <span class="tabbar-gap" />
+      <button type="button" class="zen-toggle" title="Só a conversa (Ctrl+.)" aria-label="Só a conversa" onClick={toggleZen}>
+        <Icon name="messageSquare" size={16} />
+      </button>
       {tabs.value.length > 1 && (
         <div class="layout-switch" role="group" aria-label="Layout dos painéis">
           {LAYOUTS.map((l) => (

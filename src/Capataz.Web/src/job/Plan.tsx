@@ -1,0 +1,86 @@
+import { plural, providerModelLabel, modelEffortLabel, routeFor, unique, usd4, workerShort } from '../fmt';
+import { jobData, planWorkers, setPlanWorker, workers } from '../store';
+import type { JobState } from '../types';
+import { Dot } from '../ui';
+import { SimpleCard } from './Cards';
+
+export function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; onToggle: () => void }) {
+  if (j.skipPlan) return <SimpleCard title="Plano" text="sem plano" line="execução direta pelo worker" tone="muted" />;
+  if (!j.plan) {
+    if (j.status === 'failed') return <SimpleCard title="Plano" text="falhou" line={j.reason} tone="bad" />;
+    if (j.status === 'cancelled') return <SimpleCard title="Plano" text="cancelado" tone="muted" />;
+    const rejected = (jobData.value[j.id]?.events ?? []).some((e) => e.type === 'plan.rejected');
+    return <SimpleCard title="Plano" text="planejando" tone="run"
+      line={rejected ? 'plano rejeitado, tentando de novo' : 'o lead está lendo o repositório e montando as subtarefas'} />;
+  }
+  const subs = j.plan.subtasks || [];
+  const n = subs.length || j.subtasks.length;
+  const att = j.planAttempts.slice(-1)[0];
+  const leadRoute = routeFor(j.routes, 'lead');
+  const leadProvider = att?.provider || leadRoute?.worker;
+  const leadModel = att?.model || leadRoute?.model;
+  const leadLabel = providerModelLabel(leadProvider, leadModel, leadRoute?.effort);
+  const meta = [plural(n, 'subtarefa', 'subtarefas')];
+  if (j.plan.atomic) meta.push('atômico');
+  if (leadLabel) meta.push(`lead ${leadLabel}`);
+  if (j.costByRole.lead > 0) meta.push(usd4(j.costByRole.lead));
+  return (
+    <div class="card slim b-ok" role="group" aria-label={`Plano: ${plural(n, 'subtarefa', 'subtarefas')}`}>
+      <div class="card-top"><span class="card-title">Plano</span><span class="state t-ok"><Dot tone="ok" /> pronto</span></div>
+      <div class="card-meta">{meta.join(' · ')}</div>
+      {subs.length > 0 && j.status !== 'planned' && (
+        <button type="button" class="link-btn" aria-expanded={open} onClick={onToggle}>{open ? 'Esconder subtarefas' : 'Ver subtarefas'}</button>
+      )}
+      {open && <PlanDetail j={j} />}
+    </div>
+  );
+}
+
+/** The plan as the lead wrote it: summary and subtasks. While it waits for approval, each subtask's executor can be swapped. */
+export function PlanDetail({ j }: { j: JobState }) {
+  if (!j.plan) return null;
+  const subs = j.plan.subtasks || [];
+  const swaps = planWorkers.value[j.id] ?? {};
+  const canSwap = j.status === 'planned' && workers.value.length > 1;
+  return (
+    <>
+      {j.plan.summary && <div class="card-sum">{j.plan.summary}</div>}
+      <ul class="plan-list">
+        {subs.map((s) => (
+          <li key={s.id} class="plan-item">
+            <div class="plan-item-head">
+              <span class="mono accent">{s.id}</span>
+              <strong>{s.title}</strong>
+              {canSwap ? (
+                <select class={`pill select${swaps[s.id] ? ' on' : ''}`} aria-label={`Executor da subtarefa ${s.id}`}
+                  title="Trocar o executor desta subtarefa antes de executar o plano" value={swaps[s.id] ?? s.worker}
+                  onChange={(e) => setPlanWorker(j.id, s.id, e.currentTarget.value === s.worker ? null : e.currentTarget.value)}>
+                  {unique([s.worker, ...workers.value.map((w) => w.name)]).map((name) => (
+                    <option key={name} value={name}>{workerShort(name)}{name === s.worker ? ' (plano)' : ''}</option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <span class="decision-tag">{workerShort(s.worker)}</span>
+                  {(() => {
+                    const sr = routeFor(j.routes, `subtask:${s.id}`);
+                    const sm = modelEffortLabel(sr?.model, sr?.effort);
+                    return sm ? <span class="route-pill model mono">{sm}</span> : null;
+                  })()}
+                </>
+              )}
+              {s.dependsOn && s.dependsOn.length > 0 && (
+                <span class="plan-item-meta mono">depende de: {s.dependsOn.join(', ')}</span>
+              )}
+            </div>
+            {s.files && s.files.length > 0 && (
+              <div class="plan-item-files mono">{s.files.join(' · ')}</div>
+            )}
+            {s.description && <div class="plan-item-desc">{s.description}</div>}
+            {s.acceptance && <div class="plan-item-meta"><b>Critério:</b> {s.acceptance}</div>}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}

@@ -6,6 +6,11 @@ export function filterChatCommands<T extends { name: string }>(cmds: readonly T[
   return cmds.filter((c) => CHAT_COMMANDS.has(c.name));
 }
 
+/** The commands of a session: without a folder only the conversational ones, with a folder all of them. */
+export function sessionCommands<T extends { name: string }>(cmds: readonly T[], hasFolder: boolean): T[] {
+  return hasFolder ? [...cmds] : filterChatCommands(cmds);
+}
+
 export type ParsedInput =
   | { kind: 'prompt'; text: string }
   | { kind: 'command'; name: string; arg: string }

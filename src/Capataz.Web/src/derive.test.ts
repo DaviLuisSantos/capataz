@@ -1,0 +1,133 @@
+// What the interface says about a request in each of its endings.
+import { describe, expect, it } from 'vitest';
+import { attentionOf, pipeline, statusOf, summaryOf } from './derive';
+import type { StatusInfo, Step, StepState } from './derive';
+import { FINALS } from './test/fixtures';
+import type { AttentionKind } from './types';
+
+const step = (label: string, state: StepState): Step => ({ label, state });
+const plan = (state: StepState) => step('plano', state);
+const direct = step('sem plano', 'skip');
+const subs = (count: string, state: StepState) => step(count ? `subtarefas ${count}` : 'subtarefas', state);
+const integ = (state: StepState) => step('integração', state);
+const check = (state: StepState) => step('verificação', state);
+const delivered = [plan('done'), subs('2/2', 'done'), integ('done'), check('done')];
+
+const cases: Record<string, { attention: AttentionKind; status: StatusInfo; steps: Step[] }> = {
+  planned: {
+    attention: 'needs_attention', status: { text: 'plano pronto', tone: 'info' },
+    steps: [plan('done'), subs('0/2', 'wait'), integ('wait'), check('wait')],
+  },
+  running: {
+    attention: 'running', status: { text: 'rodando', tone: 'run' },
+    steps: [plan('done'), subs('0/1', 'run'), integ('wait'), check('wait')],
+  },
+  running3: {
+    attention: 'running', status: { text: 'rodando', tone: 'run' },
+    steps: [plan('done'), subs('0/3', 'run'), integ('wait'), check('wait')],
+  },
+  approved: { attention: 'ready_merge', status: { text: 'aprovado', tone: 'ok' }, steps: delivered },
+  unverified: {
+    attention: 'ready_merge', status: { text: 'sem verificação', tone: 'warn' },
+    steps: [plan('done'), subs('2/2', 'done'), integ('done'), check('skip')],
+  },
+  partial: { attention: 'needs_attention', status: { text: 'entregue parcialmente', tone: 'warn' }, steps: delivered },
+  stepLimited: { attention: 'needs_attention', status: { text: 'entregue com aviso', tone: 'warn' }, steps: delivered },
+  failedTests: {
+    attention: 'needs_attention', status: { text: 'falhou · os testes falharam depois de 2 reparos', tone: 'bad' },
+    steps: [plan('done'), subs('2/2', 'done'), integ('done'), check('bad')],
+  },
+  failedPlan: {
+    attention: 'needs_attention', status: { text: 'falhou · o lead não produziu um plano válido', tone: 'bad' },
+    steps: [plan('bad'), subs('', 'wait'), integ('wait'), check('wait')],
+  },
+  interrupted: {
+    attention: 'needs_attention', status: { text: 'interrompido', tone: 'warn' },
+    steps: [plan('done'), subs('1/2', 'bad'), integ('wait'), check('wait')],
+  },
+  needsHuman: {
+    attention: 'needs_attention', status: { text: 'falhou · precisa de você', tone: 'bad' },
+    steps: [plan('done'), subs('0/1', 'bad'), integ('wait'), check('wait')],
+  },
+  outOfCredit: {
+    attention: 'needs_attention', status: { text: 'falhou · sem saldo', tone: 'bad' },
+    steps: [plan('done'), subs('0/1', 'bad'), integ('wait'), check('wait')],
+  },
+  cancelled: {
+    attention: 'idle', status: { text: 'cancelado', tone: 'muted' },
+    steps: [plan('bad'), subs('', 'wait'), integ('wait'), check('wait')],
+  },
+  escalated: {
+    attention: 'idle', status: { text: 'replanejado', tone: 'info' },
+    steps: [direct, subs('0/1', 'bad'), integ('wait'), check('bad')],
+  },
+  conflict: {
+    attention: 'needs_attention', status: { text: 'falhou · conflito ao integrar as subtarefas', tone: 'bad' },
+    steps: [plan('done'), subs('2/2', 'done'), integ('bad'), check('wait')],
+  },
+  merged: { attention: 'idle', status: { text: 'aprovado', tone: 'ok' }, steps: delivered },
+  discarded: { attention: 'idle', status: { text: 'aprovado', tone: 'ok' }, steps: delivered },
+  question: { attention: 'idle', status: { text: 'respondido', tone: 'ok' }, steps: [step('resposta', 'done')] },
+  noChanges: {
+    attention: 'idle', status: { text: 'respondido', tone: 'ok' },
+    steps: [direct, subs('1/1', 'done'), step('resposta', 'done')],
+  },
+  chat: { attention: 'idle', status: { text: 'respondido', tone: 'ok' }, steps: [step('resposta', 'done')] },
+  raceWon: {
+    attention: 'ready_merge', status: { text: 'aprovado', tone: 'ok' },
+    steps: [direct, subs('1/2', 'bad'), integ('done'), check('done')],
+  },
+  raceNoWinner: {
+    attention: 'needs_attention', status: { text: 'falhou · nenhum concorrente passou nos testes', tone: 'bad' },
+    steps: [direct, subs('0/2', 'bad'), integ('wait'), check('wait')],
+  },
+  repro: { attention: 'ready_merge', status: { text: 'aprovado', tone: 'ok' }, steps: delivered },
+  reviewFindings: {
+    attention: 'ready_merge', status: { text: 'aprovado', tone: 'ok' },
+    steps: [...delivered, step('revisão', 'bad')],
+  },
+  reviewSkipped: {
+    attention: 'ready_merge', status: { text: 'aprovado', tone: 'ok' },
+    steps: [...delivered, step('revisão ignorada', 'skip')],
+  },
+};
+
+describe('FINALS', () => {
+  it('has a case for every fixture and a fixture for every case', () => {
+    expect(Object.keys(FINALS).sort()).toEqual(Object.keys(cases).sort());
+  });
+
+  it('gives each fixture its own job id', () => {
+    const ids = Object.values(FINALS).map((f) => f.job.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe.each(Object.entries(cases))('%s', (key, expected) => {
+  const { job, events } = FINALS[key];
+  const summary = summaryOf(job);
+
+  it('attentionOf', () => {
+    expect(attentionOf(summary, (id) => id === job.id && !!job.merged, (id) => id === job.id && !!job.discarded)).toBe(expected.attention);
+  });
+
+  it('statusOf', () => {
+    expect(statusOf(summary)).toEqual(expected.status);
+  });
+
+  it('pipeline', () => {
+    expect(pipeline(job, events)).toEqual(expected.steps);
+  });
+});
+
+describe('summaryOf', () => {
+  it('keeps chat and workspaceId', () => {
+    expect(summaryOf(FINALS.chat.job)).toMatchObject({ chat: true, workspaceId: 'fx-workspace' });
+  });
+
+  it('leaves both unset on a request that has neither', () => {
+    const summary = summaryOf(FINALS.approved.job);
+    expect(summary.chat).toBeUndefined();
+    expect(summary.workspaceId).toBeUndefined();
+  });
+});

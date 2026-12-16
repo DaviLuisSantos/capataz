@@ -2,16 +2,17 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Composer } from './Composer';
 import { JobBlock } from './Job';
 import { PlanBar } from './PlanBar';
-import { filterChatCommands, parseInput } from './commands';
+import { parseInput, sessionCommands } from './commands';
 import { statusOf } from './derive';
-import { baseName, clip, plural, providerModelLabel, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from './fmt';
+import { baseName, clip, norm, plural, providerModelLabel, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from './fmt';
 import {
-  activeProject, attentionMap, autoSending, cancelJob, closePane, dialog, discardJob, drafts,
-  ensureProject, escalatedFrom, executePlan, focused, getDraftText, getPaneMode, getPaneOptions, getPanePlan, getPaneWorker, isDiscarded, isDraft,
-  inspectorWidth, isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, openProjectCommands, openSession, panes,
-  paneErrors, projectInfo, promotePane, queuePrompt, queuedPrompts, refreshJob, removeQueuedPrompt, resumeJob, sendPrompt, setDraftText, setPaneError, setPaneMode, setPanePlan,
-  setInspectorWidth, setPaneOptions, setPaneWorker, steerJob, syncJobBase, threadOfKey, threads, toggleMaximize, unread, CMDS,
+  attentionMap, autoSending, cancelJob, closePane, dialog, discardJob, drafts,
+  ensureProject, escalatedFrom, executePlan, focused, folderLock, getDraftText, getPaneMode, getPaneOptions, getSessionPlan, getPaneWorker, isDiscarded, isDraft,
+  inspectorWidth, isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, openPicker, openProjectCommands, openSession, panes,
+  paneErrors, pendingFolderChange, projectInfo, projectList, promotePane, queuePrompt, queuedPrompts, refreshJob, removeQueuedPrompt, resumeJob, sendPrompt, sessionFolder, setDraftText, setPaneError, setPaneMode,
+  setInspectorWidth, setPaneOptions, setPaneTurn, setPaneWorker, setSessionFolder, steerJob, syncJobBase, threadOfKey, threads, toggleMaximize, unread, CMDS, NEEDS_FOLDER,
 } from './store';
+import { modeAfterSend, toTurnMode } from './modes';
 import {
   workspaces,
   workspaceDetails,
@@ -24,7 +25,7 @@ import {
 import { announce } from './store';
 import { mergeText } from './derive';
 import type { ModeChoice, PlanChoice, Thread, WorkspaceContextBudget } from './types';
-import { Chip, Dot, Elapsed, Icon, startPointerResize } from './ui';
+import { Chip, Dot, Elapsed, Icon, MenuPill, startPointerResize } from './ui';
 import { ProjectContextDrawer } from './ProjectContextDrawer';
 
 export function Pane({ k }: { k: string }) {
@@ -39,7 +40,7 @@ export function Pane({ k }: { k: string }) {
   const [showContext, setShowContext] = useState(false);
   const [ctxBudget, setCtxBudget] = useState<WorkspaceContextBudget | null>(null);
   const modeChoice = getPaneMode(k);
-  const plan = getPanePlan(k);
+  const plan = getSessionPlan(k);
   const worker = getPaneWorker(k);
   const queued = queuedPrompts.value[k] ?? [];
   const scroller = useRef<HTMLDivElement>(null);
@@ -55,11 +56,9 @@ export function Pane({ k }: { k: string }) {
   const last = thread ? liveSummary(thread.last) : null;
   const live = (!!last && !last.isTerminal) || !!autoSending.value[k];
   const lastJobState = thread ? (jobData.value[thread.jobs.at(-1)?.id ?? '']?.j ?? null) : null;
-  // A draft started from a project (workspace) shows that project's folder only, never the active one.
-  const projectPath = thread ? thread.last.repoPath : draft?.workspaceId ? draft.projectPath ?? undefined : draft?.projectPath ?? activeProject.value;
-  // Chat follows the thread, the workspace draft mode or an explicit option, consistently with Composer.
-  const isChatMode = getPaneOptions(k).chat === true || thread?.last.chat === true || draft?.defaultMode === 'chat';
-  const cmds = isChatMode ? filterChatCommands(CMDS) : [...CMDS];
+  // The folder the next message uses (a change picked at the top included); none makes the session a conversation.
+  const projectPath = sessionFolder(k) ?? undefined;
+  const cmds = sessionCommands(CMDS, !!projectPath);
 
   useEffect(() => { if (projectPath) ensureProject(projectPath); }, [projectPath]);
 
@@ -79,15 +78,21 @@ export function Pane({ k }: { k: string }) {
 
   const reset = () => { setText(''); setError(''); setNote(''); setPaneError(k, ''); };
 
-  // What the selector shows follows what Enter would send: /pergunta means read, the plan commands with text drop it.
+  // What the menu shows follows what Enter would send: /pergunta means talk, the plan commands with text pick their plan.
   const typed = text.trim();
+  const typedPlan = /^\/(planejar|sem-plano)\s+\S/i.exec(typed)?.[1].toLowerCase();
   const mode: ModeChoice = /^\/pergunta(\s|$)/i.test(typed) ? 'read'
-    : /^\/(planejar|sem-plano)\s/i.test(typed) && modeChoice === 'read' ? 'auto'
+    : typedPlan && modeChoice === 'read' ? 'auto'
       : modeChoice;
+  const shownPlan: PlanChoice = typedPlan === 'planejar' ? 'plan-only' : typedPlan ? 'direct' : plan;
 
   const send = async (t: string, asMode: ModeChoice, planOverride?: PlanChoice, review?: boolean, keepDraft = false) => {
     setSending(true); setError(''); setNote(''); setPaneError(k, '');
-    try { await sendPrompt(k, t, asMode, planOverride, worker, review, undefined, keepDraft); setPaneMode(k, 'auto'); } catch (e) { fail(e); } finally { setSending(false); }
+    try {
+      // A draft becomes its thread while sending: the preferences are already under the new key.
+      const key = await sendPrompt(k, t, asMode, planOverride, worker, review, undefined, keepDraft);
+      setPaneMode(key, modeAfterSend(getPaneMode(key)));
+    } catch (e) { fail(e); } finally { setSending(false); }
   };
 
   const mergeNow = (id: string) => {
@@ -103,12 +108,12 @@ export function Pane({ k }: { k: string }) {
     const noRun = () => setError('Não há pedido rodando nesta sessão.');
     const delivered = last && last.status === 'completed' && last.integrationBranch && !isDiscarded(last.id);
     switch (name) {
-      case 'planejar': if (arg) { send(arg, mode, 'plan-only'); return; } setPanePlan(k, 'plan-only'); reset(); setNote('Modo plano ligado: o Claude monta o plano e pergunta antes de executar.'); return;
+      case 'planejar': if (arg) { send(arg, mode, 'plan-only'); return; } setPaneTurn(k, 'plan-only'); reset(); setNote('Só planejar ligado: o Claude monta o plano e pergunta antes de executar.'); return;
       case 'executar':
         if (!last || last.status !== 'planned') { setError('O último pedido desta sessão não tem um plano aguardando aprovação.'); return; }
         reset(); executePlan(last.id).catch(fail); return;
-      case 'sem-plano': if (arg) { send(arg, mode, 'direct'); return; } setPanePlan(k, 'direct'); reset(); setNote('Planejar desligado: execução direta.'); return;
-      case 'pergunta': if (arg) { send(arg, 'read'); return; } setPaneMode(k, 'read'); reset(); setNote('Pergunta ligada: o próximo pedido só responde, sem alterar arquivos.'); return;
+      case 'sem-plano': if (arg) { send(arg, mode, 'direct'); return; } setPaneTurn(k, 'direct'); reset(); setNote('Sem plano ligado: execução direta.'); return;
+      case 'pergunta': if (arg) { send(arg, 'read'); return; } setPaneTurn(k, 'talk'); reset(); setNote('Só conversar ligado: nenhum arquivo é alterado até você soltar.'); return;
       case 'revisar':
         if (!arg) { setError('Use /revisar seguido do pedido, ex.: /revisar corrigir validação'); return; }
         if (live) {
@@ -119,7 +124,7 @@ export function Pane({ k }: { k: string }) {
           return;
         }
         send(arg, mode === 'read' ? 'change' : mode, undefined, true); return;
-      case 'novo': reset(); newSession(projectPath); return;
+      case 'novo': reset(); newSession(); return;
       case 'corrigir': {
         if (!live || !last) { noRun(); return; }
         // "/corrigir @T2 texto" picks the subtask; without it the server takes the running one scheduled last.
@@ -196,7 +201,7 @@ export function Pane({ k }: { k: string }) {
         options: getPaneOptions(k),
       });
       setText('');
-      setPaneMode(k, 'auto');
+      setPaneMode(k, modeAfterSend(modeChoice));
       setNote('Mensagem na fila: será enviada assim que o pedido atual concluir.');
       return;
     }
@@ -251,7 +256,8 @@ export function Pane({ k }: { k: string }) {
       }}>
         <Dot tone={st?.tone ?? 'muted'} />
         {!single && <h2 title={thread?.jobs[0].prompt}>{title}</h2>}
-        {!single && projectPath && <span class="pane-proj">{baseName(projectPath)}</span>}
+        <FolderControl k={k} onLocked={(why) => { setNote(''); setError(why); }} />
+        {pendingFolderChange(k) !== undefined && <span class="pane-folder-note">vale na próxima mensagem</span>}
         {/* Project badge */}
         {workspaceName && (
           <button type="button" class="pane-proj-badge" title="Abrir projeto" aria-label={`Abrir projeto ${workspaceName}`}
@@ -263,12 +269,6 @@ export function Pane({ k }: { k: string }) {
         {movedFromName && (
           <span class="pane-moved-from" title={`Esta sessão foi movida de ${movedFromName}`}>
             <Icon name="move" size={11} /> Movida de {movedFromName}
-          </span>
-        )}
-        {/* Chat badge */}
-        {isChatMode && (
-          <span class="pane-chat-badge" title="Modo Chat">
-            <Icon name="messageSquare" size={11} /> Chat
           </span>
         )}
         <span class="grow" />
@@ -313,7 +313,7 @@ export function Pane({ k }: { k: string }) {
               <JobBlock key={s.id} sum={s} isLast={i === thread.jobs.length - 1} onDiff={(id, file) => openDiff(k, id, file)} onError={setError}
                 onRetryWithPlan={live ? undefined : (p, pMode) => send(p, 'change', pMode ?? 'plan-only', undefined, true)}
                 onAdjustPlan={live ? undefined : () => {
-                  setPanePlan(k, 'plan-only');
+                  setPaneTurn(k, 'plan-only');
                   setNote('Descreva o que deseja ajustar no plano acima e aperte Enter.');
                   document.getElementById(`ta-${k}`)?.focus();
                 }}
@@ -348,7 +348,12 @@ export function Pane({ k }: { k: string }) {
       </div>
 
       {(error || paneErrors.value[k] || note) && (
-        <p class={`pane-msg ${error || paneErrors.value[k] ? 't-bad' : 't-ok'}`} role={error || paneErrors.value[k] ? 'alert' : 'status'}>{error || paneErrors.value[k] || note}</p>
+        <p class={`pane-msg ${error || paneErrors.value[k] ? 't-bad' : 't-ok'}`} role={error || paneErrors.value[k] ? 'alert' : 'status'}>
+          {error || paneErrors.value[k] || note}
+          {(error || paneErrors.value[k]) === NEEDS_FOLDER && (
+            <> <button type="button" class="link-btn" onClick={() => openPicker((p) => { setSessionFolder(k, p); setError(''); setPaneError(k, ''); })}>Escolher pasta</button></>
+          )}
+        </p>
       )}
 
       <PlanBar job={lastJobState} onSelectSubtask={(id) => {
@@ -357,8 +362,7 @@ export function Pane({ k }: { k: string }) {
       }} />
 
       <Composer k={k} thread={thread} value={text} onValue={setText} onSubmit={submit} sending={sending} live={live}
-        mode={mode} onMode={(m) => setPaneMode(k, m)}
-        plan={plan} onPlan={(p) => setPanePlan(k, p)}
+        mode={mode} plan={shownPlan} locked={modeChoice === 'read'} onTurn={(t) => setPaneTurn(k, t)}
         worker={worker} onWorker={(w) => setPaneWorker(k, w)}
         options={getPaneOptions(k)} onOptions={(o) => setPaneOptions(k, o)}
         queued={queued}
@@ -369,8 +373,47 @@ export function Pane({ k }: { k: string }) {
           removeQueuedPrompt(k, i);
         }}
         onClearQueued={(i) => removeQueuedPrompt(k, i)}
-        onPickProject={(p) => { if (isDraft(k)) { drafts.value = { ...drafts.value, [k]: { ...drafts.value[k], projectPath: p } }; activeProject.value = p; if (p) ensureProject(p); } }} />
+        onPickProject={(p) => setSessionFolder(k, p)} />
     </section>
+  );
+}
+
+/**
+ * The folder of the session, at the top: pick, change or take it out. On a thread the change goes with the next
+ * message; with a delivery not merged nor discarded it is locked, and a click says why.
+ */
+function FolderControl({ k, onLocked }: { k: string; onLocked: (why: string) => void }) {
+  const folder = sessionFolder(k);
+  const change = pendingFolderChange(k);
+  const lock = folderLock(k);
+  const name = folder ? projectInfo(folder)?.name ?? baseName(folder) : 'Sem pasta';
+  if (lock) {
+    return (
+      <button type="button" class="pill pane-folder locked" aria-disabled="true" title={lock}
+        aria-label={`Pasta da sessão: ${name}. ${lock}`} onClick={() => onLocked(lock)}>
+        <Icon name="folder" size={12} /> {name}
+      </button>
+    );
+  }
+  const others = projectList.value.filter((p) => !folder || norm(p.path) !== norm(folder)).slice(0, 8);
+  const title = change !== undefined
+    ? (change ? `A pasta muda para ${change} na próxima mensagem` : 'A pasta sai na próxima mensagem: a sessão vira conversa')
+    : folder ?? 'Esta sessão não usa nenhuma pasta';
+  return (
+    <MenuPill<string> label={`Pasta da sessão: ${change !== undefined ? `${name} (vale na próxima mensagem)` : name}`} title={title} value="" placeholder={name}
+      className={`pane-folder${folder ? '' : ' none'}${change !== undefined ? ' changed' : ''}`}
+      options={[
+        ...others.map((p) => ({ value: `path:${p.path}`, label: p.name, hint: p.path })),
+        { value: '__add', label: folder ? 'Outra pasta…' : 'Escolher pasta…' },
+        ...(folder ? [{ value: '__none', label: 'Tirar a pasta', hint: 'A sessão segue como conversa, sem pasta' }] : []),
+        ...(change !== undefined ? [{ value: '__keep', label: 'Manter a pasta de antes', hint: 'Desfaz a troca ainda não enviada' }] : []),
+      ]}
+      onChange={(v) => {
+        if (v === '__add') openPicker((p) => setSessionFolder(k, p));
+        else if (v === '__none') setSessionFolder(k, null);
+        else if (v === '__keep') setSessionFolder(k, threadOfKey(k)?.last.repoPath || null);
+        else if (v.startsWith('path:')) setSessionFolder(k, v.slice('path:'.length));
+      }} />
   );
 }
 
@@ -472,18 +515,18 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
   if (missing) return <div class="empty"><h1>Sessão não encontrada</h1><p>Ela pode ter sido apagada. Use + Nova sessão para começar outra.</p></div>;
   const draft = drafts.value[k];
   const wsId = draft?.workspaceId ?? null;
-  // A draft started from a project shows that project's folder only, never the active one.
-  const path = wsId ? draft?.projectPath ?? undefined : draft?.projectPath ?? activeProject.value;
+  // The folder the first message uses: without one the session is a conversation.
+  const path = sessionFolder(k) ?? undefined;
   const info = projectInfo(path);
-  const plan = getPanePlan(k);
-  const paneMode = getPaneMode(k);
+  const turn = toTurnMode(getPaneMode(k), getSessionPlan(k));
+  const pickFolder = () => openPicker((p) => setSessionFolder(k, p));
 
   if (wsId) {
     const summary = workspaces.value.find((w) => w.workspace.id === wsId) ?? null;
     const workspace = summary?.workspace ?? null;
     const contextCount = summary?.contextItemCount ?? 0;
     const mcpServers = workspace?.mcpServers ?? [];
-    const chat = draft?.defaultMode === 'chat' || (!draft?.defaultMode && workspace?.defaultMode === 'chat');
+    const chat = !path;
     const recent = Object.entries(threadMetaMap.value)
       .filter(([, meta]) => meta.workspaceId === wsId && !meta.archived)
       .sort((a, b) => Date.parse(b[1].updatedAt) - Date.parse(a[1].updatedAt))
@@ -509,12 +552,12 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
         <p><button type="button" class="btn btn-sm" onClick={() => openWorkspaceHub(wsId)}>Abrir contexto do projeto</button></p>
         {!chat && (
           <div class="empty-chips">
-            <button type="button" class={`btn btn-sm${plan === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={plan === 'plan-only'}
-              onClick={() => setPanePlan(k, 'plan-only')}>/planejar</button>
-            <button type="button" class={`btn btn-sm${paneMode === 'read' ? ' btn-primary' : ''}`} aria-pressed={paneMode === 'read'}
-              onClick={() => setPaneMode(k, 'read')}>/pergunta</button>
-            <button type="button" class={`btn btn-sm${plan === 'direct' ? ' btn-primary' : ''}`} aria-pressed={plan === 'direct'}
-              onClick={() => setPanePlan(k, 'direct')}>/sem-plano</button>
+            <button type="button" class={`btn btn-sm${turn === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={turn === 'plan-only'}
+              onClick={() => setPaneTurn(k, 'plan-only')}>/planejar</button>
+            <button type="button" class={`btn btn-sm${turn === 'talk' ? ' btn-primary' : ''}`} aria-pressed={turn === 'talk'}
+              onClick={() => setPaneTurn(k, 'talk')}>/pergunta</button>
+            <button type="button" class={`btn btn-sm${turn === 'direct' ? ' btn-primary' : ''}`} aria-pressed={turn === 'direct'}
+              onClick={() => setPaneTurn(k, 'direct')}>/sem-plano</button>
           </div>
         )}
         {recent.length > 0 && (
@@ -535,36 +578,46 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
         )}
         {path && info && !info.isRepo && !chat && <p class="t-warn">A pasta {info.name} não é um repositório git.</p>}
         <p class="muted">{chat
-          ? 'Converse com o projeto: as instruções, o conhecimento e os MCPs acima entram em cada resposta.'
+          ? 'Converse com o projeto: as instruções, o conhecimento e os MCPs acima entram em cada resposta. Escolha uma pasta no topo se quiser falar do código.'
           : 'Escreva o pedido e aperte Enter; os workers fazem o trabalho em branches separadas.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+      </div>
+    );
+  }
+
+  if (!path) {
+    return (
+      <div class="empty" style={{ margin: 'auto' }}>
+        <h1>No que você está pensando?</h1>
+        <p>Esta sessão não usa nenhuma pasta. Escolha uma se quiser falar do código dela ou pedir alterações.</p>
+        <p><button type="button" class="btn btn-sm" onClick={pickFolder}><Icon name="folder" size={12} /> Escolher pasta</button></p>
+        <p class="muted">Digite <code>/</code> para ver os comandos: /novo, /separar, /cancelar, /corrigir. {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
       </div>
     );
   }
 
   return (
     <div class="empty" style={{ margin: 'auto' }}>
-      <h1>O que você quer que seja feito?</h1>
+      <h1>O que vamos fazer em {info?.name ?? baseName(path)}?</h1>
       <div class="empty-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', margin: '0 0 14px' }}>
-        <button type="button" class={`btn btn-sm${plan === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={plan === 'plan-only'}
-          onClick={() => setPanePlan(k, 'plan-only')}>/planejar</button>
-        <button type="button" class={`btn btn-sm${paneMode === 'read' ? ' btn-primary' : ''}`} aria-pressed={paneMode === 'read'}
-          onClick={() => setPaneMode(k, 'read')}>/pergunta</button>
-        <button type="button" class={`btn btn-sm${plan === 'direct' ? ' btn-primary' : ''}`} aria-pressed={plan === 'direct'}
-          onClick={() => setPanePlan(k, 'direct')}>/sem-plano</button>
+        <button type="button" class={`btn btn-sm${turn === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={turn === 'plan-only'}
+          onClick={() => setPaneTurn(k, 'plan-only')}>/planejar</button>
+        <button type="button" class={`btn btn-sm${turn === 'talk' ? ' btn-primary' : ''}`} aria-pressed={turn === 'talk'}
+          onClick={() => setPaneTurn(k, 'talk')}>/pergunta</button>
+        <button type="button" class={`btn btn-sm${turn === 'direct' ? ' btn-primary' : ''}`} aria-pressed={turn === 'direct'}
+          onClick={() => setPaneTurn(k, 'direct')}>/sem-plano</button>
       </div>
-      {path && info?.isRepo && !info.testCommand && (
+      {info?.isRepo && !info.testCommand && (
         <p><button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>Configurar comando de teste</button></p>
       )}
-      {!path && <p>Escolha o projeto da sessão no seletor embaixo, ou adicione uma pasta na lateral.</p>}
-      {path && info && !info.isRepo && <p class="t-warn">A pasta {info.name} não é um repositório git.</p>}
-      {path && (!info || info.isRepo) && (
+      {info && !info.isRepo && <p class="t-warn">A pasta {info.name} não é um repositório git.</p>}
+      {(!info || info.isRepo) && (
         <>
           <p>Projeto <b>{info?.name ?? baseName(path)}</b>. Escreva o pedido e aperte Enter; os workers fazem o trabalho em branches separadas.</p>
           <p>Depois de entregue, escreva na mesma sessão para continuar de onde ela parou.</p>
         </>
       )}
       <p>Digite <code>/</code> para ver os comandos: /planejar, /executar, /sem-plano, /pergunta, /diff, /merge, /descartar, /retomar, /cancelar, /novo.</p>
-      <p class="muted">{plan === 'plan-only' ? 'O lead monta um plano e aguarda sua aprovação antes de executar.' : plan === 'plan' ? 'O lead monta um plano e já executa.' : plan === 'direct' ? 'Execução direta, sem plano (mais barato).' : 'O Capataz decide o modo, o executor e se há plano.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+      <p class="muted">{turn === 'plan-only' ? 'O lead monta um plano e aguarda sua aprovação antes de executar.' : turn === 'plan' ? 'O lead monta um plano e já executa.' : turn === 'direct' ? 'Execução direta, sem plano (mais barato).' : turn === 'talk' ? 'Nada será alterado. Para liberar mudanças, troque o modo quando quiser.' : turn === 'change' ? 'O pedido altera arquivos; o Capataz decide se há plano.' : 'O Capataz decide o modo, o executor e se há plano.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
     </div>
   );
 }

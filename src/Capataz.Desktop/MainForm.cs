@@ -475,14 +475,15 @@ internal sealed class MainForm : Form
     private void OnWebMessage(CoreWebView2WebMessageReceivedEventArgs e)
     {
         if (!IsOwnOrigin(e.Source)) return;
-        string? type, value;
+        string? type;
+        DesktopTheme? theme = null;
         try
         {
             using var json = JsonDocument.Parse(e.WebMessageAsJson);
             var root = json.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return;
             type = ReadString(root, "type");
-            value = ReadString(root, "value");
+            if (type == "theme") theme = DesktopTheme.FromMessage(root);
         }
         catch (JsonException)
         {
@@ -492,7 +493,7 @@ internal sealed class MainForm : Form
         switch (type)
         {
             case "theme":
-                ApplyTheme(DesktopTheme.For(value));
+                ApplyTheme(theme!);
                 break;
             case "hide":
                 BeginInvoke(HideToTray);

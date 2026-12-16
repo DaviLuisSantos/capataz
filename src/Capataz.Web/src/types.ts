@@ -17,7 +17,10 @@ export interface RequestOptions {
   reproTest?: boolean;
   model?: string;
   effort?: string;
-  /** Force a direct chat answer (no repo required, no plan); server maps it to CreateJobRequest.chat. */
+  /**
+   * @deprecated The web no longer sends it: the folder of the session decides (no folder is a chat, see `sessionFolder`).
+   * Kept so saved options still parse.
+   */
   chat?: boolean;
   /** MCP servers for this request: absent inherits the workspace's, an empty array disables MCPs for the turn. */
   mcpServers?: string[];
@@ -429,7 +432,6 @@ export interface DiffFile {
   lines: DiffLine[];
 }
 
-export type ThemeName = 'dracula' | 'slate' | 'light';
 
 export interface FolderEntry { name: string; path: string; isRepo: boolean }
 export interface FolderListing { path?: string | null; parent?: string | null; isRepo: boolean; entries: FolderEntry[] }

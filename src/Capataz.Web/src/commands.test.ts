@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { parseInput } from './commands';
+import { CHAT_COMMANDS, parseInput, sessionCommands } from './commands';
+
+describe('sessionCommands', () => {
+  const all = ['planejar', 'executar', 'merge', 'diff', 'novo', 'separar', 'cancelar', 'corrigir'].map((name) => ({ name }));
+
+  it('offers only the conversational commands without a folder', () => {
+    const names = sessionCommands(all, false).map((c) => c.name);
+    expect(names).toEqual(['novo', 'separar', 'cancelar', 'corrigir']);
+    expect(names.every((n) => CHAT_COMMANDS.has(n))).toBe(true);
+  });
+
+  it('offers every command with a folder', () => {
+    expect(sessionCommands(all, true)).toEqual(all);
+    expect(sessionCommands(all, true)).not.toBe(all);
+  });
+});
 
 const names = ['planejar', 'merge', 'cancelar', 'sem-plano'];
 

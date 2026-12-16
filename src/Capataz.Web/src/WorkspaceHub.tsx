@@ -33,6 +33,7 @@ import type {
   PlanChoice,
   WorkerChoice,
 } from './types';
+import { TURN_MODES, fromTurnMode, type TurnMode } from './modes';
 import { Icon, MenuPill } from './ui';
 import { focused, newSession, openPicker, sendPrompt, setPaneError, openSession } from './store';
 import { markdownHtml, enhanceMarkdown } from './markdown';
@@ -50,24 +51,19 @@ function MarkdownView({ html }: { html: string }) {
 }
 
 /**
- * Builds arguments for the quick composer sendPrompt call.
- * Omits 'auto' values so the server can apply its defaults.
+ * Maps the quick composer choices to the draft kind and the sendPrompt arguments.
+ * Without a folder the session is a chat. With one, the turn mode decides; an empty
+ * draft has no request to carry the mode, so "talk" opens it as a chat.
  */
 export function buildQuickComposerArgs(
-  composerMode2: 'code' | 'chat',
-  mode: ModeChoice,
-  plan: PlanChoice,
+  turn: TurnMode,
   worker: WorkerChoice,
-): { mode?: ModeChoice; planOverride?: PlanChoice; workerOverride?: WorkerChoice } {
-  const args: { mode?: ModeChoice; planOverride?: PlanChoice; workerOverride?: WorkerChoice } = {};
-  if (composerMode2 === 'chat') {
-    // In chat mode the server decides; no need to send mode/plan/worker
-    return args;
-  }
-  if (mode !== 'auto') args.mode = mode;
-  if (plan !== 'auto') args.planOverride = plan;
-  if (worker !== 'auto') args.workerOverride = worker;
-  return args;
+  hasRepo: boolean,
+  hasPrompt: boolean,
+): { defaultMode: WorkspaceMode; mode: ModeChoice; planOverride: PlanChoice; workerOverride?: WorkerChoice } {
+  if (!hasRepo || (turn === 'talk' && !hasPrompt)) return { defaultMode: 'chat', mode: 'auto', planOverride: 'auto' };
+  const { mode, plan } = fromTurnMode(turn);
+  return { defaultMode: 'code', mode, planOverride: plan, ...(worker !== 'auto' ? { workerOverride: worker } : {}) };
 }
 
 function SyncHash({ id }: { id: string | null }) {
@@ -247,10 +243,8 @@ export function WorkspaceHub({ id }: { id: string }) {
 
   // Composer fields for new session in this workspace
   const [composerText, setComposerText] = useState('');
-  const [composerMode, setComposerMode] = useState<'auto' | 'read' | 'change'>('auto');
-  const [composerPlan, setComposerPlan] = useState<'auto' | 'plan-only' | 'plan' | 'direct'>('auto');
+  const [composerTurn, setComposerTurn] = useState<TurnMode>('auto');
   const [composerWorker, setComposerWorker] = useState<string>('auto');
-  const [composerMode2, setComposerMode2] = useState<'code' | 'chat'>('code');
 
   useEffect(() => {
     const load = async () => {
@@ -281,7 +275,7 @@ export function WorkspaceHub({ id }: { id: string }) {
       setDefaultBaseRefDraft(detail.workspace.defaultBaseRef ?? '');
       setDefaultModeDraft((detail.workspace.defaultMode as WorkspaceMode) ?? 'code');
       setMcpServersDraft(detail.workspace.mcpServers ?? []);
-      setComposerMode2((detail.workspace.defaultMode as WorkspaceMode) ?? 'code');
+      setComposerTurn(detail.workspace.defaultMode === 'chat' ? 'talk' : 'auto');
     }
   }, [detail]);
 
@@ -529,17 +523,17 @@ export function WorkspaceHub({ id }: { id: string }) {
   const handleNewSession = async () => {
     if (!detail) return;
     const promptText = composerText.trim();
+    const args = buildQuickComposerArgs(composerTurn, composerWorker as WorkerChoice, !!detail.workspace.repoPath, !!promptText);
     newSession(detail.workspace.repoPath ?? undefined, {
       workspaceId: id,
       baseRef: detail.workspace.defaultBaseRef ?? undefined,
       initialPrompt: promptText || undefined,
-      defaultMode: composerMode2,
+      defaultMode: args.defaultMode,
     });
     openWorkspaceHub(null);
     setComposerText('');
     if (promptText) {
       const sessionKey = focused.value;
-      const args = buildQuickComposerArgs(composerMode2, composerMode, composerPlan, composerWorker as WorkerChoice);
       sendPrompt(sessionKey, promptText, args.mode, args.planOverride, args.workerOverride).catch((e) => setPaneError(sessionKey, (e as Error).message));
     }
     clearMessages();
@@ -667,42 +661,16 @@ export function WorkspaceHub({ id }: { id: string }) {
             <textarea class="hub-composer-text" placeholder="O que você quer fazer? (opcional — pode enviar vazio para abrir o painel)"
               value={composerText} onInput={e => setComposerText(e.currentTarget.value)} onKeyDown={handleComposerKeyDown} rows={2} />
             <div class="hub-composer-pills">
-              <MenuPill
-                value={composerMode2}
-                options={[
-                  { value: 'code', label: 'Code', hint: 'Planeja e executa (requer repositório git)' },
-                  { value: 'chat', label: 'Chat', hint: 'Conversa direta com project context e MCP' },
-                ]}
-                onChange={setComposerMode2}
-                label="Modo da sessão"
-                aria-label="Modo da sessão"
-              />
-              {composerMode2 === 'code' && (
-                <>
-                  <MenuPill
-                    value={composerMode}
-                    options={[
-                      { value: 'auto', label: 'Auto' },
-                      { value: 'read', label: 'Pergunta' },
-                      { value: 'change', label: 'Mudança' },
-                    ]}
-                    onChange={setComposerMode}
-                    label="Tipo de pedido"
-                    aria-label="Tipo de pedido"
-                  />
-                  <MenuPill
-                    value={composerPlan}
-                    options={[
-                      { value: 'auto', label: 'Plano: Auto' },
-                      { value: 'plan-only', label: 'Somente plano' },
-                      { value: 'plan', label: 'Planejar + executar' },
-                      { value: 'direct', label: 'Direto' },
-                    ]}
-                    onChange={setComposerPlan}
-                    label="Planejamento"
-                    aria-label="Planejamento"
-                  />
-                </>
+              {ws.repoPath ? (
+                <MenuPill
+                  value={composerTurn}
+                  options={TURN_MODES.map(m => ({ value: m.id, label: m.label, hint: m.hint }))}
+                  onChange={setComposerTurn}
+                  label="Modo"
+                  title="Modo"
+                />
+              ) : (
+                <span class="muted hub-composer-note">Sem pasta: a sessão é só conversa.</span>
               )}
               <MenuPill
                 value={composerWorker}
@@ -901,12 +869,8 @@ export function WorkspaceHub({ id }: { id: string }) {
                   <div class="hub-checkbox-row">
                     <label class="hub-checkbox"><input type="checkbox" checked={autoMergeDraft} onChange={e => setAutoMergeDraft(e.currentTarget.checked)} /> Merge automático</label>
                   </div>
-                  <div>
-                    <label class="field-label">Modo padrão das novas sessões</label>
-                    <select class="field" value={defaultModeDraft} onChange={e => setDefaultModeDraft(e.currentTarget.value as WorkspaceMode)}>
-                      <option value="code">Code — planeja e executa (requer repositório git)</option>
-                      <option value="chat">Chat — conversa direta com project context e MCP</option>
-                    </select>
+                  <div class="hub-checkbox-row">
+                    <label class="hub-checkbox"><input type="checkbox" checked={defaultModeDraft === 'chat'} onChange={e => setDefaultModeDraft(e.currentTarget.checked ? 'chat' : 'code')} /> Começar em Só conversar</label>
                   </div>
                   <div>
                     <label class="field-label">Servidores MCP</label>
@@ -948,7 +912,7 @@ export function WorkspaceHub({ id }: { id: string }) {
                     {ws.testCommand && <span><strong>Teste:</strong> {ws.testCommand}</span>}
                     {ws.buildCommand && <span><strong>Build:</strong> {ws.buildCommand}</span>}
                     {ws.autoMerge && <span><strong>Auto-merge:</strong> ligado</span>}
-                    <span><strong>Modo padrão:</strong> {ws.defaultMode === 'chat' ? 'Chat' : 'Code'}</span>
+                    <span><strong>Começa em:</strong> {ws.defaultMode === 'chat' ? 'Só conversar' : 'Auto'}</span>
                     {ws.mcpServers && ws.mcpServers.length > 0 && <span><strong>MCP:</strong> {ws.mcpServers.join(', ')}</span>}
                   </div>
                   <button type="button" class="btn btn-sm" onClick={() => setEditDefaults(true)}>Editar</button>
@@ -1006,7 +970,7 @@ export function WorkspaceHub({ id }: { id: string }) {
                           workspaceId: id,
                           baseRef: seed.suggestedBaseRef ?? detail.workspace.defaultBaseRef ?? undefined,
                           initialPrompt: seed.summaryCheckpoint || undefined,
-                          defaultMode: composerMode2,
+                          defaultMode: detail.workspace.repoPath ? detail.workspace.defaultMode : 'chat',
                         });
                         openWorkspaceHub(null);
                       }

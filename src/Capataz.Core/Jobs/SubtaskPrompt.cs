@@ -141,6 +141,10 @@ public static class SubtaskPrompt
         if (hasMap)
             sb.AppendLine("- Start from the repository map below and do not list folders it already shows.");
         sb.AppendLine();
+        sb.AppendLine("## Read only");
+        sb.AppendLine("This run can only read: no file, branch or commit of the repository is changed.");
+        sb.AppendLine("If the request asks for a change, do not attempt it. Say that nothing was changed, and that to allow it the user can send the request again in the \"Alterar\" mode.");
+        sb.AppendLine();
         if (hasMap)
         {
             sb.AppendLine("## Repository map");

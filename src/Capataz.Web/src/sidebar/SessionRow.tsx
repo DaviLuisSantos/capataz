@@ -1,0 +1,371 @@
+// One session in the list: glyph, title, reason, second line, running subtasks and the session menu.
+import { signal } from '@preact/signals';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { getJson } from '../api';
+import { statusOf } from '../derive';
+import { baseName, whenShort, workerShort } from '../fmt';
+import { sessionReason } from '../sessionList';
+import { foldedGroups, toggleGroup } from '../shell';
+import { sideOpen } from '../Sidebar';
+import {
+  MAX_PANES, addToGrid, attentionMap, boardOpen, escalatedFrom, focused, isMerged, jobData, liveSummary,
+  newSession, openSession, panes, settingsOpen, statsOpen, unread,
+} from '../store';
+import type { JobState, JobSummary, SubtaskState, SubtaskStatus, Thread } from '../types';
+import { Icon } from '../ui';
+import { patchThreadMeta, splitThread, threadDisplayTitle, threadMetaMap, workspaces } from '../workspaces';
+
+/** Root id of the session being dragged to a project. */
+export const draggingThread = signal<string | null>(null);
+/** Drop target under the pointer: a workspace id, or '' for "sessões soltas". */
+export const overWorkspace = signal<string | null>(null);
+export const endThreadDrag = () => {
+  draggingThread.value = null;
+  overWorkspace.value = null;
+};
+
+/** Props of an element that receives a dragged session; an empty id takes the session out of its project. */
+export const threadDropTarget = (workspaceId: string) => ({
+  onDragOver: (e: DragEvent) => {
+    if (!draggingThread.value) return;
+    e.preventDefault();
+    overWorkspace.value = workspaceId;
+  },
+  onDragLeave: (e: DragEvent) => {
+    if (overWorkspace.value === workspaceId && !(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) overWorkspace.value = null;
+  },
+  onDrop: (e: DragEvent) => {
+    const id = draggingThread.value;
+    if (!id) return;
+    e.preventDefault();
+    endThreadDrag();
+    void patchThreadMeta(id, workspaceId ? { workspaceId } : { clearWorkspace: true });
+  },
+});
+
+function Spinner() {
+  return (
+    <svg class="srow-spin" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 1-8.500 6" /></svg>
+  );
+}
+
+function sessionGlyph(last: JobSummary, turn: boolean, running: boolean, reason: string) {
+  if (running) return { cls: 'run', node: <Spinner /> };
+  if (turn) return { cls: 'turn', node: <Icon name={reason === 'falhou' ? 'close' : 'move'} /> };
+  if (last.status === 'failed' && !last.escalatedTo) return { cls: 'bad', node: <Icon name="close" /> };
+  if (last.chat || last.question) return { cls: 'idle', node: <Icon name="messageSquare" size={15} /> };
+  if (last.status === 'completed') return { cls: 'idle', node: <Icon name="check" /> };
+  return {
+    cls: 'idle',
+    node: (
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.600">
+        <circle cx="12" cy="12" r="6" />
+      </svg>
+    ),
+  };
+}
+
+function WorkerMark({ worker }: { worker: string }) {
+  const n = worker.toLowerCase();
+  const common = {
+    'aria-hidden': true, width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+  } as const;
+  if (n.includes('claude')) return <svg {...common}><path d="M12 3v18M3 12h18M5.600 5.600l12.800 12.800M18.400 5.600 5.600 18.400" /></svg>;
+  if (n.includes('codex')) return <svg {...common}><path d="M12 2l8.700 5v10L12 22l-8.700-5V7zM12 8l3.500 2v4L12 16l-3.500-2v-4z" /></svg>;
+  if (n.includes('gemini') || n.includes('agy') || n.includes('antigravity')) return <svg {...common}><path d="M12 2c.8 5.500 4.500 9.200 10 10-5.500.8-9.200 4.500-10 10-.8-5.500-4.500-9.200-10-10C7.500 11.200 11.200 7.500 12 2z" /></svg>;
+  if (n.includes('dsh') || n.includes('deepseek')) return <svg {...common}><path d="M12 2v20M17 6.500c-1-1.500-2.700-2-5-2-3 0-5 1.300-5 3.500 0 5 10 2.500 10 7.500 0 2.200-2 3.500-5 3.500-2.300 0-4.200-.7-5.500-2.200" /></svg>;
+  return <svg {...common}><circle cx="12" cy="12" r="7" /></svg>;
+}
+
+const SUB_STATUS: Record<SubtaskStatus, { text: string; cls: string }> = {
+  pending: { text: 'pendente', cls: 'idle' },
+  queued: { text: 'na fila', cls: 'idle' },
+  running: { text: 'rodando', cls: 'run' },
+  verifying: { text: 'verificando', cls: 'run' },
+  succeeded: { text: 'passou', cls: 'ok' },
+  failed: { text: 'falhou', cls: 'bad' },
+  skipped: { text: 'ignorada', cls: 'idle' },
+  cancelled: { text: 'cancelada', cls: 'idle' },
+};
+
+function subGlyph(status: SubtaskStatus) {
+  switch (status) {
+    case 'running':
+    case 'verifying': return <Spinner />;
+    case 'succeeded': return <Icon name="check" size={14} />;
+    case 'failed': return <Icon name="close" size={14} />;
+    default: return (
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round">
+        {status === 'skipped' || status === 'cancelled' ? <path d="M6 12h12" /> : <circle cx="12" cy="12" r="6" />}
+      </svg>
+    );
+  }
+}
+
+const POLL_MS = 8000;
+
+/** Subtasks of a running request. A pane streams its own state; the others are read here, without touching the store. */
+function useSubtasks(jobId: string, running: boolean): SubtaskState[] {
+  const [fetched, setFetched] = useState<JobState | null>(null);
+  useEffect(() => {
+    if (!running) return;
+    let alive = true;
+    const read = async () => {
+      if (document.hidden) return;
+      try {
+        const j = await getJson<JobState>('/jobs/' + encodeURIComponent(jobId));
+        if (alive) setFetched(j);
+      } catch { /* offline: keep what we have */ }
+    };
+    void read();
+    const timer = setInterval(read, POLL_MS);
+    return () => { alive = false; clearInterval(timer); };
+  }, [jobId, running]);
+  if (!running) return [];
+  const live = jobData.value[jobId]?.j;
+  const own = fetched?.id === jobId ? fetched : null;
+  if (own && (!live || own.lastEventId > live.lastEventId)) return own.subtasks ?? [];
+  return live?.subtasks ?? [];
+}
+
+const open = (rootId: string, side: boolean) => {
+  openSession(rootId, side);
+  sideOpen.value = false;
+};
+
+interface MenuItem {
+  key: string;
+  label: string;
+  run: () => void;
+  keepOpen?: boolean;
+}
+
+function SessionMenu({ anchor, t, onClose }: { anchor: HTMLElement; t: Thread; onClose: (restoreFocus: boolean) => void }) {
+  const meta = threadMetaMap.value[t.rootId];
+  const ref = useRef<HTMLDivElement>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [value, setValue] = useState(meta?.title ?? '');
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const a = anchor.getBoundingClientRect();
+    const { width, height } = el.getBoundingClientRect();
+    const left = Math.max(8, Math.min(a.right - width, window.innerWidth - width - 8));
+    const below = a.bottom + 4;
+    const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, a.top - height - 4);
+    setPos({ top, left });
+  }, [anchor, renaming]);
+
+  const ready = !!pos;
+  useEffect(() => {
+    if (ready && !renaming) ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [ready, renaming]);
+
+  useEffect(() => {
+    const onPointer = (e: Event) => {
+      const target = e.target as Node;
+      if (ref.current?.contains(target) || anchor.contains(target)) return;
+      onClose(false);
+    };
+    const onScroll = (e: Event) => {
+      // Only a scroll that moves the row detaches the menu from it; a streaming pane scrolls on its own.
+      const target = e.target as Node;
+      if (!ref.current?.contains(target) && target.contains?.(anchor)) onClose(false);
+    };
+    document.addEventListener('pointerdown', onPointer, true);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer, true);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [anchor, onClose]);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    // Keys handled here must not reach the app shortcuts (Escape would also close the drawer).
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (renaming) setRenaming(false);
+      else onClose(true);
+      return;
+    }
+    if (renaming) return;
+    if (e.key === 'Tab') { onClose(false); return; }
+    const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    let next = -1;
+    if (e.key === 'ArrowDown') next = (i + 1) % items.length;
+    else if (e.key === 'ArrowUp') next = (i - 1 + items.length) % items.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = items.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    items[next]?.focus();
+  };
+
+  const rename = async () => {
+    if (!value.trim()) return;
+    await patchThreadMeta(t.rootId, { title: value.trim() });
+    onClose(true);
+  };
+  const split = async () => {
+    const seed = await splitThread(t.rootId);
+    if (seed) {
+      newSession(seed.repoPath ?? undefined, {
+        workspaceId: seed.workspaceId ?? undefined,
+        baseRef: seed.suggestedBaseRef ?? undefined,
+        initialPrompt: seed.summaryCheckpoint || undefined,
+      });
+      sideOpen.value = false;
+    }
+  };
+
+  const canAdd = !panes.value.includes(t.rootId) && panes.value.length < MAX_PANES;
+  const items: MenuItem[] = [
+    ...(canAdd ? [{ key: 'side', label: 'Abrir ao lado', run: () => { addToGrid(t.rootId); sideOpen.value = false; } }] : []),
+    { key: 'rename', label: 'Renomear', keepOpen: true, run: () => { setValue(meta?.title ?? ''); setRenaming(true); } },
+    { key: 'pin', label: meta?.pinned ? 'Desafixar' : 'Fixar', run: () => { void patchThreadMeta(t.rootId, { pinned: !meta?.pinned }); } },
+    { key: 'loose', label: 'Mover para Sessões soltas', run: () => { void patchThreadMeta(t.rootId, { clearWorkspace: true }); } },
+    ...workspaces.value.map((ws) => ({
+      key: 'ws:' + ws.workspace.id,
+      label: `Mover para: ${ws.workspace.name}`,
+      run: () => { void patchThreadMeta(t.rootId, { workspaceId: ws.workspace.id }); },
+    })),
+    { key: 'remove', label: 'Remover do projeto', run: () => { void patchThreadMeta(t.rootId, { clearWorkspace: true }); } },
+    { key: 'split', label: 'Separar sessão', run: () => { void split(); } },
+    { key: 'archive', label: meta?.archived ? 'Desarquivar' : 'Arquivar', run: () => { void patchThreadMeta(t.rootId, { archived: !meta?.archived }); } },
+  ];
+
+  return (
+    <div ref={ref} class="srow-menu" role={renaming ? 'dialog' : 'menu'} aria-label="Ações da sessão" onKeyDown={onKeyDown}
+      style={{ top: `${pos?.top ?? 0}px`, left: `${pos?.left ?? 0}px`, visibility: pos ? 'visible' : 'hidden' }}>
+      {renaming ? (
+        <form class="name-form" onSubmit={(e) => { e.preventDefault(); void rename(); }}>
+          <input class="field" value={value} placeholder="Título da sessão" aria-label="Título da sessão" maxLength={120} autoFocus
+            onInput={(e) => setValue(e.currentTarget.value)} />
+          <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
+          <button type="button" class="btn btn-sm" onClick={() => setRenaming(false)}>Cancelar</button>
+        </form>
+      ) : items.map((it) => (
+        <button type="button" role="menuitem" tabIndex={-1} key={it.key}
+          onClick={() => { if (!it.keepOpen) onClose(true); it.run(); }}>
+          {it.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function SessionRow({ t }: { t: Thread }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const closeMenu = useRef((restoreFocus: boolean) => {
+    setMenuOpen(false);
+    if (restoreFocus) trigger.current?.focus();
+  }).current;
+
+  const last = liveSummary(t.last);
+  const att = attentionMap.value[t.rootId];
+  const meta = threadMetaMap.value[t.rootId];
+  const st = statusOf(last, !!escalatedFrom.value[last.id]);
+  const reason = sessionReason(last, att);
+  const turn = att === 'needs_attention' || att === 'ready_merge';
+  const running = att === 'running' || (!att && !last.isTerminal);
+  const glyph = sessionGlyph(last, turn, running, reason);
+  const screenOpen = statsOpen.value || boardOpen.value || settingsOpen.value;
+  const visible = panes.value.includes(t.rootId);
+  const sel = !screenOpen && focused.value === t.rootId;
+  const canAdd = !visible && panes.value.length < MAX_PANES;
+  const isUnread = !!unread.value[t.rootId];
+  const title = threadDisplayTitle(t);
+  const movedFrom = meta?.movedFromWorkspaceId;
+  const detail = [
+    st.text,
+    isMerged(last.id) ? 'merge feito' : null,
+    last.repoPath ? baseName(last.repoPath) : null,
+    whenShort(t.last.createdAt),
+    movedFrom ? `movida de ${movedFrom.slice(0, 8)}` : null,
+  ].filter(Boolean).join(' · ');
+
+  const subtasks = useSubtasks(last.id, running);
+  const foldId = `sub:${t.rootId}`;
+  const subOpen = !foldedGroups.value[foldId];
+
+  const cls = ['srow', sel && 'sel', visible && 'vis', isUnread && 'unread', meta?.archived && 'archived', menuOpen && 'menu-open']
+    .filter(Boolean).join(' ');
+
+  return (
+    <div class="srow-wrap">
+      <div class={cls} draggable={!menuOpen}
+        onDragStart={(e) => {
+          e.dataTransfer?.setData('text/plain', t.rootId);
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+          // Deferred: changing the DOM inside dragstart can cancel the drag.
+          setTimeout(() => { draggingThread.value = t.rootId; }, 0);
+        }}
+        onDragEnd={endThreadDrag}
+        onContextMenu={(e) => { e.preventDefault(); setMenuOpen(true); }}>
+        <button type="button" class="srow-main" aria-current={sel ? 'true' : undefined}
+          title={`${t.jobs[0]?.prompt ?? title}\n${st.text}`}
+          onClick={(e) => open(t.rootId, e.shiftKey || e.ctrlKey || e.metaKey)}>
+          <span class={`srow-glyph ${glyph.cls}`} title={st.text}>{glyph.node}</span>
+          <span class="srow-body">
+            <span class="srow-line">
+              <span class="srow-title">{title}</span>
+              {isUnread && <span class="srow-unread" title="Não lida"><span aria-hidden="true">●</span><span class="sr-only">não lida</span></span>}
+              {meta?.pinned && <span class="srow-pin" title="Fixada"><Icon name="star" size={11} /><span class="sr-only">fixada</span></span>}
+              {reason && <span class="srow-reason">{reason}</span>}
+            </span>
+            <span class="srow-detail">{detail}</span>
+            {!reason && <span class="sr-only">, {st.text}</span>}
+          </span>
+        </button>
+        {subtasks.length > 0 && (
+          <button type="button" class="icon-btn srow-fold" aria-expanded={subOpen}
+            title={subOpen ? 'Recolher subtarefas' : 'Mostrar subtarefas'}
+            aria-label={`${subOpen ? 'Recolher' : 'Mostrar'} as subtarefas de ${title}`}
+            onClick={() => toggleGroup(foldId)}>
+            <span class={`chev${subOpen ? ' open' : ''}`}><Icon name="chevron" size={13} /></span>
+          </button>
+        )}
+        <span class="srow-actions">
+          {canAdd && (
+            <button type="button" class="icon-btn" title="Abrir ao lado" aria-label={`Abrir ${title} ao lado`}
+              onClick={() => { addToGrid(t.rootId); sideOpen.value = false; }}>
+              <Icon name="layoutGrid" size={13} />
+            </button>
+          )}
+          <button type="button" ref={trigger} class="icon-btn" title="Ações da sessão" aria-label={`Ações de ${title}`}
+            aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+              <circle cx="5" cy="12" r="1.800" /><circle cx="12" cy="12" r="1.800" /><circle cx="19" cy="12" r="1.800" />
+            </svg>
+          </button>
+        </span>
+        {menuOpen && trigger.current && <SessionMenu anchor={trigger.current} t={t} onClose={closeMenu} />}
+      </div>
+      {subOpen && subtasks.length > 0 && (
+        <ul class="srow-subs" aria-label={`Subtarefas de ${title}`}>
+          {subtasks.map((s) => {
+            const info = SUB_STATUS[s.status] ?? SUB_STATUS.pending;
+            return (
+              <li key={s.id}>
+                <button type="button" class="srow-sub" title={`${s.id} ${s.title}\n${workerShort(s.worker)} · ${info.text}`}
+                  onClick={(e) => open(t.rootId, e.shiftKey || e.ctrlKey || e.metaKey)}>
+                  <span class="srow-sub-worker"><WorkerMark worker={s.worker} /><span class="sr-only">{workerShort(s.worker)}</span></span>
+                  <span class="srow-sub-title">{s.id} {s.title}</span>
+                  <span class={`srow-glyph ${info.cls}`}>{subGlyph(s.status)}<span class="sr-only">{info.text}</span></span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}

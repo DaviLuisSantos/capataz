@@ -7,6 +7,8 @@ import { DialogHost } from './Dialog';
 import { DiffView } from './DiffView';
 import { Pane } from './Pane';
 import { ProjectPicker } from './ProjectPicker';
+import { Rail } from './Rail';
+import { toggleZen, zen } from './shell';
 import { Sidebar, sideOpen } from './Sidebar';
 import { SettingsScreen } from './settings/SettingsScreen';
 import { isSettingsHash, parseSettingsHash, settingsCategory, settingsHash } from './settings/route';
@@ -21,7 +23,7 @@ import {
   sidebarCollapsed, sidebarWidth, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
   workspaceHubId, WORKSPACE_HASH_PREFIX,
 } from './store';
-import { startPointerResize } from './ui';
+import { Icon, startPointerResize } from './ui';
 
 const weightsOf = (w: number[] | undefined, len: number) =>
   Array.from({ length: len }, (_, i) => {
@@ -91,6 +93,10 @@ export function App() {
       } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         toggleSidebar();
+      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === '.') {
+        e.preventDefault();
+        sideOpen.value = false;
+        toggleZen();
       } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^[1-6]$/.test(e.key)) {
         const target = panes.value[Number(e.key) - 1];
         if (target) {
@@ -103,7 +109,12 @@ export function App() {
         }
       } else if (e.key === 'Escape') {
         if (sideOpen.value && !document.querySelector('.modal-back')) sideOpen.value = false;
-        else if (maximizedPane.value && !activeDiff.value && !document.querySelector('.modal-back')) maximizedPane.value = null;
+        else if (maximizedPane.value && panes.value.includes(maximizedPane.value)) {
+          if (!activeDiff.value && !document.querySelector('.modal-back')) maximizedPane.value = null;
+        }
+        // Leaving "só a conversa" comes last: anything that can take the Esc for itself goes first.
+        else if (zen.value && !e.defaultPrevented && !e.isComposing && !activeDiff.value
+          && !document.querySelector('.modal-back, .menu-pop, .topbar-pop, .quota-pop, .thread-menu')) zen.value = false;
       }
     };
     document.addEventListener('keydown', onKey);
@@ -218,10 +229,11 @@ export function App() {
   })();
 
   return (
-    <div class={`app${sidebarCollapsed.value ? ' side-collapsed' : ''}${settingsOpen.value ? ' settings-mode' : ''}`}
+    <div class={`app${sidebarCollapsed.value ? ' side-collapsed' : ''}${settingsOpen.value ? ' settings-mode' : ''}${zen.value ? ' zen' : ''}`}
       style={{ '--side-w': `${sidebarWidth.value}px`, '--sidebar-width': `${sidebarWidth.value}px` } as any}>
       <Sidebar />
-      {!sidebarCollapsed.value && (
+      {sidebarCollapsed.value && !zen.value && <Rail />}
+      {!sidebarCollapsed.value && !zen.value && (
         <div class="side-resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar barra lateral"
           style={{ gridColumn: 2, gridRow: 1, cursor: 'col-resize', touchAction: 'none' } as any}
           onPointerDown={startSidebarResize}
@@ -233,6 +245,17 @@ export function App() {
       {sideOpen.value && <div class="scrim" onClick={() => (sideOpen.value = false)} />}
       <div class="main">
         <TabBar />
+        {zen.value && (
+          <div class="zen-bar">
+            <button type="button" class="zen-btn" title="Sair de só a conversa (Ctrl+.)" onClick={toggleZen}>
+              <Icon name="panelLeft" size={16} /> Mostrar tudo
+            </button>
+            <button type="button" class="zen-btn" title="Buscar / comandos (Ctrl+K)" aria-label="Buscar / comandos (Ctrl+K)"
+              onClick={() => { paletteOpen.value = true; }}>
+              <Icon name="search" size={16} /> Ctrl K
+            </button>
+          </div>
+        )}
         {/* Hidden, not removed: what was typed in a pane survives a visit to the statistics or board. */}
         <main ref={panesRef}
           class={`panes n${panes.value.length} mode-${mode}${hasMax ? ' has-max' : ''}`}

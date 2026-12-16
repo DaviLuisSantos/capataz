@@ -144,7 +144,8 @@ public sealed class DirectAnswerer(
         var taskId = Guid.CreateVersion7().ToString("N");
         var timeout = options.Value.SubtaskTimeoutSeconds;
         var subtask = new Subtask(SubtaskId, "Answer the question", work.Prompt, [], [], "answered", worker.Name);
-        var resolvedMcp = job.Chat ? await ResolveMcpServersAsync(job, ct).ConfigureAwait(false) : null;
+        // Only runs that read get MCP servers: a chat and a question about the folder. Jobs that change files have none.
+        var resolvedMcp = job.Chat || job.Question ? await ResolveMcpServersAsync(job, ct).ConfigureAwait(false) : null;
         var prompt = SubtaskPrompt.Build(new SubtaskRunRequest(
             jobId, subtask, job.RepoPath, work.Prompt, job.BaseRef, job.BaseCommit, "", [], null, timeout,
             Question: job.Chat ? false : true,

@@ -55,10 +55,6 @@ function WorkspaceCreateModalBody() {
 
   const validate = () => {
     if (!name.trim()) { setError('Nome é obrigatório'); return false; }
-    if (defaultMode === 'code' && !repoPath) {
-      setError('Modo Code requer um repositório git');
-      return false;
-    }
     return true;
   };
 
@@ -82,7 +78,7 @@ function WorkspaceCreateModalBody() {
       close();
 
       if (startChat) {
-        newSession(detail.workspace.repoPath ?? null, { workspaceId: detail.workspace.id, defaultMode });
+        newSession(detail.workspace.repoPath ?? null, { workspaceId: detail.workspace.id, defaultMode: detail.workspace.repoPath ? defaultMode : 'chat' });
       } else {
         openWorkspaceHub(detail.workspace.id);
       }
@@ -92,8 +88,6 @@ function WorkspaceCreateModalBody() {
       setSubmitting(false);
     }
   };
-
-  const showRepoWarning = defaultMode === 'code' && !repoPath;
 
   return (
     <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
@@ -129,28 +123,20 @@ function WorkspaceCreateModalBody() {
           </div>
 
           <div class="wc-field">
-            <label class="wc-field-label">Modo padrão</label>
-            <div class="wc-seg" role="radiogroup" aria-label="Modo padrão">
-              <button type="button" role="radio" aria-checked={defaultMode === 'chat'}
-                class={`wc-seg-btn${defaultMode === 'chat' ? ' sel' : ''}`}
-                onClick={() => { setDefaultMode('chat'); setError(''); }}>
-                Chat
-              </button>
-              <button type="button" role="radio" aria-checked={defaultMode === 'code'}
-                class={`wc-seg-btn${defaultMode === 'code' ? ' sel' : ''}`}
-                onClick={() => { setDefaultMode('code'); setError(''); }}>
-                Code
-              </button>
-            </div>
+            <label class="wc-check">
+              <input type="checkbox" checked={defaultMode === 'chat'}
+                onChange={(e) => setDefaultMode(e.currentTarget.checked ? 'chat' : 'code')} />
+              Começar em Só conversar
+            </label>
             <p class="wc-hint">
               {defaultMode === 'chat'
-                ? 'Conversa direta com contexto do projeto e MCP'
-                : 'Planeja e executa alterações (requer repositório git)'}
+                ? 'As sessões começam sem alterar arquivos. O modo pode ser trocado a qualquer momento.'
+                : 'As sessões começam em Auto: o Capataz decide se responde ou altera.'}
             </p>
           </div>
 
           <div class="wc-field">
-            <label class="wc-field-label" htmlFor="wc-repo">Pasta / Repositório</label>
+            <label class="wc-field-label" htmlFor="wc-repo">Pasta / Repositório (opcional)</label>
             <div class="wc-repo-row">
               <input
                 id="wc-repo"
@@ -165,17 +151,12 @@ function WorkspaceCreateModalBody() {
               </button>
               {repoPath && (
                 <button type="button" class="btn btn-sm btn-danger" onClick={handleClearRepo} disabled={submitting}
-                  aria-label="Remover repositório">
+                  aria-label="Remover repositório" title="Remover repositório">
                   <Icon name="close" size={14} />
                 </button>
               )}
             </div>
-            {showRepoWarning && (
-              <p class="wc-warning" role="alert">
-                <Icon name="alert" size={12} /> Modo Code requer um repositório git
-              </p>
-            )}
-            {error && !showRepoWarning && (
+            {error && (
               <p class="wc-error" role="alert">{error}</p>
             )}
           </div>
@@ -232,7 +213,7 @@ function WorkspaceCreateModalBody() {
             {submitting ? 'Criando…' : 'Criar e abrir Hub'}
           </button>
           <button type="button" class="btn btn-primary" onClick={() => handleSubmit(true)} disabled={submitting || !name.trim()}>
-            {submitting ? 'Criando…' : 'Criar e iniciar chat'}
+            {submitting ? 'Criando…' : 'Criar e iniciar sessão'}
           </button>
         </div>
       </div>

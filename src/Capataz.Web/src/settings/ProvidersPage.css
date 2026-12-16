@@ -19,12 +19,12 @@
 .set-prov-open:focus-visible::after { outline: 2px solid var(--purple); outline-offset: -2px; }
 
 .set-prov-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.set-prov-name { font-size: 13px; font-weight: 500; color: var(--fg); }
-.set-prov-kind { font-size: 12px; color: var(--muted); }
+.set-prov-name { font-size: calc(var(--k, 1) * 13px); font-weight: 500; color: var(--fg); }
+.set-prov-kind { font-size: calc(var(--k, 1) * 12px); color: var(--muted); }
 
 .set-prov-meta {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px;
-  min-width: 0; max-width: 100%; font-size: 12px; color: var(--muted);
+  min-width: 0; max-width: 100%; font-size: calc(var(--k, 1) * 12px); color: var(--muted);
 }
 .set-prov-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--fg-2); }
 .set-prov-state.off { color: var(--muted); }
@@ -75,10 +75,10 @@
 .set-prov-add-item:not(:disabled):hover { background: var(--line); }
 .set-prov-add-item:focus-visible { outline: 2px solid var(--purple); outline-offset: -2px; }
 .set-prov-add-item:disabled { opacity: .6; cursor: default; }
-.set-prov-add-hint { font-size: 12px; color: var(--orange); }
+.set-prov-add-hint { font-size: calc(var(--k, 1) * 12px); color: var(--orange); }
 
 .set-prov-key code {
-  font-family: var(--mono); font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere;
+  font-family: var(--fm); font-size: calc(var(--k, 1) * 12px); color: var(--fg-2); overflow-wrap: anywhere;
 }
 
 @media (max-width: 760px) {
