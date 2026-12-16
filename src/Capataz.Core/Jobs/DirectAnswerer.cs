@@ -57,7 +57,10 @@ public sealed class DirectAnswerer(
         if (detail is null)
             return null;
         var filesRoot = Path.Combine(_paths.Root, "workspace-files", workspaceId);
-        return await WorkspaceContextBuilder.BuildAsync(detail, repoPath, WorkspaceContextBuilder.DefaultMaxChars, filesRoot, ct).ConfigureAwait(false);
+        var budget = await WorkspaceContextBuilder.BuildWithReportAsync(
+            detail, repoPath, options.Value.Workspaces.ContextMaxChars, options.Value.Workspaces.MaxContextFileChars,
+            filesRoot, ct).ConfigureAwait(false);
+        return budget.Text;
     }
 
     private string ChatWorkDir(string? workspaceId)
@@ -69,12 +72,17 @@ public sealed class DirectAnswerer(
         return dir;
     }
 
-    private async Task<IReadOnlyList<ResolvedMcpServer>?> ResolveMcpServersAsync(string? workspaceId, CancellationToken ct)
+    private async Task<IReadOnlyList<ResolvedMcpServer>?> ResolveMcpServersAsync(JobCreated job, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(workspaceId) || _workspaces is null)
-            return null;
-        var detail = await _workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false);
-        var names = detail?.Workspace.McpServers;
+        // A list chosen for the turn wins even when empty ([] turns every MCP off); null inherits the workspace.
+        IReadOnlyList<string>? names = job.McpServers;
+        if (names is null)
+        {
+            if (string.IsNullOrWhiteSpace(job.WorkspaceId) || _workspaces is null)
+                return null;
+            var detail = await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false);
+            names = detail?.Workspace.McpServers;
+        }
         if (names is null || names.Count == 0)
             return null;
         var resolved = new List<ResolvedMcpServer>();
@@ -136,7 +144,7 @@ public sealed class DirectAnswerer(
         var taskId = Guid.CreateVersion7().ToString("N");
         var timeout = options.Value.SubtaskTimeoutSeconds;
         var subtask = new Subtask(SubtaskId, "Answer the question", work.Prompt, [], [], "answered", worker.Name);
-        var resolvedMcp = job.Chat ? await ResolveMcpServersAsync(job.WorkspaceId, ct).ConfigureAwait(false) : null;
+        var resolvedMcp = job.Chat ? await ResolveMcpServersAsync(job, ct).ConfigureAwait(false) : null;
         var prompt = SubtaskPrompt.Build(new SubtaskRunRequest(
             jobId, subtask, job.RepoPath, work.Prompt, job.BaseRef, job.BaseCommit, "", [], null, timeout,
             Question: job.Chat ? false : true,
