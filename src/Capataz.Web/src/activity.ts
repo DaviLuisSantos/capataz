@@ -108,11 +108,32 @@ function searchSubject(c: ToolCall): string {
   return target || (scope ? shortWorktreePath(scope) : '');
 }
 
-/** "Lendo src/A.cs" while it runs, "Leu src/A.cs" after. Unknown tools: name and target. Never JSON. */
+/**
+ * Recognises an MCP tool name in the Claude format (`mcp__<server>__<tool>`) and the similar `mcp:<server>:<tool>` and
+ * `mcp/<server>/<tool>`. The tool is made human-readable: `_` and `-` become spaces. Returns `null` for anything else.
+ */
+export function mcpCallInfo(toolName: string | null | undefined): { server: string; tool: string } | null {
+  const name = (toolName ?? '').trim();
+  let rest: string;
+  let sep: string;
+  if (/^mcp__/i.test(name)) { rest = name.slice(5); sep = '__'; }
+  else if (/^mcp:/i.test(name)) { rest = name.slice(4); sep = ':'; }
+  else if (/^mcp\//i.test(name)) { rest = name.slice(4); sep = '/'; }
+  else return null;
+  const at = rest.indexOf(sep);
+  if (at <= 0) return null;
+  const server = rest.slice(0, at).trim();
+  const tool = rest.slice(at + sep.length).trim().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return server && tool ? { server, tool } : null;
+}
+
+/** "Lendo src/A.cs" while it runs, "Leu src/A.cs" after. MCP calls: "[server] tool" and the target. Never JSON. */
 export function callText(c: ToolCall): string {
-  const kind = effectiveKind(c);
   const target = plainText(c.target);
   const description = plainText(c.description);
+  const mcp = mcpCallInfo(c.tool);
+  if (mcp) return [`[${mcp.server}] ${mcp.tool}`, target || description].filter(Boolean).join(' ');
+  const kind = effectiveKind(c);
   if (kind === 'other') return [c.tool, target || description].filter(Boolean).join(' ');
   const verb = VERBS[kind][c.state === 'running' ? 0 : 1];
   let subject: string;

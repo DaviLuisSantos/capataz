@@ -571,12 +571,14 @@ export interface TimelineProps {
   onClearFilter: () => void;
   /** Opens the diff at a file. Leave it out while there is no diff to open: edits are then plain text. */
   onOpenFile?: (file: string) => void;
+  /** In the chat view the code filters (`Edições` and `Testes`) are hidden, keeping `Tudo` and `Falhas`. */
+  chatMode?: boolean;
 }
 
 /** `GET /jobs/{id}/activity` says these two; they show once the store keeps them in `JobData`. */
 interface PageFlags { approximate?: boolean; truncated?: boolean }
 
-export function Timeline({ job, sum, subtaskFilter, onClearFilter, onOpenFile }: TimelineProps) {
+export function Timeline({ job, sum, subtaskFilter, onClearFilter, onOpenFile, chatMode }: TimelineProps) {
   const id = sum.id;
   const d = jobData.value[id] as (JobData & PageFlags) | undefined;
   const detail = activityDetail.value;
@@ -685,7 +687,7 @@ export function Timeline({ job, sum, subtaskFilter, onClearFilter, onOpenFile }:
       </div>
       {view === 'activity' && (
         <div class="tl-filters" role="group" aria-label="Filtrar atividade">
-          {FILTERS.map(([f, label]) => (
+          {FILTERS.filter(([f]) => !chatMode || f === 'all' || f === 'failures').map(([f, label]) => (
             <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>{label}</button>
           ))}
           {d?.approximate && <span class="tl-flag" title="Reconstruído do log bruto do pedido">horários aproximados</span>}
