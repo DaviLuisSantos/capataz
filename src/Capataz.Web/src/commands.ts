@@ -1,3 +1,11 @@
+/** Slash commands that still make sense in a chat: the rest are pipeline (plan, merge, diff, ...). */
+export const CHAT_COMMANDS: ReadonlySet<string> = new Set(['novo', 'separar', 'cancelar', 'corrigir']);
+
+/** The commands to offer in chat mode: only the conversational ones. */
+export function filterChatCommands<T extends { name: string }>(cmds: readonly T[]): T[] {
+  return cmds.filter((c) => CHAT_COMMANDS.has(c.name));
+}
+
 export type ParsedInput =
   | { kind: 'prompt'; text: string }
   | { kind: 'command'; name: string; arg: string }
