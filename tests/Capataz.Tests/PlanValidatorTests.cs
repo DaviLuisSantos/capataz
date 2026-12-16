@@ -196,6 +196,23 @@ public class PlanValidatorTests
         Assert.Contains(r.Errors, e => e.Contains("read-only exploration/reading subtask is not allowed"));
     }
 
+    [Theory]
+    // Leads number their subtasks; "1-explore-files" is one that reached a real plan.
+    [InlineData("1-explore-files", false)]
+    [InlineData("02_read-plan", false)]
+    [InlineData("3.inspect", false)]
+    [InlineData("2-write-tests", true)]
+    [InlineData("2fa-login", true)]
+    [InlineData("2024-export", true)]
+    public void Read_only_id_is_recognized_behind_a_step_number(string id, bool valid)
+    {
+        var r = PlanValidator.Validate(
+            new Plan([new Subtask(id, "Explore PlanValidator and JobRunner", "Look at the code", ["src/Foo.cs"], [], "Understand the current Validate signature", "dsh")]),
+            Workers);
+
+        Assert.Equal(valid, r.IsValid);
+    }
+
     [Fact]
     public void Title_only_read_subtask_with_understood_acceptance_is_rejected()
     {

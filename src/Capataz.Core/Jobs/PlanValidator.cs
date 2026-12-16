@@ -10,6 +10,10 @@ public static partial class PlanValidator
         "explore", "inspect", "analyze", "analyse", "understand", "review-plan"
     };
 
+    // Leads often number their subtask ids ("1-explore-files"); the number says nothing about what the subtask does.
+    [GeneratedRegex(@"^\d+[-_.]+")]
+    private static partial Regex StepNumberPrefix();
+
     [GeneratedRegex(
         @"^(?:read|inspect|explore|analy[sz]e|review|understand|study|ler|inspecionar|explorar|analisar|revisar|entender)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -141,7 +145,7 @@ public static partial class PlanValidator
 
     private static bool IsReadOnlyExplorationSubtask(Subtask s)
     {
-        var id = (s.Id ?? "").Trim().ToLowerInvariant();
+        var id = StepNumberPrefix().Replace((s.Id ?? "").Trim().ToLowerInvariant(), "");
         if (id.Length > 0)
         {
             foreach (var prefix in ReadOnlySubtaskIdPrefixes)
