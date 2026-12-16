@@ -139,6 +139,13 @@ public static class LeadPrompt
             sb.AppendLine();
         }
 
+        // 6c. Repository files explicitly cited in the request (crucial for tool-less REST leads like OpenRouter/Gemini).
+        if (!string.IsNullOrWhiteSpace(request.ReferencedFiles))
+        {
+            sb.AppendLine(request.ReferencedFiles.TrimEnd());
+            sb.AppendLine();
+        }
+
         // 7. The request.
         sb.AppendLine("Job:");
         sb.AppendLine(request.Prompt);

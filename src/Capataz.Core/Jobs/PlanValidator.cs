@@ -1,8 +1,41 @@
+using System.Text.RegularExpressions;
+
 namespace Capataz.Core.Jobs;
 
-public static class PlanValidator
+public static partial class PlanValidator
 {
-    public static PlanValidationResult Validate(Plan? plan, IReadOnlyCollection<string> allowedWorkers)
+    private static readonly HashSet<string> ReadOnlySubtaskIdPrefixes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "read-plan", "read-spec", "read-doc", "read-docs", "read-file", "read-files", "read-repo",
+        "explore", "inspect", "analyze", "analyse", "understand", "review-plan"
+    };
+
+    [GeneratedRegex(
+        @"^(?:read|inspect|explore|analy[sz]e|review|understand|study|ler|inspecionar|explorar|analisar|revisar|entender)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ReadOnlyTitleStart();
+
+    [GeneratedRegex(
+        @"\b(?:implement(?:ar|e)?|add|adicionar|adicione|update|atualizar|atualize|fix|corrigir|corrija|create|criar|crie|edit|editar|edite|refactor|refatorar|refatore|write|escrever|escreva|remove|remover|remova|delete|change|alterar|altere|modify|modificar|build|wire|migrate|migrar)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EditTitleVerb();
+
+    [GeneratedRegex(
+        @"\b(?:understood|read\s+and|requirements\s+identified|plan\s+read|compreendido|entendido|lido)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ReadOnlyAcceptance();
+
+    [GeneratedRegex(
+        @"\b(?:implement(?:e|ar|s|ed|ing)?|cri[ae]r?|create|adicion[ae]r?|add|corrij[ae]|corrigir|fix|build|develop|desenvolv[ea]r?|refactor|refator[ea]r?)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ImplementationPromptVerb();
+
+    [GeneratedRegex(
+        @"\b(?:atualiz[ea]r?|edite?|editar|modifi(?:que|car)|reescrev[ea]r?|revise?|revisar|expanda|expandir|escrev[ea]r?|update|edit|modify|rewrite|revise|expand|append|write)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DocEditVerb();
+
+    public static PlanValidationResult Validate(Plan? plan, IReadOnlyCollection<string> allowedWorkers, string? jobPrompt = null)
     {
         var errors = new List<string>();
         if (plan?.Subtasks is not { Count: > 0 } subtasks)
@@ -29,6 +62,12 @@ public static class PlanValidator
             errors.Add($"The plan is atomic but has {subtasks.Count} subtasks; an atomic (coupled) change must be exactly one subtask listing every file.");
         if (errors.Count > 0)
             return new(false, plan, errors, []);
+
+        if (!string.IsNullOrWhiteSpace(jobPrompt) && ReferencedDocOnlyPlanError(subtasks, jobPrompt) is { } docOnlyError)
+        {
+            errors.Add(docOnlyError);
+            return new(false, plan, errors, []);
+        }
 
         foreach (var s in subtasks)
         {
@@ -92,7 +131,97 @@ public static class PlanValidator
         if (string.IsNullOrWhiteSpace(s.Worker)) errors.Add($"Subtask {label}: worker is empty.");
         else if (!allowedWorkers.Contains(s.Worker, StringComparer.OrdinalIgnoreCase))
             errors.Add($"Subtask {label}: worker '{s.Worker}' is not allowed (allowed: {string.Join(", ", allowedWorkers)}).");
+        if (IsReadOnlyExplorationSubtask(s))
+        {
+            errors.Add(
+                $"Subtask {label}: read-only exploration/reading subtask is not allowed ('{s.Title}'). Every subtask must implement concrete file changes; read referenced files during planning and return implementation subtasks.");
+        }
         return errors;
+    }
+
+    private static bool IsReadOnlyExplorationSubtask(Subtask s)
+    {
+        var id = (s.Id ?? "").Trim().ToLowerInvariant();
+        if (id.Length > 0)
+        {
+            foreach (var prefix in ReadOnlySubtaskIdPrefixes)
+            {
+                if (id == prefix || id.StartsWith(prefix + "-", StringComparison.Ordinal) || id.StartsWith(prefix + "_", StringComparison.Ordinal))
+                    return true;
+            }
+        }
+
+        var title = (s.Title ?? "").Trim();
+        if (title.Length > 0 && ReadOnlyTitleStart().IsMatch(title) && !EditTitleVerb().IsMatch(title))
+        {
+            var acceptance = (s.Acceptance ?? "").Trim();
+            if ((s.Files is not { Count: > 0 }) || (acceptance.Length > 0 && ReadOnlyAcceptance().IsMatch(acceptance)))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static string? ReferencedDocOnlyPlanError(IReadOnlyList<Subtask> subtasks, string jobPrompt)
+    {
+        var referencedDocs = ReferencedFilesReader.ExtractPaths(jobPrompt)
+            .Where(p => p.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+            .Select(NormalizePath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (referencedDocs.Count == 0)
+            return null;
+
+        if (!PromptAsksForImplementation(jobPrompt, referencedDocs))
+            return null;
+
+        var allFiles = new List<string>();
+        foreach (var s in subtasks)
+        {
+            if (s.Files is not { Count: > 0 })
+                return null;
+            foreach (var f in s.Files)
+            {
+                var norm = NormalizePath(f);
+                if (norm.Length > 0)
+                    allFiles.Add(norm);
+            }
+        }
+
+        if (allFiles.Count == 0 || !allFiles.All(referencedDocs.Contains))
+            return null;
+
+        var distinct = allFiles.Distinct(StringComparer.OrdinalIgnoreCase);
+        return $"The plan only targets referenced plan/documentation files ({string.Join(", ", distinct)}) instead of implementation files. Produce subtasks that create or edit the actual source and test files required by the plan.";
+    }
+
+    private static bool PromptAsksForImplementation(string jobPrompt, HashSet<string> referencedDocs)
+    {
+        if (!ImplementationPromptVerb().IsMatch(jobPrompt))
+            return false;
+
+        foreach (Match m in DocEditVerb().Matches(jobPrompt))
+        {
+            var tailStart = m.Index + m.Length;
+            var tailLen = Math.Min(60, jobPrompt.Length - tailStart);
+            if (tailLen <= 0)
+                continue;
+            var window = jobPrompt.Substring(tailStart, tailLen);
+            var stop = window.IndexOfAny(['.', '!', '?', '\n', '\r']);
+            if (stop >= 0)
+                window = window[..stop];
+            var normalizedWindow = window.Replace('\\', '/');
+            foreach (var doc in referencedDocs)
+            {
+                var fileName = Path.GetFileName(doc);
+                if (normalizedWindow.Contains(doc, StringComparison.OrdinalIgnoreCase)
+                    || (!string.IsNullOrEmpty(fileName) && normalizedWindow.Contains(fileName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private static int IndexOf(IReadOnlyList<Subtask> list, string id)

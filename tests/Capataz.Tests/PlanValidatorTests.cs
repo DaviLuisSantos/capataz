@@ -184,4 +184,54 @@ public class PlanValidatorTests
             Assert.Contains(items.GetProperty("required").EnumerateArray(), e => e.GetString() == "decisions");
         }
     }
+
+    [Fact]
+    public void Read_plan_subtask_is_rejected()
+    {
+        var r = PlanValidator.Validate(
+            new Plan([new Subtask("read-plan", "Read plan", "Read docs/projects-chat-ux-implementation-plan.md", ["docs/projects-chat-ux-implementation-plan.md"], [], "Plan read and understood", "dsh")]),
+            Workers);
+
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("read-only exploration/reading subtask is not allowed"));
+    }
+
+    [Fact]
+    public void Title_only_read_subtask_with_understood_acceptance_is_rejected()
+    {
+        var r = PlanValidator.Validate(
+            new Plan([new Subtask("step-1", "Read Phase 4 of docs/plan.md", "Read the plan file", ["docs/plan.md"], [], "Plan read and understood", "dsh")]),
+            Workers);
+
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("read-only exploration/reading subtask is not allowed"));
+    }
+
+    [Fact]
+    public void Plan_targeting_only_referenced_plan_doc_on_implementation_prompt_is_rejected()
+    {
+        var r = PlanValidator.Validate(
+            new Plan([new Subtask("step-1", "Apply Phase 2 notes", "Edit docs/plan.md", ["docs/plan.md"], [], "Updated", "dsh")]),
+            Workers,
+            "Implemente a Fase 2 do plano em docs/plan.md");
+
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("only targets referenced plan/documentation files"));
+    }
+
+    [Fact]
+    public void Doc_update_prompt_and_read_plus_implement_subtask_are_allowed()
+    {
+        var docUpdate = PlanValidator.Validate(
+            new Plan([new Subtask("step-1", "Update section 5", "Add section 5 to docs/plan.md", ["docs/plan.md"], [], "Section 5 present", "dsh")]),
+            Workers,
+            "Atualize docs/plan.md adicionando a seção 5");
+        Assert.True(docUpdate.IsValid);
+
+        var impl = PlanValidator.Validate(
+            new Plan([new Subtask("step-1", "Read config and implement parser", "Implement Parser.cs", ["src/Parser.cs"], [], "Parser tests pass", "dsh")]),
+            Workers,
+            "Implemente o parser seguindo docs/plan.md");
+        Assert.True(impl.IsValid);
+    }
 }

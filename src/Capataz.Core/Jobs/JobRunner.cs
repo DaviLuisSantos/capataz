@@ -303,7 +303,7 @@ public sealed class JobRunner(
             leadPrompt, job.BaseCommit, job.AllowedWorkers, lead.Name, LeadModel(options.Value, lead.Name),
             job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath),
             job.ExecutesPlan);
-        if (await ReusedPlanAsync(jobId, cacheKey, workersTask, ct).ConfigureAwait(false) is { } reused)
+        if (await ReusedPlanAsync(jobId, cacheKey, workersTask, job.Prompt, ct).ConfigureAwait(false) is { } reused)
             return reused;
         var mapTask = RepoMapAsync(job, ct);
         // The lead explores the commit the job starts from, which may differ from what the repository has checked out.
@@ -349,6 +349,7 @@ public sealed class JobRunner(
         var explorerHandoff = job.ExplorerTrial is { Arm: ExplorerTrial.Explorer } trial
             ? await ExploreAsync(jobId, job, checkout.Directory, trial.Worker, repoMap, ct).ConfigureAwait(false)
             : null;
+        var referencedFiles = await ReferencedFilesReader.ReadAsync(checkout.Directory, leadPrompt, ct: ct).ConfigureAwait(false);
 
         // Running out of turns gets one extra attempt per job, told to answer without exploring.
         var replanned = false;
@@ -435,7 +436,8 @@ public sealed class JobRunner(
                         WebResearch: webResearch,
                         ExecutesPlan: job.ExecutesPlan,
                         SimpleWorkers: catalog is null ? null : [.. workers.Where(w => catalog.Get(w).SimpleOnly)],
-                        Complexity: job.Decision?.Complexity),
+                        Complexity: job.Decision?.Complexity,
+                        ReferencedFiles: referencedFiles),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -483,7 +485,7 @@ public sealed class JobRunner(
                 continue;
             }
 
-            var validation = PlanValidator.Validate(result.Plan, workers);
+            var validation = PlanValidator.Validate(result.Plan, workers, job.Prompt);
             if (validation.IsValid && validation.Plan is { } valid)
             {
                 var kept = new List<EarlySubtask>();
@@ -605,7 +607,7 @@ public sealed class JobRunner(
     /// there is none, it no longer validates against the workers or the lookup fails (only logged).
     /// </summary>
     private async Task<Plan?> ReusedPlanAsync(
-        string jobId, string key, Task<(IReadOnlyList<string> Workers, string? Signals)> workersTask, CancellationToken ct)
+        string jobId, string key, Task<(IReadOnlyList<string> Workers, string? Signals)> workersTask, string? jobPrompt, CancellationToken ct)
     {
         var o = options.Value.Lead;
         if (!o.ReusePlans)
@@ -618,7 +620,7 @@ public sealed class JobRunner(
                 return null;
             var (source, sourceJob) = hit;
             var (workers, _) = await workersTask.ConfigureAwait(false);
-            var validation = PlanValidator.Validate(source.Plan, workers);
+            var validation = PlanValidator.Validate(source.Plan, workers, jobPrompt);
             if (!validation.IsValid || validation.Plan is not { } valid)
                 return null;
             await AppendAsync(jobId, JobEventTypes.PlanCreated,

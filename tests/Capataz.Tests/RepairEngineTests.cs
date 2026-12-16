@@ -780,4 +780,40 @@ public class RepairEngineTests : IAsyncLifetime
             return run(workingDirectory, cancellationToken);
         }
     }
+
+    [Fact]
+    public async Task No_changes_repair_rejects_trivial_html_comment_diff_and_resets_branch()
+    {
+        var seedPath = Path.Combine(_data.Path, "seed-doc");
+        await _worktrees.CreateBranchWorktreeAsync(_repo.Path, seedPath, Branch, await _worktrees.ResolveCommitAsync(_repo.Path, Branch) ?? _repo.InitialCommit);
+        await File.WriteAllTextAsync(Path.Combine(seedPath, "plan.md"), "# Plan\n");
+        await _worktrees.CommitAllAsync(seedPath, "add plan doc");
+        await _worktrees.RemoveWorktreeAsync(_repo.Path, seedPath);
+
+        var before = await _worktrees.ResolveCommitAsync(_repo.Path, Branch);
+        var commentWorker = new StubWorker("commenter", async (dir, ct) =>
+        {
+            var doc = Path.Combine(dir, "plan.md");
+            var existing = await File.ReadAllTextAsync(doc, ct);
+            await File.WriteAllTextAsync(doc, "\uFEFF<!-- Phase 2 Plan Reviewed -->\n" + existing, ct);
+            return new WorkerResult(0, null, "reviewed", TimedOut: false, Cancelled: false, TimeSpan.Zero);
+        });
+        var noopEscalation = new StubWorker("claude", (_, _) =>
+            Task.FromResult(new WorkerResult(0, null, "no changes", TimedOut: false, Cancelled: false, TimeSpan.Zero)));
+
+        var engine = Engine(commentWorker, noopEscalation);
+        var request = new RepairRequest(
+            "job-trivial", "s1", RepairKind.SubtaskNoChanges, _repo.Path, Branch, "Implement the plan", "commenter", "",
+            [], [], [], null);
+
+        var outcome = await engine.RepairAsync(request, null, CancellationToken.None);
+
+        Assert.False(outcome.Succeeded);
+        Assert.Equal(before, await _worktrees.ResolveCommitAsync(_repo.Path, Branch));
+        var events = await _store.ReadJobAsync("job-trivial");
+        var finished = events.First(e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>();
+        Assert.False(finished.Succeeded);
+        Assert.Contains("trivial no-op diff", finished.Reason);
+        await AssertNoWorktreesLeftAsync();
+    }
 }

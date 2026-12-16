@@ -649,6 +649,15 @@ public sealed class RepairEngine(
                     syncedFiles = sync.SyncedFiles;
                 }
                 commit = committed.Commit;
+                if (request.Kind == RepairKind.SubtaskNoChanges && before is not null)
+                {
+                    var repairDiff = await worktrees.DiffAsync(worktree, before, commit, ct).ConfigureAwait(false);
+                    if (TrivialDiffGuard.IsTrivialCommentOnlyDiff(repairDiff))
+                    {
+                        await worktrees.ResetHardAsync(worktree, before, ct).ConfigureAwait(false);
+                        return new AttemptResult(null, tokens, cost, quota, [], "trivial no-op diff (comment/whitespace only)");
+                    }
+                }
             }
 
             if (string.IsNullOrWhiteSpace(request.VerifyCommand))

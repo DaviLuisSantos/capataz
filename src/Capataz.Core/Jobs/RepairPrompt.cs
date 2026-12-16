@@ -63,6 +63,7 @@ public static class RepairPrompt
             sb.AppendLine();
             sb.AppendLine("## Problem");
             sb.AppendLine("The previous attempt produced no file changes. Make the edits the task requires.");
+            sb.AppendLine("Do not add placeholder or review comments (such as <!-- ... -->) just to create a diff. If the task is read-only or has no concrete edits to make, leave the files untouched.");
         }
 
         if (!string.IsNullOrWhiteSpace(request.VerifyCommand))

@@ -32,7 +32,8 @@ public sealed record LeadRequest(
     IReadOnlyList<string>? SimpleWorkers = null /* the allowed workers that are WorkerEntry.SimpleOnly */,
     string? Effort = null,
     string? ProjectContext = null,
-    string? Complexity = null /* one of Complexities; null when the router gave none */);
+    string? Complexity = null /* one of Complexities; null when the router gave none */,
+    string? ReferencedFiles = null);
 
 /// <summary>
 /// A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why. <see cref="HitMaxTurns"/>:
