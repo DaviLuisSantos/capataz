@@ -26,7 +26,9 @@ public sealed class DeepSeekBalance : IWorkerBalance
     private readonly TimeProvider _time;
     private readonly Func<string, string?> _environment;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private (BalanceState State, DateTimeOffset Until)? _cached;
+    private (Reading Reading, DateTimeOffset Until)? _cached;
+
+    private sealed record Reading(BalanceState State, IReadOnlyList<UsageAmount>? Amounts);
 
     public DeepSeekBalance(DshOptions options, HttpClient? http = null, TimeProvider? time = null,
         Func<string, string?>? environment = null)
@@ -39,24 +41,36 @@ public sealed class DeepSeekBalance : IWorkerBalance
 
     public async Task<BalanceState> CheckAsync(string worker, CancellationToken ct)
     {
-        if (!_options.CheckBalance || !string.Equals(worker, "dsh", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(worker, "dsh", StringComparison.OrdinalIgnoreCase))
             return BalanceState.Unknown;
-        if (_environment(_options.ApiKeyVariable) is not { Length: > 0 } key)
-            return BalanceState.Unknown;
+        return (await GetReadingAsync(ct).ConfigureAwait(false))?.State ?? BalanceState.Unknown;
+    }
+
+    /// <summary>
+    /// One amount per currency, from the same reading and cache as <see cref="CheckAsync"/>. Null when there is no
+    /// reading: check turned off, no key, or a failed call.
+    /// </summary>
+    public async Task<IReadOnlyList<UsageAmount>?> AmountsAsync(CancellationToken ct) =>
+        (await GetReadingAsync(ct).ConfigureAwait(false))?.Amounts;
+
+    private async Task<Reading?> GetReadingAsync(CancellationToken ct)
+    {
+        if (!_options.CheckBalance || _environment(_options.ApiKeyVariable) is not { Length: > 0 } key)
+            return null;
 
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             var now = _time.GetUtcNow();
             if (_cached is { } c && c.Until > now)
-                return c.State;
+                return c.Reading;
 
-            var state = await ReadAsync(key, ct).ConfigureAwait(false);
+            var reading = await ReadAsync(key, ct).ConfigureAwait(false);
             var keep = TimeSpan.FromSeconds(Math.Max(1, _options.BalanceCacheSeconds));
-            if (state == BalanceState.Unknown && keep > TimeSpan.FromMinutes(1))
+            if (reading.State == BalanceState.Unknown && keep > TimeSpan.FromMinutes(1))
                 keep = TimeSpan.FromMinutes(1);
-            _cached = (state, now + keep);
-            return state;
+            _cached = (reading, now + keep);
+            return reading;
         }
         finally
         {
@@ -64,7 +78,7 @@ public sealed class DeepSeekBalance : IWorkerBalance
         }
     }
 
-    private async Task<BalanceState> ReadAsync(string key, CancellationToken ct)
+    private async Task<Reading> ReadAsync(string key, CancellationToken ct)
     {
         try
         {
@@ -76,15 +90,47 @@ public sealed class DeepSeekBalance : IWorkerBalance
             using var response = await _http.SendAsync(request, timeout.Token).ConfigureAwait(false);
             // 402 is the provider's own "no balance"; any other failure says nothing about the account.
             if ((int)response.StatusCode == 402)
-                return BalanceState.Empty;
+                return new Reading(BalanceState.Empty, null);
             if (!response.IsSuccessStatusCode)
-                return BalanceState.Unknown;
+                return new Reading(BalanceState.Unknown, null);
             var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-            return Parse(body, _options.MinBalance);
+            var amounts = ParseAmounts(body);
+            return new Reading(Parse(body, _options.MinBalance), amounts.Count > 0 ? amounts : null);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
-            return BalanceState.Unknown;
+            return new Reading(BalanceState.Unknown, null);
+        }
+    }
+
+    /// <summary>The total held in each currency; empty when the body is invalid or holds no readable total.</summary>
+    public static IReadOnlyList<UsageAmount> ParseAmounts(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("balance_infos", out var infos) || infos.ValueKind != JsonValueKind.Array)
+                return [];
+
+            var amounts = new List<UsageAmount>();
+            foreach (var info in infos.EnumerateArray())
+            {
+                if (info.ValueKind != JsonValueKind.Object ||
+                    !info.TryGetProperty("total_balance", out var t) || Amount(t) is not { } total)
+                    continue;
+                var currency = info.TryGetProperty("currency", out var c) && c.ValueKind == JsonValueKind.String
+                    ? c.GetString()!.Trim().ToUpperInvariant()
+                    : "";
+                if (amounts.All(a => a.Currency != currency))
+                    amounts.Add(new UsageAmount("Saldo", total, currency));
+            }
+            return amounts;
+        }
+        catch (JsonException)
+        {
+            return [];
         }
     }
 

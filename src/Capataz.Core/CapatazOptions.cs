@@ -206,6 +206,9 @@ public sealed class CapatazOptions
 
     public BudgetOptions Budget { get; set; } = new();
 
+    /// <summary>Usage icons and user-defined usage meters.</summary>
+    public UsageOptions Usage { get; set; } = new();
+
     public GoldenOptions Golden { get; set; } = new();
 
     public DependencySyncOptions DependencySync { get; set; } = new();
@@ -1015,6 +1018,79 @@ public sealed class BudgetOptions
 }
 
 /// <summary>The golden set (<c>capataz golden</c>): fixed real tasks run now and then to catch quality regressions.</summary>
+/// <summary>Settings of the usage display.</summary>
+public sealed class UsageOptions
+{
+    /// <summary>User-defined usage meters, by name.</summary>
+    public Dictionary<string, UsageMeterOptions> Meters { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>A user-defined usage meter, read from an HTTP endpoint or a command.</summary>
+public sealed class UsageMeterOptions
+{
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Display name; null uses the dictionary key.</summary>
+    public string? Name { get; set; }
+
+    /// <summary>Short label; null uses the first 8 characters of the name.</summary>
+    public string? Short { get; set; }
+
+    /// <summary>Icon color as "#rrggbb"; anything else counts as "#8a8f98".</summary>
+    public string? Color { get; set; }
+
+    /// <summary>"http" or "command".</summary>
+    public string Source { get; set; } = "http";
+
+    /// <summary>Endpoint read when <see cref="Source"/> is "http".</summary>
+    public string? Url { get; set; }
+
+    /// <summary>Name of the environment variable that holds the API key.</summary>
+    public string? ApiKeyVariable { get; set; }
+
+    /// <summary>Request header that carries the key.</summary>
+    public string KeyHeader { get; set; } = "Authorization";
+
+    /// <summary>Text placed before the key in the header value.</summary>
+    public string KeyPrefix { get; set; } = "Bearer ";
+
+    /// <summary>JSON path of the used percentage, 0 to 100.</summary>
+    public string? UsedPercentPath { get; set; }
+
+    /// <summary>JSON path of the amount used.</summary>
+    public string? UsedPath { get; set; }
+
+    /// <summary>JSON path of the limit.</summary>
+    public string? LimitPath { get; set; }
+
+    /// <summary>Fixed limit, used when <see cref="LimitPath"/> gives nothing.</summary>
+    public decimal? Limit { get; set; }
+
+    /// <summary>JSON path of the remaining amount.</summary>
+    public string? RemainingPath { get; set; }
+
+    /// <summary>JSON path of the reset time: ISO 8601, or Unix seconds or milliseconds.</summary>
+    public string? ResetsAtPath { get; set; }
+
+    /// <summary>Label of the usage window; null shows "Uso".</summary>
+    public string? WindowLabel { get; set; }
+
+    /// <summary>ISO currency code, or "" for a plain number.</summary>
+    public string Currency { get; set; } = "";
+
+    /// <summary>Program run when <see cref="Source"/> is "command".</summary>
+    public string? Executable { get; set; }
+
+    /// <summary>Arguments passed to <see cref="Executable"/>.</summary>
+    public List<string> Arguments { get; set; } = [];
+
+    /// <summary>Seconds between reads; below 60 counts as 60.</summary>
+    public int RefreshSeconds { get; set; } = 300;
+
+    /// <summary>Timeout of one read in seconds, clamped to 1..120.</summary>
+    public int TimeoutSeconds { get; set; } = 30;
+}
+
 public sealed class GoldenOptions
 {
     /// <summary>Approval drop (in percentage points, against the previous run) from which <c>golden report</c> alerts.</summary>

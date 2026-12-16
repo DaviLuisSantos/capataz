@@ -205,8 +205,26 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<TimeProvider>(),
                 sp.GetService<CodexAppServerClient>());
         });
-        services.AddSingleton<IWorkerBalance>(sp =>
+        // One instance: the worker check and the usage icons share its cached reading.
+        services.AddSingleton(sp =>
             new DeepSeekBalance(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, time: sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IWorkerBalance>(sp => sp.GetRequiredService<DeepSeekBalance>());
+        // Singletons: both keep the cache of their background readings.
+        services.AddSingleton(sp => new UsageMeters(
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Usage, sp.GetRequiredService<DataPaths>().Root,
+            sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(sp =>
+        {
+            var openRouter = sp.GetService<IOpenRouterClient>() as OpenRouterClient;
+            var deepSeek = sp.GetRequiredService<DeepSeekBalance>();
+            return new UsageCatalog(
+                sp.GetRequiredService<IOptions<CapatazOptions>>().Value, sp.GetRequiredService<IWorkerCatalog>(),
+                sp.GetRequiredService<ClaudeUsageReader>(), sp.GetRequiredService<CodexUsageReader>(),
+                sp.GetRequiredService<AntigravityUsageReader>(), sp.GetRequiredService<IFreeQuotaTracker>(),
+                sp.GetRequiredService<IBudgetGuard>(), sp.GetRequiredService<UsageMeters>(),
+                async ct => openRouter is null ? null : await openRouter.GetKeyUsageAsync(ct).ConfigureAwait(false),
+                deepSeek.AmountsAsync, sp.GetRequiredService<TimeProvider>());
+        });
         services.AddSingleton<IWorker>(sp =>
             new DshWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, sp.GetRequiredService<TimeProvider>(),
                 sp.GetRequiredService<IWorkerBalance>()));

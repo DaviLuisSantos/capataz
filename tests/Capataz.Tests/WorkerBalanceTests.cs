@@ -95,6 +95,47 @@ public class WorkerBalanceTests
         Assert.Equal(0, handler.Calls);
     }
 
+    private const string TwoCurrencies =
+        """{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"12.30"},{"currency":"USD","total_balance":"3.50"}]}""";
+
+    [Fact]
+    public void ParseAmounts_reads_one_amount_per_currency() =>
+        Assert.Equal([new UsageAmount("Saldo", 12.30m, "CNY"), new UsageAmount("Saldo", 3.50m, "USD")],
+            DeepSeekBalance.ParseAmounts(TwoCurrencies));
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("""{"is_available":true}""")]
+    [InlineData("""{"balance_infos":[{"currency":"USD","total_balance":"abc"}]}""")]
+    public void ParseAmounts_of_an_invalid_body_is_empty(string body) =>
+        Assert.Empty(DeepSeekBalance.ParseAmounts(body));
+
+    [Fact]
+    public async Task Check_and_amounts_share_one_call()
+    {
+        var handler = new Handler(HttpStatusCode.OK, TwoCurrencies);
+        var balance = Balance(handler);
+
+        Assert.Equal(BalanceState.Available, await balance.CheckAsync("dsh", CancellationToken.None));
+        var amounts = await balance.AmountsAsync(CancellationToken.None);
+
+        Assert.Equal(["CNY", "USD"], amounts!.Select(a => a.Currency));
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Amounts_are_null_without_key_when_off_or_on_failure()
+    {
+        var handler = new Handler(HttpStatusCode.OK, TwoCurrencies);
+
+        Assert.Null(await Balance(handler, key: null).AmountsAsync(CancellationToken.None));
+        Assert.Null(await Balance(handler, new DshOptions { CheckBalance = false }).AmountsAsync(CancellationToken.None));
+        Assert.Equal(0, handler.Calls);
+        Assert.Null(await Balance(new Handler(HttpStatusCode.InternalServerError, TwoCurrencies)).AmountsAsync(CancellationToken.None));
+        Assert.Null(await Balance(new Handler(HttpStatusCode.OK, "not json")).AmountsAsync(CancellationToken.None));
+    }
+
     [Fact]
     public async Task The_catalog_never_offers_a_worker_whose_account_is_empty()
     {

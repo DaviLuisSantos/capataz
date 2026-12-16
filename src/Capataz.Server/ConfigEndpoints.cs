@@ -360,14 +360,14 @@ public static class ConfigEndpoints
 
     // ---- access ----
 
-    private static bool IsLocal(HttpContext context) =>
+    internal static bool IsLocal(HttpContext context) =>
         context.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote);
 
     /// <summary>
     /// A request a browser marks as coming from another site (<c>Sec-Fetch-Site</c> other than same-origin or none). The POSTs
     /// without a body carry no content type to force a preflight, so a page on another site could otherwise trigger them.
     /// </summary>
-    private static bool IsCrossSite(HttpContext context)
+    internal static bool IsCrossSite(HttpContext context)
     {
         if (!context.Request.Headers.TryGetValue("Sec-Fetch-Site", out var values) || values.Count == 0)
             return false;
