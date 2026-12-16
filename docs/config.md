@@ -70,3 +70,97 @@ free pool when subscriptions approach their reserve. Free workers are tracked in
 | `Capataz:Gemini:FreeLimits` | object | Per-model free-tier limits: `RequestsPerMinute`, `TokensPerMinute`, `RequestsPerDay`. |
 | `Capataz:OpenRouter:DailyFreeLimit` | int | Daily free-request allowance for the OpenRouter account (1,000 RPD on a free account). |
 | `Capataz:OpenRouter:SyncKeyEndpoint` | bool | Sync used/remaining quota from the OpenRouter `/key` endpoint. |
+
+## Usage meters
+
+A usage meter shows the usage or balance of any other provider as an icon in the sidebar and a row in the statistics
+screen. It only displays: it never runs tasks and never changes routing. Meters live under `Capataz:Usage:Meters:<name>`
+(use `[a-z0-9-]` for the name; the entry id is `meter-<name>`). Create them in Settings > "Limites e cotas" >
+"Medidores próprios" (the "Testar" button reads once without saving) or in your machine configuration file.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Enabled` | `true` | `false` hides the meter and stops reading it. |
+| `Name` | the key | Display name. |
+| `Short` | first 8 characters of the name | Label under the icon. |
+| `Color` | `#8a8f98` | Icon color, `#rrggbb`. |
+| `Source` | `http` | `http` or `command`. |
+| `Url` | | `http` only. GET address; must be `https`, or `http` on loopback. Redirects are not followed, body up to 1 MB. |
+| `ApiKeyVariable` | | `http` only. Name of the environment variable that holds the key (never the key itself). If set and the variable is missing, no request is made. Empty sends no key. |
+| `KeyHeader` | `Authorization` | `http` only. Header that carries the key. |
+| `KeyPrefix` | `Bearer ` | `http` only. Text before the key in the header. |
+| `UsedPercentPath` | | `http` only. Field with the used percentage, 0 to 100. |
+| `UsedPath` | | `http` only. Field with the amount used. |
+| `LimitPath` | | `http` only. Field with the limit. |
+| `Limit` | | `http` only. Fixed limit, used when `LimitPath` gives nothing. |
+| `RemainingPath` | | `http` only. Field with the amount remaining. |
+| `ResetsAtPath` | | `http` only. Field with the reset time: ISO 8601, or Unix seconds or milliseconds. |
+| `WindowLabel` | `Uso` | `http` only. Label of the percentage window. |
+| `Currency` | empty | `http` only. ISO code of the balance (`USD`, `CNY`); empty shows a plain number. |
+| `Executable` | | `command` only. Program to run. |
+| `Arguments` | `[]` | `command` only. Its arguments, one per item (no shell parsing). |
+| `RefreshSeconds` | `300` | Seconds between reads; values below 60 count as 60. |
+| `TimeoutSeconds` | `30` | Time limit of one read, clamped to 1..120. |
+
+A field path is a list of segments separated by dots; a number is an array index (`balance_infos.0.total_balance`). Values
+may be JSON numbers or numeric strings (`"3.50"`). The percentage is computed from the first that works:
+`UsedPercentPath`; used and limit; remaining and limit; used and remaining (limit = their sum). Without a valid limit,
+the remaining value is shown as balance "Saldo", else the used value as "Gasto". If no field is found, or the server
+does not answer 2xx, the meter shows an error.
+
+API example, for a response like `{ "data": { "usage": 12.4, "limit": 50 } }` (shows 24.8% used):
+
+```json
+{
+  "Capataz": {
+    "Usage": {
+      "Meters": {
+        "example-api": {
+          "Name": "Example API",
+          "Short": "Example",
+          "Color": "#2f855a",
+          "Source": "http",
+          "Url": "https://api.example.com/v1/usage",
+          "ApiKeyVariable": "EXAMPLE_API_KEY",
+          "UsedPath": "data.usage",
+          "LimitPath": "data.limit",
+          "WindowLabel": "Month"
+        }
+      }
+    }
+  }
+}
+```
+
+Command example (the program runs without a model or shell):
+
+```json
+{
+  "Capataz": {
+    "Usage": {
+      "Meters": {
+        "example-cli": {
+          "Name": "Example CLI",
+          "Source": "command",
+          "Executable": "node",
+          "Arguments": ["C:/tools/my-usage.mjs"],
+          "RefreshSeconds": 600
+        }
+      }
+    }
+  }
+}
+```
+
+The command must exit with code 0 and print one JSON object to stdout (up to 1 MB); a non-zero exit or a timeout is an
+error. Every field is optional, but at least one of `windows`, `balance` or `error` must be present:
+
+```json
+{
+  "windows": [{ "label": "Semana", "usedPercent": 42, "resetsAt": "2026-12-20T00:00:00Z" }],
+  "balance": { "amount": 3.5, "currency": "USD" },
+  "error": null
+}
+```
+
+A failed read keeps the previous windows and balance and shows the error.

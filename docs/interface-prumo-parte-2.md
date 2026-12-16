@@ -86,6 +86,7 @@ Conferência no app, por quem conduz: igual à parte 1 (`dev.html`; servidor com
 
 ## T2
 - O que: histórico de cota conforme o contrato. Testes: sem eventos, uma janela, quatro janelas, buracos maiores que a tolerância, fuso e troca de horário, duas fontes, `scope`.
+- Nota: os anéis agora vêm de `GET /usage` e de `W/usageIcons.ts`; `UsageEntry.Id` identifica a fonte na tela.
 - Arquivos: `C/Budget/QuotaHistory.cs`, `V/StatsEndpoints.cs`, `V/ServiceCollectionExtensions.cs`, `T/QuotaHistoryTests.cs`
 - Depende de: nada
 - Pronto quando: os testes passam e nenhuma leitura nova de cota é disparada.
@@ -135,6 +136,7 @@ Conferência no app, por quem conduz: igual à parte 1 (`dev.html`; servidor com
 
 ## T9
 - O que: comparação com o normal. Anéis e cartões mostram a marca e "12 pontos acima do normal" só com `enough`; sem base, texto "ainda sem histórico suficiente" em Estatísticas e nada nos anéis. Estatísticas em duas abas: "Cotas agora" e o mês, com o conteúdo de hoje. Referências: `Uso.png`, `Mes.png`.
+- Nota: os anéis agora vêm de `GET /usage` e de `W/usageIcons.ts`; `UsageEntry.Id` identifica a fonte na tela.
 - Arquivos: `W/Quotas.tsx`, `W/Stats.tsx`, `W/quotaHistory.ts`, `W/quotaHistory.test.ts`, `W/css/quotas.css`
 - Depende de: T2
 - Pronto quando: falha ou demora do endpoint não muda os anéis.

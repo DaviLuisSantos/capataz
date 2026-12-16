@@ -477,16 +477,19 @@ The server answers only to the hosts `127.0.0.1`, `localhost` and `[::1]` (421 o
 
 New routes: `GET /health`, `GET /jobs?limit=`, `GET /stats?from=&to=`, `GET /stats/advisor?from=&to=`, `GET /budget`, `POST /admin/stop`.
 
-**Subscription usage.** The sidebar shows the limits of the Claude and Codex subscriptions, with an alert from 75%
-used. Claude's 5-hour and weekly limits are served by `GET /claude/usage`: the server reads them with
-`claude -p "/usage"` (no model call), caches the answer for a minute and, if the call ever reaches a model, stops asking
-until the next restart. Codex's windows are served by `GET /codex/usage`, in the same format
-(`{ windows, fetchedAt, error }`; `kind` is `primary` or `secondary` and `resetsText` is the window length): the server
-reads them from `codex app-server` (`account/rateLimits/read`, no model call) and caches them for a minute. A failed
-read keeps the last windows and reports `error`. DSH has no quota. Antigravity has none either: Capataz no longer runs
-`agy usage` (Google does not support that for third-party apps on consumer plans), so there is no
-`GET /antigravity/usage`, no Antigravity card in the sidebar, and Antigravity usage never feeds quota pacing, worker
-exclusion or the admission queue.
+**Subscription usage.** `GET /usage` returns one entry per usage source: Claude, Codex, Antigravity (one per model
+group), the Gemini free tier, OpenRouter, DeepSeek, your own usage meters and monthly spending. It never waits for a
+network or process read: it returns the last reading (`checking: true` before the first one) and refreshes in the
+background; a source that fails reports `error`. The sidebar draws those entries as icons, with an alert from 75% used.
+In Settings, "Limites e cotas" > "Ícones de uso" sets each icon to automatic, always or never and changes the order
+(stored in this browser only); the statistics screen keeps listing everything. Other providers can be shown with
+usage meters (an HTTP endpoint or a command), see [docs/config.md](docs/config.md#usage-meters).
+
+The subscription routes remain: `GET /claude/usage` (`claude -p "/usage"`, no model call), `GET /codex/usage`
+(`codex app-server`, `account/rateLimits/read`, no model call) and `GET /antigravity/usage` (`agy usage --json`, no
+model call), all in the same format (`{ windows, fetchedAt, error }`) and cached for a minute. If the Claude call ever
+reaches a model, the server stops asking until the next restart. A failed read keeps the last windows and reports
+`error`. DSH has no subscription quota; its DeepSeek balance appears in `GET /usage`.
 
 **Web UI endpoints.** The screen remembers folders and per-project commands in `<DataDirectory>/ui-state.json`
 (never in your repository).
@@ -986,7 +989,7 @@ Usage and cost come from the event log. The period defaults to the current month
 | `capataz golden init\|run\|report` | `POST /golden/init`, `GET /golden`, `GET /golden/report` | Golden set (see "Golden set") |
 | `capataz review <id> <verdict> [--note T]` | `POST /jobs/{id}/review` | Records a person's check of an approved job (`job.reviewed`) |
 | `capataz budget` | `GET /budget` | Money for the month, subscription equivalent and Claude calls for the day and the week, with the limits |
-| (Web UI sidebar) | `GET /claude/usage`, `GET /codex/usage` | Subscription quotas |
+| (Web UI sidebar) | `GET /usage` | Subscription quotas |
 
 `D` is a `yyyy-MM-dd` date. A cancelled repair attempt also counts in the totals: it writes `repair.finished`
 with `succeeded: false`, `reason: "cancelled"` and the partial tokens and cost known so far.
