@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildGroup, callText, checkRuns, decisiveCheck, effectiveKind, failuresLabel, settleCalls, upsertCalls } from './activity';
+import { buildGroup, callText, checkRuns, decisiveCheck, effectiveKind, failuresLabel, mcpCallInfo, settleCalls, upsertCalls } from './activity';
 import type { JobEvent, LogLine, ToolCall } from './types';
 
 let n = 0;
@@ -48,13 +48,45 @@ describe('callText', () => {
   });
 
   it('shows name and target of an unknown tool, never JSON (rule 7)', () => {
-    expect(callText(call({ tool: 'mcp__foo__bar', kind: 'other', target: 'abc' }))).toBe('mcp__foo__bar abc');
-    expect(callText(call({ tool: 'mcp__foo__bar', kind: 'other', target: '{"a":1}' }))).toBe('mcp__foo__bar');
-    expect(callText(call({ tool: 'mcp__foo__bar', kind: 'other', target: null, description: 'does a thing' }))).toBe('mcp__foo__bar does a thing');
+    expect(callText(call({ tool: 'MysteryTool', kind: 'other', target: 'abc' }))).toBe('MysteryTool abc');
+    expect(callText(call({ tool: 'MysteryTool', kind: 'other', target: '{"a":1}' }))).toBe('MysteryTool');
+    expect(callText(call({ tool: 'MysteryTool', kind: 'other', target: null, description: 'does a thing' }))).toBe('MysteryTool does a thing');
+  });
+
+  it('formats MCP calls as "[server] tool" in every format, never JSON', () => {
+    expect(callText(call({ tool: 'mcp__vault__buscar_nota', kind: 'other', target: 'abc' }))).toBe('[vault] buscar nota abc');
+    expect(callText(call({ tool: 'mcp:vault:buscar-nota', kind: 'other', target: 'abc' }))).toBe('[vault] buscar nota abc');
+    expect(callText(call({ tool: 'mcp/vault/buscar_nota', kind: 'other', target: 'abc' }))).toBe('[vault] buscar nota abc');
+    expect(callText(call({ tool: 'mcp__vault__buscar_nota', kind: 'other', target: '{"a":1}' }))).toBe('[vault] buscar nota');
+    expect(callText(call({ tool: 'mcp__vault__buscar_nota', kind: 'other', target: null, description: 'busca uma nota' })))
+      .toBe('[vault] buscar nota busca uma nota');
   });
 
   it('shows the search scope', () => {
     expect(callText(call({ tool: 'Grep', kind: 'search', target: 'TODO', scope: 'src' }))).toBe('Buscou TODO em src');
+  });
+});
+
+describe('mcpCallInfo', () => {
+  it('parses the three MCP formats', () => {
+    expect(mcpCallInfo('mcp__vault__buscar_nota')).toEqual({ server: 'vault', tool: 'buscar nota' });
+    expect(mcpCallInfo('mcp:vault:buscar_nota')).toEqual({ server: 'vault', tool: 'buscar nota' });
+    expect(mcpCallInfo('mcp/vault/buscar_nota')).toEqual({ server: 'vault', tool: 'buscar nota' });
+  });
+
+  it('turns underscores and hyphens of the tool into spaces', () => {
+    expect(mcpCallInfo('mcp__vault__buscar-nota_rapida')).toEqual({ server: 'vault', tool: 'buscar nota rapida' });
+  });
+
+  it('returns null for names that are not MCP or are incomplete', () => {
+    expect(mcpCallInfo(null)).toBeNull();
+    expect(mcpCallInfo(undefined)).toBeNull();
+    expect(mcpCallInfo('')).toBeNull();
+    expect(mcpCallInfo('Read')).toBeNull();
+    expect(mcpCallInfo('mcp__vault')).toBeNull();
+    expect(mcpCallInfo('mcp__vault__')).toBeNull();
+    expect(mcpCallInfo('mcp:vault')).toBeNull();
+    expect(mcpCallInfo('mcp/')).toBeNull();
   });
 });
 
