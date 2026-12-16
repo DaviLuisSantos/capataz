@@ -265,6 +265,57 @@ public class WorkspaceStoreTests
     }
 
     [Fact]
+    public async Task Update_context_item_changes_label_value_pinned_and_sort_order()
+    {
+        var tempFile = CreateTempDbFile();
+        SqliteWorkspaceStore? store = null;
+        try
+        {
+            store = await CreateStoreAsync(tempFile);
+            var ws = await store.CreateAsync(new WorkspaceUpsert("Test"));
+
+            var note = await store.AddContextItemAsync(ws.Workspace.Id, new WorkspaceContextItemCreate(
+                WorkspaceContextKinds.Note, "Old note", "Old value", Pinned: false, SortOrder: 1));
+            var repo = await store.AddContextItemAsync(ws.Workspace.Id, new WorkspaceContextItemCreate(
+                WorkspaceContextKinds.RepoPath, "Repo", "src/main.cs", Pinned: false, SortOrder: 2));
+            Assert.NotNull(note);
+            Assert.NotNull(repo);
+
+            var updated = await store.UpdateContextItemAsync(ws.Workspace.Id, note.Id,
+                new WorkspaceContextItemPatch(Label: "New note", Value: "New value", Pinned: true, SortOrder: 7));
+            Assert.NotNull(updated);
+            Assert.Equal("New note", updated.Label);
+            Assert.Equal("New value", updated.Value);
+            Assert.True(updated.Pinned);
+            Assert.Equal(7, updated.SortOrder);
+
+            // Persisted, and the pinned item now sorts first.
+            var detail = await store.GetAsync(ws.Workspace.Id);
+            Assert.NotNull(detail);
+            Assert.Equal("New note", detail.ContextItems[0].Label);
+            Assert.Equal("Repo", detail.ContextItems[1].Label);
+
+            // Omitted patch fields are unchanged; value is ignored for non-note items.
+            var repoUpdated = await store.UpdateContextItemAsync(ws.Workspace.Id, repo.Id,
+                new WorkspaceContextItemPatch(Value: "ignored"));
+            Assert.NotNull(repoUpdated);
+            Assert.Equal("Repo", repoUpdated.Label);
+            Assert.Equal("src/main.cs", repoUpdated.Value);
+            Assert.False(repoUpdated.Pinned);
+            Assert.Equal(2, repoUpdated.SortOrder);
+
+            // Unknown item returns null.
+            Assert.Null(await store.UpdateContextItemAsync(ws.Workspace.Id, "missing", new WorkspaceContextItemPatch(Label: "x")));
+        }
+        finally
+        {
+            if (store is not null) await store.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
     public async Task Delete_workspace_preserves_threads_with_null_workspace()
     {
         var tempFile = CreateTempDbFile();
