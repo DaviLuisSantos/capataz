@@ -351,3 +351,8 @@ export function describeEvent(e: JobEvent): LogLine | null {
     default: return null;
   }
 }
+
+/** Whether the server accepts running this request again in place (mirrors JobService.IsResumable). */
+export function canContinue(j: { status: string; failureKind?: string | null; escalatedTo?: string | null }): boolean {
+  return j.status === 'cancelled' || (j.status === 'failed' && !j.escalatedTo && j.failureKind !== 'budget_exceeded');
+}

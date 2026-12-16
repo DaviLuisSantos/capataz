@@ -439,14 +439,14 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     private async Task<List<TaskEvent>> JobEventsAsync(string jobId) =>
         (await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(jobId)).Where(e => e.TaskId == jobId).ToList();
 
-    private async Task<string> InterruptedJobAsync(string repo, string commit, string reason = "interrupted")
+    private async Task<string> InterruptedJobAsync(string repo, string commit, string reason = "interrupted", string? kind = null)
     {
         var store = _factory.Services.GetRequiredService<IEventStore>();
         var jobId = Guid.CreateVersion7().ToString("N");
         var scope = new EventScope(jobId, null);
         await store.AppendAsync(jobId, JobEventTypes.JobCreated,
             new JobCreated(repo, "Build the thing", PassingBuild, null, ["fake-a", "fake-b"], "HEAD", commit, false), scope);
-        await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, []), scope);
+        await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, [], kind), scope);
         return jobId;
     }
 
@@ -470,10 +470,10 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
-    public async Task Only_an_interrupted_job_can_be_resumed()
+    public async Task A_job_over_its_budget_or_unknown_is_not_resumed()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        var failed = await InterruptedJobAsync(repo.Path, repo.InitialCommit, reason: "needs_human");
+        var failed = await InterruptedJobAsync(repo.Path, repo.InitialCommit, reason: "over budget", kind: "budget_exceeded");
 
         Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsync($"/jobs/{failed}/resume", null)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/jobs/nope/resume", null)).StatusCode);

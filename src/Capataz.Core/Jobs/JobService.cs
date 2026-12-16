@@ -1319,20 +1319,17 @@ public sealed class JobService(
     }
 
     /// <summary>
-    /// A job that can run again: the server stopped it ("interrupted"), the user cancelled it, a worker ran out of
-    /// credit, or it ended needing a human.
+    /// A job that can run again: cancelled, or failed for any reason except going over its budget or having been
+    /// replaced by the job it escalated to.
     /// </summary>
     private static bool IsResumable(JobState state) =>
         state.Status == JobStatus.Cancelled
         || (state.Status == JobStatus.Failed
-            && (state.Reason?.StartsWith("interrupted", StringComparison.Ordinal) == true
-                || state.FailureKind is JobRunner.NeedsHuman or WorkerFailures.OutOfCredit
-                // Jobs whose subtask needed a human were recorded without the kind before it was passed on.
-                || (state.FailureKind is null
-                    && state.Reason?.Contains($" failed: {JobScheduler.NeedsHuman};", StringComparison.Ordinal) == true)));
+            && state.EscalatedTo is null
+            && state.FailureKind != JobScheduler.BudgetExceeded);
 
     /// <summary>
-    /// Runs again, in the same job, a job that was interrupted, cancelled, ran out of credit or needs a human: the saved
+    /// Runs again, in the same job, a job that was cancelled or failed (see <see cref="IsResumable"/>): the saved
     /// plan is reused (with the workers swapped when it was approved) and subtasks whose branch still holds their commit
     /// are kept. Anything else starts over; its leftover branches are deleted first.
     /// </summary>
@@ -1347,7 +1344,7 @@ public sealed class JobService(
         var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
         if (!IsResumable(state))
             return new JobResumeResult(JobResumeStatus.NotResumable, [],
-                "Only a job that was interrupted, cancelled, ran out of credit or needs a human can be resumed.");
+                "Only a job that was cancelled or failed, without going over its budget or being replanned, can be resumed.");
         if (CreatedEvent(events) is not { } createdEvent)
             return new JobResumeResult(JobResumeStatus.NotResumable, [],
                 "The job ended while it was being prepared; create it again.");
