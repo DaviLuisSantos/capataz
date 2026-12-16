@@ -4,12 +4,20 @@ import {
   CMDS, activeProject, checkPending, checkRemote, drafts, ensureProject, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList,
   workers, type QueuedPrompt,
 } from './store';
-import { parseInput } from './commands';
+import { filterChatCommands, parseInput } from './commands';
 import { workspaces, threadMetaMap, openWorkspaceHub } from './workspaces';
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
 import { Icon, MenuPill, startPointerResize } from './ui';
 
 const REMOTE_DEBOUNCE_MS = 30_000;
+
+/** Common model names per worker, offered as shortcuts in the chat composer; any other name can be typed. */
+const MODEL_SUGGESTIONS: Record<string, string[]> = {
+  claude: ['haiku', 'sonnet', 'opus'],
+  codex: ['gpt-6-luna', 'gpt-5.6-terra'],
+  deepseek: ['deepseek-flash', 'deepseek-v4-pro'],
+  gemini: ['gemini-4-hydrogen', 'gemini-4-carbon'],
+};
 
 interface Props {
   k: string;
@@ -46,9 +54,15 @@ export function Composer({
   const [slashOff, setSlashOff] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [manualH, setManualH] = useState<number | null>(null);
+  const [customModel, setCustomModel] = useState(false);
+
+  const draft = isDraft(k) ? drafts.value[k] : null;
+  // Chat is decided by the thread, the workspace draft mode or an explicit option, consistently with Pane.
+  const isChat = options.chat === true || thread?.last.chat === true || draft?.defaultMode === 'chat';
+  const cmds = isChat ? filterChatCommands(CMDS) : [...CMDS];
 
   const m = /^\/([^\s]*)$/.exec(value);
-  const items = m && !slashOff ? CMDS.filter((c) => c.name.startsWith(m[1].toLowerCase())) : [];
+  const items = m && !slashOff ? cmds.filter((c) => c.name.startsWith(m[1].toLowerCase())) : [];
   const open = items.length > 0;
   const cur = Math.min(idx, Math.max(0, items.length - 1));
 
@@ -93,10 +107,11 @@ export function Composer({
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); onSubmit(); }
   };
 
-  const draft = isDraft(k) ? drafts.value[k] : null;
   // A draft started from a project (workspace) shows that project's folder only, never the active one.
   const projectPath = thread ? thread.last.repoPath : draft?.workspaceId ? draft.projectPath ?? undefined : draft?.projectPath ?? activeProject.value;
   const info = projectInfo(projectPath);
+  const wsId = thread ? threadMetaMap.value[thread.rootId]?.workspaceId ?? null : draft?.workspaceId ?? null;
+  const workspace = wsId ? workspaces.value.find((w) => w.workspace.id === wsId)?.workspace ?? null : null;
 
   // Checked when the folder is chosen and when the text gets focus; sending never waits for it.
   const [remote, setRemote] = useState<{ path: string; behind: RemoteBehind | null } | null>(null);
@@ -115,11 +130,17 @@ export function Composer({
   useEffect(() => askRemote(), [projectPath]);
   // An answer for a folder that is no longer selected is ignored.
   const behind = remote && remote.path === projectPath ? remote.behind : null;
-  const isChat = thread ? thread.last.chat === true : draft?.defaultMode === 'chat';
   const pendingCount = pending && pending.path === projectPath && mode !== 'read' && !isChat ? pending.count : 0;
 
   let placeholder = 'Diga o que você quer que seja feito. Enter envia, / mostra os comandos';
-  if (live) placeholder = 'Pedido rodando: escreva a próxima mensagem para enfileirar ao terminar, ou /cancelar';
+  if (isChat) {
+    placeholder = live
+      ? 'Pedido rodando: escreva a próxima mensagem para enfileirar ao terminar, ou /cancelar'
+      : thread
+        ? 'Continue a conversa: escreva a próxima mensagem. Enter envia, / mostra os comandos'
+        : 'Pergunte ou converse com o projeto. Enter envia, / mostra os comandos';
+  }
+  else if (live) placeholder = 'Pedido rodando: escreva a próxima mensagem para enfileirar ao terminar, ou /cancelar';
   else if (thread && liveSummary(thread.last).status === 'planned') placeholder = 'Plano pronto: clique em "Executar plano", use /executar ou escreva aqui para ajustar o plano';
   else if (thread) placeholder = 'Continue esta sessão: peça o próximo ajuste. Enter envia, / mostra os comandos';
 
@@ -140,7 +161,29 @@ export function Composer({
     : 'O Capataz escolhe o executor';
   const raceBlocked = mode === 'read' || plan === 'plan-only' || plan === 'plan';
   const optionsOn = !!options.race || !!options.reproTest || !!options.model?.trim() || !!options.effort;
-  const willQueue = live && !!value.trim() && parseInput(value, CMDS.map((c) => c.name)).kind === 'prompt';
+  const willQueue = live && !!value.trim() && parseInput(value, cmds.map((c) => c.name)).kind === 'prompt';
+
+  const modelSuggestionList = Array.from(new Set([
+    ...(workspace?.defaultModel ? [workspace.defaultModel] : []),
+    ...(worker !== 'auto'
+      ? MODEL_SUGGESTIONS[worker] ?? []
+      : workerList.flatMap((w) => MODEL_SUGGESTIONS[w.name] ?? [])),
+    ...(options.model?.trim() ? [options.model.trim()] : []),
+  ]));
+  const modelOptions = [
+    { value: '', label: 'modelo: auto' },
+    ...modelSuggestionList.map((name) => ({ value: name, label: name })),
+    { value: '__custom', label: 'outro modelo…' },
+  ];
+  const mcpServers = workspace?.mcpServers ?? [];
+  const showModeToggle = !thread && !!draft?.workspaceId && !!workspace?.repoPath;
+  const draftMode: 'chat' | 'code' = draft?.defaultMode === 'chat' ? 'chat' : 'code';
+  const setDraftMode = (next: 'chat' | 'code') => {
+    const cur = drafts.value[k];
+    if (cur) drafts.value = { ...drafts.value, [k]: { ...cur, defaultMode: next } };
+    // Chat has no plan or read/change choice: do not let a stale pick leak into the next message.
+    if (next === 'chat') { onMode('auto'); onPlan('auto'); }
+  };
 
   return (
     <div class="composer-wrap">
@@ -203,7 +246,6 @@ export function Composer({
             }
             return <span class="pill" title=""><Icon name="folder" size={13} /></span>;
           })() : (() => {
-            const draft = isDraft(k) ? drafts.value[k] : null;
             const selectedVal = draft?.workspaceId ? `workspace:${draft.workspaceId}` : (projectPath ?? '');
             return (
             <MenuPill label="Projeto desta sessão" value={selectedVal} placeholder="Escolher projeto…"
@@ -248,18 +290,60 @@ export function Composer({
               }} />
             );
           })()}
-          <Choice label="Modo do pedido" value={mode} onChange={onMode}
-            title={mode === 'read' ? 'Só responde, sem alterar arquivos' : mode === 'change' ? 'O pedido altera arquivos' : 'O Capataz decide se o pedido só lê ou altera'}
-            options={[['auto', 'modo: auto', 'O Capataz decide se só lê ou altera'], ['read', 'só leitura', 'Sem alterar arquivos'], ['change', 'alterar', 'O pedido altera arquivos']]} />
-          <Choice<PlanChoice> label="Plano" value={mode === 'read' ? 'auto' : plan} onChange={onPlan} disabled={mode === 'read'}
-            title={mode === 'read' ? 'Leitura não usa essa escolha' : plan === 'plan-only' ? 'O Claude monta um plano e aguarda sua aprovação antes de executar' : plan === 'plan' ? 'O Claude monta um plano e já executa em seguida' : plan === 'direct' ? 'Execução direta, sem plano (mais barato)' : 'O Capataz decide se há plano'}
-            options={[['auto', 'plano: auto', 'O Capataz decide se há plano'], ['plan-only', 'só planejar', 'Aguarda sua aprovação antes de executar'], ['plan', 'planejar e executar', 'Monta o plano e já executa em seguida'], ['direct', 'sem plano', 'Execução direta, sem plano (mais barato)']]} />
+          {showModeToggle && (
+            <div class="wc-seg" role="radiogroup" aria-label="Modo do projeto">
+              <button type="button" role="radio" aria-checked={draftMode === 'chat'}
+                class={`wc-seg-btn${draftMode === 'chat' ? ' sel' : ''}`}
+                title="Conversa com o projeto, sem alterar o repositório" onClick={() => setDraftMode('chat')}>Chat</button>
+              <button type="button" role="radio" aria-checked={draftMode === 'code'}
+                class={`wc-seg-btn${draftMode === 'code' ? ' sel' : ''}`}
+                title="Trabalho de código em branches separadas" onClick={() => setDraftMode('code')}>Code</button>
+            </div>
+          )}
+          {!isChat && (
+            <Choice label="Modo do pedido" value={mode} onChange={onMode}
+              title={mode === 'read' ? 'Só responde, sem alterar arquivos' : mode === 'change' ? 'O pedido altera arquivos' : 'O Capataz decide se o pedido só lê ou altera'}
+              options={[['auto', 'modo: auto', 'O Capataz decide se só lê ou altera'], ['read', 'só leitura', 'Sem alterar arquivos'], ['change', 'alterar', 'O pedido altera arquivos']]} />
+          )}
+          {!isChat && (
+            <Choice<PlanChoice> label="Plano" value={mode === 'read' ? 'auto' : plan} onChange={onPlan} disabled={mode === 'read'}
+              title={mode === 'read' ? 'Leitura não usa essa escolha' : plan === 'plan-only' ? 'O Claude monta um plano e aguarda sua aprovação antes de executar' : plan === 'plan' ? 'O Claude monta um plano e já executa em seguida' : plan === 'direct' ? 'Execução direta, sem plano (mais barato)' : 'O Capataz decide se há plano'}
+              options={[['auto', 'plano: auto', 'O Capataz decide se há plano'], ['plan-only', 'só planejar', 'Aguarda sua aprovação antes de executar'], ['plan', 'planejar e executar', 'Monta o plano e já executa em seguida'], ['direct', 'sem plano', 'Execução direta, sem plano (mais barato)']]} />
+          )}
           <Choice<WorkerChoice> label="Executor" value={worker} onChange={onWorker}
             title={workerTitle}
             options={workerOpts} />
-          {mode !== 'read' && info && !info.testCommand && info.isRepo && <span class="composer-hint" title="Sem comando de teste: o pedido termina sem verificação">sem testes</span>}
-          {info && !info.isRepo && <span class="pill bad">não é um repositório git</span>}
-          {onOptions && (
+          {isChat && onOptions && (
+            <MenuPill label="Modelo" value={options.model?.trim() ?? ''}
+              className={options.model?.trim() ? 'on' : undefined}
+              title="Modelo do worker (vazio: o Capataz escolhe)"
+              options={modelOptions}
+              onChange={(v) => {
+                if (v === '__custom') { setCustomModel(true); return; }
+                setCustomModel(false);
+                onOptions({ model: v || undefined });
+              }} />
+          )}
+          {isChat && onOptions && customModel && (
+            <input class={`pill select${options.model?.trim() ? ' on' : ''}`} aria-label="Modelo personalizado"
+              placeholder="modelo…" spellcheck={false} size={14} value={options.model ?? ''}
+              title="Escreva o nome do modelo" onInput={(e) => onOptions({ model: e.currentTarget.value })} />
+          )}
+          {isChat && onOptions && (
+            <Choice<string> label="Esforço" value={options.effort || 'auto'} onChange={(v) => onOptions({ effort: v === 'auto' ? undefined : v })}
+              title="Esforço de raciocínio do modelo"
+              options={[['auto', 'esforço: auto'], ['low', 'baixo'], ['medium', 'médio'], ['high', 'alto'], ['xhigh', 'muito alto']]} />
+          )}
+          {isChat && mcpServers.map((name) => (
+            <button type="button" key={name} class="pill select"
+              title={`Servidores MCP do projeto: ${mcpServers.join(', ')}`}
+              onClick={() => wsId && openWorkspaceHub(wsId)}>
+              <Icon name="wrench" size={12} /> {name}
+            </button>
+          ))}
+          {!isChat && mode !== 'read' && info && !info.testCommand && info.isRepo && <span class="composer-hint" title="Sem comando de teste: o pedido termina sem verificação">sem testes</span>}
+          {!isChat && info && !info.isRepo && <span class="pill bad">não é um repositório git</span>}
+          {!isChat && onOptions && (
             <button type="button" class={`pill select${optionsOn ? ' on' : ''}`} aria-expanded={moreOpen}
               title="Corrida entre famílias de modelo, teste de reprodução, modelo e esforço"
               onClick={() => setMoreOpen(!moreOpen)}>
@@ -274,7 +358,7 @@ export function Composer({
             <Icon name={willQueue ? 'clock' : 'send'} size={16} />
           </button>
         </div>
-        {onOptions && moreOpen && (
+        {!isChat && onOptions && moreOpen && (
           <div class="composer-row" role="group" aria-label="Opções do pedido">
             <MenuPill label="Corrida entre modelos" disabled={raceBlocked || !!options.model?.trim()}
               className={options.race ? 'on' : undefined}
