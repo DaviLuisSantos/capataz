@@ -462,7 +462,7 @@ The Web UI is served at `/` from files embedded in the exe: projects (with searc
 groups) and their sessions in the sidebar, open sessions as tabs, flexible workspace layouts (`Foco`, `Split`,
 `Spotlight`, and `Grid` up to 6 panes side by side via Shift-click or the grid button), a live **Quadro** (`#/quadro`),
 a `Ctrl+K` command palette, side-by-side/unified diff review with syntax highlighting, queued follow-up prompts,
-theme selector (`Dracula`, `Slate`, `Claro`), and live plan/subtask/diff/merge/resume controls. Groups are saved in `ui-state.json`
+themes (see "Interface" below), and live plan/subtask/diff/merge/resume controls. Groups are saved in `ui-state.json`
 under the data directory (`GET`/`PUT /ui/groups`). It is written in Preact + TypeScript in
 `src/Capataz.Web` and **the built files are committed** in `src/Capataz.Server/wwwroot` (fixed names `app.js`,
 `app.css`), so building the exe needs no Node. To change the UI: `cd src/Capataz.Web && npm install --include=dev`,
@@ -556,6 +556,19 @@ imediatamente, sem esperar o fim de uma sessão.
 - **Pane header**: badge do projeto (abre Hub) + aviso "Movida de X" quando aplicável
 - **Composer `/separar`**: bifurca a sessão atual criando nova com resumo de contexto (`POST /threads/{rootId}/split`)
 - **CommandPalette (`Ctrl+K`)**: Novo projeto, Abrir projeto…, Mover sessão atual para projeto…, Separar sessão atual
+
+### Interface
+
+- **Sessão única**: conversa e código acontecem na mesma sessão. A pasta fica no topo do painel e pode ser escolhida,
+  trocada ou tirada; a troca vale na próxima mensagem e só é aceita sem entrega pendente (faça o merge ou descarte antes).
+  Sem pasta, a sessão é só conversa.
+- **Lista de sessões**: por estado (Sua vez, Rodando, Fixadas, Recentes) ou por projeto.
+- **Modos** (menu no composer): `Auto`, `Só conversar`, `Alterar`, `Só planejar`, `Planejar e executar`, `Sem plano`.
+  `Só conversar` é uma trava e continua ligado depois do envio; os demais modos de turno voltam a `Auto`.
+- **Atalhos**: `Ctrl+K` paleta de comandos; `Ctrl+B` recolhe ou mostra a lista de sessões; `Ctrl+.` mostra só a conversa
+  (e volta).
+- **Temas** (Configurações, Aparência): Prumo (padrão), Cal (claro), Planta, Slate, Dracula ou Meu tema (seis cores,
+  com importação e exportação em JSON). Também dá para trocar as fontes, o tamanho do texto (12 a 18) e a densidade.
 
 **CLI (`capataz` / `capataz mcp`):**
 - `capataz workspaces create|list|get|update|delete|context|instructions`
@@ -1127,7 +1140,7 @@ icon and a global hotkey. It is not a second interface: the window is WebView2 s
 - **Window, theme & shortcuts.** Closing sends it to the tray; "Sair" (or `capataz-desktop --quit`) quits. One
   instance per user: a second start brings the running one to front. Window geometry (position, size, maximized state,
   zoom) is persisted in `%LOCALAPPDATA%\Capataz\desktop\window.json` and validated against connected monitors on restore.
-  The form background, splash and native title bar follow the Web UI theme (`dracula`, `slate`, `light`). Native
+  The form background, splash and native title bar follow the Web UI theme (presets or your own colors). Native
   shortcuts: `Ctrl+0` / `Ctrl++` / `Ctrl+-` (zoom), `F5` (reload), `Esc` or `Ctrl+W` (hide to tray), `F12` (DevTools
   when enabled). Taskbar progress reflects running/attention state, the taskbar jump list exposes new task, focus needs
   and quit, and dropping a folder on the window opens it as the project. Links to other sites open in the default

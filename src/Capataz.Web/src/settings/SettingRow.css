@@ -19,12 +19,12 @@
 
 .set-field-label {
   display: flex; align-items: center; gap: 7px; min-width: 0;
-  font-size: 13px; color: var(--fg); overflow-wrap: anywhere;
+  font-size: calc(var(--k, 1) * 13px); color: var(--fg); overflow-wrap: anywhere;
 }
 .set-field-label > span:first-child { min-width: 0; }
 .set-dot.set-field-dot { width: 6px; height: 6px; background: var(--purple); }
 .set-dot.set-field-dot.warn { background: var(--orange); }
-.set-row-text .set-field-crumb { font-size: 11px; color: var(--muted); }
+.set-row-text .set-field-crumb { font-size: calc(var(--k, 1) * 11px); color: var(--muted); }
 .set-row-text p.set-field-note { color: var(--fg-2); }
 .set-row-text p.set-field-error { color: var(--orange); }
 
@@ -35,7 +35,7 @@
 .set-menu { grid-area: menu; position: relative; display: flex; justify-content: center; }
 .set-menu-btn {
   width: 28px; height: 28px; align-items: center; justify-content: center;
-  font-size: 16px; line-height: 1; opacity: 0; transition: opacity 120ms ease;
+  font-size: calc(var(--k, 1) * 16px); line-height: 1; opacity: 0; transition: opacity 120ms ease;
 }
 .set-field:hover .set-menu-btn,
 .set-field:focus-within .set-menu-btn,
@@ -51,15 +51,15 @@
 }
 .set-menu-panel.up { top: auto; bottom: calc(100% + 4px); }
 .set-menu-key { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.set-menu-key code { min-width: 0; font-size: 11px; color: var(--fg-2); overflow-wrap: anywhere; }
-.set-menu-key .btn { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+.set-menu-key code { min-width: 0; font-size: calc(var(--k, 1) * 11px); color: var(--fg-2); overflow-wrap: anywhere; }
+.set-menu-key .btn { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: calc(var(--k, 1) * 12px); }
 .set-menu-info {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 0; font-size: 12px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 0; font-size: calc(var(--k, 1) * 12px);
 }
 .set-menu-info dt { color: var(--muted); }
 .set-menu-info dd { margin: 0; color: var(--fg); overflow-wrap: anywhere; max-height: 96px; overflow-y: auto; }
 .set-menu-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.set-menu-actions .btn { font-size: 12px; }
+.set-menu-actions .btn { font-size: calc(var(--k, 1) * 12px); }
 
 @media (hover: none) {
   .set-menu-btn { opacity: 1; }

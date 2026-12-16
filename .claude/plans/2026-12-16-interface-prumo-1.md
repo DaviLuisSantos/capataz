@@ -150,7 +150,7 @@ Chaves: `planned, running, running3, approved, unverified, partial, stepLimited,
 - [x] Onda 2: T11 ✓, T12 ✓, T13 ✓, T14 ✓, T15 ✓ | verificação: `W && S` | correções: 0
 - [x] Onda 3: T16 ✓, T17 ✓, T18 ✓ | verificação: `W` | correções: 0
 - [x] Onda 4: T19 ✓ | verificação: `W && S` | correções: 0
-- [ ] Onda 5: T20 | verificação: `W && S` e a conferência no app (abaixo) | correções: 0
+- [x] Onda 5: T20 ✓ | verificação: `W && S` e a conferência no app (abaixo) | correções: 0
 
 Conferência no app, por quem conduz:
 - Ao fim das ondas 1 a 5, abrir `dev.html` com `npm --prefix src/Capataz.Web run dev` e olhar os finais nos temas Prumo e Cal.
@@ -336,3 +336,21 @@ Conferência no app, por quem conduz:
 - Depende de: T11 a T19
 - Pronto quando: a conferência no app passa, ou o que faltar está listado.
 - modelo: sonnet | esforço: medium
+
+## Resultado
+Status: concluído
+Turnos: 22 de 40
+Correções por onda: Onda 0: 0, Onda 1: 1, Onda 2: 0, Onda 3: 0, Onda 4: 0, Onda 5: 0
+Tarefas que precisaram de correção: T6 (sonnet/high): efeito do tema assumia `style.setProperty` e quebrava `workspaces.test.ts`
+Tarefas bloqueadas: nenhuma
+Fora das listas das tarefas, incorporado por quem conduziu: `deferred` em `summaryOf` (achado da T7); csproj de testes compila `DesktopTheme.cs` (T15).
+
+Não conferido no app (servidor temporário, sem sessões e sem enviar pedidos): pedido real de ponta a ponta, menu e arraste de sessão com sessões reais, divisão em painéis, fila de envio, moldura do Desktop. Os finais foram vistos por amostragem no `dev.html`.
+
+Ficou em aberto:
+- Pergunta que passa pelo scheduler (ex.: após entrega não integrada) segue sem MCP.
+- O MCP do Capataz exige `repoPath` mesmo com `continuesFrom`: cliente que mande outra pasta agora troca a pasta ou recebe o erro de entrega pendente.
+- `--onvez` pode ficar abaixo de 4,5 em tema personalizado com `vez` cinza médio.
+- "Sem pasta" em rascunho tira também o projeto, porque o servidor herda a pasta do workspace.
+- Componente `Pipeline` em `job/Activity.tsx` ficou sem uso.
+- Ícone do provedor nas linhas do fio não foi feito.

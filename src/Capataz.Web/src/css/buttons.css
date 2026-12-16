@@ -1,5 +1,5 @@
 /* ---------- botões ---------- */
-.btn { font-size: 12px; padding: 6px 12px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+.btn { font-size: calc(var(--k, 1) * 12px); padding: 6px 12px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
 .btn:not(:disabled):hover { background: var(--line); }
 .btn-sm { padding: 4px 10px; }
 .btn-primary { background: var(--purple); border-color: var(--purple); color: var(--on-accent); font-weight: 600; }

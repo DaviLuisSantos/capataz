@@ -15,7 +15,7 @@
 .tab-state.s-run { color: var(--run); }
 .tab-state.s-ok { color: var(--ok); }
 .tab-state.s-bad { color: var(--bad); }
-.tab-proj { font: 10px var(--fm); color: var(--i2); background: var(--g3); border-radius: var(--r-sm); padding: 1px 5px; flex: none; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-proj { font: calc(var(--k, 1) * 10px) var(--fm); color: var(--i2); background: var(--g3); border-radius: var(--r-sm); padding: 1px 5px; flex: none; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-act { background: none; border: 0; color: var(--i3); padding: 4px; border-radius: var(--r-sm); display: inline-flex; flex: none; opacity: .55; }
 .tab:hover .tab-act, .tab-act:focus-visible, .tab.on .tab-act { opacity: 1; }
@@ -36,10 +36,10 @@
 .month-value { font-weight: 600; font-variant-numeric: tabular-nums; }
 .month-label { color: var(--i3); }
 .quota-summary-pill.warn .month-label, .quota-summary-pill.bad .month-label { color: inherit; }
-.month-budget { display: grid; grid-template-columns: auto auto; column-gap: 6px; row-gap: 3px; align-items: baseline; font-size: 11px; color: var(--muted); white-space: nowrap; }
-.month-budget .mono { font-size: 11px; color: var(--green); }
+.month-budget { display: grid; grid-template-columns: auto auto; column-gap: 6px; row-gap: 3px; align-items: baseline; font-size: calc(var(--k, 1) * 11px); color: var(--muted); white-space: nowrap; }
+.month-budget .mono { font-size: calc(var(--k, 1) * 11px); color: var(--green); }
 .month-budget .bar { grid-column: 1 / -1; height: 3px; }
-.chip { font: 10px var(--fm); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--fg-2); white-space: nowrap; }
+.chip { font: calc(var(--k, 1) * 10px) var(--fm); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--fg-2); white-space: nowrap; }
 .chip.t-ok { border-color: var(--green); } .chip.t-run { border-color: var(--cyan); } .chip.t-bad { border-color: var(--red); }
 .chip.t-warn { border-color: var(--orange); } .chip.t-info { border-color: var(--purple); } .chip.t-muted { color: var(--muted); }
 

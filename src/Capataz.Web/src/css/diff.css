@@ -2,7 +2,7 @@
 .modal-back.diff-back { z-index: 40; padding: 14px; }
 .modal.diffmodal { width: min(1400px, 96vw); height: min(900px, 90vh); max-width: none; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 .diff-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--bg-2); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.diff-title { flex: 1; min-width: 160px; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-title { flex: 1; min-width: 160px; font-size: calc(var(--k, 1) * 13px); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diff-body { flex: 1; display: flex; min-height: 0; }
 .panel-msg { padding: 24px; color: var(--fg-2); }
 .diff-sidebar { width: 268px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg-2); min-height: 0; }
@@ -13,17 +13,17 @@
 .diff-select-bar { display: none; padding: 8px; border-bottom: 1px solid var(--line); background: var(--bg-2); }
 .diff-files { flex: 1; overflow-y: auto; padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; }
 .diff-dir-group { display: flex; flex-direction: column; gap: 2px; }
-.diff-dir { font-size: 10px; color: var(--muted); padding: 4px 6px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.diff-file { display: flex; justify-content: space-between; gap: 8px; width: 100%; background: none; border: 0; border-radius: var(--r-sm); padding: 5px 8px; text-align: left; font: 12px var(--fm); color: var(--fg-2); }
+.diff-dir { font-size: calc(var(--k, 1) * 10px); color: var(--muted); padding: 4px 6px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-file { display: flex; justify-content: space-between; gap: 8px; width: 100%; background: none; border: 0; border-radius: var(--r-sm); padding: 5px 8px; text-align: left; font: calc(var(--k, 1) * 12px) var(--fm); color: var(--fg-2); }
 .diff-file:hover { background: var(--bg); }
 .diff-file.sel { background: var(--line); color: var(--fg); }
 .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nums { display: inline-flex; gap: 6px; flex: none; font-variant-numeric: tabular-nums; }
 .add-n { color: var(--green); } .del-n { color: var(--red); }
 .diff-main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; background: var(--bg-3); }
-.diff-file-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 14px; background: var(--bg-2); border-bottom: 1px solid var(--line); font-size: 12px; }
+.diff-file-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 14px; background: var(--bg-2); border-bottom: 1px solid var(--line); font-size: calc(var(--k, 1) * 12px); }
 .diff-file-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
-.diff-code { flex: 1; margin: 0; padding: 8px 0; overflow: auto; font: 12px/1.6 var(--fm); background: var(--bg-3); }
+.diff-code { flex: 1; margin: 0; padding: 8px 0; overflow: auto; font: calc(var(--k, 1) * 12px)/1.6 var(--fm); background: var(--bg-3); }
 .dl { display: flex; align-items: stretch; padding: 0 12px 0 0; white-space: pre; min-width: max-content; }
 .dl.add, .sbs-cell.add { background: var(--addbg); }
 .dl.del, .sbs-cell.del { background: var(--delbg); }

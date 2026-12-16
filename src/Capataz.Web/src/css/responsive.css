@@ -1,12 +1,12 @@
 /* ---------- telas estreitas ---------- */
 @media (max-width: 960px) {
-  .app, .app.side-collapsed { grid-template-columns: 0 5px minmax(0, 1fr); }
+  .app, .app.side-collapsed { grid-template-columns: 0 0 minmax(0, 1fr); }
   .app.side-collapsed .side { padding: 18px 12px 12px; border-right: 1px solid var(--bg-3); opacity: 1; pointer-events: auto; visibility: visible; }
   .side { position: fixed; inset: 0 auto 0 0; width: var(--side-w); max-width: 86vw; z-index: 30; transform: translateX(-102%); transition: transform .16s; }
   .side.open { transform: none; box-shadow: var(--sh); }
-  .scrim { display: block; position: fixed; inset: 0; background: color-mix(in srgb, var(--g0) 60%, transparent); z-index: 20; }
+  .scrim { display: block; position: fixed; inset: 0; background: rgb(0 0 0 / .45); z-index: 20; }
   .menu-btn { display: inline-flex; align-items: center; }
-  .side-resizer { display: block; }
+  .side-resizer { display: none; }
   .side-toggle, .layout-switch, .resizer { display: none; }
   .panes, .panes.mode-split:not(.has-max):not(.n1), .panes.mode-spotlight:not(.has-max):not(.n1), .panes.mode-grid:not(.has-max):not(.n1) { display: flex; }
   .panes:not(.n1) .pane:not(.focus) { display: none; }
@@ -19,3 +19,66 @@
   .pane-body:has(.decisions-drawer) .pane-scroll, .pane-body:has(.ctx-drawer) .pane-scroll { flex: 1 1 0; }
 }
 
+
+/* ---------- visible focus where the control drops its own outline ---------- */
+.field:focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
+.search-box:focus-within, .palette-input-row:focus-within { border-color: var(--run); box-shadow: 0 0 0 1px var(--run); }
+.search-box .field:focus-visible { outline: none; }
+.srow-menu [role='menuitem']:focus-visible { outline: 2px solid var(--run); outline-offset: -2px; }
+
+/* ---------- phone width: no sideways scroll, one panel at a time ---------- */
+@media (max-width: 640px) {
+  .app { height: 100dvh; }
+  .main { overflow-x: clip; }
+  .month-label { display: none; }
+  .meters { padding: 0 4px; gap: 4px; }
+  .tab { min-width: 88px; }
+  .pane-head { flex-wrap: wrap; }
+  .panes { padding: 6px; gap: 6px; }
+  .modal-back { padding: 8px; }
+  .modal { max-width: 100%; max-height: calc(100dvh - 16px); overflow-y: auto; }
+  .composer-row { align-items: flex-end; }
+  .composer .pill { max-width: 100%; }
+  .board-inner, .stats-inner { padding: 12px; }
+  .board-filters .field { min-width: 0; flex: 1 1 140px; }
+  .hub-search, .hub-knowledge-form .field, .hub-knowledge-form .field:nth-of-type(2) { min-width: 0; }
+  .cfg-secret-inline .field, .cfg-kv-row .field { min-width: 0; }
+  .cfg-two-col { grid-template-columns: minmax(0, 1fr); }
+  .set-page { padding: 16px 12px 96px; }
+  .picker-foot kbd { display: none; }
+}
+@container pane (max-width: 520px) {
+  .decisions-drawer, .ctx-drawer { width: 100%; min-width: 0; max-width: none; }
+}
+
+/* ---------- touch: 44px targets ---------- */
+@media (pointer: coarse), (max-width: 640px) {
+  .btn, .pill.select, .send, .act-btn, .link-btn, .menu-opt, .slash-item, .picker-item,
+  .new-btn, .side-modes-switch button, .sgroup-head, .srow-main, .srow-sub, .srow-menu [role='menuitem'], .ptree-main,
+  .sys-row, .sys-switch, .tab-new, .quota-summary-pill, .zen-btn, button.plan-bar-header, .plan-bar-item,
+  button.th-head, .tl-seg button, .tl-filters button, .tl-group-head, .tl-check-head, .diff-file,
+  .hub-tab, .cfg-seg-btn, .wc-seg-btn, .decision-pill,
+  .set-nav-item, .set-nav-back, .set-more, .ap-select, select.field, input.field { min-height: 44px; }
+  .icon-btn, .tab-act, .menu-btn, .side-toggle, .side-screen, .sys-btn, .zen-toggle, .rail-btn, .set-menu-btn, .srow-fold {
+    min-width: 44px; min-height: 44px; align-items: center; justify-content: center;
+  }
+  .tabbar { height: auto; min-height: 44px; }
+  .side-screens { flex-wrap: wrap; }
+  .set-row.set-field { grid-template-columns: minmax(0, 1fr) auto 44px; }
+  .set-row.set-field-wide { grid-template-columns: minmax(0, 1fr) 44px; }
+  .set-row.set-prov-row { grid-template-columns: minmax(0, 1fr) 44px 16px; }
+  .cfg-switch { position: relative; }
+  .cfg-switch::after { content: ''; position: absolute; inset: -12px -4px; }
+  .wc-check, .wc-mcp-item, .ctx-mcp-item, .hub-checkbox, .hub-radio, .cfg-check { min-height: 44px; }
+}
+@media (max-width: 760px) and (pointer: coarse), (max-width: 640px) {
+  .set-row.set-field { grid-template-columns: minmax(0, 1fr) 44px; }
+}
+
+/* ---------- reduced motion, for whatever does not handle it on its own ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important; scroll-behavior: auto !important;
+  }
+}
