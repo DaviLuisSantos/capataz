@@ -446,6 +446,24 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
           </span>
         </div>
         <p><button type="button" class="btn btn-sm" onClick={() => openWorkspaceHub(wsId)}>Abrir contexto do projeto</button></p>
+        {!!workspace?.starterPrompts?.length && (
+          <div class="project-recent">
+            <p class="muted">Frases prontas</p>
+            <div class="empty-chips" style={{ flexWrap: 'wrap' }}>
+              {workspace.starterPrompts.map((s, i) => (
+                <button type="button" key={i} class="btn btn-sm" title={s.prompt}
+                  onClick={() => {
+                    // Fills the message, never sends; what was already written stays.
+                    const cur = getDraftText(k).replace(/\s+$/, '');
+                    setDraftText(k, cur ? `${cur}\n\n${s.prompt}` : s.prompt);
+                    document.getElementById(`ta-${k}`)?.focus();
+                  }}>
+                  {s.title}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {!chat && (
           <div class="empty-chips">
             <button type="button" class={`btn btn-sm${turn === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={turn === 'plan-only'}

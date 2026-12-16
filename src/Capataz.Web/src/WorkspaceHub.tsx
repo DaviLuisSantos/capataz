@@ -26,7 +26,7 @@ import {
 import { SpinIcon } from './Rail';
 import { groupSessions, type SessionEntry } from './sessionList';
 import type {
-  WorkspaceDetail,
+  WorkspaceDetail, WorkspaceStarterPrompt,
   WorkspaceContextItem,
   Thread,
   ThreadMetadata,
@@ -212,6 +212,67 @@ function SessionRow({ entry, meta, onOpen, onPin, onArchive, onRemoveFromProject
         <button type="button" class="icon-btn" title="Separar sessão" onClick={onSplit}><Icon name="split" size={13} /></button>
         <button type="button" class="icon-btn" title="Remover do projeto" onClick={onRemoveFromProject}><Icon name="close" size={13} /></button>
       </div>
+    </div>
+  );
+}
+
+// Same limits the server enforces.
+const STARTER_MAX = 12;
+const STARTER_TITLE_MAX = 60;
+const STARTER_PROMPT_MAX = 4000;
+
+function StarterPromptsEditor({ saved, onSave }: {
+  saved: WorkspaceStarterPrompt[];
+  onSave: (list: WorkspaceStarterPrompt[]) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState<WorkspaceStarterPrompt[] | null>(null);
+  const [problem, setProblem] = useState('');
+  const [busy, setBusy] = useState(false);
+  const change = (i: number, patch: Partial<WorkspaceStarterPrompt>) =>
+    setDraft((draft ?? []).map((s, n) => (n === i ? { ...s, ...patch } : s)));
+  const save = async () => {
+    const list = (draft ?? []).map((s) => ({ title: s.title.trim(), prompt: s.prompt.trim() })).filter((s) => s.title || s.prompt);
+    if (list.some((s) => !s.title || !s.prompt)) { setProblem('Cada frase precisa de título e texto.'); return; }
+    setProblem(''); setBusy(true);
+    const ok = await onSave(list);
+    setBusy(false);
+    if (ok) setDraft(null);
+    else setProblem('Não foi possível salvar as frases prontas.');
+  };
+
+  return (
+    <div class="hub-settings-group">
+      <h4>Frases prontas</h4>
+      {draft ? (
+        <div class="hub-settings-grid">
+          {draft.map((s, i) => (
+            <div key={i}>
+              <label class="field-label" for={`starter-title-${i}`}>Título da frase {i + 1}</label>
+              <input id={`starter-title-${i}`} class="field" value={s.title} maxLength={STARTER_TITLE_MAX}
+                onInput={(e) => change(i, { title: e.currentTarget.value })} />
+              <textarea class="field" rows={3} value={s.prompt} maxLength={STARTER_PROMPT_MAX} aria-label={`Texto da frase ${i + 1}`}
+                onInput={(e) => change(i, { prompt: e.currentTarget.value })} />
+              <button type="button" class="btn btn-sm" onClick={() => setDraft(draft.filter((_, n) => n !== i))}>Remover</button>
+            </div>
+          ))}
+          <div class="hub-panel-actions">
+            <button type="button" class="btn" disabled={draft.length >= STARTER_MAX}
+              onClick={() => setDraft([...draft, { title: '', prompt: '' }])}>Adicionar frase</button>
+            <button type="button" class="btn" onClick={() => { setDraft(null); setProblem(''); }}>Cancelar</button>
+            <button type="button" class="btn btn-primary" disabled={busy} onClick={() => { void save(); }}>Salvar</button>
+          </div>
+        </div>
+      ) : (
+        <div class="hub-settings-row">
+          <div class="hub-defaults-summary">
+            {saved.length ? saved.map((s, i) => <span key={i} title={s.prompt}>{s.title}</span>) : <span class="muted">Nenhuma frase pronta</span>}
+          </div>
+          <button type="button" class="btn btn-sm"
+            onClick={() => setDraft(saved.length ? saved.map((s) => ({ ...s })) : [{ title: '', prompt: '' }])}>Editar</button>
+        </div>
+      )}
+      {problem && <p class="t-bad" role="alert">{problem}</p>}
+      <p class="muted hub-settings-desc">Aparecem na tela vazia das sessões do projeto; o clique preenche a mensagem, sem enviar.</p>
     </div>
   );
 }
@@ -936,6 +997,13 @@ export function WorkspaceHub({ id }: { id: string }) {
                 </div>
               )}
             </div>
+
+            <StarterPromptsEditor key={ws.id} saved={ws.starterPrompts ?? []}
+              onSave={async (starterPrompts) => {
+                const updated = await updateWorkspace(id, { ...ws, starterPrompts });
+                if (updated) setDetail(updated);
+                return !!updated;
+              }} />
 
             <div class="hub-settings-group">
               <h4>Repositório vinculado</h4>

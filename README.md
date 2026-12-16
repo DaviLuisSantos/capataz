@@ -572,6 +572,13 @@ imediatamente, sem esperar o fim de uma sessão.
   (e volta).
 - **Temas** (Configurações, Aparência): Prumo (padrão), Cal (claro), Planta, Slate, Dracula ou Meu tema (seis cores,
   com importação e exportação em JSON). Também dá para trocar as fontes, o tamanho do texto (12 a 18) e a densidade.
+- **Painel da direita** (por sessão): abas Diff, Atividade, Decisões, Contexto, Equipe e Documento, conforme o que a
+  sessão tem. Fecha com `Esc`; em telas de celular ocupa a tela inteira.
+- **Documentos e anexos**: arquivos de texto podem ser anexados à mensagem (até 40.000 caracteres somados); arquivos
+  do projeto e respostas longas abrem no painel, onde podem ser lidos e editados.
+- **Projetos**: frases prontas na tela vazia preenchem o composer (não enviam) e são editadas nas configurações do
+  projeto.
+- **Exportar conversa (.md)**: no menu da sessão e na paleta de comandos, com todos os turnos.
 
 **CLI (`capataz` / `capataz mcp`):**
 - `capataz workspaces create|list|get|update|delete|context|instructions`

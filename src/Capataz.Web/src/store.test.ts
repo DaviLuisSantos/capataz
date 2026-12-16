@@ -157,7 +157,7 @@ describe('appearance', () => {
     expect(store.appearance.value.theme).toBe('cal');
     expect(store.themeIsLight.value).toBe(true);
     expect(style.colorScheme).toBe('light');
-    expect(props.get('--bg')).toBe('#ffffff');
+    expect(props.get('--g1')).toBe('#ffffff');
     expect(storage.get('capataz.theme')).toBe('light');
     expect(JSON.parse(storage.get('capataz.appearance')!).theme).toBe('cal');
   });
@@ -172,7 +172,7 @@ describe('appearance', () => {
     expect(style.colorScheme).toBe('light');
     for (const k of ['background', 'foreground', 'accent', 'caption']) expect(posted.at(-1)[k]).toMatch(/^#[0-9a-f]{6}$/);
     store.toggleLightDark();
-    expect(props.get('--bg')).toBe('#15181b');
+    expect(props.get('--g1')).toBe('#15181b');
   });
 
   it('keeps a patch valid: size is clamped and a custom theme without colors falls back', async () => {

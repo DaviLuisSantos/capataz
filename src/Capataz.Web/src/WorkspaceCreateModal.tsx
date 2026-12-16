@@ -194,7 +194,7 @@ function WorkspaceCreateModalBody() {
                       type="checkbox"
                       checked={mcpServers.includes(s.name)}
                       onChange={() => toggleMcpServer(s.name)}
-                      style={{ width: '14px', height: '14px', accentColor: 'var(--purple)' }}
+                      style={{ width: '14px', height: '14px', accentColor: 'var(--run)' }}
                     />
                     {s.name} <span class="muted">({s.type}{s.url ? `: ${s.url}` : s.command ? `: ${s.command}` : ''})</span>
                   </label>

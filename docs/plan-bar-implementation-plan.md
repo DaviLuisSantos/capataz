@@ -1,5 +1,7 @@
 # Pesquisa e Plano de Implementação: Barra de Plano/To-dos acima do Chat (`PlanBar`)
 
+> **Concluído**: a barra existe em `src/Capataz.Web/src/PlanBar.tsx`. O texto abaixo fica como registro.
+
 ## 1. Contexto e Análise Atual no Capataz
 
 O Capataz já possui toda a modelagem de plano e progresso de subtarefas no backend (`Capataz.Core` / `Capataz.Server`) e no frontend (`Capataz.Web`):

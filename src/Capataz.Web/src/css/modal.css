@@ -1,15 +1,15 @@
 /* ---------- modal ---------- */
 .modal-back { position: fixed; inset: 0; background: rgb(0 0 0 / .5); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
-.modal { background: var(--bg-elevated); border: 1px solid var(--border-strong); border-radius: var(--r-lg); padding: 20px; max-width: 460px; box-shadow: var(--sh); }
+.modal { background: var(--g3); border: 1px solid var(--fio); border-radius: var(--r-lg); padding: 20px; max-width: 460px; box-shadow: var(--sh); }
 .modal p { margin: 0 0 16px; }
 .modal-btns { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* WorkspaceCreateModal */
 .wc-field { display: flex; flex-direction: column; gap: 6px; }
-.wc-field-label { font-size: calc(var(--k, 1) * 12px); font-weight: 500; color: var(--fg); }
-.wc-seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-3); }
-.wc-seg-btn { border: 0; background: transparent; color: var(--fg-2); font-size: calc(var(--k, 1) * 12px); padding: 4px 10px; border-radius: var(--r-sm); cursor: pointer; }
-.wc-seg-btn:hover:not(:disabled) { color: var(--fg); background: var(--bg-2); }
+.wc-field-label { font-size: calc(var(--k, 1) * 12px); font-weight: 500; color: var(--ink); }
+.wc-seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid var(--ln); border-radius: var(--r-md); background: var(--g0); }
+.wc-seg-btn { border: 0; background: transparent; color: var(--i2); font-size: calc(var(--k, 1) * 12px); padding: 4px 10px; border-radius: var(--r-sm); cursor: pointer; }
+.wc-seg-btn:hover:not(:disabled) { color: var(--ink); background: var(--g0); }
 .wc-seg-btn.sel { background: var(--g1); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--fio); }
 .wc-seg-btn:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
 .modal h3 { font-family: var(--ft); font-weight: 600; }
@@ -18,27 +18,27 @@
 .wc-repo-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .wc-repo-input { flex: 1; min-width: 0; }
 .wc-mcp-list { display: flex; flex-direction: column; gap: 4px; }
-.wc-mcp-item { display: inline-flex; align-items: center; gap: 8px; font-size: calc(var(--k, 1) * 12px); color: var(--fg-2); cursor: pointer; }
+.wc-mcp-item { display: inline-flex; align-items: center; gap: 8px; font-size: calc(var(--k, 1) * 12px); color: var(--i2); cursor: pointer; }
 .wc-mcp-item input { width: 14px; height: 14px; accent-color: var(--run); }
-.wc-hint { font-size: calc(var(--k, 1) * 11px); color: var(--muted); margin-top: 4px; }
-.wc-error { color: var(--red); font-size: calc(var(--k, 1) * 12px); margin-top: 6px; }
+.wc-hint { font-size: calc(var(--k, 1) * 11px); color: var(--i3); margin-top: 4px; }
+.wc-error { color: var(--bad); font-size: calc(var(--k, 1) * 12px); margin-top: 6px; }
 .scrim { display: none; }
 .modal.picker { width: 100%; max-width: 640px; height: min(560px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 14px; }
 .picker .field { font-size: calc(var(--k, 1) * 13px); }
-.picker-where { display: flex; align-items: center; gap: 8px; font-size: calc(var(--k, 1) * 12px); color: var(--muted); min-height: 26px; }
+.picker-where { display: flex; align-items: center; gap: 8px; font-size: calc(var(--k, 1) * 12px); color: var(--i3); min-height: 26px; }
 .picker-where .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picker-list { flex: 1; min-height: 0; overflow-y: auto; }
-.picker-group { font-size: calc(var(--k, 1) * 11px); color: var(--muted); padding: 8px 8px 4px; }
-.picker-item { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: var(--r-md); cursor: pointer; color: var(--fg-2); }
-.picker-item.sel { background: var(--line); color: var(--fg); }
+.picker-group { font-size: calc(var(--k, 1) * 11px); color: var(--i3); padding: 8px 8px 4px; }
+.picker-item { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: var(--r-md); cursor: pointer; color: var(--i2); }
+.picker-item.sel { background: var(--ln); color: var(--ink); }
 .picker-item svg { flex: none; }
 .picker-name { white-space: nowrap; font-weight: 500; }
-.picker-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: calc(var(--k, 1) * 11px) var(--fm); color: var(--muted); text-align: right; }
+.picker-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: calc(var(--k, 1) * 11px) var(--fm); color: var(--i3); text-align: right; }
 .picker .field-err, .picker .picker-empty { margin: 0; }
-.picker-empty { color: var(--muted); font-size: calc(var(--k, 1) * 12px); padding: 8px; }
-.picker-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: calc(var(--k, 1) * 11px); color: var(--muted); }
+.picker-empty { color: var(--i3); font-size: calc(var(--k, 1) * 12px); padding: 8px; }
+.picker-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: calc(var(--k, 1) * 11px); color: var(--i3); }
 .modal.palette { width: 100%; max-width: 640px; height: min(540px, 100%); display: flex; flex-direction: column; gap: 8px; padding: 12px; }
-.palette-input-row { display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--bg-3); border: 1px solid var(--line-2); border-radius: var(--r-md); color: var(--muted); }
-.palette-input { flex: 1; min-width: 0; background: none; border: 0; padding: 9px 0; color: var(--fg); outline: none; font-size: calc(var(--k, 1) * 13px); }
+.palette-input-row { display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--g0); border: 1px solid var(--fio); border-radius: var(--r-md); color: var(--i3); }
+.palette-input { flex: 1; min-width: 0; background: none; border: 0; padding: 9px 0; color: var(--ink); outline: none; font-size: calc(var(--k, 1) * 13px); }
 .palette-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

@@ -88,7 +88,7 @@ effect(() => {
   // An older Desktop only knows `value`, and its light theme is called `light`.
   if (typeof window !== 'undefined') window.chrome?.webview?.postMessage({
     type: 'theme', value: a.theme === 'cal' ? 'light' : a.theme,
-    background: vars['--bg'], foreground: vars['--fg'], accent: vars['--run'], caption: vars['--bg-2'], dark: !light,
+    background: vars['--g1'], foreground: vars['--ink'], accent: vars['--run'], caption: vars['--g0'], dark: !light,
   });
 });
 

@@ -233,6 +233,9 @@ Transformar o modo `Chat` em Projects no Capataz em uma interface verdadeirament
 
 ## Fase 4 — Ações Conversacionais Avançadas, Anexos por Turno, Starter Prompts e Painel de Leitura
 
+> **Substituída** (2026-12-16) pelo plano da interface Prumo, parte 2 (`docs/interface-prumo-implementation-plan.md`),
+> que entregou estes recursos. O texto abaixo fica como registro.
+
 **Objetivo:** Entregar os recursos de produtividade que diferenciam um workspace de chat moderno (LibreChat + NotebookLM + Claude Artifacts) aproveitando a arquitetura de event-sourcing e multi-painel do Capataz.
 
 ### 4.1 Ações por mensagem no Chat (`Job.tsx`, `Pane.tsx`, `store.ts`)

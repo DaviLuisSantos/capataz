@@ -4,11 +4,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { getJson } from '../api';
 import { statusOf } from '../derive';
 import { baseName, whenShort, workerShort } from '../fmt';
+import { exportThread } from '../messageDocs';
 import { sessionReason } from '../sessionList';
 import { foldedGroups, toggleGroup } from '../shell';
 import { sideOpen } from '../Sidebar';
 import {
-  MAX_PANES, addToGrid, attentionMap, boardOpen, escalatedFrom, focused, isMerged, jobData, liveSummary,
+  MAX_PANES, addToGrid, announce, attentionMap, boardOpen, escalatedFrom, focused, isMerged, jobData, liveSummary,
   newSession, openSession, panes, projectsOpen, settingsOpen, statsOpen, unread,
 } from '../store';
 import type { JobState, JobSummary, SubtaskState, SubtaskStatus, Thread } from '../types';
@@ -135,6 +136,38 @@ const open = (rootId: string, side: boolean) => {
   sideOpen.value = false;
 };
 
+/** Downloads the whole conversation as Markdown, reading every turn from the server (also the ones not on screen). */
+export async function exportConversation(t: Thread): Promise<void> {
+  try {
+    const found = new Map<string, JobState>();
+    const pending = t.jobs.map((j) => j.id);
+    while (pending.length) {
+      const id = pending.pop()!;
+      if (found.has(id)) continue;
+      const j = await getJson<JobState>('/jobs/' + encodeURIComponent(id));
+      found.set(id, j);
+      if (j.continuesFrom) pending.push(j.continuesFrom);
+    }
+    const title = threadDisplayTitle(t);
+    const wsId = threadMetaMap.value[t.rootId]?.workspaceId;
+    const project = workspaces.value.find((w) => w.workspace.id === wsId)?.workspace.name
+      ?? (t.last.repoPath ? baseName(t.last.repoPath) : undefined);
+    const turns = [...found.values()]
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      .map((j) => ({ prompt: j.prompt, answer: j.answer || j.plan?.summary || '', at: j.createdAt }));
+    const url = URL.createObjectURL(new Blob([exportThread({ title, project, turns })], { type: 'text/markdown;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 60) || 'conversa'}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) {
+    announce(`Não foi possível exportar a conversa: ${(e as Error).message}`);
+  }
+}
+
 interface MenuItem {
   key: string;
   label: string;
@@ -238,6 +271,7 @@ function SessionMenu({ anchor, t, onClose }: { anchor: HTMLElement; t: Thread; o
     })),
     { key: 'remove', label: 'Remover do projeto', run: () => { void patchThreadMeta(t.rootId, { clearWorkspace: true }); } },
     { key: 'split', label: 'Separar sessão', run: () => { void split(); } },
+    { key: 'export', label: 'Exportar conversa (.md)', run: () => { void exportConversation(t); } },
     { key: 'archive', label: meta?.archived ? 'Desarquivar' : 'Arquivar', run: () => { void patchThreadMeta(t.rootId, { archived: !meta?.archived }); } },
   ];
 

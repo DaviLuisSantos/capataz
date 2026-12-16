@@ -14,6 +14,7 @@ import type { ThemeId } from './theme';
 import { SETTINGS_CATEGORIES } from './settings/meta';
 import { settingsHash } from './settings/route';
 import type { Tone } from './types';
+import { exportConversation } from './sidebar/SessionRow';
 import { Dot, Icon } from './ui';
 import { workspaces, openWorkspaceHub, splitThread, openCreateWorkspaceModal, threadDisplayTitle } from './workspaces';
 
@@ -236,6 +237,16 @@ function PaletteModal() {
         },
       });
     }
+  }
+
+  if (curThread) {
+    // Kept next to the other actions of the focused session, ahead of the general ones.
+    const at = actions.findIndex((a) => a.group !== 'Sessão focada');
+    actions.splice(at < 0 ? actions.length : at, 0, {
+      id: 'cur:export', group: 'Sessão focada', label: 'Exportar conversa (.md)',
+      search: 'exportar conversa baixar markdown md',
+      run: () => { close(); void exportConversation(curThread); },
+    });
   }
 
   const att = attentionMap.value;
