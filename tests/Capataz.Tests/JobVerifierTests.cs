@@ -211,4 +211,24 @@ public class JobVerifierTests : IAsyncLifetime
         Assert.True(result.Passed);
         Assert.Contains("docs-only", string.Join('\n', result.OutputTail));
     }
+
+    [Fact]
+    public async Task VerifyAsync_runs_dotnet_test_when_code_was_renamed_to_a_document()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_repo.Path, "Foo.cs"), "public class Foo\n{\n    public int A;\n    public int B;\n}\n");
+        await _repo.Git.RunCheckedAsync(_repo.Path, ["add", "."], CancellationToken.None);
+        await _repo.Git.RunCheckedAsync(_repo.Path, ["commit", "-m", "Add Foo"], CancellationToken.None);
+        var baseCommit = (await _repo.Git.RunCheckedAsync(_repo.Path, ["rev-parse", "HEAD"], CancellationToken.None)).Trim();
+        await _repo.Git.RunCheckedAsync(_repo.Path, ["mv", "Foo.cs", "Foo.md"], CancellationToken.None);
+        await _repo.Git.RunCheckedAsync(_repo.Path, ["commit", "-m", "Rename"], CancellationToken.None);
+        var commit = (await _repo.Git.RunCheckedAsync(_repo.Path, ["rev-parse", "HEAD"], CancellationToken.None)).Trim();
+        var worktrees = new WorktreeManager(_repo.Git);
+        var verifier = new JobVerifier(new Verifier(worktrees), worktrees, _store, Options.Create(new CapatazOptions()), _paths);
+
+        // Without a project `dotnet test` fails, so passing would mean it was skipped.
+        var result = await verifier.VerifyAsync(
+            "rename-job-id", _repo.Path, commit, "dotnet test", CancellationToken.None, baseCommit: baseCommit);
+
+        Assert.False(result.Passed);
+    }
 }
