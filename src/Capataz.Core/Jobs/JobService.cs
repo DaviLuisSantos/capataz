@@ -612,6 +612,10 @@ public sealed class JobService(
             // The router only names its candidates; should it name a spent worker, a usable one takes the job.
             if (given is null && Exhausted(route.Worker) && available!.Eligible is [var first, ..])
                 route = route with { Worker = first.Name, Model = null, Effort = null };
+            // Routers answer "question" when in doubt; a plain order to change must not end read-only with nothing done.
+            if (route.Question && request.Question is null && ChangeOrder.IsClear(request.Prompt))
+                route = ClaudeRouter.WithPlanForCheapWorker(
+                    route with { Question = false }, settings.Router, catalog.Get(route.Worker), Random.Shared, cheapSkipSignals);
         }
 
         // A question only reads the repository: it never plans, verifies or escalates. Asking for a plan means a change.

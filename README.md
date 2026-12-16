@@ -806,7 +806,8 @@ stored, so a finished job does not replay it. The CLI status line needs a real c
 - **Web UI:** by default only the prompt is sent and the router decides. The composer has "auto" controls for mode
   (read or change) and plan, a worker selector (auto, `dsh`, `codex`, `claude`), and `/pergunta [text]`.
 - **CLI:** `capataz run --question "<question>"` (not combinable with `--plan-only` or `--worker`) or `--change`, and
-  `/pergunta [text]` or `/alterar [text]` in the interactive session. Without them the router decides.
+  `/pergunta [text]` or `/alterar [text]` in the interactive session. Without them the router decides, except that a
+  prompt opening with a plain order to change ("crie o arquivo X", "fix the bug") is never run as a question.
 - **API:** `POST /jobs` with `"question": true` or `false` (`testCommand` and `buildCommand` are ignored for a
   question; `planOnly` is rejected with `true`). Omitted, the router decides. The job state has `question` and
   `answer`; items of `GET /jobs` have `question`.

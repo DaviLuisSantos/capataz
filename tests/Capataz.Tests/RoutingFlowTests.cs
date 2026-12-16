@@ -265,7 +265,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         // A change task that touches nothing now fails; only a question may end without changing files.
         _router.Handler = _ => Route("dsh", question: true);
         var client = Start(extraWorkers: Fake("dsh", changes: false));
-        var first = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Rename the thing" });
+        var first = await RunAsync(client, new { repoPath = _repo.Path, prompt = "What is the thing?" });
         Assert.True(first.Status == JobStatus.Completed && first.Question, first.Reason);
 
         _router.Handler = _ => Route("codex") with { Usage = null };
@@ -275,7 +275,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         Assert.Equal(first.Id, next.ContinuesFrom);
         Assert.Equal("HEAD", next.BaseRef);
         Assert.Equal(["codex"], next.AllowedWorkers);
-        Assert.Equal("Rename the thing", _router.Requests[1].PreviousPrompt);
+        Assert.Equal("What is the thing?", _router.Requests[1].PreviousPrompt);
         Assert.Null(next.Decision!.Usage);
     }
 
