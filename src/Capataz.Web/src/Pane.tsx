@@ -11,6 +11,7 @@ import {
   isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, openPicker, openProjectCommands, openSession, panes,
   paneErrors, pendingFolderChange, projectInfo, projectList, promotePane, queuePrompt, queuedPrompts, removeQueuedPrompt, resumeJob, sendPrompt, sessionFolder, setDraftText, setPaneError, setPaneMode,
   setPaneOptions, setPaneTurn, setPaneWorker, setSessionFolder, steerJob, syncJobBase, threadOfKey, threads, toggleMaximize, unread, CMDS, NEEDS_FOLDER,
+  attachmentsProblem, getAttachments, setAttachments,
 } from './store';
 import { modeAfterSend, toTurnMode } from './modes';
 import {
@@ -90,7 +91,8 @@ export function Pane({ k }: { k: string }) {
     setSending(true); setError(''); setNote(''); setPaneError(k, '');
     try {
       // A draft becomes its thread while sending: the preferences are already under the new key.
-      const key = await sendPrompt(k, t, asMode, planOverride, worker, review, undefined, keepDraft);
+      // A request sent again (keepDraft) is not the message being written: the attachments stay with the draft.
+      const key = await sendPrompt(k, t, asMode, planOverride, worker, review, undefined, keepDraft, keepDraft ? [] : getAttachments(k));
       movePanel(k, key);
       setPaneMode(key, modeAfterSend(getPaneMode(key)));
     } catch (e) { fail(e); } finally { setSending(false); }
@@ -102,6 +104,16 @@ export function Pane({ k }: { k: string }) {
       okLabel: 'Fazer merge',
       onOk: async () => { const res = await mergeJob(id); const t = mergeText(res); announce(t.text); res.status === 'merged' ? setNote(t.text) : setError(t.text); },
     };
+  };
+
+  /** Queues the message being written with its attachments; false (and nothing lost) when they do not fit. */
+  const enqueue = (item: Parameters<typeof queuePrompt>[1]) => {
+    const files = getAttachments(k);
+    const tooBig = attachmentsProblem(files);
+    if (tooBig) { setError(tooBig); return false; }
+    queuePrompt(k, files.length ? { ...item, attachments: files } : item);
+    setAttachments(k, []);
+    return true;
   };
 
   const run = async (name: string, arg: string) => {
@@ -119,8 +131,8 @@ export function Pane({ k }: { k: string }) {
         if (!arg) { setError('Use /revisar seguido do pedido, ex.: /revisar corrigir validação'); return; }
         if (live) {
           // The review is kept with the message that waits for the running request.
-          queuePrompt(k, { text: arg, mode: mode === 'read' ? 'change' : mode, review: true, options: getPaneOptions(k),
-            planOverride: plan === 'auto' ? undefined : plan, workerOverride: worker === 'auto' ? undefined : worker });
+          if (!enqueue({ text: arg, mode: mode === 'read' ? 'change' : mode, review: true, options: getPaneOptions(k),
+            planOverride: plan === 'auto' ? undefined : plan, workerOverride: worker === 'auto' ? undefined : worker })) return;
           reset(); setNote('Mensagem na fila com revisão cross-model: será enviada assim que o pedido atual concluir.');
           return;
         }
@@ -194,13 +206,13 @@ export function Pane({ k }: { k: string }) {
     if (parsed.kind === 'command') { run(parsed.name, parsed.arg); return; }
     if (parsed.kind === 'unknown') { setError(`Comando desconhecido: /${parsed.name}. Digite / para ver a lista.`); return; }
     if (live) {
-      queuePrompt(k, {
+      if (!enqueue({
         text: t,
         mode,
         planOverride: plan === 'auto' ? undefined : plan,
         workerOverride: worker === 'auto' ? undefined : worker,
         options: getPaneOptions(k),
-      });
+      })) return;
       setText('');
       setPaneMode(k, modeAfterSend(modeChoice));
       setNote('Mensagem na fila: será enviada assim que o pedido atual concluir.');
@@ -346,6 +358,7 @@ export function Pane({ k }: { k: string }) {
           const item = queued[i];
           if (!item) return;
           setText(text.trim() ? `${text.replace(/\s+$/, '')}\n\n${item.text}` : item.text);
+          if (item.attachments) setAttachments(k, [...getAttachments(k), ...item.attachments]);
           removeQueuedPrompt(k, i);
         }}
         onClearQueued={(i) => removeQueuedPrompt(k, i)}

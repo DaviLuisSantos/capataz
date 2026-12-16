@@ -179,3 +179,17 @@ button.th-head:focus-visible { outline: 2px solid var(--run, var(--cyan)); outli
 .fbox-text { margin: 0; font-size: calc(var(--k, 1) * 13px); color: var(--fg-2); line-height: 1.5; overflow-wrap: anywhere; }
 .fbox .branch { font-size: calc(var(--k, 1) * 12px); }
 @media (prefers-reduced-motion: reduce) { .th-gl.sp { animation: none; } }
+
+/* ---------- código no fio (só a conversa) e arquivo:linha ---------- */
+.md :not(pre) > code.file-ref { cursor: pointer; color: var(--cyan); }
+.md :not(pre) > code.file-ref:hover { text-decoration: underline; }
+.md :not(pre) > code.file-ref.copied { color: var(--green); }
+.idiff { display: flex; flex-direction: column; gap: 10px; padding: 6px 0; min-width: 0; }
+.idiff-file { border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; background: var(--bg-3); content-visibility: auto; contain-intrinsic-size: auto 220px; }
+.idiff-head { display: flex; align-items: center; gap: 10px; padding: 4px 8px 4px 12px; background: var(--bg-2); font-size: calc(var(--k, 1) * 12px); }
+.idiff-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0; background: none; border: 0; color: var(--fg); text-align: left; }
+.idiff-path { min-width: 0; overflow-wrap: anywhere; }
+.idiff-code { overflow-x: auto; padding: 6px 0; font: calc(var(--k, 1) * 12px)/1.6 var(--fm); }
+.idiff-code .ln { width: 44px; flex: none; padding-right: 8px; text-align: right; color: var(--muted); user-select: none; }
+.idiff-more { display: block; width: 100%; padding: 7px 12px; background: none; border: 0; border-top: 1px solid var(--line); text-align: left; font-size: calc(var(--k, 1) * 12px); color: var(--muted); }
+.idiff-more:hover { color: var(--fg); background: var(--bg-2); }

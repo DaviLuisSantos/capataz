@@ -17,6 +17,17 @@
 .composer .pill.bad { border-color: var(--red); }
 .composer .menu-pill.turn-talk::before { content: ''; width: 13px; height: 13px; flex: none; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 11h12v10H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 11h12v10H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11'/%3E%3C/svg%3E") center / contain no-repeat; }
 .composer:focus-within { border-color: var(--border-strong); box-shadow: 0 0 0 1px var(--line-2); }
+.composer.dropping { border-color: var(--border-strong); border-style: dashed; background: var(--bg-elevated); }
+.attach-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.attach-tag { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 6px 4px 9px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg-elevated); font-size: calc(var(--k, 1) * 12px); color: var(--fg); }
+.attach-tag > svg { flex: none; }
+.attach-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach-size, .attach-saved { flex: none; color: var(--muted); white-space: nowrap; }
+.attach-saved { display: inline-flex; align-items: center; gap: 4px; }
+.attach-tag .link-btn { flex: none; white-space: nowrap; }
+.attach-remove { flex: none; display: inline-flex; padding: 3px; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); cursor: pointer; }
+.attach-remove:hover { color: var(--fg); background: var(--line); }
+.composer .pill.attach-add { flex: none; padding: 5px 7px; }
 .composer-resizer { height: 10px; margin: -6px 0 -2px; cursor: row-resize; touch-action: none; position: relative; flex: none; }
 .composer-resizer::after { content: ''; position: absolute; left: 50%; top: 50%; width: 36px; height: 3px; transform: translate(-50%, -50%); border-radius: var(--r-sm); background: var(--line-2); opacity: 0; transition: opacity .12s, background .12s; }
 .composer:hover .composer-resizer::after, .composer-resizer:hover::after, .composer-resizer:active::after { opacity: 1; }

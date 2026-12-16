@@ -1,18 +1,22 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { callText, mcpCallInfo } from './activity';
-import { mergeText } from './derive';
+import { mergeText, parseDiff } from './derive';
 import { clip, dur, modelEffortLabel, plural, routeFor, stepLimited, upstreamLabel, usd4, whenLong, workerChain, workerShort } from './fmt';
 import {
-  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, isDiscarded, jobData, mergeJob, resumeJob, syncJobBase,
+  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, fetchDiff, isDiscarded, jobData, mergeJob, resumeJob, syncJobBase,
+  threadOfJob,
 } from './store';
+import { zen } from './shell';
+import { lastDelivered } from './panel/DiffTab';
 import { threadRows } from './threadRows';
 import type { JobBaseSyncResult, JobState, JobSummary, MergeResponse, PlanChoice, SubtaskState } from './types';
 import { Elapsed, Icon } from './ui';
 import { Timeline } from './Timeline';
 import { ActivityPanel } from './job/Activity';
-import { Answer } from './job/Answer';
+import { Answer, FileRefContext } from './job/Answer';
 import { FinalCard } from './job/Final';
+import { InlineDiff } from './job/InlineDiff';
 import { MessageActions } from './job/MessageActions';
 import { Thread, threadVisible } from './job/Thread';
 
@@ -89,9 +93,26 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
     if (id) setActivityOpen(true);
   };
 
+  const delivered = (job: JobState) => job.status === 'completed' && !!job.integrationBranch && !job.question && !job.noChanges
+    && !isDiscarded(job.id);
+
   // An edit opens the diff at its file, once there is a diff to open.
-  const openFile = (job: JobState) => (job.status === 'completed' && !!job.integrationBranch && !job.question && !job.noChanges && !isDiscarded(job.id)
-    ? (file: string) => onDiff(job.id, file) : undefined);
+  const openFile = (job: JobState) => (delivered(job) ? (file: string) => onDiff(job.id, file) : undefined);
+
+  // A file cited in an answer: this delivery, or else the conversation's last one.
+  const openRef = async (path: string) => {
+    const id = j && delivered(j) ? j.id : lastDelivered(threadOfJob.value.get(sum.id) ?? null)?.id;
+    if (!id) return false;
+    const norm = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '');
+    const want = norm(path);
+    const names = parseDiff(await fetchDiff(id)).map((f) => f.name);
+    // The answer may cite a full path or only the end of one; two candidates are no answer.
+    const near = names.filter((n) => n.endsWith(`/${want}`) || want.endsWith(`/${n}`));
+    const name = names.find((n) => n === want) ?? (near.length === 1 ? near[0] : undefined);
+    if (!name) return false;
+    onDiff(id, name);
+    return true;
+  };
 
   const events = d?.events ?? [];
   const rows = j ? threadRows(j, events).filter(threadVisible) : [];
@@ -124,6 +145,9 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
         <ActivityPanel job={job} sum={sum} open={activityOpen} onToggle={setActivityOpen}
           subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} onOpenFile={openFile(job)}
           chatMode={opts.chat === true} />
+      )}
+      {opts.activity !== false && zen.value && delivered(job) && (
+        <InlineDiff key={job.id} jobId={job.id} auto={isLast} onOpen={(file) => onDiff(job.id, file)} />
       )}
     </Thread>
   );
@@ -223,6 +247,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
   };
 
   return (
+    <FileRefContext.Provider value={openRef}>
     <section class="msg" id={`job-${sum.id}`} aria-label={`Pedido: ${clip(sum.prompt, 60)}`}>
       {replanned ? (
         <div class="sys-note">Replanejado com o lead depois da falha</div>
@@ -268,5 +293,6 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
             </>
           )}
     </section>
+    </FileRefContext.Provider>
   );
 }

@@ -1,18 +1,59 @@
-import type { ComponentChildren } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createContext, type ComponentChildren } from 'preact';
+import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { enhanceMarkdown, markdownHtml } from '../markdown';
 import { announce } from '../store';
 import { Icon } from '../ui';
 
+/** Opens the diff at a file an answer cites; false when no delivery has it, and the path is copied instead. */
+export const FileRefContext = createContext<((path: string) => Promise<boolean>) | null>(null);
+
+const FILE_REF = /^((?:[A-Za-z]:)?[\w./\\@()[\]-]*\.(?=\d*[A-Za-z])[A-Za-z0-9]{1,8}):\d+(?:[:-]\d+)?$/;
+
+/** The path of a `file:line` reference, or null. A bare host with a port is not one. */
+export function fileRefPath(text: string): string | null {
+  const path = FILE_REF.exec(text.trim())?.[1];
+  if (!path || (!/[\\/]/.test(path) && /\.(com|net|org|io|br|local)$/i.test(path))) return null;
+  return path;
+}
+
 export function MarkdownBody({ text }: { text: string }) {
+  const openRef = useContext(FileRefContext);
   const ref = useRef<HTMLDivElement>(null);
   const html = useMemo(() => markdownHtml(text), [text]);
 
   useEffect(() => {
-    if (ref.current) enhanceMarkdown(ref.current, () => announce('Código copiado'));
+    if (!ref.current) return;
+    enhanceMarkdown(ref.current, () => announce('Código copiado'));
+    ref.current.querySelectorAll<HTMLElement>('code').forEach((code) => {
+      if (code.closest('pre, a') || !fileRefPath(code.textContent ?? '')) return;
+      code.classList.add('file-ref');
+      code.setAttribute('role', 'button');
+      code.tabIndex = 0;
+      code.title = 'Abrir no diff ou copiar o caminho';
+    });
   }, [html]);
 
-  return <div ref={ref} class="answer md" tabIndex={0} aria-label="Resposta" dangerouslySetInnerHTML={{ __html: html }} />;
+  const follow = async (e: Event) => {
+    const code = (e.target as Element).closest<HTMLElement>('code.file-ref');
+    const path = code && fileRefPath(code.textContent ?? '');
+    if (!code || !path) return;
+    e.preventDefault();
+    // A diff that cannot be read still leaves the path to copy.
+    if (await openRef?.(path).catch(() => false)) return;
+    try {
+      await navigator.clipboard.writeText(path);
+      code.classList.add('copied');
+      setTimeout(() => code.classList.remove('copied'), 1600);
+      announce('Caminho copiado');
+    } catch {
+      announce('Não consegui copiar o caminho');
+    }
+  };
+
+  return (
+    <div ref={ref} class="answer md" tabIndex={0} aria-label="Resposta" dangerouslySetInnerHTML={{ __html: html }}
+      onClick={follow} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') void follow(e); }} />
+  );
 }
 
 export function CopyButton({ text, label = 'Copiar', spoken = 'Resposta copiada' }: { text: string; label?: string; spoken?: string }) {
