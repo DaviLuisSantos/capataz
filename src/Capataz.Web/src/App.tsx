@@ -11,6 +11,7 @@ import { Sidebar, sideOpen } from './Sidebar';
 import { Settings } from './Settings';
 import { Stats } from './Stats';
 import { TabBar } from './TabBar';
+import { WorkspaceCreateModal } from './WorkspaceCreateModal';
 import { WorkspaceHub } from './WorkspaceHub';
 import {
   BOARD_HASH, SETTINGS_HASH, STATS_HASH, settingsOpen, activeDiff, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen,
@@ -261,6 +262,7 @@ export function App() {
         {settingsOpen.value && <Settings />}
       </div>
       <ProjectPicker />
+      <WorkspaceCreateModal />
       <CommandPalette />
       <DiffView />
       <DialogHost />
