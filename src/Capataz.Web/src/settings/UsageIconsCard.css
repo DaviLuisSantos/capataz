@@ -1,0 +1,9 @@
+/* Usage icons card. Card, rows and buttons come from base.css; only the row controls are new. */
+.ui-icons-intro { margin: 0; padding-bottom: 8px; font-size: calc(var(--k, 1) * 12px); color: var(--muted); max-width: 72ch; }
+.ui-icons-list { list-style: none; margin: 0; padding: 0; }
+.ui-icons-list .set-row:first-child { border-top: 1px solid var(--line); }
+.ui-icons-name { overflow-wrap: anywhere; }
+.ui-icons-mode, .ui-icons-move { display: flex; gap: 4px; }
+.ui-icons-move .btn { min-width: 30px; justify-content: center; }
+.ui-icons-empty { margin: 0; padding: 10px 0; border-top: 1px solid var(--line); font-size: calc(var(--k, 1) * 12px); color: var(--muted); }
+.ui-icons-foot { display: flex; padding: 10px 0; border-top: 1px solid var(--line); }

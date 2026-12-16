@@ -1,0 +1,27 @@
+/* Usage meters editor. Cards, grids and controls come from settings-controls.css; only what is new lives here. */
+.um-card { margin: 0; min-width: 0; }
+.um-legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.um-hint { margin: 0; font-size: calc(var(--k, 1) * 11px); line-height: 1.45; color: var(--muted); max-width: 72ch; }
+
+.um-group { margin: 0; min-width: 0; border: 0; border-top: 1px solid var(--line); padding: 10px 0 0; display: flex; flex-direction: column; gap: 10px; }
+.um-group legend { padding: 0; font-size: calc(var(--k, 1) * 12px); font-weight: 600; color: var(--fg); }
+
+.um-color { width: 56px; min-height: 30px; padding: 3px; cursor: pointer; }
+.um-color:disabled { cursor: default; }
+
+.um-example { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-2); color: var(--fg-2); font-size: calc(var(--k, 1) * 11px); line-height: 1.45; overflow-x: auto; }
+
+.um-more summary { width: fit-content; cursor: pointer; font-size: calc(var(--k, 1) * 12px); color: var(--fg-2); border-radius: var(--r-sm); }
+.um-more[open] summary { margin-bottom: 10px; }
+
+.um-test { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 10px; }
+.um-result { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 4px; font-size: calc(var(--k, 1) * 12px); overflow-wrap: anywhere; }
+.um-reading { margin: 0; display: flex; flex-direction: column; gap: 2px; }
+.um-reading > div { display: flex; gap: 6px; flex-wrap: wrap; }
+.um-reading dt { color: var(--muted); }
+.um-reading dd { margin: 0; color: var(--fg); font-variant-numeric: tabular-nums; }
+
+.um-error { color: var(--red); }
+.um-add-error { margin: 0; font-size: calc(var(--k, 1) * 12px); }
+.um-add-error:empty { position: absolute; }
