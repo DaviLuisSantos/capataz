@@ -107,7 +107,9 @@ public sealed class JobService(
         string BaseRef,
         string BaseCommit,
         string? WorkspaceId = null,
-        bool Chat = false);
+        bool Chat = false,
+        string? WorkspaceDefaultModel = null,
+        bool WorkersFromWorkspaceDefault = false);
 
     /// <summary>Validates, prepares and starts the job before returning (tests and git sync rely on it).</summary>
     public async Task<JobState> CreateAsync(CreateJobRequest request, CancellationToken ct = default)
@@ -338,8 +340,12 @@ public sealed class JobService(
             : previous is not null && !ChangedNoFile(previous) && previous.Decision?.AutoWorkers != true
                 && previous.AllowedWorkers is { Count: > 0 } inherited ? inherited
             : null;
+        var workersFromWorkspaceDefault = false;
         if (given is null && race is null && workspaceDetail?.Workspace.DefaultWorker is { Length: > 0 } defaultWorker)
+        {
             given = [defaultWorker];
+            workersFromWorkspaceDefault = true;
+        }
         List<string> allowed = given is null ? [] : ResolveWorkers(given, Error);
 
         // A continuation keeps the kind of its thread: a code thread in a chat workspace stays code.
@@ -407,7 +413,8 @@ public sealed class JobService(
         if (errors.Count > 0)
             throw new JobValidationException(errors);
 
-        return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!, workspaceId, isChat);
+        return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!, workspaceId, isChat,
+            workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault);
     }
 
     /// <summary>
@@ -666,6 +673,11 @@ public sealed class JobService(
         }
 
         var model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim();
+        // Chat, or the default worker of the workspace: what the workspace chose as its model is inherited unless the
+        // request named one.
+        if (model is null && validated.WorkspaceDefaultModel is { Length: > 0 } inheritedModel
+            && (chat || validated.WorkersFromWorkspaceDefault))
+            model = inheritedModel.Trim();
         var effort = string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim();
         RouteDecision? decision = null;
         if (route is not null)

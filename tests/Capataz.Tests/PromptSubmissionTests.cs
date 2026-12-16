@@ -60,9 +60,10 @@ public class PromptSubmissionTests : IClassFixture<PromptSubmissionTests.Host>
     private Task<JobState> ContinueAsync(string from, string worker, string prompt = "Go on") =>
         RunJobAsync(new { prompt, continuesFrom = from, allowedWorkers = new[] { worker }, skipPlan = true });
 
-    private async Task<string> CreateWorkspaceAsync(string name, string? defaultWorker = null, string? defaultMode = null) =>
+    private async Task<string> CreateWorkspaceAsync(
+        string name, string? defaultWorker = null, string? defaultMode = null, string? defaultModel = null) =>
         (await _factory.Services.GetRequiredService<IWorkspaceStore>()
-            .CreateAsync(new WorkspaceUpsert(name, DefaultWorker: defaultWorker, DefaultMode: defaultMode))).Workspace.Id;
+            .CreateAsync(new WorkspaceUpsert(name, DefaultWorker: defaultWorker, DefaultMode: defaultMode, DefaultModel: defaultModel))).Workspace.Id;
 
     [Fact]
     public async Task A_failed_job_is_continued_from_its_own_base_with_the_conversation()
@@ -224,6 +225,64 @@ public class PromptSubmissionTests : IClassFixture<PromptSubmissionTests.Host>
 
         Assert.Equal(new[] { "fake-b" }, byDefault.AllowedWorkers);
         Assert.Equal(new[] { "fake-c" }, named.AllowedWorkers);
+    }
+
+    [Fact]
+    public async Task The_default_model_of_the_workspace_is_inherited_with_its_default_worker_and_overridden_by_the_request()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var workspace = await CreateWorkspaceAsync("default-model", defaultWorker: "fake-b", defaultModel: "ws-model");
+
+        var byDefault = await RunJobAsync(new
+        {
+            repoPath = repo.Path, prompt = "Use the default model", workspaceId = workspace, skipPlan = true,
+            testCommand = PassingBuild, buildCommand = PassingBuild,
+        });
+        var overridden = await RunJobAsync(new
+        {
+            repoPath = repo.Path, prompt = "Use the named model", workspaceId = workspace, skipPlan = true,
+            model = "request-model", testCommand = PassingBuild, buildCommand = PassingBuild,
+        });
+
+        Assert.Equal(new[] { "fake-b" }, byDefault.AllowedWorkers);
+        Assert.Equal("ws-model", byDefault.Decision!.Model);
+        Assert.Equal("request-model", overridden.Decision!.Model);
+    }
+
+    [Fact]
+    public async Task A_chat_carries_the_workspace_default_model_to_the_direct_answer_and_lets_the_request_override_it()
+    {
+        using var factory = new CapatazFactory();
+        factory.Settings["Capataz:Workers:fake-noop:AnswersInPlace"] = "true";
+        using var client = factory.CreateClient();
+        using var repo = await TempGitRepo.CreateAsync();
+        var workspace = (await factory.Services.GetRequiredService<IWorkspaceStore>().CreateAsync(
+            new WorkspaceUpsert("chat-model", DefaultWorker: "fake-noop", DefaultMode: "chat", DefaultModel: "ws-chat-model"))).Workspace.Id;
+
+        var created = await client.CreateJobAsync(new { repoPath = repo.Path, prompt = "Say hi", chat = true, workspaceId = workspace });
+        await client.ReadJobEventsAsync(created.Id);
+        var job = await client.GetJobAsync(created.Id);
+
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+        Assert.Equal("ws-chat-model", job.Decision!.Model);
+        var task = (await factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(job.Id))
+            .First(e => e.Type == EventTypes.TaskCreated).GetPayload<TaskCreated>();
+        Assert.Equal("ws-chat-model", task.Model);
+        var route = Assert.Single(job.Routes);
+        Assert.Equal(("ws-chat-model", "ws-chat-model"), (route.Route.PlannedModel, route.Route.Model));
+
+        var overriddenCreated = await client.CreateJobAsync(new
+        {
+            repoPath = repo.Path, prompt = "Say hi again", chat = true, workspaceId = workspace, model = "request-model",
+        });
+        await client.ReadJobEventsAsync(overriddenCreated.Id);
+        var overridden = await client.GetJobAsync(overriddenCreated.Id);
+
+        Assert.Equal("request-model", overridden.Decision!.Model);
+        var overriddenTask = (await factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(overridden.Id))
+            .First(e => e.Type == EventTypes.TaskCreated).GetPayload<TaskCreated>();
+        Assert.Equal("request-model", overriddenTask.Model);
+        Assert.Equal("request-model", Assert.Single(overridden.Routes).Route.Model);
     }
 
     [Fact]
