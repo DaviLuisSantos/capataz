@@ -344,6 +344,13 @@ public sealed class JobService(
             if (errors.ContainsKey("continuesFrom"))
                 (previous, switching, detaching) = (null, false, false);
         }
+        else if (request.DetachRepo == true)
+        {
+            // A new session that asks for no folder: the repository of its workspace is not filled in.
+            detaching = true;
+            if (!string.IsNullOrWhiteSpace(request.RepoPath))
+                Error("repoPath", "repoPath cannot be combined with detachRepo.");
+        }
 
         // The workspace of the request, or the one the thread belongs to now. A workspace that was inherited and no
         // longer exists is ignored; one that the request named must exist.
@@ -394,7 +401,8 @@ public sealed class JobService(
         // The job whose folder and base carry over: none when the continuation changes the folder.
         var carriedOver = switching || detaching ? null : previous;
         var repoPath = switching ? request.RepoPath : detaching ? null : previous?.RepoPath ?? request.RepoPath;
-        if (isChat && !detaching && string.IsNullOrWhiteSpace(repoPath) && workspaceDetail?.Workspace.RepoPath is not null)
+        // Only a new session takes the folder of its workspace: one that runs without a folder goes on without it.
+        if (isChat && !detaching && previous is null && string.IsNullOrWhiteSpace(repoPath) && workspaceDetail?.Workspace.RepoPath is not null)
             repoPath = workspaceDetail.Workspace.RepoPath;
         if (isChat && !switching && request.BaseRef is null && workspaceDetail?.Workspace.DefaultBaseRef is not null)
             baseRef = workspaceDetail.Workspace.DefaultBaseRef;

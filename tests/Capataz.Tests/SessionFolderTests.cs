@@ -297,6 +297,29 @@ public class SessionFolderTests : IClassFixture<SessionFolderTests.Host>
     }
 
     [Fact]
+    public async Task A_new_session_can_leave_out_the_repository_of_its_workspace()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var workspace = (await _factory.Services.GetRequiredService<IWorkspaceStore>()
+            .CreateAsync(new WorkspaceUpsert("left-out", RepoPath: repo.Path))).Workspace.Id;
+
+        var first = await RunJobAsync(new { prompt = "Just talk", chat = true, workspaceId = workspace, detachRepo = true, allowedWorkers = new[] { "fake-noop" } });
+        Assert.True(first.Status == JobStatus.Completed, first.Reason);
+        Assert.Equal("", first.RepoPath);
+        Assert.Equal(workspace, first.WorkspaceId);
+
+        // Nor does it come back with the second prompt.
+        var next = await RunJobAsync(new { prompt = "Still talking", continuesFrom = first.Id, chat = true, allowedWorkers = new[] { "fake-noop" } });
+        Assert.True(next.Status == JobStatus.Completed, next.Reason);
+        Assert.Equal("", next.RepoPath);
+
+        var both = await RejectedAsync(new { prompt = "Talk", chat = true, repoPath = repo.Path, detachRepo = true });
+        Assert.True(both.TryGetProperty("repoPath", out _));
+        var change = await RejectedAsync(new { prompt = "Change it", chat = false, workspaceId = workspace, detachRepo = true });
+        Assert.True(change.TryGetProperty("detachRepo", out _));
+    }
+
+    [Fact]
     public async Task Detaching_without_chat_is_an_error()
     {
         using var repo = await TempGitRepo.CreateAsync();

@@ -5,7 +5,7 @@
 .side-toggle:hover { color: var(--ink); background: var(--g2); }
 .tabs { display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tabbar-gap { flex: 1; min-width: 4px; }
-.tab { display: flex; align-items: center; border-right: 1px solid var(--ln); color: var(--i2); flex: 0 1 220px; min-width: 110px; max-width: 280px; padding-right: 4px; }
+.tab { position: relative; display: flex; align-items: center; border-right: 1px solid var(--ln); color: var(--i2); flex: 0 1 220px; min-width: 110px; max-width: 280px; padding-right: 4px; }
 .tab.vis { color: var(--i2); background: color-mix(in srgb, var(--g1) 50%, transparent); }
 .tab.on { background: var(--g1); color: var(--ink); box-shadow: inset 0 2px 0 var(--ink); }
 .tab.unread { color: var(--ink); font-weight: 600; }

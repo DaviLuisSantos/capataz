@@ -245,6 +245,15 @@ describe('chat without repository', () => {
     expect(calls.some((c) => c.url.startsWith('/ui/project'))).toBe(false);
   });
 
+  it('tells the server when the folder of the project was taken out of a new session', async () => {
+    const s = await boot();
+    s.newSession('C:\\repo', { workspaceId: 'w1' });
+    const key = s.focused.value!;
+    s.setSessionFolder(key, null);
+    await s.sendPrompt(key, 'oi');
+    expect(posts()[0].body).toEqual({ prompt: 'oi', chat: true, workspaceId: 'w1', detachRepo: true });
+  });
+
   it('sends chat false for a workspace draft whose default mode is code', async () => {
     const s = await boot();
     s.newSession('C:\\repo', { workspaceId: 'w1', defaultMode: 'code' });

@@ -62,5 +62,5 @@ public sealed record CreateJobRequest(
     bool? Chat = null,
     /// <summary>MCP servers the run may use; null keeps the workspace defaults.</summary>
     IReadOnlyList<string>? McpServers = null,
-    /// <summary>A continuation that leaves the folder of its session and goes on as a chat without a repository.</summary>
+    /// <summary>A chat without a repository: a continuation leaves the folder of its session, and a new session does not take the one of its workspace.</summary>
     bool? DetachRepo = null);

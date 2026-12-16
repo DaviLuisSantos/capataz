@@ -1470,6 +1470,8 @@ export async function sendPrompt(
     const workspaceId = draft?.workspaceId ?? null;
     if (folder) await useFolder(folder);
     if (workspaceId) body.workspaceId = workspaceId;
+    // Without this the server would fill in the folder of the project.
+    if (workspaceId && !folder) body.detachRepo = true;
     if (folder && draft?.baseRef) body.baseRef = draft.baseRef;
   }
   const s = await postJson<JobState>('/jobs', body);
