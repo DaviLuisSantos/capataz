@@ -94,7 +94,8 @@ public sealed record JobCreated(
     ExplorerTrial? ExplorerTrial = null,
     bool ExecutesPlan = false,
     string? WorkspaceId = null,
-    bool Chat = false);
+    bool Chat = false,
+    IReadOnlyList<string>? McpServers = null);
 
 public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
 
