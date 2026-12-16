@@ -202,6 +202,7 @@ export async function toggleNotify() {
 
 export const unread = signal<Record<string, 'ok' | 'warn' | 'bad'>>({});
 const prevTerminal = new Map<string, boolean>();
+let threadMetaDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function markRead(rootId: string) {
   if (!rootId || !unread.value[rootId]) return;
@@ -479,7 +480,16 @@ export async function refreshJob(id: string) {
     // Once the job ended, the final answer (in `j`) replaces the draft.
     patchJob(id, (d) => ({ ...d, j, draft: j.isTerminal ? '' : d.draft }));
     noteTransition(summaryOf(j));
-    if (was && !was.isTerminal && j.isTerminal) { refreshJobs(); refreshHeader(); }
+    if (was && !was.isTerminal && j.isTerminal) {
+      refreshJobs();
+      refreshHeader();
+      // If this is a root job (!continuesFrom) that just became terminal, debounce loadThreadMeta
+      // to capture background-generated titles (~1.5s).
+      if (!j.continuesFrom) {
+        if (threadMetaDebounceTimer) clearTimeout(threadMetaDebounceTimer);
+        threadMetaDebounceTimer = window.setTimeout(() => { loadThreadMeta(); }, 1500);
+      }
+    }
     if (j.status === 'completed' && was && was.status !== 'completed') announce(
       j.partial ? 'Pedido entregue parcialmente'
         : stepLimited(j.warning) ? 'Pedido entregue com aviso'
