@@ -2,15 +2,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Composer } from './Composer';
 import { JobBlock } from './Job';
 import { PlanBar } from './PlanBar';
-import { parseInput } from './commands';
+import { filterChatCommands, parseInput } from './commands';
 import { statusOf } from './derive';
 import { baseName, clip, plural, providerModelLabel, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from './fmt';
 import {
   activeProject, attentionMap, autoSending, cancelJob, closePane, dialog, discardJob, drafts,
   ensureProject, escalatedFrom, executePlan, focused, getDraftText, getPaneMode, getPaneOptions, getPanePlan, getPaneWorker, isDiscarded, isDraft,
-  inspectorWidth, isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, openProjectCommands, panes,
+  inspectorWidth, isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, openProjectCommands, openSession, panes,
   paneErrors, projectInfo, promotePane, queuePrompt, queuedPrompts, refreshJob, removeQueuedPrompt, resumeJob, sendPrompt, setDraftText, setPaneError, setPaneMode, setPanePlan,
-  setInspectorWidth, setPaneOptions, setPaneWorker, steerJob, syncJobBase, threadOfKey, toggleMaximize, unread, CMDS,
+  setInspectorWidth, setPaneOptions, setPaneWorker, steerJob, syncJobBase, threadOfKey, threads, toggleMaximize, unread, CMDS,
 } from './store';
 import {
   workspaces,
@@ -52,6 +52,9 @@ export function Pane({ k }: { k: string }) {
   const lastJobState = thread ? (jobData.value[thread.jobs.at(-1)?.id ?? '']?.j ?? null) : null;
   // A draft started from a project (workspace) shows that project's folder only, never the active one.
   const projectPath = thread ? thread.last.repoPath : draft?.workspaceId ? draft.projectPath ?? undefined : draft?.projectPath ?? activeProject.value;
+  // Chat follows the thread, the workspace draft mode or an explicit option, consistently with Composer.
+  const isChatMode = getPaneOptions(k).chat === true || thread?.last.chat === true || draft?.defaultMode === 'chat';
+  const cmds = isChatMode ? filterChatCommands(CMDS) : [...CMDS];
 
   useEffect(() => { if (projectPath) ensureProject(projectPath); }, [projectPath]);
 
@@ -91,7 +94,7 @@ export function Pane({ k }: { k: string }) {
   };
 
   const run = async (name: string, arg: string) => {
-    if (!CMDS.some((c) => c.name === name)) { setError(`Comando desconhecido: /${name}. Digite / para ver a lista.`); return; }
+    if (!cmds.some((c) => c.name === name)) { setError(`Comando desconhecido: /${name}. Digite / para ver a lista.`); return; }
     const noRun = () => setError('Não há pedido rodando nesta sessão.');
     const delivered = last && last.status === 'completed' && last.integrationBranch && !isDiscarded(last.id);
     switch (name) {
@@ -176,7 +179,7 @@ export function Pane({ k }: { k: string }) {
     const t = (typeof textOverride === 'string' ? textOverride : text).trim();
     if (!t || sending) return;
     setError(''); setNote(''); setPaneError(k, '');
-    const parsed = parseInput(t, CMDS.map((c) => c.name));
+    const parsed = parseInput(t, cmds.map((c) => c.name));
     if (parsed.kind === 'command') { run(parsed.name, parsed.arg); return; }
     if (parsed.kind === 'unknown') { setError(`Comando desconhecido: /${parsed.name}. Digite / para ver a lista.`); return; }
     if (live) {
@@ -208,9 +211,6 @@ export function Pane({ k }: { k: string }) {
   const threadMeta = thread ? threadMetaMap.value[thread.rootId] : null;
   const workspaceName = threadMeta?.workspaceId ? workspaces.value.find(w => w.workspace.id === threadMeta.workspaceId)?.workspace.name : null;
   const movedFromName = threadMeta?.movedFromWorkspaceId ? workspaces.value.find(w => w.workspace.id === threadMeta.movedFromWorkspaceId)?.workspace.name : null;
-
-  // Chat badge: thread.last.chat for sessions, draft.defaultMode for drafts
-  const isChatMode = thread ? thread.last.chat === true : draft?.defaultMode === 'chat';
 
   const startInspResize = (e: PointerEvent) => {
     startPointerResize(e, {
@@ -434,10 +434,77 @@ function SessionDecisions({ thread, onJump, onClose }: {
 function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: boolean }) {
   if (loading) return <div class="empty"><p>Carregando…</p></div>;
   if (missing) return <div class="empty"><h1>Sessão não encontrada</h1><p>Ela pode ter sido apagada. Use + Nova sessão para começar outra.</p></div>;
-  const path = drafts.value[k]?.projectPath ?? activeProject.value;
+  const draft = drafts.value[k];
+  const wsId = draft?.workspaceId ?? null;
+  // A draft started from a project shows that project's folder only, never the active one.
+  const path = wsId ? draft?.projectPath ?? undefined : draft?.projectPath ?? activeProject.value;
   const info = projectInfo(path);
   const plan = getPanePlan(k);
   const paneMode = getPaneMode(k);
+
+  if (wsId) {
+    const summary = workspaces.value.find((w) => w.workspace.id === wsId) ?? null;
+    const workspace = summary?.workspace ?? null;
+    const contextCount = summary?.contextItemCount ?? 0;
+    const mcpServers = workspace?.mcpServers ?? [];
+    const chat = draft?.defaultMode === 'chat' || (!draft?.defaultMode && workspace?.defaultMode === 'chat');
+    const recent = Object.entries(threadMetaMap.value)
+      .filter(([, meta]) => meta.workspaceId === wsId && !meta.archived)
+      .sort((a, b) => Date.parse(b[1].updatedAt) - Date.parse(a[1].updatedAt))
+      .map(([rootId]) => threads.value.find((t) => t.rootId === rootId))
+      .filter((t): t is Thread => !!t)
+      .slice(0, 3);
+    return (
+      <div class="empty project-welcome" style={{ margin: 'auto' }}>
+        <h1>{workspace?.name ?? 'Projeto'}</h1>
+        {workspace?.description && <p class="muted">{workspace.description}</p>}
+        <div class="empty-chips">
+          <span class={`chip${workspace?.instructions?.trim() ? '' : ' t-muted'}`}
+            title={workspace?.instructions?.trim() ? 'As instruções do projeto entram em cada resposta' : 'O projeto ainda não tem instruções'}>
+            {workspace?.instructions?.trim() ? 'Instruções ativas' : 'Sem instruções'}
+          </span>
+          <span class={`chip${contextCount > 0 ? '' : ' t-muted'}`}>
+            {contextCount > 0 ? plural(contextCount, 'item de conhecimento', 'itens de conhecimento') : 'Sem conhecimento'}
+          </span>
+          <span class={`chip${mcpServers.length > 0 ? '' : ' t-muted'}`} title={mcpServers.length > 0 ? mcpServers.join(', ') : 'Nenhum servidor MCP configurado'}>
+            {mcpServers.length > 0 ? `MCPs: ${mcpServers.join(', ')}` : 'Sem MCPs'}
+          </span>
+        </div>
+        <p><button type="button" class="btn btn-sm" onClick={() => openWorkspaceHub(wsId)}>Abrir contexto do projeto</button></p>
+        {!chat && (
+          <div class="empty-chips">
+            <button type="button" class={`btn btn-sm${plan === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={plan === 'plan-only'}
+              onClick={() => setPanePlan(k, 'plan-only')}>/planejar</button>
+            <button type="button" class={`btn btn-sm${paneMode === 'read' ? ' btn-primary' : ''}`} aria-pressed={paneMode === 'read'}
+              onClick={() => setPaneMode(k, 'read')}>/pergunta</button>
+            <button type="button" class={`btn btn-sm${plan === 'direct' ? ' btn-primary' : ''}`} aria-pressed={plan === 'direct'}
+              onClick={() => setPanePlan(k, 'direct')}>/sem-plano</button>
+          </div>
+        )}
+        {recent.length > 0 && (
+          <div class="project-recent">
+            <p class="muted">Sessões recentes</p>
+            <div class="empty-chips">
+              {recent.map((t) => (
+                <button type="button" key={t.rootId} class="btn btn-sm" title={t.jobs[0]?.prompt ?? ''}
+                  onClick={() => openSession(t.rootId)}>
+                  {clip(threadDisplayTitle(t), 40)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {path && info?.isRepo && !info.testCommand && !chat && (
+          <p><button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>Configurar comando de teste</button></p>
+        )}
+        {path && info && !info.isRepo && !chat && <p class="t-warn">A pasta {info.name} não é um repositório git.</p>}
+        <p class="muted">{chat
+          ? 'Converse com o projeto: as instruções, o conhecimento e os MCPs acima entram em cada resposta.'
+          : 'Escreva o pedido e aperte Enter; os workers fazem o trabalho em branches separadas.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+      </div>
+    );
+  }
+
   return (
     <div class="empty" style={{ margin: 'auto' }}>
       <h1>O que você quer que seja feito?</h1>
