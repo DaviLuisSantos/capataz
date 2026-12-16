@@ -552,7 +552,13 @@ function onFrame(id: string, type: string, e: MessageEvent) {
   }));
   if (st.timer) clearTimeout(st.timer);
   st.timer = window.setTimeout(() => { st.timer = null; refreshJob(id); }, 300);
-  if (TERMINAL.includes(type)) { st.ended = true; st.es?.close(); }
+  const curJob = jobData.value[id]?.j;
+  const isPlanOnlyDone = type === 'job.completed' && !!f.payload?.planOnly;
+  const isHistoricalBeforeRunning = !!curJob && !curJob.isTerminal && typeof f.id === 'number' && f.id <= curJob.lastEventId;
+  if (TERMINAL.includes(type) && !isPlanOnlyDone && !isHistoricalBeforeRunning) {
+    st.ended = true;
+    st.es?.close();
+  }
 }
 
 const lastSeen = (st: Stream) => st.seen.size ? Math.max(...st.seen) : 0;
@@ -580,7 +586,12 @@ function connect(id: string, st: Stream) {
 }
 
 function openStream(id: string) {
-  if (typeof EventSource === 'undefined' || streams.has(id)) return;
+  if (typeof EventSource === 'undefined') return;
+  const existing = streams.get(id);
+  if (existing) {
+    if (!existing.ended) return;
+    closeStream(id);
+  }
   // Events already shown are not added again when the stream replays the job's history.
   const st: Stream = { es: null, seen: new Set((jobData.value[id]?.events ?? []).map((e) => e.id)), timer: null, retry: null, fails: 0, ended: false };
   streams.set(id, st);

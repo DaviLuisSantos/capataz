@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { callText } from './activity';
 import { plural } from './fmt';
+import { jobData } from './store';
 import type { JobState, SubtaskStatus, Tone } from './types';
 import { Dot, Icon } from './ui';
 
@@ -29,6 +31,14 @@ interface PlanItem {
   id: string;
   title: string;
   status: SubtaskStatus;
+}
+
+/** Latest tool call (running preferred, else most recent completed) and total count for a subtask. */
+function liveActivity(jobId: string, subtaskId: string): { text: string; count: number } | null {
+  const list = jobData.value[jobId]?.calls[subtaskId];
+  if (!list || list.length === 0) return null;
+  const current = [...list].reverse().find((c) => c.state === 'running') ?? list[list.length - 1];
+  return current ? { text: callText(current), count: list.length } : null;
 }
 
 /** Default expansion per job status: open while there is work to follow, collapsed once done. */
@@ -84,6 +94,10 @@ export function PlanBar({ job, onSelectSubtask }: {
     else if (job.status === 'planned') summary.push('aguardando execução');
   }
 
+  const firstRunning = items.find((s) => s.status === 'running');
+  const headerLive = firstRunning ? liveActivity(job.id, firstRunning.id) : null;
+  const headerLiveText = headerLive ? `${headerLive.text} · ${plural(headerLive.count, 'ação', 'ações')}` : '';
+
   const expanded = override ?? defaultExpanded(job);
 
   return (
@@ -93,19 +107,23 @@ export function PlanBar({ job, onSelectSubtask }: {
         onClick={() => setOverride(!expanded)}>
         <span class="plan-bar-title">Plano · {done}/{total} {done === 1 ? 'concluída' : 'concluídas'}</span>
         {summary.length > 0 && <span class="plan-bar-summary">{summary.join(' · ')}</span>}
+        {headerLiveText && <span class="plan-bar-live mono" title={headerLiveText}>{headerLiveText}</span>}
         <span class="plan-bar-chevron"><Icon name={expanded ? 'chevronDown' : 'chevron'} size={12} /></span>
       </button>
       {expanded && (
         <ul class="plan-bar-list">
           {items.map((s) => {
             const tone = SUB_TONE[s.status];
+            const act = s.status === 'running' ? liveActivity(job.id, s.id) : null;
+            const actText = act ? `${act.text} · ${plural(act.count, 'ação', 'ações')}` : '';
             return (
               <li key={s.id}>
-                <button type="button" class="plan-bar-item" title={`${s.id} — ${s.title}: ${SUB_LABEL[s.status]}`}
+                <button type="button" class="plan-bar-item" title={`${s.id} — ${s.title}: ${SUB_LABEL[s.status]}${actText ? ` (${actText})` : ''}`}
                   onClick={() => onSelectSubtask?.(s.id)}>
                   <Dot tone={tone} />
                   <span class="mono plan-bar-item-id">{s.id}</span>
                   <span class="plan-bar-item-title">{s.title}</span>
+                  {actText && <span class="plan-bar-item-live mono" title={actText}>{actText}</span>}
                   <span class={`plan-bar-item-state t-${tone}`}>{SUB_LABEL[s.status]}</span>
                 </button>
               </li>

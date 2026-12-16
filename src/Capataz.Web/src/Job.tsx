@@ -187,10 +187,12 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
   const replanned = !!escalatedFrom.value[sum.id];
 
   // Only while the subtask runs; a question stops showing it once the answer is there.
+  // Workers like opencode emit tool calls only once finished, so fall back to the latest recorded call.
   const activityOf = (s: SubtaskState) => {
     if (s.status !== 'running' || (j?.question && j.answer)) return '';
     const list = d?.calls[s.id];
-    const current = list ? [...list].reverse().find((c) => c.state === 'running') : undefined;
+    if (!list || list.length === 0) return '';
+    const current = [...list].reverse().find((c) => c.state === 'running') ?? list[list.length - 1];
     return current ? callText(current) : '';
   };
 

@@ -1,0 +1,125 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+  url: string;
+  closed = false;
+  onopen: ((e: Event) => void) | null = null;
+  onerror: ((e: Event) => void) | null = null;
+  private listeners = new Map<string, Array<(e: MessageEvent) => void>>();
+
+  constructor(url: string) {
+    this.url = url;
+    FakeEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, cb: (e: MessageEvent) => void) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(cb);
+    this.listeners.set(type, list);
+  }
+
+  emit(type: string, data: unknown) {
+    const ev = { data: JSON.stringify(data) } as MessageEvent;
+    for (const cb of this.listeners.get(type) ?? []) cb(ev);
+  }
+
+  close() {
+    this.closed = true;
+  }
+}
+
+describe('SSE stream lifecycle on plan execution and replay', () => {
+  beforeEach(() => {
+    FakeEventSource.instances = [];
+    vi.resetModules();
+    const noop = () => undefined;
+    const storage: Record<string, string> = {};
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => storage[k] ?? null,
+      setItem: (k: string, v: string) => { storage[k] = v; },
+      removeItem: noop,
+    });
+    vi.stubGlobal('document', { hidden: false, getElementById: () => null, documentElement: { dataset: {} }, addEventListener: noop });
+    vi.stubGlobal('location', { hash: '', pathname: '/', search: '' });
+    vi.stubGlobal('history', { replaceState: noop, pushState: noop });
+    vi.stubGlobal('window', { addEventListener: noop, setTimeout, clearTimeout, focus: noop });
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps stream open across planOnly completion and historical terminal replay, then closes on real completion', async () => {
+    let currentJob = {
+      id: 'j1',
+      status: 'running',
+      isTerminal: false,
+      prompt: 'test',
+      repoPath: 'C:\\repo',
+      createdAt: '2026-01-01T00:00:00Z',
+      estimatedCostUsd: 0,
+      durationMs: 0,
+      lastEventId: 10,
+      planAttempts: [],
+      subtasks: [],
+      tokens: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+      costByRole: { lead: 0, workers: 0, escalation: 0, repair: 0 },
+      completedSubtasks: [],
+      lastTestOutput: [],
+    };
+
+    vi.stubGlobal('fetch', vi.fn((input: string) => {
+      if (input === '/jobs/j1') {
+        return Promise.resolve(new Response(JSON.stringify(currentJob), { status: 200 }));
+      }
+      if (input === '/jobs/j1/activity') {
+        return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    }));
+
+    const store = await import('./store');
+    await store.ensureJob('j1');
+    expect(FakeEventSource.instances).toHaveLength(1);
+    const es = FakeEventSource.instances[0];
+
+    // Replay of plan-only completion must NOT close the live stream.
+    es.emit('job.completed', {
+      id: 5,
+      occurredAt: '2026-01-01T00:01:00Z',
+      payload: { planOnly: true, completedSubtasks: [], branches: [] },
+    });
+    expect(es.closed).toBe(false);
+
+    // Replay of an older job.failed before resume/re-execution (id <= lastEventId) must NOT close the live stream.
+    es.emit('job.failed', {
+      id: 8,
+      occurredAt: '2026-01-01T00:01:30Z',
+      payload: { reason: 'old failure' },
+    });
+    expect(es.closed).toBe(false);
+
+    // Live tool.call still updates jobData while running.
+    es.emit('tool.call', {
+      id: null,
+      occurredAt: '2026-01-01T00:02:00Z',
+      data: {
+        id: 'c1', seq: 1, taskId: 't1', subtaskId: 's1', source: 'worker',
+        worker: 'opencode', kind: 'edit', tool: 'edit', target: 'src/A.ts', state: 'ok',
+        at: '2026-01-01T00:02:00Z',
+      },
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(store.jobData.value['j1']?.calls['s1']?.length).toBe(1);
+
+    // Real terminal completion (id > lastEventId and planOnly !== true) MUST close the stream.
+    es.emit('job.completed', {
+      id: 15,
+      occurredAt: '2026-01-01T00:03:00Z',
+      payload: { planOnly: false, completedSubtasks: ['s1'], branches: [] },
+    });
+    expect(es.closed).toBe(true);
+  });
+});
