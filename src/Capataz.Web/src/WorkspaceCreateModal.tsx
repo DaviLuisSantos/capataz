@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { createWorkspaceModalOpen, loadMcpServers, createWorkspace } from './workspaces';
-import { openPicker } from './store';
-import { newSession } from './store';
-import { openWorkspaceHub } from './workspaces';
+import { createWorkspaceModalOpen, loadMcpServers, createWorkspace, openWorkspaceHub } from './workspaces';
+import { newSession, openPicker, picker } from './store';
 import { Icon } from './ui';
 import type { McpServerCatalogItem, WorkspaceMode, MemoryMode } from './types';
 
 export function WorkspaceCreateModal() {
-  if (!createWorkspaceModalOpen.value) return null;
+  return createWorkspaceModalOpen.value ? <WorkspaceCreateModalBody /> : null;
+}
+
+function WorkspaceCreateModalBody() {
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -26,23 +27,19 @@ export function WorkspaceCreateModal() {
     const prev = document.activeElement as HTMLElement | null;
     nameInputRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      if (e.key === 'Escape' && !picker.value) { e.preventDefault(); e.stopPropagation(); close(); }
     };
     document.addEventListener('keydown', onKey, true);
     loadMcpServers().then(setMcpCatalog).catch(() => setMcpCatalog([]));
     return () => { document.removeEventListener('keydown', onKey, true); prev?.focus?.(); };
   }, []);
 
-  const handleRepoPick = async () => {
+  const handleRepoPick = () => {
     setError('');
-    try {
-      const info = await openPicker((path) => setRepoPath(path));
-      if (!info) return;
-      if (!info.isRepo) { setError('Esta pasta não é um repositório git.'); return; }
-      setRepoPath(info.path);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erro ao selecionar pasta');
-    }
+    openPicker((path) => {
+      setRepoPath(path);
+      setError('');
+    });
   };
 
   const handleClearRepo = () => {
@@ -85,7 +82,7 @@ export function WorkspaceCreateModal() {
       close();
 
       if (startChat) {
-        newSession(null, { workspaceId: detail.workspace.id, defaultMode });
+        newSession(detail.workspace.repoPath ?? null, { workspaceId: detail.workspace.id, defaultMode });
       } else {
         openWorkspaceHub(detail.workspace.id);
       }

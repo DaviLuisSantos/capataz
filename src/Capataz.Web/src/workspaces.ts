@@ -13,7 +13,6 @@ import type {
   WorkspaceDetail,
   WorkspaceSummary,
   WorkspaceUpsert,
-  Workspace,
 } from './types';
 
 // ---------------------------------------------------------------- Workspaces (Projetos) signals

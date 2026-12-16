@@ -124,11 +124,10 @@ function formatDate(value?: string | null): string {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
 }
 
-function SessionRow({ thread, meta, onOpen, onRename, onPin, onArchive, onRemoveFromProject, onSplit }: {
+function SessionRow({ thread, meta, onOpen, onPin, onArchive, onRemoveFromProject, onSplit }: {
   thread: Thread;
   meta: ThreadMetadata;
   onOpen: () => void;
-  onRename: () => void;
   onPin: () => void;
   onArchive: () => void;
   onRemoveFromProject: () => void;
@@ -997,7 +996,6 @@ export function WorkspaceHub({ id }: { id: string }) {
                     thread={thread}
                     meta={meta}
                     onOpen={() => { openSession(thread.rootId); openWorkspaceHub(null); }}
-                    onRename={() => { /* handled inline in SessionRow */ }}
                     onPin={() => patchThreadMeta(thread.rootId, { pinned: !meta.pinned })}
                     onArchive={() => patchThreadMeta(thread.rootId, { archived: !meta.archived })}
                     onRemoveFromProject={() => patchThreadMeta(thread.rootId, { clearWorkspace: true })}

@@ -17,6 +17,7 @@ import {
   threadMetaMap,
   openWorkspaceHub,
   splitThread,
+  threadDisplayTitle,
 } from './workspaces';
 import { announce } from './store';
 import { mergeText } from './derive';

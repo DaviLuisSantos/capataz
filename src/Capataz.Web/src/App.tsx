@@ -261,8 +261,8 @@ export function App() {
         {statsOpen.value && <Stats />}
         {settingsOpen.value && <Settings />}
       </div>
-      <ProjectPicker />
       <WorkspaceCreateModal />
+      <ProjectPicker />
       <CommandPalette />
       <DiffView />
       <DialogHost />

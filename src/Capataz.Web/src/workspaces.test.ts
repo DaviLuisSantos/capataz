@@ -1,9 +1,8 @@
 // Vitest unit tests for workspace helpers
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { filterWorkspacesAndSessions, threadDisplayTitle } from './workspaces';
+import { filterWorkspacesAndSessions, threadDisplayTitle, threadMetaMap } from './workspaces';
 import { buildQuickComposerArgs } from './WorkspaceHub';
-import type { WorkspaceSummary, Workspace, Thread, ThreadMetadata, Job } from './types';
-import { threadMetaMap } from './workspaces';
+import type { WorkspaceSummary, Workspace, Thread, ThreadMetadata, JobSummary } from './types';
 
 // Mock markdown to avoid DOMPurify dependency
 vi.mock('./markdown', () => ({
@@ -15,24 +14,31 @@ vi.mock('./markdown', () => ({
 const mkWorkspace = (id: string, name: string, description?: string): WorkspaceSummary => ({
   workspace: { id, name, description, archivedAt: null, memoryMode: 'inherit', defaultMode: 'code' } as Workspace,
   activeThreads: 0,
-  contextItemsCount: 0,
+  contextItemCount: 0,
+});
+
+// Helper to create a minimal JobSummary
+const mkJob = (id: string, prompt: string, _workspaceId?: string, chat = false): JobSummary => ({
+  id,
+  status: 'completed',
+  repoPath: '',
+  prompt,
+  estimatedCostUsd: 0,
+  durationMs: 0,
+  createdAt: new Date().toISOString(),
+  isTerminal: true,
+  chat,
 });
 
 // Helper to create a minimal Thread
-const mkThread = (rootId: string, jobs: Job[], chat = false): Thread => ({
-  rootId,
-  jobs,
-  last: { id: jobs[0]?.id ?? '', createdAt: '', prompt: jobs[0]?.prompt ?? '', chat },
-});
-
-// Helper to create a Job
-const mkJob = (id: string, prompt: string, workspaceId?: string): Job => ({
-  id,
-  prompt,
-  workspaceId,
-  createdAt: new Date().toISOString(),
-  status: 'completed',
-});
+const mkThread = (rootId: string, jobs: JobSummary[], chat = false): Thread => {
+  const last = jobs[0] ? { ...jobs[0], chat } : mkJob('', '', undefined, chat);
+  return {
+    rootId,
+    jobs,
+    last,
+  };
+};
 
 // Helper to create ThreadMetadata
 const mkMeta = (rootId: string, overrides: Partial<ThreadMetadata> = {}): ThreadMetadata => ({

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { statusOf } from './derive';
-import { baseName, clip, norm } from './fmt';
+import { baseName, norm } from './fmt';
 import {
   THEMES, THEME_LABELS, addToGrid, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, focused, isDiscarded, isMerged,
   layoutMode, liveSummary, mergeJob, newSession, notifyEnabled, openBoard, openDiff, openPicker, openSession, openSettings, openStats,

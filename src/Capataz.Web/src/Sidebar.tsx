@@ -362,7 +362,7 @@ function WorkspaceItem({ ws, searching = false }: { ws: WorkspaceSummary; search
         </button>
         <button type="button" class="workspace-main" aria-expanded={open}
           title={ws.workspace.name}
-          onClick={(e) => { openWorkspaceHub(ws.workspace.id); sideOpen.value = false; }}>
+          onClick={() => { openWorkspaceHub(ws.workspace.id); sideOpen.value = false; }}>
           <Icon name="folderPlus" size={14} />
           <span class="workspace-name">{ws.workspace.name}</span>
           <span class="count">{ws.activeThreads}</span>
