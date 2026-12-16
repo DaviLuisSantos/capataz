@@ -1522,6 +1522,8 @@ export async function sendPrompt(
     ? { prompt, chat: false, ...turnBody(mode, plan, race) }
     : { prompt, chat: true };
   if (review) body.review = true;
+  // The workers see what is not committed in the folder; merging the result leaves it uncommitted.
+  if (folder && !read) body.includeUncommitted = true;
   if (race) body.race = race;
   if (folder && !read && opts.reproTest) body.reproTest = true;
   if (opts.model?.trim()) body.model = opts.model.trim();

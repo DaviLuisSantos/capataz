@@ -16,7 +16,13 @@ public sealed class GitClient(string executable = "git")
 {
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(2);
 
-    public async Task<GitResult> RunAsync(string workingDirectory, IEnumerable<string> args, CancellationToken cancellationToken = default)
+    public Task<GitResult> RunAsync(string workingDirectory, IEnumerable<string> args, CancellationToken cancellationToken = default) =>
+        RunAsync(workingDirectory, args, null, cancellationToken);
+
+    /// <param name="environment">Variables set for this call only, such as GIT_INDEX_FILE.</param>
+    public async Task<GitResult> RunAsync(
+        string workingDirectory, IEnumerable<string> args, IReadOnlyDictionary<string, string>? environment,
+        CancellationToken cancellationToken = default)
     {
         var utf8 = new UTF8Encoding(false);
         var psi = new ProcessStartInfo(executable)
@@ -36,6 +42,8 @@ public sealed class GitClient(string executable = "git")
             psi.ArgumentList.Add(a);
         psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
         psi.Environment["LC_ALL"] = "C";
+        foreach (var (key, value) in environment ?? new Dictionary<string, string>())
+            psi.Environment[key] = value;
 
         using var process = Process.Start(psi) ?? throw new GitException("Failed to start git.");
         var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);

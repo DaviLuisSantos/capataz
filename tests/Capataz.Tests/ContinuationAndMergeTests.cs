@@ -186,6 +186,61 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         Assert.Equal("# edited\n", await File.ReadAllTextAsync(Path.Combine(repo.Path, "README.md")));
     }
 
+    private async Task<JobState> RunWithUncommittedAsync(string repo, bool? includeUncommitted)
+    {
+        var created = await _client.CreateJobAsync(new
+        {
+            repoPath = repo,
+            prompt = "Build the thing",
+            testCommand = PassingBuild,
+            buildCommand = PassingBuild,
+            allowedWorkers = new[] { "fake-a" },
+            skipPlan = true,
+            includeUncommitted,
+        });
+        await _client.ReadJobEventsAsync(created.Id);
+        return await _client.GetJobAsync(created.Id);
+    }
+
+    [Fact]
+    public async Task A_job_that_includes_uncommitted_changes_sees_them_and_merges_without_committing_them()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "README.md"), "# edited\n");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "notes.md"), "my notes\n");
+
+        var job = await RunWithUncommittedAsync(repo.Path, includeUncommitted: true);
+
+        Assert.Equal(JobStatus.Completed, job.Status);
+        Assert.Equal("# edited", (await GitAsync(repo, "show", $"{job.BaseCommit}:README.md")).TrimEnd('\r', '\n'));
+        Assert.Equal("my notes", (await GitAsync(repo, "show", $"{job.BaseCommit}:notes.md")).TrimEnd('\r', '\n'));
+        Assert.DoesNotContain("notes.md", await _client.GetJobDiffAsync(job.Id));
+
+        var (status, body) = await MergeAsync(job.Id);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(MergeStatuses.Merged, body.Status);
+        Assert.Equal("a.txt", (await GitAsync(repo, "diff", "--name-only", "HEAD^", "HEAD")).Trim());
+        Assert.Equal("# edited\n", await File.ReadAllTextAsync(Path.Combine(repo.Path, "README.md")));
+        Assert.Equal("my notes\n", await File.ReadAllTextAsync(Path.Combine(repo.Path, "notes.md")));
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task A_job_starts_from_head_without_the_option_or_without_changes(bool? includeUncommitted, bool dirty)
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        if (dirty)
+            await File.WriteAllTextAsync(Path.Combine(repo.Path, "notes.md"), "my notes\n");
+        var head = (await GitAsync(repo, "rev-parse", "HEAD")).Trim();
+
+        var job = await RunWithUncommittedAsync(repo.Path, includeUncommitted);
+
+        Assert.Equal(head, job.BaseCommit);
+    }
+
     [Fact]
     public async Task Merge_with_a_conflict_aborts_and_leaves_the_repo_clean()
     {

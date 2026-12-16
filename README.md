@@ -840,8 +840,13 @@ stored, so a finished job does not replay it. The CLI status line needs a real c
   question; `planOnly` is rejected with `true`). Omitted, the router decides. The job state has `question` and
   `answer`; items of `GET /jobs` have `question`.
 
-Limits: outside a direct answer the worker only sees what is committed (`capataz run --include-uncommitted`
-snapshots local changes first),
+Uncommitted changes: a change sent from the web app that starts from the checkout takes them along
+(`"includeUncommitted": true` in `POST /jobs`; on the CLI, `capataz run --include-uncommitted`). Merging such a job
+commits only what the worker did and leaves your changes uncommitted; if the worker edited the same lines, the merge
+is refused until you commit them. It is never merged automatically. A continuation of a delivery builds on that
+delivery and does not take later uncommitted changes.
+
+Limits: outside a direct answer a question only sees what is committed,
 and it cannot run tests, builds or the project. A question that hits the step limit or otherwise fails is not retried;
 `answer` keeps the last text the worker produced, if any. A completed question can be continued: a follow-up question
 or change request receives the earlier conversation (see "Conversation context").

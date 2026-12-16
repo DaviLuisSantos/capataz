@@ -33,6 +33,9 @@ public sealed class BranchMerger(GitClient git)
                 return new MergeResponse(MergeStatuses.Merged, branch, earlier,
                     $"{branch} was already merged into {current} ({earlier[..Math.Min(10, earlier.Length)]}); nothing was changed.");
 
+            if (await SnapshotUnderAsync(repo, branch, ct).ConfigureAwait(false) is { } snapshot)
+                return await LandAsync(repo, current, branch, jobId, snapshot, testedBase is not null, ct).ConfigureAwait(false);
+
             // Untracked files do not block a merge of other paths; git itself refuses if one would be overwritten.
             var status = await git.RunCheckedAsync(repo, ["status", "--porcelain", "--untracked-files=no"], ct).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(status))
@@ -65,6 +68,116 @@ public sealed class BranchMerger(GitClient git)
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>Names, in the commit that landed a job, the tip of the branch whose work it brought.</summary>
+    private const string LandedTrailer = "Capataz-Landed";
+
+    /// <summary>
+    /// The snapshot of uncommitted changes (<see cref="WorkingSnapshot"/>) that <paramref name="branch"/> stands on and
+    /// HEAD does not have; null for a branch that started from a commit.
+    /// </summary>
+    private async Task<string?> SnapshotUnderAsync(string repo, string branch, CancellationToken ct)
+    {
+        var found = await git.RunAsync(repo,
+            ["log", "--fixed-strings", $"--grep={WorkingSnapshot.Subject}", "--format=%H", "-n", "1", branch, "--not", "HEAD", "--"], ct).ConfigureAwait(false);
+        return found.Success && found.StdOut.Trim() is { Length: > 0 } commit ? commit : null;
+    }
+
+    /// <summary>
+    /// Brings a branch that stands on <paramref name="snapshot"/>. A git merge would commit the user's uncommitted
+    /// changes with it, so the work is applied instead: what the branch changed since the snapshot becomes one commit on
+    /// HEAD and the same changes are merged into the files of the folder. The user's changes stay as they were.
+    /// </summary>
+    private async Task<MergeResponse> LandAsync(
+        string repo, string current, string branch, string jobId, string snapshot, bool automatic, CancellationToken ct)
+    {
+        var head = (await git.RunCheckedAsync(repo, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
+        var tip = (await git.RunCheckedAsync(repo, ["rev-parse", "--verify", "--end-of-options", $"{branch}^{{commit}}"], ct).ConfigureAwait(false)).Trim();
+        var landed = await LandedAsync(repo, ct).ConfigureAwait(false);
+
+        foreach (var earlier in landed.Where(l => l.Message.Contains(JobKey(jobId), StringComparison.Ordinal)))
+            if ((await git.RunAsync(repo, ["diff", "--quiet", earlier.Tip, tip, "--"], ct).ConfigureAwait(false)).Success)
+                return new MergeResponse(MergeStatuses.Merged, branch, earlier.Commit,
+                    $"{branch} was already merged into {current} ({earlier.Commit[..Math.Min(10, earlier.Commit.Length)]}); nothing was changed.");
+
+        // What the job was tested with includes changes that are not committed: only the user decides that it lands.
+        if (automatic)
+            return new MergeResponse(MergeStatuses.Skipped, branch, null,
+                "This job started from uncommitted changes, so it was tested together with them; merge it yourself.");
+
+        if (!string.IsNullOrWhiteSpace(await git.RunCheckedAsync(repo, ["ls-files", "--unmerged"], ct).ConfigureAwait(false)))
+            return new MergeResponse(MergeStatuses.Dirty, branch, null, $"'{current}' has unresolved conflicts; finish or abort that merge first.");
+
+        // A continuation of a job that already landed brings only what came after that job.
+        var since = snapshot;
+        foreach (var earlier in landed)
+            if ((await git.RunAsync(repo, ["merge-base", "--is-ancestor", earlier.Tip, tip], ct).ConfigureAwait(false)).Success)
+            {
+                since = earlier.Tip;
+                break;
+            }
+
+        var (committed, conflicts) = await MergeTreeAsync(repo, since, head, tip, ct).ConfigureAwait(false);
+        if (conflicts.Count > 0)
+            return LandingConflict(branch, current, conflicts);
+        if (committed == (await git.RunCheckedAsync(repo, ["rev-parse", $"{head}^{{tree}}"], ct).ConfigureAwait(false)).Trim())
+            return new MergeResponse(MergeStatuses.Merged, branch, head, $"{current} already has the work of {branch}.");
+
+        using var index = new TemporaryIndex(git, repo);
+        var folder = await index.WriteWorkingTreeAsync(ct).ConfigureAwait(false);
+        var identity = (await GitIdentity.ResolveAsync(git, repo, ct).ConfigureAwait(false)).Config;
+        async Task<string> CommitAsync(string tree, string message) =>
+            (await git.RunCheckedAsync(repo, [.. identity, "-c", "commit.gpgsign=false", "commit-tree", tree, "-p", head, "-m", message], ct).ConfigureAwait(false)).Trim();
+
+        var (merged, folderConflicts) = await MergeTreeAsync(repo, since, await CommitAsync(folder, "capataz: folder"), tip, ct).ConfigureAwait(false);
+        if (folderConflicts.Count > 0)
+            return LandingConflict(branch, current, folderConflicts);
+
+        var commit = await CommitAsync(committed, $"Merge {branch} {JobKey(jobId)}\n\n{LandedTrailer}: {tip}");
+
+        // git checks every file before it writes any: a file edited since the tree above was read stops the whole update.
+        await index.RunAsync(["read-tree", "-m", "-u", folder, merged], ct).ConfigureAwait(false);
+        var moved = await git.RunAsync(repo, ["update-ref", "-m", $"capataz: merge {branch}", "HEAD", commit, head], CancellationToken.None).ConfigureAwait(false);
+        if (!moved.Success)
+        {
+            await index.RunAsync(["read-tree", "-m", "-u", merged, folder], CancellationToken.None).ConfigureAwait(false);
+            throw new GitException($"git update-ref failed ({moved.ExitCode}): {moved.StdErr.Trim()}");
+        }
+
+        // The index follows HEAD only in the paths of the work: what the user had staged elsewhere stays staged.
+        var paths = (await git.RunCheckedAsync(repo, ["diff", "--name-only", "--no-renames", "-z", head, commit], CancellationToken.None).ConfigureAwait(false))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var chunk in paths.Chunk(100))
+            await git.RunCheckedAsync(repo, ["--literal-pathspecs", "reset", "-q", commit, "--", .. chunk], CancellationToken.None).ConfigureAwait(false);
+
+        return new MergeResponse(MergeStatuses.Merged, branch, commit, $"Merged {branch} into {current}. Your uncommitted changes were left uncommitted.");
+    }
+
+    private static MergeResponse LandingConflict(string branch, string current, IReadOnlyList<string> files) =>
+        new(MergeStatuses.Conflict, branch, null,
+            $"Merging {branch} into {current} conflicts in: {string.Join(", ", files)}. The job changed the same lines as your uncommitted changes: commit them and merge again. Nothing was changed.");
+
+    private async Task<(string Tree, IReadOnlyList<string> Conflicts)> MergeTreeAsync(
+        string repo, string mergeBase, string ours, string theirs, CancellationToken ct)
+    {
+        var result = await git.RunAsync(repo,
+            ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", $"--merge-base={mergeBase}", ours, theirs], ct).ConfigureAwait(false);
+        if (result.ExitCode is not (0 or 1))
+            throw new GitException($"git merge-tree failed ({result.ExitCode}): {result.StdErr.Trim()}");
+        var parts = result.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        return (parts[0].Trim(), result.ExitCode == 0 ? [] : parts[1..]);
+    }
+
+    /// <summary>The commits in HEAD that landed a job, newest first, with the branch tip each one brought.</summary>
+    private async Task<IReadOnlyList<(string Commit, string Tip, string Message)>> LandedAsync(string repo, CancellationToken ct)
+    {
+        var log = await git.RunCheckedAsync(repo,
+            ["log", "--fixed-strings", $"--grep={LandedTrailer}: ", "--format=%H%x1f%(trailers:key=" + LandedTrailer + ",valueonly,separator=%x2c)%x1f%s%x1e", "HEAD", "--"], ct).ConfigureAwait(false);
+        return [.. log.Split('\x1e', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(entry => entry.Split('\x1f'))
+            .Where(f => f.Length == 3 && f[1].Trim().Length > 0)
+            .Select(f => (f[0].Trim(), f[1].Trim(), f[2]))];
     }
 
     /// <summary>The message every merge of a job writes; also the key that finds an earlier merge of the job.</summary>

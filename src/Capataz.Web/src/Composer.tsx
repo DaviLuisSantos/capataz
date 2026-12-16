@@ -179,7 +179,12 @@ export function Composer({
   useEffect(() => askRemote(), [projectPath]);
   // An answer for a folder that is no longer selected is ignored.
   const behind = remote && remote.path === projectPath ? remote.behind : null;
-  const pendingCount = pending && pending.path === projectPath && mode !== 'read' && !isChat ? pending.count : 0;
+  // A request from the folder takes the uncommitted changes along. Not one that builds on an earlier delivery or on
+  // a branch the draft names: only there they are left out.
+  const leavesPendingOut = thread
+    ? pendingFolderChange(k) === undefined && !!liveSummary(thread.last).integrationBranch
+    : !!draft?.baseRef && draft.baseRef !== 'HEAD';
+  const pendingCount = pending && pending.path === projectPath && mode !== 'read' && !isChat && leavesPendingOut ? pending.count : 0;
 
   let placeholder = 'Diga o que você quer que seja feito. Enter envia, / mostra os comandos';
   if (isChat) {
@@ -252,7 +257,7 @@ export function Composer({
       {pendingCount > 0 && (
         <div class="warn-band composer-warn" role="status">
           <Icon name="alert" size={13} />
-          <span class="composer-warn-text">{plural(pendingCount, 'alteração', 'alterações')} sem commit não {pendingCount === 1 ? 'será vista' : 'serão vistas'} pelos workers.</span>
+          <span class="composer-warn-text">{plural(pendingCount, 'alteração', 'alterações')} sem commit {pendingCount === 1 ? 'fica' : 'ficam'} de fora: {thread ? 'esta sessão continua a partir da entrega anterior' : 'este pedido parte de outra branch'}.</span>
           <button type="button" class="link-btn" onClick={() => askRemote()}>Conferir de novo</button>
         </div>
       )}
