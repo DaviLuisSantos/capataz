@@ -104,8 +104,8 @@ export function WorkspaceCreateModal() {
         <h3 style={{ margin: '0 0 16px' }}>Novo projeto</h3>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          <div>
-            <label class="field-label" htmlFor="wc-name">Nome *</label>
+          <div class="wc-field">
+            <label class="wc-field-label" htmlFor="wc-name">Nome *</label>
             <input
               ref={nameInputRef}
               id="wc-name"
@@ -118,8 +118,8 @@ export function WorkspaceCreateModal() {
             />
           </div>
 
-          <div>
-            <label class="field-label" htmlFor="wc-desc">Descrição</label>
+          <div class="wc-field">
+            <label class="wc-field-label" htmlFor="wc-desc">Descrição</label>
             <textarea
               id="wc-desc"
               class="field"
@@ -131,37 +131,36 @@ export function WorkspaceCreateModal() {
             />
           </div>
 
-          <div>
-            <label class="field-label">Modo padrão</label>
-            <div class="cfg-seg" role="radiogroup" aria-label="Modo padrão">
+          <div class="wc-field">
+            <label class="wc-field-label">Modo padrão</label>
+            <div class="wc-seg" role="radiogroup" aria-label="Modo padrão">
               <button type="button" role="radio" aria-checked={defaultMode === 'chat'}
-                class={`cfg-seg-btn${defaultMode === 'chat' ? ' sel' : ''}`}
+                class={`wc-seg-btn${defaultMode === 'chat' ? ' sel' : ''}`}
                 onClick={() => { setDefaultMode('chat'); setError(''); }}>
                 Chat
               </button>
               <button type="button" role="radio" aria-checked={defaultMode === 'code'}
-                class={`cfg-seg-btn${defaultMode === 'code' ? ' sel' : ''}`}
+                class={`wc-seg-btn${defaultMode === 'code' ? ' sel' : ''}`}
                 onClick={() => { setDefaultMode('code'); setError(''); }}>
                 Code
               </button>
             </div>
-            <p class="muted" style={{ fontSize: '11px', marginTop: '4px' }}>
+            <p class="wc-hint">
               {defaultMode === 'chat'
                 ? 'Conversa direta com contexto do projeto e MCP'
                 : 'Planeja e executa alterações (requer repositório git)'}
             </p>
           </div>
 
-          <div>
-            <label class="field-label" htmlFor="wc-repo">Pasta / Repositório</label>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div class="wc-field">
+            <label class="wc-field-label" htmlFor="wc-repo">Pasta / Repositório</label>
+            <div class="wc-repo-row">
               <input
                 id="wc-repo"
-                class="field mono"
+                class="field mono wc-repo-input"
                 value={repoPath ?? ''}
                 readOnly
                 placeholder={repoPath ? '' : 'Nenhum repositório selecionado'}
-                style={{ flex: 1, minWidth: 0 }}
                 aria-label="Caminho do repositório"
               />
               <button type="button" class="btn btn-sm" onClick={handleRepoPick} disabled={submitting}>
@@ -175,44 +174,44 @@ export function WorkspaceCreateModal() {
               )}
             </div>
             {showRepoWarning && (
-              <p class="field-err" role="alert" style={{ marginTop: '6px', fontSize: '12px' }}>
+              <p class="wc-warning" role="alert">
                 <Icon name="alert" size={12} /> Modo Code requer um repositório git
               </p>
             )}
             {error && !showRepoWarning && (
-              <p class="field-err" role="alert" style={{ marginTop: '6px' }}>{error}</p>
+              <p class="wc-error" role="alert">{error}</p>
             )}
           </div>
 
-          <div>
-            <label class="field-label">Modo de memória</label>
-            <div class="cfg-seg" role="radiogroup" aria-label="Modo de memória">
+          <div class="wc-field">
+            <label class="wc-field-label">Modo de memória</label>
+            <div class="wc-seg" role="radiogroup" aria-label="Modo de memória">
               <button type="button" role="radio" aria-checked={memoryMode === 'inherit'}
-                class={`cfg-seg-btn${memoryMode === 'inherit' ? ' sel' : ''}`}
+                class={`wc-seg-btn${memoryMode === 'inherit' ? ' sel' : ''}`}
                 onClick={() => setMemoryMode('inherit')}>
                 Herdar (inherit)
               </button>
               <button type="button" role="radio" aria-checked={memoryMode === 'project_only'}
-                class={`cfg-seg-btn${memoryMode === 'project_only' ? ' sel' : ''}`}
+                class={`wc-seg-btn${memoryMode === 'project_only' ? ' sel' : ''}`}
                 onClick={() => setMemoryMode('project_only')}>
                 Apenas projeto (project_only)
               </button>
             </div>
-            <p class="muted" style={{ fontSize: '11px', marginTop: '4px' }}>
+            <p class="wc-hint">
               {memoryMode === 'inherit'
                 ? 'As sessões herdam o contexto global + contexto do projeto'
                 : 'As sessões usam apenas o contexto deste projeto'}
             </p>
           </div>
 
-          <div>
-            <label class="field-label">Servidores MCP</label>
+          <div class="wc-field">
+            <label class="wc-field-label">Servidores MCP</label>
             {mcpCatalog.length === 0 ? (
               <p class="muted">Nenhum servidor MCP configurado no servidor.</p>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div class="wc-mcp-list">
                 {mcpCatalog.map(s => (
-                  <label key={s.name} class="hub-checkbox" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--fg-2)', cursor: 'pointer' }}>
+                  <label key={s.name} class="wc-mcp-item">
                     <input
                       type="checkbox"
                       checked={mcpServers.includes(s.name)}
@@ -224,7 +223,7 @@ export function WorkspaceCreateModal() {
                 ))}
               </div>
             )}
-            <p class="muted" style={{ fontSize: '11px', marginTop: '4px' }}>
+            <p class="wc-hint">
               Os MCPs ativados são injetados nas sessões de chat deste projeto.
             </p>
           </div>

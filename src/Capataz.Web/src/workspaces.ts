@@ -327,4 +327,4 @@ export function openWorkspaceHub(id: string | null) {
   workspaceHubId.value = id;
 }
 
-export { threadWorkspaceId, threadDisplayTitle, filterWorkspacesAndSessions };
+export { threadWorkspaceId, threadDisplayTitle };
