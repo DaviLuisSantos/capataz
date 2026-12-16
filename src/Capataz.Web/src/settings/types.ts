@@ -31,7 +31,8 @@ export type StructuredEditorId =
   | 'mcp-servers'
   | 'acp-workers'
   | 'dependency-sync-rules'
-  | 'notifiers';
+  | 'notifiers'
+  | 'usage-meters';
 
 export interface SettingsCategory { id: SettingsCategoryId; title: string; subtitle: string; icon: string }
 

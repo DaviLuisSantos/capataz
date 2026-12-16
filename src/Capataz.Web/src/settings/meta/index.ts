@@ -49,6 +49,7 @@ const STRUCTURED_PATTERNS: Array<{ match: (path: string) => boolean; category: S
   { match: (p) => /^AcpWorkers\./i.test(p), category: 'roteamento', editor: 'acp-workers', group: 'Workers ACP Customizados' },
   { match: (p) => /^DependencySync\.Rules$/i.test(p), category: 'reparo', editor: 'dependency-sync-rules', group: 'Correção Determinística & Sync' },
   { match: (p) => /^Notifiers$/i.test(p), category: 'integracoes', editor: 'notifiers', group: 'Notificações (Webhooks)' },
+  { match: (p) => /^Usage\./i.test(p), category: 'orcamento', editor: 'usage-meters', group: 'Medidores próprios' },
 ];
 
 const PROVIDER_PREFIXES: Array<[RegExp, ProviderId]> = [

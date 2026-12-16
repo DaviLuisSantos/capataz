@@ -1,11 +1,9 @@
 // The nine providers of the settings screen and what can be said about each one from the configuration and the machine probe.
-import type { ClaudeUsageStatus, ConfigField, MachineCapabilities } from '../types';
+import type { ConfigField, MachineCapabilities, UsageEntry } from '../types';
 import { metaFor } from './meta';
 import type { PendingChange, ProviderId } from './types';
 
 export type ProviderKind = 'API' | 'Assinatura' | 'Local';
-export type QuotaSource = 'claude' | 'codex' | 'antigravity';
-
 export interface ProviderInfo {
   id: ProviderId;
   name: string;
@@ -13,19 +11,20 @@ export interface ProviderInfo {
   /** Null when the provider has no switch of its own (Antigravity is switched per profile). */
   enabledPath: string | null;
   modelPath: string | null;
-  quotaSource: QuotaSource | null;
+  /** Id of the provider's entry in `GET /usage`; `agy` also stands for its scoped entries. Null when nothing is read. */
+  usageId: string | null;
 }
 
 export const PROVIDERS: readonly ProviderInfo[] = [
-  { id: 'claude', name: 'Claude', kind: 'Assinatura', enabledPath: 'Workers.claude.Enabled', modelPath: 'ClaudeWorker.Model', quotaSource: 'claude' },
-  { id: 'codex', name: 'Codex', kind: 'Assinatura', enabledPath: 'Workers.codex.Enabled', modelPath: 'Workers.codex.Models', quotaSource: 'codex' },
-  { id: 'gemini', name: 'Gemini', kind: 'API', enabledPath: 'Gemini.Enabled', modelPath: 'Gemini.Model', quotaSource: null },
-  { id: 'antigravity', name: 'Antigravity', kind: 'Assinatura', enabledPath: null, modelPath: null, quotaSource: 'antigravity' },
-  { id: 'openrouter', name: 'OpenRouter', kind: 'API', enabledPath: 'OpenRouter.Enabled', modelPath: 'OpenRouter.Models', quotaSource: null },
-  { id: 'ollama', name: 'Ollama', kind: 'Local', enabledPath: 'Ollama.Enabled', modelPath: 'Ollama.Model', quotaSource: null },
-  { id: 'opencode', name: 'OpenCode', kind: 'API', enabledPath: 'OpenCode.Enabled', modelPath: 'OpenCode.Models', quotaSource: null },
-  { id: 'copilot', name: 'GitHub Copilot', kind: 'Assinatura', enabledPath: 'Copilot.Enabled', modelPath: 'Copilot.Model', quotaSource: null },
-  { id: 'dsh', name: 'DeepSeek', kind: 'API', enabledPath: 'Workers.dsh.Enabled', modelPath: 'Dsh.Model', quotaSource: null },
+  { id: 'claude', name: 'Claude', kind: 'Assinatura', enabledPath: 'Workers.claude.Enabled', modelPath: 'ClaudeWorker.Model', usageId: 'claude' },
+  { id: 'codex', name: 'Codex', kind: 'Assinatura', enabledPath: 'Workers.codex.Enabled', modelPath: 'Workers.codex.Models', usageId: 'codex' },
+  { id: 'gemini', name: 'Gemini', kind: 'API', enabledPath: 'Gemini.Enabled', modelPath: 'Gemini.Model', usageId: 'gemini' },
+  { id: 'antigravity', name: 'Antigravity', kind: 'Assinatura', enabledPath: null, modelPath: null, usageId: 'agy' },
+  { id: 'openrouter', name: 'OpenRouter', kind: 'API', enabledPath: 'OpenRouter.Enabled', modelPath: 'OpenRouter.Models', usageId: 'openrouter' },
+  { id: 'ollama', name: 'Ollama', kind: 'Local', enabledPath: 'Ollama.Enabled', modelPath: 'Ollama.Model', usageId: null },
+  { id: 'opencode', name: 'OpenCode', kind: 'API', enabledPath: 'OpenCode.Enabled', modelPath: 'OpenCode.Models', usageId: null },
+  { id: 'copilot', name: 'GitHub Copilot', kind: 'Assinatura', enabledPath: 'Copilot.Enabled', modelPath: 'Copilot.Model', usageId: null },
+  { id: 'dsh', name: 'DeepSeek', kind: 'API', enabledPath: 'Workers.dsh.Enabled', modelPath: 'Dsh.Model', usageId: 'deepseek' },
 ];
 
 const KEY_VARIABLE_PATHS: Partial<Record<ProviderId, string>> = {
@@ -206,9 +205,15 @@ export function modelLabel(value: unknown): string {
   return models.length === 1 ? models[0] : `${models[0]} e mais ${models.length - 1}`;
 }
 
-/** Percent used of the tightest quota window, or null when there is nothing to show. */
-export function quotaUsed(status: ClaudeUsageStatus | null): number | null {
-  const used = (status?.windows ?? []).map((w) => w.usedPercent).filter((n) => Number.isFinite(n));
+/** The entries of `GET /usage` that belong to a provider's `usageId`. */
+export function usageEntriesFor(usageId: string | null, entries: UsageEntry[]): UsageEntry[] {
+  if (!usageId) return [];
+  return entries.filter((e) => !e.statsOnly && (e.id === usageId || (usageId === 'agy' && e.id.startsWith('agy-'))));
+}
+
+/** Percent used of the tightest quota window of these entries, or null when there is nothing to show. */
+export function quotaUsed(entries: UsageEntry[]): number | null {
+  const used = entries.flatMap((e) => e.windows).map((w) => w.usedPercent).filter((n) => Number.isFinite(n));
   if (used.length === 0) return null;
   return Math.min(100, Math.max(0, Math.round(Math.max(...used))));
 }

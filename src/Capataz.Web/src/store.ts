@@ -20,8 +20,8 @@ import {
   workspaces,
 } from './workspaces';
 import type {
-  AnswerDelta, AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
-  RemoteBehind, ProjectGroup, RequestOptions, ToolCall,
+  AnswerDelta, AttentionKind, BudgetStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
+  RemoteBehind, ProjectGroup, RequestOptions, ToolCall, UsageEntry,
 } from './types';
 
 // ---------------------------------------------------------------- small persistence helpers
@@ -122,9 +122,7 @@ export function closeSettings() {
 // ---------------------------------------------------------------- server state
 export const health = signal<HealthInfo | 'down' | null>(null);
 export const budget = signal<BudgetStatus | null>(null);
-export const claudeUsage = signal<ClaudeUsageStatus | null>(null);
-export const codexUsage = signal<ClaudeUsageStatus | null>(null);
-export const antigravityUsage = signal<ClaudeUsageStatus | null>(null);
+export const usage = signal<UsageEntry[] | null>(null);
 export const jobs = signal<JobSummary[]>([]);
 export const jobsLoaded = signal(false);
 export const extra = signal<Record<string, JobSummary>>({});
@@ -330,8 +328,28 @@ export const attentionThreads = computed(() => {
 });
 
 // ---------------------------------------------------------------- header data
-async function refreshUsage(target: typeof claudeUsage, url: string) {
-  try { target.value = await getJson<ClaudeUsageStatus>(url); } catch { /* keep the last value */ }
+const USAGE_RETRY_MS = 3000;
+const USAGE_MAX_RETRIES = 5;
+let usageReq = 0;
+let usageRetries = 0;
+let usageRetry: ReturnType<typeof setTimeout> | null = null;
+
+async function refreshUsage() {
+  const req = ++usageReq;
+  try {
+    const list = await getJson<UsageEntry[]>('/usage');
+    if (req !== usageReq) return;
+    if (Array.isArray(list)) usage.value = list;
+  } catch {
+    /* keep the last value */
+    if (req !== usageReq) return;
+  }
+  // The server answers at once with what it has: ask again shortly while a first reading is still running.
+  if (usageRetry !== null) return;
+  if (!usage.value?.some((e) => e.active && e.checking)) { usageRetries = 0; return; }
+  if (usageRetries >= USAGE_MAX_RETRIES) return;
+  usageRetries++;
+  usageRetry = setTimeout(() => { usageRetry = null; void refreshUsage(); }, USAGE_RETRY_MS);
 }
 
 export async function refreshHealth() {
@@ -339,10 +357,9 @@ export async function refreshHealth() {
 }
 
 export async function refreshHeader() {
-  // Not awaited: the first read starts `claude`, `codex` or `agy` and takes some seconds.
-  refreshUsage(claudeUsage, '/claude/usage');
-  refreshUsage(codexUsage, '/codex/usage');
-  refreshUsage(antigravityUsage, '/antigravity/usage');
+  // Not awaited: the icons must not hold the rest of the header back.
+  if (usageRetry === null) usageRetries = 0;
+  void refreshUsage();
   refreshHealth();
   try { budget.value = await getJson<BudgetStatus>('/budget'); } catch { /* keep the last value */ }
   // The circuit breaker state of each worker lives in the same list.

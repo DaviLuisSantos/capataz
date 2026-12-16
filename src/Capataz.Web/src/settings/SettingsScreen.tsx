@@ -14,6 +14,8 @@ import { SaveBar } from './SaveBar';
 import { SettingGroup, SettingRow } from './SettingRow';
 import { SettingsNav } from './SettingsNav';
 import { SystemPage } from './SystemPage';
+import { UsageIconsCard } from './UsageIconsCard';
+import { UsageMetersEditor } from './UsageMetersEditor';
 import { groupFields, isModified, searchFields } from './logic';
 import { SETTINGS_CATEGORIES, metaFor } from './meta';
 import { settingsCategory } from './route';
@@ -36,7 +38,14 @@ const STRUCTURED_CARDS: StructuredCard[] = [
   { id: 'dependency-sync-rules', category: 'reparo', title: 'Sincronização de lockfiles', description: 'Comandos executados depois que um manifesto de dependências muda.', keywords: 'dependency sync rules manifest lockfile npm pnpm' },
   { id: 'mcp-servers', category: 'integracoes', title: 'Servidores MCP', description: 'Servidores HTTP, SSE ou Stdio compartilhados entre os projetos.', keywords: 'mcp servers http sse stdio tools context7' },
   { id: 'notifiers', category: 'integracoes', title: 'Webhooks de notificação', description: 'Avisa no Discord, no Slack ou em uma URL quando um pedido termina ou falha.', keywords: 'notifiers webhooks discord slack json' },
+  { id: 'usage-meters', category: 'orcamento', title: 'Medidores próprios', description: 'Mostram o uso de outros provedores. Não executam tarefas nem mudam a escolha de modelos.', keywords: 'usage meters medidores uso cota saldo api comando provedor' },
 ];
+
+// Not a structured editor: it has no config fields, so search finds it only by these words.
+const USAGE_ICONS_CARD = {
+  category: 'orcamento', title: 'Ícones de uso', description: 'Quais ícones de uso aparecem na barra lateral, e em que ordem.',
+  keywords: 'icones uso cota barra lateral ordem visivel oculto',
+} as const;
 
 function renderEditor(id: StructuredEditorId, ctx: EditorContext): JSX.Element {
   switch (id) {
@@ -48,6 +57,7 @@ function renderEditor(id: StructuredEditorId, ctx: EditorContext): JSX.Element {
     case 'acp-workers': return <AcpWorkersEditor ctx={ctx} />;
     case 'dependency-sync-rules': return <DependencySyncRulesEditor ctx={ctx} />;
     case 'notifiers': return <NotifiersEditor ctx={ctx} />;
+    case 'usage-meters': return <UsageMetersEditor ctx={ctx} />;
   }
 }
 
@@ -55,7 +65,7 @@ const categoryTitle = (id: SettingsCategoryId) => SETTINGS_CATEGORIES.find((c) =
 
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-function cardMatches(card: StructuredCard, text: string, extra = ''): boolean {
+function cardMatches(card: Omit<StructuredCard, 'id'>, text: string, extra = ''): boolean {
   const hay = fold([card.title, card.description, card.keywords, categoryTitle(card.category), extra].join(' '));
   return fold(text).split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
@@ -88,6 +98,7 @@ function CategoryPage({ id }: { id: SettingsCategoryId }) {
       </header>
       {id === 'geral' && <AppearanceCard />}
       {id === 'sistema' && <SystemPage />}
+      {id === 'orcamento' && <UsageIconsCard />}
       {groups.map((g) => <SettingGroup key={`${id}:${g.name}`} group={g} />)}
       {STRUCTURED_CARDS
         .filter((card) => card.category === id)
@@ -125,7 +136,8 @@ function Results() {
   const text = query.value.trim();
   const mode = filterMode.value;
   const { rows, editors } = results();
-  const total = rows.length + editors.length;
+  const icons = mode === 'all' && text !== '' && cardMatches(USAGE_ICONS_CARD, text);
+  const total = rows.length + editors.length + (icons ? 1 : 0);
   const title = text ? `Resultados para “${text}”` : mode === 'pending' ? 'Alterações pendentes' : 'Opções alteradas';
   const clear = () => batch(() => {
     query.value = '';
@@ -146,6 +158,7 @@ function Results() {
           <button type="button" class="btn btn-sm" onClick={clear}>{text ? 'Limpar busca' : 'Limpar filtro'}</button>
         </div>
       )}
+      {icons && <UsageIconsCard />}
       {rows.length > 0 && (
         <section class="set-card" aria-label={title}>
           {rows.map((it) => <SettingRow key={it.f.path} item={it} breadcrumb />)}

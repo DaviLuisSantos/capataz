@@ -1,20 +1,21 @@
 // Machine diagnostics, configuration paths and maintenance actions.
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { antigravityUsage, claudeUsage, codexUsage, refreshHeader } from '../store';
-import type { ClaudeUsageStatus, ConfigField } from '../types';
+import { amountText } from '../Quotas';
+import { refreshHeader, usage } from '../store';
+import type { ConfigField, UsageEntry } from '../types';
 import './base.css';
 import { caps, load, prune, readOnly, view } from './state';
 
 const KEY_OWNERS: Record<string, string> = { gemini: 'Gemini', dsh: 'DSH' };
 
-function windowsOf(s: ClaudeUsageStatus | null): string {
-  if (!s) return 'indisponível';
-  if (s.error && s.windows.length === 0) return 'indisponível';
-  if (s.windows.length === 0) return 'sem janelas';
-  return s.windows.map((w) =>
-    `${w.scope ? w.scope + ' ' : ''}${w.kind === 'session' ? '5h' : w.kind === 'week' ? 'semana' : w.resetsText || w.kind}: ${Math.round(w.usedPercent)}% usado`,
-  ).join(' · ');
+function usageOf(e: UsageEntry): string {
+  const parts = e.windows.map((w) => `${w.label}: ${Math.round(w.usedPercent)}% usado`);
+  if (e.balance) parts.push(`${e.balance.label}: ${amountText(e.balance)}`);
+  if (parts.length > 0) return parts.join(' · ');
+  if (e.error) return 'indisponível';
+  if (e.checking) return 'verificando';
+  return e.note || (e.active ? 'sem janelas' : 'desligado');
 }
 
 function Row({ label, detail, children }: { label: string; detail?: ComponentChildren; children?: ComponentChildren }) {
@@ -116,9 +117,9 @@ export function SystemPage() {
       <section class="set-card" aria-label="Cota dos agentes">
         <h3 class="set-card-title">Cota dos agentes</h3>
         <div>
-          <Row label="Claude" detail={windowsOf(claudeUsage.value)} />
-          <Row label="Codex" detail={windowsOf(codexUsage.value)} />
-          <Row label="Antigravity" detail={windowsOf(antigravityUsage.value)} />
+          {usage.value
+            ? usage.value.filter((e) => !e.statsOnly).map((e) => <Row key={e.id} label={e.name} detail={usageOf(e)} />)
+            : <Row label="Leitura indisponível no momento" />}
         </div>
       </section>
 

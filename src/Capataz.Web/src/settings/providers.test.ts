@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { ClaudeUsageStatus, ConfigField, MachineCapabilities } from '../types';
+import type { ConfigField, MachineCapabilities, UsageEntry } from '../types';
 import {
   PROVIDERS, keyInfo, listedProviders, liveFields, modelLabel, pendingAwareGet, providerEnabled, providerOfPath,
-  providerStatus, quotaUsed,
+  providerStatus, quotaUsed, usageEntriesFor,
 } from './providers';
 import type { PendingChange, ProviderId } from './types';
 
@@ -49,9 +49,11 @@ describe('PROVIDERS', () => {
     }
   });
 
-  it('reads quota only for the providers that report one', () => {
-    expect(PROVIDERS.filter((p) => p.quotaSource).map((p) => p.quotaSource).sort())
-      .toEqual(['antigravity', 'claude', 'codex']);
+  it('reads usage only for the providers that report one', () => {
+    expect(Object.fromEntries(PROVIDERS.map((p) => [p.id, p.usageId]))).toEqual({
+      claude: 'claude', codex: 'codex', gemini: 'gemini', antigravity: 'agy', openrouter: 'openrouter',
+      ollama: null, opencode: null, copilot: null, dsh: 'deepseek',
+    });
   });
 });
 
@@ -263,12 +265,24 @@ describe('list labels', () => {
   });
 
   it('shows the tightest quota window, when there is one', () => {
-    const usage = (percents: number[]): ClaudeUsageStatus => ({
-      fetchedAt: '', windows: percents.map((usedPercent) => ({ kind: 'session', usedPercent })),
+    const entry = (id: string, percents: number[]): UsageEntry => ({
+      id, name: id, short: id, mark: 'letter', kind: 'subscription', active: true, checking: false, blocked: false,
+      windows: percents.map((usedPercent) => ({ label: 'Semana', usedPercent, ring: true })), breakdown: [], workers: [], statsOnly: false,
     });
-    expect(quotaUsed(null)).toBeNull();
-    expect(quotaUsed(usage([]))).toBeNull();
-    expect(quotaUsed(usage([12.4, 61.6]))).toBe(62);
-    expect(quotaUsed(usage([130]))).toBe(100);
+    expect(quotaUsed([])).toBeNull();
+    expect(quotaUsed([entry('claude', [])])).toBeNull();
+    expect(quotaUsed([entry('claude', [12.4, 61.6])])).toBe(62);
+    expect(quotaUsed([entry('agy-a', [20]), entry('agy-b', [130])])).toBe(100);
+  });
+
+  it('matches a provider to its usage entries', () => {
+    const entry = (id: string, statsOnly = false): UsageEntry => ({
+      id, name: id, short: id, mark: 'letter', kind: 'api', active: true, checking: false, blocked: false,
+      windows: [], breakdown: [], workers: [], statsOnly,
+    });
+    const all = [entry('claude'), entry('agy'), entry('agy-gemini'), entry('deepseek'), entry('money-deepseek', true)];
+    expect(usageEntriesFor('agy', all).map((e) => e.id)).toEqual(['agy', 'agy-gemini']);
+    expect(usageEntriesFor('deepseek', all).map((e) => e.id)).toEqual(['deepseek']);
+    expect(usageEntriesFor(null, all)).toEqual([]);
   });
 });

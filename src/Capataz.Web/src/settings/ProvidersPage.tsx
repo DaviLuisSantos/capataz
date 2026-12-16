@@ -2,14 +2,14 @@
 import type { JSX } from 'preact';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { AntigravityProfilesEditor, SwitchControl } from '../SettingsControls';
-import { antigravityUsage, claudeUsage, codexUsage, refreshHeader } from '../store';
+import { refreshHeader, usage } from '../store';
 import { Icon } from '../ui';
 import { SettingGroup } from './SettingRow';
 import { SETTINGS_CATEGORIES } from './meta';
 import { currentOf, groupFields, isLocked, isSecretField } from './logic';
 import {
   PROVIDERS, keyInfo, listedProviders, liveFields, modelLabel, pendingAwareGet, providerEnabled, providerOfPath,
-  providerStatus, quotaUsed, type KeyInfo, type ProviderInfo, type ProviderStatus, type QuotaSource,
+  providerStatus, quotaUsed, usageEntriesFor, type KeyInfo, type ProviderInfo, type ProviderStatus,
 } from './providers';
 import {
   caps, editorContext, fieldAt, fieldErrors, items, pending, readOnly, readPath, setPath, view,
@@ -17,8 +17,6 @@ import {
 import type { ProviderId } from './types';
 import './base.css';
 import './ProvidersPage.css';
-
-const USAGE = { claude: claudeUsage, codex: codexUsage, antigravity: antigravityUsage };
 
 function setEnabled(path: string, next: boolean): void {
   // The workers catalog may have staged this worker as a whole entry: the switch edits that entry.
@@ -60,8 +58,8 @@ function State({ status }: { status: ProviderStatus }) {
   );
 }
 
-function Quota({ source }: { source: QuotaSource | null }) {
-  const used = source ? quotaUsed(USAGE[source].value) : null;
+function Quota({ usageId }: { usageId: string | null }) {
+  const used = quotaUsed(usageEntriesFor(usageId, usage.value ?? []));
   if (used === null) return null;
   return (
     <span class={`set-prov-quota${used >= 85 ? ' high' : ''}`}>
@@ -147,7 +145,7 @@ function ProviderItem({ provider, open, onToggle }: { provider: ProviderInfo; op
             <span class="set-prov-meta">
               <State status={on ? status : { tone: 'off', text: 'Desligado, sai da lista ao salvar' }} />
               {model && <span class="set-prov-model" title={model}>{model}</span>}
-              <Quota source={provider.quotaSource} />
+              <Quota usageId={provider.usageId} />
             </span>
           </button>
         </h2>
