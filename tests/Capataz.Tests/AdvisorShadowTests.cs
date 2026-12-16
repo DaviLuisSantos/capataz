@@ -123,6 +123,30 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
         Assert.Equal(expected, _router.Last!.RuleWorker);
     }
 
+    // The fake router answers "question" to everything, as a weak model does when in doubt.
+    [Fact]
+    public async Task A_clear_order_to_change_is_not_run_as_a_question()
+    {
+        var client = Start("off");
+
+        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "crie o arquivo NOTAS.md com o conteudo: teste" });
+
+        Assert.Equal(1, _router.Calls);
+        Assert.False(job.Question);
+        Assert.False(job.Decision!.Question);
+        Assert.NotEqual("answer", job.Decision.Exit);
+    }
+
+    [Fact]
+    public async Task A_question_asked_for_by_the_request_stays_one()
+    {
+        var client = Start("off");
+
+        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "crie o arquivo NOTAS.md", question = true });
+
+        Assert.True(job.Question);
+    }
+
     [Fact]
     public async Task Shadow_records_the_advice_and_keeps_the_decision_of_off()
     {
