@@ -196,7 +196,7 @@ export function Pane({ k }: { k: string }) {
 
   // header
   const st = last ? statusOf(last, !!escalatedFrom.value[last.id]) : null;
-  const title = thread ? clip(thread.jobs[0].prompt, 80) : 'Nova sessão';
+  const title = thread ? clip(threadDisplayTitle(thread), 80) : 'Nova sessão';
   const costAll = thread ? thread.jobs.reduce((a, s) => a + (liveSummary(s).estimatedCostUsd || 0), 0) : 0;
   const unreadTone = unread.value[k];
   const att = thread ? attentionMap.value[thread.rootId] : 'idle';
@@ -207,6 +207,9 @@ export function Pane({ k }: { k: string }) {
   const threadMeta = thread ? threadMetaMap.value[thread.rootId] : null;
   const workspaceName = threadMeta?.workspaceId ? workspaces.value.find(w => w.workspace.id === threadMeta.workspaceId)?.workspace.name : null;
   const movedFromName = threadMeta?.movedFromWorkspaceId ? workspaces.value.find(w => w.workspace.id === threadMeta.movedFromWorkspaceId)?.workspace.name : null;
+
+  // Chat badge: thread.last.chat for sessions, draft.defaultMode for drafts
+  const isChatMode = thread ? thread.last.chat === true : draft?.defaultMode === 'chat';
 
   const startInspResize = (e: PointerEvent) => {
     startPointerResize(e, {
@@ -220,7 +223,7 @@ export function Pane({ k }: { k: string }) {
   return (
     <section class={`pane${isFocus && multi ? ' focus' : ''}${ringTone ? ` pane-ring-${ringTone}` : ''}${isMax ? ' maximized' : ''}${hiddenByMax ? ' hidden-by-max' : ''}${isSpotlightMain ? ' spotlight-main' : ''}`}
       aria-label={`Sessão: ${title}`} onMouseDown={() => { markRead(k); if (!isFocus) focused.value = k; }}>
-      <header class="pane-head" onDblClick={(e) => {
+        <header class="pane-head" onDblClick={(e) => {
         if ((e.target as HTMLElement).closest('button')) return;
         if (isSpotlightSub) promotePane(k);
         else if (multi) toggleMaximize(k);
@@ -229,16 +232,22 @@ export function Pane({ k }: { k: string }) {
         {!single && <h2 title={thread?.jobs[0].prompt}>{title}</h2>}
         {!single && projectPath && <span class="pane-proj">{baseName(projectPath)}</span>}
         {/* Project badge */}
-        {workspaceName && !single && (
+        {workspaceName && (
           <button type="button" class="pane-proj-badge" title="Abrir projeto" aria-label={`Abrir projeto ${workspaceName}`}
             onClick={() => { openWorkspaceHub(threadMeta?.workspaceId ?? null); }}>
             <Icon name="folderPlus" size={11} /> {workspaceName}
           </button>
         )}
         {/* Moved-from warning */}
-        {movedFromName && !single && (
+        {movedFromName && (
           <span class="pane-moved-from" title={`Esta sessão foi movida de ${movedFromName}`}>
             <Icon name="move" size={11} /> Movida de {movedFromName}
+          </span>
+        )}
+        {/* Chat badge */}
+        {isChatMode && (
+          <span class="pane-chat-badge" title="Modo Chat">
+            <Icon name="messageSquare" size={11} /> Chat
           </span>
         )}
         <span class="grow" />
