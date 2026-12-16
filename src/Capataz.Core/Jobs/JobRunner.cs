@@ -349,7 +349,7 @@ public sealed class JobRunner(
         var explorerHandoff = job.ExplorerTrial is { Arm: ExplorerTrial.Explorer } trial
             ? await ExploreAsync(jobId, job, checkout.Directory, trial.Worker, repoMap, ct).ConfigureAwait(false)
             : null;
-        var referencedFiles = await ReferencedFilesReader.ReadAsync(checkout.Directory, leadPrompt, ct: ct).ConfigureAwait(false);
+        var referencedFiles = await ReferencedFilesReader.ReadAsync(checkout.Directory, leadPrompt, ct: ct, sourceRoot: job.RepoPath).ConfigureAwait(false);
 
         // Running out of turns gets one extra attempt per job, told to answer without exploring.
         var replanned = false;
