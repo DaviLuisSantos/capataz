@@ -317,7 +317,155 @@ describe('request body', () => {
     }
     await s.sendPrompt(key, 'go', mode, plan, 'auto', false, { race, reproTest });
     expect(posts()).toHaveLength(1);
-    expect(posts()[0].body).toEqual(expected);
+    // A session with a folder always says it is not a chat.
+    expect(posts()[0].body).toEqual({ ...expected, chat: false });
+  });
+});
+
+// The single session: the folder decides between a chat and a code request (contract "Corpo da sessão única").
+describe('single session body', () => {
+  const delivered = (over: Record<string, unknown> = {}) => done('1', { question: false, integrationBranch: 'capataz/x', ...over });
+
+  it('without a folder sends a chat, whatever the lock, and reads no project', async () => {
+    const s = await boot();
+    s.drafts.value = { 'draft:a': { projectPath: null, noFolder: true } };
+    await s.sendPrompt('draft:a', 'oi');
+    s.drafts.value = { ...s.drafts.value, 'draft:b': { projectPath: null, noFolder: true } };
+    await s.sendPrompt('draft:b', 'só falar', 'read');
+    expect(posts().map((p) => p.body)).toEqual([{ prompt: 'oi', chat: true }, { prompt: 'só falar', chat: true }]);
+    expect(calls.some((c) => c.url.startsWith('/ui/project'))).toBe(false);
+  });
+
+  it('without a folder ignores a plan saved by an old code session', async () => {
+    storage['capataz.planChoice'] = 'direct';
+    const s = await boot();
+    s.drafts.value = { 'draft:a': { projectPath: null, noFolder: true } };
+    await s.sendPrompt('draft:a', 'oi');
+    expect(posts()[0].body).toEqual({ prompt: 'oi', chat: true });
+  });
+
+  it('without a folder refuses a mode that changes files, and keeps the text', async () => {
+    const s = await boot();
+    s.drafts.value = { 'draft:a': { projectPath: null, noFolder: true } };
+    s.setDraftText('draft:a', 'mude');
+    await expect(s.sendPrompt('draft:a', 'mude', 'change')).rejects.toThrow(s.NEEDS_FOLDER);
+    s.setPaneTurn('draft:a', 'direct');
+    await expect(s.sendPrompt('draft:a', 'mude')).rejects.toThrow(s.NEEDS_FOLDER);
+    await expect(s.sendPrompt('draft:a', 'mude', 'auto', undefined, undefined, true)).rejects.toThrow(s.NEEDS_FOLDER);
+    expect(posts()).toHaveLength(0);
+    expect(s.getDraftText('draft:a')).toBe('mude');
+  });
+
+  it('with a folder and talk sends chat false and question true', async () => {
+    const s = await boot();
+    s.drafts.value = { 'draft:a': { projectPath: 'C:\\repo' } };
+    await s.sendPrompt('draft:a', 'explique', 'read');
+    expect(posts()[0].body).toEqual({ prompt: 'explique', chat: false, question: true, repoPath: 'C:\\repo' });
+  });
+
+  it('changes the folder of a thread with the next message, and only then', async () => {
+    const s = await boot();
+    project = { path: 'C:\\other', testCommand: 'npm test' };
+    s.jobs.value = [delivered({ merged: true })];
+    s.setSessionFolder('1', 'C:\\other');
+    expect(s.sessionFolder('1')).toBe('C:\\other');
+    expect(s.pendingFolderChange('1')).toBe('C:\\other');
+    await s.sendPrompt('1', 'agora aqui');
+    expect(posts()[0].body).toEqual({ prompt: 'agora aqui', chat: false, continuesFrom: '1', repoPath: 'C:\\other', testCommand: 'npm test' });
+    expect(s.pendingFolderChange('1')).toBeUndefined();
+  });
+
+  it('picking the folder the thread already has is no change', async () => {
+    const s = await boot();
+    s.jobs.value = [delivered({ merged: true })];
+    s.setSessionFolder('1', 'c:\\REPO');
+    expect(s.pendingFolderChange('1')).toBeUndefined();
+  });
+
+  it('takes the folder out with detachRepo, as a chat', async () => {
+    const s = await boot();
+    s.jobs.value = [delivered({ discarded: false, merged: true })];
+    s.setSessionFolder('1', null);
+    expect(s.sessionFolder('1')).toBeNull();
+    await s.sendPrompt('1', 'sem pasta agora');
+    expect(posts()[0].body).toEqual({ prompt: 'sem pasta agora', chat: true, continuesFrom: '1', detachRepo: true });
+  });
+
+  it('keeps the folder change and the text when the server refuses it', async () => {
+    const s = await boot();
+    s.jobs.value = [delivered({ merged: true })];
+    s.setSessionFolder('1', null);
+    s.setDraftText('1', 'texto');
+    onPost = () => { throw new Error('Esta sessão tem uma entrega que ainda não foi integrada.'); };
+    await expect(s.sendPrompt('1', 'texto')).rejects.toThrow('entrega');
+    expect(s.pendingFolderChange('1')).toBeNull();
+    expect(s.getDraftText('1')).toBe('texto');
+  });
+
+  it('locks the folder while a delivery is not merged nor discarded', async () => {
+    const s = await boot();
+    s.jobs.value = [delivered()];
+    expect(s.folderLock('1')).toBe(s.FOLDER_LOCKED);
+    // A question after the delivery still carries it.
+    s.jobs.value = [delivered(), job('2', { status: 'completed', isTerminal: true, question: true, continuesFrom: '1' })];
+    expect(s.folderLock('2')).toBe(s.FOLDER_LOCKED);
+    s.jobs.value = [delivered({ merged: true }), job('2', { status: 'completed', isTerminal: true, question: true, continuesFrom: '1' })];
+    expect(s.folderLock('2')).toBeNull();
+    s.jobs.value = [done('1', { question: true })];
+    expect(s.folderLock('1')).toBeNull();
+  });
+
+  it('opens an old conversation and a draft of a chat project with the lock on', async () => {
+    const s = await boot();
+    s.jobs.value = [done('1', { chat: true, question: true })];
+    expect(s.getPaneMode('1')).toBe('read');
+    s.drafts.value = { 'draft:c': { projectPath: 'C:\\repo', defaultMode: 'chat' }, 'draft:d': { projectPath: 'C:\\repo' } };
+    expect(s.getPaneMode('draft:c')).toBe('read');
+    expect(s.getPaneMode('draft:d')).toBe('auto');
+    // Released by hand, it stays released.
+    s.setPaneTurn('1', 'auto');
+    expect(s.getPaneMode('1')).toBe('auto');
+  });
+
+  it('continues an old conversation with a folder as talk, and one without a folder as a chat', async () => {
+    const s = await boot();
+    s.jobs.value = [done('1', { chat: true, question: true })];
+    await s.sendPrompt('1', 'e isso?', s.getPaneMode('1'));
+    expect(posts()[0].body).toEqual({ prompt: 'e isso?', chat: false, question: true, continuesFrom: '1' });
+    s.jobs.value = [done('2', { chat: true, question: true, repoPath: '' })];
+    await s.sendPrompt('2', 'e aquilo?', s.getPaneMode('2'));
+    expect(posts()[1].body).toEqual({ prompt: 'e aquilo?', chat: true, continuesFrom: '2' });
+  });
+});
+
+describe('newSession in a single session', () => {
+  it('takes the folder and the project of the session in focus', async () => {
+    const s = await boot();
+    s.jobs.value = [done('1', { question: true, repoPath: 'C:\\loja', workspaceId: 'w1' })];
+    s.openSession('1');
+    s.newSession();
+    const draft = Object.values(s.drafts.value).at(-1)!;
+    expect(draft).toMatchObject({ projectPath: 'C:\\loja', workspaceId: 'w1' });
+    expect(draft.noFolder).toBeUndefined();
+  });
+
+  it('a session without a folder gives one without a folder', async () => {
+    const s = await boot();
+    s.activeProject.value = 'C:\\other';
+    s.newSession(null, { noFolder: true });
+    const first = Object.keys(s.drafts.value).at(-1)!;
+    expect(s.sessionFolder(first)).toBeNull();
+    s.newSession();
+    const second = Object.keys(s.drafts.value).at(-1)!;
+    expect(second).not.toBe(first);
+    expect(s.drafts.value[second]).toMatchObject({ projectPath: null, noFolder: true });
+  });
+
+  it('without a session in focus uses the active project as before', async () => {
+    const s = await boot();
+    s.activeProject.value = 'C:\\other';
+    s.newSession();
+    expect(Object.values(s.drafts.value).at(-1)!.projectPath).toBe('C:\\other');
   });
 });
 

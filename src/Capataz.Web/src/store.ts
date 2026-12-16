@@ -15,6 +15,7 @@ import { fromTurnMode, turnBody, type TurnMode } from './modes';
 import {
   loadWorkspaces,
   loadThreadMeta,
+  threadMetaMap,
   workspaceHubId,
   workspaces,
 } from './workspaces';
@@ -846,7 +847,8 @@ export const projectList = computed<ProjectEntry[]>(() => {
 });
 
 // ---------------------------------------------------------------- layout: tabs, panes, focus, modes
-export interface Draft { projectPath: string | null; workspaceId?: string | null; baseRef?: string | null; initialPrompt?: string | null; defaultMode?: 'code' | 'chat' | null }
+/** A session not sent yet. `noFolder` is an explicit "Sem pasta": the session is a conversation that uses no folder. */
+export interface Draft { projectPath: string | null; noFolder?: boolean; workspaceId?: string | null; baseRef?: string | null; initialPrompt?: string | null; defaultMode?: 'code' | 'chat' | null }
 export const drafts = signal<Record<string, Draft>>({});
 export const tabs = signal<string[]>([]);
 export const panes = signal<string[]>([]);
@@ -982,18 +984,99 @@ function saveLayout() {
 }
 effect(() => { tabs.value; panes.value; focused.value; layoutMode.value; saveLayout(); });
 
-export function newSession(projectPath?: string | null, opts?: { workspaceId?: string | null; baseRef?: string | null; initialPrompt?: string | null; defaultMode?: 'code' | 'chat' | null }) {
+/** Folder and project of the session in focus, which a new session takes; null without one in focus. */
+function focusedSessionPlace(): { path: string | null; workspaceId: string | null } | null {
+  const f = focused.value;
+  if (!f || !tabs.value.includes(f)) return null;
+  const d = drafts.value[f];
+  if (d) return { path: sessionFolder(f), workspaceId: d.workspaceId ?? null };
+  const t = threadOfKey(f);
+  if (!t) return null;
+  return { path: sessionFolder(f), workspaceId: threadMetaMap.value[t.rootId]?.workspaceId ?? t.last.workspaceId ?? null };
+}
+
+/**
+ * Opens a new session. Without a folder and a project given, it takes those of the session in focus (a session
+ * without a folder gives one without a folder); with nothing in focus, the active project as before.
+ */
+export function newSession(projectPath?: string | null, opts?: { workspaceId?: string | null; baseRef?: string | null; initialPrompt?: string | null; defaultMode?: 'code' | 'chat' | null; noFolder?: boolean }) {
   const key = `draft:${++draftCounter}`;
+  const inherited = projectPath === undefined && !opts?.workspaceId && !opts?.noFolder ? focusedSessionPlace() : null;
+  const workspaceId = inherited ? inherited.workspaceId : opts?.workspaceId ?? null;
+  const noFolder = !!opts?.noFolder || (!!inherited && !inherited.path);
   // A workspace never borrows the folder of another project: without its own folder it has none.
-  const path = opts?.workspaceId ? (projectPath ?? null) : (projectPath ?? activeProject.value ?? projectList.value[0]?.path ?? null);
+  const path = noFolder ? null
+    : inherited ? inherited.path
+      : opts?.workspaceId ? (projectPath ?? null) : (projectPath ?? activeProject.value ?? projectList.value[0]?.path ?? null);
   const defaultMode = opts?.defaultMode
-    ?? (opts?.workspaceId ? workspaces.value.find((w) => w.workspace.id === opts.workspaceId)?.workspace.defaultMode ?? null : null);
-  drafts.value = { ...drafts.value, [key]: { projectPath: path, workspaceId: opts?.workspaceId ?? null, baseRef: opts?.baseRef ?? null, initialPrompt: opts?.initialPrompt ?? null, defaultMode } };
+    ?? (workspaceId ? workspaces.value.find((w) => w.workspace.id === workspaceId)?.workspace.defaultMode ?? null : null);
+  drafts.value = {
+    ...drafts.value,
+    [key]: { projectPath: path, ...(noFolder ? { noFolder: true } : {}), workspaceId, baseRef: opts?.baseRef ?? null, initialPrompt: opts?.initialPrompt ?? null, defaultMode },
+  };
   if (opts?.initialPrompt) {
     setDraftText(key, opts.initialPrompt);
   }
   openSession(key);
   if (path) ensureProject(path);
+}
+
+// ---------------------------------------------------------------- folder of a session
+/**
+ * Folder picked for the next message of a thread: a path changes the folder, null takes it out. Sent as `repoPath`
+ * or `detachRepo` with that message and dropped once it is accepted. A draft keeps its folder in the draft itself.
+ */
+export const folderChanges = signal<Record<string, string | null>>({});
+
+/** The folder the next message of a session uses: null for a conversation without a folder. */
+export function sessionFolder(k: string): string | null {
+  const d = drafts.value[k];
+  if (d) return d.noFolder ? null : d.projectPath ?? null;
+  if (k in folderChanges.value) return folderChanges.value[k];
+  return threadOfKey(k)?.last.repoPath || null;
+}
+
+/** The folder change waits for the next message: undefined when there is none. */
+export const pendingFolderChange = (k: string): string | null | undefined =>
+  k in folderChanges.value ? folderChanges.value[k] : undefined;
+
+/** Picks (path) or takes out (null) the folder of a session. On a thread it goes with the next message. */
+export function setSessionFolder(k: string, path: string | null) {
+  const d = drafts.value[k];
+  if (d) {
+    drafts.value = { ...drafts.value, [k]: { ...d, projectPath: path, noFolder: path === null } };
+    if (path) { activeProject.value = path; ensureProject(path); }
+    return;
+  }
+  const current = threadOfKey(k)?.last.repoPath || null;
+  const { [k]: _, ...rest } = folderChanges.value;
+  const same = path === null ? current === null : !!current && norm(current) === norm(path);
+  folderChanges.value = same ? rest : { ...rest, [k]: path };
+  if (path) ensureProject(path);
+}
+
+export const FOLDER_LOCKED = 'Esta sessão tem uma entrega que ainda não foi integrada. Faça o merge ou descarte antes de trocar a pasta.';
+export const NEEDS_FOLDER = 'Este modo altera arquivos e a sessão não tem pasta. Escolha uma pasta, ou use Auto ou Só conversar.';
+
+/**
+ * The delivery the next message of a thread would carry and that is not merged nor discarded yet: the last request
+ * that completed with changes. Questions, chats, requests without changes and unfinished ones carry the one before.
+ */
+export function pendingDelivery(t: Thread | null): JobSummary | null {
+  if (!t) return null;
+  for (let i = t.jobs.length - 1; i >= 0; i--) {
+    const s = liveSummary(t.jobs[i]);
+    if (s.status !== 'completed' || !s.integrationBranch || s.noChanges || s.question || s.chat) continue;
+    return isMerged(s.id) || isDiscarded(s.id) ? null : s;
+  }
+  return null;
+}
+
+/** Why the folder of a session cannot change now; null when it can. */
+export function folderLock(k: string): string | null {
+  const t = threadOfKey(k);
+  if (!t || !canContinue(liveSummary(t.last))) return null;
+  return pendingDelivery(t) ? FOLDER_LOCKED : null;
 }
 
 export function setLayoutMode(mode: LayoutMode) {
@@ -1128,6 +1211,10 @@ function replaceKey(from: string, to: string) {
     const { [from]: q, ...rest } = queuedPrompts.value;
     queuedPrompts.value = { ...rest, [to]: [...(rest[to] ?? []), ...q] };
   }
+  if (from in folderChanges.value) {
+    const { [from]: change, ...rest } = folderChanges.value;
+    folderChanges.value = { ...rest, [to]: change };
+  }
   if (isDraft(from)) { const { [from]: _, ...rest } = drafts.value; drafts.value = rest; }
 }
 
@@ -1184,11 +1271,20 @@ export function setWorker(v: WorkerChoice) { workerChoice.value = v; lsSet('capa
 
 export interface PanePref { mode?: ModeChoice; plan?: PlanChoice; worker?: WorkerChoice; options?: RequestOptions }
 export const panePrefs = signal<Record<string, PanePref>>({});
-export const getPaneMode = (k: string): ModeChoice => panePrefs.value[k]?.mode ?? 'auto';
+/** An old conversation (its last request a chat) and a draft of a project declared as chat open with the lock on. */
+function defaultPaneMode(k: string): ModeChoice {
+  const t = threadOfKey(k);
+  if (t) return t.last.chat === true ? 'read' : 'auto';
+  return drafts.value[k]?.defaultMode === 'chat' ? 'read' : 'auto';
+}
+export const getPaneMode = (k: string): ModeChoice => panePrefs.value[k]?.mode ?? defaultPaneMode(k);
 export const setPaneMode = (k: string, mode: ModeChoice) => {
   panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], mode } };
 };
 export const getPanePlan = (k: string): PlanChoice => panePrefs.value[k]?.plan ?? planChoice.value;
+/** The plan a session uses: without a folder only a plan picked in the session counts, never the saved default. */
+export const getSessionPlan = (k: string): PlanChoice =>
+  sessionFolder(k) ? getPanePlan(k) : panePrefs.value[k]?.plan ?? 'auto';
 export const setPanePlan = (k: string, plan: PlanChoice) => {
   panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], plan } };
 };
@@ -1313,58 +1409,55 @@ export async function sendPrompt(
 
   // Only explicit choices go in the body; whatever is missing the server decides.
   const opts = options ?? getPaneOptions(key);
-  // A draft started from a workspace declared as chat (DefaultMode) or a continued chat job sends
-  // a direct chat job: plain conversation, no planning and no code planning.
-  const draftChat = opts.chat === true
-    || (!canContinue(last) && drafts.value[key]?.defaultMode === 'chat')
-    || (canContinue(last) && last?.chat === true);
+  // The folder decides the kind of the message: without one it is a conversation (chat), with one the mode does.
+  const folder = sessionFolder(key);
+  const change = pendingFolderChange(key);
   const read = mode === 'read';
-  const plan = planOverride ?? getPanePlan(key);
+  const plan = planOverride ?? getSessionPlan(key);
   const worker = workerOverride ?? getPaneWorker(key);
+  if (!folder && !read && (mode === 'change' || plan !== 'auto' || review)) throw new Error(NEEDS_FOLDER);
   // A race does not plan: it takes neither a plan nor "plan only".
-  const race = !read && opts.race && opts.race >= 2 && plan !== 'plan-only' && plan !== 'plan' ? opts.race : 0;
-  const turn = turnBody(mode, plan, race);
-  // A chat has no "no plan" choice: a plan left over from a code session does not make it a change.
-  if (draftChat && mode === 'auto') delete turn.question;
-  const body: Record<string, unknown> = { prompt: text, ...turn };
-  if (draftChat) body.chat = true;
-  else if (!canContinue(last) && drafts.value[key]?.workspaceId && drafts.value[key]?.defaultMode === 'code') body.chat = false;
+  const race = folder && !read && opts.race && opts.race >= 2 && plan !== 'plan-only' && plan !== 'plan' ? opts.race : 0;
+  const body: Record<string, unknown> = folder
+    ? { prompt: text, chat: false, ...turnBody(mode, plan, race) }
+    : { prompt: text, chat: true };
   if (review) body.review = true;
   if (race) body.race = race;
-  if (!read && opts.reproTest) body.reproTest = true;
+  if (folder && !read && opts.reproTest) body.reproTest = true;
   if (opts.model?.trim()) body.model = opts.model.trim();
   if (opts.effort) body.effort = opts.effort;
   // Absent inherits the workspace's MCPs; an empty array disables them for this turn.
   if (opts.mcpServers !== undefined) body.mcpServers = opts.mcpServers;
   if (worker !== 'auto') body.allowedWorkers = [worker];
+  /** The folder of a request: it must be a repository; the commands go along unless the message only talks. */
+  const useFolder = async (path: string) => {
+    const info = (await ensureProject(path)) ?? null;
+    if (!info) throw new Error('Não consegui ler o projeto.');
+    if (!info.isRepo) throw new Error('Esta pasta não é um repositório git.');
+    body.repoPath = info.path;
+    if (!read && info.testCommand) body.testCommand = info.testCommand;
+    if (!read && info.buildCommand) body.buildCommand = info.buildCommand;
+  };
   if (last && canContinue(last)) {
     body.continuesFrom = last.id;
+    if (change === null) body.detachRepo = true;
+    else if (change) await useFolder(change);
     // After a failure the commands may have been fixed: the current ones of the project count.
-    if (!read && (last.status === 'failed' || last.status === 'cancelled') && last.repoPath) {
+    else if (!read && (last.status === 'failed' || last.status === 'cancelled') && last.repoPath) {
       const info = await ensureProject(last.repoPath);
       if (info?.testCommand) body.testCommand = info.testCommand;
       if (info?.buildCommand) body.buildCommand = info.buildCommand;
     }
   } else {
     const draft = drafts.value[key];
-    const path = thread ? thread.last.repoPath : draft?.projectPath;
     const workspaceId = draft?.workspaceId ?? null;
-    if (!path && draftChat && workspaceId) {
-      // A chat without a folder is plain conversation: it needs no repository.
-      body.workspaceId = workspaceId;
-    } else {
-      if (!path) throw new Error(workspaceId ? 'Este projeto não tem repositório git vinculado. Vincule uma pasta nas configurações do projeto.' : 'Escolha o projeto desta sessão.');
-      const info = (await ensureProject(path)) ?? null;
-      if (!info) throw new Error('Não consegui ler o projeto.');
-      if (!info.isRepo) throw new Error('Esta pasta não é um repositório git.');
-      body.repoPath = info.path;
-      if (workspaceId) body.workspaceId = workspaceId;
-      if (draft?.baseRef) body.baseRef = draft.baseRef;
-      if (!read && info.testCommand) body.testCommand = info.testCommand;
-      if (!read && info.buildCommand) body.buildCommand = info.buildCommand;
-    }
+    if (folder) await useFolder(folder);
+    if (workspaceId) body.workspaceId = workspaceId;
+    if (folder && draft?.baseRef) body.baseRef = draft.baseRef;
   }
   const s = await postJson<JobState>('/jobs', body);
+  // The folder change went with this message: the thread has it from now on.
+  if (key in folderChanges.value) { const { [key]: _, ...rest } = folderChanges.value; folderChanges.value = rest; }
   // Known as running from now on: if it is already over in the next list, that still counts as a transition.
   prevTerminal.set(s.id, s.isTerminal);
   extra.value = { ...extra.value, [s.id]: summaryOf(s) };

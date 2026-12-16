@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { clip, dur, plural, tokensLabel, upstreamLabel, usd4, workerShort } from './fmt';
 import {
-  CMDS, activeProject, checkPending, checkRemote, drafts, ensureProject, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList,
-  openProjectCommands, workers, type QueuedPrompt,
+  CMDS, activeProject, checkPending, checkRemote, drafts, ensureProject, isDraft, jobData, liveSummary, openPicker, pendingFolderChange, projectInfo, projectList,
+  openProjectCommands, sessionFolder, setSessionFolder, workers, type QueuedPrompt,
 } from './store';
-import { filterChatCommands, parseInput } from './commands';
+import { parseInput, sessionCommands } from './commands';
 import { TURN_MODES, toTurnMode, type TurnMode } from './modes';
 import { workspaces, threadMetaMap, openWorkspaceHub } from './workspaces';
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
@@ -60,9 +60,10 @@ export function Composer({
   const [customModel, setCustomModel] = useState(false);
 
   const draft = isDraft(k) ? drafts.value[k] : null;
-  // Chat is decided by the thread, the workspace draft mode or an explicit option, consistently with Pane.
-  const isChat = options.chat === true || thread?.last.chat === true || draft?.defaultMode === 'chat';
-  const cmds = isChat ? filterChatCommands(CMDS) : [...CMDS];
+  // The folder decides, consistently with Pane and sendPrompt: without one the session is a conversation (chat).
+  const folder = sessionFolder(k);
+  const isChat = !folder;
+  const cmds = sessionCommands(CMDS, !!folder);
 
   const m = /^\/([^\s]*)$/.exec(value);
   const items = m && !slashOff ? cmds.filter((c) => c.name.startsWith(m[1].toLowerCase())) : [];
@@ -110,8 +111,7 @@ export function Composer({
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); onSubmit(); }
   };
 
-  // A draft started from a project (workspace) shows that project's folder only, never the active one.
-  const projectPath = thread ? thread.last.repoPath : draft?.workspaceId ? draft.projectPath ?? undefined : draft?.projectPath ?? activeProject.value;
+  const projectPath = folder ?? undefined;
   const info = projectInfo(projectPath);
   const wsId = thread ? threadMetaMap.value[thread.rootId]?.workspaceId ?? null : draft?.workspaceId ?? null;
   const workspace = wsId ? workspaces.value.find((w) => w.workspace.id === wsId)?.workspace ?? null : null;
@@ -179,15 +179,9 @@ export function Composer({
     { value: '__custom', label: 'outro modelo…' },
   ];
   const mcpServers = workspace?.mcpServers ?? [];
-  const showModeToggle = !thread && !!draft?.workspaceId && !!workspace?.repoPath;
-  const draftMode: 'chat' | 'code' = draft?.defaultMode === 'chat' ? 'chat' : 'code';
-  const setDraftMode = (next: 'chat' | 'code') => {
-    const cur = drafts.value[k];
-    if (cur) drafts.value = { ...drafts.value, [k]: { ...cur, defaultMode: next } };
-    // Chat has no plan or read/change choice: do not let a stale pick leak into the next message.
-    if (next === 'chat') onTurn('auto');
-  };
   const turn = toTurnMode(mode, plan);
+  // Without a folder the menu stays out of the way; it shows when a mode that needs a folder is picked, to undo it.
+  const showTurn = !isChat || turn !== 'auto';
   const noTests = !isChat && mode !== 'read' && !!info && !info.testCommand && info.isRepo;
 
   return (
@@ -231,7 +225,7 @@ export function Composer({
           {onClearQueued && <button type="button" class="link-btn t-bad" onClick={() => onClearQueued(i)}>Cancelar</button>}
         </div>
       ))}
-      {!isChat && locked && (
+      {locked && (
         <div class="lock-band" role="status">
           <LockIcon />
           <span class="composer-warn-text"><b>Só conversar.</b> Nenhum arquivo será alterado até você soltar.</span>
@@ -249,36 +243,30 @@ export function Composer({
         <div class="composer-row">
           <div class="composer-controls">
           {thread ? (() => {
-            if (projectPath) {
-              return (
-                <span class="pill" title={projectPath}><Icon name="folder" size={13} /> {info?.name ?? projectPath.split(/[\\/]/).pop()}</span>
-              );
-            }
-            // thread exists but no projectPath: resolve workspace via threadMetaMap
-            const meta = threadMetaMap.value[thread.rootId];
-            const wsId = meta?.workspaceId ?? null;
-            if (wsId) {
-              const ws = workspaces.value.find(w => w.workspace.id === wsId);
-              if (ws) {
-                return (
-                  <span class="pill" title={ws.workspace.name} onClick={() => openWorkspaceHub(wsId)} style={{ cursor: 'pointer' }}>
-                    <Icon name="folder" size={13} /> {ws.workspace.name}
-                  </span>
-                );
-              }
-            }
-            return <span class="pill" title=""><Icon name="folder" size={13} /></span>;
+            // The folder is changed at the top of the session; here it only shows which one the next message uses.
+            const change = pendingFolderChange(k) !== undefined;
+            return (
+              <span class="pill" title={projectPath ? `${projectPath}${change ? ' (vale na próxima mensagem)' : ''}` : 'Esta sessão não usa nenhuma pasta'}>
+                <Icon name="folder" size={13} /> {projectPath ? info?.name ?? projectPath.split(/[\\/]/).pop() : 'Sem pasta'}{change ? ' •' : ''}
+              </span>
+            );
           })() : (() => {
-            const selectedVal = draft?.workspaceId ? `workspace:${draft.workspaceId}` : (projectPath ?? '');
+            const selectedVal = draft?.workspaceId ? `workspace:${draft.workspaceId}` : draft?.noFolder || !projectPath ? '__none' : projectPath;
             return (
             <MenuPill label="Projeto desta sessão" value={selectedVal} placeholder="Escolher projeto…"
               options={[
+                { value: '__none', label: 'Sem pasta', hint: 'Só conversa: nenhuma pasta é lida ou alterada' },
                 ...projectList.value.map((p) => ({ value: p.path, label: p.name })),
                 ...workspaces.value.map((ws) => ({ value: `workspace:${ws.workspace.id}`, label: `${ws.workspace.name} (Projeto)` })),
                 { value: '__add', label: '+ Adicionar pasta…' },
               ]}
               onChange={(v) => {
-                if (v === '__add') openPicker((p) => {
+                if (v === '__none') {
+                  const cur = drafts.value[k];
+                  if (cur) drafts.value = { ...drafts.value, [k]: { ...cur, workspaceId: null } };
+                  setSessionFolder(k, null);
+                }
+                else if (v === '__add') openPicker((p) => {
                   const cur = drafts.value[k];
                   if (cur) drafts.value = { ...drafts.value, [k]: { ...cur, workspaceId: null, projectPath: p } };
                   onPickProject(p);
@@ -295,6 +283,7 @@ export function Composer({
                           ...cur,
                           workspaceId: wsId,
                           projectPath: ws.workspace.repoPath ?? null,
+                          noFolder: false,
                           defaultMode: ws.workspace.defaultMode ?? null,
                           baseRef: ws.workspace.defaultBaseRef ?? cur.baseRef ?? null,
                         },
@@ -313,17 +302,7 @@ export function Composer({
               }} />
             );
           })()}
-          {showModeToggle && (
-            <div class="wc-seg" role="radiogroup" aria-label="Modo do projeto">
-              <button type="button" role="radio" aria-checked={draftMode === 'chat'}
-                class={`wc-seg-btn${draftMode === 'chat' ? ' sel' : ''}`}
-                title="Conversa com o projeto, sem alterar o repositório" onClick={() => setDraftMode('chat')}>Chat</button>
-              <button type="button" role="radio" aria-checked={draftMode === 'code'}
-                class={`wc-seg-btn${draftMode === 'code' ? ' sel' : ''}`}
-                title="Trabalho de código em branches separadas" onClick={() => setDraftMode('code')}>Code</button>
-            </div>
-          )}
-          {!isChat && (
+          {showTurn && (
             <Choice<TurnMode> label="Modo do pedido" value={turn} onChange={onTurn}
               className={turn === 'talk' ? 'turn-talk' : undefined}
               title={TURN_MODES.find((t) => t.id === turn)?.hint ?? ''}
@@ -353,7 +332,7 @@ export function Composer({
               title="Esforço de raciocínio do modelo"
               options={[['auto', 'esforço: auto'], ['low', 'baixo'], ['medium', 'médio'], ['high', 'alto'], ['xhigh', 'muito alto']]} />
           )}
-          {isChat && mcpServers.map((name) => (
+          {mcpServers.map((name) => (
             <button type="button" key={name} class="pill select"
               title={`Servidores MCP do projeto: ${mcpServers.join(', ')}`}
               onClick={() => wsId && openWorkspaceHub(wsId)}>

@@ -45,7 +45,14 @@
 .pane-proj-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--cyan) 12%, transparent); border: 1px solid color-mix(in srgb, var(--cyan) 35%, transparent); color: var(--cyan); }
 .pane-proj-badge:hover { background: color-mix(in srgb, var(--cyan) 20%, transparent); }
 .pane-moved-from { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--orange); padding: 2px 7px; border-radius: 999px; border: 1px solid currentColor; background: color-mix(in srgb, var(--orange) 10%, transparent); white-space: nowrap; }
-.pane-chat-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--purple); background: color-mix(in srgb, var(--purple) 12%, transparent); color: var(--purple); }
+/* Pasta da sessão no topo: escolher, trocar, tirar. A troca pendente vale na próxima mensagem. */
+.pane-head .pill.pane-folder { flex: 0 1 auto; min-width: 0; max-width: 220px; font: 11px var(--fm); color: var(--i2); border-color: transparent; background: transparent; padding: 2px 8px; border-radius: var(--r-md); }
+.pane-head .pill.pane-folder:hover:not(:disabled), .pane-head .pill.pane-folder.open { color: var(--ink); background: var(--g3); }
+.pane-head .pill.pane-folder.none { color: var(--i3); }
+.pane-head .pill.pane-folder.changed { color: var(--ink); border-color: var(--fio); }
+.pane-head .pill.pane-folder.locked { cursor: not-allowed; color: var(--i3); }
+.pane-head .pill.pane-folder:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+.pane-folder-note { font-size: 11px; color: var(--i3); white-space: nowrap; }
 .pane-scroll { flex: 1; overflow-y: auto; min-height: 0; }
 .pane-inner { max-width: 840px; margin: 0 auto; padding: 20px 20px 10px; display: flex; flex-direction: column; gap: 24px; }
 .pane-msg { margin: 0 14px 6px; padding: 8px 12px; border-radius: var(--r-md); background: var(--bg-2); border: 1px solid var(--line); font-size: 13px; }
@@ -58,7 +65,8 @@
 
 @container pane (max-width: 520px) {
   .pane-head { padding: 7px 10px; min-height: 38px; gap: 6px; }
-  .pane-proj { display: none; }
+  .pane-proj, .pane-folder-note { display: none; }
+  .pane-head .pill.pane-folder { max-width: 140px; }
   .pane-inner { padding: 12px 12px 6px; gap: 16px; }
   .bubble { max-width: 92%; padding: 9px 13px; }
   .answer { font-size: 13.5px; }

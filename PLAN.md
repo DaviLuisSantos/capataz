@@ -149,7 +149,7 @@ Chaves: `planned, running, running3, approved, unverified, partial, stepLimited,
 - [x] Onda 1: T6 ✓, T7 ✓, T8 ✓, T9 ✓, T10 ✓ | verificação: `W && S` | correções: 1
 - [x] Onda 2: T11 ✓, T12 ✓, T13 ✓, T14 ✓, T15 ✓ | verificação: `W && S` | correções: 0
 - [x] Onda 3: T16 ✓, T17 ✓, T18 ✓ | verificação: `W` | correções: 0
-- [ ] Onda 4: T19 | verificação: `W && S` | correções: 0
+- [x] Onda 4: T19 ✓ | verificação: `W && S` | correções: 0
 - [ ] Onda 5: T20 | verificação: `W && S` e a conferência no app (abaixo) | correções: 0
 
 Conferência no app, por quem conduz:
