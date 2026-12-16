@@ -102,6 +102,34 @@ public sealed record WorkspaceDetail(
     Workspace Workspace,
     IReadOnlyList<WorkspaceContextItem> ContextItems);
 
+/// <summary>Budget accounting for one context item in a built project context block.</summary>
+public sealed record WorkspaceContextItemBudget(
+    string ItemId,
+    string Label,
+    string Kind,
+    bool Pinned,
+    int IncludedChars,
+    int OriginalChars,
+    bool Truncated,
+    bool Overflow,
+    bool Missing);
+
+/// <summary>Result of building a workspace context block, with the character budget report.</summary>
+public sealed record WorkspaceContextBuildResult(
+    string? Text,
+    int TotalChars,
+    int BudgetChars,
+    int InstructionsChars,
+    bool InstructionsTruncated,
+    IReadOnlyList<WorkspaceContextItemBudget> Items);
+
+/// <summary>Patch input for updating a workspace context item; null fields are left unchanged.</summary>
+public sealed record WorkspaceContextItemPatch(
+    string? Label = null,
+    string? Value = null,
+    bool? Pinned = null,
+    int? SortOrder = null);
+
 /// <summary>Input for creating or updating a workspace. All fields optional except Name.</summary>
 public sealed record WorkspaceUpsert(
     string Name,

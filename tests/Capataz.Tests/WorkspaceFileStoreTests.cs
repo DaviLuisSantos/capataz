@@ -128,6 +128,32 @@ public class WorkspaceFileStoreTests
     }
 
     [Fact]
+    public async Task ReadTextFile_returns_content_and_rejects_traversal()
+    {
+        var (store, tempRoot) = CreateStore();
+        try
+        {
+            var workspaceId = "test-ws";
+            var savedName = await store.SaveTextFileAsync(workspaceId, "notes.md", "# Notes\nhello");
+
+            var content = await store.ReadTextFileAsync(workspaceId, savedName);
+            Assert.Equal("# Notes\nhello", content);
+
+            // Missing files yield null instead of throwing.
+            Assert.Null(await store.ReadTextFileAsync(workspaceId, "does-not-exist.md"));
+
+            // Same anti-traversal validation as DeleteFile.
+            await Assert.ThrowsAsync<ArgumentException>(() => store.ReadTextFileAsync(workspaceId, "../escape.txt"));
+            await Assert.ThrowsAsync<ArgumentException>(() => store.ReadTextFileAsync(workspaceId, "sub/file.md"));
+            await Assert.ThrowsAsync<ArgumentException>(() => store.ReadTextFileAsync(workspaceId, "..\\escape.txt"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
+
+    [Fact]
     public async Task Rejects_total_workspace_size_exceeding_limit()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"capataz_test_{Guid.NewGuid():N}");

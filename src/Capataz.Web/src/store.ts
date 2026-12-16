@@ -1318,6 +1318,8 @@ export async function sendPrompt(
   if (!read && opts.reproTest) body.reproTest = true;
   if (opts.model?.trim()) body.model = opts.model.trim();
   if (opts.effort) body.effort = opts.effort;
+  // Absent inherits the workspace's MCPs; an empty array disables them for this turn.
+  if (opts.mcpServers !== undefined) body.mcpServers = opts.mcpServers;
   if (!read && plan === 'plan-only' && !race) {
     body.planOnly = true;
     body.skipPlan = false;

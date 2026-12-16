@@ -26,11 +26,42 @@ public static class WorkspaceContextBuilder
         string? filesRoot = null,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(detail.Workspace.Instructions) && (detail.ContextItems == null || detail.ContextItems.Count == 0))
-            return null;
+        var result = await BuildWithReportAsync(detail, repoRoot, maxChars, MaxFileChars, filesRoot, ct).ConfigureAwait(false);
+        return result.Text;
+    }
+
+    /// <summary>
+    /// Builds the stable Markdown context block for a workspace (project) and reports how the character budget was used,
+    /// returning <c>Text = null</c> when the block is empty.
+    /// </summary>
+    /// <param name="detail">Workspace detail with context items.</param>
+    /// <param name="repoRoot">Root path of the repository (for repo_path items).</param>
+    /// <param name="maxChars">Total character budget for the context block.</param>
+    /// <param name="maxFileChars">Maximum characters read from a single file before truncation.</param>
+    /// <param name="filesRoot">Optional root path for uploaded files (e.g. <DataDirectory>/workspace-files/{workspaceId}).</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The built block and its budget report.</returns>
+    public static async Task<WorkspaceContextBuildResult> BuildWithReportAsync(
+        WorkspaceDetail detail,
+        string? repoRoot,
+        int maxChars = DefaultMaxChars,
+        int maxFileChars = MaxFileChars,
+        string? filesRoot = null,
+        CancellationToken ct = default)
+    {
+        var items = detail.ContextItems?
+            .OrderByDescending(i => i.Pinned)
+            .ThenBy(i => i.SortOrder)
+            .ToList() ?? [];
+        var budgets = new List<WorkspaceContextItemBudget>(items.Count);
+
+        if (string.IsNullOrWhiteSpace(detail.Workspace.Instructions) && items.Count == 0)
+            return new WorkspaceContextBuildResult(null, 0, maxChars, 0, false, budgets);
 
         var sb = new StringBuilder();
         var remaining = maxChars;
+        var instructionsChars = 0;
+        var instructionsTruncated = false;
 
         // Block 1: Project instructions
         if (!string.IsNullOrWhiteSpace(detail.Workspace.Instructions))
@@ -42,25 +73,24 @@ public static class WorkspaceContextBuilder
             {
                 sb.Append(header).Append(instr).Append('\n');
                 remaining -= needed;
+                instructionsChars = instr.Length;
             }
             else if (remaining > header.Length + 10)
             {
                 var trimmed = instr[..Math.Max(0, remaining - header.Length - 1)];
                 sb.Append(header).Append(trimmed).Append('\n');
+                instructionsChars = trimmed.Length;
+                instructionsTruncated = true;
                 remaining = 0;
             }
             else
             {
+                instructionsTruncated = true;
                 remaining = 0;
             }
         }
 
         // Block 2: Project knowledge (pinned first, then sort order)
-        var items = detail.ContextItems?
-            .OrderByDescending(i => i.Pinned)
-            .ThenBy(i => i.SortOrder)
-            .ToList() ?? [];
-
         if (items.Count > 0 && remaining > 0)
         {
             sb.Append("## Project knowledge\n");
@@ -70,10 +100,17 @@ public static class WorkspaceContextBuilder
 
             foreach (var item in items)
             {
+                var originalChars = item.Kind == WorkspaceContextKinds.Note ? item.Value.Trim().Length : 0;
+                var includedChars = 0;
+                var truncated = false;
+                var overflow = false;
+                var missing = false;
+
                 if (remaining <= 0)
                 {
                     if (item.Kind == WorkspaceContextKinds.RepoPath)
                         overflowPaths.Add(item.Value);
+                    budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, true, false));
                     continue;
                 }
 
@@ -86,15 +123,19 @@ public static class WorkspaceContextBuilder
                     {
                         sb.Append(noteHeader).Append(noteContent).Append('\n');
                         remaining -= needed;
+                        includedChars = noteContent.Length;
                     }
                     else if (remaining > noteHeader.Length + 10)
                     {
                         var trimmed = noteContent[..Math.Max(0, remaining - noteHeader.Length - 1)];
                         sb.Append(noteHeader).Append(trimmed).Append('\n');
+                        includedChars = trimmed.Length;
+                        truncated = true;
                         remaining = 0;
                     }
                     else
                     {
+                        overflow = true;
                         remaining = 0;
                     }
                 }
@@ -103,7 +144,7 @@ public static class WorkspaceContextBuilder
                     var filePath = TryResolveFile(filesRoot, item.Value);
                     if (filePath is null)
                     {
-                        // Silently ignore invalid paths
+                        budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, false, true));
                         continue;
                     }
 
@@ -114,70 +155,24 @@ public static class WorkspaceContextBuilder
                     }
                     catch
                     {
-                        // File not readable, skip silently
+                        budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, false, true));
                         continue;
                     }
 
+                    originalChars = fileContent.Length;
                     var fileHeader = $"\n### {item.Label}\n";
-                    var maxContent = Math.Min(MaxFileChars, remaining - fileHeader.Length - 1);
+                    var maxContent = Math.Min(maxFileChars, remaining - fileHeader.Length - 1);
                     if (maxContent <= 0)
                     {
-                        // File doesn't fit in remaining budget, add to overflow
                         overflowPaths.Add(item.Value);
+                        budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, true, false));
                         continue;
                     }
 
                     var contentToUse = fileContent;
-                    if (fileContent.Length > MaxFileChars)
+                    if (fileContent.Length > maxFileChars)
                     {
-                        contentToUse = fileContent[..MaxFileChars] + "\n[... truncated]";
-                    }
-
-                    var needed = fileHeader.Length + contentToUse.Length + 1;
-                    if (needed <= remaining)
-                    {
-                        sb.Append(fileHeader).Append(contentToUse).Append('\n');
-                        remaining -= needed;
-                    }
-                    else
-                    {
-                        // File doesn't fit in remaining budget, add to overflow
-                        overflowPaths.Add(item.Value);
-                    }
-                }
-                else if (item.Kind == WorkspaceContextKinds.RepoPath && !string.IsNullOrWhiteSpace(repoRoot))
-                {
-                    var filePath = TryResolveRepoFile(repoRoot, item.Value);
-                    if (filePath is null)
-                    {
-                        // Silently ignore invalid paths (path traversal, absolute, outside repo)
-                        continue;
-                    }
-
-                    string fileContent;
-                    try
-                    {
-                        fileContent = await File.ReadAllTextAsync(filePath, ct).ConfigureAwait(false);
-                    }
-                    catch
-                    {
-                        // File not readable, skip silently
-                        continue;
-                    }
-
-                    var fileHeader = $"\n### {item.Label}\n";
-                    var maxContent = Math.Min(MaxFileChars, remaining - fileHeader.Length - 1);
-                    if (maxContent <= 0)
-                    {
-                        overflowPaths.Add(item.Value);
-                        continue;
-                    }
-
-                    var truncated = false;
-                    var contentToUse = fileContent;
-                    if (fileContent.Length > MaxFileChars)
-                    {
-                        contentToUse = fileContent[..MaxFileChars] + "\n[... truncated]";
+                        contentToUse = fileContent[..maxFileChars] + "\n[... truncated]";
                         truncated = true;
                     }
 
@@ -186,13 +181,70 @@ public static class WorkspaceContextBuilder
                     {
                         sb.Append(fileHeader).Append(contentToUse).Append('\n');
                         remaining -= needed;
+                        includedChars = truncated ? maxFileChars : fileContent.Length;
                     }
                     else
                     {
-                        // File doesn't fit in remaining budget, add to overflow
                         overflowPaths.Add(item.Value);
+                        overflow = true;
                     }
                 }
+                else if (item.Kind == WorkspaceContextKinds.RepoPath && !string.IsNullOrWhiteSpace(repoRoot))
+                {
+                    var filePath = TryResolveRepoFile(repoRoot, item.Value);
+                    if (filePath is null)
+                    {
+                        budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, false, true));
+                        continue;
+                    }
+
+                    string fileContent;
+                    try
+                    {
+                        fileContent = await File.ReadAllTextAsync(filePath, ct).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, false, true));
+                        continue;
+                    }
+
+                    originalChars = fileContent.Length;
+                    var fileHeader = $"\n### {item.Label}\n";
+                    var maxContent = Math.Min(maxFileChars, remaining - fileHeader.Length - 1);
+                    if (maxContent <= 0)
+                    {
+                        overflowPaths.Add(item.Value);
+                        budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, true, false));
+                        continue;
+                    }
+
+                    var contentToUse = fileContent;
+                    if (fileContent.Length > maxFileChars)
+                    {
+                        contentToUse = fileContent[..maxFileChars] + "\n[... truncated]";
+                        truncated = true;
+                    }
+
+                    var needed = fileHeader.Length + contentToUse.Length + 1;
+                    if (needed <= remaining)
+                    {
+                        sb.Append(fileHeader).Append(contentToUse).Append('\n');
+                        remaining -= needed;
+                        includedChars = truncated ? maxFileChars : fileContent.Length;
+                    }
+                    else
+                    {
+                        overflowPaths.Add(item.Value);
+                        overflow = true;
+                    }
+                }
+                else
+                {
+                    missing = true;
+                }
+
+                budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, includedChars, originalChars, truncated, overflow, missing));
             }
 
             // Add overflow list
@@ -207,9 +259,24 @@ public static class WorkspaceContextBuilder
                 }
             }
         }
+        else
+        {
+            foreach (var item in items)
+            {
+                var originalChars = item.Kind == WorkspaceContextKinds.Note ? item.Value.Trim().Length : 0;
+                budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, true, false));
+            }
+        }
 
         var result = sb.ToString().TrimEnd('\n');
-        return string.IsNullOrEmpty(result) ? null : result;
+        var text = string.IsNullOrEmpty(result) ? null : result;
+        return new WorkspaceContextBuildResult(
+            text,
+            text?.Length ?? 0,
+            maxChars,
+            instructionsChars,
+            instructionsTruncated,
+            budgets);
     }
 
     private static string? TryResolveRepoFile(string repoRoot, string relativePath)

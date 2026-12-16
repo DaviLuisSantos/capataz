@@ -22,6 +22,10 @@ public interface IWorkspaceStore
     /// <summary>Adds a context item to a workspace. Returns null if workspace not found.</summary>
     Task<WorkspaceContextItem?> AddContextItemAsync(string workspaceId, WorkspaceContextItemCreate input, CancellationToken ct = default);
 
+    /// <summary>Updates a context item's label, value (notes only), pin state, or sort order.
+    /// Fields left null in the patch are unchanged. Returns the updated item, or null if not found.</summary>
+    Task<WorkspaceContextItem?> UpdateContextItemAsync(string workspaceId, string itemId, WorkspaceContextItemPatch patch, CancellationToken ct = default);
+
     /// <summary>Removes a context item from a workspace. Returns true if removed, false if not found.</summary>
     Task<bool> RemoveContextItemAsync(string workspaceId, string itemId, CancellationToken ct = default);
 

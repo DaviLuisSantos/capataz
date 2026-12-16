@@ -59,4 +59,6 @@ public sealed record CreateJobRequest(
     PairedRun? Paired = null,
     string? WorkspaceId = null,
     /// <summary>Chat mode: a conversational run answered by a worker with the workspace MCP servers, possibly with no repository.</summary>
-    bool? Chat = null);
+    bool? Chat = null,
+    /// <summary>MCP servers the run may use; null keeps the workspace defaults.</summary>
+    IReadOnlyList<string>? McpServers = null);

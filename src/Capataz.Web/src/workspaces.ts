@@ -8,9 +8,12 @@ import type {
   ThreadSplitSeed,
   InstructionsRefreshResult,
   McpServerCatalogItem,
+  WorkspaceContextBudget,
   WorkspaceContextItem,
   WorkspaceContextItemCreate,
+  WorkspaceContextItemPatch,
   WorkspaceDetail,
+  WorkspaceFilePreview,
   WorkspaceSummary,
   WorkspaceUpsert,
 } from './types';
@@ -189,6 +192,49 @@ export async function removeWorkspaceContext(workspaceId: string, itemId: string
     return true;
   } catch {
     return false;
+  }
+}
+
+/** The context budget of a workspace: totals and the status of each item, without the raw content. */
+export async function getWorkspaceContextBudget(workspaceId: string): Promise<WorkspaceContextBudget | null> {
+  try {
+    return await getJson<WorkspaceContextBudget>(`/workspaces/${encodeURIComponent(workspaceId)}/context-budget`);
+  } catch {
+    return null;
+  }
+}
+
+/** Updates a context item (label, note value, pin, order) and keeps the cached detail in sync. */
+export async function patchWorkspaceContextItem(
+  workspaceId: string,
+  itemId: string,
+  patch: WorkspaceContextItemPatch
+): Promise<WorkspaceContextItem | null> {
+  try {
+    const response = await sendJson('PATCH', `/workspaces/${encodeURIComponent(workspaceId)}/context/${encodeURIComponent(itemId)}`, patch);
+    const updated = await response.json() as WorkspaceContextItem;
+    if (updated) {
+      const detail = workspaceDetails.value[workspaceId];
+      if (detail) {
+        workspaceDetails.value = {
+          ...workspaceDetails.value,
+          [workspaceId]: { ...detail, contextItems: detail.contextItems.map(i => (i.id === updated.id ? updated : i)) }
+        };
+      }
+      return updated;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+/** The text of a stored context file or note, for the preview/edition of the drawer. */
+export async function getWorkspaceFilePreview(workspaceId: string, itemId: string): Promise<WorkspaceFilePreview | null> {
+  try {
+    return await getJson<WorkspaceFilePreview>(`/workspaces/${encodeURIComponent(workspaceId)}/files/${encodeURIComponent(itemId)}`);
+  } catch {
+    return null;
   }
 }
 

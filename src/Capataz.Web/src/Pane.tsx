@@ -14,15 +14,18 @@ import {
 } from './store';
 import {
   workspaces,
+  workspaceDetails,
   threadMetaMap,
   openWorkspaceHub,
   splitThread,
   threadDisplayTitle,
+  getWorkspaceContextBudget,
 } from './workspaces';
 import { announce } from './store';
 import { mergeText } from './derive';
-import type { ModeChoice, PlanChoice, Thread } from './types';
+import type { ModeChoice, PlanChoice, Thread, WorkspaceContextBudget } from './types';
 import { Chip, Dot, Elapsed, Icon, startPointerResize } from './ui';
+import { ProjectContextDrawer } from './ProjectContextDrawer';
 
 export function Pane({ k }: { k: string }) {
   const draft = isDraft(k) ? drafts.value[k] : null;
@@ -33,6 +36,8 @@ export function Pane({ k }: { k: string }) {
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [showDecisions, setShowDecisions] = useState(false);
+  const [showContext, setShowContext] = useState(false);
+  const [ctxBudget, setCtxBudget] = useState<WorkspaceContextBudget | null>(null);
   const modeChoice = getPaneMode(k);
   const plan = getPanePlan(k);
   const worker = getPaneWorker(k);
@@ -212,6 +217,21 @@ export function Pane({ k }: { k: string }) {
   const workspaceName = threadMeta?.workspaceId ? workspaces.value.find(w => w.workspace.id === threadMeta.workspaceId)?.workspace.name : null;
   const movedFromName = threadMeta?.movedFromWorkspaceId ? workspaces.value.find(w => w.workspace.id === threadMeta.movedFromWorkspaceId)?.workspace.name : null;
 
+  const paneWorkspaceId = draft?.workspaceId ?? threadMeta?.workspaceId ?? thread?.last.workspaceId ?? null;
+  const wsSummary = paneWorkspaceId ? workspaces.value.find(w => w.workspace.id === paneWorkspaceId) ?? null : null;
+  const ctxCount = ctxBudget?.items.length ?? wsSummary?.contextItemCount ?? 0;
+  const ctxAlert = !!wsSummary?.workspace.pendingInstructions
+    || !!(paneWorkspaceId ? workspaceDetails.value[paneWorkspaceId]?.workspace.pendingInstructions : null)
+    || !!ctxBudget?.instructionsTruncated
+    || !!ctxBudget?.items.some((i) => i.truncated || i.overflow);
+
+  useEffect(() => {
+    if (!paneWorkspaceId) { setCtxBudget(null); return; }
+    let alive = true;
+    getWorkspaceContextBudget(paneWorkspaceId).then((b) => { if (alive) setCtxBudget(b); });
+    return () => { alive = false; };
+  }, [paneWorkspaceId]);
+
   const startInspResize = (e: PointerEvent) => {
     startPointerResize(e, {
       axis: 'x', invert: true, initial: inspectorWidth.value, min: 280, max: 520,
@@ -254,11 +274,19 @@ export function Pane({ k }: { k: string }) {
         <span class="grow" />
         {st && <Chip tone={st.tone}>{st.text}{live && last ? <> · <Elapsed since={last.createdAt} /></> : null}</Chip>}
         {thread && <Chip>{usd4(costAll)}</Chip>}
+        {paneWorkspaceId && (
+          <button type="button" class={`btn btn-sm${showContext ? ' btn-primary' : ''}`}
+            aria-pressed={showContext}
+            title={ctxAlert ? 'Contexto do projeto (atenção: proposta pendente, item truncado ou em overflow)' : 'Contexto do projeto'}
+            onClick={() => { const next = !showContext; setShowContext(next); if (next) setShowDecisions(false); }}>
+            <Icon name="folder" size={12} /> Contexto ({ctxCount}){ctxAlert && <span class="ctx-alert-dot" aria-hidden="true" />}
+          </button>
+        )}
         {thread && (
           <button type="button" class={`btn btn-sm${showDecisions ? ' btn-primary' : ''}`}
             aria-pressed={showDecisions}
             title="Ver decisões de modelo e roteamento de toda a conversa"
-            onClick={() => setShowDecisions(!showDecisions)}>
+            onClick={() => { const next = !showDecisions; setShowDecisions(next); if (next) setShowContext(false); }}>
             Decisões
           </button>
         )}
@@ -307,6 +335,14 @@ export function Pane({ k }: { k: string }) {
             }}
             onClose={() => setShowDecisions(false)}
           />
+        </>
+      )}
+      {showContext && paneWorkspaceId && (
+        <>
+          <div class="insp-resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar contexto"
+            style={{ flex: 'none', width: '5px', cursor: 'col-resize', touchAction: 'none' }}
+            onPointerDown={startInspResize} />
+          <ProjectContextDrawer workspaceId={paneWorkspaceId} paneKey={k} onClose={() => setShowContext(false)} />
         </>
       )}
       </div>

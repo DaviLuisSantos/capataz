@@ -1179,6 +1179,12 @@ public sealed class WorkspaceOptions
     /// <summary>Maximum characters for synthesized instructions (default: 6000).</summary>
     public int MaxInstructionsChars { get; set; } = 6000;
 
+    /// <summary>Total character budget for the injected project context block (default: 32000).</summary>
+    public int ContextMaxChars { get; set; } = 32_000;
+
+    /// <summary>Maximum characters read from a single context file before it is truncated (default: 12000).</summary>
+    public int MaxContextFileChars { get; set; } = 12_000;
+
     /// <summary>Whether to generate titles for root jobs automatically (default: true).</summary>
     public bool AutoTitleEnabled { get; set; } = true;
 
