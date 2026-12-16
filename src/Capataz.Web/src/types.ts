@@ -291,6 +291,45 @@ export interface ClaudeUsageStatus {
   error?: string | null;
 }
 
+export interface UsageWindow {
+  label: string;
+  usedPercent: number;
+  resetsAt?: string | null;
+  detail?: string | null;
+  /** May be drawn as an arc. */
+  ring: boolean;
+}
+
+export interface UsageAmount {
+  label: string;
+  amount: number;
+  /** ISO code, or '' for a plain number. */
+  currency: string;
+  calls?: number | null;
+}
+
+/** One entry of `GET /usage`. */
+export interface UsageEntry {
+  id: string;
+  name: string;
+  short: string;
+  mark: 'claude' | 'codex' | 'gemini' | 'thirdparty' | 'openrouter' | 'deepseek' | 'money' | 'letter';
+  /** `#rrggbb`, only for custom meters. */
+  color?: string | null;
+  kind: 'subscription' | 'free' | 'api' | 'money' | 'custom';
+  active: boolean;
+  checking: boolean;
+  blocked: boolean;
+  windows: UsageWindow[];
+  balance?: UsageAmount | null;
+  breakdown: UsageAmount[];
+  workers: string[];
+  fetchedAt?: string | null;
+  error?: string | null;
+  note?: string | null;
+  statsOnly: boolean;
+}
+
 export interface Totals {
   inputTokens: number;
   outputTokens: number;

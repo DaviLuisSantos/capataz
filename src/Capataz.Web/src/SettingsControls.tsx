@@ -64,7 +64,7 @@ export function SwitchControl({ id, label, value, disabled, onChange }: {
   );
 }
 
-function SegmentedControl({ id, label, choices, choiceLabels, value, nullable, disabled, onChange }: {
+export function SegmentedControl({ id, label, choices, choiceLabels, value, nullable, disabled, onChange }: {
   id: string; label: string; choices: string[]; choiceLabels?: Record<string, string>;
   value: unknown; nullable?: boolean; disabled: boolean; onChange: (v: unknown) => void;
 }) {
@@ -244,8 +244,8 @@ function UnitNumberControl({ id, label, f, meta, value, disabled, onChange }: {
   );
 }
 
-function OrderedListControl({ id, label, choices, choiceLabels, value, disabled, onChange }: {
-  id: string; label: string; choices?: string[] | null; choiceLabels?: Record<string, string>;
+export function OrderedListControl({ id, label, choices, choiceLabels, value, disabled, allowRepeats, onChange }: {
+  id: string; label: string; choices?: string[] | null; choiceLabels?: Record<string, string>; allowRepeats?: boolean;
   value: unknown[]; disabled: boolean; onChange: (v: unknown[]) => void;
 }) {
   const [draft, setDraft] = useState('');
@@ -259,7 +259,7 @@ function OrderedListControl({ id, label, choices, choiceLabels, value, disabled,
   };
   const add = (v: string) => {
     const t = v.trim();
-    if (!t || value.some((x) => String(x).toLowerCase() === t.toLowerCase())) return;
+    if (!t || (!allowRepeats && value.some((x) => String(x).toLowerCase() === t.toLowerCase()))) return;
     onChange([...value, t]);
     setDraft('');
   };
@@ -493,7 +493,7 @@ const currentVal = (f: ConfigField, restartPending: boolean) =>
     ? (f.machine ?? f.detected ?? f.base ?? f.default)
     : f.effective;
 
-function readEffective(ctx: EditorContext, path: string, fallback: unknown = undefined): unknown {
+export function readEffective(ctx: EditorContext, path: string, fallback: unknown = undefined): unknown {
   const p = ctx.pending[path];
   if (p?.kind === 'set') return p.value;
   if (p?.kind === 'remove') {
@@ -504,7 +504,7 @@ function readEffective(ctx: EditorContext, path: string, fallback: unknown = und
   return f ? currentVal(f, ctx.restartPending) : fallback;
 }
 
-function collectGroupKeys(ctx: EditorContext, prefix: string): string[] {
+export function collectGroupKeys(ctx: EditorContext, prefix: string): string[] {
   const seen = new Set<string>();
   const keys: string[] = [];
   const add = (k: string) => {

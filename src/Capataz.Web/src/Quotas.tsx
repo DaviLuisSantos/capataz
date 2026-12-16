@@ -1,229 +1,145 @@
-// Subscription quotas as rings in the provider's colour: the arc is what is left, the outer ring the week and the inner one the five hours.
+// Usage rings, drawn from the server's list (GET /usage): the arc is what is left, the outer ring the longest window.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { antigravityUsage, budget, claudeUsage, codexUsage, workers } from './store';
-import { providerLabel, usd2, whenAhead, whenLong, workerShort } from './fmt';
-import type { ClaudeUsageStatus, ClaudeUsageWindow, WorkerInfo } from './types';
+import { usage, workers } from './store';
+import { whenAhead, whenLong, workerShort } from './fmt';
+import { hasReading, iconPrefs, iconStates, looseWorkers, type IconState } from './usageIcons';
+import type { UsageAmount, UsageEntry, UsageWindow, WorkerInfo } from './types';
 
 const WARN_USED = 75;
 const BAD_USED = 90;
+const FORCED_NOTE = 'Oculto nas configurações; aparece porque está parado.';
 
-type Mark = 'claude' | 'codex' | 'gemini' | 'thirdparty' | 'money';
+type Mark = UsageEntry['mark'];
 
 interface Quota {
   id: string;
   name: string;
   short: string;
   mark: Mark;
-  status: ClaudeUsageStatus | null;
-  /** All windows of this ring's card, scoped ones included. */
-  windows: ClaudeUsageWindow[];
-  /** Outer then inner ring. */
-  rings: ClaudeUsageWindow[];
-  /** Said instead of "indisponível" when there is no window (a money worker without a limit). */
-  note?: string;
+  color?: string | null;
+  /** Null for the card of the paused workers that no entry owns. */
+  entry: UsageEntry | null;
   /** Workers of this card whose circuit is open: paused until a given moment. */
   cooldowns: string[];
-  /** Nothing can run here now: a window is spent, the budget is blocked or every worker of the card is paused. */
+  /** Nothing can run here now. */
   paused: boolean;
-  /** Per-provider cost breakdown shown inside the consolidated money card/popover. */
-  breakdown?: { label: string; value: string }[];
+  /** Hidden by the user, shown anyway because it is stopped. */
+  forced: boolean;
 }
 
-const left = (w: ClaudeUsageWindow) => Math.min(100, Math.max(0, 100 - w.usedPercent));
-const tone = (w: ClaudeUsageWindow) => (w.usedPercent >= BAD_USED ? 'bad' : w.usedPercent >= WARN_USED ? 'warn' : 'ok');
+const left = (w: UsageWindow) => Math.min(100, Math.max(0, 100 - w.usedPercent));
+const tone = (w: UsageWindow) => (w.usedPercent >= BAD_USED ? 'bad' : w.usedPercent >= WARN_USED ? 'warn' : 'ok');
 /** The window closest to running out: the one that blocks first. */
-const tightest = (ws: ClaudeUsageWindow[]) => ws.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
+const tightest = (ws: UsageWindow[]) => ws.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
+/** Outer then inner ring; the server sends the longest window first. */
+const ringsOf = (q: Quota) => (q.entry?.windows ?? []).filter((w) => w.ring).slice(0, 2);
 
-function windowName(w: ClaudeUsageWindow): string {
-  if (w.kind === 'session') return '5 horas';
-  if (w.kind === 'week') return 'Semana';
-  if (w.kind === 'money') return 'Orçamento do mês';
-  return w.resetsText || (w.kind === 'primary' ? 'Principal' : 'Secundária');
+function number(n: number, min: number, max: number): string {
+  return new Intl.NumberFormat('pt-BR', { minimumFractionDigits: min, maximumFractionDigits: max }).format(n);
 }
 
-// Long window first: it is the outer ring.
-const order = (w: ClaudeUsageWindow) => (w.kind === 'week' || w.kind === 'secondary' ? 0 : 1);
-
-function quota(id: string, name: string, short: string, mark: Mark, status: ClaudeUsageStatus | null,
-  windows: ClaudeUsageWindow[], main = windows): Quota {
-  return { id, name, short, mark, status, windows, rings: [...main].sort((a, b) => order(a) - order(b)).slice(0, 2), cooldowns: [], paused: main.some((w) => left(w) <= 0) };
+/** The whole amount, e.g. "US$ 3,50". */
+export function amountText(a: UsageAmount): string {
+  if (!a.currency) return number(a.amount, 0, 2);
+  try {
+    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: a.currency }).format(a.amount);
+  } catch {
+    return `${a.currency} ${number(a.amount, 2, 2)}`;
+  }
 }
 
-function normalizeProvider(name: string): string {
-  const n = name.trim().toLowerCase();
-  if (n === 'dsh' || n === 'deepseek') return 'deepseek';
-  if (n === 'gemini' || n === 'google') return 'gemini';
-  return n;
+/** The amount as it fits under a ring, e.g. "$3,50" or "¥1,2k". */
+function amountShort(a: UsageAmount): string {
+  let symbol = '';
+  if (a.currency) {
+    try {
+      symbol = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: a.currency, currencyDisplay: 'narrowSymbol' })
+        .formatToParts(0).find((p) => p.type === 'currency')?.value ?? '';
+    } catch { /* not an ISO code: the number alone */ }
+  }
+  const n = Math.abs(a.amount);
+  if (n >= 999_500) return `${symbol}${number(a.amount / 1e6, 0, 1)}M`;
+  if (n >= 999.5) return `${symbol}${number(a.amount / 1e3, 0, n < 99_950 ? 1 : 0)}k`;
+  if (n >= 99.95 || !a.currency) return `${symbol}${number(a.amount, 0, n < 10 ? 2 : 0)}`;
+  return n < 9.995 ? `${symbol}${number(a.amount, 2, 2)}` : `${symbol}${number(a.amount, 0, 1)}`;
 }
 
-function moneyWindow(spent: number, limit: number | null | undefined, detail: string): ClaudeUsageWindow[] {
-  if (limit == null || limit <= 0) return [];
+const callsText = (calls: number) => `${calls} ${calls === 1 ? 'chamada' : 'chamadas'}`;
+
+const cooldownText = (w: WorkerInfo) => `${workerShort(w.name)} pausado até ${whenAhead(w.circuitOpenUntil!)}`;
+
+function cardOf(s: IconState): Quota {
+  const e = s.entry;
+  return {
+    id: e.id, name: e.name, short: e.short, mark: e.mark, color: e.color, entry: e,
+    cooldowns: s.pausedWorkers.map(cooldownText), paused: s.stopped, forced: s.forced,
+  };
+}
+
+/** Paused workers without an entry of their own share one card. */
+function looseCard(entries: UsageEntry[], now: number): Quota[] {
+  const loose = looseWorkers(entries, workers.value, now);
+  if (loose.length === 0) return [];
   return [{
-    kind: 'money',
-    usedPercent: Math.min(100, (spent / limit) * 100),
-    resetsText: detail,
+    id: 'circuit', name: 'Executores pausados', short: 'pausa', mark: 'thirdparty', entry: null,
+    cooldowns: loose.map(cooldownText), paused: true, forced: false,
   }];
 }
 
-/** The consolidated pay-per-use monthly budget (used as the single '$' ring in the sidebar and as the Total card). */
-function moneyQuota(): Quota | null {
-  const b = budget.value;
-  const paid = workers.value.filter((w) => w.billing === 'money');
-  const byProvider = b?.moneyByProvider ?? [];
-  if (!b || (paid.length === 0 && byProvider.length === 0)) return null;
-  const status: ClaudeUsageStatus = { windows: [], fetchedAt: new Date().toISOString() };
-  const breakdown = byProvider.map((p) => ({
-    label: providerLabel(p.provider),
-    value: usd2(p.spentUsd),
-  }));
-  const windows = moneyWindow(
-    b.moneySpentUsd,
-    b.moneyLimitUsd,
-    `${usd2(b.moneySpentUsd)} de ${usd2(b.moneyLimitUsd)}${b.moneyBlocked ? ' · bloqueado' : ''}`,
-  );
-  const q = quota('money', 'Total API (pago por uso)', '$', 'money', status, windows);
-  if (windows.length === 0) q.note = `${usd2(b.moneySpentUsd)} gastos no mês, sem limite definido.`;
-  q.breakdown = breakdown;
-  q.paused ||= b.moneyBlocked;
-  return q;
-}
-
-/** Separate card per paid API provider plus the consolidated Total card (used on the Stats screen). */
-function moneyQuotas(): Quota[] {
-  const b = budget.value;
-  const paid = workers.value.filter((w) => w.billing === 'money');
-  const byProvider = b?.moneyByProvider ?? [];
-  if (!b || (paid.length === 0 && byProvider.length === 0)) return [];
-
-  const providers: string[] = [];
-  for (const w of paid) {
-    const p = normalizeProvider(w.name);
-    if (!providers.includes(p)) providers.push(p);
-  }
-  for (const entry of byProvider) {
-    const p = normalizeProvider(entry.provider);
-    if (!providers.includes(p)) providers.push(p);
-  }
-
-  const status: ClaudeUsageStatus = { windows: [], fetchedAt: new Date().toISOString() };
-  const cards: Quota[] = providers.map((provider) => {
-    const entry = byProvider.find((p) => normalizeProvider(p.provider) === provider);
-    const spent = entry?.spentUsd ?? 0;
-    const calls = entry?.calls ?? 0;
-    const callsText = `${calls} ${calls === 1 ? 'chamada' : 'chamadas'}`;
-    const label = providerLabel(provider);
-    const mark: Mark = provider === 'gemini' ? 'gemini' : 'money';
-    const windows = moneyWindow(
-      spent,
-      b.moneyLimitUsd,
-      `${usd2(spent)} de ${usd2(b.moneyLimitUsd)} · ${callsText}`,
-    );
-    const q = quota(`money:${provider}`, `${label} (pago por uso)`, label, mark, status, windows);
-    if (windows.length === 0) q.note = `${usd2(spent)} gastos no mês (${callsText}), sem limite definido.`;
-    // The limit is shared: a provider's own share being spent says nothing, the budget block does.
-    q.paused = b.moneyBlocked;
-    return q;
-  });
-
-  const total = moneyQuota();
-  if (total) cards.push(total);
-  return cards;
-}
-
-/** Where a worker's pause is shown: the card of its provider. Anything else goes in a card of its own. */
-function cardOf(w: WorkerInfo, splitMoney: boolean): string {
-  const n = w.name.toLowerCase();
-  if (w.billing === 'money') return splitMoney ? `money:${normalizeProvider(w.name)}` : 'money';
-  if (n === 'claude' || n.startsWith('claude')) return 'claude';
-  if (n === 'codex' || n.startsWith('codex')) return 'codex';
-  return 'circuit';
-}
-
-/** Workers the circuit breaker paused, with the moment they come back. */
-function pausedWorkers(splitMoney: boolean): { card: string; text: string }[] {
+/** The sidebar and the rail: the icons the preferences leave visible. */
+function ringQuotas(): Quota[] {
+  const entries = usage.value ?? [];
   const now = Date.now();
-  return workers.value
-    .filter((w) => w.circuitOpenUntil && Date.parse(w.circuitOpenUntil) > now)
-    .map((w) => ({ card: cardOf(w, splitMoney), text: `${workerShort(w.name)} pausado até ${whenAhead(w.circuitOpenUntil!)}` }));
+  const states = iconStates(entries, iconPrefs.value, workers.value, now);
+  return [...states.filter((s) => s.visible).map(cardOf), ...looseCard(entries, now)];
 }
 
-function quotas(splitMoney = false): Quota[] {
-  const claude = claudeUsage.value;
-  const codex = codexUsage.value;
-  const agy = antigravityUsage.value;
-  const claudeWindows = claude?.windows ?? [];
-  const list: Quota[] = [
-    // A weekly limit of one model is listed in the card, but it is not one of the rings.
-    quota('claude', 'Claude', 'Claude', 'claude', claude, claudeWindows, claudeWindows.filter((w) => !w.scope)),
-    quota('codex', 'Codex', 'Codex', 'codex', codex, codex?.windows ?? []),
-  ];
-  // Without Antigravity configured there are no windows and no error: nothing to show.
-  if (agy && agy.windows.length > 0) {
-    for (const scope of new Set(agy.windows.map((w) => w.scope ?? ''))) {
-      const gemini = scope.startsWith('Gemini');
-      list.push(quota(`agy:${scope}`, `Antigravity · ${scope}`, gemini ? 'agy Gem' : 'agy 3P',
-        gemini ? 'gemini' : 'thirdparty', agy, agy.windows.filter((w) => (w.scope ?? '') === scope)));
-    }
-  } else if (agy?.error) {
-    list.push(quota('agy', 'Antigravity', 'agy', 'gemini', agy, []));
-  }
-  if (splitMoney) {
-    list.push(...moneyQuotas());
-  } else {
-    const money = moneyQuota();
-    if (money) list.push(money);
-  }
-  const paused = pausedWorkers(splitMoney);
-  for (const p of paused) {
-    const card = list.find((q) => q.id === p.card);
-    if (card) card.cooldowns.push(p.text);
-  }
-  for (const q of list) {
-    const count = paused.filter((p) => p.card === q.id).length;
-    if (count > 0 && count >= workers.value.filter((w) => cardOf(w, splitMoney) === q.id).length) q.paused = true;
-  }
-  const loose = paused.filter((p) => p.card === 'circuit' || !list.some((q) => q.id === p.card));
-  if (loose.length > 0) {
-    const q = quota('circuit', 'Executores pausados', 'pausa', 'thirdparty', { windows: [], fetchedAt: new Date().toISOString() }, []);
-    q.cooldowns = loose.map((p) => p.text);
-    q.paused = true;
-    list.push(q);
-  }
-  return list;
+/** The statistics screen: every entry, the stats-only ones too, except those that are off and have nothing to tell. */
+function statsQuotas(): Quota[] {
+  const entries = usage.value ?? [];
+  const now = Date.now();
+  const listed = entries.filter((e) => e.active || hasReading(e)).map((e) => ({ ...e, statsOnly: false }));
+  const states = iconStates(listed, iconPrefs.value, workers.value, now);
+  return [...states.map((s) => ({ ...cardOf(s), forced: false })), ...looseCard(entries, now)];
 }
 
-function MarkIcon({ mark }: { mark: Mark }) {
+function MarkIcon({ mark, short }: { mark: Mark; short: string }) {
   const common = { x: 14, y: 14, width: 16, height: 16, viewBox: '0 0 24 24', 'aria-hidden': true } as const;
-  if (mark === 'gemini') {
-    return <svg {...common} class="mark-gemini"><path fill="currentColor" d="M12 1c.8 6 5 10.2 11 11-6 .8-10.2 5-11 11-.8-6-5-10.2-11-11C7 11.200 11.200 7 12 1Z" /></svg>;
+  const line = { fill: 'none', stroke: 'currentColor', 'stroke-width': '2.200', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' } as const;
+  switch (mark) {
+    case 'gemini':
+      return <svg {...common}><path fill="currentColor" d="M12 1c.8 6 5 10.2 11 11-6 .8-10.2 5-11 11-.8-6-5-10.2-11-11C7 11.200 11.200 7 12 1Z" /></svg>;
+    case 'money':
+      return <svg {...common} {...line}><path d="M12 2v20M17 6.500c-1-1.500-2.700-2-5-2-3 0-5 1.300-5 3.500 0 5 10 2.500 10 7.500 0 2.200-2 3.500-5 3.500-2.300 0-4.200-.7-5.500-2.200" /></svg>;
+    case 'codex':
+      return <svg {...common} {...line}><path d="M12 2l8.700 5v10L12 22l-8.700-5V7Z M12 7.500l4 2.250v4.500l-4 2.250-4-2.250v-4.500Z" /></svg>;
+    case 'openrouter':
+      return <svg {...common} {...line}><path d="M2 12h4c4 0 5-6 10-6h5M6 12c4 0 5 6 10 6h5M18 3l3 3-3 3M18 15l3 3-3 3" /></svg>;
+    case 'deepseek':
+      // A whale's fluke.
+      return <svg {...common} {...line}><path d="M12 22v-9M12 13C6 14 2.500 10 2.500 4c6 0 9.500 3 9.500 9ZM12 13c6 1 9.500-3 9.500-9-6 0-9.500 3-9.500 9Z" /></svg>;
+    case 'letter':
+      return (
+        <svg {...common}>
+          <text x="12" y="12.500" text-anchor="middle" dominant-baseline="central" font-size="21" font-weight="700" fill="currentColor">
+            {(Array.from(short.trim())[0] ?? '?').toLocaleUpperCase('pt-BR')}
+          </text>
+        </svg>
+      );
+    default:
+      // Claude, and the Claude/GPT group of Antigravity in another colour.
+      return <svg {...common} {...line} stroke-width="2.400"><path d="M12 2v20M2 12h20M5 5l14 14M19 5 5 19" /></svg>;
   }
-  if (mark === 'money') {
-    return (
-      <svg {...common} class="mark-money" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 2v20M17 6.500c-1-1.500-2.700-2-5-2-3 0-5 1.300-5 3.500 0 5 10 2.500 10 7.500 0 2.200-2 3.500-5 3.500-2.300 0-4.200-.7-5.500-2.200" />
-      </svg>
-    );
-  }
-  if (mark === 'codex') {
-    return (
-      <svg {...common} class="mark-codex" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linejoin="round">
-        <path d="M12 2l8.700 5v10L12 22l-8.700-5V7Z M12 7.500l4 2.250v4.500l-4 2.250-4-2.250v-4.500Z" />
-      </svg>
-    );
-  }
-  // Claude, and the Claude/GPT group of Antigravity in another colour.
-  return (
-    <svg {...common} class={`mark-${mark}`} fill="none" stroke="currentColor" stroke-width="2.400" stroke-linecap="round">
-      <path d="M12 2v20M2 12h20M5 5l14 14M19 5 5 19" />
-    </svg>
-  );
 }
 
 function Ring({ q, compact }: { q: Quota; compact?: boolean }) {
-  // Compact has room for one arc only: the window that blocks first.
-  const arcs = q.rings.length === 0 ? [null] : compact ? [tightest(q.rings)] : q.rings;
+  const rings = ringsOf(q);
+  // Compact has room for one arc only: the window that blocks first. Without a window, only the track is drawn.
+  const arcs = rings.length === 0 ? [null] : compact ? [tightest(rings)] : rings;
+  const color = q.color && /^#[0-9a-f]{6}$/i.test(q.color) ? q.color : undefined;
   return (
-    <svg class={`ring mark-${q.mark}`} width={compact ? 28 : 40} height={compact ? 28 : 40} viewBox="0 0 44 44" aria-hidden="true">
+    <svg class={`ring mark-${q.mark}`} style={color ? { color } : undefined}
+      width={compact ? 28 : 40} height={compact ? 28 : 40} viewBox="0 0 44 44" aria-hidden="true">
       {arcs.map((w, i) => {
         const r = i === 0 ? 20 : 15;
         return (
@@ -237,67 +153,73 @@ function Ring({ q, compact }: { q: Quota; compact?: boolean }) {
       })}
       {compact && q.paused
         ? <path class="ring-pause" d="M18 15v14M26 15v14" />
-        : <MarkIcon mark={q.mark} />}
+        : <MarkIcon mark={q.mark} short={q.short} />}
     </svg>
   );
 }
 
-/** When the window comes back. For Codex `resetsText` is the window length, not a reset moment. */
-function resetsOf(w: ClaudeUsageWindow): string | null {
-  if (w.kind === 'money') return null;
-  if (w.resetsAt) return whenAhead(w.resetsAt);
-  return w.kind === 'primary' || w.kind === 'secondary' ? null : w.resetsText || null;
+/** Said when the entry has neither a window nor a balance; null when the pauses already say it. */
+function emptyText(q: Quota): string | null {
+  const e = q.entry;
+  if (!e || hasReading(e)) return null;
+  if (q.cooldowns.length > 0) return e.note || null;
+  return e.error || e.note || (e.checking ? 'verificando' : 'indisponível');
 }
 
 function Details({ q }: { q: Quota }) {
-  const u = q.status;
+  const e = q.entry;
+  const empty = emptyText(q);
   return (
     <>
       <strong>{q.name}</strong>
-      {q.windows.length === 0 && q.cooldowns.length === 0 && <small>{q.note ?? (u ? u.error ?? 'indisponível' : 'verificando')}</small>}
-      {q.windows.length === 0 && q.cooldowns.length > 0 && q.note && <small>{q.note}</small>}
+      {q.forced && <small>{FORCED_NOTE}</small>}
+      {empty && <small>{empty}</small>}
       {q.cooldowns.map((c) => <small key={c} class="left-bad">{c}</small>)}
-      {q.windows.map((w) => {
-        const resets = resetsOf(w);
-        const label = `${windowName(w)}${q.id === 'claude' && w.scope ? ` (${w.scope})` : ''}`;
-        return (
-          <div class="usage" key={`${w.kind}:${w.scope ?? ''}`}>
-            <div class="foot-line"><span>{label}</span><span class={`mono left-${tone(w)}`}>{Math.round(left(w))}% livre</span></div>
-            <div class="bar" role="meter" aria-label={`${q.name}, ${label}, livre`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left(w)}>
-              <div class={`bar-fill ${tone(w) === 'bad' ? 'full' : tone(w) === 'warn' ? 'warn' : ''}`} style={{ width: `${left(w)}%` }} />
-            </div>
-            {w.kind === 'money' ? <small>{w.resetsText}</small> : resets && <small>zera {resets}</small>}
+      {e?.windows.map((w, i) => (
+        <div class="usage" key={`${i}:${w.label}`}>
+          <div class="foot-line"><span>{w.label}</span><span class={`mono left-${tone(w)}`}>{Math.round(left(w))}% livre</span></div>
+          <div class="bar" role="meter" aria-label={`${q.name}, ${w.label}, livre`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left(w)}>
+            <div class={`bar-fill ${tone(w) === 'bad' ? 'full' : tone(w) === 'warn' ? 'warn' : ''}`} style={{ width: `${left(w)}%` }} />
           </div>
-        );
-      })}
-      {q.breakdown && q.breakdown.length > 0 && (
+          {w.detail && <small>{w.detail}</small>}
+          {w.resetsAt && <small>zera {whenAhead(w.resetsAt)}</small>}
+        </div>
+      ))}
+      {e?.balance && (
+        <div class="foot-line"><span>{e.balance.label}</span><span class="mono quota-amount">{amountText(e.balance)}</span></div>
+      )}
+      {e && e.breakdown.length > 0 && (
         <div class="usage">
-          {q.breakdown.map((item) => (
-            <div class="foot-line" key={item.label}>
-              <span>{item.label}</span>
-              <span class="mono">{item.value}</span>
+          {e.breakdown.map((item, i) => (
+            <div class="foot-line" key={`${i}:${item.label}`}>
+              <span>{item.label}{item.calls != null && ` (${callsText(item.calls)})`}</span>
+              <span class="mono quota-amount">{amountText(item)}</span>
             </div>
           ))}
         </div>
       )}
-      {u?.error && q.windows.length > 0 && <small>Última leitura {whenLong(u.fetchedAt)}. {u.error}</small>}
+      {e?.note && (hasReading(e) || (e.error && q.cooldowns.length === 0)) && <small>{e.note}</small>}
+      {e?.error && hasReading(e) && <small>{e.fetchedAt ? `Última leitura ${whenLong(e.fetchedAt)}. ` : ''}{e.error}</small>}
     </>
   );
 }
 
-function windowSummary(q: Quota, w: ClaudeUsageWindow): string {
-  const scope = q.id === 'claude' && w.scope ? ` (${w.scope})` : '';
-  const resets = resetsOf(w);
-  const extra = w.kind === 'money' ? w.resetsText : resets && `zera ${resets}`;
-  return `${windowName(w)}${scope} ${Math.round(left(w))}% livre${extra ? `, ${extra}` : ''}`;
+function windowSummary(w: UsageWindow): string {
+  const extra = [w.detail, w.resetsAt && `zera ${whenAhead(w.resetsAt)}`].filter(Boolean);
+  return [`${w.label} ${Math.round(left(w))}% livre`, ...extra].join(', ');
 }
 
-/** What a screen reader hears: provider, then each window with its free share and reset. */
-const summary = (q: Quota) => `${q.name}: ${q.paused ? 'pausa. ' : ''}`
-  + (q.windows.length === 0
-    ? q.note ?? (q.status ? q.status.error ?? 'indisponível' : 'verificando')
-    : q.windows.map((w) => windowSummary(q, w)).join('; '))
-  + (q.cooldowns.length ? `. ${q.cooldowns.join('; ')}` : '');
+/** What a screen reader hears: the entry, then each window with its free share and reset, or the balance. */
+function summary(q: Quota): string {
+  const e = q.entry;
+  const parts = (e?.windows ?? []).map(windowSummary);
+  if (e?.balance) parts.push(`${e.balance.label} ${amountText(e.balance)}`);
+  const empty = emptyText(q);
+  if (empty) parts.push(empty);
+  parts.push(...q.cooldowns);
+  if (q.forced) parts.push(FORCED_NOTE);
+  return `${q.name}: ${q.paused ? 'pausa. ' : ''}${parts.join('; ')}`;
+}
 
 const POP_MARGIN = 8;
 const POP_GAP = 6;
@@ -366,7 +288,7 @@ function QuotaItem({ q, compact }: { q: Quota; compact?: boolean }) {
       return;
     }
     updatePos();
-  }, [open, updatePos, q.windows.length, q.cooldowns.length, q.note, q.status?.error]);
+  }, [open, updatePos, q.entry, q.cooldowns.length, q.forced]);
 
   useEffect(() => {
     if (!open) return;
@@ -388,7 +310,9 @@ function QuotaItem({ q, compact }: { q: Quota; compact?: boolean }) {
     };
   }, [open, close, updatePos]);
 
-  const worst = q.rings.length > 0 ? tightest(q.rings) : null;
+  const rings = ringsOf(q);
+  const worst = rings.length > 0 ? tightest(rings) : null;
+  const balance = q.entry?.balance;
 
   return (
     <div
@@ -411,7 +335,7 @@ function QuotaItem({ q, compact }: { q: Quota; compact?: boolean }) {
         {!compact && (
           <>
             <span class={`quota-pct${q.paused ? ' left-bad' : worst ? ` left-${tone(worst)}` : ''}`}>
-              {q.paused ? 'pausa' : worst ? `${Math.round(left(worst))}%` : '—'}
+              {q.paused ? 'pausa' : worst ? `${Math.round(left(worst))}%` : balance ? amountShort(balance) : '—'}
             </span>
             <span class="quota-name">{q.short}</span>
           </>
@@ -445,9 +369,11 @@ function QuotaItem({ q, compact }: { q: Quota; compact?: boolean }) {
 
 /** Compact row for the sidebar; hovering, focusing or clicking a ring shows its windows. */
 export function QuotaRings({ compact }: { compact?: boolean }) {
+  const list = ringQuotas();
+  if (list.length === 0) return null;
   return (
     <div class={`quotas${compact ? ' compact' : ''}`} role="group" aria-label="Cotas">
-      {quotas().map((q) => <QuotaItem key={q.id} q={q} compact={compact} />)}
+      {list.map((q) => <QuotaItem key={q.id} q={q} compact={compact} />)}
     </div>
   );
 }
@@ -456,7 +382,7 @@ export function QuotaRings({ compact }: { compact?: boolean }) {
 export function QuotaCards() {
   return (
     <div class="stats-cols">
-      {quotas(true).map((q) => (
+      {statsQuotas().map((q) => (
         <div class="card quota-card" key={q.id}>
           <Ring q={q} />
           <div class="quota-detail"><Details q={q} /></div>
