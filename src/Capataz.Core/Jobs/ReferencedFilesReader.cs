@@ -188,6 +188,25 @@ public static partial class ReferencedFilesReader
         return Regex.Replace(prompt, pattern, "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
+    public static bool Exists(string repoRoot, string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(repoRoot) || string.IsNullOrWhiteSpace(relativePath))
+            return false;
+
+        string repoRootFull;
+        try
+        {
+            repoRootFull = Path.GetFullPath(repoRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return false;
+        }
+
+        var resolved = TryResolveInsideRepo(repoRootFull, relativePath);
+        return resolved is not null;
+    }
+
     private static string? TryResolveInsideRepo(string repoRootFull, string relativePath)
     {
         try
