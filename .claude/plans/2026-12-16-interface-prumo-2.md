@@ -204,7 +204,11 @@ Conferência no app, por quem conduz: igual à parte 1 (`dev.html`; servidor com
 - `W` passou (23 arquivos de teste, build ok). `S`: 3384 aprovados, 0 falhas, 11 ignorados.
 - Conferido no app (servidor isolado, sem gastar cota): projetos, hub, frases prontas, aba Contexto, anexos e limite, estatísticas, painel e telas a 390 px, temas Prumo e Cal, medidor de API, migração da T15 em cópia de banco antigo.
 
+## Segunda passada da conferência (pedidos de teste, `/jobs` interceptado no navegador, sem gastar cota)
+- Passaram: aba Diff, comentário de linha e Pedir ajuste; Atividade e Equipe com filtro; Refazer (com confirmação), Refazer com, Comparar, Guardar (aviso sem projeto), Editar pergunta; diff na conversa; documento (abrir, editar, salvar no projeto, Implementar aqui); exportar conversa; seis painéis; editar frases prontas pela tela.
+- Ícones de uso: medidor de comando, saldo sem porcentagem, 10 ícones na barra normal e compacta, terceiro tema, Provedores e Sistema.
+
 ## Não conferido no app
-- Depende de pedido real: aba Diff e comentário de linha, Atividade, Equipe, ações por mensagem, diff dentro da conversa, documento ao lado, exportar conversa.
-- Também: seis painéis, arraste de arquivo e pasta no Desktop, editar frases prontas pela tela.
-- Ícones de uso: medidor de comando, saldo sem porcentagem, 10 ícones na barra normal e compacta, terceiro tema, só teclado, Provedores e Sistema.
+- Pedido real de ponta a ponta com um executor.
+- Arraste de arquivo e pasta no aplicativo Desktop.
+- Navegação completa só por teclado (só o foco na faixa foi olhado).
