@@ -35,6 +35,7 @@ export default defineConfig({
       '/claude': 'http://127.0.0.1:5317',
       '/codex': 'http://127.0.0.1:5317',
       '/antigravity': 'http://127.0.0.1:5317',
+      '/usage': 'http://127.0.0.1:5317',
       '/stats': 'http://127.0.0.1:5317',
       '/config': 'http://127.0.0.1:5317',
       '/workers': 'http://127.0.0.1:5317',
