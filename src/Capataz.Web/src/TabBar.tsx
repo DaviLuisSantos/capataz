@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+﻿import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { statusOf } from './derive';
 import { baseName, clip, dec2, norm, plural, unique, usd2 } from './fmt';
 import {
@@ -46,7 +46,7 @@ function Tab({ k, showProj }: { k: string; showProj: boolean }) {
     label = 'Carregando…';
   }
 
-  const proj = showProj && (repoPath ? baseName(repoPath) : workspaceName) : null;
+  const proj = showProj ? (repoPath ? baseName(repoPath) : workspaceName) : null;
 
   return (
     <div class={`tab${on ? ' on' : ''}${visible ? ' vis' : ''}${unreadTone && !on ? ' unread' : ''}`} role="presentation"
