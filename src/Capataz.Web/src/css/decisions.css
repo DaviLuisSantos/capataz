@@ -66,3 +66,4 @@
 .quota-summary-pill { cursor: pointer; }
 .quota-summary-pill.open { border-color: var(--purple); color: var(--fg); }
 
+.th-body > .decision-card { background: var(--bg-3); }

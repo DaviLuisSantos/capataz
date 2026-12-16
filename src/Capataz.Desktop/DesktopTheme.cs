@@ -1,10 +1,13 @@
+using System.Drawing;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 
 namespace Capataz.Desktop;
 
 /// <summary>
-/// The native side of a Web UI theme. Colors mirror <c>--bg</c>, <c>--fg</c>, <c>--purple</c> and <c>--bg-2</c>
-/// (as a Win32 <c>COLORREF</c> in <c>0x00BBGGRR</c> order for the caption bar) in the Web UI's styles.css.
+/// The native side of a Web UI theme. Colors mirror <c>--bg</c>, <c>--fg</c>, <c>--run</c> and <c>--bg-2</c>
+/// (as a Win32 <c>COLORREF</c> in <c>0x00BBGGRR</c> order for the caption bar) of the Web UI's theme.ts.
 /// </summary>
 internal sealed record DesktopTheme(string Name, Color Background, Color Foreground, Color Accent, int CaptionColor, bool Dark)
 {
@@ -12,17 +15,53 @@ internal sealed record DesktopTheme(string Name, Color Background, Color Foregro
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaCaptionColor = 35;
 
-    private static readonly DesktopTheme Dracula = new("dracula", Rgb(0x282a36), Rgb(0xf8f8f2), Rgb(0xbd93f9), 0x002c2221, true);
-    private static readonly DesktopTheme Slate = new("slate", Rgb(0x16181d), Rgb(0xeceff4), Rgb(0x9b87f5), 0x00171311, true);
-    private static readonly DesktopTheme Light = new("light", Rgb(0xffffff), Rgb(0x181a20), Rgb(0x6d28d9), 0x00f8f5f4, false);
+    private static readonly DesktopTheme Prumo = Preset("prumo", 0x15181b, 0xeceef0, 0x78b6ff, 0x0f1113, true);
+    private static readonly DesktopTheme Cal = Preset("cal", 0xffffff, 0x14181b, 0x1a5fbe, 0xedeeee, false);
+    private static readonly DesktopTheme Planta = Preset("planta", 0x10263d, 0xe8f1fa, 0x8cc8ff, 0x0c1b2c, true);
+    private static readonly DesktopTheme Slate = Preset("slate", 0x16181d, 0xeceff4, 0x67d4ef, 0x101115, true);
+    private static readonly DesktopTheme Dracula = Preset("dracula", 0x282a36, 0xf8f8f2, 0x8be9fd, 0x1d1e27, true);
 
-    /// <summary>The theme with that name; slate (the Web UI's default) when the name is missing or unknown.</summary>
+    /// <summary>The theme with that name; Prumo (the Web UI's default) when the name is missing or unknown.</summary>
     public static DesktopTheme For(string? name) => name switch
     {
+        "cal" or "light" => Cal,
+        "planta" => Planta,
+        "slate" => Slate,
         "dracula" => Dracula,
-        "light" => Light,
-        _ => Slate,
+        _ => Prumo,
     };
+
+    /// <summary>
+    /// The theme described by a Web UI <c>theme</c> message. Each color and <c>dark</c> is read on its own: a field that
+    /// is missing or invalid keeps the value of the theme named by <c>value</c>.
+    /// </summary>
+    public static DesktopTheme FromMessage(JsonElement message)
+    {
+        var theme = For(Text("value"));
+        return theme with
+        {
+            Background = ParseColor(Text("background")) ?? theme.Background,
+            Foreground = ParseColor(Text("foreground")) ?? theme.Foreground,
+            Accent = ParseColor(Text("accent")) ?? theme.Accent,
+            CaptionColor = ParseColor(Text("caption")) is { } caption ? ToColorRef(caption) : theme.CaptionColor,
+            Dark = message.TryGetProperty("dark", out var dark) && dark.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? dark.GetBoolean()
+                : theme.Dark,
+        };
+
+        string? Text(string name) =>
+            message.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+    }
+
+    /// <summary>An opaque color from <c>#rrggbb</c>, or null when the text has any other form.</summary>
+    public static Color? ParseColor(string? text) =>
+        text is ['#', _, _, _, _, _, _]
+        && int.TryParse(text.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var rgb)
+            ? Rgb(rgb)
+            : null;
+
+    /// <summary>The color as a Win32 <c>COLORREF</c> (<c>0x00BBGGRR</c>).</summary>
+    public static int ToColorRef(Color color) => color.R | color.G << 8 | color.B << 16;
 
     /// <summary>
     /// Applies the theme's dark/light mode and caption color to a window's title bar. Does nothing where Windows lacks
@@ -46,6 +85,9 @@ internal sealed record DesktopTheme(string Name, Color Background, Color Foregro
         {
         }
     }
+
+    private static DesktopTheme Preset(string name, int background, int foreground, int accent, int caption, bool dark) =>
+        new(name, Rgb(background), Rgb(foreground), Rgb(accent), ToColorRef(Rgb(caption)), dark);
 
     private static Color Rgb(int rgb) => Color.FromArgb(unchecked((int)0xff000000) | rgb);
 

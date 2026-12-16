@@ -38,7 +38,10 @@ kbd { font-family: var(--fm); font-size: 10px; color: var(--muted); border: 1px 
 
 /* ---------- estrutura ---------- */
 .app { display: grid; grid-template-columns: var(--side-w) 5px minmax(0, 1fr); height: 100vh; overflow: hidden; transition: grid-template-columns .15s ease; }
-.app.side-collapsed { grid-template-columns: 0 0 minmax(0, 1fr); }
+.app.side-collapsed { grid-template-columns: 56px 0 minmax(0, 1fr); }
+/* Explicit columns: the rail shares the first cell with the hidden list, and the splitter comes and goes. */
+.app > .side { grid-column: 1; grid-row: 1; }
+.app > .main { grid-column: 3; grid-row: 1; }
 .app.resizing { transition: none; }
 .resizing, .resizing * { transition: none !important; }
 .app.resizing .side, .composer.resizing { transition: none; }

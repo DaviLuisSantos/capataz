@@ -8,6 +8,7 @@ import {
   announce,
 } from './store';
 import { mergeText } from './derive';
+import { toggleZen, zen } from './shell';
 import { PRESETS } from './theme';
 import type { ThemeId } from './theme';
 import { SETTINGS_CATEGORIES } from './settings/meta';
@@ -91,6 +92,12 @@ function PaletteModal() {
       label: sidebarCollapsed.value ? 'Mostrar barra lateral' : 'Recolher barra lateral', meta: 'Ctrl+B',
       search: 'sidebar barra lateral recolher mostrar',
       run: () => { close(); toggleSidebar(); },
+    },
+    {
+      id: 'act:zen', group: 'Ações',
+      label: zen.value ? 'Mostrar tudo' : 'Só a conversa', meta: 'Ctrl+.',
+      search: 'so a conversa zen foco esconder lista abas mostrar tudo',
+      run: () => { close(); toggleZen(); },
     },
     {
       id: 'act:notify', group: 'Ações',

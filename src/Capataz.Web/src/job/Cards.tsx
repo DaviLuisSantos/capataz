@@ -145,17 +145,25 @@ export function CriticCard({ review }: { review: NonNullable<JobState['reviewRes
         <span class={`state t-${tone}`}>{review.approved ? 'Aprovado' : `${plural(review.findings.length, 'achado', 'achados')}`} · {dur(review.durationMs)}</span>
       </div>
       {review.summary && <div class="card-meta">{review.summary}</div>}
-      {review.findings.length > 0 && (
-        <ul class="critic-list">
-          {review.findings.map((f, i) => (
-            <li key={i} class="critic-item">
-              <span class={`critic-badge ${f.severity}`}>{f.severity}</span>
-              <span>{f.file ? <code class="mono">{f.file}</code> : null}{f.file ? ': ' : ''}{f.message}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ReviewFindings review={review} />
     </div>
+  );
+}
+
+const SEVERITY: Record<string, string> = { blocking: 'bloqueia', warning: 'aviso', note: 'nota' };
+
+/** What the critic found, one line per finding, with its severity in words. */
+export function ReviewFindings({ review }: { review: NonNullable<JobState['reviewResult']> }) {
+  if (review.findings.length === 0) return null;
+  return (
+    <ul class="critic-list">
+      {review.findings.map((f, i) => (
+        <li key={i} class="critic-item">
+          <span class={`critic-badge ${f.severity}`} title={SEVERITY[f.severity] ?? f.severity}>{f.severity}</span>
+          <span>{f.file ? <code class="mono">{f.file}</code> : null}{f.file ? ': ' : ''}{f.message}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

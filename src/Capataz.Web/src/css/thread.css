@@ -133,3 +133,45 @@
 .filter-pill { display: inline-flex; align-items: center; gap: 5px; font: 11px var(--fm); color: var(--purple); background: color-mix(in srgb, var(--purple) 12%, transparent); border: 1px solid color-mix(in srgb, var(--purple) 40%, transparent); border-radius: 999px; padding: 2px 8px; }
 .filter-pill:hover { background: color-mix(in srgb, var(--purple) 20%, transparent); }
 
+/* ---------- fio do pedido (Thread) ---------- */
+.th { display: flex; flex-direction: column; min-width: 0; --th-bg: var(--bg); }
+.process-drawer .th { --th-bg: var(--bg-2); }
+.th-rows { position: relative; padding-left: 30px; display: flex; flex-direction: column; min-width: 0; }
+.th-rows::before { content: ''; position: absolute; left: 7.5px; top: 0; bottom: 0; width: 1px; background: var(--fio, var(--line-2)); }
+.th-row { position: relative; padding: calc(var(--py, 7px) - 2px) 0; min-width: 0; }
+.th-gl { position: absolute; left: -30px; top: calc(var(--py, 7px) + 2px); width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; background: var(--th-bg); box-shadow: 0 0 0 4px var(--th-bg); border-radius: 50%; }
+.th-gl.sp { animation: th-spin 1.1s linear infinite; }
+@keyframes th-spin { to { transform: rotate(360deg); } }
+.th-head { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 24px; padding: 0; background: none; border: 0; border-radius: var(--r-sm); text-align: left; color: var(--fg); font: inherit; font-size: calc(var(--k, 1) * 13.5px); }
+button.th-head { cursor: pointer; }
+button.th-head:hover .th-title, .th-row.on .th-title { text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; }
+button.th-head:focus-visible { outline: 2px solid var(--run, var(--cyan)); outline-offset: 2px; }
+.th-main { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.th-title { font-weight: 600; margin-right: 8px; }
+.th-sub { color: var(--muted); font-size: calc(var(--k, 1) * 12.5px); }
+.th-meta { flex: none; color: var(--muted); font-size: calc(var(--k, 1) * 12px); white-space: nowrap; }
+.th-act { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; font-size: calc(var(--k, 1) * 12.5px); min-width: 0; }
+.th-act .v { width: 76px; flex: none; color: var(--muted); }
+.th-act .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
+.th-body { padding: 6px 0 4px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.th-body .sub-files { border-top: 0; padding-top: 0; margin: 0; }
+.th-body .critic-list { margin: 0; }
+.th-rows > .activity-wrap { padding: 6px 0 2px; }
+.th-end { position: relative; padding: 10px 0 0 30px; min-width: 0; }
+.th-end.run::before { content: ''; position: absolute; left: 7.5px; top: 0; height: 12px; width: 1px; background: var(--fio, var(--line-2)); }
+.th-end.vez::before { content: ''; position: absolute; left: 7.5px; top: 0; height: 26px; width: 1px; background: var(--fio, var(--line-2)); }
+.th-end > .th-running { padding-top: 0; }
+.th-running .th-head { align-items: center; }
+.prumo { position: absolute; left: 0; top: 26px; width: 16px; height: 24px; fill: var(--vez); stroke: var(--vez); stroke-width: 1.5; stroke-linejoin: round; }
+
+/* ---------- caixa final ---------- */
+.fbox { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 10px; background: var(--g2, var(--bg-2)); border: 1px solid var(--ln, var(--line)); min-width: 0; }
+.fbox.vez { padding-top: 22px; }
+.fbox.vez::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 6px; background: repeating-linear-gradient(-45deg, var(--vez) 0 9px, var(--onvez) 9px 18px); }
+.fbox-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.fbox-title { margin: 0; flex: 1; min-width: 0; font-family: var(--ft, inherit); font-weight: 600; font-size: calc(var(--k, 1) * 19px); line-height: 1.2; }
+.fbox.vez .fbox-title { color: var(--ink, var(--fg)); }
+.fbox-meta { color: var(--muted); font-size: calc(var(--k, 1) * 12px); white-space: nowrap; }
+.fbox-text { margin: 0; font-size: calc(var(--k, 1) * 13px); color: var(--fg-2); line-height: 1.5; overflow-wrap: anywhere; }
+.fbox .branch { font-size: calc(var(--k, 1) * 12px); }
+@media (prefers-reduced-motion: reduce) { .th-gl.sp { animation: none; } }

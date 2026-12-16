@@ -10,3 +10,7 @@
 .btn-danger:not(:disabled):hover { background: color-mix(in srgb, var(--red) 15%, transparent); }
 .btn-danger-solid { background: var(--red); border-color: var(--red); color: var(--on-accent); font-weight: 600; }
 
+.btn-vez { background: var(--vez); border-color: var(--vez); color: var(--onvez); font-weight: 600; }
+.btn-vez:not(:disabled):hover { filter: brightness(1.08); background: var(--vez); }
+.btn-quiet { background: none; border-color: transparent; color: var(--fg-2); }
+.btn-quiet:not(:disabled):hover { background: var(--bg-3); color: var(--fg); }

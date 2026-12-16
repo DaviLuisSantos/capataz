@@ -14,8 +14,6 @@ export function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; on
       line={rejected ? 'plano rejeitado, tentando de novo' : 'o lead está lendo o repositório e montando as subtarefas'} />;
   }
   const subs = j.plan.subtasks || [];
-  const swaps = planWorkers.value[j.id] ?? {};
-  const canSwap = j.status === 'planned' && workers.value.length > 1;
   const n = subs.length || j.subtasks.length;
   const att = j.planAttempts.slice(-1)[0];
   const leadRoute = routeFor(j.routes, 'lead');
@@ -33,47 +31,56 @@ export function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; on
       {subs.length > 0 && j.status !== 'planned' && (
         <button type="button" class="link-btn" aria-expanded={open} onClick={onToggle}>{open ? 'Esconder subtarefas' : 'Ver subtarefas'}</button>
       )}
-      {open && (
-        <>
-          {j.plan.summary && <div class="card-sum">{j.plan.summary}</div>}
-          <ul class="plan-list">
-            {subs.map((s) => (
-              <li key={s.id} class="plan-item">
-                <div class="plan-item-head">
-                  <span class="mono accent">{s.id}</span>
-                  <strong>{s.title}</strong>
-                  {canSwap ? (
-                    <select class={`pill select${swaps[s.id] ? ' on' : ''}`} aria-label={`Executor da subtarefa ${s.id}`}
-                      title="Trocar o executor desta subtarefa antes de executar o plano" value={swaps[s.id] ?? s.worker}
-                      onChange={(e) => setPlanWorker(j.id, s.id, e.currentTarget.value === s.worker ? null : e.currentTarget.value)}>
-                      {unique([s.worker, ...workers.value.map((w) => w.name)]).map((name) => (
-                        <option key={name} value={name}>{workerShort(name)}{name === s.worker ? ' (plano)' : ''}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <>
-                      <span class="decision-tag">{workerShort(s.worker)}</span>
-                      {(() => {
-                        const sr = routeFor(j.routes, `subtask:${s.id}`);
-                        const sm = modelEffortLabel(sr?.model, sr?.effort);
-                        return sm ? <span class="route-pill model mono">{sm}</span> : null;
-                      })()}
-                    </>
-                  )}
-                  {s.dependsOn && s.dependsOn.length > 0 && (
-                    <span class="plan-item-meta mono">depende de: {s.dependsOn.join(', ')}</span>
-                  )}
-                </div>
-                {s.files && s.files.length > 0 && (
-                  <div class="plan-item-files mono">{s.files.join(' · ')}</div>
-                )}
-                {s.description && <div class="plan-item-desc">{s.description}</div>}
-                {s.acceptance && <div class="plan-item-meta"><b>Critério:</b> {s.acceptance}</div>}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      {open && <PlanDetail j={j} />}
     </div>
+  );
+}
+
+/** The plan as the lead wrote it: summary and subtasks. While it waits for approval, each subtask's executor can be swapped. */
+export function PlanDetail({ j }: { j: JobState }) {
+  if (!j.plan) return null;
+  const subs = j.plan.subtasks || [];
+  const swaps = planWorkers.value[j.id] ?? {};
+  const canSwap = j.status === 'planned' && workers.value.length > 1;
+  return (
+    <>
+      {j.plan.summary && <div class="card-sum">{j.plan.summary}</div>}
+      <ul class="plan-list">
+        {subs.map((s) => (
+          <li key={s.id} class="plan-item">
+            <div class="plan-item-head">
+              <span class="mono accent">{s.id}</span>
+              <strong>{s.title}</strong>
+              {canSwap ? (
+                <select class={`pill select${swaps[s.id] ? ' on' : ''}`} aria-label={`Executor da subtarefa ${s.id}`}
+                  title="Trocar o executor desta subtarefa antes de executar o plano" value={swaps[s.id] ?? s.worker}
+                  onChange={(e) => setPlanWorker(j.id, s.id, e.currentTarget.value === s.worker ? null : e.currentTarget.value)}>
+                  {unique([s.worker, ...workers.value.map((w) => w.name)]).map((name) => (
+                    <option key={name} value={name}>{workerShort(name)}{name === s.worker ? ' (plano)' : ''}</option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <span class="decision-tag">{workerShort(s.worker)}</span>
+                  {(() => {
+                    const sr = routeFor(j.routes, `subtask:${s.id}`);
+                    const sm = modelEffortLabel(sr?.model, sr?.effort);
+                    return sm ? <span class="route-pill model mono">{sm}</span> : null;
+                  })()}
+                </>
+              )}
+              {s.dependsOn && s.dependsOn.length > 0 && (
+                <span class="plan-item-meta mono">depende de: {s.dependsOn.join(', ')}</span>
+              )}
+            </div>
+            {s.files && s.files.length > 0 && (
+              <div class="plan-item-files mono">{s.files.join(' · ')}</div>
+            )}
+            {s.description && <div class="plan-item-desc">{s.description}</div>}
+            {s.acceptance && <div class="plan-item-meta"><b>Critério:</b> {s.acceptance}</div>}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

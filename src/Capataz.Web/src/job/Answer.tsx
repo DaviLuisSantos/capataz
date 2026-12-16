@@ -15,7 +15,8 @@ export function MarkdownBody({ text }: { text: string }) {
   return <div ref={ref} class="answer md" tabIndex={0} aria-label="Resposta" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-export function Answer({ text, footerExtra }: { text: string; footerExtra?: ComponentChildren }) {
+/** `live` is an answer still being written: the same place, without the copy button until it is final. */
+export function Answer({ text, footerExtra, live }: { text: string; footerExtra?: ComponentChildren; live?: boolean }) {
   const [copied, setCopied] = useState<'ok' | 'bad' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -37,10 +38,12 @@ export function Answer({ text, footerExtra }: { text: string; footerExtra?: Comp
     <>
       <MarkdownBody text={text} />
       <div class="answer-actions">
-        <button type="button" class={`act-btn${copied === 'ok' ? ' copied' : ''}`} onClick={copy}>
-          <Icon name={copied === 'ok' ? 'check' : 'copy'} size={13} />
-          <span>{copied === 'ok' ? 'Copiado' : 'Copiar'}</span>
-        </button>
+        {!live && (
+          <button type="button" class={`act-btn${copied === 'ok' ? ' copied' : ''}`} onClick={copy}>
+            <Icon name={copied === 'ok' ? 'check' : 'copy'} size={13} />
+            <span>{copied === 'ok' ? 'Copiado' : 'Copiar'}</span>
+          </button>
+        )}
         {footerExtra}
         {copied === 'bad' && <span class="msg-res t-bad" role="alert">Não consegui copiar; selecione o texto.</span>}
       </div>
