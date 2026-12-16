@@ -1158,7 +1158,8 @@ public sealed class JobRunner(
             // Whatever was accepted with restored tests must also hold with the branch's own tests.
             if (overlay is not null)
             {
-                var own = await verifier.VerifyQuietAsync(jobId, job.RepoPath, commit, testCommand, "own", ct).ConfigureAwait(false);
+                var ownCommand = OwnTestCommand(testCommand, overlay);
+                var own = await verifier.VerifyAsync(jobId, job.RepoPath, commit, ownCommand, ct, overlay: null, baseCommit: job.BaseCommit).ConfigureAwait(false);
                 if (own.Cancelled || ct.IsCancellationRequested)
                 {
                     await AppendCancelledAsync(jobId, job.RepoPath, result.Completed, shutdown).ConfigureAwait(false);
@@ -1298,6 +1299,46 @@ public sealed class JobRunner(
             logger.LogWarning(ex, "The test guard could not inspect the repaired commit {Commit}", commit);
             return null;
         }
+    }
+
+    public static string OwnTestCommand(string testCommand, TestOverlay overlay)
+    {
+        var trimmed = testCommand.Trim();
+        if (!JobVerifier.IsPlainDotnetCommand(trimmed)
+            || !trimmed.StartsWith("dotnet test", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("--filter", StringComparison.OrdinalIgnoreCase))
+            return testCommand;
+
+        var csFiles = new List<string>();
+        foreach (var path in overlay.RestorePaths)
+        {
+            if (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                csFiles.Add(path);
+            else if (!path.EndsWith(".ts", StringComparison.OrdinalIgnoreCase)
+                && !path.EndsWith(".tsx", StringComparison.OrdinalIgnoreCase)
+                && !path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+                && !path.EndsWith(".jsx", StringComparison.OrdinalIgnoreCase))
+                return testCommand;
+        }
+
+        if (csFiles.Count == 0)
+            return testCommand;
+
+        var stems = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in csFiles)
+        {
+            var stem = Path.GetFileNameWithoutExtension(path);
+            if (string.IsNullOrEmpty(stem)
+                || (!stem.EndsWith("Test", StringComparison.Ordinal) && !stem.EndsWith("Tests", StringComparison.Ordinal))
+                || stem.Any(c => !char.IsLetterOrDigit(c) && c != '_'))
+                return testCommand;
+            if (seen.Add(stem))
+                stems.Add(stem);
+        }
+
+        var filter = string.Join('|', stems.Select(s => $"FullyQualifiedName~{s}"));
+        return $"{trimmed} --filter \"{filter}\"";
     }
 
     /// <summary>

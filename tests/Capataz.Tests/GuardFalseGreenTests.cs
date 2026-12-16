@@ -1,6 +1,7 @@
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 
@@ -128,6 +129,43 @@ public sealed class GuardFalseGreenTests
         Assert.Equal(JobStatus.Completed, state.Status);
         Assert.Single(h.Repair.Calls);
         Assert.Empty(escalator.Calls);
+    }
+
+    [Fact]
+    public void OwnTestCommand_narrows_plain_dotnet_test_to_restored_cs_test_fixtures()
+    {
+        var overlay = new TestOverlay("base", [
+            "src/Capataz.Web/src/activity.test.ts",
+            "tests/Capataz.Tests/PromptSubmissionTests.cs",
+            "tests/Capataz.Tests/PromptSubmissionTests.cs",
+        ]);
+
+        var cmd = JobRunner.OwnTestCommand("dotnet test tests/Capataz.Tests/Capataz.Tests.csproj", overlay);
+
+        Assert.Equal(
+            "dotnet test tests/Capataz.Tests/Capataz.Tests.csproj --filter \"FullyQualifiedName~PromptSubmissionTests\"",
+            cmd);
+    }
+
+    [Fact]
+    public void OwnTestCommand_keeps_full_command_when_non_test_cs_or_filter_or_non_dotnet_test()
+    {
+        var withHelper = new TestOverlay("base", [
+            "tests/Capataz.Tests/Support/CoreHarness.cs",
+            "tests/Capataz.Tests/PromptSubmissionTests.cs",
+        ]);
+        const string plain = "dotnet test tests/Capataz.Tests/Capataz.Tests.csproj";
+        Assert.Equal(plain, JobRunner.OwnTestCommand(plain, withHelper));
+
+        var withOnlyTs = new TestOverlay("base", ["src/Capataz.Web/src/activity.test.ts"]);
+        Assert.Equal(plain, JobRunner.OwnTestCommand(plain, withOnlyTs));
+
+        const string filtered = "dotnet test --filter Foo";
+        var validOverlay = new TestOverlay("base", ["tests/Capataz.Tests/PromptSubmissionTests.cs"]);
+        Assert.Equal(filtered, JobRunner.OwnTestCommand(filtered, validOverlay));
+
+        const string build = "dotnet build Capataz.sln";
+        Assert.Equal(build, JobRunner.OwnTestCommand(build, validOverlay));
     }
 
     private sealed class RecordingEscalator : IJobEscalator
