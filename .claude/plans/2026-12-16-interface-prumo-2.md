@@ -208,7 +208,10 @@ Conferência no app, por quem conduz: igual à parte 1 (`dev.html`; servidor com
 - Passaram: aba Diff, comentário de linha e Pedir ajuste; Atividade e Equipe com filtro; Refazer (com confirmação), Refazer com, Comparar, Guardar (aviso sem projeto), Editar pergunta; diff na conversa; documento (abrir, editar, salvar no projeto, Implementar aqui); exportar conversa; seis painéis; editar frases prontas pela tela.
 - Ícones de uso: medidor de comando, saldo sem porcentagem, 10 ícones na barra normal e compacta, terceiro tema, Provedores e Sistema.
 
+## Terceira passada (2026-12-16, servidor isolado, Claude desligado)
+- Teclado: Tab em sessão nova, Projetos, Quadro, Estatísticas e Configurações (Geral) sem controle invisível, sem nome ou clicável fora do alcance; paleta (Ctrl K, Esc devolve o foco), menu de executor, balão de cota, abas de Estatísticas por seta e reordenar ícones com foco acompanhando a linha.
+- Pedido real com OpenCode (modelo grátis): criar `ola.py`, revisão, diff e merge na branch de um repositório descartável.
+- Achado em aberto: pedir a criação de um `.txt` falha antes do executor, com "plan rejected: The plan only targets referenced plan/documentation files" (`C/Jobs/PlanValidator.cs`).
+
 ## Não conferido no app
-- Pedido real de ponta a ponta com um executor.
 - Arraste de arquivo e pasta no aplicativo Desktop.
-- Navegação completa só por teclado (só o foco na faixa foi olhado).
