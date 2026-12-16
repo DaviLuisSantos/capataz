@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import { mergeText } from '../derive';
+import { canContinue, mergeText } from '../derive';
 import { dur, plural, stepLimited, unique, usd4 } from '../fmt';
 import { announce, isDiscarded, isMerged, projectInfo, setProjectAutoMerge } from '../store';
 import { needsYou } from '../threadRows';
@@ -225,6 +225,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
         : j.failureKind === 'worker_out_of_credit' ? ' · worker sem saldo' : '');
     const out = showTestOutput ? (j.lastTestOutput || []).slice(-12) : [];
     const retry = onRetryWithPlan && !j.question;
+    const go = canContinue(j);
     return (
       <Box tone={interrupted ? 'warn' : 'bad'} vez={vez} label="Motivo da falha" title={title} meta={`${time} · ${cost}`}>
         {j.reason && <p class="fbox-text">{j.reason}</p>}
@@ -244,10 +245,11 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
             </p>
             <div class="row-btns"><button type="button" class={main} onClick={onResume}>Retomar</button></div>
           </>
-        ) : (retry || onEditPrompt) && (
+        ) : (go || retry || onEditPrompt) && (
           <div class="row-btns">
-            {retry && <button type="button" class={main} onClick={onRetryWithPlan}>Tentar com plano</button>}
-            {onEditPrompt && <button type="button" class={retry ? 'btn' : main} onClick={onEditPrompt}>Editar e reenviar</button>}
+            {go && <button type="button" class={main} onClick={onResume}>Continuar</button>}
+            {retry && <button type="button" class={go ? 'btn' : main} onClick={onRetryWithPlan}>Tentar com plano</button>}
+            {onEditPrompt && <button type="button" class={go || retry ? 'btn' : main} onClick={onEditPrompt}>Editar e reenviar</button>}
           </div>
         )}
       </Box>
@@ -257,6 +259,9 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
     <Box tone="muted" vez={false} label="Cancelado" title="Cancelado">
       {j.reason && <p class="fbox-text">{j.reason}</p>}
       {j.question && j.answer && <Answer text={j.answer} />}
+      {canContinue(j) && (
+        <div class="row-btns"><button type="button" class="btn" onClick={onResume}>Continuar</button></div>
+      )}
     </Box>
   );
 }

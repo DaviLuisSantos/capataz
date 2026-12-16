@@ -148,6 +148,38 @@ public sealed class ResumeWideTests : IAsyncLifetime
         await _client.WaitForJobAsync(jobId, j => j.IsTerminal && j.Reason?.Contains("needs_human") != true);
     }
 
+    [Theory]
+    [InlineData(null, "subtask A failed: Worker timed out; completed: []")]
+    [InlineData(null, "plan rejected: read-only subtask is not allowed")]
+    public async Task A_job_that_failed_for_any_other_reason_can_be_continued(string? kind, string reason)
+    {
+        _factory.Lead.Reset();
+        _factory.Lead.Enqueue(new Plan([S("A", "fake-a")], "A plan"));
+        var store = _host!.Services.GetRequiredService<IEventStore>();
+        var jobId = Guid.CreateVersion7().ToString("N");
+        var scope = new EventScope(jobId, null);
+        await store.AppendAsync(jobId, JobEventTypes.JobCreated,
+            new JobCreated(_repo.Path, "Build the thing", PassingBuild, null, ["fake-a"], "HEAD", _repo.InitialCommit, false), scope);
+        await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, [], kind), scope);
+
+        Assert.Equal(JobResumeStatus.Resumed, (await Service.ResumeAsync(jobId)).Status);
+        var job = await _client.WaitForJobAsync(jobId, j => j.IsTerminal && j.Reason != reason);
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+    }
+
+    [Fact]
+    public async Task A_job_over_its_budget_cannot_be_continued()
+    {
+        var store = _host!.Services.GetRequiredService<IEventStore>();
+        var jobId = Guid.CreateVersion7().ToString("N");
+        var scope = new EventScope(jobId, null);
+        await store.AppendAsync(jobId, JobEventTypes.JobCreated,
+            new JobCreated(_repo.Path, "Build the thing", PassingBuild, null, ["fake-a"], "HEAD", _repo.InitialCommit, false), scope);
+        await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed("over budget", [], "budget_exceeded"), scope);
+
+        Assert.Equal(JobResumeStatus.NotResumable, (await Service.ResumeAsync(jobId)).Status);
+    }
+
     [Fact]
     public async Task A_completed_job_cannot_be_resumed()
     {

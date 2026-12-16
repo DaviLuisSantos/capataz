@@ -1,3 +1,4 @@
+import { canContinue } from './derive';
 // What the interface says about a request in each of its endings.
 import { describe, expect, it } from 'vitest';
 import { attentionOf, pipeline, statusOf, summaryOf } from './derive';
@@ -129,5 +130,18 @@ describe('summaryOf', () => {
     const summary = summaryOf(FINALS.approved.job);
     expect(summary.chat).toBeUndefined();
     expect(summary.workspaceId).toBeUndefined();
+  });
+});
+
+describe('canContinue', () => {
+  it.each([
+    [{ status: 'failed', failureKind: 'needs_human' }, true],
+    [{ status: 'failed' }, true],
+    [{ status: 'cancelled' }, true],
+    [{ status: 'failed', failureKind: 'budget_exceeded' }, false],
+    [{ status: 'failed', escalatedTo: 'abc' }, false],
+    [{ status: 'completed' }, false],
+  ])('%o -> %s', (job, expected) => {
+    expect(canContinue(job)).toBe(expected);
   });
 });
