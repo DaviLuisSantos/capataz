@@ -110,7 +110,8 @@ public sealed class JobService(
         bool Chat = false,
         string? WorkspaceDefaultModel = null,
         bool WorkersFromWorkspaceDefault = false,
-        bool FolderChanged = false);
+        bool FolderChanged = false,
+        bool FromCheckout = false);
 
     /// <summary>Validates, prepares and starts the job before returning (tests and git sync rely on it).</summary>
     public async Task<JobState> CreateAsync(CreateJobRequest request, CancellationToken ct = default)
@@ -397,6 +398,7 @@ public sealed class JobService(
 
         string? repoRoot = null;
         string? baseCommit = null;
+        var fromCheckout = false;
         var baseRef = string.IsNullOrWhiteSpace(request.BaseRef) ? "HEAD" : request.BaseRef.Trim();
         // The job whose folder and base carry over: none when the continuation changes the folder.
         var carriedOver = switching || detaching ? null : previous;
@@ -463,6 +465,7 @@ public sealed class JobService(
                 baseCommit = await worktrees.ResolveCommitAsync(repoRoot, baseRef, ct).ConfigureAwait(false);
                 if (baseCommit is null)
                     Error("baseRef", $"'{baseRef}' does not resolve to a commit in {repoRoot}.");
+                fromCheckout = baseRef == "HEAD";
             }
         }
 
@@ -470,7 +473,7 @@ public sealed class JobService(
             throw new JobValidationException(errors);
 
         return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!, workspaceId, isChat,
-            workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault, switching || detaching);
+            workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault, switching || detaching, fromCheckout);
     }
 
     /// <summary>
@@ -821,6 +824,12 @@ public sealed class JobService(
             && (request.ReproTest
                 ?? (string.Equals(settings.Repro.Mode?.Trim(), "auto", StringComparison.OrdinalIgnoreCase)
                     && BugFixDetector.IsBugFix(request.Prompt!, issues)));
+
+        // Taken here and not at validation: a question reads the folder itself, and a deferred job sees the folder as it
+        // is when it starts.
+        if (request.IncludeUncommitted == true && validated.FromCheckout && !question
+            && await WorkingSnapshot.CreateIfDirtyAsync(new GitClient(), repoRoot, ct).ConfigureAwait(false) is { } snapshot)
+            baseCommit = snapshot;
 
         var scout = ResolveScout(request.Scout, settings.Scout.Enabled, race, question);
 

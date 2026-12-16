@@ -311,6 +311,8 @@ describe('request body', () => {
         ...(situation.commands && mode !== 'read' ? commands : {}),
         ...(race ? raced : alone),
         ...(reproTest && mode !== 'read' ? { reproTest: true } : {}),
+        // Whatever changes files asks to see what is not committed in the folder; the server decides if it applies.
+        ...(mode !== 'read' ? { includeUncommitted: true } : {}),
       },
     })))));
 
@@ -380,7 +382,7 @@ describe('single session body', () => {
     expect(s.sessionFolder('1')).toBe('C:\\other');
     expect(s.pendingFolderChange('1')).toBe('C:\\other');
     await s.sendPrompt('1', 'agora aqui');
-    expect(posts()[0].body).toEqual({ prompt: 'agora aqui', chat: false, continuesFrom: '1', repoPath: 'C:\\other', testCommand: 'npm test' });
+    expect(posts()[0].body).toEqual({ prompt: 'agora aqui', chat: false, continuesFrom: '1', repoPath: 'C:\\other', testCommand: 'npm test', includeUncommitted: true });
     expect(s.pendingFolderChange('1')).toBeUndefined();
   });
 
