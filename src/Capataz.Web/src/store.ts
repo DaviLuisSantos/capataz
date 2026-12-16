@@ -41,6 +41,9 @@ export const BOARD_HASH = '#/quadro';
 /** The statistics or board screen is shown instead of the sessions. Read from the address at load, before anything rewrites it. */
 export const statsOpen = signal(location.hash === STATS_HASH);
 export const boardOpen = signal(location.hash === BOARD_HASH);
+export const PROJECTS_HASH = '#/projetos';
+/** The page with every project. */
+export const projectsOpen = signal(location.hash === PROJECTS_HASH);
 export const SETTINGS_HASH = '#/config';
 /** The settings screen is shown instead of the sessions. */
 export const settingsOpen = signal(isSettingsHash(location.hash));
@@ -88,7 +91,18 @@ effect(() => {
   });
 });
 
+export function openProjects() {
+  batch(() => {
+    statsOpen.value = false;
+    boardOpen.value = false;
+    settingsOpen.value = false;
+    workspaceHubId.value = null;
+    projectsOpen.value = true;
+  });
+}
+
 export function openStats() {
+  projectsOpen.value = false;
   boardOpen.value = false;
   settingsOpen.value = false;
   statsOpen.value = true;
@@ -96,6 +110,7 @@ export function openStats() {
 }
 
 export function openBoard() {
+  projectsOpen.value = false;
   statsOpen.value = false;
   settingsOpen.value = false;
   boardOpen.value = true;
@@ -108,6 +123,7 @@ export function openSettings(category?: SettingsCategoryId) {
     statsOpen.value = false;
     boardOpen.value = false;
     settingsOpen.value = true;
+    projectsOpen.value = false;
     workspaceHubId.value = null;
   });
 }
@@ -240,7 +256,7 @@ function noteTransition(j: JobSummary) {
   if (was !== false || !j.isTerminal) return;
   const rootId = threadOfJob.value.get(j.id)?.rootId ?? j.id;
   const hidden = typeof document !== 'undefined' && document.hidden;
-  const visibleFocus = !hidden && !statsOpen.value && !boardOpen.value && focused.value === rootId;
+  const visibleFocus = !hidden && !statsOpen.value && !boardOpen.value && !projectsOpen.value && focused.value === rootId;
   if (!visibleFocus) {
     const tone: 'ok' | 'warn' | 'bad' =
       j.status === 'failed' && !j.escalatedTo ? 'bad'
@@ -1097,6 +1113,7 @@ export function folderLock(k: string): string | null {
 }
 
 export function setLayoutMode(mode: LayoutMode) {
+  projectsOpen.value = false;
   statsOpen.value = false;
   boardOpen.value = false;
   settingsOpen.value = false;
@@ -1151,6 +1168,7 @@ export function openSession(key: string, side = false) {
   statsOpen.value = false;
   boardOpen.value = false;
   settingsOpen.value = false;
+  projectsOpen.value = false;
   workspaceHubId.value = null;
   markRead(key);
   if (maximizedPane.value && maximizedPane.value !== key) maximizedPane.value = null;
@@ -1271,7 +1289,9 @@ export async function restoreLayout() {
       const stats = statsOpen.value;
       const board = boardOpen.value;
       const settings = settingsOpen.value;
+      const projects = projectsOpen.value;
       newSession();
+      projectsOpen.value = projects;
       statsOpen.value = stats;
       boardOpen.value = board;
       settingsOpen.value = settings;

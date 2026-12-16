@@ -4,7 +4,8 @@ import { QuotaRings } from '../Quotas';
 import { listDetails, setListDetails } from '../shell';
 import { sideOpen } from '../Sidebar';
 import {
-  BOARD_HASH, SETTINGS_HASH, STATS_HASH, attentionThreads, boardOpen, health, notifyEnabled, settingsOpen, statsOpen,
+  BOARD_HASH, PROJECTS_HASH, SETTINGS_HASH, STATS_HASH, attentionThreads, boardOpen, health, notifyEnabled, projectsOpen,
+  settingsOpen, statsOpen,
   themeIsLight, toggleLightDark, toggleNotify,
 } from '../store';
 import type { HealthInfo } from '../types';
@@ -129,6 +130,7 @@ export function SidebarFooter() {
   const att = attentionThreads.value;
   const badge = att.needsAttention.length + att.readyMerge.length;
   const links = [
+    { href: PROJECTS_HASH, icon: 'folder', label: 'Projetos', on: projectsOpen.value, badge: 0 },
     { href: BOARD_HASH, icon: 'board', label: 'Quadro', on: boardOpen.value, badge },
     { href: STATS_HASH, icon: 'chart', label: 'Estatísticas', on: statsOpen.value, badge: 0 },
     { href: SETTINGS_HASH, icon: 'gear', label: 'Configurações', on: settingsOpen.value, badge: 0 },

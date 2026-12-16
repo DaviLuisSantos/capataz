@@ -39,3 +39,30 @@
 .bar-cell .bar { margin-top: 4px; }
 .stats-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 22px 16px; align-items: start; }
 
+
+/* ---------- projetos ---------- */
+.projects { flex: 1; min-height: 0; overflow-y: auto; background: var(--bg); }
+.projects-inner { max-width: 1016px; margin: 0 auto; padding: 28px 18px; display: flex; flex-direction: column; gap: 28px; }
+.projects-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.projects-head h1 { margin: 0; font-size: calc(var(--k, 1) * 28px); font-weight: 600; }
+.projects-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.projects h2 { margin: 0 0 6px; font-size: calc(var(--k, 1) * 17px); font-weight: 600; }
+.projects p { margin: 0; color: var(--fg-2); }
+.projects-list { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.projects-row { width: 100%; display: grid; grid-template-columns: 48px minmax(0, 1.4fr) minmax(0, 1fr) 140px; gap: 16px; align-items: center; padding: 14px 10px; background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--fg); text-align: left; font: inherit; }
+.projects-row:hover { background: var(--bg-2); }
+.projects-mark { width: 48px; height: 48px; display: grid; place-items: center; background: var(--bg-3); border-radius: var(--r-md); font-weight: 600; }
+.projects-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.projects-name { font-weight: 600; font-size: calc(var(--k, 1) * 15px); overflow-wrap: anywhere; }
+.projects-path { font: calc(var(--k, 1) * 12px) var(--fm); color: var(--muted); overflow-wrap: anywhere; }
+.projects-state { display: flex; align-items: center; gap: 6px; }
+.projects-sub { font-size: calc(var(--k, 1) * 12px); color: var(--muted); }
+.projects-bars { display: flex; align-items: flex-end; gap: 3px; height: 30px; }
+.projects-bars i { width: 6px; min-height: 1px; background: var(--muted); }
+.projects .projects-note { font-size: calc(var(--k, 1) * 12px); color: var(--muted); }
+.projects summary { cursor: pointer; color: var(--fg-2); }
+@media (max-width: 720px) {
+  .projects-inner { padding: 14px 12px; }
+  .projects-row { grid-template-columns: 48px minmax(0, 1fr); }
+  .projects-row > :nth-child(n+3) { grid-column: 2; }
+}

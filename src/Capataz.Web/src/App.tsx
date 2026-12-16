@@ -7,6 +7,7 @@ import { DialogHost } from './Dialog';
 import { DiffView } from './DiffView';
 import { Pane } from './Pane';
 import { ProjectPicker } from './ProjectPicker';
+import { ProjectsPage } from './ProjectsPage';
 import { Rail } from './Rail';
 import { toggleZen, zen } from './shell';
 import { Sidebar, sideOpen } from './Sidebar';
@@ -18,7 +19,7 @@ import { TabBar } from './TabBar';
 import { WorkspaceCreateModal } from './WorkspaceCreateModal';
 import { WorkspaceHub } from './WorkspaceHub';
 import {
-  BOARD_HASH, STATS_HASH, settingsOpen, activeDiff, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen,
+  BOARD_HASH, PROJECTS_HASH, STATS_HASH, projectsOpen, settingsOpen, activeDiff, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen,
   panes, resetSplitRatios, setGridCols, setGridRows, setSidebarWidth, setSplitRatio, setSpotlightRows,
   sidebarCollapsed, sidebarWidth, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
   workspaceHubId, WORKSPACE_HASH_PREFIX,
@@ -45,12 +46,18 @@ export function App() {
     untracked(() => syncStreams(ids));
   });
 
+  // A project opened from anywhere (list, palette) takes the place of the projects page.
+  useSignalEffect(() => {
+    if (workspaceHubId.value !== null) untracked(() => { projectsOpen.value = false; });
+  });
+
   // The address bar follows the focused session, so a reload (or a shared link) reopens it.
   useSignalEffect(() => {
     const k = focused.value;
     const t = k ? threadOfKey(k) : null;
     if (statsOpen.value) history.replaceState(null, '', STATS_HASH);
     else if (boardOpen.value) history.replaceState(null, '', BOARD_HASH);
+    else if (projectsOpen.value && workspaceHubId.value === null) history.replaceState(null, '', PROJECTS_HASH);
     else if (settingsOpen.value) {
       // Entering the screen or changing section adds a history entry; a bare or unknown address is normalized.
       const h = settingsHash(settingsCategory.value);
@@ -59,7 +66,7 @@ export function App() {
       else history.pushState(null, '', h);
     }
     else if (t) history.replaceState(null, '', '#/fio/' + encodeURIComponent(t.rootId));
-    else if (location.hash === STATS_HASH || location.hash === BOARD_HASH || isSettingsHash(location.hash)) {
+    else if (location.hash === STATS_HASH || location.hash === BOARD_HASH || location.hash === PROJECTS_HASH || isSettingsHash(location.hash)) {
       history.replaceState(null, '', location.pathname + location.search);
     }
   });
@@ -71,6 +78,7 @@ export function App() {
       if (isSettingsHash(hash)) settingsCategory.value = parseSettingsHash(hash);
       statsOpen.value = hash === STATS_HASH;
       boardOpen.value = hash === BOARD_HASH;
+      projectsOpen.value = hash === PROJECTS_HASH;
       settingsOpen.value = isSettingsHash(hash);
       workspaceHubId.value = hash.startsWith(WORKSPACE_HASH_PREFIX)
         ? decodeURIComponent(hash.slice(WORKSPACE_HASH_PREFIX.length))
@@ -104,6 +112,7 @@ export function App() {
           statsOpen.value = false;
           boardOpen.value = false;
           settingsOpen.value = false;
+          projectsOpen.value = false;
           focused.value = target;
           markRead(target);
         }
@@ -260,7 +269,7 @@ export function App() {
         <main ref={panesRef}
           class={`panes n${panes.value.length} mode-${mode}${hasMax ? ' has-max' : ''}`}
           style={panesStyle as any}
-          aria-label="Sessões" hidden={statsOpen.value || boardOpen.value || settingsOpen.value || workspaceHubId.value !== null}>
+          aria-label="Sessões" hidden={statsOpen.value || boardOpen.value || settingsOpen.value || projectsOpen.value || workspaceHubId.value !== null}>
           {panes.value.map((k) => <Pane key={k} k={k} />)}
           {hasSplit && (
             <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar painéis"
@@ -291,6 +300,7 @@ export function App() {
           ))}
         </main>
         {workspaceHubId.value && <WorkspaceHub id={workspaceHubId.value} />}
+        {projectsOpen.value && workspaceHubId.value === null && <ProjectsPage />}
         {boardOpen.value && <Board />}
         {statsOpen.value && <Stats />}
         {settingsOpen.value && <SettingsScreen />}

@@ -4,13 +4,13 @@ import { JobBlock } from './Job';
 import { PlanBar } from './PlanBar';
 import { parseInput, sessionCommands } from './commands';
 import { statusOf } from './derive';
-import { baseName, clip, norm, plural, providerModelLabel, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from './fmt';
+import { baseName, clip, norm, plural, usd4 } from './fmt';
 import {
   attentionMap, autoSending, cancelJob, closePane, dialog, discardJob, drafts,
   ensureProject, escalatedFrom, executePlan, focused, folderLock, getDraftText, getPaneMode, getPaneOptions, getSessionPlan, getPaneWorker, isDiscarded, isDraft,
-  inspectorWidth, isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, openPicker, openProjectCommands, openSession, panes,
-  paneErrors, pendingFolderChange, projectInfo, projectList, promotePane, queuePrompt, queuedPrompts, refreshJob, removeQueuedPrompt, resumeJob, sendPrompt, sessionFolder, setDraftText, setPaneError, setPaneMode,
-  setInspectorWidth, setPaneOptions, setPaneTurn, setPaneWorker, setSessionFolder, steerJob, syncJobBase, threadOfKey, threads, toggleMaximize, unread, CMDS, NEEDS_FOLDER,
+  isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, openPicker, openProjectCommands, openSession, panes,
+  paneErrors, pendingFolderChange, projectInfo, projectList, promotePane, queuePrompt, queuedPrompts, removeQueuedPrompt, resumeJob, sendPrompt, sessionFolder, setDraftText, setPaneError, setPaneMode,
+  setPaneOptions, setPaneTurn, setPaneWorker, setSessionFolder, steerJob, syncJobBase, threadOfKey, threads, toggleMaximize, unread, CMDS, NEEDS_FOLDER,
 } from './store';
 import { modeAfterSend, toTurnMode } from './modes';
 import {
@@ -25,8 +25,9 @@ import {
 import { announce } from './store';
 import { mergeText } from './derive';
 import type { ModeChoice, PlanChoice, Thread, WorkspaceContextBudget } from './types';
-import { Chip, Dot, Elapsed, Icon, MenuPill, startPointerResize } from './ui';
-import { ProjectContextDrawer } from './ProjectContextDrawer';
+import { Chip, Dot, Elapsed, Icon, MenuPill } from './ui';
+import { closePanel, movePanel, openPanel, panels, type PanelTab } from './panel';
+import { SidePanel } from './SidePanel';
 
 export function Pane({ k }: { k: string }) {
   const draft = isDraft(k) ? drafts.value[k] : null;
@@ -36,8 +37,6 @@ export function Pane({ k }: { k: string }) {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
-  const [showDecisions, setShowDecisions] = useState(false);
-  const [showContext, setShowContext] = useState(false);
   const [ctxBudget, setCtxBudget] = useState<WorkspaceContextBudget | null>(null);
   const modeChoice = getPaneMode(k);
   const plan = getSessionPlan(k);
@@ -91,6 +90,7 @@ export function Pane({ k }: { k: string }) {
     try {
       // A draft becomes its thread while sending: the preferences are already under the new key.
       const key = await sendPrompt(k, t, asMode, planOverride, worker, review, undefined, keepDraft);
+      movePanel(k, key);
       setPaneMode(key, modeAfterSend(getPaneMode(key)));
     } catch (e) { fail(e); } finally { setSending(false); }
   };
@@ -237,14 +237,8 @@ export function Pane({ k }: { k: string }) {
     return () => { alive = false; };
   }, [paneWorkspaceId]);
 
-  const startInspResize = (e: PointerEvent) => {
-    startPointerResize(e, {
-      axis: 'x', invert: true, initial: inspectorWidth.value, min: 280, max: 520,
-      onMove: (v) => setInspectorWidth(v),
-      onReset: () => setInspectorWidth(340),
-      dragTarget: (e.currentTarget as HTMLElement | null)?.closest('.pane'),
-    });
-  };
+  const panelTab = panels.value[k]?.tab;
+  const togglePanel = (tab: PanelTab) => (panelTab === tab ? closePanel(k) : openPanel(k, { tab }));
 
   return (
     <section class={`pane${isFocus && multi ? ' focus' : ''}${ringTone ? ` pane-ring-${ringTone}` : ''}${isMax ? ' maximized' : ''}${hiddenByMax ? ' hidden-by-max' : ''}${isSpotlightMain ? ' spotlight-main' : ''}`}
@@ -275,18 +269,18 @@ export function Pane({ k }: { k: string }) {
         {st && <Chip tone={st.tone}>{st.text}{live && last ? <> · <Elapsed since={last.createdAt} /></> : null}</Chip>}
         {thread && <Chip>{usd4(costAll)}</Chip>}
         {paneWorkspaceId && (
-          <button type="button" class={`btn btn-sm${showContext ? ' btn-primary' : ''}`}
-            aria-pressed={showContext}
+          <button type="button" class={`btn btn-sm${panelTab === 'context' ? ' btn-primary' : ''}`}
+            aria-pressed={panelTab === 'context'}
             title={ctxAlert ? 'Contexto do projeto (atenção: proposta pendente, item truncado ou em overflow)' : 'Contexto do projeto'}
-            onClick={() => { const next = !showContext; setShowContext(next); if (next) setShowDecisions(false); }}>
+            onClick={() => togglePanel('context')}>
             <Icon name="folder" size={12} /> Contexto ({ctxCount}){ctxAlert && <span class="ctx-alert-dot" aria-hidden="true" />}
           </button>
         )}
         {thread && (
-          <button type="button" class={`btn btn-sm${showDecisions ? ' btn-primary' : ''}`}
-            aria-pressed={showDecisions}
+          <button type="button" class={`btn btn-sm${panelTab === 'decisions' ? ' btn-primary' : ''}`}
+            aria-pressed={panelTab === 'decisions'}
             title="Ver decisões de modelo e roteamento de toda a conversa"
-            onClick={() => { const next = !showDecisions; setShowDecisions(next); if (next) setShowContext(false); }}>
+            onClick={() => togglePanel('decisions')}>
             Decisões
           </button>
         )}
@@ -322,29 +316,7 @@ export function Pane({ k }: { k: string }) {
             : <Empty k={k} loading={!draft && !jobsLoaded.value} missing={!draft && jobsLoaded.value} />}
         </div>
       </div>
-      {showDecisions && thread && (
-        <>
-          <div class="insp-resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar decisões"
-            style={{ flex: 'none', width: '5px', cursor: 'col-resize', touchAction: 'none' }}
-            onPointerDown={startInspResize} />
-          <SessionDecisions
-            thread={thread}
-            onJump={(id) => {
-              setShowDecisions(false);
-              document.getElementById(`job-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }}
-            onClose={() => setShowDecisions(false)}
-          />
-        </>
-      )}
-      {showContext && paneWorkspaceId && (
-        <>
-          <div class="insp-resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar contexto"
-            style={{ flex: 'none', width: '5px', cursor: 'col-resize', touchAction: 'none' }}
-            onPointerDown={startInspResize} />
-          <ProjectContextDrawer workspaceId={paneWorkspaceId} paneKey={k} onClose={() => setShowContext(false)} />
-        </>
-      )}
+      <SidePanel k={k} thread={thread} workspaceId={paneWorkspaceId} />
       </div>
 
       {(error || paneErrors.value[k] || note) && (
@@ -414,99 +386,6 @@ function FolderControl({ k, onLocked }: { k: string; onLocked: (why: string) => 
         else if (v === '__keep') setSessionFolder(k, threadOfKey(k)?.last.repoPath || null);
         else if (v.startsWith('path:')) setSessionFolder(k, v.slice('path:'.length));
       }} />
-  );
-}
-
-function SessionDecisions({ thread, onJump, onClose }: {
-  thread: Thread;
-  onJump: (jobId: string) => void;
-  onClose: () => void;
-}) {
-  useEffect(() => {
-    for (const sum of thread.jobs) {
-      if (!jobData.value[sum.id]?.j) void refreshJob(sum.id);
-    }
-  }, [thread.jobs.map((s) => s.id).join(',')]);
-
-  const turns = thread.jobs.map((sum) => ({ sum, full: jobData.value[sum.id]?.j ?? null }));
-  const cost = turns.reduce((acc, t) => {
-    const c = t.full?.costByRole;
-    return {
-      lead: acc.lead + (c?.lead ?? 0),
-      workers: acc.workers + (c?.workers ?? 0),
-      repair: acc.repair + (c?.repair ?? 0) + (c?.escalation ?? 0),
-    };
-  }, { lead: 0, workers: 0, repair: 0 });
-  const swaps = turns.filter((t) => {
-    if (t.full) return workerChain(t.full).hadSwap;
-    return false;
-  }).length;
-
-  return (
-    <aside class="decisions-drawer" aria-label="Tomada de decisão da conversa"
-      style={{ width: `${inspectorWidth.value}px`, flex: 'none', minWidth: 0, overflowY: 'auto', background: 'var(--bg-2)', borderLeft: '1px solid var(--line)', padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-      <div class="decisions-head">
-        <strong>Tomada de decisão da conversa</strong>
-        <span class="card-meta mono">
-          {plural(turns.length, 'turno', 'turnos')}
-          {swaps > 0 ? ` · ${plural(swaps, 'troca/failover', 'trocas/failovers')}` : ''}
-          {(cost.lead + cost.workers + cost.repair) > 0
-            ? ` · lead ${usd4(cost.lead)} · workers ${usd4(cost.workers)}${cost.repair > 0 ? ` · reparo ${usd4(cost.repair)}` : ''}`
-            : ''}
-        </span>
-        <span class="grow" />
-        <button type="button" class="icon-btn" title="Fechar seção de decisões" aria-label="Fechar seção de decisões" onClick={onClose}>
-          <Icon name="close" />
-        </button>
-      </div>
-      <div class="decisions-list">
-        {turns.map(({ sum, full }, idx) => {
-          const liveSum = liveSummary(sum);
-          const chain = full ? workerChain(full) : { workers: liveSum.decision ? [liveSum.decision.worker] : [], hadSwap: false };
-          const d = full?.decision ?? liveSum.decision;
-          return (
-            <div key={sum.id} class="decisions-turn">
-              <div class="decisions-turn-head">
-                <button type="button" class="link-btn mono" onClick={() => onJump(sum.id)}>
-                  Turno {idx + 1}
-                </button>
-                <span class="decisions-prompt" title={liveSum.prompt}>{clip(liveSum.prompt, 72)}</span>
-                <span class="grow" />
-                {chain.workers.length > 0 && (
-                  <span class={`decision-tag${chain.hadSwap ? ' warn' : ''}`}>
-                    {chain.workers.map(workerShort).join(' → ')}
-                  </span>
-                )}
-                {d && <span class="decision-tag">{routeSourceLabel(d.source)}</span>}
-              </div>
-              {d?.reason && <div class="decision-reason">{d.reason}</div>}
-              {full?.routes && full.routes.length > 0 && (
-                <div class="decisions-routes">
-                  {full.routes.map((r, rIdx) => {
-                    const rt = r.route;
-                    const changed = rt.plannedWorker.toLowerCase() !== rt.worker.toLowerCase()
-                      || (rt.plannedModel || '').toLowerCase() !== (rt.model || '').toLowerCase()
-                      || (rt.plannedEffort || '').toLowerCase() !== (rt.effort || '').toLowerCase();
-                    const actual = providerModelLabel(rt.worker, rt.model, rt.effort);
-                    const planned = providerModelLabel(rt.plannedWorker, rt.plannedModel, rt.plannedEffort);
-                    return (
-                      <span key={rIdx} class="decisions-route-chip mono">
-                        {routeTargetLabel(r.target)}: {changed ? `${planned} → ${actual}` : actual} ({routeReasonLabel(rt.reason)})
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-              {full?.advice && (
-                <div class="card-meta mono">
-                  assessor: {full.advice.exit} · {workerShort(full.advice.worker)} ({full.advice.rule}{full.advice.confidence ? `, ${full.advice.confidence}` : ''})
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </aside>
   );
 }
 

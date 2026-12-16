@@ -3,7 +3,7 @@ import { statusOf } from './derive';
 import { baseName, norm } from './fmt';
 import {
   addToGrid, appearance, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, focused, isDiscarded, isMerged,
-  layoutMode, liveSummary, mergeJob, newSession, notifyEnabled, openBoard, openDiff, openPicker, openSession, openSettings, openStats,
+  layoutMode, liveSummary, mergeJob, newSession, notifyEnabled, openBoard, openDiff, openPicker, openProjects, openSession, openSettings, openStats,
   paletteOpen, projectList, resumeJob, setAppearance, setLayoutMode, sidebarCollapsed, threads, threadOfKey, toggleNotify, toggleSidebar,
   announce,
 } from './store';
@@ -66,6 +66,11 @@ function PaletteModal() {
       id: 'act:add-proj', group: 'Ações', label: 'Adicionar projeto…',
       search: 'adicionar projeto pasta repositorio folder',
       run: () => { close(); openPicker(newSession); },
+    },
+    {
+      id: 'act:projects', group: 'Ações', label: 'Abrir Projetos', meta: '#/projetos',
+      search: 'projetos todos pastas arquivados workspaces',
+      run: () => { close(); openProjects(); },
     },
     {
       id: 'act:board', group: 'Ações', label: 'Abrir Quadro de sessões', meta: '#/quadro',

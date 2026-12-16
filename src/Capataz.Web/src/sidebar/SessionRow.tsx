@@ -9,7 +9,7 @@ import { foldedGroups, toggleGroup } from '../shell';
 import { sideOpen } from '../Sidebar';
 import {
   MAX_PANES, addToGrid, attentionMap, boardOpen, escalatedFrom, focused, isMerged, jobData, liveSummary,
-  newSession, openSession, panes, settingsOpen, statsOpen, unread,
+  newSession, openSession, panes, projectsOpen, settingsOpen, statsOpen, unread,
 } from '../store';
 import type { JobState, JobSummary, SubtaskState, SubtaskStatus, Thread } from '../types';
 import { Icon } from '../ui';
@@ -277,7 +277,7 @@ export function SessionRow({ t }: { t: Thread }) {
   const turn = att === 'needs_attention' || att === 'ready_merge';
   const running = att === 'running' || (!att && !last.isTerminal);
   const glyph = sessionGlyph(last, turn, running, reason);
-  const screenOpen = statsOpen.value || boardOpen.value || settingsOpen.value;
+  const screenOpen = statsOpen.value || boardOpen.value || settingsOpen.value || projectsOpen.value;
   const visible = panes.value.includes(t.rootId);
   const sel = !screenOpen && focused.value === t.rootId;
   const canAdd = !visible && panes.value.length < MAX_PANES;

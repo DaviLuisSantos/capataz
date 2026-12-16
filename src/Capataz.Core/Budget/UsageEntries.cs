@@ -2,9 +2,11 @@ namespace Capataz.Core.Budget;
 
 /// <summary>
 /// One usage window of an entry. Label is already in pt-BR ("5 horas", "Semana", "Hoje"). Ring: may be drawn as an arc.
-/// Detail: text such as "12 de 50 pedidos".
+/// Detail: text such as "12 de 50 pedidos". NormalPercent: the usual usage at this point of the window; null without
+/// enough history.
 /// </summary>
-public sealed record UsageWindow(string Label, double UsedPercent, DateTimeOffset? ResetsAt = null, string? Detail = null, bool Ring = true);
+public sealed record UsageWindow(string Label, double UsedPercent, DateTimeOffset? ResetsAt = null, string? Detail = null, bool Ring = true,
+    double? NormalPercent = null);
 
 /// <summary>An amount of money or units. Currency: ISO code ("USD", "CNY") or "" for a plain number.</summary>
 public sealed record UsageAmount(string Label, decimal Amount, string Currency, int? Calls = null);

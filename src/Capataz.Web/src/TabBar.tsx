@@ -5,7 +5,7 @@ import { SpinIcon } from './Rail';
 import { toggleZen } from './shell';
 import {
   MAX_PANES, addToGrid, attentionMap, boardOpen, budget, closeTab, drafts, escalatedFrom, focused, isDraft, layoutMode, liveSummary, newSession,
-  openSession, panes, setLayoutMode, sidebarCollapsed, statsOpen, tabs, threadOfKey, toggleSidebar, unread,
+  openSession, panes, projectsOpen, setLayoutMode, sidebarCollapsed, statsOpen, tabs, threadOfKey, toggleSidebar, unread,
 } from './store';
 import {
   workspaces,
@@ -36,7 +36,7 @@ function TabState({ tone, turn, text }: { tone: Tone; turn: boolean; text: strin
 function Tab({ k, showProj }: { k: string; showProj: boolean }) {
   const draft = isDraft(k) ? drafts.value[k] : null;
   const thread = threadOfKey(k);
-  const screenOpen = statsOpen.value || boardOpen.value;
+  const screenOpen = statsOpen.value || boardOpen.value || projectsOpen.value;
   const visible = !screenOpen && panes.value.includes(k);
   const on = !screenOpen && focused.value === k;
   const unreadTone = unread.value[k];
