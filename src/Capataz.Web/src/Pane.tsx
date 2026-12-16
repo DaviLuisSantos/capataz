@@ -27,6 +27,7 @@ import { mergeText } from './derive';
 import type { ModeChoice, PlanChoice, Thread, WorkspaceContextBudget } from './types';
 import { Chip, Dot, Elapsed, Icon, MenuPill } from './ui';
 import { closePanel, movePanel, openPanel, panels, type PanelTab } from './panel';
+import { lastDelivered } from './panel/DiffTab';
 import { SidePanel } from './SidePanel';
 
 export function Pane({ k }: { k: string }) {
@@ -147,7 +148,7 @@ export function Pane({ k }: { k: string }) {
       case 'retomar':
         if (!last || !/^interrupted/.test(last.reason || '') || last.status !== 'failed') { setError('O último pedido desta sessão não foi interrompido pelo servidor.'); return; }
         reset(); resumeJob(last.id).catch(fail); return;
-      case 'diff': if (!delivered || !last) { setError('O último pedido desta sessão não tem alterações para mostrar.'); return; } reset(); openDiff(k, last.id); return;
+      case 'diff': if (!delivered || !last) { setError('O último pedido desta sessão não tem alterações para mostrar.'); return; } reset(); showDiff(last.id); return;
       case 'sincronizar':
         if (!delivered || !last) { setError('O último pedido desta sessão não tem branch para sincronizar.'); return; }
         reset();
@@ -239,6 +240,9 @@ export function Pane({ k }: { k: string }) {
 
   const panelTab = panels.value[k]?.tab;
   const togglePanel = (tab: PanelTab) => (panelTab === tab ? closePanel(k) : openPanel(k, { tab }));
+  // The diff opens in the side tab; full screen only when the tab has nothing to anchor on.
+  const showDiff = (id: string, file?: string) =>
+    (lastDelivered(thread) ? openPanel(k, { tab: 'diff', jobId: id, file }) : openDiff(k, id, file));
 
   return (
     <section class={`pane${isFocus && multi ? ' focus' : ''}${ringTone ? ` pane-ring-${ringTone}` : ''}${isMax ? ' maximized' : ''}${hiddenByMax ? ' hidden-by-max' : ''}${isSpotlightMain ? ' spotlight-main' : ''}`}
@@ -268,12 +272,12 @@ export function Pane({ k }: { k: string }) {
         <span class="grow" />
         {st && <Chip tone={st.tone}>{st.text}{live && last ? <> · <Elapsed since={last.createdAt} /></> : null}</Chip>}
         {thread && <Chip>{usd4(costAll)}</Chip>}
-        {paneWorkspaceId && (
+        {(paneWorkspaceId || projectPath) && (
           <button type="button" class={`btn btn-sm${panelTab === 'context' ? ' btn-primary' : ''}`}
             aria-pressed={panelTab === 'context'}
-            title={ctxAlert ? 'Contexto do projeto (atenção: proposta pendente, item truncado ou em overflow)' : 'Contexto do projeto'}
+            title={!paneWorkspaceId ? 'Pasta, base e comandos' : ctxAlert ? 'Contexto do projeto (atenção: proposta pendente, item truncado ou em overflow)' : 'Contexto do projeto'}
             onClick={() => togglePanel('context')}>
-            <Icon name="folder" size={12} /> Contexto ({ctxCount}){ctxAlert && <span class="ctx-alert-dot" aria-hidden="true" />}
+            <Icon name="folder" size={12} /> Contexto{paneWorkspaceId ? ` (${ctxCount})` : ''}{ctxAlert && <span class="ctx-alert-dot" aria-hidden="true" />}
           </button>
         )}
         {thread && (
@@ -304,7 +308,7 @@ export function Pane({ k }: { k: string }) {
         <div class="pane-inner">
           {thread
             ? thread.jobs.map((s, i) => (
-              <JobBlock key={s.id} sum={s} isLast={i === thread.jobs.length - 1} onDiff={(id, file) => openDiff(k, id, file)} onError={setError}
+              <JobBlock key={s.id} sum={s} isLast={i === thread.jobs.length - 1} onDiff={showDiff} onError={setError}
                 onRetryWithPlan={live ? undefined : (p, pMode) => send(p, 'change', pMode ?? 'plan-only', undefined, true)}
                 onAdjustPlan={live ? undefined : () => {
                   setPaneTurn(k, 'plan-only');

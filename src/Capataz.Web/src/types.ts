@@ -298,6 +298,8 @@ export interface UsageWindow {
   detail?: string | null;
   /** May be drawn as an arc. */
   ring: boolean;
+  /** Average usage at this point of past windows; absent or null without enough history. */
+  normalPercent?: number | null;
 }
 
 export interface UsageAmount {

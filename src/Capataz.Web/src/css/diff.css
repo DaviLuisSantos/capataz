@@ -50,3 +50,23 @@
   .diff-select-bar { display: block; }
 }
 
+/* footer, line comments */
+.diff-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; background: var(--bg-2); border-top: 1px solid var(--line); }
+.diff-hint { flex: 1; min-width: 160px; color: var(--muted); font-size: calc(var(--k, 1) * 12px); }
+.diff-code.commentable .dl:not(.hunk), .diff-code.commentable .sbs-cell:not(.empty) { cursor: pointer; }
+button.ln { background: none; border: 0; padding: 0 8px 0 0; font: inherit; cursor: pointer; }
+button.ln:hover, button.ln:focus-visible { opacity: 1; color: var(--fg); }
+.diff-note { position: sticky; left: 8px; max-width: min(560px, calc(100% - 16px)); margin: 4px 8px 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--bg-2); border: 1px solid var(--line); border-left: 3px solid var(--purple); border-radius: var(--r-sm); font-family: var(--fi); white-space: normal; }
+.diff-note-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); }
+.diff-note textarea { width: 100%; resize: vertical; }
+.diff-note-actions { display: flex; gap: 6px; }
+
+/* inside the side panel: fills it, with the file list above the code */
+.side-panel-body:has(> .diff-tab) { padding: 0; gap: 0; overflow: hidden; }
+.side-panel-body > .diff-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.diff-tab .diff-head, .diff-tab .diff-foot { padding: 6px 8px; gap: 6px; }
+.diff-tab .diff-body { flex-direction: column; }
+.diff-tab .diff-sidebar { width: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+.diff-tab .diff-files { flex: none; max-height: 140px; }
+.diff-tab .panel-msg { padding: 14px; }
+.diff-tab .diff-hint { flex-basis: 100%; }

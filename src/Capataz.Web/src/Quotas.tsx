@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preac
 import { usage, workers } from './store';
 import { whenAhead, whenLong, workerShort } from './fmt';
 import { hasReading, iconPrefs, iconStates, looseWorkers, type IconState } from './usageIcons';
+import { deltaShort, deltaText, normalDelta, normalMark } from './quotaHistory';
 import type { UsageAmount, UsageEntry, UsageWindow, WorkerInfo } from './types';
 
 const WARN_USED = 75;
@@ -148,6 +149,9 @@ function Ring({ q, compact }: { q: Quota; compact?: boolean }) {
             {w && left(w) > 0 && (
               <circle class="ring-arc" cx="22" cy="22" r={r} pathLength={100} stroke-dasharray={`${left(w)} 100`} />
             )}
+            {w && normalMark(w) != null && (
+              <line class="ring-normal" x1={22 + r - 2} y1="22" x2={22 + r + 1.5} y2="22" transform={`rotate(${normalMark(w)! * 3.6} 22 22)`} />
+            )}
           </g>
         );
       })}
@@ -166,7 +170,7 @@ function emptyText(q: Quota): string | null {
   return e.error || e.note || (e.checking ? 'verificando' : 'indisponível');
 }
 
-function Details({ q }: { q: Quota }) {
+function Details({ q, stats }: { q: Quota; stats?: boolean }) {
   const e = q.entry;
   const empty = emptyText(q);
   return (
@@ -178,9 +182,15 @@ function Details({ q }: { q: Quota }) {
       {e?.windows.map((w, i) => (
         <div class="usage" key={`${i}:${w.label}`}>
           <div class="foot-line"><span>{w.label}</span><span class={`mono left-${tone(w)}`}>{Math.round(left(w))}% livre</span></div>
-          <div class="bar" role="meter" aria-label={`${q.name}, ${w.label}, livre`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left(w)}>
-            <div class={`bar-fill ${tone(w) === 'bad' ? 'full' : tone(w) === 'warn' ? 'warn' : ''}`} style={{ width: `${left(w)}%` }} />
+          <div class="quota-bar">
+            <div class="bar" role="meter" aria-label={`${q.name}, ${w.label}, livre`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left(w)}>
+              <div class={`bar-fill ${tone(w) === 'bad' ? 'full' : tone(w) === 'warn' ? 'warn' : ''}`} style={{ width: `${left(w)}%` }} />
+            </div>
+            {normalMark(w) != null && <span class="quota-normal" style={{ left: `${normalMark(w)}%` }} aria-hidden="true" />}
           </div>
+          {normalDelta(w) != null
+            ? <small>{deltaText(normalDelta(w)!)}</small>
+            : stats && e.kind === 'subscription' && <small>ainda sem histórico suficiente</small>}
           {w.detail && <small>{w.detail}</small>}
           {w.resetsAt && <small>zera {whenAhead(w.resetsAt)}</small>}
         </div>
@@ -205,7 +215,8 @@ function Details({ q }: { q: Quota }) {
 }
 
 function windowSummary(w: UsageWindow): string {
-  const extra = [w.detail, w.resetsAt && `zera ${whenAhead(w.resetsAt)}`].filter(Boolean);
+  const delta = normalDelta(w);
+  const extra = [delta != null && deltaText(delta), w.detail, w.resetsAt && `zera ${whenAhead(w.resetsAt)}`].filter(Boolean);
   return [`${w.label} ${Math.round(left(w))}% livre`, ...extra].join(', ');
 }
 
@@ -313,6 +324,7 @@ function QuotaItem({ q, compact }: { q: Quota; compact?: boolean }) {
   const rings = ringsOf(q);
   const worst = rings.length > 0 ? tightest(rings) : null;
   const balance = q.entry?.balance;
+  const delta = worst ? normalDelta(worst) : null;
 
   return (
     <div
@@ -338,6 +350,7 @@ function QuotaItem({ q, compact }: { q: Quota; compact?: boolean }) {
               {q.paused ? 'pausa' : worst ? `${Math.round(left(worst))}%` : balance ? amountShort(balance) : '—'}
             </span>
             <span class="quota-name">{q.short}</span>
+            {delta != null && <span class="quota-delta">{deltaShort(delta)}</span>}
           </>
         )}
       </button>
@@ -378,6 +391,9 @@ export function QuotaRings({ compact }: { compact?: boolean }) {
   );
 }
 
+/** Whether any window has a normal to compare with. */
+export const hasNormal = () => (usage.value ?? []).some((e) => e.windows.some((w) => normalMark(w) != null));
+
 /** The statistics screen: one card per quota, with everything visible. */
 export function QuotaCards() {
   return (
@@ -385,7 +401,7 @@ export function QuotaCards() {
       {statsQuotas().map((q) => (
         <div class="card quota-card" key={q.id}>
           <Ring q={q} />
-          <div class="quota-detail"><Details q={q} /></div>
+          <div class="quota-detail"><Details q={q} stats /></div>
         </div>
       ))}
     </div>

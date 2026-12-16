@@ -15,8 +15,7 @@ export function MarkdownBody({ text }: { text: string }) {
   return <div ref={ref} class="answer md" tabIndex={0} aria-label="Resposta" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-/** `live` is an answer still being written: the same place, without the copy button until it is final. */
-export function Answer({ text, footerExtra, live }: { text: string; footerExtra?: ComponentChildren; live?: boolean }) {
+export function CopyButton({ text, label = 'Copiar', spoken = 'Resposta copiada' }: { text: string; label?: string; spoken?: string }) {
   const [copied, setCopied] = useState<'ok' | 'bad' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -26,7 +25,7 @@ export function Answer({ text, footerExtra, live }: { text: string; footerExtra?
     try {
       await navigator.clipboard.writeText(text);
       setCopied('ok');
-      announce('Resposta copiada');
+      announce(spoken);
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(null), 1800);
     } catch {
@@ -36,16 +35,23 @@ export function Answer({ text, footerExtra, live }: { text: string; footerExtra?
 
   return (
     <>
+      <button type="button" class={`act-btn${copied === 'ok' ? ' copied' : ''}`} onClick={copy}>
+        <Icon name={copied === 'ok' ? 'check' : 'copy'} size={13} />
+        <span>{copied === 'ok' ? 'Copiado' : label}</span>
+      </button>
+      {copied === 'bad' && <span class="msg-res t-bad" role="alert">Não consegui copiar; selecione o texto.</span>}
+    </>
+  );
+}
+
+/** `live` is an answer still being written: the same place, without the copy button until it is final. */
+export function Answer({ text, footerExtra, live }: { text: string; footerExtra?: ComponentChildren; live?: boolean }) {
+  return (
+    <>
       <MarkdownBody text={text} />
       <div class="answer-actions">
-        {!live && (
-          <button type="button" class={`act-btn${copied === 'ok' ? ' copied' : ''}`} onClick={copy}>
-            <Icon name={copied === 'ok' ? 'check' : 'copy'} size={13} />
-            <span>{copied === 'ok' ? 'Copiado' : 'Copiar'}</span>
-          </button>
-        )}
+        {!live && <CopyButton text={text} />}
         {footerExtra}
-        {copied === 'bad' && <span class="msg-res t-bad" role="alert">Não consegui copiar; selecione o texto.</span>}
       </div>
     </>
   );

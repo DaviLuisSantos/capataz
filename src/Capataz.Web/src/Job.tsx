@@ -13,6 +13,7 @@ import { Timeline } from './Timeline';
 import { ActivityPanel } from './job/Activity';
 import { Answer } from './job/Answer';
 import { FinalCard } from './job/Final';
+import { MessageActions } from './job/MessageActions';
 import { Thread, threadVisible } from './job/Thread';
 
 interface JobBlockProps {
@@ -127,6 +128,11 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
     </Thread>
   );
 
+  // Redo, compare, keep and edit; empty while the request runs.
+  const actions = (job: JobState, copy?: boolean) => (
+    <MessageActions sum={sum} job={job} copy={copy} onDiff={(id) => onDiff(id)} onError={onError} />
+  );
+
   // One turn for a question or a chat, live or done: the answer streams and stays in the same place.
   const renderAnswerTurn = (job: JobState) => {
     const done = job.status === 'completed';
@@ -202,11 +208,11 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
           </div>
         )}
         {text ? (
-          <Answer text={text} live={!done} footerExtra={detailsButton} />
+          <Answer text={text} live={!done} footerExtra={<>{actions(job)}{detailsButton}</>} />
         ) : (
           <>
             <div class="card-meta">{done ? 'O worker não deixou uma resposta final.' : 'Pensando…'}</div>
-            {detailsButton && <div class="answer-actions">{detailsButton}</div>}
+            {(done || detailsButton) && <div class="answer-actions">{actions(job, true)}{detailsButton}</div>}
           </>
         )}
         {detailsOpen && hasProcessDetails && (
@@ -228,29 +234,39 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
       )}
       {!j ? <div class="sys-note">carregando…</div>
         : isAnswerTurn ? renderAnswerTurn(j)
-          : thread(j, rows, {
-            end: (
-              <FinalCard j={j} merge={merge} sync={sync} executing={executing} discardErr={discardErr}
-                showTestOutput={!rows.some((r) => r.id === 'tests')}
-                onDiff={() => onDiff(j.id)}
-                onSync={doSync}
-                onExecutePlan={doExecute}
-                onAdjustPlan={onAdjustPlan}
-                onMerge={() => dialog.value = {
-                  text: `Juntar ${j.integrationBranch ?? 'a branch de integração'} na branch atual do seu repositório com git merge --no-ff? É a única ação do Capataz que altera a sua branch.`,
-                  okLabel: 'Fazer merge', onOk: doMerge,
-                }}
-                onDiscard={() => dialog.value = {
-                  text: 'Apagar as branches deste pedido? Isso não mexe na sua branch.', okLabel: 'Apagar', danger: true,
-                  onOk: async () => { setDiscardErr(''); try { await discardJob(j.id); } catch (e) { setDiscardErr((e as Error).message); } },
-                }}
-                onCancel={() => cancelJob(j.id).catch(fail)}
-                onResume={() => resumeJob(j.id).catch(fail)}
-                onRetryWithPlan={onRetryWithPlan ? () => onRetryWithPlan(j.prompt, 'plan') : undefined}
-                onEditPrompt={onEditPrompt ? () => onEditPrompt(j.prompt) : undefined}
-              />
-            ),
-          })}
+          : (
+            <>
+              {thread(j, rows, {
+                end: (
+                  <FinalCard j={j} merge={merge} sync={sync} executing={executing} discardErr={discardErr}
+                    showTestOutput={!rows.some((r) => r.id === 'tests')}
+                    onDiff={() => onDiff(j.id)}
+                    onSync={doSync}
+                    onExecutePlan={doExecute}
+                    onAdjustPlan={onAdjustPlan}
+                    onMerge={() => dialog.value = {
+                      text: `Juntar ${j.integrationBranch ?? 'a branch de integração'} na branch atual do seu repositório com git merge --no-ff? É a única ação do Capataz que altera a sua branch.`,
+                      okLabel: 'Fazer merge', onOk: doMerge,
+                    }}
+                    onDiscard={() => dialog.value = {
+                      text: 'Apagar as branches deste pedido? Isso não mexe na sua branch.', okLabel: 'Apagar', danger: true,
+                      onOk: async () => { setDiscardErr(''); try { await discardJob(j.id); } catch (e) { setDiscardErr((e as Error).message); } },
+                    }}
+                    onCancel={() => cancelJob(j.id).catch(fail)}
+                    onResume={() => resumeJob(j.id).catch(fail)}
+                    onRetryWithPlan={onRetryWithPlan ? () => onRetryWithPlan(j.prompt, 'plan') : undefined}
+                    onEditPrompt={onEditPrompt ? () => onEditPrompt(j.prompt) : undefined}
+                  />
+                ),
+              })}
+              {j.isTerminal && (
+                // A failed or cancelled question shows its partial answer with a copy button already.
+                <div class="answer-actions msg-actions">
+                  {actions(j, !(j.question && j.answer && (j.status === 'failed' || j.status === 'cancelled')))}
+                </div>
+              )}
+            </>
+          )}
     </section>
   );
 }

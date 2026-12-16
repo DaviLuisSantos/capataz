@@ -7,7 +7,7 @@ import { DecisionsTab } from './panel/DecisionsTab';
 import { DiffTab, lastDelivered } from './panel/DiffTab';
 import { DocTab } from './panel/DocTab';
 import { TeamTab } from './panel/TeamTab';
-import { activeDiff, focused, inspectorWidth, jobData, setInspectorWidth } from './store';
+import { activeDiff, focused, inspectorWidth, jobData, sessionFolder, setInspectorWidth } from './store';
 import type { Thread } from './types';
 import { Icon, startPointerResize } from './ui';
 
@@ -29,7 +29,7 @@ export function SidePanel({ k, thread, workspaceId }: Props) {
   const tabs = panelTabs({
     hasDiff: !!lastDelivered(thread),
     hasJob: !!thread?.jobs.length,
-    hasWorkspace: !!workspaceId,
+    hasWorkspace: !!workspaceId || !!sessionFolder(k),
     subtasks: jobId ? jobData.value[jobId]?.j?.subtasks.length ?? 0 : 0,
     hasDoc: state.tab === 'doc',
   });

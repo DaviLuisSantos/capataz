@@ -1,5 +1,6 @@
+import { DiffContent } from '../DiffView';
 import type { PanelState } from '../panel';
-import { isDiscarded, liveSummary, openDiff } from '../store';
+import { isDiscarded, liveSummary } from '../store';
 import type { Thread } from '../types';
 
 /** The newest request of the conversation with a delivery to compare. */
@@ -12,11 +13,9 @@ export function lastDelivered(thread: Thread | null) {
 }
 
 export function DiffTab({ k, thread, state }: { k: string; thread: Thread | null; workspaceId: string | null; state: PanelState }) {
-  const id = state.jobId ?? lastDelivered(thread)?.id;
+  // The panel may point at a request (picked in another tab) that delivered nothing to compare.
+  const named = state.jobId ? thread?.jobs.find((j) => j.id === state.jobId) : undefined;
+  const id = named && !liveSummary(named).integrationBranch ? lastDelivered(thread)?.id : state.jobId ?? lastDelivered(thread)?.id;
   if (!id) return <p class="muted">Nenhuma alteração para mostrar.</p>;
-  return (
-    <div>
-      <button type="button" class="btn btn-sm" onClick={() => openDiff(k, id, state.file)}>Abrir diff</button>
-    </div>
-  );
+  return <DiffContent key={`${k}:${id}`} paneKey={k} id={id} file={state.file} />;
 }

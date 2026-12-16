@@ -65,6 +65,21 @@
 .act-btn { display: inline-flex; align-items: center; gap: 5px; background: none; border: 1px solid transparent; border-radius: var(--r-sm); padding: 4px 8px; font-size: calc(var(--k, 1) * 12px); color: var(--muted); transition: color .12s, background .12s, border-color .12s; }
 .act-btn:hover { color: var(--fg); background: var(--bg-2); border-color: var(--line); }
 .act-btn.copied { color: var(--green); }
+.act-btn:disabled { opacity: .5; cursor: default; }
+.act-btn[aria-expanded="true"] { color: var(--fg); background: var(--bg-2); border-color: var(--line); }
+/* A turn that ends in a box keeps its actions aligned with it, past the thread line. */
+.msg-actions { padding-left: 30px; }
+/* The open action takes a line of its own, after every button of the row. */
+.msg-panel { order: 1; flex-basis: 100%; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-2); }
+.msg-panel-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.msg-field { display: inline-flex; align-items: center; gap: 6px; font-size: calc(var(--k, 1) * 12px); color: var(--muted); }
+.msg-field select, .msg-edit { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--fg); font: inherit; }
+.msg-field select { padding: 3px 6px; }
+.msg-edit { width: 100%; padding: 8px 10px; font-size: calc(var(--k, 1) * 13px); line-height: 1.5; resize: vertical; }
+.cmp { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 10px; }
+.cmp-col { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; max-height: 420px; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); }
+.cmp-col > .answer { align-self: stretch; }
+.cmp-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: calc(var(--k, 1) * 12.5px); }
 .process-drawer { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; padding: 12px; border-radius: var(--r-lg); background: var(--bg-2); border: 1px solid var(--line); }
 
 .final-title { font-weight: 600; }

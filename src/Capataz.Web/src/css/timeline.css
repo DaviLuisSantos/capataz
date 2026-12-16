@@ -74,3 +74,25 @@
 }
 @media (prefers-reduced-motion: reduce) { .timeline .chev { transition: none; } }
 
+/* Activity tab of the side panel: the timeline takes the whole height and only its box scrolls. */
+.side-panel-body > .panel-activity { flex: 1; min-height: 240px; display: flex; flex-direction: column; }
+.panel-activity > .timeline { flex: 1; min-height: 0; }
+.panel-activity .tl-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.panel-activity .tl-scroll { flex: 1; min-height: 0; max-height: none; padding: 4px; }
+.panel-activity .tl-rows { padding: 0 4px 6px; }
+.panel-activity .tl-row { grid-template-columns: 16px minmax(0, 1fr) auto; gap: 6px; }
+.panel-activity .tl-row > .tl-time { display: none; }
+.panel-activity .tl-check-last { padding-left: 8px; }
+
+/* Team tab: subtasks side by side when the panel is wide enough. */
+.team-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.team-list > li { display: flex; min-width: 0; }
+.team-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; min-width: 0; padding: 8px 10px; text-align: left; background: var(--bg); border: 1px solid var(--line); border-left: 3px solid var(--line-2); border-radius: var(--r-sm); font-size: calc(var(--k, 1) * 12px); cursor: pointer; }
+.team-card:hover { background: var(--bg-2); }
+.team-card.b-run { border-left-color: var(--cyan); } .team-card.b-ok { border-left-color: var(--green); } .team-card.b-bad { border-left-color: var(--red); }
+.team-card[aria-current='true'] { border-color: var(--purple); }
+.team-title { font-weight: 600; overflow-wrap: anywhere; }
+.team-who { color: var(--muted); }
+.team-last { max-width: 100%; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: calc(var(--k, 1) * 11px); color: var(--muted); }
+
