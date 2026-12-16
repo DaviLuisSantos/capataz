@@ -1,5 +1,5 @@
 // Workspace Hub (Project Hub) — tela dedicada ao projeto: contexto, configurações e sessões.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   loadWorkspaceDetail,
   updateWorkspace,
@@ -13,6 +13,7 @@ import {
   uploadWorkspaceFile,
   loadMcpServers,
   patchThreadMeta,
+  splitThread,
   threadMetaMap,
   threadDisplayTitle,
   openWorkspaceHub,
@@ -28,11 +29,46 @@ import type {
   InstructionsMode,
   McpServerCatalogItem,
   WorkspaceMode,
+  ModeChoice,
+  PlanChoice,
+  WorkerChoice,
 } from './types';
-import { Icon } from './ui';
-import { focused, newSession, openPicker, sendPrompt, setPaneError } from './store';
+import { Icon, MenuPill } from './ui';
+import { focused, newSession, openPicker, sendPrompt, setPaneError, openSession } from './store';
+import { markdownHtml, enhanceMarkdown } from './markdown';
 
 const WORKSPACE_HASH_PREFIX = '#/projeto/';
+
+/** Renders sanitized Markdown HTML and applies progressive enhancement (code highlighting, copy buttons, scrollable tables). */
+function MarkdownView({ html }: { html: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el) enhanceMarkdown(el);
+  }, [html]);
+  return <div class="hub-markdown" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/**
+ * Builds arguments for the quick composer sendPrompt call.
+ * Omits 'auto' values so the server can apply its defaults.
+ */
+export function buildQuickComposerArgs(
+  composerMode2: 'code' | 'chat',
+  mode: ModeChoice,
+  plan: PlanChoice,
+  worker: WorkerChoice,
+): { mode?: ModeChoice; planOverride?: PlanChoice; workerOverride?: WorkerChoice } {
+  const args: { mode?: ModeChoice; planOverride?: PlanChoice; workerOverride?: WorkerChoice } = {};
+  if (composerMode2 === 'chat') {
+    // In chat mode the server decides; no need to send mode/plan/worker
+    return args;
+  }
+  if (mode !== 'auto') args.mode = mode;
+  if (plan !== 'auto') args.planOverride = plan;
+  if (worker !== 'auto') args.workerOverride = worker;
+  return args;
+}
 
 function SyncHash({ id }: { id: string | null }) {
   useEffect(() => {
@@ -102,10 +138,55 @@ function SessionRow({ thread, meta, onOpen, onRename, onPin, onArchive, onRemove
   const isPinned = meta.pinned;
   const isArchived = meta.archived;
   const movedFrom = meta.movedFromWorkspaceId;
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const startRename = () => {
+    setTitleDraft(title);
+    setEditingTitle(true);
+    setTimeout(() => inputRef.current?.focus(), 0);
+  };
+
+  const saveRename = async () => {
+    const trimmed = titleDraft.trim();
+    if (trimmed && trimmed !== title) {
+      await patchThreadMeta(thread.rootId, { title: trimmed });
+    }
+    setEditingTitle(false);
+  };
+
+  const cancelRename = () => {
+    setEditingTitle(false);
+    setTitleDraft('');
+  };
+
+  const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      saveRename();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelRename();
+    }
+  };
+
   return (
     <div class={`hub-session-row${isPinned ? ' pinned' : ''}${isArchived ? ' archived' : ''}`} draggable={true}>
       <div class="hub-session-main" onClick={onOpen}>
-        <span class="hub-session-title">{title}</span>
+        {editingTitle ? (
+          <input
+            ref={inputRef}
+            type="text"
+            class="hub-session-title-edit"
+            value={titleDraft}
+            onInput={e => setTitleDraft(e.currentTarget.value)}
+            onKeyDown={handleKeyDown}
+            onBlur={saveRename}
+          />
+        ) : (
+          <span class="hub-session-title">{title}</span>
+        )}
         {movedFrom && <span class="hub-moved-from" title={`Movida de ${movedFrom}`}>← {movedFrom.slice(0, 8)}</span>}
       </div>
       <div class="hub-session-actions">
@@ -119,7 +200,7 @@ function SessionRow({ thread, meta, onOpen, onRename, onPin, onArchive, onRemove
         ) : (
           <button type="button" class="icon-btn" title="Arquivar" onClick={onArchive}><Icon name="folder" size={13} /></button>
         )}
-        <button type="button" class="icon-btn" title="Renomear" onClick={onRename}><Icon name="pencil" size={13} /></button>
+        <button type="button" class="icon-btn" title="Renomear" onClick={startRename}><Icon name="pencil" size={13} /></button>
         <button type="button" class="icon-btn" title="Separar sessão" onClick={onSplit}><Icon name="split" size={13} /></button>
         <button type="button" class="icon-btn" title="Remover do projeto" onClick={onRemoveFromProject}><Icon name="close" size={13} /></button>
       </div>
@@ -453,17 +534,23 @@ export function WorkspaceHub({ id }: { id: string }) {
       workspaceId: id,
       baseRef: detail.workspace.defaultBaseRef ?? undefined,
       initialPrompt: promptText || undefined,
-      // The chat/code choice of this composer (seeded from the workspace default) decides how the
-      // first message is sent: chat=true skips planning and goes straight to conversation.
       defaultMode: composerMode2,
     });
     openWorkspaceHub(null);
     setComposerText('');
     if (promptText) {
       const sessionKey = focused.value;
-      sendPrompt(sessionKey, promptText, 'auto').catch((e) => setPaneError(sessionKey, (e as Error).message));
+      const args = buildQuickComposerArgs(composerMode2, composerMode, composerPlan, composerWorker as WorkerChoice);
+      sendPrompt(sessionKey, promptText, args.mode, args.planOverride, args.workerOverride).catch((e) => setPaneError(sessionKey, (e as Error).message));
     }
     clearMessages();
+  };
+
+  const handleComposerKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleNewSession();
+    }
   };
 
   // Sessions list - filter by workspace
@@ -579,30 +666,58 @@ export function WorkspaceHub({ id }: { id: string }) {
           <h3>Iniciar sessão neste projeto</h3>
           <div class="hub-composer-row">
             <textarea class="hub-composer-text" placeholder="O que você quer fazer? (opcional — pode enviar vazio para abrir o painel)"
-              value={composerText} onInput={e => setComposerText(e.currentTarget.value)} rows={2} />
+              value={composerText} onInput={e => setComposerText(e.currentTarget.value)} onKeyDown={handleComposerKeyDown} rows={2} />
             <div class="hub-composer-pills">
-              <select class="field" value={composerMode2} onChange={e => setComposerMode2(e.currentTarget.value as 'code' | 'chat')} aria-label="Modo da sessão">
-                <option value="code">Code</option>
-                <option value="chat">Chat</option>
-              </select>
-              <select class="field" value={composerMode} onChange={e => setComposerMode(e.currentTarget.value as any)}>
-                <option value="auto">Auto</option>
-                <option value="read">Pergunta</option>
-                <option value="change">Mudança</option>
-              </select>
-              <select class="field" value={composerPlan} onChange={e => setComposerPlan(e.currentTarget.value as any)}>
-                <option value="auto">Plano: Auto</option>
-                <option value="plan-only">Somente plano</option>
-                <option value="plan">Planejar + executar</option>
-                <option value="direct">Direto</option>
-              </select>
-              <select class="field" value={composerWorker} onChange={e => setComposerWorker(e.currentTarget.value)}>
-                <option value="auto">Worker: Auto</option>
-                <option value="dsh">dsh</option>
-                <option value="opencode">opencode</option>
-                <option value="codex">codex</option>
-                <option value="claude">claude</option>
-              </select>
+              <MenuPill
+                value={composerMode2}
+                options={[
+                  { value: 'code', label: 'Code', hint: 'Planeja e executa (requer repositório git)' },
+                  { value: 'chat', label: 'Chat', hint: 'Conversa direta com project context e MCP' },
+                ]}
+                onChange={setComposerMode2}
+                label="Modo da sessão"
+                aria-label="Modo da sessão"
+              />
+              {composerMode2 === 'code' && (
+                <>
+                  <MenuPill
+                    value={composerMode}
+                    options={[
+                      { value: 'auto', label: 'Auto' },
+                      { value: 'read', label: 'Pergunta' },
+                      { value: 'change', label: 'Mudança' },
+                    ]}
+                    onChange={setComposerMode}
+                    label="Tipo de pedido"
+                    aria-label="Tipo de pedido"
+                  />
+                  <MenuPill
+                    value={composerPlan}
+                    options={[
+                      { value: 'auto', label: 'Plano: Auto' },
+                      { value: 'plan-only', label: 'Somente plano' },
+                      { value: 'plan', label: 'Planejar + executar' },
+                      { value: 'direct', label: 'Direto' },
+                    ]}
+                    onChange={setComposerPlan}
+                    label="Planejamento"
+                    aria-label="Planejamento"
+                  />
+                </>
+              )}
+              <MenuPill
+                value={composerWorker}
+                options={[
+                  { value: 'auto', label: 'Worker: Auto' },
+                  { value: 'dsh', label: 'dsh' },
+                  { value: 'opencode', label: 'opencode' },
+                  { value: 'codex', label: 'codex' },
+                  { value: 'claude', label: 'claude' },
+                ]}
+                onChange={setComposerWorker}
+                label="Worker"
+                aria-label="Worker"
+              />
             </div>
           </div>
           <button type="button" class="btn btn-primary" onClick={handleNewSession}>Nova sessão</button>
@@ -660,7 +775,7 @@ export function WorkspaceHub({ id }: { id: string }) {
                 <h4>Proposta pendente</h4>
                 {ws.pendingInstructionsReason && <p class="muted">{ws.pendingInstructionsReason}</p>}
                 {ws.pendingInstructionsAt && <p class="muted hub-settings-desc">Gerada em {formatDate(ws.pendingInstructionsAt)}</p>}
-                <div class="hub-markdown" dangerouslySetInnerHTML={{ __html: ws.pendingInstructions }} />
+                <MarkdownView html={markdownHtml(ws.pendingInstructions)} />
                 <div class="hub-panel-actions">
                   <button type="button" class="btn" disabled={instructionsBusy} onClick={() => handleInstructionsAction('discard')}>Descartar</button>
                   <button type="button" class="btn btn-primary" disabled={instructionsBusy} onClick={() => handleInstructionsAction('accept')}>Aplicar proposta</button>
@@ -682,7 +797,7 @@ export function WorkspaceHub({ id }: { id: string }) {
             ) : (
               <div class="hub-instructions-view">
                 {ws.instructions ? (
-                  <div class="hub-markdown" dangerouslySetInnerHTML={{ __html: ws.instructions }} />
+                  <MarkdownView html={markdownHtml(ws.instructions)} />
                 ) : (
                   <p class="muted">Nenhuma instrução definida. Clique em Editar para adicionar.</p>
                 )}
@@ -881,12 +996,23 @@ export function WorkspaceHub({ id }: { id: string }) {
                     key={thread.rootId}
                     thread={thread}
                     meta={meta}
-                    onOpen={() => { /* open session - handled by store */ }}
-                    onRename={() => { /* TODO: implement rename */ }}
+                    onOpen={() => { openSession(thread.rootId); openWorkspaceHub(null); }}
+                    onRename={() => { /* handled inline in SessionRow */ }}
                     onPin={() => patchThreadMeta(thread.rootId, { pinned: !meta.pinned })}
                     onArchive={() => patchThreadMeta(thread.rootId, { archived: !meta.archived })}
                     onRemoveFromProject={() => patchThreadMeta(thread.rootId, { clearWorkspace: true })}
-                    onSplit={() => { /* TODO: implement split */ }}
+                    onSplit={async () => {
+                      const seed = await splitThread(thread.rootId);
+                      if (seed && detail) {
+                        newSession(detail.workspace.repoPath ?? undefined, {
+                          workspaceId: id,
+                          baseRef: seed.suggestedBaseRef ?? detail.workspace.defaultBaseRef ?? undefined,
+                          initialPrompt: seed.summaryCheckpoint || undefined,
+                          defaultMode: composerMode2,
+                        });
+                        openWorkspaceHub(null);
+                      }
+                    }}
                   />
                 ))
               )}

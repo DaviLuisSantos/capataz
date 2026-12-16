@@ -13,6 +13,7 @@ import type {
   WorkspaceDetail,
   WorkspaceSummary,
   WorkspaceUpsert,
+  Workspace,
 } from './types';
 
 // ---------------------------------------------------------------- Workspaces (Projetos) signals
@@ -28,6 +29,14 @@ export const workspaceHubId = signal<string | null>(
     : null
 );
 
+// ---------------------------------------------------------------- Create workspace modal signal
+
+export const createWorkspaceModalOpen = signal<boolean>(false);
+
+export function openCreateWorkspaceModal(): void {
+  createWorkspaceModalOpen.value = true;
+}
+
 // ---------------------------------------------------------------- Helpers
 
 function threadWorkspaceId(t: Thread): string | null {
@@ -41,6 +50,34 @@ function threadDisplayTitle(t: Thread): string {
   const meta = threadMetaMap.value[t.rootId];
   if (meta?.title) return meta.title;
   return t.jobs[0]?.prompt ?? '(sem título)';
+}
+
+/** Pure filter: keeps workspaces whose name/description match any word, or filters their sessions by threadDisplayTitle and job prompts. */
+export function filterWorkspacesAndSessions(
+  workspaceList: WorkspaceSummary[],
+  threadList: Thread[],
+  metaMap: Record<string, ThreadMetadata>,
+  words: string[]
+): WorkspaceSummary[] {
+  if (!words.length) return workspaceList;
+  const lowerWords = words.map((w) => w.toLowerCase());
+  const matchText = (text: string | null | undefined) =>
+    text && lowerWords.some((w) => text.toLowerCase().includes(w));
+
+  return workspaceList.filter((ws) => {
+    const wsName = ws.workspace.name;
+    const wsDesc = ws.workspace.description ?? '';
+    if (matchText(wsName) || matchText(wsDesc)) return true;
+
+    const wsThreads = threadList.filter((t) => {
+      const meta = metaMap[t.rootId];
+      if (meta?.workspaceId && meta.workspaceId !== ws.workspace.id) return false;
+      const title = meta?.title ?? t.jobs[0]?.prompt ?? '';
+      if (matchText(title)) return true;
+      return t.jobs.some((j) => matchText(j.prompt));
+    });
+    return wsThreads.length > 0;
+  });
 }
 
 // ---------------------------------------------------------------- HTTP actions
