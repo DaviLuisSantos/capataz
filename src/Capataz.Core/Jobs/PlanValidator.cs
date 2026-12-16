@@ -166,8 +166,8 @@ public static partial class PlanValidator
     {
         var referencedDocs = ReferencedFilesReader.ExtractPaths(jobPrompt)
             .Where(p => p.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
-            .Select(NormalizePath)
             .Where(p => fileExists is null || fileExists(p))
+            .Select(NormalizePath)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (referencedDocs.Count == 0)
             return null;
