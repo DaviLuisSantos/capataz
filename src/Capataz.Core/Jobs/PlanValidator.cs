@@ -35,7 +35,7 @@ public static partial class PlanValidator
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DocEditVerb();
 
-    public static PlanValidationResult Validate(Plan? plan, IReadOnlyCollection<string> allowedWorkers, string? jobPrompt = null)
+    public static PlanValidationResult Validate(Plan? plan, IReadOnlyCollection<string> allowedWorkers, string? jobPrompt = null, Func<string, bool>? fileExists = null)
     {
         var errors = new List<string>();
         if (plan?.Subtasks is not { Count: > 0 } subtasks)
@@ -63,7 +63,7 @@ public static partial class PlanValidator
         if (errors.Count > 0)
             return new(false, plan, errors, []);
 
-        if (!string.IsNullOrWhiteSpace(jobPrompt) && ReferencedDocOnlyPlanError(subtasks, jobPrompt) is { } docOnlyError)
+        if (!string.IsNullOrWhiteSpace(jobPrompt) && ReferencedDocOnlyPlanError(subtasks, jobPrompt, fileExists) is { } docOnlyError)
         {
             errors.Add(docOnlyError);
             return new(false, plan, errors, []);
@@ -162,11 +162,12 @@ public static partial class PlanValidator
         return false;
     }
 
-    private static string? ReferencedDocOnlyPlanError(IReadOnlyList<Subtask> subtasks, string jobPrompt)
+    private static string? ReferencedDocOnlyPlanError(IReadOnlyList<Subtask> subtasks, string jobPrompt, Func<string, bool>? fileExists)
     {
         var referencedDocs = ReferencedFilesReader.ExtractPaths(jobPrompt)
             .Where(p => p.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
             .Select(NormalizePath)
+            .Where(p => fileExists is null || fileExists(p))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (referencedDocs.Count == 0)
             return null;
