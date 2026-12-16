@@ -69,6 +69,7 @@ legivel(cor, fundo, alvo): mistura com preto ou branco, o que contrastar mais, e
 --vez vez | --vezt legivel(vez,g3,4.5) | --onvez #14110a ou #ffffff, o de maior contraste sobre vez
 --run/--ok/--bad legivel(rodando/passou/falhou, g3, 4.5) | --addbg mix(f,passou,.13) | --delbg mix(f,falhou,.13)
 ```
+Desvios aceitos na T5: em fundo de meio-tom em que nenhuma cor alcança 4,5 nas três superfícies, `deriveTheme` afasta `--g2`/`--g3` da fórmula; `--onvez` pode ficar abaixo de 4,5 com `vez` cinza médio (as duas cores são fixas).
 Outras variáveis: `--k` (`size/14`), `--py` (`7px`, compacto `3px`), `--ft` títulos, `--fi` interface, `--fm` código, `--sh` sombra.
 `deriveTheme` também devolve os nomes antigos como apelidos, para o CSS atual continuar válido: `--bg`=g1, `--bg-2`/`--bg-sidebar`/`--bg-3`/`--bg-canvas`=g0, `--bg-surface`=g1, `--bg-elevated`/`--bubble-bg`=g3, `--line`/`--border-subtle`/`--bubble-border`=ln, `--line-2`/`--border-strong`=fio, `--fg`=ink, `--fg-2`=i2, `--muted`=i3, `--purple`=run, `--pink`=i2, `--cyan`=run, `--green`=ok, `--orange`=vezt, `--yellow`=vezt, `--red`=bad, `--on-accent` o que contrastar com run, `--hl-kw`=run, `--hl-str`=ok, `--hl-cmt`=i3, `--hl-num`=vezt. `--sans` e `--mono` saem de `appearanceVars`.
 Migração de `readAppearance`: JSON salvo válido vence; senão `dracula`→dracula, `light`→cal, `slate` ou nada→prumo (slate era gravado sem escolha).
@@ -144,7 +145,7 @@ Chaves: `planned, running, running3, approved, unverified, partial, stepLimited,
 | Com pasta, outros | `chat: false` + `turnBody` |
 
 ## Ondas
-- [ ] Onda 0: T1, T2, T3, T4, T5 | verificação: `W && S` | correções: 0
+- [x] Onda 0: T1 ✓, T2 ✓, T3 ✓, T4 ✓, T5 ✓ | verificação: `W && S` | correções: 0
 - [ ] Onda 1: T6, T7, T8, T9, T10 | verificação: `W && S` | correções: 0
 - [ ] Onda 2: T11, T12, T13, T14, T15 | verificação: `W && S` | correções: 0
 - [ ] Onda 3: T16, T17, T18 | verificação: `W` | correções: 0

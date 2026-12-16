@@ -109,7 +109,8 @@ public sealed class JobService(
         string? WorkspaceId = null,
         bool Chat = false,
         string? WorkspaceDefaultModel = null,
-        bool WorkersFromWorkspaceDefault = false);
+        bool WorkersFromWorkspaceDefault = false,
+        bool FolderChanged = false);
 
     /// <summary>Validates, prepares and starts the job before returning (tests and git sync rely on it).</summary>
     public async Task<JobState> CreateAsync(CreateJobRequest request, CancellationToken ct = default)
@@ -193,7 +194,11 @@ public sealed class JobService(
                 await store.AppendAsync(jobId, JobEventTypes.JobAdmitted, new JobAdmitted(reason, waited), scope,
                     CancellationToken.None).ConfigureAwait(false);
                 // The repository moved on during the wait: the base is resolved again.
-                validated = await ValidateAsync(validated.Request with { RepoPath = validated.RepoRoot }, token).ConfigureAwait(false);
+                // A continuation that kept its folder is validated as it came: a path would read as a change of folder.
+                var again = validated.Previous is null || validated.FolderChanged
+                    ? validated.Request with { RepoPath = validated.RepoRoot }
+                    : validated.Request;
+                validated = await ValidateAsync(again, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -297,17 +302,32 @@ public sealed class JobService(
         // A continuation starts from the integration branch of a finished job and inherits its repo, commands and workers.
         // A finished question, or a job that changed no file, has no integration branch: only its repo (and the base it
         // continued from) carries over. A job that failed or was cancelled has no delivery to build on: the continuation
-        // starts from the base of that job.
+        // starts from the base of that job. A continuation that names another folder, or asks for none, builds on nothing
+        // of the previous folder: it only needs the previous delivery to be settled.
         JobState? previous = null;
         string? unfinishedCommit = null;
+        var switching = false;
+        var detaching = false;
         if (!string.IsNullOrWhiteSpace(request.ContinuesFrom))
         {
             var id = request.ContinuesFrom.Trim();
             previous = await GetAsync(id, ct).ConfigureAwait(false);
+            if (previous is not null)
+            {
+                detaching = request.DetachRepo == true;
+                switching = !detaching && await ChangesFolderAsync(previous, request.RepoPath, ct).ConfigureAwait(false);
+            }
             if (previous is null)
                 Error("continuesFrom", $"No job with id '{id}'.");
             else if (previous.Status is not (JobStatus.Completed or JobStatus.Planned or JobStatus.Failed or JobStatus.Cancelled))
                 Error("continuesFrom", $"Job '{id}' has not finished, so it cannot be continued.");
+            else if (detaching || switching)
+            {
+                if (detaching && !string.IsNullOrWhiteSpace(request.RepoPath))
+                    Error("repoPath", "repoPath cannot be combined with detachRepo.");
+                else if (await HasPendingDeliveryAsync(previous, ct).ConfigureAwait(false))
+                    Error("repoPath", "Esta sessão tem uma entrega que ainda não foi integrada. Faça o merge ou descarte antes de trocar a pasta.");
+            }
             else if (!string.IsNullOrWhiteSpace(previous.RepoPath) && !Directory.Exists(previous.RepoPath))
                 Error("continuesFrom", $"The repository of job '{id}' no longer exists: '{previous.RepoPath}'.");
             else if (!DidNotComplete(previous) && !ChangedNoFile(previous)
@@ -322,7 +342,7 @@ public sealed class JobService(
                     .ConfigureAwait(false)) is null)
                 Error("continuesFrom", $"The base of job '{id}' no longer resolves to a commit in '{previous.RepoPath}'.");
             if (errors.ContainsKey("continuesFrom"))
-                previous = null;
+                (previous, switching, detaching) = (null, false, false);
         }
 
         // The workspace of the request, or the one the thread belongs to now. A workspace that was inherited and no
@@ -365,33 +385,51 @@ public sealed class JobService(
                 : workspaceDetail is not null
                     && string.Equals(workspaceDetail.Workspace.DefaultMode, Workspaces.WorkspaceModes.Chat, StringComparison.OrdinalIgnoreCase));
 
+        if (detaching && !isChat)
+            Error("detachRepo", "Só uma conversa pode ficar sem pasta: detachRepo exige chat.");
+
         string? repoRoot = null;
         string? baseCommit = null;
         var baseRef = string.IsNullOrWhiteSpace(request.BaseRef) ? "HEAD" : request.BaseRef.Trim();
-        var repoPath = previous?.RepoPath ?? request.RepoPath;
-        if (isChat && string.IsNullOrWhiteSpace(repoPath) && workspaceDetail?.Workspace.RepoPath is not null)
+        // The job whose folder and base carry over: none when the continuation changes the folder.
+        var carriedOver = switching || detaching ? null : previous;
+        var repoPath = switching ? request.RepoPath : detaching ? null : previous?.RepoPath ?? request.RepoPath;
+        if (isChat && !detaching && string.IsNullOrWhiteSpace(repoPath) && workspaceDetail?.Workspace.RepoPath is not null)
             repoPath = workspaceDetail.Workspace.RepoPath;
-        if (isChat && request.BaseRef is null && workspaceDetail?.Workspace.DefaultBaseRef is not null)
+        if (isChat && !switching && request.BaseRef is null && workspaceDetail?.Workspace.DefaultBaseRef is not null)
             baseRef = workspaceDetail.Workspace.DefaultBaseRef;
-        if (previous is not null && DidNotComplete(previous) && !string.IsNullOrWhiteSpace(previous.RepoPath))
+        if (errors.ContainsKey("repoPath") || errors.ContainsKey("detachRepo"))
+        {
+            // The change of folder was rejected above; resolving the folder would only replace the message.
+        }
+        else if (detaching)
+        {
+            repoRoot = "";
+            baseRef = "";
+            baseCommit = "";
+        }
+        else if (carriedOver is not null && DidNotComplete(carriedOver) && !string.IsNullOrWhiteSpace(carriedOver.RepoPath))
         {
             // Never the integration branch of the job itself: what it left is not a delivery.
-            repoRoot = previous.RepoPath;
-            baseRef = BaseRefOf(previous);
+            repoRoot = carriedOver.RepoPath;
+            baseRef = BaseRefOf(carriedOver);
             baseCommit = unfinishedCommit;
         }
-        else if (previous is not null && !DidNotComplete(previous) && !ChangedNoFile(previous))
+        else if (carriedOver is not null && !DidNotComplete(carriedOver) && !ChangedNoFile(carriedOver))
         {
-            repoRoot = previous.RepoPath;
-            baseRef = previous.IntegrationBranch!;
-            baseCommit = previous.IntegrationCommit!;
+            repoRoot = carriedOver.RepoPath;
+            baseRef = carriedOver.IntegrationBranch!;
+            baseCommit = carriedOver.IntegrationCommit!;
         }
-        else if (previous is { ContinuesFrom: not null } && previous.BaseRef != "HEAD")
+        else if (carriedOver is { ContinuesFrom: not null } && carriedOver.BaseRef != "HEAD")
         {
             // A question (or a job without changes) that continued another job: the next job starts where it started.
-            repoRoot = previous.RepoPath;
-            baseRef = previous.BaseRef;
-            baseCommit = previous.BaseCommit;
+            // A session without a folder stays without one, and only a chat can run there.
+            if (!isChat && string.IsNullOrWhiteSpace(carriedOver.RepoPath))
+                Error("repoPath", "repoPath is required.");
+            repoRoot = carriedOver.RepoPath;
+            baseRef = carriedOver.BaseRef;
+            baseCommit = carriedOver.BaseCommit;
         }
         else if (previous is null && !string.IsNullOrWhiteSpace(request.ContinuesFrom))
         {
@@ -424,7 +462,7 @@ public sealed class JobService(
             throw new JobValidationException(errors);
 
         return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!, workspaceId, isChat,
-            workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault);
+            workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault, switching || detaching);
     }
 
     /// <summary>
@@ -443,6 +481,8 @@ public sealed class JobService(
         var race = validated.Race;
         var racing = race is not null;
         var previous = validated.Previous;
+        // The commands and the cited issues belong to the folder: after a change of folder they are not inherited.
+        var sameFolder = validated.FolderChanged ? null : previous;
         var given = validated.Given;
         var allowed = validated.Allowed.ToList();
         var repoRoot = validated.RepoRoot;
@@ -459,8 +499,8 @@ public sealed class JobService(
             return new JobCreated(
                 repoRoot,
                 request.Prompt!,
-                string.IsNullOrWhiteSpace(request.TestCommand) ? previous?.TestCommand : request.TestCommand.Trim(),
-                string.IsNullOrWhiteSpace(request.BuildCommand) ? previous?.BuildCommand : request.BuildCommand.Trim(),
+                string.IsNullOrWhiteSpace(request.TestCommand) ? sameFolder?.TestCommand : request.TestCommand.Trim(),
+                string.IsNullOrWhiteSpace(request.BuildCommand) ? sameFolder?.BuildCommand : request.BuildCommand.Trim(),
                 allowed.Count > 0 ? allowed : DefaultWorkers,
                 "HEAD",
                 head ?? baseCommit,
@@ -485,7 +525,7 @@ public sealed class JobService(
         // reach GitHub.
         var cited = IssueReader.References(request.Prompt);
         if (cited.Count == 0)
-            cited = IssueReader.References(previous?.Prompt);
+            cited = IssueReader.References(sameFolder?.Prompt);
 
         // What the earlier jobs of the thread said (the router reads it, and the job records whether it had to be cut),
         // whether the remote is ahead (only a warning recorded on the job), the cited issues and the signals of the
@@ -758,8 +798,8 @@ public sealed class JobService(
             }
         }
 
-        var testCommand = string.IsNullOrWhiteSpace(request.TestCommand) ? previous?.TestCommand : request.TestCommand.Trim();
-        var buildCommand = string.IsNullOrWhiteSpace(request.BuildCommand) ? previous?.BuildCommand : request.BuildCommand.Trim();
+        var testCommand = string.IsNullOrWhiteSpace(request.TestCommand) ? sameFolder?.TestCommand : request.TestCommand.Trim();
+        var buildCommand = string.IsNullOrWhiteSpace(request.BuildCommand) ? sameFolder?.BuildCommand : request.BuildCommand.Trim();
         // A thread that started with a question has no commands to inherit: a change in it takes the project's.
         if (!question && previous is not null && projects is not null && (testCommand is null || buildCommand is null))
         {
@@ -1061,6 +1101,52 @@ public sealed class JobService(
         : !ChangedNoFile(previous) ? previous.IntegrationBranch
         : previous.ContinuesFrom is not null && previous.BaseRef.StartsWith("capataz/", StringComparison.Ordinal) ? previous.BaseRef
         : null;
+
+    /// <summary>
+    /// Whether <paramref name="requested"/> names a folder other than the one of <paramref name="previous"/>. A path inside
+    /// the same repository is the same folder.
+    /// </summary>
+    private async Task<bool> ChangesFolderAsync(JobState previous, string? requested, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(requested))
+            return false;
+        if (string.IsNullOrWhiteSpace(previous.RepoPath) || !Path.IsPathFullyQualified(requested))
+            return true;
+        if (SameFolder(requested, previous.RepoPath))
+            return false;
+        if (!Directory.Exists(requested))
+            return true;
+        var root = await worktrees.GetRepositoryRootAsync(requested, ct).ConfigureAwait(false);
+        return root is null || !SameFolder(root, previous.RepoPath);
+
+        static bool SameFolder(string a, string b) => string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether the session of <paramref name="previous"/> holds a delivery that was neither merged nor discarded. The job
+    /// that owns the carried branch may be older than <paramref name="previous"/> (questions asked after the delivery). A
+    /// folder or a branch that no longer exists holds nothing to merge.
+    /// </summary>
+    private async Task<bool> HasPendingDeliveryAsync(JobState previous, CancellationToken ct)
+    {
+        if (CarriedBranch(previous) is not { } carried
+            || string.IsNullOrWhiteSpace(previous.RepoPath) || !Directory.Exists(previous.RepoPath)
+            || !await worktrees.BranchExistsAsync(previous.RepoPath, carried, ct).ConfigureAwait(false))
+            return false;
+
+        var owner = previous;
+        var seen = new HashSet<string>(StringComparer.Ordinal) { owner.Id };
+        while (!string.Equals(owner.IntegrationBranch, carried, StringComparison.Ordinal))
+        {
+            if (string.IsNullOrWhiteSpace(owner.ContinuesFrom) || !seen.Add(owner.ContinuesFrom.Trim())
+                || await GetAsync(owner.ContinuesFrom.Trim(), ct).ConfigureAwait(false) is not { } parent)
+                return true;
+            owner = parent;
+        }
+        return !owner.Merged && !owner.Discarded;
+    }
 
     /// <summary>A job that ended without finishing its work: it has no delivery, only the base it started from.</summary>
     private static bool DidNotComplete(JobState job) => job.Status is JobStatus.Failed or JobStatus.Cancelled;

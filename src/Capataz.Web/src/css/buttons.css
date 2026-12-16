@@ -1,0 +1,12 @@
+/* ---------- botões ---------- */
+.btn { font-size: 12px; padding: 6px 12px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+.btn:not(:disabled):hover { background: var(--line); }
+.btn-sm { padding: 4px 10px; }
+.btn-primary { background: var(--purple); border-color: var(--purple); color: var(--on-accent); font-weight: 600; }
+.btn-primary:not(:disabled):hover { filter: brightness(1.08); background: var(--purple); }
+.btn-green { background: var(--green); border-color: var(--green); color: var(--on-accent); font-weight: 600; }
+.btn-green:not(:disabled):hover { filter: brightness(1.08); background: var(--green); }
+.btn-danger { color: var(--red); border-color: var(--red); background: none; }
+.btn-danger:not(:disabled):hover { background: rgba(255, 85, 85, .15); }
+.btn-danger-solid { background: var(--red); border-color: var(--red); color: var(--on-accent); font-weight: 600; }
+

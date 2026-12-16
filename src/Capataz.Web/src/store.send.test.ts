@@ -254,6 +254,72 @@ describe('chat without repository', () => {
   });
 });
 
+// What goes in POST /jobs for every choice of the composer, as it is today.
+describe('request body', () => {
+  type Mode = 'auto' | 'read' | 'change';
+  type Plan = 'auto' | 'plan-only' | 'plan' | 'direct';
+  type Body = Record<string, unknown>;
+
+  const read = { question: true };
+  const only = { planOnly: true, skipPlan: false };
+  const withPlan = { skipPlan: false };
+  const direct = { skipPlan: true, escalateOnFailure: true };
+  // mode, plan, what they add without a race, what they add when a race of 2 is asked for.
+  const choices: [Mode, Plan, Body, Body][] = [
+    ['auto', 'auto', {}, { race: 2 }],
+    ['auto', 'plan-only', only, only],
+    ['auto', 'plan', withPlan, withPlan],
+    ['auto', 'direct', direct, { race: 2, ...direct }],
+    ['read', 'auto', read, read],
+    ['read', 'plan-only', read, read],
+    ['read', 'plan', read, read],
+    ['read', 'direct', read, read],
+    ['change', 'auto', { question: false }, { question: false, race: 2 }],
+    ['change', 'plan-only', { question: false, ...only }, { question: false, ...only }],
+    ['change', 'plan', { question: false, ...withPlan }, { question: false, ...withPlan }],
+    ['change', 'direct', { question: false, ...direct }, { question: false, race: 2, ...direct }],
+  ];
+
+  const commands = { testCommand: 'npm test', buildCommand: 'npm run build' };
+  const situations = [
+    { name: 'first message', previous: null, base: { repoPath: 'C:\\repo' }, commands: true },
+    {
+      name: 'continuation', previous: done('1', { question: false, integrationBranch: 'capataz/x' }),
+      base: { continuesFrom: '1' }, commands: false,
+    },
+    { name: 'after a failure', previous: job('1', { status: 'failed', isTerminal: true, question: false }), base: { continuesFrom: '1' }, commands: true },
+    { name: 'after a cancellation', previous: job('1', { status: 'cancelled', isTerminal: true, question: false }), base: { continuesFrom: '1' }, commands: true },
+  ];
+
+  const rows = situations.flatMap((situation) => choices.flatMap(([mode, plan, alone, raced]) =>
+    [0, 2].flatMap((race) => [false, true].map((reproTest) => ({
+      title: `${situation.name}: ${mode} + ${plan}${race ? ' + race' : ''}${reproTest ? ' + repro test' : ''}`,
+      situation, mode, plan, race, reproTest,
+      expected: {
+        prompt: 'go',
+        ...situation.base,
+        ...(situation.commands && mode !== 'read' ? commands : {}),
+        ...(race ? raced : alone),
+        ...(reproTest && mode !== 'read' ? { reproTest: true } : {}),
+      },
+    })))));
+
+  it.each(rows)('$title', async ({ situation, mode, plan, race, reproTest, expected }) => {
+    const s = await boot();
+    project = { ...commands };
+    let key = 'draft:t';
+    if (situation.previous) {
+      key = '1';
+      s.jobs.value = [situation.previous];
+    } else {
+      s.drafts.value = { [key]: { projectPath: 'C:\\repo' } };
+    }
+    await s.sendPrompt(key, 'go', mode, plan, 'auto', false, { race, reproTest });
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0].body).toEqual(expected);
+  });
+});
+
 describe('pending changes and pane errors', () => {
   it('checkPending returns the count and 0 on any error', async () => {
     const s = await boot();
