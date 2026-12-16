@@ -253,4 +253,193 @@ public class WorkspaceContextBuilderTests
                 Directory.Delete(tempDir, true);
         }
     }
+
+    private static WorkspaceDetail MakeDetail(string? instructions, string? repoPath, IReadOnlyList<WorkspaceContextItem> items) =>
+        new(
+            new Workspace(
+                Id: Guid.CreateVersion7().ToString("N"),
+                Name: "Test",
+                Description: null,
+                Icon: null,
+                Color: null,
+                RepoPath: repoPath,
+                DefaultBaseRef: null,
+                Instructions: instructions,
+                MemoryMode: WorkspaceMemoryModes.Inherit,
+                DefaultWorker: null,
+                DefaultModel: null,
+                TestCommand: null,
+                BuildCommand: null,
+                AutoMerge: null,
+                ArchivedAt: null,
+                CreatedAt: DateTimeOffset.UtcNow,
+                UpdatedAt: DateTimeOffset.UtcNow),
+            ContextItems: items);
+
+    [Fact]
+    public async Task BuildWithReport_reports_instructions_and_totals()
+    {
+        const string instructions = "Follow these instructions";
+        var detail = MakeDetail(instructions, repoPath: null, items: []);
+
+        var result = await WorkspaceContextBuilder.BuildWithReportAsync(detail, repoRoot: null);
+
+        Assert.NotNull(result.Text);
+        Assert.Equal(instructions.Length, result.InstructionsChars);
+        Assert.False(result.InstructionsTruncated);
+        Assert.Equal(WorkspaceContextBuilder.DefaultMaxChars, result.BudgetChars);
+        Assert.Equal(result.Text!.Length, result.TotalChars);
+        Assert.Empty(result.Items);
+    }
+
+    [Fact]
+    public async Task BuildWithReport_truncates_instructions_when_budget_is_small()
+    {
+        var detail = MakeDetail(new string('a', 500), repoPath: null, items: []);
+
+        var result = await WorkspaceContextBuilder.BuildWithReportAsync(detail, repoRoot: null, maxChars: 50);
+
+        Assert.NotNull(result.Text);
+        Assert.True(result.InstructionsTruncated);
+        Assert.InRange(result.InstructionsChars, 1, 500);
+        Assert.Equal(50, result.BudgetChars);
+        Assert.True(result.TotalChars <= 50);
+    }
+
+    [Fact]
+    public async Task BuildWithReport_truncates_large_file_and_reports_chars()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"capataz_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var content = new string('x', WorkspaceContextBuilder.MaxFileChars + 1000);
+            await File.WriteAllTextAsync(Path.Combine(tempDir, "large.txt"), content);
+
+            var detail = MakeDetail(
+                instructions: null,
+                repoPath: tempDir,
+                items: [new WorkspaceContextItem(Guid.CreateVersion7().ToString("N"), "ws", WorkspaceContextKinds.RepoPath, "Large File", "large.txt", Pinned: false, SortOrder: 0, DateTimeOffset.UtcNow)]);
+
+            var result = await WorkspaceContextBuilder.BuildWithReportAsync(detail, tempDir, maxChars: 10000);
+
+            Assert.NotNull(result.Text);
+            Assert.Contains("[... truncated]", result.Text);
+            var item = Assert.Single(result.Items);
+            Assert.True(item.Truncated);
+            Assert.False(item.Overflow);
+            Assert.False(item.Missing);
+            Assert.Equal(content.Length, item.OriginalChars);
+            Assert.Equal(WorkspaceContextBuilder.MaxFileChars, item.IncludedChars);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task BuildWithReport_honors_custom_max_file_chars()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"capataz_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(tempDir, "file.txt"), new string('y', 500));
+
+            var detail = MakeDetail(
+                instructions: null,
+                repoPath: tempDir,
+                items: [new WorkspaceContextItem(Guid.CreateVersion7().ToString("N"), "ws", WorkspaceContextKinds.RepoPath, "File", "file.txt", Pinned: false, SortOrder: 0, DateTimeOffset.UtcNow)]);
+
+            var result = await WorkspaceContextBuilder.BuildWithReportAsync(detail, tempDir, maxChars: 10000, maxFileChars: 100);
+
+            var item = Assert.Single(result.Items);
+            Assert.True(item.Truncated);
+            Assert.Equal(500, item.OriginalChars);
+            Assert.Equal(100, item.IncludedChars);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task BuildWithReport_marks_overflow_files()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"capataz_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(tempDir, "file1.txt"), new string('a', 3000));
+            await File.WriteAllTextAsync(Path.Combine(tempDir, "file2.txt"), new string('b', 3000));
+
+            var detail = MakeDetail(
+                instructions: null,
+                repoPath: tempDir,
+                items:
+                [
+                    new WorkspaceContextItem(Guid.CreateVersion7().ToString("N"), "ws", WorkspaceContextKinds.RepoPath, "File 1", "file1.txt", Pinned: false, SortOrder: 0, DateTimeOffset.UtcNow),
+                    new WorkspaceContextItem(Guid.CreateVersion7().ToString("N"), "ws", WorkspaceContextKinds.RepoPath, "File 2", "file2.txt", Pinned: false, SortOrder: 1, DateTimeOffset.UtcNow),
+                ]);
+
+            var result = await WorkspaceContextBuilder.BuildWithReportAsync(detail, tempDir, maxChars: 4000);
+
+            Assert.NotNull(result.Text);
+            Assert.Contains("### Additional project files (read on demand)", result.Text);
+            Assert.Equal(2, result.Items.Count);
+            Assert.False(result.Items[0].Overflow);
+            Assert.True(result.Items[1].Overflow);
+            Assert.Equal(0, result.Items[1].IncludedChars);
+            Assert.Equal(3000, result.Items[1].OriginalChars);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task BuildWithReport_marks_missing_files()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"capataz_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var detail = MakeDetail(
+                instructions: null,
+                repoPath: tempDir,
+                items: [new WorkspaceContextItem(Guid.CreateVersion7().ToString("N"), "ws", WorkspaceContextKinds.RepoPath, "Traversal", "../secret.txt", Pinned: false, SortOrder: 0, DateTimeOffset.UtcNow)]);
+
+            var result = await WorkspaceContextBuilder.BuildWithReportAsync(detail, tempDir);
+
+            var item = Assert.Single(result.Items);
+            Assert.True(item.Missing);
+            Assert.Equal(0, item.IncludedChars);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task BuildAsync_matches_report_text()
+    {
+        var detail = MakeDetail("Instructions", repoPath: null, items:
+        [
+            new WorkspaceContextItem(Guid.CreateVersion7().ToString("N"), "ws", WorkspaceContextKinds.Note, "Note", "Some note", Pinned: false, SortOrder: 0, DateTimeOffset.UtcNow),
+        ]);
+
+        var report = await WorkspaceContextBuilder.BuildWithReportAsync(detail, repoRoot: null);
+        var text = await WorkspaceContextBuilder.BuildAsync(detail, repoRoot: null);
+
+        Assert.Equal(report.Text, text);
+        Assert.Equal(report.TotalChars, text?.Length ?? 0);
+    }
 }
