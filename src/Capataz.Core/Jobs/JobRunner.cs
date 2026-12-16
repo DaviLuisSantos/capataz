@@ -485,7 +485,7 @@ public sealed class JobRunner(
                 continue;
             }
 
-            var validation = PlanValidator.Validate(result.Plan, workers, job.Prompt, p => File.Exists(Path.Combine(job.RepoPath, p)));
+            var validation = PlanValidator.Validate(result.Plan, workers, job.Prompt, p => ReferencedFilesReader.Exists(checkout.Directory, p));
             if (validation.IsValid && validation.Plan is { } valid)
             {
                 var kept = new List<EarlySubtask>();
