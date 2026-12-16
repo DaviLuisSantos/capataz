@@ -245,6 +245,15 @@ describe('chat without repository', () => {
     expect(calls.some((c) => c.url.startsWith('/ui/project'))).toBe(false);
   });
 
+  it('tells the server when the folder of the project was taken out of a new session', async () => {
+    const s = await boot();
+    s.newSession('C:\\repo', { workspaceId: 'w1' });
+    const key = s.focused.value!;
+    s.setSessionFolder(key, null);
+    await s.sendPrompt(key, 'oi');
+    expect(posts()[0].body).toEqual({ prompt: 'oi', chat: true, workspaceId: 'w1', detachRepo: true });
+  });
+
   it('sends chat false for a workspace draft whose default mode is code', async () => {
     const s = await boot();
     s.newSession('C:\\repo', { workspaceId: 'w1', defaultMode: 'code' });
@@ -484,5 +493,64 @@ describe('pending changes and pane errors', () => {
     expect(s.paneErrors.value.k).toBe('falhou');
     s.setPaneError('k', '');
     expect(s.paneErrors.value.k).toBeUndefined();
+  });
+});
+
+describe('attachments', () => {
+  const file = (name: string, text: string) => ({ name, size: text.length, text: () => Promise.resolve(text) });
+  const big = (n: number) => 'a'.repeat(n);
+
+  it('joins them to the prompt and drops them once accepted', async () => {
+    const s = await boot();
+    s.drafts.value = { 'draft:a': { projectPath: null, noFolder: true } };
+    expect(await s.addAttachments('draft:a', [file('a.csv', 'x;y')])).toEqual([]);
+    await s.sendPrompt('draft:a', 'veja', 'auto', undefined, undefined, undefined, undefined, false, s.getAttachments('draft:a'));
+    expect(posts()[0].body.prompt).toBe('veja\n\nAnexo: a.csv\n\n```csv\nx;y\n```');
+    expect(s.draftAttachments.value).toEqual({});
+  });
+
+  it('refuses a file of another type or one that would pass the sum limit', async () => {
+    const s = await boot();
+    const refused = await s.addAttachments('k', [file('foto.png', 'x'), file('a.txt', big(30_000)), file('b.txt', big(20_000))]);
+    expect(refused).toHaveLength(2);
+    expect(s.getAttachments('k').map((a) => a.name)).toEqual(['a.txt']);
+  });
+
+  it('does not send past the limit and keeps the text and the files', async () => {
+    const s = await boot();
+    s.drafts.value = { 'draft:a': { projectPath: null, noFolder: true } };
+    s.setDraftText('draft:a', 'veja');
+    s.setAttachments('draft:a', [{ name: 'a.txt', text: big(30_000) }, { name: 'b.txt', text: big(20_000) }]);
+    await expect(s.sendPrompt('draft:a', 'veja', 'auto', undefined, undefined, undefined, undefined, false, s.getAttachments('draft:a')))
+      .rejects.toThrow('limite');
+    expect(posts()).toHaveLength(0);
+    expect(s.getDraftText('draft:a')).toBe('veja');
+    expect(s.getAttachments('draft:a')).toHaveLength(2);
+  });
+
+  it('sends the files of a queued message, leaving the ones of the draft', async () => {
+    const s = await boot();
+    await startRunning(s, '1');
+    s.queuePrompt('1', queued('next', { attachments: [{ name: 'a.md', text: 'oi' }] }));
+    s.setAttachments('1', [{ name: 'b.md', text: 'depois' }]);
+    details['1'] = done('1');
+    listing = [done('1')];
+    await s.refreshJobs();
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0].body.prompt).toBe('next\n\nAnexo: a.md\n\n```md\noi\n```');
+    await vi.waitFor(() => expect(s.autoSending.value['1']).toBeUndefined());
+    expect(s.getAttachments('1').map((a) => a.name)).toEqual(['b.md']);
+  });
+
+  it('returns the files to the draft with the text when the queued send fails', async () => {
+    const s = await boot();
+    await startRunning(s, '1');
+    s.queuePrompt('1', queued('next', { attachments: [{ name: 'a.md', text: 'oi' }] }));
+    details['1'] = done('1');
+    listing = [done('1')];
+    onPost = () => { throw new Error('servidor recusou'); };
+    await s.refreshJobs();
+    await vi.waitFor(() => expect(s.getDraftText('1')).toBe('next'));
+    expect(s.getAttachments('1')).toEqual([{ name: 'a.md', text: 'oi' }]);
   });
 });

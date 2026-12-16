@@ -19,7 +19,7 @@
 .side-filter .field { border: 0; padding: 6px 0; background: none; }
 
 /* shared small controls, also used outside the list */
-.side-msg, .field-err { color: var(--vezt); font-size: calc(var(--k, 1) * 12px); margin: 4px 8px; width: 100%; }
+.field-err { color: var(--vezt); font-size: calc(var(--k, 1) * 12px); margin: 4px 8px; width: 100%; }
 .side-empty { color: var(--i3); font-size: calc(var(--k, 1) * 12px); margin: 6px 10px; }
 .icon-btn { background: none; border: 0; color: var(--i3); padding: 5px; border-radius: var(--r-sm); display: inline-flex; }
 .icon-btn:hover { background: var(--g3); color: var(--ink); }

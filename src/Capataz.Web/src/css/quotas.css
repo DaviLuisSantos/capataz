@@ -28,3 +28,14 @@
 .foot-line .mono.quota-amount { color: var(--ink); }
 /* Amber is reserved for decisions that are the user's: a low quota is not one. */
 .quota-pop .bar-fill.warn, .quota-detail .bar-fill.warn { background: var(--i2); }
+/* The user's normal: a mark across the arc or the bar, always explained by text. */
+.ring-normal { stroke: var(--ink); stroke-width: 2; stroke-linecap: round; }
+.quota-delta { font-size: calc(var(--k, 1) * 10px); color: var(--i3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.quota-bar { position: relative; }
+.quota-normal { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); }
+.stats-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--ln); }
+.stats-tabs button { background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 8px 12px; min-height: 40px; color: var(--i3); font: inherit; cursor: pointer; }
+.stats-tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+/* The panel keeps the spacing the sections had as direct children. */
+.stats-panel { display: flex; flex-direction: column; gap: inherit; }
+.stats-panel[hidden] { display: none; }

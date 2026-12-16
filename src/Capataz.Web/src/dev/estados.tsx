@@ -36,7 +36,7 @@ function Page() {
   const [error, setError] = useState('');
   return (
     <div style={{ height: '100vh', overflowY: 'auto', boxSizing: 'border-box', padding: '0 16px 64px' }}>
-      <header style={{ position: 'sticky', top: 0, zIndex: 10, display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', padding: '10px 0', background: 'var(--bg)' }}>
+      <header style={{ position: 'sticky', top: 0, zIndex: 10, display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', padding: '10px 0', background: 'var(--g1)' }}>
         <strong>Tema</strong>
         {themes.map((id) => (
           <button key={id} type="button" class="btn btn-sm" onClick={() => applyTheme(id)}>{id}</button>
@@ -52,7 +52,7 @@ function Page() {
       <main style={{ maxWidth: '860px', margin: '0 auto' }}>
         {fixtures.map(([key, f]) => (
           <article key={key} id={'final-' + key} style={{ paddingTop: '48px' }}>
-            <h2 class="mono" style={{ fontSize: '13px', margin: '0 0 8px', color: 'var(--muted)' }}>{key}</h2>
+            <h2 class="mono" style={{ fontSize: '13px', margin: '0 0 8px', color: 'var(--i3)' }}>{key}</h2>
             <JobBlock sum={summaryOf(f.job)}
               onDiff={() => setError('O diff precisa do servidor.')} onError={setError}
               onRetryWithPlan={() => setError('Reenviar precisa do servidor.')}

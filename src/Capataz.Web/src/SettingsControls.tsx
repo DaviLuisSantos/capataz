@@ -615,7 +615,7 @@ function ItemToggle({ name, state, model, open, controls, onToggle }: {
     <button type="button" aria-expanded={open} aria-controls={controls} onClick={onToggle}
       style={{
         display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: 0, padding: '4px',
-        background: 'none', border: 0, borderRadius: 'var(--r-sm)', color: 'var(--fg)', textAlign: 'left',
+        background: 'none', border: 0, borderRadius: 'var(--r-sm)', color: 'var(--ink)', textAlign: 'left',
       }}>
       <span class="chev" aria-hidden="true"><Icon name={open ? 'chevronDown' : 'chevron'} size={14} /></span>
       <strong class="mono">{name}</strong>

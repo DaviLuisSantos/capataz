@@ -20,9 +20,13 @@ import {
 } from './workspaces';
 import {
   threads,
+  attentionMap,
+  liveSummary,
 } from './store';
+import { SpinIcon } from './Rail';
+import { groupSessions, type SessionEntry } from './sessionList';
 import type {
-  WorkspaceDetail,
+  WorkspaceDetail, WorkspaceStarterPrompt,
   WorkspaceContextItem,
   Thread,
   ThreadMetadata,
@@ -120,8 +124,18 @@ function formatDate(value?: string | null): string {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
 }
 
-function SessionRow({ thread, meta, onOpen, onPin, onArchive, onRemoveFromProject, onSplit }: {
-  thread: Thread;
+const REASON_LABEL: Record<string, string> = {
+  espera: 'Aguardando cota ociosa',
+  plano: 'Plano pronto para aprovar',
+  parou: 'Interrompida',
+  falhou: 'Falhou',
+  parcial: 'Entregue parcialmente',
+  aviso: 'Terminou com aviso',
+  merge: 'Pronta para merge',
+};
+
+function SessionRow({ entry, meta, onOpen, onPin, onArchive, onRemoveFromProject, onSplit }: {
+  entry: SessionEntry;
   meta: ThreadMetadata;
   onOpen: () => void;
   onPin: () => void;
@@ -129,6 +143,7 @@ function SessionRow({ thread, meta, onOpen, onPin, onArchive, onRemoveFromProjec
   onRemoveFromProject: () => void;
   onSplit: () => void;
 }) {
+  const { thread, group, reason, tone } = entry;
   const title = threadDisplayTitle(thread);
   const isPinned = meta.pinned;
   const isArchived = meta.archived;
@@ -168,7 +183,12 @@ function SessionRow({ thread, meta, onOpen, onPin, onArchive, onRemoveFromProjec
 
   return (
     <div class={`hub-session-row${isPinned ? ' pinned' : ''}${isArchived ? ' archived' : ''}`} draggable={true}>
-      <div class="hub-session-main" onClick={onOpen}>
+      <div class="hub-session-main" onClick={editingTitle ? undefined : onOpen}>
+        <span class={`hub-session-mark ${group}${tone === 'bad' ? ' bad' : ''}`} aria-hidden="true">
+          {group === 'running'
+            ? <SpinIcon size={14} />
+            : <Icon name={tone === 'bad' ? 'close' : group === 'turn' ? 'move' : 'check'} size={14} />}
+        </span>
         {editingTitle ? (
           <input
             ref={inputRef}
@@ -184,21 +204,75 @@ function SessionRow({ thread, meta, onOpen, onPin, onArchive, onRemoveFromProjec
         )}
         {movedFrom && <span class="hub-moved-from" title={`Movida de ${movedFrom}`}>← {movedFrom.slice(0, 8)}</span>}
       </div>
+      {reason && <span class="hub-session-reason">{REASON_LABEL[reason] ?? reason}</span>}
       <div class="hub-session-actions">
-        {isPinned ? (
-          <button type="button" class="icon-btn" title="Desafixar" onClick={onPin}><Icon name="star" size={13} /></button>
-        ) : (
-          <button type="button" class="icon-btn" title="Fixar" onClick={onPin}><Icon name="star" size={13} /></button>
-        )}
-        {isArchived ? (
-          <button type="button" class="icon-btn" title="Desarquivar" onClick={onArchive}><Icon name="folder" size={13} /></button>
-        ) : (
-          <button type="button" class="icon-btn" title="Arquivar" onClick={onArchive}><Icon name="folder" size={13} /></button>
-        )}
+        <button type="button" class="btn btn-sm" onClick={onPin}>{isPinned ? 'Desafixar' : 'Fixar'}</button>
+        <button type="button" class="btn btn-sm" onClick={onArchive}>{isArchived ? 'Desarquivar' : 'Arquivar'}</button>
         <button type="button" class="icon-btn" title="Renomear" onClick={startRename}><Icon name="pencil" size={13} /></button>
         <button type="button" class="icon-btn" title="Separar sessão" onClick={onSplit}><Icon name="split" size={13} /></button>
         <button type="button" class="icon-btn" title="Remover do projeto" onClick={onRemoveFromProject}><Icon name="close" size={13} /></button>
       </div>
+    </div>
+  );
+}
+
+// Same limits the server enforces.
+const STARTER_MAX = 12;
+const STARTER_TITLE_MAX = 60;
+const STARTER_PROMPT_MAX = 4000;
+
+function StarterPromptsEditor({ saved, onSave }: {
+  saved: WorkspaceStarterPrompt[];
+  onSave: (list: WorkspaceStarterPrompt[]) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState<WorkspaceStarterPrompt[] | null>(null);
+  const [problem, setProblem] = useState('');
+  const [busy, setBusy] = useState(false);
+  const change = (i: number, patch: Partial<WorkspaceStarterPrompt>) =>
+    setDraft((draft ?? []).map((s, n) => (n === i ? { ...s, ...patch } : s)));
+  const save = async () => {
+    const list = (draft ?? []).map((s) => ({ title: s.title.trim(), prompt: s.prompt.trim() })).filter((s) => s.title || s.prompt);
+    if (list.some((s) => !s.title || !s.prompt)) { setProblem('Cada frase precisa de título e texto.'); return; }
+    setProblem(''); setBusy(true);
+    const ok = await onSave(list);
+    setBusy(false);
+    if (ok) setDraft(null);
+    else setProblem('Não foi possível salvar as frases prontas.');
+  };
+
+  return (
+    <div class="hub-settings-group">
+      <h4>Frases prontas</h4>
+      {draft ? (
+        <div class="hub-settings-grid">
+          {draft.map((s, i) => (
+            <div key={i}>
+              <label class="field-label" for={`starter-title-${i}`}>Título da frase {i + 1}</label>
+              <input id={`starter-title-${i}`} class="field" value={s.title} maxLength={STARTER_TITLE_MAX}
+                onInput={(e) => change(i, { title: e.currentTarget.value })} />
+              <textarea class="field" rows={3} value={s.prompt} maxLength={STARTER_PROMPT_MAX} aria-label={`Texto da frase ${i + 1}`}
+                onInput={(e) => change(i, { prompt: e.currentTarget.value })} />
+              <button type="button" class="btn btn-sm" onClick={() => setDraft(draft.filter((_, n) => n !== i))}>Remover</button>
+            </div>
+          ))}
+          <div class="hub-panel-actions">
+            <button type="button" class="btn" disabled={draft.length >= STARTER_MAX}
+              onClick={() => setDraft([...draft, { title: '', prompt: '' }])}>Adicionar frase</button>
+            <button type="button" class="btn" onClick={() => { setDraft(null); setProblem(''); }}>Cancelar</button>
+            <button type="button" class="btn btn-primary" disabled={busy} onClick={() => { void save(); }}>Salvar</button>
+          </div>
+        </div>
+      ) : (
+        <div class="hub-settings-row">
+          <div class="hub-defaults-summary">
+            {saved.length ? saved.map((s, i) => <span key={i} title={s.prompt}>{s.title}</span>) : <span class="muted">Nenhuma frase pronta</span>}
+          </div>
+          <button type="button" class="btn btn-sm"
+            onClick={() => setDraft(saved.length ? saved.map((s) => ({ ...s })) : [{ title: '', prompt: '' }])}>Editar</button>
+        </div>
+      )}
+      {problem && <p class="t-bad" role="alert">{problem}</p>}
+      <p class="muted hub-settings-desc">Aparecem na tela vazia das sessões do projeto; o clique preenche a mensagem, sem enviar.</p>
     </div>
   );
 }
@@ -568,12 +642,16 @@ export function WorkspaceHub({ id }: { id: string }) {
       if (!sessionsSearch) return true;
       const title = threadDisplayTitle(thread).toLowerCase();
       return title.includes(sessionsSearch.toLowerCase());
-    })
-    .sort((a, b) => {
-      // Pinned first, then by updatedAt desc
-      if (a.meta.pinned !== b.meta.pinned) return b.meta.pinned ? 1 : -1;
-      return new Date(b.meta.updatedAt).getTime() - new Date(a.meta.updatedAt).getTime();
     });
+
+  // The filter already chose the sessions, so the archived flag is dropped: groupSessions would hide them.
+  const groups = groupSessions(
+    filteredSessions.map(s => s.thread),
+    Object.fromEntries(filteredSessions.map(s => [s.thread.rootId, { ...s.meta, archived: false }])),
+    attentionMap.value,
+    { live: liveSummary },
+  );
+  const metaOf = new Map(filteredSessions.map(s => [s.thread.rootId, s.meta]));
 
   const activeCount = sessions.filter(s => !s.meta.archived && !s.meta.pinned).length;
   const pinnedCount = sessions.filter(s => s.meta.pinned).length;
@@ -920,6 +998,13 @@ export function WorkspaceHub({ id }: { id: string }) {
               )}
             </div>
 
+            <StarterPromptsEditor key={ws.id} saved={ws.starterPrompts ?? []}
+              onSave={async (starterPrompts) => {
+                const updated = await updateWorkspace(id, { ...ws, starterPrompts });
+                if (updated) setDetail(updated);
+                return !!updated;
+              }} />
+
             <div class="hub-settings-group">
               <h4>Repositório vinculado</h4>
               <div class="hub-settings-row">
@@ -954,28 +1039,37 @@ export function WorkspaceHub({ id }: { id: string }) {
               {filteredSessions.length === 0 ? (
                 <p class="muted">Nenhuma sessão neste filtro.</p>
               ) : (
-                filteredSessions.map(({ thread, meta }) => (
-                  <SessionRow
-                    key={thread.rootId}
-                    thread={thread}
-                    meta={meta}
-                    onOpen={() => { openSession(thread.rootId); openWorkspaceHub(null); }}
-                    onPin={() => patchThreadMeta(thread.rootId, { pinned: !meta.pinned })}
-                    onArchive={() => patchThreadMeta(thread.rootId, { archived: !meta.archived })}
-                    onRemoveFromProject={() => patchThreadMeta(thread.rootId, { clearWorkspace: true })}
-                    onSplit={async () => {
-                      const seed = await splitThread(thread.rootId);
-                      if (seed && detail) {
-                        newSession(detail.workspace.repoPath ?? undefined, {
-                          workspaceId: id,
-                          baseRef: seed.suggestedBaseRef ?? detail.workspace.defaultBaseRef ?? undefined,
-                          initialPrompt: seed.summaryCheckpoint || undefined,
-                          defaultMode: detail.workspace.repoPath ? detail.workspace.defaultMode : 'chat',
-                        });
-                        openWorkspaceHub(null);
-                      }
-                    }}
-                  />
+                groups.map(group => (
+                  <div class="hub-sessions-group" key={group.id}>
+                    <h4>{group.title}</h4>
+                    {group.items.map(entry => {
+                      const { thread } = entry;
+                      const meta = metaOf.get(thread.rootId)!;
+                      return (
+                        <SessionRow
+                          key={thread.rootId}
+                          entry={entry}
+                          meta={meta}
+                          onOpen={() => { openSession(thread.rootId); openWorkspaceHub(null); }}
+                          onPin={() => patchThreadMeta(thread.rootId, { pinned: !meta.pinned })}
+                          onArchive={() => patchThreadMeta(thread.rootId, { archived: !meta.archived })}
+                          onRemoveFromProject={() => patchThreadMeta(thread.rootId, { clearWorkspace: true })}
+                          onSplit={async () => {
+                            const seed = await splitThread(thread.rootId);
+                            if (seed && detail) {
+                              newSession(detail.workspace.repoPath ?? undefined, {
+                                workspaceId: id,
+                                baseRef: seed.suggestedBaseRef ?? detail.workspace.defaultBaseRef ?? undefined,
+                                initialPrompt: seed.summaryCheckpoint || undefined,
+                                defaultMode: detail.workspace.repoPath ? detail.workspace.defaultMode : 'chat',
+                              });
+                              openWorkspaceHub(null);
+                            }
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
                 ))
               )}
             </div>

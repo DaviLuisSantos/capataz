@@ -105,6 +105,7 @@ public sealed class WorkspaceRecord
     public required int JobsSinceInstructionsUpdate { get; set; } = 0;
     public required string DefaultMode { get; set; } = Workspaces.WorkspaceModes.Code;
     public string? McpServersJson { get; set; }
+    public string? StarterPromptsJson { get; set; }
 }
 
 /// <summary>Context item attached to a workspace (repo_path or note).</summary>

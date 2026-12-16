@@ -12,6 +12,7 @@ import type { ActivityDetail, ActivityView, HistoryState, Pending } from './acti
 import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import { fromTurnMode, turnBody, type TurnMode } from './modes';
+import { ATTACH_LIMIT, canAttach, withAttachments, type Attachment } from './messageDocs';
 import {
   loadWorkspaces,
   loadThreadMeta,
@@ -41,6 +42,9 @@ export const BOARD_HASH = '#/quadro';
 /** The statistics or board screen is shown instead of the sessions. Read from the address at load, before anything rewrites it. */
 export const statsOpen = signal(location.hash === STATS_HASH);
 export const boardOpen = signal(location.hash === BOARD_HASH);
+export const PROJECTS_HASH = '#/projetos';
+/** The page with every project. */
+export const projectsOpen = signal(location.hash === PROJECTS_HASH);
 export const SETTINGS_HASH = '#/config';
 /** The settings screen is shown instead of the sessions. */
 export const settingsOpen = signal(isSettingsHash(location.hash));
@@ -84,11 +88,22 @@ effect(() => {
   // An older Desktop only knows `value`, and its light theme is called `light`.
   if (typeof window !== 'undefined') window.chrome?.webview?.postMessage({
     type: 'theme', value: a.theme === 'cal' ? 'light' : a.theme,
-    background: vars['--bg'], foreground: vars['--fg'], accent: vars['--run'], caption: vars['--bg-2'], dark: !light,
+    background: vars['--g1'], foreground: vars['--ink'], accent: vars['--run'], caption: vars['--g0'], dark: !light,
   });
 });
 
+export function openProjects() {
+  batch(() => {
+    statsOpen.value = false;
+    boardOpen.value = false;
+    settingsOpen.value = false;
+    workspaceHubId.value = null;
+    projectsOpen.value = true;
+  });
+}
+
 export function openStats() {
+  projectsOpen.value = false;
   boardOpen.value = false;
   settingsOpen.value = false;
   statsOpen.value = true;
@@ -96,6 +111,7 @@ export function openStats() {
 }
 
 export function openBoard() {
+  projectsOpen.value = false;
   statsOpen.value = false;
   settingsOpen.value = false;
   boardOpen.value = true;
@@ -108,6 +124,7 @@ export function openSettings(category?: SettingsCategoryId) {
     statsOpen.value = false;
     boardOpen.value = false;
     settingsOpen.value = true;
+    projectsOpen.value = false;
     workspaceHubId.value = null;
   });
 }
@@ -240,7 +257,7 @@ function noteTransition(j: JobSummary) {
   if (was !== false || !j.isTerminal) return;
   const rootId = threadOfJob.value.get(j.id)?.rootId ?? j.id;
   const hidden = typeof document !== 'undefined' && document.hidden;
-  const visibleFocus = !hidden && !statsOpen.value && !boardOpen.value && focused.value === rootId;
+  const visibleFocus = !hidden && !statsOpen.value && !boardOpen.value && !projectsOpen.value && focused.value === rootId;
   if (!visibleFocus) {
     const tone: 'ok' | 'warn' | 'bad' =
       j.status === 'failed' && !j.escalatedTo ? 'bad'
@@ -261,9 +278,13 @@ function noteTransition(j: JobSummary) {
   flushQueued(rootId, j);
 }
 
-/** Puts texts back in the draft of a thread: after what is already typed, each one apart by a blank line. */
-function returnToDraft(k: string, texts: string[]) {
-  setDraftText(k, [getDraftText(k), ...texts].filter((t) => t.trim()).join('\n\n'));
+/**
+ * Puts queued messages back in the draft of a thread: the texts after what is already typed, each one apart by a blank
+ * line, and their attachments with the ones already there.
+ */
+function returnToDraft(k: string, items: QueuedPrompt[]) {
+  setDraftText(k, [getDraftText(k), ...items.map((q) => q.text)].filter((t) => t.trim()).join('\n\n'));
+  setAttachments(k, [...getAttachments(k), ...items.flatMap((q) => q.attachments ?? [])]);
 }
 
 /**
@@ -281,7 +302,7 @@ async function flushQueued(rootId: string, fallback?: JobSummary): Promise<void>
   if (j.status === 'failed' && j.escalatedTo) return;
   if (!((j.status === 'completed' || j.status === 'planned') && canContinue(j))) {
     clearQueuedPrompts(rootId);
-    returnToDraft(rootId, queued.map((q) => q.text));
+    returnToDraft(rootId, queued);
     announce('As mensagens na fila voltaram para o rascunho porque o pedido anterior não foi concluído.');
     return;
   }
@@ -290,11 +311,11 @@ async function flushQueued(rootId: string, fallback?: JobSummary): Promise<void>
   removeQueuedPrompt(rootId, 0);
   setAutoSending(rootId, true);
   try {
-    await sendPrompt(rootId, first.text, first.mode, first.planOverride, first.workerOverride, first.review, first.options, true);
+    await sendPrompt(rootId, first.text, first.mode, first.planOverride, first.workerOverride, first.review, first.options, true, first.attachments);
   } catch (e) {
     const rest = queuedPrompts.value[rootId] ?? [];
     clearQueuedPrompts(rootId);
-    returnToDraft(rootId, [first.text, ...rest.map((q) => q.text)]);
+    returnToDraft(rootId, [first, ...rest]);
     const message = (e as Error).message;
     setPaneError(rootId, message);
     announce(message);
@@ -1097,6 +1118,7 @@ export function folderLock(k: string): string | null {
 }
 
 export function setLayoutMode(mode: LayoutMode) {
+  projectsOpen.value = false;
   statsOpen.value = false;
   boardOpen.value = false;
   settingsOpen.value = false;
@@ -1151,6 +1173,7 @@ export function openSession(key: string, side = false) {
   statsOpen.value = false;
   boardOpen.value = false;
   settingsOpen.value = false;
+  projectsOpen.value = false;
   workspaceHubId.value = null;
   markRead(key);
   if (maximizedPane.value && maximizedPane.value !== key) maximizedPane.value = null;
@@ -1170,7 +1193,7 @@ export function openSession(key: string, side = false) {
     const old = panes.value[i];
     panes.value = panes.value.map((k, n) => (n === i ? key : k));
     // A replaced draft with nothing typed has nothing to keep: drop its tab too.
-    if (old && isDraft(old) && old !== key && !getDraftText(old).trim()) {
+    if (old && isDraft(old) && old !== key && !getDraftText(old).trim() && !getAttachments(old).length) {
       tabs.value = tabs.value.filter((k) => k !== old);
       const { [old]: _, ...rest } = drafts.value;
       drafts.value = rest;
@@ -1192,7 +1215,7 @@ export function closePane(key: string) {
 export function closeTab(key: string) {
   const i = tabs.value.indexOf(key);
   tabs.value = tabs.value.filter((k) => k !== key);
-  if (isDraft(key)) { const { [key]: _, ...rest } = drafts.value; drafts.value = rest; }
+  if (isDraft(key)) { const { [key]: _, ...rest } = drafts.value; drafts.value = rest; setAttachments(key, []); }
   if (maximizedPane.value === key) maximizedPane.value = null;
   if (panes.value.includes(key)) {
     const at = panes.value.indexOf(key);
@@ -1223,6 +1246,11 @@ function replaceKey(from: string, to: string) {
   if (draftTexts.value[from] !== undefined) {
     const { [from]: txt, ...rest } = draftTexts.value;
     draftTexts.value = { ...rest, [to]: txt };
+  }
+  if (draftAttachments.value[from]) {
+    const moving = getAttachments(from);
+    setAttachments(from, []);
+    setAttachments(to, [...getAttachments(to), ...moving]);
   }
   if (queuedPrompts.value[from]) {
     const { [from]: q, ...rest } = queuedPrompts.value;
@@ -1271,7 +1299,9 @@ export async function restoreLayout() {
       const stats = statsOpen.value;
       const board = boardOpen.value;
       const settings = settingsOpen.value;
+      const projects = projectsOpen.value;
       newSession();
+      projectsOpen.value = projects;
       statsOpen.value = stats;
       boardOpen.value = board;
       settingsOpen.value = settings;
@@ -1327,8 +1357,57 @@ export const setDraftText = (k: string, text: string) => {
   draftTexts.value = { ...draftTexts.value, [k]: text };
 };
 
+// ---------------------------------------------------------------- attachments of the message being written
+/** `saved`: a copy was also kept in the project. */
+export interface DraftAttachment extends Attachment { saved?: boolean }
+export const draftAttachments = signal<Record<string, DraftAttachment[]>>({});
+export const getAttachments = (k: string): DraftAttachment[] => draftAttachments.value[k] ?? [];
+export function setAttachments(k: string, list: DraftAttachment[]) {
+  if (!list.length && !draftAttachments.value[k]) return;
+  const { [k]: _, ...rest } = draftAttachments.value;
+  draftAttachments.value = list.length ? { ...rest, [k]: list } : rest;
+}
+
+const sameAttachment = (a: Attachment, b: Attachment) => a.name === b.name && a.text === b.text;
+export const removeAttachment = (k: string, item: Attachment) =>
+  setAttachments(k, getAttachments(k).filter((a) => !sameAttachment(a, item)));
+export const markAttachmentSaved = (k: string, item: Attachment) =>
+  setAttachments(k, getAttachments(k).map((a) => (sameAttachment(a, item) ? { ...a, saved: true } : a)));
+
+/** Why these attachments cannot be sent together; null when they fit. */
+export function attachmentsProblem(list: readonly Attachment[]): string | null {
+  const total = list.reduce((n, a) => n + a.text.length, 0);
+  if (total <= ATTACH_LIMIT) return null;
+  return `Os anexos somam ${total.toLocaleString('pt-BR')} caracteres e o limite é ${ATTACH_LIMIT.toLocaleString('pt-BR')}. Remova algum antes de enviar.`;
+}
+
+/** Reads files into the attachments of a session. Returns why each refused file was left out. */
+export async function addAttachments(k: string, files: readonly { name: string; size: number; text(): Promise<string> }[]): Promise<string[]> {
+  const refused: string[] = [];
+  const limit = ATTACH_LIMIT.toLocaleString('pt-BR');
+  for (const file of files) {
+    // The type is checked before the file is read; a UTF-8 character takes up to 4 bytes.
+    const wrongType = canAttach(file.name, 'x');
+    if (wrongType) { refused.push(wrongType); continue; }
+    if (file.size > ATTACH_LIMIT * 4) { refused.push(`O arquivo passa do limite de ${limit} caracteres: ${file.name}`); continue; }
+    let text: string;
+    try { text = await file.text(); } catch { refused.push(`Não consegui ler o arquivo: ${file.name}`); continue; }
+    const why = canAttach(file.name, text);
+    if (why) { refused.push(why); continue; }
+    // Read again after the await: other files may have come in meanwhile.
+    const list = getAttachments(k);
+    const item = { name: file.name, text };
+    if (list.some((a) => sameAttachment(a, item))) continue;
+    if (attachmentsProblem([...list, item])) { refused.push(`Com ${file.name} os anexos passariam do limite de ${limit} caracteres.`); continue; }
+    setAttachments(k, [...list, item]);
+  }
+  return refused;
+}
+
 export interface QueuedPrompt {
   text: string;
+  /** Files sent along with the text; joined to it only when the message leaves. */
+  attachments?: DraftAttachment[];
   mode: ModeChoice;
   planOverride?: PlanChoice;
   workerOverride?: WorkerChoice;
@@ -1418,7 +1497,11 @@ export async function sendPrompt(
   review?: boolean,
   options?: RequestOptions,
   keepDraft = false,
+  attachments: readonly Attachment[] = [],
 ): Promise<string> {
+  const tooBig = attachmentsProblem(attachments);
+  if (tooBig) throw new Error(tooBig);
+  const prompt = withAttachments(text, [...attachments]);
   const draftAtStart = getDraftText(key);
   const thread = threadOfKey(key);
   const last = thread ? liveSummary(thread.last) : null;
@@ -1436,8 +1519,8 @@ export async function sendPrompt(
   // A race does not plan: it takes neither a plan nor "plan only".
   const race = folder && !read && opts.race && opts.race >= 2 && plan !== 'plan-only' && plan !== 'plan' ? opts.race : 0;
   const body: Record<string, unknown> = folder
-    ? { prompt: text, chat: false, ...turnBody(mode, plan, race) }
-    : { prompt: text, chat: true };
+    ? { prompt, chat: false, ...turnBody(mode, plan, race) }
+    : { prompt, chat: true };
   if (review) body.review = true;
   if (race) body.race = race;
   if (folder && !read && opts.reproTest) body.reproTest = true;
@@ -1470,6 +1553,8 @@ export async function sendPrompt(
     const workspaceId = draft?.workspaceId ?? null;
     if (folder) await useFolder(folder);
     if (workspaceId) body.workspaceId = workspaceId;
+    // Without this the server would fill in the folder of the project.
+    if (workspaceId && !folder) body.detachRepo = true;
     if (folder && draft?.baseRef) body.baseRef = draft.baseRef;
   }
   const s = await postJson<JobState>('/jobs', body);
@@ -1481,6 +1566,8 @@ export async function sendPrompt(
   patchJob(s.id, (d) => ({ ...d, j: s }));
   // The draft is cleared only if it is still what was sent: what the user typed meanwhile is kept.
   if (!keepDraft && getDraftText(key) === draftAtStart) setDraftText(key, '');
+  // Only what was sent leaves; a file attached meanwhile waits for the next message.
+  if (attachments.length) setAttachments(key, getAttachments(key).filter((a) => !attachments.some((sent) => sameAttachment(a, sent))));
   await refreshJobs();
   const root = threadOfJob.value.get(s.id)?.rootId ?? s.id;
   replaceKey(key, root);

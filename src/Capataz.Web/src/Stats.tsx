@@ -2,7 +2,8 @@ import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { getJson } from './api';
 import { dec2, dur, providerLabel, usd2, usd4, whenLong, workerFull } from './fmt';
-import { QuotaCards } from './Quotas';
+import { monthTitle } from './quotaHistory';
+import { hasNormal, QuotaCards } from './Quotas';
 import { budget, openSession,refreshHeader, loadExtra, threadOfJob } from './store';
 import type { AdvisorReport, StatsReport, Totals } from './types';
 import { Chip } from './ui';
@@ -307,12 +308,16 @@ function Budget() {
           )}
         </>
       ) : <p class="muted">Orçamento indisponível.</p>}
+      {hasNormal() && <p class="muted">O traço é o seu normal: a média no mesmo ponto da janela, nas últimas 4 janelas completas.</p>}
       <QuotaCards />
     </section>
   );
 }
 
+type StatsTab = 'now' | 'month';
+
 export function Stats() {
+  const [tab, setTab] = useState<StatsTab>('now');
   const [month, setMonth] = useState(currentMonth);
   const [version, setVersion] = useState(0);
   const query = periodQuery(month);
@@ -322,26 +327,55 @@ export function Stats() {
   // `/budget` and the quotas are the same signals the sidebar shows, polled by the store.
   useEffect(() => { refreshHeader(); }, [version]);
 
+  const tabs: { id: StatsTab; label: string }[] = [
+    { id: 'now', label: 'Cotas agora' },
+    { id: 'month', label: monthTitle(month, currentMonth()) },
+  ];
+  // Two tabs: either arrow goes to the other one.
+  const onTabKey = (e: KeyboardEvent) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const next = tab === 'now' ? 'month' : 'now';
+    setTab(next);
+    document.getElementById(`stats-tab-${next}`)?.focus();
+  };
+
   return (
     <main class="stats" aria-label="Estatísticas">
       <div class="stats-inner">
         <div class="stats-head">
           <h1>Estatísticas</h1>
-          <input type="month" class="field" aria-label="Mês (UTC)" value={month} max={currentMonth()}
-            onChange={(e) => { if (/^\d{4}-\d{2}$/.test(e.currentTarget.value)) setMonth(e.currentTarget.value); }} />
           <button type="button" class="btn" onClick={() => setVersion(version + 1)}>Atualizar</button>
         </div>
 
-        {stats.error ? <p class="warn-band" role="alert">Não consegui ler as estatísticas: {stats.error}</p>
-          : stats.data ? <Report r={stats.data} /> : <p class="muted" role="status">Carregando…</p>}
+        <div class="stats-tabs" role="tablist" aria-label="Estatísticas" onKeyDown={onTabKey}>
+          {tabs.map((t) => (
+            <button key={t.id} type="button" role="tab" id={`stats-tab-${t.id}`} aria-controls={`stats-panel-${t.id}`}
+              aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} onClick={() => setTab(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
 
-        <section>
-          <h2>Assessor</h2>
-          {advisor.error ? <p class="warn-band" role="alert">Não consegui ler o assessor: {advisor.error}</p>
-            : advisor.data ? <Advisor a={advisor.data} /> : <p class="muted" role="status">Carregando…</p>}
-        </section>
+        <div class="stats-panel" role="tabpanel" id="stats-panel-now" aria-labelledby="stats-tab-now" hidden={tab !== 'now'}>
+          <Budget />
+        </div>
 
-        <Budget />
+        <div class="stats-panel" role="tabpanel" id="stats-panel-month" aria-labelledby="stats-tab-month" hidden={tab !== 'month'}>
+          <div class="stats-head">
+            <input type="month" class="field" aria-label="Mês (UTC)" value={month} max={currentMonth()}
+              onChange={(e) => { if (/^\d{4}-\d{2}$/.test(e.currentTarget.value)) setMonth(e.currentTarget.value); }} />
+          </div>
+
+          {stats.error ? <p class="warn-band" role="alert">Não consegui ler as estatísticas: {stats.error}</p>
+            : stats.data ? <Report r={stats.data} /> : <p class="muted" role="status">Carregando…</p>}
+
+          <section>
+            <h2>Assessor</h2>
+            {advisor.error ? <p class="warn-band" role="alert">Não consegui ler o assessor: {advisor.error}</p>
+              : advisor.data ? <Advisor a={advisor.data} /> : <p class="muted" role="status">Carregando…</p>}
+          </section>
+        </div>
       </div>
     </main>
   );

@@ -3,7 +3,7 @@ import { statusOf } from './derive';
 import { baseName, norm } from './fmt';
 import {
   addToGrid, appearance, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, focused, isDiscarded, isMerged,
-  layoutMode, liveSummary, mergeJob, newSession, notifyEnabled, openBoard, openDiff, openPicker, openSession, openSettings, openStats,
+  layoutMode, liveSummary, mergeJob, newSession, notifyEnabled, openBoard, openDiff, openPicker, openProjects, openSession, openSettings, openStats,
   paletteOpen, projectList, resumeJob, setAppearance, setLayoutMode, sidebarCollapsed, threads, threadOfKey, toggleNotify, toggleSidebar,
   announce,
 } from './store';
@@ -14,6 +14,7 @@ import type { ThemeId } from './theme';
 import { SETTINGS_CATEGORIES } from './settings/meta';
 import { settingsHash } from './settings/route';
 import type { Tone } from './types';
+import { exportConversation } from './sidebar/SessionRow';
 import { Dot, Icon } from './ui';
 import { workspaces, openWorkspaceHub, splitThread, openCreateWorkspaceModal, threadDisplayTitle } from './workspaces';
 
@@ -66,6 +67,11 @@ function PaletteModal() {
       id: 'act:add-proj', group: 'Ações', label: 'Adicionar projeto…',
       search: 'adicionar projeto pasta repositorio folder',
       run: () => { close(); openPicker(newSession); },
+    },
+    {
+      id: 'act:projects', group: 'Ações', label: 'Abrir Projetos', meta: '#/projetos',
+      search: 'projetos todos pastas arquivados workspaces',
+      run: () => { close(); openProjects(); },
     },
     {
       id: 'act:board', group: 'Ações', label: 'Abrir Quadro de sessões', meta: '#/quadro',
@@ -231,6 +237,16 @@ function PaletteModal() {
         },
       });
     }
+  }
+
+  if (curThread) {
+    // Kept next to the other actions of the focused session, ahead of the general ones.
+    const at = actions.findIndex((a) => a.group !== 'Sessão focada');
+    actions.splice(at < 0 ? actions.length : at, 0, {
+      id: 'cur:export', group: 'Sessão focada', label: 'Exportar conversa (.md)',
+      search: 'exportar conversa baixar markdown md',
+      run: () => { close(); void exportConversation(curThread); },
+    });
   }
 
   const att = attentionMap.value;

@@ -14,7 +14,8 @@ import {
   uploadWorkspaceFile,
 } from './workspaces';
 import { enhanceMarkdown, markdownHtml } from './markdown';
-import { announce, getPaneOptions, inspectorWidth, setPaneOptions } from './store';
+import { announce, getPaneOptions, setPaneOptions } from './store';
+import { SwitchControl } from './SettingsControls';
 import { Chip, Icon } from './ui';
 import type {
   ContextKind,
@@ -65,10 +66,9 @@ function MarkdownView({ text }: { text: string }) {
   return <div class="md ctx-markdown" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-export function ProjectContextDrawer({ workspaceId, paneKey, onClose }: {
+export function ProjectContextDrawer({ workspaceId, paneKey }: {
   workspaceId: string;
   paneKey: string;
-  onClose: () => void;
 }) {
   const [budget, setBudget] = useState<WorkspaceContextBudget | null>(null);
   const [detail, setDetail] = useState<WorkspaceDetail | null>(null);
@@ -88,6 +88,8 @@ export function ProjectContextDrawer({ workspaceId, paneKey, onClose }: {
   const [adding, setAdding] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const flash = (kind: 'ok' | 'bad', text: string) => {
     setNotice({ kind, text });
@@ -297,36 +299,34 @@ export function ProjectContextDrawer({ workspaceId, paneKey, onClose }: {
   };
 
   return (
-    <aside class="ctx-drawer" aria-label="Contexto do projeto"
-      style={{ width: `${inspectorWidth.value}px`, flex: 'none', minWidth: 0 }}>
-      <div class="ctx-head">
-        <strong>Contexto do projeto</strong>
-        {ws && <span class="muted" title={ws.name}>{ws.name}</span>}
-        <span class="grow" />
-        <button type="button" class="icon-btn" title="Fechar contexto" aria-label="Fechar contexto" onClick={onClose}>
-          <Icon name="close" />
-        </button>
-      </div>
-
+    <aside class="ctx-drawer" aria-label="Contexto do projeto">
       {notice && <div class={`ctx-notice ${notice.kind}`} role={notice.kind === 'bad' ? 'alert' : 'status'}>{notice.text}</div>}
 
       <section class="ctx-section" aria-label="Capacidade do contexto">
-        <div class="ctx-budget-meta">
-          <span class="mono">{totalChars.toLocaleString()} / {budgetChars.toLocaleString()} chars ({pct}%)</span>
-          {instructionsTruncated && <Chip tone="warn">Instruções truncadas</Chip>}
-          {anyTruncated && <Chip tone="warn">Arquivo cortado</Chip>}
-          {anyOverflow && <Chip tone="bad">Item em overflow</Chip>}
-          {anyMissing && <Chip tone="bad">Item ausente</Chip>}
-          {pending != null && <Chip tone="warn">Proposta pendente</Chip>}
+        <div class="ctx-head">
+          <span title={ws?.name}>Contexto de {ws?.name ?? 'projeto'}</span>
+          <span class="grow" />
+          <span class="muted" title={`${pct}% da capacidade`}>
+            {totalChars.toLocaleString('pt-BR')} de {budgetChars.toLocaleString('pt-BR')} caracteres
+          </span>
         </div>
         <div class="bar ctx-budget-bar">
           <div class={`bar-fill${fillClass}`} style={{ width: `${Math.min(100, pct)}%` }} />
         </div>
+        {(instructionsTruncated || anyTruncated || anyOverflow || anyMissing || pending != null) && (
+          <div class="ctx-budget-meta">
+            {instructionsTruncated && <Chip tone="warn">Instruções truncadas</Chip>}
+            {anyTruncated && <Chip tone="warn">Arquivo cortado</Chip>}
+            {anyOverflow && <Chip tone="bad">Item em overflow</Chip>}
+            {anyMissing && <Chip tone="bad">Item ausente</Chip>}
+            {pending != null && <Chip tone="warn">Proposta pendente</Chip>}
+          </div>
+        )}
         {loading && <p class="muted">Carregando contexto…</p>}
       </section>
 
       <section class="ctx-section" aria-label="Instruções do projeto">
-        <h4>Instruções do projeto{instructionsChars > 0 ? ` (${instructionsChars.toLocaleString()} chars)` : ''}</h4>
+        <h4>Instruções{instructionsChars > 0 ? ` (${instructionsChars.toLocaleString('pt-BR')} caracteres)` : ''}</h4>
         {pending != null && (
           <div class="ctx-pending">
             <strong>Proposta pendente</strong>
@@ -376,45 +376,19 @@ export function ProjectContextDrawer({ workspaceId, paneKey, onClose }: {
         )}
       </section>
 
-      <section class="ctx-section" aria-label="Conhecimento do projeto">
+      <section class={`ctx-section${dragOver ? ' ctx-drop over' : ''}`} aria-label="Conhecimento do projeto"
+        style={dragOver ? { alignItems: 'stretch' } : undefined}
+        onDragOver={(e: DragEvent) => { e.preventDefault(); setDragOver(true); }}
+        onDragLeave={(e: DragEvent) => {
+          if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) setDragOver(false);
+        }}
+        onDrop={(e: DragEvent) => {
+          e.preventDefault();
+          setDragOver(false);
+          const files = e.dataTransfer?.files;
+          if (files?.length) void uploadFiles(files);
+        }}>
         <h4>Conhecimento ({rows.length} {rows.length === 1 ? 'item' : 'itens'})</h4>
-
-        <div class="ctx-section">
-          <select class="field" value={newKind} onChange={(e) => setNewKind(e.currentTarget.value as ContextKind)}>
-            <option value="note">Nota livre (note)</option>
-            <option value="repo_path">Caminho do repositório (repo_path)</option>
-          </select>
-          <input class="field" placeholder="Rótulo (ex: Spec da API, src/routes.ts)" value={newLabel}
-            onInput={(e) => setNewLabel(e.currentTarget.value)} />
-          <textarea class="field ctx-textarea" rows={3}
-            placeholder={newKind === 'repo_path' ? 'Caminho relativo no repo (ex: src/routes.ts)' : 'Conteúdo da nota (Markdown)'}
-            value={newValue} onInput={(e) => setNewValue(e.currentTarget.value)} />
-          <div>
-            <button type="button" class="btn btn-sm btn-primary" disabled={adding || !newLabel.trim() || !newValue.trim()}
-              onClick={() => void addItem()}>
-              {adding ? 'Adicionando…' : 'Nova nota'}
-            </button>
-          </div>
-        </div>
-
-        <div class={`ctx-drop${dragOver ? ' over' : ''}`}
-          onDragOver={(e: DragEvent) => { e.preventDefault(); setDragOver(true); }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={(e: DragEvent) => {
-            e.preventDefault();
-            setDragOver(false);
-            const files = e.dataTransfer?.files;
-            if (files?.length) void uploadFiles(files);
-          }}>
-          <span>{uploading ? 'Enviando…' : 'Arraste arquivos de texto para adicionar como referência externa ao projeto.'}</span>
-          <input type="file" multiple disabled={uploading}
-            accept=".md,.txt,.json,.yaml,.yml,.csv,.xml,.sql,.cs,.ts,.tsx,.js,.jsx,.py,.java,.go,.rs,.mdx"
-            onChange={(e) => {
-              const files = e.currentTarget.files;
-              if (files?.length) void uploadFiles(files);
-              e.currentTarget.value = '';
-            }} />
-        </div>
 
         {sortedRows.length === 0 ? (
           <p class="muted">Nenhum item de conhecimento.</p>
@@ -494,6 +468,43 @@ export function ProjectContextDrawer({ workspaceId, paneKey, onClose }: {
             );
           })
         )}
+        <div class="ctx-actions ctx-mcp-actions">
+          <button type="button" class="btn btn-sm" aria-expanded={showForm} onClick={() => setShowForm(!showForm)}>
+            Nova nota
+          </button>
+          <button type="button" class="btn btn-sm" disabled={uploading} onClick={() => fileInput.current?.click()}
+            title="Também é possível arrastar arquivos de texto para esta seção">
+            {uploading ? 'Enviando…' : 'Incluir arquivo'}
+          </button>
+          <input ref={fileInput} type="file" multiple hidden
+            accept=".md,.txt,.json,.yaml,.yml,.csv,.xml,.sql,.cs,.ts,.tsx,.js,.jsx,.py,.java,.go,.rs,.mdx"
+            onChange={(e) => {
+              const files = e.currentTarget.files;
+              if (files?.length) void uploadFiles(files);
+              e.currentTarget.value = '';
+            }} />
+        </div>
+
+        {showForm && (
+          <div class="ctx-section">
+            <select class="field" aria-label="Tipo do item" value={newKind}
+              onChange={(e) => setNewKind(e.currentTarget.value as ContextKind)}>
+              <option value="note">Nota livre (note)</option>
+              <option value="repo_path">Caminho do repositório (repo_path)</option>
+            </select>
+            <input class="field" placeholder="Rótulo (ex: Spec da API, src/routes.ts)" value={newLabel}
+              onInput={(e) => setNewLabel(e.currentTarget.value)} />
+            <textarea class="field ctx-textarea" rows={3}
+              placeholder={newKind === 'repo_path' ? 'Caminho relativo no repo (ex: src/routes.ts)' : 'Conteúdo da nota (Markdown)'}
+              value={newValue} onInput={(e) => setNewValue(e.currentTarget.value)} />
+            <div>
+              <button type="button" class="btn btn-sm btn-primary" disabled={adding || !newLabel.trim() || !newValue.trim()}
+                onClick={() => void addItem()}>
+                {adding ? 'Adicionando…' : 'Adicionar'}
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       <section class="ctx-section" aria-label="Servidores MCP desta sessão">
@@ -507,11 +518,13 @@ export function ProjectContextDrawer({ workspaceId, paneKey, onClose }: {
           <p class="muted">Nenhum servidor MCP configurado no projeto.</p>
         ) : (
           allMcps.map((name) => (
-            <label key={name} class="ctx-mcp-item">
-              <input type="checkbox" checked={isMcpChecked(name)} onChange={() => toggleMcp(name)} />
-              <span>{name}</span>
-              {catalogType.get(name) && <span class="muted mono">{catalogType.get(name)}</span>}
-            </label>
+            <div key={name} class="ctx-mcp-item">
+              <span class="mono">{name}</span>
+              <span class="grow" />
+              <span class="muted">{projectMcps.includes(name) ? catalogType.get(name) ?? 'do projeto' : 'desligado no projeto'}</span>
+              <SwitchControl id={`ctx-mcp-${paneKey}-${name}`} label={`MCP ${name}`} value={isMcpChecked(name)}
+                disabled={false} onChange={() => toggleMcp(name)} />
+            </div>
           ))
         )}
         <div class="ctx-actions ctx-mcp-actions">
@@ -521,7 +534,7 @@ export function ProjectContextDrawer({ workspaceId, paneKey, onClose }: {
             </button>
           )}
           <button type="button" class="btn btn-sm" onClick={() => openWorkspaceHub(workspaceId)}>
-            Abrir configurações no Hub
+            Abrir o projeto
           </button>
         </div>
       </section>

@@ -213,6 +213,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(sp => new UsageMeters(
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Usage, sp.GetRequiredService<DataPaths>().Root,
             sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<QuotaHistory>();
         services.AddSingleton(sp =>
         {
             var openRouter = sp.GetService<IOpenRouterClient>() as OpenRouterClient;
@@ -223,7 +224,7 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<AntigravityUsageReader>(), sp.GetRequiredService<IFreeQuotaTracker>(),
                 sp.GetRequiredService<IBudgetGuard>(), sp.GetRequiredService<UsageMeters>(),
                 async ct => openRouter is null ? null : await openRouter.GetKeyUsageAsync(ct).ConfigureAwait(false),
-                deepSeek.AmountsAsync, sp.GetRequiredService<TimeProvider>());
+                deepSeek.AmountsAsync, sp.GetRequiredService<TimeProvider>(), history: sp.GetRequiredService<QuotaHistory>());
         });
         services.AddSingleton<IWorker>(sp =>
             new DshWorker(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, sp.GetRequiredService<TimeProvider>(),

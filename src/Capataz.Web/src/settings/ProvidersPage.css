@@ -1,6 +1,6 @@
 /* Provider list. The whole row expands or collapses the item; the switch sits above that hit area. */
 .set-prov-page { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
-.set-prov-item + .set-prov-item { border-top: 1px solid var(--line); }
+.set-prov-item + .set-prov-item { border-top: 1px solid var(--ln); }
 .set-prov-heading { margin: 0; min-width: 0; font: inherit; }
 .set-row.set-prov-row {
   position: relative; display: grid;
@@ -10,24 +10,24 @@
 .set-prov-open {
   width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
   padding: 11px 0; border: none; background: none;
-  font: inherit; color: var(--fg); text-align: left; cursor: pointer;
+  font: inherit; color: var(--ink); text-align: left; cursor: pointer;
 }
 .set-prov-open::after {
   content: ''; position: absolute; inset: 0 -8px; border-radius: var(--r-sm);
 }
 .set-prov-open:focus-visible { outline: none; }
-.set-prov-open:focus-visible::after { outline: 2px solid var(--purple); outline-offset: -2px; }
+.set-prov-open:focus-visible::after { outline: 2px solid var(--run); outline-offset: -2px; }
 
 .set-prov-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.set-prov-name { font-size: calc(var(--k, 1) * 13px); font-weight: 500; color: var(--fg); }
-.set-prov-kind { font-size: calc(var(--k, 1) * 12px); color: var(--muted); }
+.set-prov-name { font-size: calc(var(--k, 1) * 13px); font-weight: 500; color: var(--ink); }
+.set-prov-kind { font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
 
 .set-prov-meta {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px;
-  min-width: 0; max-width: 100%; font-size: calc(var(--k, 1) * 12px); color: var(--muted);
+  min-width: 0; max-width: 100%; font-size: calc(var(--k, 1) * 12px); color: var(--i3);
 }
-.set-prov-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--fg-2); }
-.set-prov-state.off { color: var(--muted); }
+.set-prov-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--i2); }
+.set-prov-state.off { color: var(--i3); }
 .set-prov-state .set-dot { width: 7px; height: 7px; }
 .set-prov-model {
   min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -38,19 +38,19 @@
 }
 .set-prov-meter {
   display: block; width: 44px; height: 4px; overflow: hidden;
-  border-radius: 999px; background: var(--line);
+  border-radius: 999px; background: var(--ln);
 }
-.set-prov-meter > span { display: block; height: 100%; background: var(--purple); }
-.set-prov-quota.high .set-prov-meter > span { background: var(--orange); }
+.set-prov-meter > span { display: block; height: 100%; background: var(--run); }
+.set-prov-quota.high .set-prov-meter > span { background: var(--vezt); }
 
 .set-prov-switch { position: relative; z-index: 1; display: flex; justify-content: flex-end; }
 .set-prov-arrow {
-  display: flex; justify-content: center; color: var(--muted);
+  display: flex; justify-content: center; color: var(--i3);
   pointer-events: none; transition: color 120ms ease;
 }
 .set-prov-row:hover .set-prov-arrow,
-.set-prov-row:focus-within .set-prov-arrow { color: var(--fg); }
-.set-prov-row.is-off .set-prov-name { color: var(--fg-2); }
+.set-prov-row:focus-within .set-prov-arrow { color: var(--ink); }
+.set-prov-row.is-off .set-prov-name { color: var(--i2); }
 
 /* The groups of an expanded item are sections of its row, not cards inside the card. */
 .set-prov-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 0 0 12px 14px; }
@@ -65,20 +65,20 @@
   position: absolute; z-index: 20; top: calc(100% + 4px); right: 0;
   width: 280px; max-width: calc(100vw - 48px); max-height: 60vh; overflow-y: auto;
   box-sizing: border-box; margin: 0; padding: 6px; list-style: none;
-  background: var(--bg-elevated); border: 1px solid var(--line-2); border-radius: var(--r-md);
+  background: var(--g3); border: 1px solid var(--fio); border-radius: var(--r-md);
 }
 .set-prov-add-item {
   width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px;
   border: none; border-radius: var(--r-sm); background: none;
-  font: inherit; color: var(--fg); text-align: left; cursor: pointer;
+  font: inherit; color: var(--ink); text-align: left; cursor: pointer;
 }
-.set-prov-add-item:not(:disabled):hover { background: var(--line); }
-.set-prov-add-item:focus-visible { outline: 2px solid var(--purple); outline-offset: -2px; }
+.set-prov-add-item:not(:disabled):hover { background: var(--ln); }
+.set-prov-add-item:focus-visible { outline: 2px solid var(--run); outline-offset: -2px; }
 .set-prov-add-item:disabled { opacity: .6; cursor: default; }
-.set-prov-add-hint { font-size: calc(var(--k, 1) * 12px); color: var(--orange); }
+.set-prov-add-hint { font-size: calc(var(--k, 1) * 12px); color: var(--vezt); }
 
 .set-prov-key code {
-  font-family: var(--fm); font-size: calc(var(--k, 1) * 12px); color: var(--fg-2); overflow-wrap: anywhere;
+  font-family: var(--fm); font-size: calc(var(--k, 1) * 12px); color: var(--i2); overflow-wrap: anywhere;
 }
 
 @media (max-width: 760px) {

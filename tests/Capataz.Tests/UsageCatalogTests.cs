@@ -83,10 +83,12 @@ public class UsageCatalogTests
             Worker(name);
         }
 
+        public QuotaHistory? History { get; set; }
+
         public UsageCatalog Build() => new(
             Options, Workers, Claude, Codex, Agy, FreeQuota, Budget,
             new UsageMeters(Options.Usage, Path.GetTempPath(), new FixedTime()),
-            OpenRouterKey, DeepSeek, new FixedTime(), name => Environment.GetValueOrDefault(name));
+            OpenRouterKey, DeepSeek, new FixedTime(), name => Environment.GetValueOrDefault(name), History);
 
         public Task<IReadOnlyList<UsageEntry>> GetAsync() => Build().GetAsync(CancellationToken.None);
 
@@ -453,6 +455,53 @@ public class UsageCatalogTests
         Assert.Equal(["claude", "codex", "agy", "gemini", "openrouter", "deepseek", "money"], entries.Select(e => e.Id));
         Assert.All(entries.Where(e => e.Id is "claude" or "agy" or "money"), e => Assert.NotNull(e.Error));
         Assert.DoesNotContain(entries, e => e.Error?.Contains("boom", StringComparison.Ordinal) == true);
+    }
+
+    private static QuotaEventStore WeeklyHistory()
+    {
+        var store = new QuotaEventStore();
+        for (var back = 1; back <= 2; back++)
+        {
+            var reset = Now.AddDays(2 - 7 * back);
+            store.Add("claude", reset.AddDays(-2), new QuotaWindowRead("week", null, back * 10, reset));
+        }
+        return store;
+    }
+
+    [Fact]
+    public async Task NormalPercent_IsComputedInTheBackground_WithoutHoldingTheList()
+    {
+        var release = new TaskCompletionSource();
+        var store = WeeklyHistory();
+        store.Hold = release.Task;
+        var rig = new Rig { History = new QuotaHistory(store, new FixedTime()) };
+        rig.Claude.Status = Status(new ClaudeUsageWindow("week", null, 40, Now.AddDays(2), "Dec 18"));
+        var catalog = rig.Build();
+
+        var first = (await catalog.GetAsync(CancellationToken.None)).Single(e => e.Id == "claude");
+        Assert.Null(first.Windows.Single().NormalPercent);
+
+        release.SetResult();
+        var later = await UntilAsync(catalog, "claude", e => e.Windows.Single().NormalPercent is not null);
+        Assert.Equal(15, later.Windows.Single().NormalPercent);
+    }
+
+    [Fact]
+    public async Task NormalPercent_DatabaseFailure_LeavesTheListIntact()
+    {
+        var store = WeeklyHistory();
+        store.Failure = new InvalidOperationException("boom");
+        var rig = new Rig { History = new QuotaHistory(store, new FixedTime()) };
+        rig.Claude.Status = Status(new ClaudeUsageWindow("week", null, 40, Now.AddDays(2), "Dec 18"));
+        var catalog = rig.Build();
+
+        await catalog.GetAsync(CancellationToken.None);
+        await Task.Delay(100);
+        var claude = (await catalog.GetAsync(CancellationToken.None)).Single(e => e.Id == "claude");
+
+        Assert.Equal(40, claude.Windows.Single().UsedPercent);
+        Assert.Null(claude.Windows.Single().NormalPercent);
+        Assert.Null(claude.Error);
     }
 
     private static FreeQuotaSnapshot Snapshot(string provider, string? model, int used, int? limit, bool exhausted = false) =>

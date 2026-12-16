@@ -298,6 +298,8 @@ export interface UsageWindow {
   detail?: string | null;
   /** May be drawn as an arc. */
   ring: boolean;
+  /** Average usage at this point of past windows; absent or null without enough history. */
+  normalPercent?: number | null;
 }
 
 export interface UsageAmount {
@@ -543,6 +545,12 @@ export interface McpServerCatalogItem {
   command?: string | null;
 }
 
+/** A ready-made request offered on the empty screen of a project. */
+export interface WorkspaceStarterPrompt {
+  title: string;
+  prompt: string;
+}
+
 export interface Workspace {
   id: string;
   name: string;
@@ -570,6 +578,7 @@ export interface Workspace {
   jobsSinceInstructionsUpdate?: number | null;
   defaultMode?: WorkspaceMode;
   mcpServers?: string[] | null;
+  starterPrompts?: WorkspaceStarterPrompt[] | null;
 }
 
 export interface WorkspaceSummary {
@@ -649,6 +658,8 @@ export interface WorkspaceUpsert {
   instructionsMode?: InstructionsMode | string | null;
   defaultMode?: WorkspaceMode | null;
   mcpServers?: string[] | null;
+  /** Absent or null keeps what is stored; an empty list clears it. */
+  starterPrompts?: WorkspaceStarterPrompt[] | null;
 }
 
 export interface InstructionsRefreshResult {

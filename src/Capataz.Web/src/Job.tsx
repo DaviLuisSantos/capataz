@@ -1,18 +1,23 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { callText, mcpCallInfo } from './activity';
-import { mergeText } from './derive';
+import { mergeText, parseDiff } from './derive';
 import { clip, dur, modelEffortLabel, plural, routeFor, stepLimited, upstreamLabel, usd4, whenLong, workerChain, workerShort } from './fmt';
 import {
-  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, isDiscarded, jobData, mergeJob, resumeJob, syncJobBase,
+  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, fetchDiff, isDiscarded, jobData, mergeJob, resumeJob, syncJobBase,
+  threadOfJob,
 } from './store';
+import { zen } from './shell';
+import { lastDelivered } from './panel/DiffTab';
 import { threadRows } from './threadRows';
 import type { JobBaseSyncResult, JobState, JobSummary, MergeResponse, PlanChoice, SubtaskState } from './types';
 import { Elapsed, Icon } from './ui';
 import { Timeline } from './Timeline';
 import { ActivityPanel } from './job/Activity';
-import { Answer } from './job/Answer';
+import { Answer, FileRefContext } from './job/Answer';
 import { FinalCard } from './job/Final';
+import { InlineDiff } from './job/InlineDiff';
+import { MessageActions } from './job/MessageActions';
 import { Thread, threadVisible } from './job/Thread';
 
 interface JobBlockProps {
@@ -88,9 +93,26 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
     if (id) setActivityOpen(true);
   };
 
+  const delivered = (job: JobState) => job.status === 'completed' && !!job.integrationBranch && !job.question && !job.noChanges
+    && !isDiscarded(job.id);
+
   // An edit opens the diff at its file, once there is a diff to open.
-  const openFile = (job: JobState) => (job.status === 'completed' && !!job.integrationBranch && !job.question && !job.noChanges && !isDiscarded(job.id)
-    ? (file: string) => onDiff(job.id, file) : undefined);
+  const openFile = (job: JobState) => (delivered(job) ? (file: string) => onDiff(job.id, file) : undefined);
+
+  // A file cited in an answer: this delivery, or else the conversation's last one.
+  const openRef = async (path: string) => {
+    const id = j && delivered(j) ? j.id : lastDelivered(threadOfJob.value.get(sum.id) ?? null)?.id;
+    if (!id) return false;
+    const norm = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '');
+    const want = norm(path);
+    const names = parseDiff(await fetchDiff(id)).map((f) => f.name);
+    // The answer may cite a full path or only the end of one; two candidates are no answer.
+    const near = names.filter((n) => n.endsWith(`/${want}`) || want.endsWith(`/${n}`));
+    const name = names.find((n) => n === want) ?? (near.length === 1 ? near[0] : undefined);
+    if (!name) return false;
+    onDiff(id, name);
+    return true;
+  };
 
   const events = d?.events ?? [];
   const rows = j ? threadRows(j, events).filter(threadVisible) : [];
@@ -124,7 +146,15 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
           subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} onOpenFile={openFile(job)}
           chatMode={opts.chat === true} />
       )}
+      {opts.activity !== false && zen.value && delivered(job) && (
+        <InlineDiff key={job.id} jobId={job.id} auto={isLast} onOpen={(file) => onDiff(job.id, file)} />
+      )}
     </Thread>
+  );
+
+  // Redo, compare, keep and edit; empty while the request runs.
+  const actions = (job: JobState, copy?: boolean) => (
+    <MessageActions sum={sum} job={job} copy={copy} onDiff={(id) => onDiff(id)} onError={onError} />
   );
 
   // One turn for a question or a chat, live or done: the answer streams and stays in the same place.
@@ -202,11 +232,11 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
           </div>
         )}
         {text ? (
-          <Answer text={text} live={!done} footerExtra={detailsButton} />
+          <Answer text={text} live={!done} footerExtra={<>{actions(job)}{detailsButton}</>} />
         ) : (
           <>
             <div class="card-meta">{done ? 'O worker não deixou uma resposta final.' : 'Pensando…'}</div>
-            {detailsButton && <div class="answer-actions">{detailsButton}</div>}
+            {(done || detailsButton) && <div class="answer-actions">{actions(job, true)}{detailsButton}</div>}
           </>
         )}
         {detailsOpen && hasProcessDetails && (
@@ -217,6 +247,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
   };
 
   return (
+    <FileRefContext.Provider value={openRef}>
     <section class="msg" id={`job-${sum.id}`} aria-label={`Pedido: ${clip(sum.prompt, 60)}`}>
       {replanned ? (
         <div class="sys-note">Replanejado com o lead depois da falha</div>
@@ -228,29 +259,40 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
       )}
       {!j ? <div class="sys-note">carregando…</div>
         : isAnswerTurn ? renderAnswerTurn(j)
-          : thread(j, rows, {
-            end: (
-              <FinalCard j={j} merge={merge} sync={sync} executing={executing} discardErr={discardErr}
-                showTestOutput={!rows.some((r) => r.id === 'tests')}
-                onDiff={() => onDiff(j.id)}
-                onSync={doSync}
-                onExecutePlan={doExecute}
-                onAdjustPlan={onAdjustPlan}
-                onMerge={() => dialog.value = {
-                  text: `Juntar ${j.integrationBranch ?? 'a branch de integração'} na branch atual do seu repositório com git merge --no-ff? É a única ação do Capataz que altera a sua branch.`,
-                  okLabel: 'Fazer merge', onOk: doMerge,
-                }}
-                onDiscard={() => dialog.value = {
-                  text: 'Apagar as branches deste pedido? Isso não mexe na sua branch.', okLabel: 'Apagar', danger: true,
-                  onOk: async () => { setDiscardErr(''); try { await discardJob(j.id); } catch (e) { setDiscardErr((e as Error).message); } },
-                }}
-                onCancel={() => cancelJob(j.id).catch(fail)}
-                onResume={() => resumeJob(j.id).catch(fail)}
-                onRetryWithPlan={onRetryWithPlan ? () => onRetryWithPlan(j.prompt, 'plan') : undefined}
-                onEditPrompt={onEditPrompt ? () => onEditPrompt(j.prompt) : undefined}
-              />
-            ),
-          })}
+          : (
+            <>
+              {thread(j, rows, {
+                end: (
+                  <FinalCard j={j} merge={merge} sync={sync} executing={executing} discardErr={discardErr}
+                    showTestOutput={!rows.some((r) => r.id === 'tests')}
+                    onDiff={() => onDiff(j.id)}
+                    onSync={doSync}
+                    onExecutePlan={doExecute}
+                    onAdjustPlan={onAdjustPlan}
+                    onMerge={() => dialog.value = {
+                      text: `Juntar ${j.integrationBranch ?? 'a branch de integração'} na branch atual do seu repositório com git merge --no-ff? É a única ação do Capataz que altera a sua branch.`,
+                      okLabel: 'Fazer merge', onOk: doMerge,
+                    }}
+                    onDiscard={() => dialog.value = {
+                      text: 'Apagar as branches deste pedido? Isso não mexe na sua branch.', okLabel: 'Apagar', danger: true,
+                      onOk: async () => { setDiscardErr(''); try { await discardJob(j.id); } catch (e) { setDiscardErr((e as Error).message); } },
+                    }}
+                    onCancel={() => cancelJob(j.id).catch(fail)}
+                    onResume={() => resumeJob(j.id).catch(fail)}
+                    onRetryWithPlan={onRetryWithPlan ? () => onRetryWithPlan(j.prompt, 'plan') : undefined}
+                    onEditPrompt={onEditPrompt ? () => onEditPrompt(j.prompt) : undefined}
+                  />
+                ),
+              })}
+              {j.isTerminal && (
+                // A failed or cancelled question shows its partial answer with a copy button already.
+                <div class="answer-actions msg-actions">
+                  {actions(j, !(j.question && j.answer && (j.status === 'failed' || j.status === 'cancelled')))}
+                </div>
+              )}
+            </>
+          )}
     </section>
+    </FileRefContext.Provider>
   );
 }

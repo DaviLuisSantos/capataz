@@ -1,53 +1,53 @@
 /* Shared layout of the settings screen. Theme variables only, so the three themes keep working. */
-.set-shell { flex: 1; min-width: 0; min-height: 0; display: flex; background: var(--bg); color: var(--fg); }
+.set-shell { flex: 1; min-width: 0; min-height: 0; display: flex; background: var(--g1); color: var(--ink); }
 .set-main { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
 .set-page {
   width: 100%; max-width: 760px; margin: 0 auto; padding: 24px 18px 96px;
   display: flex; flex-direction: column; gap: 20px; box-sizing: border-box;
 }
 .set-head { display: flex; flex-direction: column; gap: 4px; }
-.set-head h1, .set-head h2 { margin: 0; font-size: calc(var(--k, 1) * 18px); font-weight: 600; color: var(--fg); }
-.set-head p { margin: 0; font-size: calc(var(--k, 1) * 12px); color: var(--muted); }
+.set-head h1, .set-head h2 { margin: 0; font-size: calc(var(--k, 1) * 18px); font-weight: 600; color: var(--ink); }
+.set-head p { margin: 0; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
 
 .set-card {
-  background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--g0); border: 1px solid var(--ln); border-radius: var(--r-md);
   padding: 4px 14px; min-width: 0;
 }
 .set-card-title {
-  margin: 0; padding: 10px 0 6px; font-size: calc(var(--k, 1) * 13px); font-weight: 600; color: var(--fg-2);
+  margin: 0; padding: 10px 0 6px; font-size: calc(var(--k, 1) * 13px); font-weight: 600; color: var(--i2);
 }
 
 .set-row {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 10px 0; min-width: 0; border-top: 1px solid var(--line);
+  padding: 10px 0; min-width: 0; border-top: 1px solid var(--ln);
 }
 .set-row:first-child { border-top: none; }
-.set-row:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; border-radius: var(--r-sm); }
+.set-row:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; border-radius: var(--r-sm); }
 .set-row-text {
   flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;
-  font-size: calc(var(--k, 1) * 13px); color: var(--fg);
+  font-size: calc(var(--k, 1) * 13px); color: var(--ink);
 }
-.set-row-text p, .set-row-text small { margin: 0; font-size: calc(var(--k, 1) * 12px); color: var(--muted); }
+.set-row-text p, .set-row-text small { margin: 0; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
 .set-row-control {
   flex: 0 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
 }
 
 .set-more {
   display: flex; align-items: center; gap: 6px; width: 100%; padding: 10px 0;
-  background: none; border: none; border-top: 1px solid var(--line);
-  font: inherit; font-size: calc(var(--k, 1) * 12px); color: var(--muted); text-align: left; cursor: pointer;
+  background: none; border: none; border-top: 1px solid var(--ln);
+  font: inherit; font-size: calc(var(--k, 1) * 12px); color: var(--i3); text-align: left; cursor: pointer;
   transition: color 120ms ease;
 }
-.set-more:hover { color: var(--fg); }
-.set-more:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; border-radius: var(--r-sm); }
+.set-more:hover { color: var(--ink); }
+.set-more:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; border-radius: var(--r-sm); }
 
 .set-dot {
   display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--line-2);
+  background: var(--fio);
 }
-.set-dot.ok { background: var(--green); }
-.set-dot.warn { background: var(--orange); }
-.set-dot.off { background: var(--line-2); }
+.set-dot.ok { background: var(--ok); }
+.set-dot.warn { background: var(--vezt); }
+.set-dot.off { background: var(--fio); }
 
 @media (max-width: 760px) {
   .set-row { flex-direction: column; align-items: stretch; gap: 8px; }

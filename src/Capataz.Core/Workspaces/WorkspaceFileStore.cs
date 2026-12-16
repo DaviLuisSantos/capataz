@@ -1,8 +1,15 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Capataz.Core;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workspaces;
+
+public enum WorkspaceFileUpdateStatus { Updated, NotFound, HashMismatch }
+
+/// <summary>Outcome of an edit; <c>Hash</c> is set only when the file was written.</summary>
+public sealed record WorkspaceFileUpdate(WorkspaceFileUpdateStatus Status, string? Hash = null);
 
 /// <summary>
 /// Stores uploaded text files for a workspace in <DataDirectory>/workspace-files/{workspaceId}/.
@@ -19,6 +26,13 @@ public sealed class WorkspaceFileStore(
     };
 
     private static readonly Regex InvalidChars = new(@"[<>:""/\\|?*\x00-\x1F]", RegexOptions.Compiled);
+
+    // Serializes edits and deletes, so the hash check and the replace happen as one step.
+    private readonly SemaphoreSlim _writeGate = new(1, 1);
+
+    /// <summary>SHA-256 (lowercase hex) of the UTF-8 bytes of the text.</summary>
+    public static string HashText(string text) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
     public async Task<string> SaveTextFileAsync(string workspaceId, string fileName, string content, CancellationToken ct = default)
     {
@@ -87,13 +101,82 @@ public sealed class WorkspaceFileStore(
         return await File.ReadAllTextAsync(filePath, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Replaces the content of an existing file when <paramref name="expectedHash"/> still matches it. The new text goes
+    /// to a temporary file that is then moved over the original, so an interrupted write never leaves a partial file.
+    /// </summary>
+    public async Task<WorkspaceFileUpdate> UpdateTextFileAsync(
+        string workspaceId, string storedName, string content, string expectedHash, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(expectedHash);
+
+        var filePath = ResolveFilePath(workspaceId, storedName);
+        var opts = options.Value.Workspaces;
+
+        // Reading strips a leading BOM; drop it here too so the returned hash matches the next read.
+        if (content.StartsWith('\uFEFF'))
+            content = content[1..];
+
+        var contentBytes = Encoding.UTF8.GetBytes(content);
+        if (contentBytes.Length > opts.MaxUploadedFileBytes)
+        {
+            throw new ArgumentException($"File size {contentBytes.Length} bytes exceeds maximum {opts.MaxUploadedFileBytes} bytes", nameof(content));
+        }
+
+        await _writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var file = new FileInfo(filePath);
+            if (!file.Exists)
+                return new WorkspaceFileUpdate(WorkspaceFileUpdateStatus.NotFound);
+
+            var current = await File.ReadAllTextAsync(filePath, ct).ConfigureAwait(false);
+            if (!string.Equals(HashText(current), expectedHash, StringComparison.OrdinalIgnoreCase))
+                return new WorkspaceFileUpdate(WorkspaceFileUpdateStatus.HashMismatch);
+
+            // The file being replaced does not count twice; shrinking is always allowed.
+            var totalSize = file.Directory!.EnumerateFiles().Sum(f => f.Length) - file.Length;
+            if (contentBytes.Length > file.Length && totalSize + contentBytes.Length > opts.MaxWorkspaceFilesBytes)
+            {
+                throw new ArgumentException($"Total workspace files would exceed maximum {opts.MaxWorkspaceFilesBytes} bytes", nameof(content));
+            }
+
+            var tempPath = $"{filePath}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                await File.WriteAllBytesAsync(tempPath, contentBytes, ct).ConfigureAwait(false);
+                File.Move(tempPath, filePath, overwrite: true);
+            }
+            finally
+            {
+                // No-op after a successful move.
+                File.Delete(tempPath);
+            }
+
+            return new WorkspaceFileUpdate(WorkspaceFileUpdateStatus.Updated, HashText(content));
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
+    }
+
     public void DeleteFile(string workspaceId, string storedName)
     {
         var filePath = ResolveFilePath(workspaceId, storedName);
 
-        if (File.Exists(filePath))
+        _writeGate.Wait();
+        try
         {
-            File.Delete(filePath);
+            if (File.Exists(filePath))
+            {
+                File.Delete(filePath);
+            }
+        }
+        finally
+        {
+            _writeGate.Release();
         }
 
         // Clean up empty directory

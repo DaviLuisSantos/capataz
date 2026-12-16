@@ -2,52 +2,52 @@
 .set-nav {
   flex: none; width: 224px; min-height: 0; box-sizing: border-box;
   display: flex; flex-direction: column; gap: 12px; padding: 12px 10px;
-  background: var(--bg-2); border-right: 1px solid var(--line);
+  background: var(--g0); border-right: 1px solid var(--ln);
 }
 
 .set-nav-top { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .set-nav-back {
   align-self: flex-start; padding: 6px 8px; border: none; border-radius: var(--r-sm);
-  background: none; font-size: calc(var(--k, 1) * 13px); color: var(--muted);
+  background: none; font-size: calc(var(--k, 1) * 13px); color: var(--i3);
 }
-.set-nav-back:hover { background: var(--bg); color: var(--fg); }
+.set-nav-back:hover { background: var(--g1); color: var(--ink); }
 
 .set-nav-search {
   display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 8px;
-  background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--muted);
+  background: var(--g1); border: 1px solid var(--ln); border-radius: var(--r-sm); color: var(--i3);
 }
-.set-nav-search:focus-within { outline: 2px solid var(--purple); outline-offset: 1px; }
+.set-nav-search:focus-within { outline: 2px solid var(--run); outline-offset: 1px; }
 .set-nav-search svg { flex: none; }
 .set-nav-search input {
   flex: 1; width: 100%; min-width: 0; padding: 7px 0; border: none; background: none;
-  font-size: calc(var(--k, 1) * 13px); color: var(--fg);
+  font-size: calc(var(--k, 1) * 13px); color: var(--ink);
 }
 .set-nav-search input:focus-visible { outline: none; }
-.set-nav-search input::placeholder { color: var(--muted); }
+.set-nav-search input::placeholder { color: var(--i3); }
 
 .set-nav-scroll {
   flex: 1; min-height: 0; min-width: 0; overflow-y: auto;
   display: flex; flex-direction: column; gap: 12px; padding: 2px;
 }
 .set-nav-list, .set-nav-filters { display: flex; flex-direction: column; gap: 2px; }
-.set-nav-filters { padding-top: 12px; border-top: 1px solid var(--line); }
+.set-nav-filters { padding-top: 12px; border-top: 1px solid var(--ln); }
 
 .set-nav-item {
   display: flex; align-items: center; gap: 9px; box-sizing: border-box; padding: 7px 8px;
   border: none; border-radius: var(--r-sm); background: none;
-  font-size: calc(var(--k, 1) * 13px); color: var(--fg-2); text-align: left; text-decoration: none; cursor: pointer;
+  font-size: calc(var(--k, 1) * 13px); color: var(--i2); text-align: left; text-decoration: none; cursor: pointer;
 }
-.set-nav-item:hover { background: var(--bg); color: var(--fg); text-decoration: none; }
+.set-nav-item:hover { background: var(--g1); color: var(--ink); text-decoration: none; }
 .set-nav-item[aria-current], .set-nav-item[aria-pressed="true"] {
-  background: var(--bg); color: var(--fg); box-shadow: inset 0 0 0 1px var(--line);
+  background: var(--g1); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ln);
 }
-.set-nav-item svg { flex: none; color: var(--muted); }
-.set-nav-item[aria-current] svg, .set-nav-item[aria-pressed="true"] svg { color: var(--purple); }
+.set-nav-item svg { flex: none; color: var(--i3); }
+.set-nav-item[aria-current] svg, .set-nav-item[aria-pressed="true"] svg { color: var(--run); }
 .set-nav-label { flex: 1; min-width: 0; }
 
 .set-nav-count {
   flex: none; min-width: 18px; box-sizing: border-box; padding: 1px 5px; border-radius: var(--r-lg);
-  background: var(--purple); color: var(--on-accent);
+  background: var(--run); color: var(--on-accent);
   font-size: calc(var(--k, 1) * 11px); font-weight: 600; font-variant-numeric: tabular-nums; text-align: center;
 }
 .set-nav-sr {
@@ -60,7 +60,7 @@
   .set-shell { flex-direction: column; }
   .set-nav {
     width: auto; gap: 8px; padding: 8px;
-    border-right: none; border-bottom: 1px solid var(--line);
+    border-right: none; border-bottom: 1px solid var(--ln);
   }
   .set-nav-top { flex-direction: row; align-items: center; }
   .set-nav-back { align-self: center; flex: none; }
@@ -70,7 +70,7 @@
     overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
   }
   .set-nav-list, .set-nav-filters { flex: none; flex-direction: row; }
-  .set-nav-filters { padding-top: 0; padding-left: 8px; border-top: none; border-left: 1px solid var(--line); }
+  .set-nav-filters { padding-top: 0; padding-left: 8px; border-top: none; border-left: 1px solid var(--ln); }
   .set-nav-item { flex: none; white-space: nowrap; }
   .set-nav-label { flex: none; }
 }

@@ -1,7 +1,7 @@
 /* ---------- telas estreitas ---------- */
 @media (max-width: 960px) {
   .app, .app.side-collapsed { grid-template-columns: 0 0 minmax(0, 1fr); }
-  .app.side-collapsed .side { padding: 18px 12px 12px; border-right: 1px solid var(--bg-3); opacity: 1; pointer-events: auto; visibility: visible; }
+  .app.side-collapsed .side { padding: 18px 12px 12px; border-right: 1px solid var(--g0); opacity: 1; pointer-events: auto; visibility: visible; }
   .side { position: fixed; inset: 0 auto 0 0; width: var(--side-w); max-width: 86vw; z-index: 30; transform: translateX(-102%); transition: transform .16s; }
   .side.open { transform: none; box-shadow: var(--sh); }
   .scrim { display: block; position: fixed; inset: 0; background: rgb(0 0 0 / .45); z-index: 20; }
@@ -14,9 +14,9 @@
 }
 @media (prefers-reduced-motion: reduce) { .app, .side { transition: none; } }
 @container pane (max-width: 640px) {
-  .decisions-drawer, .ctx-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; box-shadow: var(--sh); }
+  .ctx-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; box-shadow: var(--sh); }
   .insp-resizer { display: none; }
-  .pane-body:has(.decisions-drawer) .pane-scroll, .pane-body:has(.ctx-drawer) .pane-scroll { flex: 1 1 0; }
+  .pane-body:has(.ctx-drawer) .pane-scroll { flex: 1 1 0; }
 }
 
 
@@ -48,7 +48,7 @@
   .picker-foot kbd { display: none; }
 }
 @container pane (max-width: 520px) {
-  .decisions-drawer, .ctx-drawer { width: 100%; min-width: 0; max-width: none; }
+  .ctx-drawer { width: 100%; min-width: 0; max-width: none; }
 }
 
 /* ---------- touch: 44px targets ---------- */

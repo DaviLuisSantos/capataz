@@ -3,8 +3,8 @@ import { QuotaRings } from './Quotas';
 import { groupSessions } from './sessionList';
 import { setListMode } from './shell';
 import {
-  BOARD_HASH, SETTINGS_HASH, STATS_HASH, attentionMap, boardOpen, health, liveSummary, newSession, openSettings,
-  paletteOpen, settingsOpen, sidebarCollapsed, statsOpen, threads, toggleSidebar,
+  BOARD_HASH, PROJECTS_HASH, SETTINGS_HASH, STATS_HASH, attentionMap, boardOpen, health, liveSummary, newSession, openSettings,
+  paletteOpen, projectsOpen, settingsOpen, sidebarCollapsed, statsOpen, threads, toggleSidebar,
 } from './store';
 import { Icon } from './ui';
 import { threadMetaMap } from './workspaces';
@@ -26,8 +26,8 @@ function Logo() {
   );
 }
 
-const openList = (mode: 'state' | 'project') => {
-  setListMode(mode);
+const openStateList = () => {
+  setListMode('state');
   if (sidebarCollapsed.value) toggleSidebar();
 };
 
@@ -55,22 +55,22 @@ export function Rail() {
       {(turn > 0 || running > 0) && <hr />}
       {turn > 0 && (
         <button type="button" class="rail-btn rail-count turn" title={`Sua vez: ${plural(turn, 'sessão', 'sessões')}`}
-          aria-label={`Sua vez: ${plural(turn, 'sessão', 'sessões')}. Abrir a lista`} onClick={() => openList('state')}>
+          aria-label={`Sua vez: ${plural(turn, 'sessão', 'sessões')}. Abrir a lista`} onClick={openStateList}>
           <Icon name="move" size={14} /><span aria-hidden="true">{turn}</span>
         </button>
       )}
       {running > 0 && (
         <button type="button" class="rail-btn rail-count run" title={`Rodando: ${plural(running, 'sessão', 'sessões')}`}
-          aria-label={`Rodando: ${plural(running, 'sessão', 'sessões')}. Abrir a lista`} onClick={() => openList('state')}>
+          aria-label={`Rodando: ${plural(running, 'sessão', 'sessões')}. Abrir a lista`} onClick={openStateList}>
           <SpinIcon size={14} /><span aria-hidden="true">{running}</span>
         </button>
       )}
       <span class="rail-gap" />
       <QuotaRings compact />
       <hr />
-      <button type="button" class="rail-btn" title="Projetos" aria-label="Projetos: abrir a lista por projeto" onClick={() => openList('project')}>
+      <a class={link(projectsOpen.value)} href={PROJECTS_HASH} title="Projetos" aria-label="Projetos" aria-current={projectsOpen.value ? 'page' : undefined}>
         <Icon name="folder" size={17} />
-      </button>
+      </a>
       <a class={link(boardOpen.value)} href={BOARD_HASH} title="Quadro" aria-label="Quadro" aria-current={boardOpen.value ? 'page' : undefined}>
         <Icon name="board" size={17} />
       </a>

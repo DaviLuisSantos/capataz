@@ -11,30 +11,32 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--bg-3); color: var(--fg); font: calc(var(--k) * 14px)/1.45 var(--fi); -webkit-font-smoothing: antialiased; }
+body { background: var(--g0); color: var(--ink); font: calc(var(--k) * 14px)/1.45 var(--fi); -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
-:focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; }
+:focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
 h1, .set-card-title { font-family: var(--ft); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* The page-level announcer sits after the full-height app: pinned, so it does not make the page scroll. */
+#announce { top: 0; left: 0; }
 .mono { font-family: var(--fm); font-variant-numeric: tabular-nums; }
-* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-.muted { color: var(--muted); }
+* { scrollbar-width: thin; scrollbar-color: var(--ln) transparent; }
+.muted { color: var(--i3); }
 .grow { flex: 1; }
-.accent { color: var(--purple); }
-code { font-family: var(--fm); background: var(--bg-3); padding: 1px 5px; border-radius: var(--r-sm); }
-kbd { font-family: var(--fm); font-size: calc(var(--k, 1) * 10px); color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 1px 5px; }
+.accent { color: var(--run); }
+code { font-family: var(--fm); background: var(--g0); padding: 1px 5px; border-radius: var(--r-sm); }
+kbd { font-family: var(--fm); font-size: calc(var(--k, 1) * 10px); color: var(--i3); border: 1px solid var(--ln); border-radius: var(--r-sm); padding: 1px 5px; }
 
 /* tons */
-.t-ok { color: var(--green); } .t-run { color: var(--cyan); } .t-bad { color: var(--red); }
-.t-warn { color: var(--orange); } .t-info { color: var(--purple); } .t-muted { color: var(--muted); }
-.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--line-2); }
-.dot.t-ok { background: var(--green); } .dot.t-run { background: var(--cyan); } .dot.t-bad { background: var(--red); }
-.dot.t-warn { background: var(--orange); } .dot.t-info { background: var(--purple); } .dot.t-muted { background: var(--line-2); }
+.t-ok { color: var(--ok); } .t-run { color: var(--run); } .t-bad { color: var(--bad); }
+.t-warn { color: var(--vezt); } .t-info { color: var(--run); } .t-muted { color: var(--i3); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--fio); }
+.dot.t-ok { background: var(--ok); } .dot.t-run { background: var(--run); } .dot.t-bad { background: var(--bad); }
+.dot.t-warn { background: var(--vezt); } .dot.t-info { background: var(--run); } .dot.t-muted { background: var(--fio); }
 .dot.t-run { animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .dot.t-run, .pulse { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .dot.t-run { animation: none; } }
 
 /* ---------- estrutura ---------- */
 .app { display: grid; grid-template-columns: var(--side-w) 5px minmax(0, 1fr); height: 100vh; overflow: hidden; transition: grid-template-columns .15s ease; }
@@ -47,7 +49,7 @@ kbd { font-family: var(--fm); font-size: calc(var(--k, 1) * 10px); color: var(--
 .app.resizing .side, .composer.resizing { transition: none; }
 .side-resizer { grid-column: 2; grid-row: 1; cursor: col-resize; position: relative; touch-action: none; z-index: 5; }
 .side-resizer::after { content: ''; position: absolute; inset: 0 1px; border-radius: var(--r-sm); background: transparent; transition: background .12s; }
-.side-resizer:hover::after, .side-resizer:active::after { background: var(--purple); }
+.side-resizer:hover::after, .side-resizer:active::after { background: var(--run); }
 .app.side-collapsed .side { padding-left: 0; padding-right: 0; border-right: 0; opacity: 0; pointer-events: none; visibility: hidden; }
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 

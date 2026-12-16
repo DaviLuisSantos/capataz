@@ -17,6 +17,11 @@ describe('deriveTheme', () => {
     });
   }
 
+  it('no longer emits the dropped color aliases', () => {
+    const { vars } = deriveTheme(PRESETS[0].colors);
+    for (const old of ['--bg', '--bg-2', '--bg-3', '--fg', '--muted', '--purple', '--line', '--fg-2', '--cyan', '--green', '--orange', '--red']) expect(vars).not.toHaveProperty(old);
+  });
+
   it('detects light themes', () => {
     expect(deriveTheme(PRESETS[1].colors).light).toBe(true);
     expect(deriveTheme(PRESETS[0].colors).light).toBe(false);

@@ -267,6 +267,9 @@ namespace Capataz.Core.Persistence.Migrations
                     b.Property<string>("RepoPath")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("StarterPromptsJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("TestCommand")
                         .HasColumnType("TEXT");
 

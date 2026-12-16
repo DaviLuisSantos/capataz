@@ -7,7 +7,8 @@ namespace Capataz.Core.Budget;
 
 /// <summary>
 /// The usage of every provider and meter, in the order it is listed. It never waits for a network or process read:
-/// subscription readers are peeked, API balances are read in the background, and only the local event store is awaited.
+/// subscription readers are peeked, API balances and the usual usage of each window are read in the background, and only
+/// the budget in the local event store is awaited.
 /// A source that fails comes out as an entry with <see cref="UsageEntry.Error"/>; its messages are built here and carry
 /// no key, URL or response body.
 /// </summary>
@@ -15,6 +16,7 @@ public sealed class UsageCatalog
 {
     private static readonly TimeSpan DeepSeekCacheFor = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan OpenRouterCacheFor = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan NormalCacheFor = TimeSpan.FromMinutes(5);
 
     // Built by hand: the server runs with invariant globalization, which has no pt-BR culture.
     private static readonly NumberFormatInfo PtBr = new()
@@ -47,6 +49,10 @@ public sealed class UsageCatalog
     private readonly Func<string, string?> _environment;
     private readonly LazyReading<Reading<KeySpendDto>> _openRouterKey;
     private readonly LazyReading<Reading<IReadOnlyList<UsageAmount>>> _deepSeek;
+    private readonly QuotaHistory? _history;
+    private readonly Dictionary<(string Source, string Kind, string Scope), (DateTimeOffset ResetsAt, LazyReading<Normal> Reading)> _normals = [];
+
+    private sealed record Normal(double? Percent);
 
     /// <summary>The last value of a background read, and the message of the last one when it failed.</summary>
     private sealed record Reading<T>(T? Value, DateTimeOffset? FetchedAt, string? Error) where T : class;
@@ -57,8 +63,9 @@ public sealed class UsageCatalog
         IFreeQuotaTracker freeQuota, IBudgetGuard budget, UsageMeters meters,
         Func<CancellationToken, Task<KeySpendDto?>> openRouterKey,
         Func<CancellationToken, Task<IReadOnlyList<UsageAmount>?>> deepSeekAmounts,
-        TimeProvider time, Func<string, string?>? environment = null)
+        TimeProvider time, Func<string, string?>? environment = null, QuotaHistory? history = null)
     {
+        _history = history;
         _options = options;
         _workers = workers;
         _claude = claude;
@@ -155,7 +162,8 @@ public sealed class UsageCatalog
             .ThenBy(w => w.Scope is null ? 0 : 1)
             .Select(w => new UsageWindow(
                 w.Scope is { Length: > 0 } scope ? $"{WindowLabel(w.Kind)} ({scope})" : WindowLabel(w.Kind),
-                w.UsedPercent, w.ResetsAt, w.ResetsAt is null ? w.ResetsText : null, Ring: w.Scope is null))
+                w.UsedPercent, w.ResetsAt, w.ResetsAt is null ? w.ResetsText : null, Ring: w.Scope is null,
+                NormalPercent: NormalPercent("claude", w)))
             .ToList();
         return Subscription(Empty("claude", "Claude", "Claude", "claude", "subscription"), status, windows, "claude", workers);
     }
@@ -167,9 +175,29 @@ public sealed class UsageCatalog
             .OrderBy(w => w.Kind == "secondary" ? 0 : 1)
             .Select(w => new UsageWindow(
                 !string.IsNullOrWhiteSpace(w.ResetsText) ? w.ResetsText : w.Kind == "primary" ? "Principal" : "Secundária",
-                w.UsedPercent, w.ResetsAt))
+                w.UsedPercent, w.ResetsAt, NormalPercent: NormalPercent("codex", w)))
             .ToList();
         return Subscription(Empty("codex", "Codex", "Codex", "codex", "subscription"), status, windows, "codex", workers);
+    }
+
+    /// <summary>The cached value, computed in the background: null until the first computation of this window ends.</summary>
+    private double? NormalPercent(string source, ClaudeUsageWindow window)
+    {
+        if (_history is not { } history || window.ResetsAt is not { } resetsAt)
+            return null;
+
+        var key = (source, window.Kind, window.Scope ?? "");
+        LazyReading<Normal> reading;
+        lock (_normals)
+        {
+            // A new window starts over, so the value of the previous one is never shown for it.
+            if (!_normals.TryGetValue(key, out var cached) || (resetsAt - cached.ResetsAt).Duration() > TimeSpan.FromMinutes(15))
+                _normals[key] = cached = (resetsAt, new LazyReading<Normal>(_time, NormalCacheFor, async ct =>
+                    new Normal(await history.NormalAsync(source, window.Kind, window.Scope, resetsAt, ct).ConfigureAwait(false))));
+            reading = cached.Reading;
+        }
+
+        return reading.Peek()?.Percent;
     }
 
     private UsageEntry Subscription(
@@ -218,7 +246,7 @@ public sealed class UsageCatalog
                 .Where(w => (w.Scope ?? "") == scope)
                 .OrderBy(w => w.Kind == "week" ? 0 : 1)
                 .Select(w => new UsageWindow(WindowLabel(w.Kind), w.UsedPercent, w.ResetsAt,
-                    w.ResetsAt is null ? w.ResetsText : null))
+                    w.ResetsAt is null ? w.ResetsText : null, NormalPercent: NormalPercent(source, w)))
                 .ToList();
             var mine = users.Where(w => InScope(w.QuotaScope, scope, scopes)).Select(w => w.Name).ToList();
             return Empty("agy-" + Slug(scope), $"Antigravity · {scope}", gemini ? "agy Gem" : "agy 3P",

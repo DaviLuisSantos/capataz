@@ -3,10 +3,12 @@ import { clip, dur, plural, tokensLabel, upstreamLabel, usd4, workerShort } from
 import {
   CMDS, activeProject, checkPending, checkRemote, drafts, ensureProject, isDraft, jobData, liveSummary, openPicker, pendingFolderChange, projectInfo, projectList,
   openProjectCommands, sessionFolder, setSessionFolder, workers, type QueuedPrompt,
+  addAttachments, attachmentsProblem, getAttachments, markAttachmentSaved, removeAttachment, type DraftAttachment,
 } from './store';
+import { ATTACH_EXT } from './messageDocs';
 import { parseInput, sessionCommands } from './commands';
 import { TURN_MODES, toTurnMode, type TurnMode } from './modes';
-import { workspaces, threadMetaMap, openWorkspaceHub } from './workspaces';
+import { workspaces, threadMetaMap, openWorkspaceHub, uploadWorkspaceFile } from './workspaces';
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
 import { Icon, MenuPill, startPointerResize } from './ui';
 
@@ -58,6 +60,13 @@ export function Composer({
   const [moreOpen, setMoreOpen] = useState(false);
   const [manualH, setManualH] = useState<number | null>(null);
   const [customModel, setCustomModel] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [dropping, setDropping] = useState(false);
+  const [refused, setRefused] = useState<string[]>([]);
+  const [saving, setSaving] = useState<DraftAttachment | null>(null);
+  const attachments = getAttachments(k);
+  const tooBig = attachmentsProblem(attachments);
+  useEffect(() => { setRefused([]); setDropping(false); }, [k]);
 
   const draft = isDraft(k) ? drafts.value[k] : null;
   // The folder decides, consistently with Pane and sendPrompt: without one the session is a conversation (chat).
@@ -98,6 +107,34 @@ export function Composer({
     onSubmit('/' + c.name);
   };
 
+  const attach = async (files: File[]) => {
+    if (!files.length) return;
+    setRefused([]);
+    setRefused(await addAttachments(k, files));
+    ta.current?.focus();
+  };
+
+  const onPaste = (e: ClipboardEvent) => {
+    const data = e.clipboardData;
+    // Text copied from an editor or a sheet may bring a picture of itself along: the text wins.
+    if (!data?.files.length || data.getData('text/plain')) return;
+    e.preventDefault();
+    attach(Array.from(data.files));
+  };
+
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+  const onDragOver = (e: DragEvent) => { if (hasFiles(e)) { e.preventDefault(); setDropping(true); } };
+  const onDragLeave = (e: DragEvent) => { if (!boxRef.current?.contains(e.relatedTarget as Node | null)) setDropping(false); };
+  const onDrop = (e: DragEvent) => {
+    if (!hasFiles(e) || !e.dataTransfer) return;
+    e.preventDefault();
+    setDropping(false);
+    const { files, folder } = droppedFiles(e.dataTransfer);
+    // A folder goes on to the document listener (desktop.ts), which opens it as a project.
+    if (!folder) e.stopPropagation();
+    attach(files);
+  };
+
   const onKey = (e: KeyboardEvent) => {
     if (open) {
       if (e.key === 'ArrowDown') { e.preventDefault(); setIdx((cur + 1) % items.length); return; }
@@ -115,6 +152,15 @@ export function Composer({
   const info = projectInfo(projectPath);
   const wsId = thread ? threadMetaMap.value[thread.rootId]?.workspaceId ?? null : draft?.workspaceId ?? null;
   const workspace = wsId ? workspaces.value.find((w) => w.workspace.id === wsId)?.workspace ?? null : null;
+  const saveTo = wsId ?? thread?.last.workspaceId ?? null;
+  const saveInProject = async (a: DraftAttachment) => {
+    if (!saveTo) return;
+    setSaving(a); setRefused([]);
+    const created = await uploadWorkspaceFile(saveTo, a.name, a.text);
+    setSaving(null);
+    if (created) markAttachmentSaved(k, a);
+    else setRefused([`Não consegui guardar ${a.name} no projeto.`]);
+  };
 
   // Checked when the folder is chosen and when the text gets focus; sending never waits for it.
   const [remote, setRemote] = useState<{ path: string; behind: RemoteBehind | null } | null>(null);
@@ -220,7 +266,7 @@ export function Composer({
       {queued.map((q, i) => (
         <div class="queue-band" role="status" key={i}>
           <Icon name="clock" size={13} />
-          <span class="queue-text">Na fila ({i + 1}/{queued.length}) para enviar ao terminar: <b>{clip(q.text, 80)}</b></span>
+          <span class="queue-text">Na fila ({i + 1}/{queued.length}) para enviar ao terminar: <b>{clip(q.text, 80)}</b>{q.attachments ? ` · ${plural(q.attachments.length, 'anexo', 'anexos')}` : ''}</span>
           {onEditQueued && <button type="button" class="link-btn" onClick={() => onEditQueued(i)}>Editar</button>}
           {onClearQueued && <button type="button" class="link-btn t-bad" onClick={() => onClearQueued(i)}>Cancelar</button>}
         </div>
@@ -232,16 +278,63 @@ export function Composer({
           <button type="button" class="link-btn" title="Voltar ao modo auto" onClick={() => { onTurn('auto'); ta.current?.focus(); }}>Soltar</button>
         </div>
       )}
-      <div class="composer" ref={boxRef}>
+      {refused.length > 0 && (
+        <div class="warn-band composer-warn" role="alert">
+          <Icon name="alert" size={13} />
+          <span class="composer-warn-text">{refused.map((why) => <div key={why}>{why}</div>)}</span>
+          <button type="button" class="link-btn" onClick={() => setRefused([])}>Fechar</button>
+        </div>
+      )}
+      {tooBig && (
+        <div class="warn-band composer-warn" role="alert">
+          <Icon name="alert" size={13} />
+          <span class="composer-warn-text">{tooBig}</span>
+        </div>
+      )}
+      <div class={`composer${dropping ? ' dropping' : ''}`} ref={boxRef}
+        onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
         <div class="composer-resizer" role="separator" aria-orientation="horizontal" aria-label="Redimensionar caixa de texto"
           title="Arraste para redimensionar a caixa de texto · duplo-clique restaura o tamanho automático"
           onPointerDown={onComposerResize} />
+        {attachments.length > 0 && (
+          <ul class="attach-list" aria-label="Anexos">
+            {attachments.map((a, i) => (
+              <li class="attach-tag" key={`${i}-${a.name}`}>
+                <FileIcon />
+                <span class="attach-name" title={a.name}>{a.name}</span>
+                <span class="attach-size">{sizeLabel(a.text.length)}</span>
+                {a.saved
+                  ? <span class="attach-saved"><Icon name="check" size={11} /> guardado no projeto</span>
+                  : saveTo && (
+                    <button type="button" class="link-btn" disabled={!!saving} onClick={() => saveInProject(a)}>
+                      {saving === a ? 'guardando…' : 'guardar no projeto'}
+                    </button>
+                  )}
+                <button type="button" class="attach-remove" title="Remover anexo" aria-label={`Remover ${a.name}`}
+                  onClick={() => { removeAttachment(k, a); ta.current?.focus(); }}>
+                  <Icon name="close" size={11} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <label class="sr-only" for={`ta-${k}`}>Pedido</label>
         <textarea id={`ta-${k}`} ref={ta} rows={1} value={value} placeholder={placeholder} spellcheck={false}
-          aria-expanded={open} onKeyDown={onKey} onFocus={() => askRemote(true)}
+          aria-expanded={open} onKeyDown={onKey} onFocus={() => askRemote(true)} onPaste={onPaste}
           onInput={(e) => { setSlashOff(false); setIdx(0); onValue(e.currentTarget.value); }} />
         <div class="composer-row">
           <div class="composer-controls">
+          <button type="button" class="pill select attach-add" title="Anexar arquivos de texto (ou cole, ou arraste para a caixa)"
+            aria-label="Anexar arquivos" onClick={() => fileInput.current?.click()}>
+            <Icon name="plus" size={14} />
+          </button>
+          <input ref={fileInput} type="file" multiple hidden accept={ATTACH_EXT.join(',')}
+            onChange={(e) => {
+              const files = Array.from(e.currentTarget.files ?? []);
+              // Cleared so that picking the same file again fires the change.
+              e.currentTarget.value = '';
+              attach(files);
+            }} />
           {thread ? (() => {
             // The folder is changed at the top of the session; here it only shows which one the next message uses.
             const change = pendingFolderChange(k) !== undefined;
@@ -388,6 +481,23 @@ export function Composer({
   );
 }
 
+/** The files of a drop, and whether a folder came with them (folders are not attachments). */
+function droppedFiles(data: DataTransfer): { files: File[]; folder: boolean } {
+  const files: File[] = [];
+  let folder = false;
+  for (const item of Array.from(data.items)) {
+    if (item.kind !== 'file') continue;
+    if (item.webkitGetAsEntry?.()?.isDirectory) { folder = true; continue; }
+    const file = item.getAsFile();
+    if (file) files.push(file);
+  }
+  return { files, folder };
+}
+
+const sizeLabel = (chars: number) => chars < 1000
+  ? plural(chars, 'caractere', 'caracteres')
+  : `${(chars / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil caracteres`;
+
 /** A pill-shaped selector; highlighted when the choice is not "auto". */
 function Choice<T extends string>({ label, title, value, options, onChange, className }: {
   label: string; title: string; value: T; options: readonly (readonly [T, string, string?])[]; onChange: (v: T) => void; className?: string;
@@ -397,6 +507,15 @@ function Choice<T extends string>({ label, title, value, options, onChange, clas
       className={[value !== 'auto' ? 'on' : '', className ?? ''].filter(Boolean).join(' ') || undefined}
       options={options.map(([v, text, hint]) => ({ value: v, label: text, hint }))}
       onChange={onChange} />
+  );
+}
+
+function FileIcon() {
+  return (
+    <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 3H6v18h12V7zM14 3v4h4M9 12h6M9 16h6" />
+    </svg>
   );
 }
 

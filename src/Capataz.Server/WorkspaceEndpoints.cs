@@ -37,6 +37,7 @@ public static class WorkspaceEndpoints
         ws.MapPost("/{id}/instructions/revert", RevertInstructionsAsync);
         ws.MapPost("/{id}/files", UploadFileAsync);
         ws.MapGet("/{id}/files/{itemId}", GetContextFileAsync);
+        ws.MapPut("/{id}/files/{itemId}", UpdateContextFileAsync);
 
         var threads = app.MapGroup("/threads");
         threads.MapGet("/", GetThreadsAsync);
@@ -103,8 +104,15 @@ public static class WorkspaceEndpoints
         if (request.DefaultMode is not null && !WorkspaceModes.IsValid(request.DefaultMode))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["defaultMode"] = ["DefaultMode inválido. Use 'code' ou 'chat'."] });
 
-        var workspace = await store.UpdateAsync(id, request);
-        return workspace is not null ? Results.Ok(workspace) : Results.NotFound();
+        try
+        {
+            var workspace = await store.UpdateAsync(id, request);
+            return workspace is not null ? Results.Ok(workspace) : Results.NotFound();
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { [ex.ParamName ?? "error"] = [ex.Message] });
+        }
     }
 
     private static async Task<IResult> DeleteWorkspaceAsync(IWorkspaceStore store, string id, CancellationToken ct = default)
@@ -207,8 +215,47 @@ public static class WorkspaceEndpoints
         }
 
         return content is not null
-            ? Results.Ok(new { id = item.Id, label = item.Label, content })
+            ? Results.Ok(new { id = item.Id, label = item.Label, content, hash = WorkspaceFileStore.HashText(content) })
             : Results.NotFound();
+    }
+
+    /// <summary>
+    /// Replaces the content of an uploaded file. A stale <c>expectedHash</c> yields 409 and nothing is written;
+    /// missing items, items that are not files and escaping stored names yield 404.
+    /// </summary>
+    private static async Task<IResult> UpdateContextFileAsync(
+        IWorkspaceStore store, WorkspaceFileStore fileStore, string id, string itemId, WorkspaceFileEdit request, CancellationToken ct = default)
+    {
+        if (request.Content is null)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["content"] = ["O conteúdo do arquivo é obrigatório."] });
+        if (string.IsNullOrWhiteSpace(request.ExpectedHash))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["expectedHash"] = ["O hash esperado é obrigatório."] });
+
+        var detail = await store.GetAsync(id, ct);
+        var item = detail?.ContextItems.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.OrdinalIgnoreCase));
+        if (item is null || !string.Equals(item.Kind, WorkspaceContextKinds.File, StringComparison.OrdinalIgnoreCase))
+            return Results.NotFound();
+
+        WorkspaceFileUpdate update;
+        try
+        {
+            update = await fileStore.UpdateTextFileAsync(id, item.Value, request.Content, request.ExpectedHash, ct);
+        }
+        catch (ArgumentException ex) when (ex.ParamName == "storedName")
+        {
+            return Results.NotFound();
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { [ex.ParamName ?? "file"] = [ex.Message] });
+        }
+
+        return update.Status switch
+        {
+            WorkspaceFileUpdateStatus.Updated => Results.Ok(new { id = item.Id, label = item.Label, hash = update.Hash }),
+            WorkspaceFileUpdateStatus.HashMismatch => Results.Conflict(new { error = "O arquivo mudou desde que foi aberto. Recarregue antes de salvar." }),
+            _ => Results.NotFound(),
+        };
     }
 
     private static async Task<IResult> RemoveContextItemAsync(IWorkspaceStore store, WorkspaceFileStore fileStore, string id, string itemId, CancellationToken ct = default)
@@ -378,3 +425,6 @@ public sealed record InstructionsRefreshRequest(bool? ForceApply = null);
 
 /// <summary>Body of the workspace file upload endpoint.</summary>
 public sealed record WorkspaceFileUpload(string FileName, string Content, bool? Pinned = null);
+
+/// <summary>Body of the workspace file edit endpoint.</summary>
+public sealed record WorkspaceFileEdit(string? Content, string? ExpectedHash);

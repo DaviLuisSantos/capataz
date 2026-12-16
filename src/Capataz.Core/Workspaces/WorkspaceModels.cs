@@ -48,6 +48,33 @@ public static class WorkspaceInstructionsModes
         || string.Equals(value, Auto, StringComparison.OrdinalIgnoreCase);
 }
 
+/// <summary>A ready-made prompt offered on the empty screen of a project session.</summary>
+public sealed record WorkspaceStarterPrompt(string Title, string Prompt)
+{
+    public const int MaxCount = 12;
+    public const int MaxTitleLength = 60;
+    public const int MaxPromptLength = 4000;
+
+    /// <summary>Returns why the list is not acceptable, or null when it is (a null list is fine).</summary>
+    public static string? Validate(IReadOnlyList<WorkspaceStarterPrompt>? prompts)
+    {
+        if (prompts is null)
+            return null;
+        if (prompts.Count > MaxCount)
+            return $"São permitidas até {MaxCount} frases prontas.";
+        foreach (var item in prompts)
+        {
+            if (string.IsNullOrWhiteSpace(item?.Title) || string.IsNullOrWhiteSpace(item.Prompt))
+                return "Cada frase pronta precisa de título e texto.";
+            if (item.Title.Trim().Length > MaxTitleLength)
+                return $"O título de uma frase pronta pode ter até {MaxTitleLength} caracteres.";
+            if (item.Prompt.Trim().Length > MaxPromptLength)
+                return $"O texto de uma frase pronta pode ter até {MaxPromptLength} caracteres.";
+        }
+        return null;
+    }
+}
+
 /// <summary>
 /// A workspace (Project) is a persistent container of shared context (instructions, repo files, notes,
 /// memory policy, defaults) that groups multiple isolated sessions (threads).
@@ -78,7 +105,8 @@ public sealed record Workspace(
     DateTimeOffset? InstructionsUpdatedAt = null,
     int JobsSinceInstructionsUpdate = 0,
     string DefaultMode = WorkspaceModes.Code,
-    IReadOnlyList<string>? McpServers = null);
+    IReadOnlyList<string>? McpServers = null,
+    IReadOnlyList<WorkspaceStarterPrompt>? StarterPrompts = null);
 
 /// <summary>Lightweight summary for list views, including active thread and context item counts.</summary>
 public sealed record WorkspaceSummary(
@@ -148,7 +176,8 @@ public sealed record WorkspaceUpsert(
     bool? Archived = null,
     string? InstructionsMode = null,
     string? DefaultMode = null,
-    IReadOnlyList<string>? McpServers = null);
+    IReadOnlyList<string>? McpServers = null,
+    IReadOnlyList<WorkspaceStarterPrompt>? StarterPrompts = null);
 
 /// <summary>Input for adding a context item to a workspace.</summary>
 public sealed record WorkspaceContextItemCreate(

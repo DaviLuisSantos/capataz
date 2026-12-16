@@ -63,7 +63,8 @@ public sealed class SqliteWorkspaceStore(
                 w.InstructionsUpdatedAt,
                 w.JobsSinceInstructionsUpdate,
                 string.IsNullOrWhiteSpace(w.DefaultMode) ? WorkspaceModes.Code : w.DefaultMode,
-                DeserializeMcpServers(w.McpServersJson)),
+                DeserializeMcpServers(w.McpServersJson),
+                DeserializeStarterPrompts(w.StarterPromptsJson)),
             threadCounts.GetValueOrDefault(w.Id, 0),
             itemCounts.GetValueOrDefault(w.Id, 0)
         )).ToList();
@@ -109,7 +110,8 @@ public sealed class SqliteWorkspaceStore(
                 ws.InstructionsUpdatedAt,
                 ws.JobsSinceInstructionsUpdate,
                 string.IsNullOrWhiteSpace(ws.DefaultMode) ? WorkspaceModes.Code : ws.DefaultMode,
-                DeserializeMcpServers(ws.McpServersJson)),
+                DeserializeMcpServers(ws.McpServersJson),
+                DeserializeStarterPrompts(ws.StarterPromptsJson)),
             items.Select(i => new WorkspaceContextItem(
                 i.Id,
                 i.WorkspaceId,
@@ -167,7 +169,8 @@ public sealed class SqliteWorkspaceStore(
                 InstructionsMode = instructionsMode,
                 JobsSinceInstructionsUpdate = 0,
                 DefaultMode = NormalizeMode(input.DefaultMode),
-                McpServersJson = SerializeMcpServers(input.McpServers)
+                McpServersJson = SerializeMcpServers(input.McpServers),
+                StarterPromptsJson = SerializeStarterPrompts(input.StarterPrompts)
             };
             db.Workspaces.Add(record);
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
@@ -240,6 +243,10 @@ public sealed class SqliteWorkspaceStore(
 
             if (input.McpServers is not null)
                 ws.McpServersJson = SerializeMcpServers(input.McpServers);
+
+            // Absent keeps the stored phrases; an empty list clears them.
+            if (input.StarterPrompts is not null)
+                ws.StarterPromptsJson = SerializeStarterPrompts(input.StarterPrompts);
 
             if (input.AutoMerge.HasValue)
                 ws.AutoMerge = input.AutoMerge;
@@ -568,6 +575,29 @@ public sealed class SqliteWorkspaceStore(
         if (!WorkspaceModes.IsValid(value))
             throw new ArgumentException($"Invalid DefaultMode: {value}. Must be 'code' or 'chat'.", nameof(value));
         return value.Trim().ToLowerInvariant();
+    }
+
+    private static string? SerializeStarterPrompts(IReadOnlyList<WorkspaceStarterPrompt>? prompts)
+    {
+        if (WorkspaceStarterPrompt.Validate(prompts) is { } error)
+            throw new ArgumentException(error, "starterPrompts");
+        if (prompts is null || prompts.Count == 0)
+            return null;
+        return JsonSerializer.Serialize(prompts.Select(p => new WorkspaceStarterPrompt(p.Title.Trim(), p.Prompt.Trim())).ToList());
+    }
+
+    private static IReadOnlyList<WorkspaceStarterPrompt>? DeserializeStarterPrompts(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+        try
+        {
+            return JsonSerializer.Deserialize<List<WorkspaceStarterPrompt>>(json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static string? SerializeMcpServers(IReadOnlyList<string>? servers)
