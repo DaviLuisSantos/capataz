@@ -55,6 +55,8 @@ public sealed record JobState
     public bool Question { get; init; }
     /// <summary>A conversational chat job: neutral prompt, no repository requirement, optional MCP tools.</summary>
     public bool Chat { get; init; }
+    /// <summary>MCP servers the run may use; null keeps the workspace defaults.</summary>
+    public IReadOnlyList<string>? McpServers { get; init; }
     public string? GitSync { get; init; }
 
     /// <summary>
@@ -171,7 +173,7 @@ public static class JobProjection
                 req.ForceClaude ?? false, req.SkipPlan ?? false, req.EscalateOnFailure ?? false,
                 ContinuesFrom: req.ContinuesFrom, Question: req.Question ?? false, Review: req.Review ?? false,
                 Race: req.Race, ReproTest: req.ReproTest ?? false, Scout: req.Scout ?? false,
-                WorkspaceId: req.WorkspaceId, Chat: req.Chat ?? false);
+                WorkspaceId: req.WorkspaceId, Chat: req.Chat ?? false, McpServers: req.McpServers);
         }
 
         var status = createdEvent is null ? JobStatus.Preparing : JobStatus.Planning;
@@ -537,6 +539,7 @@ public static class JobProjection
             ContinuesFrom = created.ContinuesFrom,
             Question = created.Question,
             Chat = created.Chat,
+            McpServers = created.McpServers,
             GitSync = created.GitSync,
             Answer = created.Question || noChanges ? answer : null,
             Decision = created.Decision,
