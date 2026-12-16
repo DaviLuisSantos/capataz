@@ -114,6 +114,23 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
             skipPlan = true,
         });
 
+    // ---- embedded UI files ----
+
+    [Theory]
+    [InlineData("/inter-latin-400-normal.woff2", "font/woff2")]
+    [InlineData("/inter-latin-600-normal.woff", "font/woff")]
+    [InlineData("/jetbrains-mono-latin-400-normal.woff2", "font/woff2")]
+    public async Task Serves_the_fonts_the_stylesheet_asks_for(string url, string contentType)
+    {
+        var response = await _client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(contentType, response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task A_font_that_was_not_embedded_is_not_found() =>
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/nope-400-normal.woff2")).StatusCode);
+
     // ---- browse ----
 
     [Theory]

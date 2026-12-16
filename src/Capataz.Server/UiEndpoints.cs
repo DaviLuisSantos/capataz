@@ -11,6 +11,9 @@ public static class UiEndpoints
         app.MapGet("/", () => Serve("index.html", "text/html; charset=utf-8"));
         app.MapGet("/app.js", () => Serve("app.js", "text/javascript; charset=utf-8"));
         app.MapGet("/app.css", () => Serve("app.css", "text/css; charset=utf-8"));
+        // The stylesheet points at its fonts by root-relative url, e.g. /inter-latin-400-normal.woff2.
+        app.MapGet("/{name}.woff2", (string name) => Serve(name + ".woff2", "font/woff2"));
+        app.MapGet("/{name}.woff", (string name) => Serve(name + ".woff", "font/woff"));
         return app;
     }
 
