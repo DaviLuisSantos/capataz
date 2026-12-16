@@ -1,5 +1,6 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
+import { closeDoc, docs, isDirty } from './docState';
 import { closePanel, openPanel, panels, panelTabs, type PanelState, type PanelTab } from './panel';
 import { ActivityTab } from './panel/ActivityTab';
 import { ContextTab } from './panel/ContextTab';
@@ -7,7 +8,7 @@ import { DecisionsTab } from './panel/DecisionsTab';
 import { DiffTab, lastDelivered } from './panel/DiffTab';
 import { DocTab } from './panel/DocTab';
 import { TeamTab } from './panel/TeamTab';
-import { activeDiff, focused, inspectorWidth, jobData, sessionFolder, setInspectorWidth } from './store';
+import { activeDiff, dialog, focused, inspectorWidth, jobData, sessionFolder, setInspectorWidth } from './store';
 import type { Thread } from './types';
 import { Icon, startPointerResize } from './ui';
 
@@ -22,6 +23,13 @@ const TABS: Record<PanelTab, { label: string; body: (p: Props & { state: PanelSt
 
 interface Props { k: string; thread: Thread | null; workspaceId: string | null }
 
+/** Closes the panel and its document; edits not saved ask first. */
+export function closePanelAsking(k: string): void {
+  const go = () => { closeDoc(k); closePanel(k); };
+  if (!isDirty(docs.value[k])) { go(); return; }
+  dialog.value = { text: 'Fechar o documento sem salvar? As edições que não foram salvas se perdem.', okLabel: 'Fechar sem salvar', danger: true, onOk: go };
+}
+
 export function SidePanel({ k, thread, workspaceId }: Props) {
   const state = panels.value[k];
   if (!state) return null;
@@ -31,7 +39,7 @@ export function SidePanel({ k, thread, workspaceId }: Props) {
     hasJob: !!thread?.jobs.length,
     hasWorkspace: !!workspaceId || !!sessionFolder(k),
     subtasks: jobId ? jobData.value[jobId]?.j?.subtasks.length ?? 0 : 0,
-    hasDoc: state.tab === 'doc',
+    hasDoc: !!docs.value[k],
   });
   if (!tabs.length) return null;
   const tab = tabs.includes(state.tab) ? state.tab : tabs[0];
@@ -57,7 +65,7 @@ function OpenPanel({ k, thread, workspaceId, state, tabs }: Props & { state: Pan
       if (panel.contains(target) && target.matches('textarea, select, input:not([type="checkbox"])')) return;
       e.preventDefault();
       e.stopPropagation();
-      closePanel(k);
+      closePanelAsking(k);
     };
     document.body.addEventListener('keydown', onKey);
     return () => document.body.removeEventListener('keydown', onKey);
@@ -88,7 +96,7 @@ function OpenPanel({ k, thread, workspaceId, state, tabs }: Props & { state: Pan
             ))}
           </nav>
           <button type="button" class="icon-btn" title="Fechar o painel lateral (Esc)" aria-label="Fechar o painel lateral"
-            onClick={() => closePanel(k)}>
+            onClick={() => closePanelAsking(k)}>
             <Icon name="close" />
           </button>
         </div>

@@ -1,7 +1,10 @@
 import { createContext, type ComponentChildren } from 'preact';
 import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { docName, docs, isDirty, openDoc } from '../docState';
 import { enhanceMarkdown, markdownHtml } from '../markdown';
-import { announce } from '../store';
+import { isDocument, suggestTitle } from '../messageDocs';
+import { openPanel } from '../panel';
+import { announce, dialog, focused, panes, threadOfJob } from '../store';
 import { Icon } from '../ui';
 
 /** Opens the diff at a file an answer cites; false when no delivery has it, and the path is copied instead. */
@@ -85,6 +88,37 @@ export function CopyButton({ text, label = 'Copiar', spoken = 'Resposta copiada'
   );
 }
 
+/** The pane that shows the conversation of this element: the one in focus first, when it is that conversation. */
+function paneKeyOf(el: Element): string | null {
+  const id = el.closest('section.msg')?.id.replace(/^job-/, '');
+  const root = id ? threadOfJob.value.get(id)?.rootId : undefined;
+  if (!root) return null;
+  const same = (k: string) => threadOfJob.value.get(k)?.rootId === root;
+  return same(focused.value) ? focused.value : panes.value.find(same) ?? null;
+}
+
+/** Opens the answer as a document beside the conversation; another document with unsaved edits asks first. */
+function OpenDocButton({ text }: { text: string }) {
+  const open = (e: Event) => {
+    const k = paneKeyOf(e.currentTarget as Element);
+    if (!k) { announce('Não encontrei a sessão desta resposta.'); return; }
+    const cur = docs.value[k];
+    const go = () => {
+      // The same answer already open keeps what was done to it.
+      if (cur?.base !== text) openDoc(k, { name: docName(suggestTitle(text)), text });
+      openPanel(k, { tab: 'doc' });
+    };
+    if (isDirty(cur) && cur?.base !== text) {
+      dialog.value = { text: `Trocar o documento aberto? As edições não salvas de ${cur?.name} se perdem.`, okLabel: 'Trocar', danger: true, onOk: go };
+    } else go();
+  };
+  return (
+    <button type="button" class="act-btn" onClick={open} title="Ler e editar esta resposta ao lado da conversa">
+      <Icon name="eye" size={13} /> <span>Abrir documento</span>
+    </button>
+  );
+}
+
 /** `live` is an answer still being written: the same place, without the copy button until it is final. */
 export function Answer({ text, footerExtra, live }: { text: string; footerExtra?: ComponentChildren; live?: boolean }) {
   return (
@@ -92,6 +126,7 @@ export function Answer({ text, footerExtra, live }: { text: string; footerExtra?
       <MarkdownBody text={text} />
       <div class="answer-actions">
         {!live && <CopyButton text={text} />}
+        {!live && isDocument(text) && <OpenDocButton text={text} />}
         {footerExtra}
       </div>
     </>

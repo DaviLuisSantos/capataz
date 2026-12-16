@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import { api, getJson, postJson, sendJson } from './api';
+import { api, ApiError, getJson, postJson, sendJson } from './api';
 import { statsOpen, boardOpen, settingsOpen } from './store';
 import type {
   Thread,
@@ -235,6 +235,38 @@ export async function getWorkspaceFilePreview(workspaceId: string, itemId: strin
     return await getJson<WorkspaceFilePreview>(`/workspaces/${encodeURIComponent(workspaceId)}/files/${encodeURIComponent(itemId)}`);
   } catch {
     return null;
+  }
+}
+
+/** The text of a project file with the SHA-256 the server keeps for it (needed to save over it). */
+export async function readWorkspaceFile(workspaceId: string, itemId: string): Promise<(WorkspaceFilePreview & { hash?: string }) | null> {
+  try {
+    return await getJson<WorkspaceFilePreview & { hash?: string }>(`/workspaces/${encodeURIComponent(workspaceId)}/files/${encodeURIComponent(itemId)}`);
+  } catch {
+    return null;
+  }
+}
+
+export type FileSaveResult = { ok: true; hash: string } | { ok: false; conflict: boolean; error: string };
+
+/** Writes a project file only if it still has `expectedHash`; a 409 means it changed and nothing was written. */
+export async function saveWorkspaceFile(
+  workspaceId: string,
+  itemId: string,
+  content: string,
+  expectedHash: string
+): Promise<FileSaveResult> {
+  try {
+    const response = await sendJson('PUT', `/workspaces/${encodeURIComponent(workspaceId)}/files/${encodeURIComponent(itemId)}`, { content, expectedHash });
+    const saved = await response.json() as { id: string; label: string; hash: string };
+    return { ok: true, hash: saved.hash };
+  } catch (e) {
+    const status = e instanceof ApiError ? e.status : 0;
+    let error = (e as Error).message;
+    if (e instanceof ApiError) {
+      try { error = String((JSON.parse(e.body) as { error?: string }).error ?? error); } catch { /* not JSON */ }
+    }
+    return { ok: false, conflict: status === 409, error: error || 'Não consegui salvar o arquivo.' };
   }
 }
 

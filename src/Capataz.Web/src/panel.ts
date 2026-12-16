@@ -1,4 +1,5 @@
 import { signal, type Signal } from '@preact/signals';
+import { moveDoc } from './docState';
 
 // State of the right side panel, one per pane (keyed by the pane key).
 
@@ -19,6 +20,7 @@ export function closePanel(k: string): void {
 
 /** A draft becomes a session: its open panel follows the new key. */
 export function movePanel(from: string, to: string): void {
+  moveDoc(from, to);
   const state = panels.value[from];
   if (from === to || !state) return;
   const { [from]: _, ...rest } = panels.value;

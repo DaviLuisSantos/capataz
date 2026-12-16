@@ -104,8 +104,15 @@ public static class WorkspaceEndpoints
         if (request.DefaultMode is not null && !WorkspaceModes.IsValid(request.DefaultMode))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["defaultMode"] = ["DefaultMode inválido. Use 'code' ou 'chat'."] });
 
-        var workspace = await store.UpdateAsync(id, request);
-        return workspace is not null ? Results.Ok(workspace) : Results.NotFound();
+        try
+        {
+            var workspace = await store.UpdateAsync(id, request);
+            return workspace is not null ? Results.Ok(workspace) : Results.NotFound();
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { [ex.ParamName ?? "error"] = [ex.Message] });
+        }
     }
 
     private static async Task<IResult> DeleteWorkspaceAsync(IWorkspaceStore store, string id, CancellationToken ct = default)
