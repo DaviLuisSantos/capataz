@@ -19,6 +19,8 @@ export interface RequestOptions {
   effort?: string;
   /** Force a direct chat answer (no repo required, no plan); server maps it to CreateJobRequest.chat. */
   chat?: boolean;
+  /** MCP servers for this request: absent inherits the workspace's, an empty array disables MCPs for the turn. */
+  mcpServers?: string[];
 }
 
 export interface WorkerInfo {
@@ -549,6 +551,43 @@ export interface WorkspaceContextItem {
 export interface WorkspaceDetail {
   workspace: Workspace;
   contextItems: WorkspaceContextItem[];
+}
+
+/** Status of one context item inside the budget: sizes and what was cut or left out. */
+export interface WorkspaceContextItemBudget {
+  itemId: string;
+  label: string;
+  kind: ContextKind;
+  pinned: boolean;
+  includedChars: number;
+  originalChars: number;
+  truncated: boolean;
+  overflow: boolean;
+  missing: boolean;
+}
+
+/** The context budget of a workspace (GET /workspaces/{id}/context-budget); no raw content. */
+export interface WorkspaceContextBudget {
+  totalChars: number;
+  budgetChars: number;
+  instructionsChars: number;
+  instructionsTruncated: boolean;
+  items: WorkspaceContextItemBudget[];
+}
+
+/** Body of PATCH /workspaces/{id}/context/{itemId}: only what is set is changed. */
+export interface WorkspaceContextItemPatch {
+  label?: string | null;
+  value?: string | null;
+  pinned?: boolean | null;
+  sortOrder?: number | null;
+}
+
+/** Text of a stored context file or note (GET /workspaces/{id}/files/{itemId}). */
+export interface WorkspaceFilePreview {
+  id: string;
+  label: string;
+  content: string;
 }
 
 export interface WorkspaceUpsert {
