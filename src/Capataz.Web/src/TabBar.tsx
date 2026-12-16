@@ -5,6 +5,11 @@ import {
   MAX_PANES, addToGrid, boardOpen, budget, closeTab, drafts, escalatedFrom, focused, isDraft, layoutMode, liveSummary, newSession,
   openSession, panes, setLayoutMode, sidebarCollapsed, statsOpen, tabs, threadOfKey, toggleSidebar, unread,
 } from './store';
+import {
+  workspaces,
+  threadMetaMap,
+  threadDisplayTitle,
+} from './workspaces';
 import { sideOpen } from './Sidebar';
 import type { BudgetStatus, LayoutMode, Tone } from './types';
 import { Dot, Icon } from './ui';
@@ -20,15 +25,28 @@ function Tab({ k, showProj }: { k: string; showProj: boolean }) {
   let label = 'Nova sessão';
   let tone = 'muted' as ReturnType<typeof statusOf>['tone'];
   let repoPath: string | null | undefined = draft?.projectPath;
+  let workspaceName: string | null = null;
+
   if (thread) {
     const last = liveSummary(thread.last);
-    label = clip(thread.jobs[0].prompt, 28);
+    label = clip(threadDisplayTitle(thread), 28);
     tone = statusOf(last, !!escalatedFrom.value[last.id]).tone;
     repoPath = thread.last.repoPath;
-  } else if (draft?.projectPath) label = `Nova · ${baseName(draft.projectPath)}`;
-  else if (!draft) label = 'Carregando…';
+    const threadMeta = threadMetaMap.value[thread.rootId];
+    if (threadMeta?.workspaceId) {
+      workspaceName = workspaces.value.find(w => w.workspace.id === threadMeta.workspaceId)?.workspace.name ?? null;
+    }
+  } else if (draft?.projectPath) {
+    label = `Nova · ${baseName(draft.projectPath)}`;
+  } else if (draft?.workspaceId) {
+    const ws = workspaces.value.find(w => w.workspace.id === draft.workspaceId);
+    workspaceName = ws?.workspace.name ?? null;
+    label = workspaceName ? `Nova · ${workspaceName}` : 'Nova sessão';
+  } else if (!draft) {
+    label = 'Carregando…';
+  }
 
-  const proj = showProj && repoPath ? baseName(repoPath) : null;
+  const proj = showProj && (repoPath ? baseName(repoPath) : workspaceName) : null;
 
   return (
     <div class={`tab${on ? ' on' : ''}${visible ? ' vis' : ''}${unreadTone && !on ? ' unread' : ''}`} role="presentation"
