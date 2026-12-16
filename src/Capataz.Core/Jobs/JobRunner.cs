@@ -620,7 +620,9 @@ public sealed class JobRunner(
                 return null;
             var (source, sourceJob) = hit;
             var (workers, _) = await workersTask.ConfigureAwait(false);
-            var validation = PlanValidator.Validate(source.Plan, workers, jobPrompt, p => File.Exists(Path.Combine(sourceJob.RepoPath, p)));
+            var sourceEvents = await store.ReadJobAsync(sourceJob, 0, ct).ConfigureAwait(false);
+            var sourceState = JobProjection.Fold(sourceEvents, DateTimeOffset.UtcNow);
+            var validation = PlanValidator.Validate(source.Plan, workers, jobPrompt, p => File.Exists(Path.Combine(sourceState.RepoPath, p)));
             if (!validation.IsValid || validation.Plan is not { } valid)
                 return null;
             await AppendAsync(jobId, JobEventTypes.PlanCreated,
