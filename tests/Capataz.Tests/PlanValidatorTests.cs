@@ -237,4 +237,38 @@ public class PlanValidatorTests
             _ => true);
         Assert.True(impl.IsValid);
     }
+
+    [Theory]
+    [InlineData("Crie o arquivo ola.txt na raiz contendo exatamente a linha: ola capataz.", "ola.txt", "", true)]
+    [InlineData("Create CHANGELOG.md with a first entry", "CHANGELOG.md", "", true)]
+    [InlineData("Crie ola.txt conforme docs/plan.md", "ola.txt", "docs/plan.md", true)]
+    [InlineData("Implemente a Fase 2 do plano em docs/plan.md", "docs/plan.md", "docs/plan.md", false)]
+    [InlineData("Crie o endpoint descrito em docs/Plan.md", "docs/Plan.md", "docs/Plan.md", false)]
+    public void Only_existing_files_count_as_referenced_docs(string prompt, string target, string existing, bool valid)
+    {
+        var r = PlanValidator.Validate(
+            new Plan([new Subtask("step-1", "Apply the request", "Write the file", [target], [], "File present", "dsh")]),
+            Workers,
+            prompt,
+            path => string.Equals(path, existing, StringComparison.Ordinal));
+
+        Assert.Equal(valid, r.IsValid);
+    }
+
+    [Fact]
+    public void Referenced_file_exists_only_inside_the_repo()
+    {
+        var root = Directory.CreateTempSubdirectory("capataz-ref-");
+        try
+        {
+            var repo = root.CreateSubdirectory("repo").FullName;
+            File.WriteAllText(Path.Combine(repo, "in.md"), "x");
+            File.WriteAllText(Path.Combine(root.FullName, "out.md"), "x");
+
+            Assert.True(ReferencedFilesReader.Exists(repo, "in.md"));
+            Assert.False(ReferencedFilesReader.Exists(repo, "missing.md"));
+            Assert.False(ReferencedFilesReader.Exists(repo, "../out.md"));
+        }
+        finally { root.Delete(recursive: true); }
+    }
 }
