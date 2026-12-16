@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ClaudeUsageStatus, ConfigField, MachineCapabilities } from '../types';
 import {
-  PROVIDERS, keyInfo, liveFields, modelLabel, pendingAwareGet, providerEnabled, providerStatus, quotaUsed,
+  PROVIDERS, keyInfo, listedProviders, liveFields, modelLabel, pendingAwareGet, providerEnabled, providerOfPath,
+  providerStatus, quotaUsed,
 } from './providers';
 import type { PendingChange, ProviderId } from './types';
 
@@ -158,6 +159,46 @@ describe('providerStatus', () => {
         .toEqual({ tone: 'off', text: '0 de 1 perfil ativo' });
       expect(status('antigravity', {}, caps(), [])).toEqual({ tone: 'off', text: '0 de 0 perfis ativos' });
     });
+  });
+});
+
+describe('listedProviders', () => {
+  const off = { 'Workers.claude.Enabled': false, 'Workers.codex.Enabled': false, 'Workers.dsh.Enabled': false };
+  const list = (
+    now: Record<string, unknown>, saved = now, pending: Record<string, PendingChange> = {}, fields: ConfigField[] = [],
+  ) => [...listedProviders({ get: getter(now), fields }, { get: getter(saved), fields }, pending)].sort();
+
+  it('lists only what is in use', () => {
+    expect(list({})).toEqual(['claude', 'codex', 'dsh']);
+    expect(list({ ...off, 'Gemini.Enabled': true })).toEqual(['gemini']);
+  });
+
+  it('lists a provider as soon as it is added, and keeps a switched off one until the save', () => {
+    expect(list({ ...off, 'Ollama.Enabled': true }, off)).toEqual(['ollama']);
+    expect(list(off, { ...off, 'Ollama.Enabled': true })).toEqual(['ollama']);
+    expect(list(off)).toEqual([]);
+  });
+
+  it('keeps a provider with unsaved edits in sight', () => {
+    expect(list(off, off, { 'Copilot.Model': { kind: 'set', value: 'x' } })).toEqual(['copilot']);
+    expect(list(off, off, { 'Workers.codex': { kind: 'set', value: { Enabled: false } } })).toEqual(['codex']);
+    expect(list(off, off, { 'Router.Order': { kind: 'set', value: [] } })).toEqual([]);
+  });
+
+  it('lists Antigravity while a profile is active', () => {
+    const fields = [field('Antigravity.Profiles.a.Enabled')];
+    expect(list(off, off, {}, fields)).toEqual(['antigravity']);
+    expect(list({ ...off, 'Antigravity.Profiles.a.Enabled': false }, undefined, {}, fields)).toEqual([]);
+  });
+});
+
+describe('providerOfPath', () => {
+  it('finds the owner of a setting, a profile and a worker entry', () => {
+    expect(providerOfPath('Gemini.Model')).toBe('gemini');
+    expect(providerOfPath('Antigravity.Profiles.a')).toBe('antigravity');
+    expect(providerOfPath('Workers.dsh.Enabled')).toBe('dsh');
+    expect(providerOfPath('Workers.dsh-outro.Enabled')).toBeUndefined();
+    expect(providerOfPath('Port')).toBeUndefined();
   });
 });
 

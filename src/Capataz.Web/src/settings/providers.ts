@@ -1,5 +1,6 @@
 // The nine providers of the settings screen and what can be said about each one from the configuration and the machine probe.
 import type { ClaudeUsageStatus, ConfigField, MachineCapabilities } from '../types';
+import { metaFor } from './meta';
 import type { PendingChange, ProviderId } from './types';
 
 export type ProviderKind = 'API' | 'Assinatura' | 'Local';
@@ -47,6 +48,44 @@ export function providerEnabled(id: ProviderId, get: Get): boolean {
   // A worker without an override is on; the other providers are opt-in.
   if (/^Workers\./.test(path)) return value !== false;
   return value === true;
+}
+
+/** On, or, for Antigravity (which has no switch), with at least one active profile. */
+export function providerInUse(id: ProviderId, get: Get, fields: ConfigField[]): boolean {
+  if (id !== 'antigravity') return providerEnabled(id, get);
+  return profileNames(fields).some((n) => get(`Antigravity.Profiles.${n}.Enabled`) !== false);
+}
+
+/** The provider whose item shows this path, including the worker entry that holds its switch. */
+export function providerOfPath(path: string): ProviderId | undefined {
+  const low = path.toLowerCase();
+  const worker = PROVIDERS.find((p) => {
+    const entry = /^Workers\.[^.]+/.exec(p.enabledPath ?? '')?.[0].toLowerCase();
+    return entry !== undefined && (low === entry || low.startsWith(entry + '.'));
+  });
+  if (worker) return worker.id;
+  if (/^Antigravity\./i.test(path)) return 'antigravity';
+  return metaFor({ path, type: 'string', origin: 'machine' }).provider;
+}
+
+/**
+ * The providers in the list: those in use now or in the saved configuration, and those with unsaved edits.
+ * So one that was just switched off stays in sight until the save; the others are offered by "Adicionar provedor".
+ */
+export function listedProviders(
+  now: { get: Get; fields: ConfigField[] },
+  saved: { get: Get; fields: ConfigField[] },
+  pending: Record<string, PendingChange>,
+): Set<ProviderId> {
+  const listed = new Set<ProviderId>();
+  for (const p of PROVIDERS) {
+    if (providerInUse(p.id, now.get, now.fields) || providerInUse(p.id, saved.get, saved.fields)) listed.add(p.id);
+  }
+  for (const path of Object.keys(pending)) {
+    const owner = providerOfPath(path);
+    if (owner) listed.add(owner);
+  }
+  return listed;
 }
 
 export interface KeyInfo {

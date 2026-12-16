@@ -1,6 +1,6 @@
-// Providers: a list with state and on/off switch, and the settings of one provider in place of the list.
+// Providers: a list of the ones in use, each expanding in place into its settings, and a menu to add the others.
 import type { JSX } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { AntigravityProfilesEditor, SwitchControl } from '../SettingsControls';
 import { antigravityUsage, claudeUsage, codexUsage, refreshHeader } from '../store';
 import { Icon } from '../ui';
@@ -8,8 +8,8 @@ import { SettingGroup } from './SettingRow';
 import { SETTINGS_CATEGORIES } from './meta';
 import { currentOf, groupFields, isLocked, isSecretField } from './logic';
 import {
-  PROVIDERS, keyInfo, liveFields, modelLabel, pendingAwareGet, providerEnabled, providerStatus, quotaUsed,
-  type KeyInfo, type ProviderInfo, type ProviderStatus, type QuotaSource,
+  PROVIDERS, keyInfo, listedProviders, liveFields, modelLabel, pendingAwareGet, providerEnabled, providerOfPath,
+  providerStatus, quotaUsed, type KeyInfo, type ProviderInfo, type ProviderStatus, type QuotaSource,
 } from './providers';
 import {
   caps, editorContext, fieldAt, fieldErrors, items, pending, readOnly, readPath, setPath, view,
@@ -101,17 +101,11 @@ function KeyCard({ info }: { info: KeyInfo }) {
   );
 }
 
-function ProviderDetail({ provider, onClose }: { provider: ProviderInfo; onClose: () => void }) {
-  const title = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => {
-    title.current?.focus();
-  }, [provider.id]);
-
+function ProviderBody({ provider }: { provider: ProviderInfo }) {
   const get = pendingAwareGet(readPath, pending.value);
   const fields = liveFields(view.value?.fields ?? [], pending.value);
-  const status = providerStatus(provider.id, get, caps.value, fields);
   const key = keyInfo(provider.id, get, fields);
-  // groupFields leaves provider-owned items out of the category pages; here they are the page.
+  // groupFields leaves provider-owned items out of the category pages; here they are the content.
   // The key itself is never asked for: only the name of the variable that holds it is editable.
   const own = items.value
     .filter((it) => it.meta.provider === provider.id && !(isSecretField(it.f) && /ApiKey$/i.test(it.f.path)))
@@ -119,110 +113,216 @@ function ProviderDetail({ provider, onClose }: { provider: ProviderInfo; onClose
   const groups = groupFields(own, { get: readPath, pending: pending.value, errors: fieldErrors.value });
 
   return (
-    <div class="set-prov-detail">
-      <button type="button" class="set-prov-back" onClick={onClose}>← Provedores</button>
-      <header class="set-prov-head">
-        <div class="set-prov-head-text">
-          <h2 ref={title} tabIndex={-1}>{provider.name}</h2>
-          <div class="set-prov-meta">
-            <State status={status} />
-            <span>{provider.kind}</span>
-            <Quota source={provider.quotaSource} />
-          </div>
-        </div>
-        <ProviderSwitch provider={provider} on={providerEnabled(provider.id, get)} />
-      </header>
-
+    <>
       {key && <KeyCard info={key} />}
-
       {provider.id === 'antigravity' && (
         <section class="set-card set-prov-profiles" aria-label="Perfis do Antigravity">
           <h3 class="set-card-title">Perfis</h3>
           <AntigravityProfilesEditor ctx={editorContext()} />
         </section>
       )}
+      {groups.map((g) => <SettingGroup key={g.name} group={g} />)}
+    </>
+  );
+}
 
-      {groups.map((g) => <SettingGroup key={`${provider.id}:${g.name}`} group={g} />)}
+function ProviderItem({ provider, open, onToggle }: { provider: ProviderInfo; open: boolean; onToggle: () => void }) {
+  const bodyId = useId();
+  const get = pendingAwareGet(readPath, pending.value);
+  const fields = liveFields(view.value?.fields ?? [], pending.value);
+  const on = providerEnabled(provider.id, get);
+  const status = providerStatus(provider.id, get, caps.value, fields);
+  const model = provider.modelPath ? modelLabel(get(provider.modelPath)) : '';
+
+  return (
+    <div class={`set-prov-item${open ? ' is-open' : ''}`}>
+      <div class={`set-row set-prov-row${status.tone === 'off' ? ' is-off' : ''}`}>
+        <h2 class="set-prov-heading">
+          <button type="button" class="set-prov-open" data-provider={provider.id}
+            aria-expanded={open} aria-controls={open ? bodyId : undefined} onClick={onToggle}>
+            <span class="set-prov-title">
+              <span class="set-prov-name">{provider.name}</span>
+              <span class="set-prov-kind">{provider.kind}</span>
+            </span>
+            <span class="set-prov-meta">
+              <State status={on ? status : { tone: 'off', text: 'Desligado, sai da lista ao salvar' }} />
+              {model && <span class="set-prov-model" title={model}>{model}</span>}
+              <Quota source={provider.quotaSource} />
+            </span>
+          </button>
+        </h2>
+        <div class="set-prov-switch">
+          <ProviderSwitch provider={provider} on={on} />
+        </div>
+        <span class="set-prov-arrow" aria-hidden="true">
+          <Icon name={open ? 'chevronDown' : 'chevron'} size={14} />
+        </span>
+      </div>
+      {open && (
+        <div id={bodyId} class="set-prov-body" role="region" aria-label={`Opções de ${provider.name}`}>
+          <ProviderBody provider={provider} />
+        </div>
+      )}
     </div>
   );
 }
 
-function providerOfPath(path: string): ProviderId | undefined {
-  if (/^Antigravity\./i.test(path)) return 'antigravity';
-  return items.value.find((it) => it.f.path === path)?.meta.provider;
+/** What would be missing if the provider were on, so the menu warns before it is added. */
+function addHint(p: ProviderInfo): string | null {
+  const f = p.enabledPath ? fieldAt(p.enabledPath) : undefined;
+  if (f && isLocked(f)) return 'Desligado por variável de ambiente ou linha de comando';
+  const get = pendingAwareGet(readPath, pending.value);
+  const fields = liveFields(view.value?.fields ?? [], pending.value);
+  const status = providerStatus(p.id, (path) => (path === p.enabledPath ? true : get(path)), caps.value, fields);
+  return status.tone === 'warn' ? status.text : null;
+}
+
+function AddProvider({ available, onAdd }: { available: ProviderInfo[]; onAdd: (p: ProviderInfo) => void }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const disabled = readOnly.value || available.length === 0;
+
+  useEffect(() => {
+    if (!open) return;
+    root.current?.querySelector<HTMLElement>('.set-prov-add-item:not(:disabled)')?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [open]);
+
+  return (
+    <div ref={root} class="set-prov-add"
+      onFocusOut={(e) => {
+        const next = e.relatedTarget as Node | null;
+        if (next && !root.current?.contains(next)) setOpen(false);
+      }}>
+      <button ref={trigger} type="button" class="btn set-prov-add-btn" disabled={disabled}
+        title={available.length === 0 ? 'Todos os provedores já estão na lista' : undefined}
+        aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
+        <Icon name="plus" size={13} /> Adicionar provedor
+      </button>
+      {open && !disabled && (
+        <ul id={id} class="set-prov-add-panel" aria-label="Provedores disponíveis">
+          {available.map((p) => {
+            const f = p.enabledPath ? fieldAt(p.enabledPath) : undefined;
+            const hint = addHint(p);
+            return (
+              <li key={p.id}>
+                <button type="button" class="set-prov-add-item" disabled={f !== undefined && isLocked(f)}
+                  onClick={() => { setOpen(false); onAdd(p); }}>
+                  <span class="set-prov-title">
+                    <span class="set-prov-name">{p.name}</span>
+                    <span class="set-prov-kind">{p.kind}</span>
+                  </span>
+                  {hint && <span class="set-prov-add-hint">{hint}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 export function ProvidersPage(): JSX.Element {
-  const [openId, setOpenId] = useState<ProviderId | null>(null);
-  const list = useRef<HTMLElement>(null);
-  const returnTo = useRef<ProviderId | null>(null);
+  const [openIds, setOpenIds] = useState<ReadonlySet<ProviderId>>(new Set());
+  // Antigravity has no switch to stage: once added it stays in the list while its profiles are being set up.
+  const [antigravityAdded, setAntigravityAdded] = useState(false);
+  const page = useRef<HTMLDivElement>(null);
+  const focusNext = useRef<ProviderId | null>(null);
 
   useEffect(() => { refreshHeader(); }, []);
+
+  const expand = (id: ProviderId) => setOpenIds((ids) => new Set(ids).add(id));
+  const toggle = (id: ProviderId) => setOpenIds((ids) => {
+    const next = new Set(ids);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
 
   // A rejected save lands on this category: open the provider that owns the first refused field.
   const errors = fieldErrors.value;
   useEffect(() => {
-    for (const path of Object.keys(errors)) {
-      const owner = providerOfPath(path);
-      if (owner) {
-        setOpenId(owner);
-        return;
-      }
-    }
+    const owner = Object.keys(errors).map(providerOfPath).find((id) => id !== undefined);
+    if (owner) expand(owner);
   }, [errors]);
 
+  const fields = view.value?.fields ?? [];
+  const restartPending = view.value?.pendingRestart === true;
+  const listed = listedProviders(
+    { get: pendingAwareGet(readPath, pending.value), fields: liveFields(fields, pending.value) },
+    {
+      get: (path) => {
+        const f = fieldAt(path);
+        return f && currentOf(f, restartPending);
+      },
+      fields,
+    },
+    pending.value,
+  );
+  if (antigravityAdded) listed.add('antigravity');
+  const shown = PROVIDERS.filter((p) => listed.has(p.id));
+  const available = PROVIDERS.filter((p) => !listed.has(p.id));
+
+  const add = (p: ProviderInfo) => {
+    if (p.enabledPath) setEnabled(p.enabledPath, true);
+    else setAntigravityAdded(true);
+    expand(p.id);
+    focusNext.current = p.id;
+  };
+
+  const count = useRef(shown.length);
   useLayoutEffect(() => {
-    if (openId !== null || returnTo.current === null) return;
-    list.current?.querySelector<HTMLElement>(`[data-provider="${returnTo.current}"]`)?.focus();
-    returnTo.current = null;
-  }, [openId]);
+    const before = count.current;
+    count.current = shown.length;
+    if (focusNext.current) {
+      const target = page.current?.querySelector<HTMLElement>(`[data-provider="${focusNext.current}"]`);
+      if (!target) return;
+      focusNext.current = null;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'nearest' });
+    } else if (shown.length < before && document.activeElement === document.body) {
+      // Switching off a provider that was never saved takes its row, and the focus, away.
+      page.current?.querySelector<HTMLElement>('.set-prov-add-btn')?.focus({ preventScroll: true });
+    }
+  });
 
-  const open = PROVIDERS.find((p) => p.id === openId);
-  if (open) {
-    return (
-      <ProviderDetail provider={open} onClose={() => {
-        returnTo.current = open.id;
-        setOpenId(null);
-      }} />
-    );
-  }
-
-  const get = pendingAwareGet(readPath, pending.value);
-  const fields = liveFields(view.value?.fields ?? [], pending.value);
   const category = SETTINGS_CATEGORIES.find((c) => c.id === 'provedores')!;
 
   return (
-    <>
-    <header class="set-head">
-      <h1>{category.title}</h1>
-      <p>{category.subtitle}</p>
-    </header>
-    <section ref={list} class="set-card set-prov-list" aria-label="Provedores">
-      {PROVIDERS.map((p) => {
-        const status = providerStatus(p.id, get, caps.value, fields);
-        const model = p.modelPath ? modelLabel(get(p.modelPath)) : '';
-        return (
-          <div key={p.id} class={`set-row set-prov-row${status.tone === 'off' ? ' is-off' : ''}`}>
-            <button type="button" class="set-prov-open" data-provider={p.id}
-              onClick={() => setOpenId(p.id)}>
-              <span class="set-prov-title">
-                <span class="set-prov-name">{p.name}</span>
-                <span class="set-prov-kind">{p.kind}</span>
-              </span>
-              <span class="set-prov-meta">
-                <State status={status} />
-                {model && <span class="set-prov-model" title={model}>{model}</span>}
-                <Quota source={p.quotaSource} />
-              </span>
-            </button>
-            <div class="set-prov-switch">
-              <ProviderSwitch provider={p} on={providerEnabled(p.id, get)} />
-            </div>
-            <span class="set-prov-arrow" aria-hidden="true"><Icon name="chevron" size={14} /></span>
-          </div>
-        );
-      })}
-    </section>
-    </>
+    <div ref={page} class="set-prov-page">
+      <header class="set-head set-prov-head">
+        <div class="set-prov-head-text">
+          <h1>{category.title}</h1>
+          <p>{category.subtitle}</p>
+        </div>
+        <AddProvider available={available} onAdd={add} />
+      </header>
+      {shown.length === 0
+        ? <div class="set-empty"><p>Nenhum provedor na lista.</p></div>
+        : (
+          <section class="set-card set-prov-list" aria-label="Provedores">
+            {shown.map((p) => (
+              <ProviderItem key={p.id} provider={p} open={openIds.has(p.id)} onToggle={() => toggle(p.id)} />
+            ))}
+          </section>
+        )}
+    </div>
   );
 }

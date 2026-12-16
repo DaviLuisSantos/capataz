@@ -599,8 +599,9 @@ read as lists.
 
 **Settings screen.** The web UI has a Configurações screen (sidebar, or the command palette), with its own menu in
 place of the sidebar, a search over every option and a link per section (`#/config/<section>`, e.g.
-`#/config/provedores`). Provedores lists one row per provider (real state, model, on/off) and opens its options on
-click. Changes wait in a save bar: "Salvar e aplicar" validates them, writes the machine file (the previous file is kept
+`#/config/provedores`). Provedores lists the providers in use (real state, model, on/off); each row expands in place into
+its options, and "Adicionar provedor" offers the integrated providers that are off. Switching one off takes it off the
+list once saved, keeping its options. Changes wait in a save bar: "Salvar e aplicar" validates them, writes the machine file (the previous file is kept
 as `config.json.bak-yyyyMMdd-HHmmss`) and restarts the server once no job is running; "Só salvar" writes without
 restarting. Each option's "⋯" menu shows its key and the layer its value comes from, and can revert it or promote it to
 the base. Sistema has "Remover exceções repetidas", which removes from the machine file what already equals the base or

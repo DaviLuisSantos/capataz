@@ -1,11 +1,14 @@
-/* Provider list and detail. In the list the whole row opens the detail; the switch sits above that hit area. */
+/* Provider list. The whole row expands or collapses the item; the switch sits above that hit area. */
+.set-prov-page { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.set-prov-item + .set-prov-item { border-top: 1px solid var(--line); }
+.set-prov-heading { margin: 0; min-width: 0; font: inherit; }
 .set-row.set-prov-row {
   position: relative; display: grid;
   grid-template-columns: minmax(0, 1fr) 40px 16px;
   flex-direction: row; align-items: center; column-gap: 12px; padding: 0;
 }
 .set-prov-open {
-  min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
   padding: 11px 0; border: none; background: none;
   font: inherit; color: var(--fg); text-align: left; cursor: pointer;
 }
@@ -49,35 +52,43 @@
 .set-prov-row:focus-within .set-prov-arrow { color: var(--fg); }
 .set-prov-row.is-off .set-prov-name { color: var(--fg-2); }
 
-.set-prov-detail { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
-.set-prov-back {
-  align-self: flex-start; padding: 4px 0; border: none; background: none;
-  font: inherit; font-size: 12px; color: var(--muted); cursor: pointer;
-  border-radius: var(--r-sm); transition: color 120ms ease;
+/* The groups of an expanded item are sections of its row, not cards inside the card. */
+.set-prov-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 0 0 12px 14px; }
+.set-prov-body > .set-card { padding: 0; border: none; border-radius: 0; background: none; }
+
+.set-prov-head { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; }
+.set-prov-head-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+
+.set-prov-add { position: relative; flex: none; }
+.set-prov-add-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.set-prov-add-panel {
+  position: absolute; z-index: 20; top: calc(100% + 4px); right: 0;
+  width: 280px; max-width: calc(100vw - 48px); max-height: 60vh; overflow-y: auto;
+  box-sizing: border-box; margin: 0; padding: 6px; list-style: none;
+  background: var(--bg-elevated); border: 1px solid var(--line-2); border-radius: var(--r-md);
 }
-.set-prov-back:hover { color: var(--fg); }
-.set-prov-back:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
-.set-prov-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0;
+.set-prov-add-item {
+  width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px;
+  border: none; border-radius: var(--r-sm); background: none;
+  font: inherit; color: var(--fg); text-align: left; cursor: pointer;
 }
-.set-prov-head-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.set-prov-head h2 {
-  margin: 0; font-size: 16px; font-weight: 600; color: var(--fg);
-  align-self: flex-start; border-radius: var(--r-sm);
-}
-.set-prov-head h2:focus { outline: none; }
-.set-prov-head h2:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+.set-prov-add-item:not(:disabled):hover { background: var(--line); }
+.set-prov-add-item:focus-visible { outline: 2px solid var(--purple); outline-offset: -2px; }
+.set-prov-add-item:disabled { opacity: .6; cursor: default; }
+.set-prov-add-hint { font-size: 12px; color: var(--orange); }
 
 .set-prov-key code {
   font-family: var(--mono); font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere;
 }
-.set-prov-profiles { padding-bottom: 12px; }
 
 @media (max-width: 760px) {
   .set-row.set-prov-row { gap: 0 12px; align-items: center; }
   .set-prov-model { max-width: 100%; }
+  .set-prov-head { flex-direction: column; align-items: flex-start; }
+  .set-prov-add-panel { right: auto; left: 0; }
+  .set-prov-body { padding-left: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .set-prov-arrow, .set-prov-back { transition: none; }
+  .set-prov-arrow { transition: none; }
 }
