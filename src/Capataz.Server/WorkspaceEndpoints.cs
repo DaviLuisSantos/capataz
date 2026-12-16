@@ -28,12 +28,15 @@ public static class WorkspaceEndpoints
         ws.MapPut("/{id}", UpdateWorkspaceAsync);
         ws.MapDelete("/{id}", DeleteWorkspaceAsync);
         ws.MapPost("/{id}/context", AddContextItemAsync);
+        ws.MapGet("/{id}/context-budget", GetContextBudgetAsync);
+        ws.MapPatch("/{id}/context/{itemId}", UpdateContextItemAsync);
         ws.MapDelete("/{id}/context/{itemId}", RemoveContextItemAsync);
         ws.MapPost("/{id}/instructions/refresh", RefreshInstructionsAsync);
         ws.MapPost("/{id}/instructions/accept", AcceptInstructionsAsync);
         ws.MapPost("/{id}/instructions/discard", DiscardInstructionsAsync);
         ws.MapPost("/{id}/instructions/revert", RevertInstructionsAsync);
         ws.MapPost("/{id}/files", UploadFileAsync);
+        ws.MapGet("/{id}/files/{itemId}", GetContextFileAsync);
 
         var threads = app.MapGroup("/threads");
         threads.MapGet("/", GetThreadsAsync);
@@ -121,6 +124,91 @@ public static class WorkspaceEndpoints
 
         var item = await store.AddContextItemAsync(id, request, ct);
         return item is not null ? Results.Created($"/workspaces/{id}/context/{item.Id}", item) : Results.NotFound();
+    }
+
+    /// <summary>
+    /// Reports how the workspace context block spends its character budget. The built text itself is
+    /// deliberately omitted: only per-item counts and flags are exposed, never the raw content.
+    /// </summary>
+    private static async Task<IResult> GetContextBudgetAsync(
+        IWorkspaceStore store, DataPaths paths, IOptions<CapatazOptions> options, string id, CancellationToken ct = default)
+    {
+        var detail = await store.GetAsync(id, ct);
+        if (detail is null)
+            return Results.NotFound();
+
+        var filesRoot = Path.Combine(paths.Root, "workspace-files", id);
+        var report = await WorkspaceContextBuilder.BuildWithReportAsync(
+            detail,
+            detail.Workspace.RepoPath,
+            options.Value.Workspaces.ContextMaxChars,
+            options.Value.Workspaces.MaxContextFileChars,
+            filesRoot,
+            ct);
+
+        return Results.Ok(new
+        {
+            totalChars = report.TotalChars,
+            budgetChars = report.BudgetChars,
+            instructionsChars = report.InstructionsChars,
+            instructionsTruncated = report.InstructionsTruncated,
+            items = report.Items,
+        });
+    }
+
+    private static async Task<IResult> UpdateContextItemAsync(
+        IWorkspaceStore store, string id, string itemId, WorkspaceContextItemPatch patch, CancellationToken ct = default)
+    {
+        try
+        {
+            var item = await store.UpdateContextItemAsync(id, itemId, patch, ct);
+            return item is not null ? Results.Ok(item) : Results.NotFound();
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { [ex.ParamName ?? "error"] = [ex.Message] });
+        }
+    }
+
+    /// <summary>
+    /// Returns the content of a note (its value) or an uploaded file (read from disk). Missing items and
+    /// stored names that escape the workspace directory both yield 404.
+    /// </summary>
+    private static async Task<IResult> GetContextFileAsync(
+        IWorkspaceStore store, WorkspaceFileStore fileStore, string id, string itemId, CancellationToken ct = default)
+    {
+        var detail = await store.GetAsync(id, ct);
+        if (detail is null)
+            return Results.NotFound();
+
+        var item = detail.ContextItems.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.OrdinalIgnoreCase));
+        if (item is null)
+            return Results.NotFound();
+
+        string? content;
+        if (string.Equals(item.Kind, WorkspaceContextKinds.Note, StringComparison.OrdinalIgnoreCase))
+        {
+            content = item.Value;
+        }
+        else if (string.Equals(item.Kind, WorkspaceContextKinds.File, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                content = await fileStore.ReadTextFileAsync(id, item.Value, ct);
+            }
+            catch (ArgumentException)
+            {
+                return Results.NotFound();
+            }
+        }
+        else
+        {
+            return Results.NotFound();
+        }
+
+        return content is not null
+            ? Results.Ok(new { id = item.Id, label = item.Label, content })
+            : Results.NotFound();
     }
 
     private static async Task<IResult> RemoveContextItemAsync(IWorkspaceStore store, WorkspaceFileStore fileStore, string id, string itemId, CancellationToken ct = default)
