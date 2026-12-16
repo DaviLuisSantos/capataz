@@ -175,38 +175,26 @@ describe('threadDisplayTitle (via threadMetaMap signal)', () => {
 });
 
 describe('buildQuickComposerArgs', () => {
-  it('omits mode, planOverride, workerOverride when composerMode2 is chat', () => {
-    const args = buildQuickComposerArgs('chat', 'change', 'plan', 'dsh');
-    expect(args).toEqual({});
+  it('opens a chat when the project has no folder', () => {
+    expect(buildQuickComposerArgs('change', 'dsh', false, true)).toEqual({ defaultMode: 'chat', mode: 'auto', planOverride: 'auto' });
   });
 
-  it('includes mode when not auto', () => {
-    const args = buildQuickComposerArgs('code', 'change', 'auto', 'auto');
-    expect(args).toEqual({ mode: 'change' });
+  it('opens an empty "talk" draft as a chat', () => {
+    expect(buildQuickComposerArgs('talk', 'auto', true, false).defaultMode).toBe('chat');
   });
 
-  it('includes planOverride when not auto', () => {
-    const args = buildQuickComposerArgs('code', 'auto', 'plan-only', 'auto');
-    expect(args).toEqual({ planOverride: 'plan-only' });
+  it.each([
+    ['auto', 'auto', 'auto'],
+    ['talk', 'read', 'auto'],
+    ['change', 'change', 'auto'],
+    ['plan-only', 'auto', 'plan-only'],
+    ['plan', 'auto', 'plan'],
+    ['direct', 'auto', 'direct'],
+  ] as const)('maps %s with a folder', (turn, mode, planOverride) => {
+    expect(buildQuickComposerArgs(turn, 'auto', true, true)).toEqual({ defaultMode: 'code', mode, planOverride });
   });
 
   it('includes workerOverride when not auto', () => {
-    const args = buildQuickComposerArgs('code', 'auto', 'auto', 'codex');
-    expect(args).toEqual({ workerOverride: 'codex' });
-  });
-
-  it('omits auto values', () => {
-    const args = buildQuickComposerArgs('code', 'auto', 'auto', 'auto');
-    expect(args).toEqual({});
-  });
-
-  it('includes multiple non-auto values', () => {
-    const args = buildQuickComposerArgs('code', 'read', 'plan', 'claude');
-    expect(args).toEqual({ mode: 'read', planOverride: 'plan', workerOverride: 'claude' });
-  });
-
-  it('handles mixed auto and non-auto values', () => {
-    const args = buildQuickComposerArgs('code', 'change', 'auto', 'opencode');
-    expect(args).toEqual({ mode: 'change', workerOverride: 'opencode' });
+    expect(buildQuickComposerArgs('auto', 'codex', true, true).workerOverride).toBe('codex');
   });
 });

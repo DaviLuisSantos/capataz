@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { clip, dur, plural, tokensLabel, upstreamLabel, usd4, workerShort } from './fmt';
 import {
   CMDS, activeProject, checkPending, checkRemote, drafts, ensureProject, isDraft, jobData, liveSummary, openPicker, projectInfo, projectList,
-  workers, type QueuedPrompt,
+  openProjectCommands, workers, type QueuedPrompt,
 } from './store';
 import { filterChatCommands, parseInput } from './commands';
+import { TURN_MODES, toTurnMode, type TurnMode } from './modes';
 import { workspaces, threadMetaMap, openWorkspaceHub } from './workspaces';
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
 import { Icon, MenuPill, startPointerResize } from './ui';
@@ -27,10 +28,12 @@ interface Props {
   onSubmit: (text?: string) => void;
   sending: boolean;
   live: boolean;
+  /** Mode and plan the next Enter would send; the menu shows them as one choice. */
   mode: ModeChoice;
-  onMode: (m: ModeChoice) => void;
   plan: PlanChoice;
-  onPlan: (p: PlanChoice) => void;
+  onTurn: (t: TurnMode) => void;
+  /** "Só conversar" is on for the session, not just for the command being typed. */
+  locked: boolean;
   worker: WorkerChoice;
   onWorker: (w: WorkerChoice) => void;
   options?: RequestOptions;
@@ -44,7 +47,7 @@ interface Props {
 
 /** The slash-command menu opens while the text is "/word" and Enter runs the highlighted command. */
 export function Composer({
-  k, thread, value, onValue, onSubmit, sending, live, mode, onMode, plan, onPlan, worker, onWorker,
+  k, thread, value, onValue, onSubmit, sending, live, mode, plan, onTurn, locked, worker, onWorker,
   options = {}, onOptions,
   queued = [], onEditQueued, onClearQueued, onPickProject,
 }: Props) {
@@ -182,8 +185,10 @@ export function Composer({
     const cur = drafts.value[k];
     if (cur) drafts.value = { ...drafts.value, [k]: { ...cur, defaultMode: next } };
     // Chat has no plan or read/change choice: do not let a stale pick leak into the next message.
-    if (next === 'chat') { onMode('auto'); onPlan('auto'); }
+    if (next === 'chat') onTurn('auto');
   };
+  const turn = toTurnMode(mode, plan);
+  const noTests = !isChat && mode !== 'read' && !!info && !info.testCommand && info.isRepo;
 
   return (
     <div class="composer-wrap">
@@ -198,13 +203,24 @@ export function Composer({
         </div>
       )}
       {behind && (
-        <div class="warn-band" role="status">
-          O repositório está atrás de {upstreamLabel(behind)}. Atualize com git pull antes de enviar, se o pedido depender disso.
+        <div class="warn-band composer-warn" role="status">
+          <Icon name="alert" size={13} />
+          <span class="composer-warn-text">O repositório está atrás de {upstreamLabel(behind)}. Atualize com git pull antes de enviar, se o pedido depender disso.</span>
+          <button type="button" class="link-btn" onClick={() => askRemote()}>Conferir de novo</button>
         </div>
       )}
       {pendingCount > 0 && (
-        <div class="warn-band" role="status">
-          {plural(pendingCount, 'alteração', 'alterações')} sem commit não {pendingCount === 1 ? 'será vista' : 'serão vistas'} pelos workers.
+        <div class="warn-band composer-warn" role="status">
+          <Icon name="alert" size={13} />
+          <span class="composer-warn-text">{plural(pendingCount, 'alteração', 'alterações')} sem commit não {pendingCount === 1 ? 'será vista' : 'serão vistas'} pelos workers.</span>
+          <button type="button" class="link-btn" onClick={() => askRemote()}>Conferir de novo</button>
+        </div>
+      )}
+      {noTests && projectPath && (
+        <div class="warn-band composer-warn" role="status">
+          <Icon name="alert" size={13} />
+          <span class="composer-warn-text">Sem comando de teste: o pedido termina sem verificação.</span>
+          <button type="button" class="link-btn" onClick={() => openProjectCommands(projectPath)}>Configurar comando de teste</button>
         </div>
       )}
       {queued.map((q, i) => (
@@ -215,6 +231,13 @@ export function Composer({
           {onClearQueued && <button type="button" class="link-btn t-bad" onClick={() => onClearQueued(i)}>Cancelar</button>}
         </div>
       ))}
+      {!isChat && locked && (
+        <div class="lock-band" role="status">
+          <LockIcon />
+          <span class="composer-warn-text"><b>Só conversar.</b> Nenhum arquivo será alterado até você soltar.</span>
+          <button type="button" class="link-btn" title="Voltar ao modo auto" onClick={() => { onTurn('auto'); ta.current?.focus(); }}>Soltar</button>
+        </div>
+      )}
       <div class="composer" ref={boxRef}>
         <div class="composer-resizer" role="separator" aria-orientation="horizontal" aria-label="Redimensionar caixa de texto"
           title="Arraste para redimensionar a caixa de texto · duplo-clique restaura o tamanho automático"
@@ -301,14 +324,10 @@ export function Composer({
             </div>
           )}
           {!isChat && (
-            <Choice label="Modo do pedido" value={mode} onChange={onMode}
-              title={mode === 'read' ? 'Só responde, sem alterar arquivos' : mode === 'change' ? 'O pedido altera arquivos' : 'O Capataz decide se o pedido só lê ou altera'}
-              options={[['auto', 'modo: auto', 'O Capataz decide se só lê ou altera'], ['read', 'só leitura', 'Sem alterar arquivos'], ['change', 'alterar', 'O pedido altera arquivos']]} />
-          )}
-          {!isChat && (
-            <Choice<PlanChoice> label="Plano" value={mode === 'read' ? 'auto' : plan} onChange={onPlan} disabled={mode === 'read'}
-              title={mode === 'read' ? 'Leitura não usa essa escolha' : plan === 'plan-only' ? 'O Claude monta um plano e aguarda sua aprovação antes de executar' : plan === 'plan' ? 'O Claude monta um plano e já executa em seguida' : plan === 'direct' ? 'Execução direta, sem plano (mais barato)' : 'O Capataz decide se há plano'}
-              options={[['auto', 'plano: auto', 'O Capataz decide se há plano'], ['plan-only', 'só planejar', 'Aguarda sua aprovação antes de executar'], ['plan', 'planejar e executar', 'Monta o plano e já executa em seguida'], ['direct', 'sem plano', 'Execução direta, sem plano (mais barato)']]} />
+            <Choice<TurnMode> label="Modo do pedido" value={turn} onChange={onTurn}
+              className={turn === 'talk' ? 'turn-talk' : undefined}
+              title={TURN_MODES.find((t) => t.id === turn)?.hint ?? ''}
+              options={TURN_MODES.map((t) => [t.id, t.id === 'auto' ? 'Modo auto' : t.label, t.hint] as const)} />
           )}
           <Choice<WorkerChoice> label="Executor" value={worker} onChange={onWorker}
             title={workerTitle}
@@ -341,13 +360,12 @@ export function Composer({
               <Icon name="wrench" size={12} /> {name}
             </button>
           ))}
-          {!isChat && mode !== 'read' && info && !info.testCommand && info.isRepo && <span class="composer-hint" title="Sem comando de teste: o pedido termina sem verificação">sem testes</span>}
           {!isChat && info && !info.isRepo && <span class="pill bad">não é um repositório git</span>}
           {!isChat && onOptions && (
             <button type="button" class={`pill select${optionsOn ? ' on' : ''}`} aria-expanded={moreOpen}
               title="Corrida entre famílias de modelo, teste de reprodução, modelo e esforço"
               onClick={() => setMoreOpen(!moreOpen)}>
-              opções{optionsOn ? ' •' : ''}
+              Opções{optionsOn ? ' •' : ''}
             </button>
           )}
           </div>
@@ -355,7 +373,8 @@ export function Composer({
             title={willQueue ? 'Enfileirar mensagem para enviar ao terminar' : 'Enviar'}
             aria-label={willQueue ? 'Enfileirar mensagem' : 'Enviar'}
             disabled={sending || !value.trim()} onClick={() => onSubmit()}>
-            <Icon name={willQueue ? 'clock' : 'send'} size={16} />
+            {willQueue && <Icon name="clock" size={14} />}
+            {willQueue ? 'Enfileirar' : 'Enviar'}
           </button>
         </div>
         {!isChat && onOptions && moreOpen && (
@@ -391,14 +410,23 @@ export function Composer({
 }
 
 /** A pill-shaped selector; highlighted when the choice is not "auto". */
-function Choice<T extends string>({ label, title, value, options, onChange, disabled }: {
-  label: string; title: string; value: T; options: readonly (readonly [T, string, string?])[]; onChange: (v: T) => void; disabled?: boolean;
+function Choice<T extends string>({ label, title, value, options, onChange, className }: {
+  label: string; title: string; value: T; options: readonly (readonly [T, string, string?])[]; onChange: (v: T) => void; className?: string;
 }) {
   return (
-    <MenuPill<T> label={label} title={title} value={value} disabled={disabled}
-      className={value !== 'auto' ? 'on' : undefined}
+    <MenuPill<T> label={label} title={title} value={value}
+      className={[value !== 'auto' ? 'on' : '', className ?? ''].filter(Boolean).join(' ') || undefined}
       options={options.map(([v, text, hint]) => ({ value: v, label: text, hint }))}
       onChange={onChange} />
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 11h12v10H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11" />
+    </svg>
   );
 }
 

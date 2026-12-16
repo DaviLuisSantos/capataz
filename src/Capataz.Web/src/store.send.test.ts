@@ -269,7 +269,8 @@ describe('request body', () => {
     ['auto', 'auto', {}, { race: 2 }],
     ['auto', 'plan-only', only, only],
     ['auto', 'plan', withPlan, withPlan],
-    ['auto', 'direct', direct, { race: 2, ...direct }],
+    // "Sem plano" asks for execution, so it is never routed as a question.
+    ['auto', 'direct', { question: false, ...direct }, { question: false, race: 2, ...direct }],
     ['read', 'auto', read, read],
     ['read', 'plan-only', read, read],
     ['read', 'plan', read, read],

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
 import { callText } from './activity';
+import { pipeline, type StepState } from './derive';
 import { plural } from './fmt';
 import { jobData } from './store';
 import type { JobState, SubtaskStatus, Tone } from './types';
@@ -27,6 +28,14 @@ const SUB_LABEL: Record<SubtaskStatus, string> = {
   cancelled: 'cancelada',
 };
 
+const STEP_LABEL: Record<StepState, string> = {
+  done: 'concluída',
+  run: 'em andamento',
+  bad: 'falhou',
+  wait: 'aguardando',
+  skip: 'não se aplica',
+};
+
 interface PlanItem {
   id: string;
   title: string;
@@ -41,75 +50,61 @@ function liveActivity(jobId: string, subtaskId: string): { text: string; count: 
   return current ? { text: callText(current), count: list.length } : null;
 }
 
-/** Default expansion per job status: open while there is work to follow, collapsed once done. */
-function defaultExpanded(job: JobState): boolean {
-  return job.status !== 'completed' && job.status !== 'cancelled';
+function StepIcon({ state }: { state: StepState }) {
+  if (state === 'done') return <Icon name="check" size={13} />;
+  if (state === 'bad') return <Icon name="close" size={12} />;
+  return <i class={`plan-bar-mark m-${state}`} aria-hidden="true" />;
 }
 
 export function PlanBar({ job, onSelectSubtask }: {
   job: JobState | null;
   onSelectSubtask?: (id: string) => void;
 }) {
-  // Manual toggle wins (`null` = follow the status-derived default).
-  const [override, setOverride] = useState<boolean | null>(null);
-  const prev = useRef<{ id: string | null; status: string | null }>({ id: null, status: null });
+  // Keyed by job so a new request starts with the list closed.
+  const [openFor, setOpenFor] = useState<string | null>(null);
 
-  const jobId = job?.id ?? null;
-  const status = job?.status ?? null;
-  useEffect(() => {
-    const p = prev.current;
-    if (p.id !== jobId) {
-      prev.current = { id: jobId, status };
-      setOverride(null);
-    } else if (p.status !== status) {
-      prev.current = { id: jobId, status };
-      // Finishing/re-planning moves the bar on its own; the user may still toggle afterwards.
-      if (status === 'completed' || status === 'cancelled') setOverride(false);
-      else if (status === 'running' || status === 'planning') setOverride(null);
-    }
-  }, [jobId, status]);
+  if (!job || job.question || job.chat) return null;
 
-  if (!job) return null;
-
+  const steps = pipeline(job, jobData.value[job.id]?.events ?? []);
   const items: PlanItem[] = job.subtasks.length > 0
     ? job.subtasks.map((s) => ({ id: s.id, title: s.title, status: s.status }))
     : (job.plan?.subtasks ?? []).map((s) => ({ id: s.id, title: s.title, status: 'pending' as SubtaskStatus }));
-  if (items.length === 0) return null;
-
-  const total = items.length;
-  const done = items.filter((s) => s.status === 'succeeded').length;
-  const running = items.filter((s) => s.status === 'running').length;
-  const verifying = items.filter((s) => s.status === 'verifying').length;
-  const failed = items.filter((s) => s.status === 'failed').length;
-
-  const summary: string[] = [];
-  if (running) summary.push(plural(running, 'rodando', 'rodando'));
-  if (verifying) summary.push(plural(verifying, 'verificando', 'verificando'));
-  if (failed) summary.push(plural(failed, 'falhou', 'falharam'));
-  if (summary.length === 0) {
-    if (job.status === 'planning') summary.push('planejando');
-    else if (job.status === 'preparing') summary.push('preparando');
-    else if (job.status === 'completed') summary.push('concluído');
-    else if (job.status === 'failed') summary.push('falhou');
-    else if (job.status === 'planned') summary.push('aguardando execução');
-  }
 
   const firstRunning = items.find((s) => s.status === 'running');
   const headerLive = firstRunning ? liveActivity(job.id, firstRunning.id) : null;
   const headerLiveText = headerLive ? `${headerLive.text} · ${plural(headerLive.count, 'ação', 'ações')}` : '';
 
-  const expanded = override ?? defaultExpanded(job);
+  const expanded = items.length > 0 && openFor === job.id;
+  const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+  const strip = (
+    <>
+      <span class="plan-bar-steps">
+        {steps.map((s, i) => (
+          <span key={s.label} class={`plan-bar-step p-${s.state}`} title={`${cap(s.label)}: ${STEP_LABEL[s.state]}`}>
+            {i > 0 && <span class="plan-bar-sep" aria-hidden="true" />}
+            <StepIcon state={s.state} />
+            <span>{cap(s.label)}</span>
+            <span class="plan-bar-sr">: {STEP_LABEL[s.state]}. </span>
+          </span>
+        ))}
+      </span>
+      {headerLiveText && <span class="plan-bar-live mono" title={headerLiveText}>{headerLiveText}</span>}
+    </>
+  );
 
   return (
-    <section class="plan-bar" aria-label="Progresso do plano">
-      <button type="button" class="plan-bar-header" aria-expanded={expanded}
-        aria-label={expanded ? 'Recolher o plano' : 'Expandir o plano'}
-        onClick={() => setOverride(!expanded)}>
-        <span class="plan-bar-title">Plano · {done}/{total} {done === 1 ? 'concluída' : 'concluídas'}</span>
-        {summary.length > 0 && <span class="plan-bar-summary">{summary.join(' · ')}</span>}
-        {headerLiveText && <span class="plan-bar-live mono" title={headerLiveText}>{headerLiveText}</span>}
-        <span class="plan-bar-chevron"><Icon name={expanded ? 'chevronDown' : 'chevron'} size={12} /></span>
-      </button>
+    <section class="plan-bar" aria-label="Etapas do pedido">
+      {items.length > 0 ? (
+        <button type="button" class="plan-bar-header" aria-expanded={expanded}
+          title={expanded ? 'Recolher as subtarefas' : 'Ver as subtarefas'}
+          onClick={() => setOpenFor(expanded ? null : job.id)}>
+          {strip}
+          <span class="plan-bar-chevron"><Icon name={expanded ? 'chevronDown' : 'chevron'} size={12} /></span>
+        </button>
+      ) : (
+        <div class="plan-bar-header">{strip}</div>
+      )}
       {expanded && (
         <ul class="plan-bar-list">
           {items.map((s) => {

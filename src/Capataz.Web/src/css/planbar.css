@@ -1,16 +1,27 @@
-/* ---------- plan bar ---------- */
-.plan-bar { background: var(--bg-2); border: 1px solid var(--border-subtle); border-radius: var(--r-lg); margin: 6px auto 0; padding: 0; display: flex; flex-direction: column; max-width: 868px; width: calc(100% - 28px); }
-.plan-bar-header { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 8px 12px; color: var(--fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-.plan-bar-header:hover { color: var(--cyan); }
-.plan-bar-title { font-weight: 600; white-space: nowrap; }
-.plan-bar-summary { color: var(--muted); white-space: nowrap; flex: none; }
-.plan-bar-live { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cyan); font-size: 11px; }
-.plan-bar-chevron { margin-left: auto; color: var(--muted); display: inline-flex; flex: none; }
-.plan-bar-list { list-style: none; margin: 0; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 2px; max-height: 180px; overflow-y: auto; }
-.plan-bar-item { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; border-radius: var(--r-sm); padding: 5px 6px; color: var(--fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-.plan-bar-item:hover { background: var(--bg-3); }
-.plan-bar-item-id { color: var(--muted); flex: none; font-size: 11px; }
+/* ---------- plan bar: stage strip above the composer ---------- */
+.plan-bar { border-top: 1px solid var(--ln); margin: 6px auto 0; padding: 0; display: flex; flex-direction: column; max-width: 868px; width: calc(100% - 28px); }
+.plan-bar-header { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; background: none; border: 0; border-radius: var(--r-sm); padding: 5px 0; color: var(--ink); font: inherit; font-size: calc(12.5px * var(--k)); text-align: left; }
+button.plan-bar-header { cursor: pointer; }
+button.plan-bar-header:hover { background: var(--g2); }
+.plan-bar-steps { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 0; min-width: 0; }
+.plan-bar-step { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.plan-bar-step svg { flex: none; }
+.plan-bar-step.p-done svg { color: var(--ok); }
+.plan-bar-step.p-bad { color: var(--bad); }
+.plan-bar-step.p-wait, .plan-bar-step.p-skip { color: var(--i2); }
+.plan-bar-sep { width: 10px; height: 1px; background: var(--fio); margin: 0 4px 0 3px; }
+.plan-bar-mark { box-sizing: border-box; flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; }
+.plan-bar-mark.m-run { width: 12px; height: 12px; color: var(--run); border-right-color: transparent; animation: plan-bar-spin 1s linear infinite; }
+.plan-bar-mark.m-skip { height: 0; border-width: 0.75px 0 0; border-radius: 0; }
+@keyframes plan-bar-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .plan-bar-mark.m-run { animation: none; } }
+.plan-bar-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.plan-bar-live { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--run); font-size: 11px; text-align: right; }
+.plan-bar-chevron { margin-left: auto; color: var(--i3); display: inline-flex; flex: none; }
+.plan-bar-list { list-style: none; margin: 0; padding: 0 0 6px; display: flex; flex-direction: column; gap: 2px; max-height: 180px; overflow-y: auto; }
+.plan-bar-item { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; border-radius: var(--r-sm); padding: var(--py) 6px; color: var(--ink); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.plan-bar-item:hover { background: var(--g3); }
+.plan-bar-item-id { color: var(--i3); flex: none; font-size: 11px; }
 .plan-bar-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plan-bar-item-live { flex: 1; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cyan); font-size: 11px; }
+.plan-bar-item-live { flex: 1; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--run); font-size: 11px; }
 .plan-bar-item-state { flex: none; font-size: 11px; }
-

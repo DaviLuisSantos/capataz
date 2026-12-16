@@ -9,9 +9,10 @@ import {
   activeProject, attentionMap, autoSending, cancelJob, closePane, dialog, discardJob, drafts,
   ensureProject, escalatedFrom, executePlan, focused, getDraftText, getPaneMode, getPaneOptions, getPanePlan, getPaneWorker, isDiscarded, isDraft,
   inspectorWidth, isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, openProjectCommands, openSession, panes,
-  paneErrors, projectInfo, promotePane, queuePrompt, queuedPrompts, refreshJob, removeQueuedPrompt, resumeJob, sendPrompt, setDraftText, setPaneError, setPaneMode, setPanePlan,
-  setInspectorWidth, setPaneOptions, setPaneWorker, steerJob, syncJobBase, threadOfKey, threads, toggleMaximize, unread, CMDS,
+  paneErrors, projectInfo, promotePane, queuePrompt, queuedPrompts, refreshJob, removeQueuedPrompt, resumeJob, sendPrompt, setDraftText, setPaneError, setPaneMode,
+  setInspectorWidth, setPaneOptions, setPaneTurn, setPaneWorker, steerJob, syncJobBase, threadOfKey, threads, toggleMaximize, unread, CMDS,
 } from './store';
+import { modeAfterSend, toTurnMode } from './modes';
 import {
   workspaces,
   workspaceDetails,
@@ -79,15 +80,21 @@ export function Pane({ k }: { k: string }) {
 
   const reset = () => { setText(''); setError(''); setNote(''); setPaneError(k, ''); };
 
-  // What the selector shows follows what Enter would send: /pergunta means read, the plan commands with text drop it.
+  // What the menu shows follows what Enter would send: /pergunta means talk, the plan commands with text pick their plan.
   const typed = text.trim();
+  const typedPlan = /^\/(planejar|sem-plano)\s+\S/i.exec(typed)?.[1].toLowerCase();
   const mode: ModeChoice = /^\/pergunta(\s|$)/i.test(typed) ? 'read'
-    : /^\/(planejar|sem-plano)\s/i.test(typed) && modeChoice === 'read' ? 'auto'
+    : typedPlan && modeChoice === 'read' ? 'auto'
       : modeChoice;
+  const shownPlan: PlanChoice = typedPlan === 'planejar' ? 'plan-only' : typedPlan ? 'direct' : plan;
 
   const send = async (t: string, asMode: ModeChoice, planOverride?: PlanChoice, review?: boolean, keepDraft = false) => {
     setSending(true); setError(''); setNote(''); setPaneError(k, '');
-    try { await sendPrompt(k, t, asMode, planOverride, worker, review, undefined, keepDraft); setPaneMode(k, 'auto'); } catch (e) { fail(e); } finally { setSending(false); }
+    try {
+      // A draft becomes its thread while sending: the preferences are already under the new key.
+      const key = await sendPrompt(k, t, asMode, planOverride, worker, review, undefined, keepDraft);
+      setPaneMode(key, modeAfterSend(getPaneMode(key)));
+    } catch (e) { fail(e); } finally { setSending(false); }
   };
 
   const mergeNow = (id: string) => {
@@ -103,12 +110,12 @@ export function Pane({ k }: { k: string }) {
     const noRun = () => setError('Não há pedido rodando nesta sessão.');
     const delivered = last && last.status === 'completed' && last.integrationBranch && !isDiscarded(last.id);
     switch (name) {
-      case 'planejar': if (arg) { send(arg, mode, 'plan-only'); return; } setPanePlan(k, 'plan-only'); reset(); setNote('Modo plano ligado: o Claude monta o plano e pergunta antes de executar.'); return;
+      case 'planejar': if (arg) { send(arg, mode, 'plan-only'); return; } setPaneTurn(k, 'plan-only'); reset(); setNote('Só planejar ligado: o Claude monta o plano e pergunta antes de executar.'); return;
       case 'executar':
         if (!last || last.status !== 'planned') { setError('O último pedido desta sessão não tem um plano aguardando aprovação.'); return; }
         reset(); executePlan(last.id).catch(fail); return;
-      case 'sem-plano': if (arg) { send(arg, mode, 'direct'); return; } setPanePlan(k, 'direct'); reset(); setNote('Planejar desligado: execução direta.'); return;
-      case 'pergunta': if (arg) { send(arg, 'read'); return; } setPaneMode(k, 'read'); reset(); setNote('Pergunta ligada: o próximo pedido só responde, sem alterar arquivos.'); return;
+      case 'sem-plano': if (arg) { send(arg, mode, 'direct'); return; } setPaneTurn(k, 'direct'); reset(); setNote('Sem plano ligado: execução direta.'); return;
+      case 'pergunta': if (arg) { send(arg, 'read'); return; } setPaneTurn(k, 'talk'); reset(); setNote('Só conversar ligado: nenhum arquivo é alterado até você soltar.'); return;
       case 'revisar':
         if (!arg) { setError('Use /revisar seguido do pedido, ex.: /revisar corrigir validação'); return; }
         if (live) {
@@ -196,7 +203,7 @@ export function Pane({ k }: { k: string }) {
         options: getPaneOptions(k),
       });
       setText('');
-      setPaneMode(k, 'auto');
+      setPaneMode(k, modeAfterSend(modeChoice));
       setNote('Mensagem na fila: será enviada assim que o pedido atual concluir.');
       return;
     }
@@ -313,7 +320,7 @@ export function Pane({ k }: { k: string }) {
               <JobBlock key={s.id} sum={s} isLast={i === thread.jobs.length - 1} onDiff={(id, file) => openDiff(k, id, file)} onError={setError}
                 onRetryWithPlan={live ? undefined : (p, pMode) => send(p, 'change', pMode ?? 'plan-only', undefined, true)}
                 onAdjustPlan={live ? undefined : () => {
-                  setPanePlan(k, 'plan-only');
+                  setPaneTurn(k, 'plan-only');
                   setNote('Descreva o que deseja ajustar no plano acima e aperte Enter.');
                   document.getElementById(`ta-${k}`)?.focus();
                 }}
@@ -357,8 +364,7 @@ export function Pane({ k }: { k: string }) {
       }} />
 
       <Composer k={k} thread={thread} value={text} onValue={setText} onSubmit={submit} sending={sending} live={live}
-        mode={mode} onMode={(m) => setPaneMode(k, m)}
-        plan={plan} onPlan={(p) => setPanePlan(k, p)}
+        mode={mode} plan={shownPlan} locked={modeChoice === 'read'} onTurn={(t) => setPaneTurn(k, t)}
         worker={worker} onWorker={(w) => setPaneWorker(k, w)}
         options={getPaneOptions(k)} onOptions={(o) => setPaneOptions(k, o)}
         queued={queued}
@@ -475,8 +481,7 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
   // A draft started from a project shows that project's folder only, never the active one.
   const path = wsId ? draft?.projectPath ?? undefined : draft?.projectPath ?? activeProject.value;
   const info = projectInfo(path);
-  const plan = getPanePlan(k);
-  const paneMode = getPaneMode(k);
+  const turn = toTurnMode(getPaneMode(k), getPanePlan(k));
 
   if (wsId) {
     const summary = workspaces.value.find((w) => w.workspace.id === wsId) ?? null;
@@ -509,12 +514,12 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
         <p><button type="button" class="btn btn-sm" onClick={() => openWorkspaceHub(wsId)}>Abrir contexto do projeto</button></p>
         {!chat && (
           <div class="empty-chips">
-            <button type="button" class={`btn btn-sm${plan === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={plan === 'plan-only'}
-              onClick={() => setPanePlan(k, 'plan-only')}>/planejar</button>
-            <button type="button" class={`btn btn-sm${paneMode === 'read' ? ' btn-primary' : ''}`} aria-pressed={paneMode === 'read'}
-              onClick={() => setPaneMode(k, 'read')}>/pergunta</button>
-            <button type="button" class={`btn btn-sm${plan === 'direct' ? ' btn-primary' : ''}`} aria-pressed={plan === 'direct'}
-              onClick={() => setPanePlan(k, 'direct')}>/sem-plano</button>
+            <button type="button" class={`btn btn-sm${turn === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={turn === 'plan-only'}
+              onClick={() => setPaneTurn(k, 'plan-only')}>/planejar</button>
+            <button type="button" class={`btn btn-sm${turn === 'talk' ? ' btn-primary' : ''}`} aria-pressed={turn === 'talk'}
+              onClick={() => setPaneTurn(k, 'talk')}>/pergunta</button>
+            <button type="button" class={`btn btn-sm${turn === 'direct' ? ' btn-primary' : ''}`} aria-pressed={turn === 'direct'}
+              onClick={() => setPaneTurn(k, 'direct')}>/sem-plano</button>
           </div>
         )}
         {recent.length > 0 && (
@@ -545,12 +550,12 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
     <div class="empty" style={{ margin: 'auto' }}>
       <h1>O que você quer que seja feito?</h1>
       <div class="empty-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', margin: '0 0 14px' }}>
-        <button type="button" class={`btn btn-sm${plan === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={plan === 'plan-only'}
-          onClick={() => setPanePlan(k, 'plan-only')}>/planejar</button>
-        <button type="button" class={`btn btn-sm${paneMode === 'read' ? ' btn-primary' : ''}`} aria-pressed={paneMode === 'read'}
-          onClick={() => setPaneMode(k, 'read')}>/pergunta</button>
-        <button type="button" class={`btn btn-sm${plan === 'direct' ? ' btn-primary' : ''}`} aria-pressed={plan === 'direct'}
-          onClick={() => setPanePlan(k, 'direct')}>/sem-plano</button>
+        <button type="button" class={`btn btn-sm${turn === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={turn === 'plan-only'}
+          onClick={() => setPaneTurn(k, 'plan-only')}>/planejar</button>
+        <button type="button" class={`btn btn-sm${turn === 'talk' ? ' btn-primary' : ''}`} aria-pressed={turn === 'talk'}
+          onClick={() => setPaneTurn(k, 'talk')}>/pergunta</button>
+        <button type="button" class={`btn btn-sm${turn === 'direct' ? ' btn-primary' : ''}`} aria-pressed={turn === 'direct'}
+          onClick={() => setPaneTurn(k, 'direct')}>/sem-plano</button>
       </div>
       {path && info?.isRepo && !info.testCommand && (
         <p><button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>Configurar comando de teste</button></p>
@@ -564,7 +569,7 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
         </>
       )}
       <p>Digite <code>/</code> para ver os comandos: /planejar, /executar, /sem-plano, /pergunta, /diff, /merge, /descartar, /retomar, /cancelar, /novo.</p>
-      <p class="muted">{plan === 'plan-only' ? 'O lead monta um plano e aguarda sua aprovação antes de executar.' : plan === 'plan' ? 'O lead monta um plano e já executa.' : plan === 'direct' ? 'Execução direta, sem plano (mais barato).' : 'O Capataz decide o modo, o executor e se há plano.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+      <p class="muted">{turn === 'plan-only' ? 'O lead monta um plano e aguarda sua aprovação antes de executar.' : turn === 'plan' ? 'O lead monta um plano e já executa.' : turn === 'direct' ? 'Execução direta, sem plano (mais barato).' : turn === 'talk' ? 'Nada será alterado. Para liberar mudanças, troque o modo quando quiser.' : turn === 'change' ? 'O pedido altera arquivos; o Capataz decide se há plano.' : 'O Capataz decide o modo, o executor e se há plano.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
     </div>
   );
 }

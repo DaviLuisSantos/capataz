@@ -11,6 +11,7 @@ import {
 import type { ActivityDetail, ActivityView, HistoryState, Pending } from './activity';
 import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
+import { fromTurnMode, turnBody, type TurnMode } from './modes';
 import {
   loadWorkspaces,
   loadThreadMeta,
@@ -1191,6 +1192,10 @@ export const getPanePlan = (k: string): PlanChoice => panePrefs.value[k]?.plan ?
 export const setPanePlan = (k: string, plan: PlanChoice) => {
   panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], plan } };
 };
+/** The single mode menu of the composer: one choice writes both the mode and the plan. */
+export const setPaneTurn = (k: string, turn: TurnMode) => {
+  panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], ...fromTurnMode(turn) } };
+};
 export const getPaneWorker = (k: string): WorkerChoice => panePrefs.value[k]?.worker ?? workerChoice.value;
 export const setPaneWorker = (k: string, worker: WorkerChoice) => {
   panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], worker } };
@@ -1274,7 +1279,7 @@ export const CMDS = [
   { name: 'planejar', desc: 'Montar plano com o Claude e aguardar aprovação antes de executar (ou /planejar texto)', arg: true },
   { name: 'executar', desc: 'Executar o plano pronto do último pedido' },
   { name: 'sem-plano', desc: 'Execução direta, sem plano (ou /sem-plano texto)', arg: true },
-  { name: 'pergunta', desc: 'Só perguntar, sem alterar arquivos (ou /pergunta texto: envia já)', arg: true },
+  { name: 'pergunta', desc: 'Só conversar até você soltar (ou /pergunta texto: só esta mensagem, envia já)', arg: true },
   { name: 'revisar', desc: 'Ativar revisão cross-model no pedido (/revisar texto)', arg: true },
   { name: 'diff', desc: 'Ver as alterações do último pedido' },
   { name: 'sincronizar', desc: 'Atualizar a branch de integração com o HEAD atual (sync-base)' },
@@ -1300,7 +1305,7 @@ export async function sendPrompt(
   review?: boolean,
   options?: RequestOptions,
   keepDraft = false,
-): Promise<void> {
+): Promise<string> {
   const draftAtStart = getDraftText(key);
   const thread = threadOfKey(key);
   const last = thread ? liveSummary(thread.last) : null;
@@ -1316,26 +1321,21 @@ export async function sendPrompt(
   const read = mode === 'read';
   const plan = planOverride ?? getPanePlan(key);
   const worker = workerOverride ?? getPaneWorker(key);
-  const body: Record<string, unknown> = { prompt: text };
-  if (mode !== 'auto') body.question = read;
+  // A race does not plan: it takes neither a plan nor "plan only".
+  const race = !read && opts.race && opts.race >= 2 && plan !== 'plan-only' && plan !== 'plan' ? opts.race : 0;
+  const turn = turnBody(mode, plan, race);
+  // A chat has no "no plan" choice: a plan left over from a code session does not make it a change.
+  if (draftChat && mode === 'auto') delete turn.question;
+  const body: Record<string, unknown> = { prompt: text, ...turn };
   if (draftChat) body.chat = true;
   else if (!canContinue(last) && drafts.value[key]?.workspaceId && drafts.value[key]?.defaultMode === 'code') body.chat = false;
   if (review) body.review = true;
-  // A race does not plan: it takes neither a plan nor "plan only".
-  const race = !read && opts.race && opts.race >= 2 && plan !== 'plan-only' && plan !== 'plan' ? opts.race : 0;
   if (race) body.race = race;
   if (!read && opts.reproTest) body.reproTest = true;
   if (opts.model?.trim()) body.model = opts.model.trim();
   if (opts.effort) body.effort = opts.effort;
   // Absent inherits the workspace's MCPs; an empty array disables them for this turn.
   if (opts.mcpServers !== undefined) body.mcpServers = opts.mcpServers;
-  if (!read && plan === 'plan-only' && !race) {
-    body.planOnly = true;
-    body.skipPlan = false;
-  } else if (!read && plan !== 'auto' && !(race && plan !== 'direct')) {
-    body.skipPlan = plan === 'direct';
-  }
-  if (!read && plan === 'direct') body.escalateOnFailure = true;
   if (worker !== 'auto') body.allowedWorkers = [worker];
   if (last && canContinue(last)) {
     body.continuesFrom = last.id;
@@ -1377,6 +1377,8 @@ export async function sendPrompt(
   // A race and a reproduction test are for one request; the next message starts without them.
   if (panePrefs.value[root]?.options?.race || panePrefs.value[root]?.options?.reproTest) setPaneOptions(root, { race: 0, reproTest: false });
   refreshHeader();
+  // The key the session has from now on (a draft becomes its thread): where `modeAfterSend` applies.
+  return root;
 }
 
 /** What the server answers to a correction: the subtask it went to and how (turn_interrupt, session_cancel or restart). */
