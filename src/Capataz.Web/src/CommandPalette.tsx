@@ -10,7 +10,7 @@ import {
 import { mergeText } from './derive';
 import type { Tone } from './types';
 import { Dot, Icon } from './ui';
-import { workspaces, openWorkspaceHub, splitThread } from './workspaces';
+import { workspaces, openWorkspaceHub, splitThread, openCreateWorkspaceModal, threadDisplayTitle } from './workspaces';
 
 interface PaletteItem {
   id: string;
@@ -125,7 +125,7 @@ function PaletteModal() {
     {
       id: 'ws:new', group: 'Projetos', label: 'Novo projeto…',
       search: 'novo projeto workspace criar',
-      run: () => { close(); openWorkspaceHub(null); paletteOpen.value = true; },
+      run: () => { close(); openCreateWorkspaceModal(); },
     },
     ...workspaces.value.map((ws): PaletteItem => ({
       id: 'ws:open:' + ws.workspace.id,
@@ -221,10 +221,11 @@ function PaletteModal() {
     const proj = baseName(t.last.repoPath);
     const kind = att[t.rootId];
     const badge = kind === 'ready_merge' ? 'merge' : kind === 'needs_attention' ? 'atenção' : kind === 'running' ? 'rodando' : undefined;
+    const title = threadDisplayTitle(t);
     return {
       id: 'thr:' + t.rootId,
       group: 'Sessões',
-      label: clip(t.jobs[0].prompt, 72),
+      label: title,
       meta: `${proj} · ${st.text}`,
       search: `${t.jobs.map((j) => j.prompt).join(' ')} ${proj} ${st.text} ${badge ?? ''}`,
       tone: st.tone,

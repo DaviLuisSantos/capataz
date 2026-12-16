@@ -17,6 +17,8 @@ import {
   splitThread,
   workspaces,
   openWorkspaceHub,
+  openCreateWorkspaceModal,
+  filterWorkspacesAndSessions,
 } from './workspaces';
 import type { AttentionKind, HealthInfo, Thread, ThreadMetadata, WorkspaceSummary } from './types';
 import { Dot, Icon } from './ui';
@@ -354,10 +356,13 @@ function WorkspaceItem({ ws, searching = false }: { ws: WorkspaceSummary; search
              }
            }}
       >
+        <button type="button" class="workspace-chevron" aria-expanded={open} aria-label={open ? `Recolher ${ws.workspace.name}` : `Expandir ${ws.workspace.name}`}
+          onClick={(e) => { e.stopPropagation(); toggle(ws.workspace.id, open); }}>
+          <span class={`chev${open ? ' open' : ''}`}><Icon name="chevron" size={14} /></span>
+        </button>
         <button type="button" class="workspace-main" aria-expanded={open}
           title={ws.workspace.name}
-          onClick={() => { openWorkspaceHub(ws.workspace.id); sideOpen.value = false; }}>
-          <span class={`chev${open ? ' open' : ''}`}><Icon name="chevron" size={14} /></span>
+          onClick={(e) => { openWorkspaceHub(ws.workspace.id); sideOpen.value = false; }}>
           <Icon name="folderPlus" size={14} />
           <span class="workspace-name">{ws.workspace.name}</span>
           <span class="count">{ws.activeThreads}</span>
@@ -570,7 +575,9 @@ export function Sidebar() {
   const attBadge = att.needsAttention.length + att.readyMerge.length;
 
   // Workspaces for the Projects section
-  const workspaceSummaries = workspaces.value.filter(ws => !ws.workspace.archivedAt);
+  const workspaceSummaries = words.length
+    ? filterWorkspacesAndSessions(workspaces.value.filter(ws => !ws.workspace.archivedAt), threads.value, threadMetaMap.value, words)
+    : workspaces.value.filter(ws => !ws.workspace.archivedAt);
 
   return (
     <aside class={`side${sideOpen.value ? ' open' : ''}`} aria-label="Projetos e sessões">
@@ -602,7 +609,7 @@ export function Sidebar() {
         <span>Projetos</span>
         <span class="side-actions">
           <button type="button" class="icon-btn" title="Novo projeto" aria-label="Novo projeto"
-            onClick={() => { openWorkspaceHub(null); sideOpen.value = false; paletteOpen.value = true; }}>
+            onClick={() => { openCreateWorkspaceModal(); sideOpen.value = false; }}>
             <Icon name="folderPlus" />
           </button>
         </span>
