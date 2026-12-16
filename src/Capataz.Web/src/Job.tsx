@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { callText } from './activity';
+import { callText, mcpCallInfo } from './activity';
 import { integrationInfo, mergeText, pipeline, testInfo } from './derive';
 import {
   clip, decisionLine, dur, excludedLine, modelEffortLabel, plural, providerModelLabel, routeFor, routeReasonLabel,
@@ -77,7 +77,7 @@ function SimpleCard({ title, text, line, tone, mono }: { title: string; text: st
 }
 
 function ActivityPanel({
-  job, sum, open, onToggle, subtaskFilter, onClearFilter, onOpenFile,
+  job, sum, open, onToggle, subtaskFilter, onClearFilter, onOpenFile, chatMode,
 }: {
   job: JobState;
   sum: JobSummary;
@@ -86,6 +86,7 @@ function ActivityPanel({
   subtaskFilter: string | null;
   onClearFilter: () => void;
   onOpenFile?: (file: string) => void;
+  chatMode?: boolean;
 }) {
   const running = !job.isTerminal;
   const succeeded = job.status === 'completed';
@@ -108,7 +109,7 @@ function ActivityPanel({
           {open ? 'Esconder atividade' : 'Ver atividade'}
         </button>
       </div>
-      {open && <Timeline job={job} sum={sum} subtaskFilter={subtaskFilter} onClearFilter={onClearFilter} onOpenFile={onOpenFile} />}
+      {open && <Timeline job={job} sum={sum} subtaskFilter={subtaskFilter} onClearFilter={onClearFilter} onOpenFile={onOpenFile} chatMode={chatMode} />}
     </div>
   );
 }
@@ -180,6 +181,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
   // Opening a finished request's activity reads its history: only a failure in the last request does it unasked.
   const [activityOpen, setActivityOpen] = useState<boolean>(() => !sum.isTerminal || (!!isLast && sum.status === 'failed'));
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [toolOpen, setToolOpen] = useState(false);
   const [merge, setMerge] = useState<{ busy?: boolean; res?: MergeResponse } | null>(null);
   const [sync, setSync] = useState<{ busy?: boolean; res?: JobBaseSyncResult } | null>(null);
   const [executing, setExecuting] = useState(false);
@@ -244,14 +246,16 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
 
   const collapseCompleted = j?.status === 'completed';
   const isNaturalAnswer = !!j && j.status === 'completed' && (!!j.question || !!j.noChanges);
+  // A chat turn is a direct conversation: an explicit chat, or a question answered in place without a plan or a pipeline.
+  const isChatTurn = !!j && (j.chat === true || (j.question === true && !j.plan && j.subtasks.length <= 1));
   const ig = j && !j.question && !j.noChanges ? integrationInfo(j, d?.events ?? []) : null;
   const ts = j && !j.question && !j.noChanges ? testInfo(j, d?.events ?? []) : null;
   const showPlan = j && !j.question && (!collapseCompleted || detail === 'plan');
   const showIg = ig && (!collapseCompleted || ig.tone === 'bad' || detail === 'integration');
   const showTs = ts && (!collapseCompleted || ts.tone === 'bad' || detail === 'tests');
 
-  const renderNaturalAnswer = (job: JobState) => {
-    const limited = stepLimited(job.warning);
+  // The name and the model shown in an assistant turn: the route of the answer, then the executed chain.
+  const answerHeadInfo = (job: JobState) => {
     const { workers, hadSwap } = workerChain(job);
     const answerRoute = routeFor(job.routes, 'answer')
       ?? [...(job.routes ?? [])].reverse().find((r) => r.target !== 'lead')?.route
@@ -264,6 +268,12 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
       || '';
     const answerModel = modelEffortLabel(answerRoute?.model ?? job.decision?.model, answerRoute?.effort ?? job.decision?.effort);
     const assistantName = workerId ? workerShort(workerId) : 'Capataz';
+    return { workers, hadSwap, answerModel, assistantName };
+  };
+
+  const renderNaturalAnswer = (job: JobState, opts: { chat?: boolean } = {}) => {
+    const limited = stepLimited(job.warning);
+    const { workers, hadSwap, answerModel, assistantName } = answerHeadInfo(job);
     const hasProcessDetails = !!job.decision || (job.routes?.length ?? 0) > 0 || job.subtasks.length > 0 || job.lastEventId > 0 || (d?.events.length ?? 0) > 0;
     const pill = job.partial
       ? { text: 'Parcial', cls: 'warn' }
@@ -300,7 +310,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
           <span class="grow" />
           <span class="assistant-meta mono">{dur(job.durationMs)} · {usd4(job.estimatedCostUsd)}</span>
         </div>
-        <DecisionSection j={job} onRetryWithPlan={onRetryWithPlan} />
+        {!opts.chat && <DecisionSection j={job} onRetryWithPlan={onRetryWithPlan} />}
         {job.behind && <div class="warn-band">Quando este pedido foi criado, o repositório estava atrás de {upstreamLabel(job.behind)}.</div>}
         {job.contextCut && <div class="warn-band">A conversa anterior era grande demais: o trecho mais antigo foi cortado.</div>}
         {job.partial && <div class="warn-band">O worker informou que não terminou. Falta: {job.partial}</div>}
@@ -315,6 +325,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
         )}
         {detailsOpen && hasProcessDetails && (
           <div class="process-drawer">
+            {opts.chat && <DecisionSection j={job} onRetryWithPlan={onRetryWithPlan} />}
             <Pipeline j={job} detail={detail} onToggle={toggleDetail} />
             {detail === 'plan' && <PlanCard j={job} open={true} onToggle={() => setDetail(null)} />}
             {job.subtasks.length > 0 && (
@@ -327,12 +338,59 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
               </div>
             )}
             <ActivityPanel job={job} sum={sum} open={activityOpen} onToggle={setActivityOpen}
-              subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} onOpenFile={openFile(job)} />
+              subtaskFilter={selectedSub} onClearFilter={() => setSelectedSub(null)} onOpenFile={openFile(job)}
+              chatMode={opts.chat === true} />
             {ig && detail === 'integration' && <SimpleCard title="Integração" text={ig.text} line={ig.line} tone={ig.tone} />}
             {ts && detail === 'tests' && <SimpleCard title="Testes" text={ts.text} line={ts.line} tone={ts.tone} mono />}
             {detail === 'review' && <ReviewCards j={job} />}
           </div>
         )}
+      </div>
+    );
+  };
+
+  // A conversational turn keeps the same assistant container while it streams and after it concludes.
+  // Only a completed or in-progress turn comes here; a failed or cancelled one keeps the usual card with retry and edit.
+  const renderChatTurn = (job: JobState) => {
+    if (job.status === 'completed') return renderNaturalAnswer(job, { chat: job.chat === true });
+
+    const { assistantName, answerModel } = answerHeadInfo(job);
+    const calls = d ? Object.values(d.calls).flatMap((list) => list) : [];
+    const active = [...calls].reverse().find((c) => c.state === 'running') ?? null;
+    const mcp = active ? mcpCallInfo(active.tool) : null;
+    const toolText = active
+      ? (mcp ? `Usando [${mcp.server}] ${mcp.tool}` : callText(active))
+      : calls.length ? plural(calls.length, 'ação executada', 'ações executadas') : '';
+    const draft = d?.draft ?? '';
+
+    return (
+      <div class="assistant-turn" role="group" aria-label="Resposta em andamento">
+        <div class="assistant-head">
+          <span class="assistant-badge" aria-hidden="true"><Icon name="spark" size={12} /></span>
+          <span class="assistant-name">{assistantName}</span>
+          {answerModel && (
+            <span class="assistant-pill model mono" title="Modelo e esforço escolhidos para esta resposta">
+              {answerModel}
+            </span>
+          )}
+          <span class="typing-dots" aria-hidden="true"><i /><i /><i /></span>
+          <span class="mono muted"><Elapsed since={job.createdAt} /></span>
+          <span class="grow" />
+          <button type="button" class="btn btn-danger btn-sm" onClick={() => cancelJob(job.id).catch(fail)}>Parar</button>
+        </div>
+        {toolText && (
+          <div class="activity-wrap">
+            <div class="activity-bar">
+              <button type="button" class="link-btn" aria-expanded={toolOpen} onClick={() => setToolOpen(!toolOpen)}>
+                <span>{toolText}</span>
+              </button>
+            </div>
+            {toolOpen && (
+              <Timeline job={job} sum={sum} subtaskFilter={null} onClearFilter={() => { }} chatMode={job.chat === true} />
+            )}
+          </div>
+        )}
+        {draft ? <Answer text={draft} /> : <div class="card-meta">Pensando…</div>}
       </div>
     );
   };
@@ -347,7 +405,9 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
           <div class="bubble-meta">{whenLong(sum.createdAt)}{sum.continuesFrom ? ' · continuação' : ''}</div>
         </div>
       )}
-      {!j ? <div class="sys-note">carregando…</div> : isNaturalAnswer ? renderNaturalAnswer(j) : (
+      {!j ? <div class="sys-note">carregando…</div>
+        : isChatTurn && (j.status === 'completed' || !j.isTerminal) ? renderChatTurn(j)
+          : isNaturalAnswer ? renderNaturalAnswer(j) : (
         <>
           <DecisionSection j={j} onRetryWithPlan={onRetryWithPlan} />
           {j.behind && <div class="warn-band">Quando este pedido foi criado, o repositório estava atrás de {upstreamLabel(j.behind)}.</div>}
