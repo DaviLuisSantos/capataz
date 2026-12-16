@@ -121,7 +121,7 @@ public sealed class DirectAnswerer(
         }
 
         var choice = await policy.ChooseAsync(
-            new PolicyRequest(CallRole.Subtask, jobId, SubtaskId, 1, 0, decision.Worker, null, null,
+            new PolicyRequest(CallRole.Subtask, jobId, SubtaskId, 1, 0, decision.Worker, decision.Model, decision.Effort,
                 job.AllowedWorkers, job.ForceClaude, ReasonOf(decision)),
             ct).ConfigureAwait(false);
         if (!choice.Proceed)
