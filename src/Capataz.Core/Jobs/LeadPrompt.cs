@@ -98,6 +98,11 @@ public static class LeadPrompt
             sb.AppendLine("- Each step must leave the project compiling once its dependencies are merged, with its own tests when it adds behaviour. Add new types and members before the code that uses them.");
             sb.AppendLine("- In each description, spell out what to do so that no design decision is left to the worker: the files, the types and signatures, the behaviour, and an existing file to follow as an example.");
         }
+        else if (!request.ExecutesPlan && !string.IsNullOrWhiteSpace(request.ReferencedFiles))
+        {
+            sb.AppendLine("- When the request implements multiple items from the referenced files across more than 5 files, do NOT bundle everything into one atomic subtask. Split into parallel waves of 1 to 6 files per subtask over disjoint file sets so workers finish fast without timing out.");
+            sb.AppendLine("- Sharing a stylesheet (such as styles.css), a store, or a registration/wiring file does NOT make the whole job atomic: put shared contracts/types in a first small subtask and shared wiring/styles in a final integration subtask with dependsOn.");
+        }
         else if (!request.ExecutesPlan)
         {
             sb.AppendLine("- Use the SMALLEST number of subtasks that makes sense. If the job is small, return exactly ONE subtask.");

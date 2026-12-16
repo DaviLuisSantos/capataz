@@ -16,6 +16,8 @@ public sealed class FakeWorkerOptions
     public int ExitCode { get; set; }
     /// <summary>Reports that the step limit stopped the run (after writing the file when <see cref="MakeChanges"/>).</summary>
     public bool StepLimitHit { get; set; }
+    /// <summary>Simulates a timeout after writing the file when <see cref="MakeChanges"/> is true.</summary>
+    public bool TimedOut { get; set; }
     /// <summary>The final message to report; null = the default text for the outcome.</summary>
     public string? FinalMessage { get; set; }
     /// <summary>Reports a failure the way a CLI whose session ended on a denied permission does (after writing the file).</summary>
@@ -66,6 +68,8 @@ public sealed class FakeWorker(FakeWorkerOptions options) : IWorker
         await Emit(onProgress, new { type = "turn.completed", usage = new { input_tokens = 10, output_tokens = 5 } });
         if (options.StepLimitHit)
             return new WorkerResult(-1, usage, options.FinalMessage ?? "step limit reached", false, false, sw.Elapsed, StepLimitHit: true);
+        if (options.TimedOut)
+            return new WorkerResult(-1, usage, options.FinalMessage, TimedOut: true, Cancelled: false, sw.Elapsed);
         var message = options.FinalMessage ?? (options.MakeChanges ? $"Wrote {options.FileName}." : "Nothing to do.");
         return new WorkerResult(options.ExitCode, usage, message, false, false, sw.Elapsed,
             ErrorTail: options.ErrorTail, FailureReason: options.FailureReason);

@@ -306,7 +306,21 @@ public sealed class TaskOrchestrator(
         if (stuckReason is not null)
             return Failed($"{WorkerFailures.Stuck}: {stuckReason}");
         if (result.TimedOut)
+        {
+            if (!WorkerPrompts.IsReadOnly(state.Prompt))
+            {
+                var partialCommit = await worktrees.CommitAllAsync(
+                    worktreePath, CommitMessage(taskId, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
+                if (partialCommit is not null)
+                {
+                    await AppendAsync(taskId, EventTypes.ChangesCommitted,
+                        new ChangesCommitted(partialCommit.Commit, partialCommit.Files)).ConfigureAwait(false);
+                    return Failed(
+                        $"{WorkerFailures.MaxSteps}: worker timed out after {state.TimeoutSeconds}s with partial changes ({partialCommit.Files.Count} file(s)); continuing from partial work.");
+                }
+            }
             return Failed($"Worker timed out after {state.TimeoutSeconds}s; process tree killed.");
+        }
         // The CLI ended its session on a denied permission: whatever it changed is not a result, and silence is not success.
         if (result.FailureReason is not null)
             return Failed($"{WorkerFailures.Denied}: {result.FailureReason}");

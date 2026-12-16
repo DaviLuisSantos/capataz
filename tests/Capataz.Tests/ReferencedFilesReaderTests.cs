@@ -61,4 +61,17 @@ public class ReferencedFilesReaderTests
         Assert.Contains("# Hello", full);
         Assert.True(full.IndexOf("### docs/plan.md", StringComparison.Ordinal) < full.IndexOf("Job:" + Environment.NewLine, StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void LeadPrompt_with_referenced_files_instructs_parallel_wave_splitting_without_changing_stable_prefix()
+    {
+        var withoutFiles = new LeadRequest(".", "Implement docs/plan.md", ["gemini", "opencode"], "dotnet build", null, RepoMap: "docs/plan.md");
+        var withFiles = withoutFiles with { ReferencedFiles = "## Referenced files (from the request)\n\n### docs/plan.md\n# Phase 1" };
+
+        Assert.Equal(LeadPrompt.StablePrefix(withoutFiles), LeadPrompt.StablePrefix(withFiles));
+
+        var prompt = LeadPrompt.JobPart(withFiles);
+        Assert.Contains("do NOT bundle everything into one atomic subtask", prompt);
+        Assert.DoesNotContain("Use the SMALLEST number of subtasks that makes sense", prompt);
+    }
 }

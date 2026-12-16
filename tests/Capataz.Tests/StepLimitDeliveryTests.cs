@@ -10,12 +10,13 @@ public class StepLimitDeliveryTests
 {
     private static readonly TimeSpan TestTimeout = TestTimeouts.Flow;
 
-    private static FakeWorkerOptions Worker(bool stepLimit = false, bool makeChanges = true, int exitCode = 0, string? message = null) =>
+    private static FakeWorkerOptions Worker(bool stepLimit = false, bool makeChanges = true, int exitCode = 0, string? message = null, bool timedOut = false) =>
         new()
         {
             Name = "fake-steps",
             FileName = "A.txt",
             StepLimitHit = stepLimit,
+            TimedOut = timedOut,
             MakeChanges = makeChanges,
             ExitCode = exitCode,
             FinalMessage = message,
@@ -135,6 +136,29 @@ public class StepLimitDeliveryTests
         Assert.EndsWith(WorkerPrompts.ReadOnly, prompt);
         Assert.DoesNotContain(WorkerPrompts.EditOnly, prompt);
         Assert.Equal(prompt, WorkerPrompts.EnsureEditOnly(prompt));
+    }
+
+    [Fact]
+    public async Task Timeout_with_partial_changes_commits_and_fails_as_max_steps()
+    {
+        var (outcome, events) = await RunAsync(Worker(timedOut: true, makeChanges: true), null);
+
+        Assert.False(outcome.Succeeded);
+        Assert.NotNull(outcome.Commit);
+        Assert.StartsWith("max_steps: ", outcome.Reason);
+        Assert.Contains("A.txt", Payload<ChangesCommitted>(events, EventTypes.ChangesCommitted).Files);
+        Assert.StartsWith("max_steps: ", Payload<TaskFailed>(events, EventTypes.TaskFailed).Reason);
+    }
+
+    [Fact]
+    public async Task Timeout_without_changes_keeps_timeout_failure_without_commit()
+    {
+        var (outcome, events) = await RunAsync(Worker(timedOut: true, makeChanges: false), null);
+
+        Assert.False(outcome.Succeeded);
+        Assert.Null(outcome.Commit);
+        Assert.StartsWith("Worker timed out after ", outcome.Reason);
+        AssertNothingDelivered(events);
     }
 
     private static void AssertNothingDelivered(IEnumerable<TaskEvent> events) =>
