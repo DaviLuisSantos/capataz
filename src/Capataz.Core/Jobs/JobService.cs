@@ -266,6 +266,16 @@ public sealed class JobService(
         if (planOnly && request.Question == true)
             Error("question", "A question cannot be plan-only.");
 
+        // The MCP servers a turn asks for must exist in the catalog; null keeps the workspace defaults.
+        if (request.McpServers is { } mcpServers)
+        {
+            foreach (var name in mcpServers)
+            {
+                if (string.IsNullOrWhiteSpace(name) || !settings.McpServers.ContainsKey(name.Trim()))
+                    Error("mcpServers", $"MCP server '{name}' is not configured.");
+            }
+        }
+
         // A race runs the whole request on several model families at once: it only makes sense for a change that is
         // planned by nobody and has no model chosen.
         var race = request.Race;
@@ -458,7 +468,8 @@ public sealed class JobService(
                 SkipPlan: true,
                 ContinuesFrom: previous?.Id,
                 Question: true,
-                GitSync: sync.Operation);
+                GitSync: sync.Operation,
+                McpServers: request.McpServers);
         }
 
         // The rule advisor costs no call. In shadow it is only recorded; in hybrid it decides high-confidence prompts; when on, it takes the router's place.
@@ -797,7 +808,8 @@ public sealed class JobService(
             ExplorerTrial: explorerTrial,
             ExecutesPlan: executesPlan && !skipPlan,
             WorkspaceId: validated.WorkspaceId,
-            Chat: chat);
+            Chat: chat,
+            McpServers: request.McpServers);
     }
 
     /// <summary>

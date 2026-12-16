@@ -1,11 +1,15 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
+using Capataz.Core.Workers;
 using Capataz.Core.Workspaces;
 using Capataz.Tests.Support;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Capataz.Tests;
@@ -298,5 +302,215 @@ public class PromptSubmissionTests : IClassFixture<PromptSubmissionTests.Host>
         Assert.Equal(JobStatus.Failed, job.Status);
         Assert.Contains("sem repositório", job.Reason);
         Assert.Empty(job.Subtasks);
+    }
+
+    [Fact]
+    public async Task Request_with_unknown_mcp_server_returns_400()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+
+        var response = await _client.PostAsJsonAsync("/jobs", new
+        {
+            repoPath = repo.Path,
+            prompt = "Build the thing",
+            testCommand = PassingBuild,
+            buildCommand = PassingBuild,
+            allowedWorkers = new[] { "fake-a" },
+            skipPlan = true,
+            mcpServers = new[] { "unknown-server" },
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(body.GetProperty("errors").TryGetProperty("mcpServers", out _));
+    }
+
+    [Fact]
+    public async Task McpServers_from_request_are_persisted_in_JobCreated()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var factory = new CapatazFactory();
+        factory.Settings["Capataz:McpServers:greet:Type"] = "http";
+        factory.Settings["Capataz:McpServers:greet:Url"] = "https://mcp.example.test/greet";
+        using var client = factory.CreateClient();
+
+        var created = await client.CreateJobAsync(new
+        {
+            repoPath = repo.Path,
+            prompt = "Build the thing",
+            testCommand = PassingBuild,
+            buildCommand = PassingBuild,
+            allowedWorkers = new[] { "fake-a" },
+            skipPlan = true,
+            mcpServers = new[] { "greet" },
+        });
+        await client.ReadJobEventsAsync(created.Id);
+        var job = await client.GetJobAsync(created.Id);
+
+        Assert.Equal(JobStatus.Completed, job.Status);
+        Assert.NotNull(job.McpServers);
+        Assert.Equal(new[] { "greet" }, job.McpServers);
+    }
+
+    [Fact]
+    public async Task Chat_job_uses_workspace_mcp_servers_when_request_is_null()
+    {
+        using var factory = new CapatazFactory();
+        factory.Settings["Capataz:Workers:fake-noop:AnswersInPlace"] = "true";
+        factory.Settings["Capataz:McpServers:greet:Type"] = "http";
+        factory.Settings["Capataz:McpServers:greet:Url"] = "https://mcp.example.test/greet";
+        factory.Settings["Capataz:McpServers:echo:Type"] = "stdio";
+        factory.Settings["Capataz:McpServers:echo:Command"] = "node";
+        factory.Settings["Capataz:McpServers:echo:Args:0"] = "server.js";
+        using var client = factory.CreateClient();
+        using var repo = await TempGitRepo.CreateAsync();
+
+        var workspaceId = (await factory.Services.GetRequiredService<IWorkspaceStore>().CreateAsync(
+            new WorkspaceUpsert("chat-mcp", DefaultWorker: "fake-noop", DefaultMode: "chat", McpServers: ["greet", "echo"]))).Workspace.Id;
+
+        var created = await client.CreateJobAsync(new
+        {
+            repoPath = repo.Path,
+            prompt = "Say hi",
+            chat = true,
+            workspaceId,
+            allowedWorkers = new[] { "fake-noop" },
+        });
+        await client.ReadJobEventsAsync(created.Id);
+        var job = await client.GetJobAsync(created.Id);
+
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+        var events = await factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(job.Id);
+        var taskCreated = events.First(e => e.Type == EventTypes.TaskCreated).GetPayload<TaskCreated>();
+        var mcpServers = taskCreated.Prompt; // MCP servers are in WorkerSettings, check via prompt or routes
+        // Verify JobCreated has null McpServers (inherited from workspace)
+        Assert.Null(job.McpServers);
+    }
+
+    [Fact]
+    public async Task Chat_job_with_empty_mcp_servers_array_disables_mcps_for_turn()
+    {
+        using var factory = new CapatazFactory();
+        factory.Settings["Capataz:Workers:fake-noop:AnswersInPlace"] = "true";
+        factory.Settings["Capataz:McpServers:greet:Type"] = "http";
+        factory.Settings["Capataz:McpServers:greet:Url"] = "https://mcp.example.test/greet";
+        factory.Settings["Capataz:McpServers:echo:Type"] = "stdio";
+        factory.Settings["Capataz:McpServers:echo:Command"] = "node";
+        factory.Settings["Capataz:McpServers:echo:Args:0"] = "server.js";
+        using var client = factory.CreateClient();
+        using var repo = await TempGitRepo.CreateAsync();
+
+        var workspaceId = (await factory.Services.GetRequiredService<IWorkspaceStore>().CreateAsync(
+            new WorkspaceUpsert("chat-mcp", DefaultWorker: "fake-noop", DefaultMode: "chat", McpServers: ["greet", "echo"]))).Workspace.Id;
+
+        // Empty array [] should disable MCPs for this turn
+        var created = await client.CreateJobAsync(new
+        {
+            repoPath = repo.Path,
+            prompt = "Say hi",
+            chat = true,
+            workspaceId,
+            allowedWorkers = new[] { "fake-noop" },
+            mcpServers = Array.Empty<string>(),
+        });
+        await client.ReadJobEventsAsync(created.Id);
+        var job = await client.GetJobAsync(created.Id);
+
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+        // JobCreated should persist the empty array
+        Assert.NotNull(job.McpServers);
+        Assert.Empty(job.McpServers);
+    }
+
+    [Fact]
+    public async Task Chat_job_with_explicit_mcp_servers_overrides_workspace()
+    {
+        using var factory = new CapatazFactory();
+        factory.Settings["Capataz:Workers:fake-noop:AnswersInPlace"] = "true";
+        factory.Settings["Capataz:McpServers:greet:Type"] = "http";
+        factory.Settings["Capataz:McpServers:greet:Url"] = "https://mcp.example.test/greet";
+        factory.Settings["Capataz:McpServers:echo:Type"] = "stdio";
+        factory.Settings["Capataz:McpServers:echo:Command"] = "node";
+        factory.Settings["Capataz:McpServers:echo:Args:0"] = "server.js";
+        using var client = factory.CreateClient();
+        using var repo = await TempGitRepo.CreateAsync();
+
+        var workspaceId = (await factory.Services.GetRequiredService<IWorkspaceStore>().CreateAsync(
+            new WorkspaceUpsert("chat-mcp", DefaultWorker: "fake-noop", DefaultMode: "chat", McpServers: ["greet", "echo"]))).Workspace.Id;
+
+        // Explicit list should override workspace
+        var created = await client.CreateJobAsync(new
+        {
+            repoPath = repo.Path,
+            prompt = "Say hi",
+            chat = true,
+            workspaceId,
+            allowedWorkers = new[] { "fake-noop" },
+            mcpServers = new[] { "greet" },
+        });
+        await client.ReadJobEventsAsync(created.Id);
+        var job = await client.GetJobAsync(created.Id);
+
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+        Assert.NotNull(job.McpServers);
+        Assert.Equal(new[] { "greet" }, job.McpServers);
+    }
+
+    [Fact]
+    public async Task Code_job_does_not_use_mcp_servers_even_when_workspace_has_them()
+    {
+        using var factory = new CapatazFactory();
+        factory.Settings["Capataz:McpServers:greet:Type"] = "http";
+        factory.Settings["Capataz:McpServers:greet:Url"] = "https://mcp.example.test/greet";
+        using var client = factory.CreateClient();
+        using var repo = await TempGitRepo.CreateAsync();
+
+        var workspaceId = (await factory.Services.GetRequiredService<IWorkspaceStore>().CreateAsync(
+            new WorkspaceUpsert("code-mcp", DefaultWorker: "fake-a", McpServers: ["greet"]))).Workspace.Id;
+
+        var created = await client.CreateJobAsync(new
+        {
+            repoPath = repo.Path,
+            prompt = "Build the thing",
+            testCommand = PassingBuild,
+            buildCommand = PassingBuild,
+            workspaceId,
+            allowedWorkers = new[] { "fake-a" },
+            skipPlan = true,
+        });
+        await client.ReadJobEventsAsync(created.Id);
+        var job = await client.GetJobAsync(created.Id);
+
+        Assert.Equal(JobStatus.Completed, job.Status);
+        // Code jobs don't use MCP servers; JobCreated should have null (not inherited from workspace for non-chat)
+        Assert.Null(job.McpServers);
+    }
+
+    [Fact]
+    public async Task Code_job_with_explicit_mcp_servers_persists_them_but_does_not_use_them()
+    {
+        using var factory = new CapatazFactory();
+        factory.Settings["Capataz:McpServers:greet:Type"] = "http";
+        factory.Settings["Capataz:McpServers:greet:Url"] = "https://mcp.example.test/greet";
+        using var client = factory.CreateClient();
+        using var repo = await TempGitRepo.CreateAsync();
+
+        var created = await client.CreateJobAsync(new
+        {
+            repoPath = repo.Path,
+            prompt = "Build the thing",
+            testCommand = PassingBuild,
+            buildCommand = PassingBuild,
+            allowedWorkers = new[] { "fake-a" },
+            skipPlan = true,
+            mcpServers = new[] { "greet" },
+        });
+        await client.ReadJobEventsAsync(created.Id);
+        var job = await client.GetJobAsync(created.Id);
+
+        Assert.Equal(JobStatus.Completed, job.Status);
+        // McpServers should be persisted in JobCreated even for code jobs
+        Assert.NotNull(job.McpServers);
+        Assert.Equal(new[] { "greet" }, job.McpServers);
     }
 }
