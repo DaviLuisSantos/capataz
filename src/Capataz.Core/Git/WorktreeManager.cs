@@ -431,6 +431,14 @@ public sealed class WorktreeManager(GitClient git)
         git.RunCheckedAsync(repo, ["diff", "--name-status", "-M", from, to], ct);
 
     /// <summary>
+    /// Every path that differs between two commits, with forward slashes. A rename counts as both of its paths, so code
+    /// moved to a document still shows as a change of code.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct = default) =>
+        (await git.RunCheckedAsync(repo, ["diff", "--name-only", "--no-renames", "-z", from, to], ct).ConfigureAwait(false))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>
     /// Unlocks the registered worktrees whose directory no longer exists (an interrupted <c>worktree add</c> leaves them
     /// locked, and prune skips locked ones) and then prunes. Returns how many were unlocked.
     /// </summary>

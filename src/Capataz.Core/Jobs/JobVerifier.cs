@@ -47,28 +47,6 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
         return true;
     }
 
-    /// <summary>
-    /// Gets the changed files between <paramref name="baseCommit"/> and <paramref name="commit"/> in <paramref name="repoPath"/>.
-    /// </summary>
-    private static async Task<IReadOnlyList<string>> GetChangedFilesAsync(
-        WorktreeManager worktrees, string repoPath, string baseCommit, string commit, CancellationToken ct)
-    {
-        var nameStatus = await worktrees.DiffNameStatusAsync(repoPath, baseCommit, commit, ct).ConfigureAwait(false);
-        return ChangedPaths(nameStatus);
-    }
-
-    private static List<string> ChangedPaths(string nameStatus)
-    {
-        var result = new List<string>();
-        foreach (var line in nameStatus.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var parts = line.Split('\t');
-            if (parts.Length > 0)
-                result.Add(parts[^1].Replace('\\', '/'));
-        }
-        return result;
-    }
-
     /// <param name="overlay">Existing tests to bring back from the base before the command runs (see <see cref="TestGuard"/>).</param>
     /// <param name="baseCommit">Optional base commit to compute the diff and enable web-only optimization.</param>
     public async Task<VerificationResult> VerifyAsync(
@@ -79,7 +57,7 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
         var docsOnly = false;
         if (!string.IsNullOrWhiteSpace(baseCommit) && IsDotnetTestCommand(testCommand))
         {
-            var changedFiles = await GetChangedFilesAsync(worktrees, repoPath, baseCommit, commit, ct).ConfigureAwait(false);
+            var changedFiles = await worktrees.ChangedFilesAsync(repoPath, baseCommit, commit, ct).ConfigureAwait(false);
             if (IsDocsOnlyChange(changedFiles))
                 docsOnly = true;
             else if (IsWebOnlyChange(changedFiles) && File.Exists(Path.Combine(repoPath, "src", "Capataz.Web", "package.json")))
@@ -113,6 +91,18 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
             new JobVerifyFinished(result.Passed, result.ExitCode, result.TimedOut, tail), scope, CancellationToken.None)
             .ConfigureAwait(false);
         return result;
+    }
+
+    /// <summary>
+    /// True when <paramref name="command"/> is a single <c>dotnet build</c> or <c>dotnet test</c>, which documentation does
+    /// not affect. A command with anything chained to it is not: the rest may check the documentation itself.
+    /// </summary>
+    public static bool IsPlainDotnetCommand(string command)
+    {
+        var trimmed = command.Trim();
+        return ((trimmed + " ").StartsWith("dotnet build ", StringComparison.OrdinalIgnoreCase)
+                || (trimmed + " ").StartsWith("dotnet test ", StringComparison.OrdinalIgnoreCase))
+            && trimmed.IndexOfAny(['&', '|', ';', '\n', '`', '$', '>', '<']) < 0;
     }
 
     private static bool IsDotnetTestCommand(string command)
@@ -159,7 +149,7 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
         var effectiveCommand = command;
         if (!string.IsNullOrWhiteSpace(baseCommit) && IsDotnetTestCommand(command))
         {
-            var changedFiles = await GetChangedFilesAsync(worktrees, repoPath, baseCommit, commit, ct).ConfigureAwait(false);
+            var changedFiles = await worktrees.ChangedFilesAsync(repoPath, baseCommit, commit, ct).ConfigureAwait(false);
             if (IsDocsOnlyChange(changedFiles))
                 return new VerificationResult(true, 0, false, false, TimeSpan.Zero, ["Skipped test command: docs-only change."]);
             if (IsWebOnlyChange(changedFiles) && File.Exists(Path.Combine(repoPath, "src", "Capataz.Web", "package.json")))

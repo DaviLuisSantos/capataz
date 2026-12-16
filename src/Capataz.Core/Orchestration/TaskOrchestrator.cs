@@ -387,6 +387,18 @@ public sealed class TaskOrchestrator(
                 return Failed(TestGuard.Describe(guard));
         }
 
+        // Documentation does not change what a plain dotnet build or test does. The diff is from the base, not from the
+        // last commit, so merged dependencies and commits the worker made itself count too.
+        if (overlay is null && Jobs.JobVerifier.IsPlainDotnetCommand(state.TestCommand)
+            && Jobs.JobVerifier.IsDocsOnlyChange(await worktrees.ChangedFilesAsync(
+                state.RepoPath, state.BaseCommit, commit.Commit, cancellationToken).ConfigureAwait(false)))
+        {
+            await AppendAsync(taskId, EventTypes.VerifyStarted, new VerifyStarted(state.TestCommand, commit.Commit)).ConfigureAwait(false);
+            await AppendAsync(taskId, EventTypes.VerifyFinished, new VerifyFinished(
+                true, 0, false, 0, [$"Skipped '{state.TestCommand}': docs-only change."])).ConfigureAwait(false);
+            return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, true, warning, Partial: report.Partial));
+        }
+
         // Fast gate: only this subtask's tests run here; integration and repairs run the complete command.
         // Existing tests the worker touched are restored from the base, so they do not narrow the gate.
         IReadOnlyList<string> gateFiles = modifiedTests.Count == 0
