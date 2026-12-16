@@ -1,0 +1,233 @@
+import { describe, expect, it } from 'vitest';
+import type { ClaudeUsageStatus, ConfigField, MachineCapabilities } from '../types';
+import {
+  PROVIDERS, keyInfo, liveFields, modelLabel, pendingAwareGet, providerEnabled, providerStatus, quotaUsed,
+} from './providers';
+import type { PendingChange, ProviderId } from './types';
+
+const field = (path: string, over: Partial<ConfigField> = {}): ConfigField => ({
+  path, type: 'string', origin: 'default', ...over,
+});
+const getter = (values: Record<string, unknown>) => (path: string) => values[path];
+const caps = (over: Partial<MachineCapabilities> = {}): MachineCapabilities => ({
+  ollamaUp: true, openCodeFound: true, openRouterKey: true, agyPath: '/bin/agy', dshPath: '/bin/dsh', notes: {}, ...over,
+});
+const keyField = (path: string, variable: string, state: 'definida' | 'ausente') =>
+  field(path, { description: `Key variable. (variável ${variable}: ${state})` });
+
+const status = (
+  id: ProviderId,
+  values: Record<string, unknown> = {},
+  c: MachineCapabilities | null = caps(),
+  fields: ConfigField[] = [],
+) => providerStatus(id, getter(values), c, fields);
+
+describe('PROVIDERS', () => {
+  it('lists the nine providers once', () => {
+    expect(PROVIDERS.map((p) => p.id).sort()).toEqual(
+      ['antigravity', 'claude', 'codex', 'copilot', 'dsh', 'gemini', 'ollama', 'opencode', 'openrouter'],
+    );
+  });
+
+  it('switches through the real keys and never through Providers.*', () => {
+    const paths = Object.fromEntries(PROVIDERS.map((p) => [p.id, p.enabledPath]));
+    expect(paths).toEqual({
+      claude: 'Workers.claude.Enabled',
+      codex: 'Workers.codex.Enabled',
+      dsh: 'Workers.dsh.Enabled',
+      gemini: 'Gemini.Enabled',
+      openrouter: 'OpenRouter.Enabled',
+      ollama: 'Ollama.Enabled',
+      opencode: 'OpenCode.Enabled',
+      copilot: 'Copilot.Enabled',
+      antigravity: null,
+    });
+    for (const p of PROVIDERS) {
+      expect(p.enabledPath ?? '').not.toMatch(/^Providers\./);
+      expect(p.modelPath ?? '').not.toMatch(/^Providers\./);
+    }
+  });
+
+  it('reads quota only for the providers that report one', () => {
+    expect(PROVIDERS.filter((p) => p.quotaSource).map((p) => p.quotaSource).sort())
+      .toEqual(['antigravity', 'claude', 'codex']);
+  });
+});
+
+describe('providerEnabled', () => {
+  it('treats an absent or null worker override as on', () => {
+    for (const id of ['claude', 'codex', 'dsh'] as const) {
+      expect(providerEnabled(id, getter({}))).toBe(true);
+      expect(providerEnabled(id, getter({ [`Workers.${id}.Enabled`]: null }))).toBe(true);
+      expect(providerEnabled(id, getter({ [`Workers.${id}.Enabled`]: true }))).toBe(true);
+      expect(providerEnabled(id, getter({ [`Workers.${id}.Enabled`]: false }))).toBe(false);
+    }
+  });
+
+  it('treats the other switches as opt-in', () => {
+    expect(providerEnabled('gemini', getter({}))).toBe(false);
+    expect(providerEnabled('gemini', getter({ 'Gemini.Enabled': true }))).toBe(true);
+    expect(providerEnabled('copilot', getter({ 'Copilot.Enabled': false }))).toBe(false);
+  });
+});
+
+describe('providerStatus', () => {
+  it('says Desligado for every provider with a switch, before anything else', () => {
+    const fields = [keyField('Gemini.ApiKeyVariable', 'GEMINI_API_KEY', 'ausente')];
+    for (const p of PROVIDERS) {
+      if (!p.enabledPath) continue;
+      const values = { [p.enabledPath]: false, 'Gemini.ApiKeyVariable': 'GEMINI_API_KEY' };
+      expect(status(p.id, values, caps({ ollamaUp: false, openCodeFound: false, dshPath: null }), fields))
+        .toEqual({ tone: 'off', text: 'Desligado' });
+    }
+  });
+
+  it('names the missing key variable', () => {
+    expect(status('gemini', { 'Gemini.Enabled': true, 'Gemini.ApiKeyVariable': 'GEMINI_API_KEY' }, caps(),
+      [keyField('Gemini.ApiKeyVariable', 'GEMINI_API_KEY', 'ausente')]))
+      .toEqual({ tone: 'warn', text: 'Falta a chave GEMINI_API_KEY' });
+    expect(status('openrouter', { 'OpenRouter.Enabled': true, 'OpenRouter.ApiKeyVariable': 'OR_KEY' }, caps(),
+      [keyField('OpenRouter.ApiKeyVariable', 'OR_KEY', 'ausente')]))
+      .toEqual({ tone: 'warn', text: 'Falta a chave OR_KEY' });
+  });
+
+  it('reports the missing dsh key before the missing executable', () => {
+    expect(status('dsh', { 'Dsh.ApiKeyVariable': 'DEEPSEEK_API_KEY' }, caps({ dshPath: null }),
+      [keyField('Dsh.ApiKeyVariable', 'DEEPSEEK_API_KEY', 'ausente')]))
+      .toEqual({ tone: 'warn', text: 'Falta a chave DEEPSEEK_API_KEY' });
+  });
+
+  it('says Pronto when the key is defined', () => {
+    expect(status('gemini', { 'Gemini.Enabled': true, 'Gemini.ApiKeyVariable': 'G' }, caps(),
+      [keyField('Gemini.ApiKeyVariable', 'G', 'definida')])).toEqual({ tone: 'ok', text: 'Pronto' });
+    expect(status('openrouter', { 'OpenRouter.Enabled': true, 'OpenRouter.ApiKeyVariable': 'O' }, caps(),
+      [keyField('OpenRouter.ApiKeyVariable', 'O', 'definida')])).toEqual({ tone: 'ok', text: 'Pronto' });
+    expect(status('dsh', { 'Dsh.ApiKeyVariable': 'D' }, caps(),
+      [keyField('Dsh.ApiKeyVariable', 'D', 'definida')])).toEqual({ tone: 'ok', text: 'Pronto' });
+  });
+
+  it('does not say Pronto when nothing is known about the key', () => {
+    expect(status('gemini', { 'Gemini.Enabled': true })).toEqual({ tone: 'ok', text: 'Ligado' });
+    expect(status('gemini', { 'Gemini.Enabled': true, 'Gemini.ApiKeyVariable': 'OUTRA' }, caps(),
+      [keyField('Gemini.ApiKeyVariable', 'G', 'definida')])).toEqual({ tone: 'ok', text: 'Ligado' });
+  });
+
+  it('reports Ollama by whether it answers', () => {
+    const on = { 'Ollama.Enabled': true };
+    expect(status('ollama', on, caps({ ollamaUp: false }))).toEqual({ tone: 'warn', text: 'Não está respondendo' });
+    expect(status('ollama', on)).toEqual({ tone: 'ok', text: 'Pronto' });
+    expect(status('ollama', on, null)).toEqual({ tone: 'ok', text: 'Ligado' });
+  });
+
+  it('reports OpenCode by whether it was found', () => {
+    const on = { 'OpenCode.Enabled': true };
+    expect(status('opencode', on, caps({ openCodeFound: false }))).toEqual({ tone: 'warn', text: 'Não instalado' });
+    expect(status('opencode', on)).toEqual({ tone: 'ok', text: 'Pronto' });
+    expect(status('opencode', on, null)).toEqual({ tone: 'ok', text: 'Ligado' });
+  });
+
+  it('reports dsh by whether it was found', () => {
+    expect(status('dsh', {}, caps({ dshPath: null }))).toEqual({ tone: 'warn', text: 'Não instalado' });
+    expect(status('dsh', {}, null)).toEqual({ tone: 'ok', text: 'Ligado' });
+  });
+
+  it('never says Pronto for Claude, Codex or Copilot', () => {
+    expect(status('claude')).toEqual({ tone: 'ok', text: 'Ligado' });
+    expect(status('codex')).toEqual({ tone: 'ok', text: 'Ligado' });
+    expect(status('copilot', { 'Copilot.Enabled': true })).toEqual({ tone: 'ok', text: 'Ligado' });
+  });
+
+  describe('antigravity', () => {
+    const fields = [
+      field('Antigravity.Profiles.a.Enabled'), field('Antigravity.Profiles.a.Model'),
+      field('Antigravity.Profiles.b.Enabled'), field('Antigravity.Profiles.c.Model'),
+    ];
+    const values = { 'Antigravity.Profiles.a.Enabled': true, 'Antigravity.Profiles.b.Enabled': false };
+
+    it('says Não instalado without agy', () => {
+      expect(status('antigravity', values, caps({ agyPath: null }), fields)).toEqual({ tone: 'warn', text: 'Não instalado' });
+    });
+
+    it('counts the active profiles, a profile without the flag being on', () => {
+      expect(status('antigravity', values, caps(), fields)).toEqual({ tone: 'ok', text: '2 de 3 perfis ativos' });
+      expect(status('antigravity', values, null, fields)).toEqual({ tone: 'ok', text: '2 de 3 perfis ativos' });
+    });
+
+    it('is off when no profile is active', () => {
+      expect(status('antigravity', values, caps(), [field('Antigravity.Profiles.b.Enabled')]))
+        .toEqual({ tone: 'off', text: '0 de 1 perfil ativo' });
+      expect(status('antigravity', {}, caps(), [])).toEqual({ tone: 'off', text: '0 de 0 perfis ativos' });
+    });
+  });
+});
+
+describe('keyInfo', () => {
+  it('is null for providers without a key variable', () => {
+    expect(keyInfo('claude', getter({}), [])).toBeNull();
+    expect(keyInfo('ollama', getter({}), [])).toBeNull();
+  });
+
+  it('gives the variable name and whether it is set', () => {
+    const fields = [keyField('Gemini.ApiKeyVariable', 'G', 'definida')];
+    expect(keyInfo('gemini', getter({ 'Gemini.ApiKeyVariable': 'G' }), fields)).toEqual({ variable: 'G', state: 'defined' });
+  });
+
+  it('is unknown while the variable name has an unsaved edit', () => {
+    const fields = [keyField('Gemini.ApiKeyVariable', 'G', 'ausente')];
+    expect(keyInfo('gemini', getter({ 'Gemini.ApiKeyVariable': 'H' }), fields)).toEqual({ variable: 'H', state: 'unknown' });
+  });
+});
+
+describe('pending edits', () => {
+  const read = getter({ 'Workers.dsh.Enabled': true, 'Gemini.Enabled': true });
+
+  it('reads a leaf from a staged parent entry', () => {
+    const pending: Record<string, PendingChange> = { 'Workers.dsh': { kind: 'set', value: { Enabled: false } } };
+    expect(pendingAwareGet(read, pending)('Workers.dsh.Enabled')).toBe(false);
+    expect(pendingAwareGet(read, pending)('Gemini.Enabled')).toBe(true);
+  });
+
+  it('reads nothing under a removed parent', () => {
+    const pending: Record<string, PendingChange> = { 'Workers.dsh': { kind: 'remove' } };
+    expect(pendingAwareGet(read, pending)('Workers.dsh.Enabled')).toBeUndefined();
+  });
+
+  it('leaves a pending leaf to the reader', () => {
+    const pending: Record<string, PendingChange> = { 'Gemini.Enabled': { kind: 'set', value: false } };
+    expect(pendingAwareGet(() => false, pending)('Gemini.Enabled')).toBe(false);
+  });
+
+  it('adds new Antigravity profiles and drops removed ones', () => {
+    const fields = [field('Antigravity.Profiles.a.Enabled'), field('Antigravity.Profiles.b.Enabled'), field('Gemini.Model')];
+    const pending: Record<string, PendingChange> = {
+      'Antigravity.Profiles.a': { kind: 'set', value: null },
+      'Antigravity.Profiles.b.Model': { kind: 'set', value: 'x' },
+      'Antigravity.Profiles.novo': { kind: 'set', value: { Enabled: true } },
+    };
+    expect(liveFields(fields, pending).map((f) => f.path)).toEqual([
+      'Antigravity.Profiles.b.Enabled', 'Gemini.Model', 'Antigravity.Profiles.novo.Enabled',
+    ]);
+    expect(liveFields(fields, { 'Antigravity.Profiles.b': { kind: 'remove' } }).map((f) => f.path))
+      .toEqual(['Antigravity.Profiles.a.Enabled', 'Gemini.Model']);
+  });
+});
+
+describe('list labels', () => {
+  it('shows a model or the head of a model list', () => {
+    expect(modelLabel('modelo-a')).toBe('modelo-a');
+    expect(modelLabel(['a'])).toBe('a');
+    expect(modelLabel(['a', 'b', 'c'])).toBe('a e mais 2');
+    expect(modelLabel([])).toBe('');
+    expect(modelLabel(null)).toBe('');
+  });
+
+  it('shows the tightest quota window, when there is one', () => {
+    const usage = (percents: number[]): ClaudeUsageStatus => ({
+      fetchedAt: '', windows: percents.map((usedPercent) => ({ kind: 'session', usedPercent })),
+    });
+    expect(quotaUsed(null)).toBeNull();
+    expect(quotaUsed(usage([]))).toBeNull();
+    expect(quotaUsed(usage([12.4, 61.6]))).toBe(62);
+    expect(quotaUsed(usage([130]))).toBe(100);
+  });
+});

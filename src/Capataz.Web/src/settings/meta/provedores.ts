@@ -1,0 +1,490 @@
+import type { PartialMeta } from '../types';
+
+export const META: Record<string, PartialMeta> = {
+  // Claude Code CLI
+  'ClaudeWorker.Model': {
+    group: 'Modelos', tier: 'essential', control: 'text',
+    label: 'Modelo padrão',
+    description: 'Modelo usado pelos workers do Claude Code.',
+  },
+  'ClaudeWorker.FallbackModel': {
+    group: 'Modelos', tier: 'advanced', control: 'text',
+    label: 'Modelo de fallback',
+    description: 'Modelo alternativo passado ao Claude Code para quando o modelo padrão não puder atender.',
+  },
+  'ClaudeWorker.Executable': {
+    group: 'Acesso', tier: 'advanced', control: 'text',
+    label: 'Executável do Claude Code',
+    description: 'Comando ou caminho do programa usado para iniciar o Claude Code.',
+  },
+  'ClaudeWorker.MaxBudgetUsd': {
+    group: 'Limites', tier: 'essential', control: 'currency',
+    min: 0, step: 0.25,
+    label: 'Teto de gasto por execução',
+    description: 'Ao atingir o teto, a execução termina entregando o trabalho parcial para verificação; vazio = sem teto.',
+  },
+  'ClaudeWorker.MaxTurns': {
+    group: 'Limites', tier: 'advanced', control: 'number',
+    min: 1, step: 1, unit: 'turnos',
+    label: 'Máximo de turnos por execução',
+    description: 'Número máximo de turnos do Claude Code em uma execução; vazio = sem limite definido aqui.',
+  },
+  'ClaudeWorker.TimeoutSeconds': {
+    group: 'Limites', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 30, step: 30,
+    label: 'Tempo limite por execução',
+    description: 'Tempo máximo de uma execução do Claude Code.',
+  },
+  'ClaudeWorker.Lean': {
+    group: 'Desempenho', tier: 'advanced', control: 'switch',
+    label: 'Modo enxuto',
+    description: 'Inicia o Claude Code na configuração enxuta, com menos contexto adicional.',
+  },
+  'ClaudeWorker.StablePrefix': {
+    group: 'Desempenho', tier: 'advanced', control: 'switch',
+    label: 'Prefixo estável do prompt',
+    description: 'Mantém o início do prompt igual entre execuções para reaproveitar o cache do provedor.',
+  },
+  // OpenAI Codex CLI
+  'CodexExecutable': {
+    group: 'Acesso', tier: 'advanced', control: 'text',
+    label: 'Executável do Codex',
+    description: 'Comando ou caminho do programa usado para iniciar o Codex.',
+  },
+  'CodexUseAppServer': {
+    group: 'Desempenho', tier: 'essential', control: 'switch',
+    label: 'Usar processo persistente',
+    description: 'Roda os workers e a leitura de cota do Codex em um único processo mantido aquecido.',
+  },
+  'CodexAppServerReuseThreads': {
+    group: 'Desempenho', tier: 'advanced', control: 'switch',
+    dependsOn: { path: 'CodexUseAppServer' },
+    label: 'Reusar conversas no mesmo job',
+    description: 'Execuções seguidas do mesmo job, worktree e modelo continuam a mesma conversa e aproveitam o cache.',
+  },
+  'CodexAppServerIdleSeconds': {
+    group: 'Desempenho', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 30, step: 30, dependsOn: { path: 'CodexUseAppServer' },
+    label: 'Tempo ocioso do processo persistente',
+    description: 'Por quanto tempo o processo do Codex fica vivo sem uso.',
+  },
+  'CodexPrice.InputPerMillion': {
+    group: 'Preços', tier: 'expert', control: 'currency',
+    min: 0, step: 0.01, unit: 'US$',
+    label: 'Preço de entrada (1M de tokens)',
+    description: 'Preço em dólar por milhão de tokens de entrada, usado para estimar o custo equivalente dos workers do Codex.',
+  },
+  'CodexPrice.CachedInputPerMillion': {
+    group: 'Preços', tier: 'expert', control: 'currency',
+    min: 0, step: 0.001, unit: 'US$',
+    label: 'Preço de entrada em cache (1M de tokens)',
+    description: 'Preço em dólar por milhão de tokens de entrada lidos do cache, usado para estimar o custo equivalente dos workers do Codex.',
+  },
+  'CodexPrice.OutputPerMillion': {
+    group: 'Preços', tier: 'expert', control: 'currency',
+    min: 0, step: 0.01, unit: 'US$',
+    label: 'Preço de saída (1M de tokens)',
+    description: 'Preço em dólar por milhão de tokens de saída, usado para estimar o custo equivalente dos workers do Codex.',
+  },
+  'CodexPrice.PeakMultiplier': {
+    group: 'Preços', tier: 'expert', control: 'number',
+    min: 0, step: 0.1, unit: 'x',
+    label: 'Multiplicador no horário de pico',
+    description: 'Fator aplicado aos preços dentro das janelas e dos dias de pico.',
+  },
+  'CodexPrice.PeakWindowsUtc': {
+    group: 'Preços', tier: 'expert', control: 'ordered-list',
+    label: 'Janelas de pico (UTC)',
+    description: 'Faixas de horário em UTC, no formato HH:mm-HH:mm, em que o multiplicador de pico vale.',
+  },
+  'CodexPrice.PeakDays': {
+    group: 'Preços', tier: 'expert', control: 'ordered-list',
+    label: 'Dias de pico',
+    description: 'Dias da semana em que as janelas de pico valem.',
+  },
+  // Google Gemini (REST API)
+  'Gemini.Enabled': {
+    group: 'Acesso', tier: 'essential', control: 'switch',
+    label: 'Ativar Google Gemini',
+    description: 'Habilita o uso da API do Google Gemini.',
+  },
+  'Gemini.ApiKeyVariable': {
+    group: 'Acesso', tier: 'essential', control: 'env-var',
+    label: 'Variável de ambiente da chave',
+    description: 'Nome da variável de ambiente de onde a chave da API do Gemini é lida.',
+  },
+  'Gemini.BaseUrl': {
+    group: 'Acesso', tier: 'expert', control: 'url',
+    label: 'Endereço da API',
+    description: 'URL base das chamadas à API do Gemini.',
+  },
+  'Gemini.Model': {
+    group: 'Modelos', tier: 'essential', control: 'text',
+    label: 'Modelo principal',
+    description: 'Modelo do Gemini usado por padrão.',
+  },
+  'Gemini.RouterModel': {
+    group: 'Modelos', tier: 'essential', control: 'text',
+    label: 'Modelo do roteador',
+    description: 'Modelo do Gemini usado nas chamadas de roteamento.',
+  },
+  'Gemini.CriticModel': {
+    group: 'Modelos', tier: 'advanced', control: 'text',
+    label: 'Modelo do crítico',
+    description: 'Modelo do Gemini usado nas revisões do crítico.',
+  },
+  'Gemini.ResearchModel': {
+    group: 'Modelos', tier: 'advanced', control: 'text',
+    label: 'Modelo de pesquisa web',
+    description: 'Modelo do Gemini usado nas pesquisas com a Busca do Google.',
+  },
+  'Gemini.RouterEffort': {
+    group: 'Modelos', tier: 'advanced', control: 'segmented',
+    choiceLabels: { low: 'Baixo', medium: 'Médio', high: 'Alto' },
+    label: 'Raciocínio do roteador',
+    description: 'Nível de raciocínio nas chamadas de roteamento; vazio = padrão do modelo.',
+  },
+  'Gemini.CriticEffort': {
+    group: 'Modelos', tier: 'advanced', control: 'segmented',
+    choiceLabels: { low: 'Baixo', medium: 'Médio', high: 'Alto' },
+    label: 'Raciocínio do crítico',
+    description: 'Nível de raciocínio nas chamadas do crítico; vazio = padrão do modelo.',
+  },
+  'Gemini.FreeTierOnly': {
+    group: 'Limites', tier: 'essential', control: 'switch',
+    label: 'Somente modelos gratuitos',
+    description: 'Só envia à API os modelos da lista gratuita, para evitar cobrança acidental no AI Studio.',
+  },
+  'Gemini.FreeModels': {
+    group: 'Limites', tier: 'advanced', control: 'ordered-list',
+    dependsOn: { path: 'Gemini.FreeTierOnly' },
+    label: 'Modelos permitidos no modo gratuito',
+    description: 'Modelos atendidos pelo plano gratuito, comparados pelo início do nome, sem diferenciar maiúsculas.',
+  },
+  'Gemini.FreeLimits.gemini-4-hydrogen.RequestsPerMinute': {
+    group: 'Limites', tier: 'expert', control: 'number',
+    min: 1, step: 1, unit: 'req/min',
+    label: 'Gemini 4 Hydrogen: requisições por minuto',
+    description: 'Limite de requisições por minuto deste modelo no plano gratuito.',
+  },
+  'Gemini.FreeLimits.gemini-4-hydrogen.TokensPerMinute': {
+    group: 'Limites', tier: 'expert', control: 'number',
+    min: 1, step: 1000, unit: 'tokens/min',
+    label: 'Gemini 4 Hydrogen: tokens por minuto',
+    description: 'Limite de tokens por minuto deste modelo no plano gratuito.',
+  },
+  'Gemini.FreeLimits.gemini-4-hydrogen.RequestsPerDay': {
+    group: 'Limites', tier: 'expert', control: 'number',
+    min: 1, step: 1, unit: 'req/dia',
+    label: 'Gemini 4 Hydrogen: requisições por dia',
+    description: 'Limite de requisições por dia deste modelo no plano gratuito.',
+  },
+  'Gemini.TimeoutSeconds': {
+    group: 'Limites', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 30, step: 30,
+    label: 'Tempo limite por chamada',
+    description: 'Tempo máximo de espera por uma chamada ao Gemini.',
+  },
+  'Gemini.Price.InputPerMillion': {
+    group: 'Preços', tier: 'expert', control: 'currency',
+    min: 0, step: 0.01, unit: 'US$',
+    label: 'Preço de entrada (1M de tokens)',
+    description: 'Preço em dólar por milhão de tokens de entrada, usado para estimar o custo do Gemini.',
+  },
+  'Gemini.Price.CachedInputPerMillion': {
+    group: 'Preços', tier: 'expert', control: 'currency',
+    min: 0, step: 0.001, unit: 'US$',
+    label: 'Preço de entrada em cache (1M de tokens)',
+    description: 'Preço em dólar por milhão de tokens de entrada lidos do cache, usado para estimar o custo do Gemini.',
+  },
+  'Gemini.Price.OutputPerMillion': {
+    group: 'Preços', tier: 'expert', control: 'currency',
+    min: 0, step: 0.01, unit: 'US$',
+    label: 'Preço de saída (1M de tokens)',
+    description: 'Preço em dólar por milhão de tokens de saída, usado para estimar o custo do Gemini.',
+  },
+  'Gemini.Price.PeakMultiplier': {
+    group: 'Preços', tier: 'expert', control: 'number',
+    min: 0, step: 0.1, unit: 'x',
+    label: 'Multiplicador no horário de pico',
+    description: 'Fator aplicado aos preços dentro das janelas e dos dias de pico.',
+  },
+  'Gemini.Price.PeakWindowsUtc': {
+    group: 'Preços', tier: 'expert', control: 'ordered-list',
+    label: 'Janelas de pico (UTC)',
+    description: 'Faixas de horário em UTC, no formato HH:mm-HH:mm, em que o multiplicador de pico vale.',
+  },
+  'Gemini.Price.PeakDays': {
+    group: 'Preços', tier: 'expert', control: 'ordered-list',
+    label: 'Dias de pico',
+    description: 'Dias da semana em que as janelas de pico valem.',
+  },
+  // OpenRouter
+  'OpenRouter.Enabled': {
+    group: 'Acesso', tier: 'essential', control: 'switch',
+    label: 'Ativar OpenRouter',
+    description: 'Habilita o uso da API do OpenRouter.',
+  },
+  'OpenRouter.ApiKeyVariable': {
+    group: 'Acesso', tier: 'essential', control: 'env-var',
+    label: 'Variável de ambiente da chave',
+    description: 'Nome da variável de ambiente de onde a chave do OpenRouter é lida.',
+  },
+  'OpenRouter.BaseUrl': {
+    group: 'Acesso', tier: 'expert', control: 'url',
+    label: 'Endereço da API',
+    description: 'URL base das chamadas à API do OpenRouter.',
+  },
+  'OpenRouter.Models': {
+    group: 'Modelos', tier: 'essential', control: 'ordered-list',
+    label: 'Fila de modelos',
+    description: 'Modelos tentados em ordem; o próximo entra quando um está indisponível ou com limite de taxa.',
+  },
+  'OpenRouter.RouterModel': {
+    group: 'Modelos', tier: 'advanced', control: 'text',
+    label: 'Modelo do roteador',
+    description: 'Modelo do OpenRouter usado nas chamadas de roteamento.',
+  },
+  'OpenRouter.CriticModel': {
+    group: 'Modelos', tier: 'advanced', control: 'text',
+    label: 'Modelo do crítico',
+    description: 'Modelo do OpenRouter usado nas revisões do crítico.',
+  },
+  'OpenRouter.DailyFreeLimit': {
+    group: 'Limites', tier: 'advanced', control: 'number',
+    min: 1, unit: 'req/dia',
+    label: 'Limite diário gratuito',
+    description: 'Quantidade de requisições gratuitas por dia considerada disponível na conta.',
+  },
+  'OpenRouter.MaxRequestsPerMinute': {
+    group: 'Limites', tier: 'advanced', control: 'number',
+    min: 1, unit: 'req/min',
+    label: 'Limite por minuto',
+    description: 'Máximo de requisições por minuto enviadas ao OpenRouter.',
+  },
+  'OpenRouter.SyncKeyEndpoint': {
+    group: 'Limites', tier: 'advanced', control: 'switch',
+    label: 'Ler a cota direto da conta',
+    description: 'Sincroniza a cota usada e a restante com os dados da chave no OpenRouter.',
+  },
+  'OpenRouter.TimeoutSeconds': {
+    group: 'Limites', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 30, step: 30,
+    label: 'Tempo limite por chamada',
+    description: 'Tempo máximo de espera por uma chamada ao OpenRouter.',
+  },
+  // Ollama
+  'Ollama.Enabled': {
+    group: 'Acesso', tier: 'essential', control: 'switch',
+    label: 'Ativar Ollama local',
+    description: 'Habilita o uso de um servidor Ollama para tarefas curtas e de baixo custo.',
+  },
+  'Ollama.BaseUrl': {
+    group: 'Acesso', tier: 'essential', control: 'url',
+    label: 'Endereço do servidor Ollama',
+    description: 'URL onde o servidor Ollama responde.',
+  },
+  'Ollama.Model': {
+    group: 'Modelos', tier: 'essential', control: 'text',
+    label: 'Modelo padrão',
+    description: 'Modelo do Ollama usado nas chamadas.',
+  },
+  'Ollama.Think': {
+    group: 'Modelos', tier: 'advanced', control: 'switch',
+    label: 'Modo de raciocínio',
+    description: 'Liga o modo de raciocínio (think) nas chamadas ao Ollama.',
+  },
+  'Ollama.TimeoutSeconds': {
+    group: 'Limites', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 5, step: 5,
+    label: 'Tempo limite por chamada',
+    description: 'Tempo máximo de espera por uma resposta do Ollama.',
+  },
+  'Ollama.KeepAlive': {
+    group: 'Desempenho', tier: 'advanced', control: 'text',
+    placeholder: '5m',
+    label: 'Tempo do modelo em memória',
+    description: 'Por quanto tempo o Ollama mantém o modelo carregado depois de uma chamada.',
+  },
+  'Ollama.NumCtx': {
+    group: 'Desempenho', tier: 'advanced', control: 'number',
+    min: 1024, step: 1024, unit: 'tokens',
+    label: 'Janela de contexto',
+    description: 'Tamanho da janela de contexto pedida ao Ollama.',
+  },
+  // OpenCode CLI
+  'OpenCode.Enabled': {
+    group: 'Acesso', tier: 'essential', control: 'switch',
+    label: 'Ativar OpenCode',
+    description: 'Habilita o worker que roda pelo OpenCode CLI.',
+  },
+  'OpenCode.Executable': {
+    group: 'Acesso', tier: 'advanced', control: 'text',
+    label: 'Executável do OpenCode',
+    description: 'Comando ou caminho do programa usado para iniciar o OpenCode.',
+  },
+  'OpenCode.Arguments': {
+    group: 'Acesso', tier: 'expert', control: 'ordered-list',
+    label: 'Argumentos extras',
+    description: 'Argumentos adicionais passados ao OpenCode.',
+  },
+  'OpenCode.Models': {
+    group: 'Modelos', tier: 'essential', control: 'ordered-list',
+    label: 'Modelos em ordem de tentativa',
+    description: 'Modelos usados pelo OpenCode, tentados na ordem da lista.',
+  },
+  'OpenCode.TimeoutSeconds': {
+    group: 'Limites', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 30, step: 30,
+    label: 'Tempo limite por execução',
+    description: 'Tempo máximo de uma execução do OpenCode.',
+  },
+  'OpenCode.IdleTimeoutSeconds': {
+    group: 'Limites', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 0, step: 30,
+    label: 'Tempo máximo sem resposta',
+    description: 'Se um modelo fica esse tempo sem produzir saída, o próximo da lista assume; 0 = desligado.',
+  },
+  'OpenCode.MaxContextTokens': {
+    group: 'Limites', tier: 'expert', control: 'number',
+    min: 1024, step: 1024, unit: 'tokens',
+    label: 'Contexto máximo',
+    description: 'Tamanho de contexto, em tokens, considerado para os modelos do OpenCode.',
+  },
+  // DeepSeek
+  'Dsh.Model': {
+    group: 'Modelos', tier: 'essential', control: 'text',
+    label: 'Modelo padrão',
+    description: 'Modelo usado pelos workers do DeepSeek.',
+  },
+  'Dsh.Executable': {
+    group: 'Acesso', tier: 'advanced', control: 'text',
+    label: 'Executável do DeepSeek',
+    description: 'Comando ou caminho do programa usado para iniciar o worker do DeepSeek.',
+  },
+  'Dsh.ApiKeyVariable': {
+    group: 'Acesso', tier: 'essential', control: 'env-var',
+    label: 'Variável de ambiente da chave',
+    description: 'Nome da variável de ambiente com a chave do DeepSeek; sem ela o saldo não é lido.',
+  },
+  'Dsh.BalanceUrl': {
+    group: 'Acesso', tier: 'expert', control: 'url',
+    dependsOn: { path: 'Dsh.CheckBalance' },
+    label: 'Endereço de consulta do saldo',
+    description: 'URL consultada para ler o saldo da conta DeepSeek.',
+  },
+  'Dsh.CheckBalance': {
+    group: 'Limites', tier: 'essential', control: 'switch',
+    label: 'Checar saldo antes de rodar',
+    description: 'Lê o saldo antes de oferecer ou iniciar o DeepSeek; conta sem saldo fica de fora.',
+  },
+  'Dsh.MinBalance': {
+    group: 'Limites', tier: 'advanced', control: 'currency',
+    min: 0, step: 0.5, dependsOn: { path: 'Dsh.CheckBalance' },
+    label: 'Saldo mínimo',
+    description: 'Com saldo total igual ou abaixo deste valor, a conta é considerada vazia.',
+  },
+  'Dsh.BalanceCacheSeconds': {
+    group: 'Limites', tier: 'expert', control: 'duration',
+    durationUnit: 's', min: 30, step: 30, dependsOn: { path: 'Dsh.CheckBalance' },
+    label: 'Validade do saldo lido',
+    description: 'Por quanto tempo o saldo lido é reaproveitado antes de uma nova consulta.',
+  },
+  'Dsh.MaxSteps': {
+    group: 'Limites', tier: 'advanced', control: 'number',
+    min: 1, step: 5, unit: 'passos',
+    label: 'Máximo de passos',
+    description: 'Número máximo de passos de uma execução do DeepSeek.',
+  },
+  'Dsh.Price.InputPerMillion': {
+    group: 'Preços', tier: 'expert', control: 'currency',
+    min: 0, step: 0.01, unit: 'US$',
+    label: 'Preço de entrada (1M de tokens)',
+    description: 'Preço em dólar por milhão de tokens de entrada, usado para estimar o custo dos workers do DeepSeek.',
+  },
+  'Dsh.Price.CachedInputPerMillion': {
+    group: 'Preços', tier: 'expert', control: 'currency',
+    min: 0, step: 0.001, unit: 'US$',
+    label: 'Preço de entrada em cache (1M de tokens)',
+    description: 'Preço em dólar por milhão de tokens de entrada lidos do cache, usado para estimar o custo dos workers do DeepSeek.',
+  },
+  'Dsh.Price.OutputPerMillion': {
+    group: 'Preços', tier: 'expert', control: 'currency',
+    min: 0, step: 0.01, unit: 'US$',
+    label: 'Preço de saída (1M de tokens)',
+    description: 'Preço em dólar por milhão de tokens de saída, usado para estimar o custo dos workers do DeepSeek.',
+  },
+  'Dsh.Price.PeakMultiplier': {
+    group: 'Preços', tier: 'expert', control: 'number',
+    min: 0, step: 0.1, unit: 'x',
+    label: 'Multiplicador no horário de pico',
+    description: 'Fator aplicado aos preços dentro das janelas e dos dias de pico.',
+  },
+  'Dsh.Price.PeakWindowsUtc': {
+    group: 'Preços', tier: 'expert', control: 'ordered-list',
+    label: 'Janelas de pico (UTC)',
+    description: 'Faixas de horário em UTC, no formato HH:mm-HH:mm, em que o multiplicador de pico vale.',
+  },
+  'Dsh.Price.PeakDays': {
+    group: 'Preços', tier: 'expert', control: 'ordered-list',
+    label: 'Dias de pico',
+    description: 'Dias da semana em que as janelas de pico valem.',
+  },
+  // GitHub Copilot CLI
+  'Copilot.Enabled': {
+    group: 'Acesso', tier: 'essential', control: 'switch',
+    label: 'Ativar GitHub Copilot',
+    description: 'Habilita o worker que roda pelo GitHub Copilot CLI.',
+  },
+  'Copilot.Executable': {
+    group: 'Acesso', tier: 'advanced', control: 'text',
+    label: 'Executável do Copilot',
+    description: 'Comando ou caminho do programa usado para iniciar o Copilot.',
+  },
+  'Copilot.Arguments': {
+    group: 'Acesso', tier: 'expert', control: 'ordered-list',
+    label: 'Argumentos extras',
+    description: 'Argumentos adicionais passados ao Copilot ao iniciá-lo.',
+  },
+  'Copilot.Model': {
+    group: 'Modelos', tier: 'essential', control: 'text',
+    placeholder: 'auto',
+    label: 'Modelo',
+    description: 'Modelo pedido ao Copilot; vazio deixa a escolha com o próprio Copilot.',
+  },
+  'Copilot.MaxAiCredits': {
+    group: 'Limites', tier: 'advanced', control: 'number',
+    min: 30, step: 10, unit: 'créditos',
+    label: 'Créditos de IA por execução',
+    description: 'Teto de créditos de IA por execução (mínimo de 30); vazio = sem teto.',
+  },
+  'Copilot.TimeoutSeconds': {
+    group: 'Limites', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 30, step: 30,
+    label: 'Tempo limite por execução',
+    description: 'Tempo máximo de uma execução do Copilot.',
+  },
+  // Antigravity
+  'Antigravity.Executable': {
+    group: 'Acesso', tier: 'advanced', control: 'text',
+    label: 'Executável do Antigravity',
+    description: 'Comando ou caminho do programa usado para iniciar o Antigravity.',
+  },
+  'Antigravity.TimeoutSeconds': {
+    group: 'Limites', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 30, step: 30,
+    label: 'Tempo limite por execução',
+    description: 'Tempo máximo de uma execução do Antigravity.',
+  },
+  'Antigravity.Pooled': {
+    group: 'Desempenho', tier: 'essential', control: 'switch',
+    label: 'Manter processos aquecidos',
+    description: 'Mantém um processo aberto por perfil entre execuções, para a resposta começar mais rápido.',
+  },
+  'Antigravity.IdleSeconds': {
+    group: 'Desempenho', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 30, step: 30, dependsOn: { path: 'Antigravity.Pooled' },
+    label: 'Tempo ocioso dos processos',
+    description: 'Por quanto tempo um processo aquecido fica vivo sem uso.',
+  },
+};

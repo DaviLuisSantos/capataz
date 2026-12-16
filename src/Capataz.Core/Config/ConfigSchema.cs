@@ -215,6 +215,8 @@ public static class ConfigSchema
 
     private static bool IsSecret(string name) =>
         !name.EndsWith("ApiKeyVariable", StringComparison.OrdinalIgnoreCase)
+        // Ratios such as CharsPerToken count tokens, they do not hold one.
+        && !name.EndsWith("PerToken", StringComparison.OrdinalIgnoreCase)
         && SecretSuffixes.Any(s => name.EndsWith(s, StringComparison.OrdinalIgnoreCase));
 
     // ---- values ----

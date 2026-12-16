@@ -597,12 +597,16 @@ replaces the lower list (it does not merge). The provider order is a list (`Capa
 `Capataz:Memory:Providers`); the old `Provider`/`Fallback` and `UseOllama`/`UseOpenRouter` options still work and are
 read as lists.
 
-**Settings screen.** The web UI has a Configurações screen (sidebar, or the command palette). It shows each field with
-the layer its value comes from, saves a change to the machine file after validating it (the previous file is kept as
-`config.json.bak-yyyyMMdd-HHmmss`), and has "Limpar redundâncias", which removes from the machine file what already
-equals the base or the detection. API key values are never returned or shown. "Aplicar" restarts the server (waiting
-for running jobs when asked). The endpoints are `GET /config`, `GET /config/capabilities`, `POST /config/machine/prune`
-and `POST /config/apply`; writes are accepted from loopback only (remote callers get 403).
+**Settings screen.** The web UI has a Configurações screen (sidebar, or the command palette), with its own menu in
+place of the sidebar, a search over every option and a link per section (`#/config/<section>`, e.g.
+`#/config/provedores`). Provedores lists one row per provider (real state, model, on/off) and opens its options on
+click. Changes wait in a save bar: "Salvar e aplicar" validates them, writes the machine file (the previous file is kept
+as `config.json.bak-yyyyMMdd-HHmmss`) and restarts the server once no job is running; "Só salvar" writes without
+restarting. Each option's "⋯" menu shows its key and the layer its value comes from, and can revert it or promote it to
+the base. Sistema has "Remover exceções repetidas", which removes from the machine file what already equals the base or
+the detection. API key values are never returned or shown. The endpoints are `GET /config`, `GET /config/capabilities`,
+`PUT /config/machine`, `POST /config/machine/prune` and `POST /config/apply`; writes are accepted from loopback only
+(remote callers get 403).
 
 **Editing the file by hand.** An edit of `config.json` or `config/base.json` only takes effect after a restart:
 `capataz restart`. While one waits, `capataz status`, `capataz doctor`, the desktop tray menu and the settings screen

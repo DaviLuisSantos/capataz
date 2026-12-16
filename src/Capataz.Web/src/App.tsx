@@ -1,4 +1,4 @@
-import { untracked, useSignalEffect } from '@preact/signals';
+import { batch, untracked, useSignalEffect } from '@preact/signals';
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { installDesktop } from './desktop';
 import { Board } from './Board';
@@ -8,13 +8,15 @@ import { DiffView } from './DiffView';
 import { Pane } from './Pane';
 import { ProjectPicker } from './ProjectPicker';
 import { Sidebar, sideOpen } from './Sidebar';
-import { Settings } from './Settings';
+import { SettingsScreen } from './settings/SettingsScreen';
+import { isSettingsHash, parseSettingsHash, settingsCategory, settingsHash } from './settings/route';
+import './settings/mode.css';
 import { Stats } from './Stats';
 import { TabBar } from './TabBar';
 import { WorkspaceCreateModal } from './WorkspaceCreateModal';
 import { WorkspaceHub } from './WorkspaceHub';
 import {
-  BOARD_HASH, SETTINGS_HASH, STATS_HASH, settingsOpen, activeDiff, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen,
+  BOARD_HASH, STATS_HASH, settingsOpen, activeDiff, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen,
   panes, resetSplitRatios, setGridCols, setGridRows, setSidebarWidth, setSplitRatio, setSpotlightRows,
   sidebarCollapsed, sidebarWidth, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
   workspaceHubId, WORKSPACE_HASH_PREFIX,
@@ -47,22 +49,31 @@ export function App() {
     const t = k ? threadOfKey(k) : null;
     if (statsOpen.value) history.replaceState(null, '', STATS_HASH);
     else if (boardOpen.value) history.replaceState(null, '', BOARD_HASH);
-    else if (settingsOpen.value) history.replaceState(null, '', SETTINGS_HASH);
+    else if (settingsOpen.value) {
+      // Entering the screen or changing section adds a history entry; a bare or unknown address is normalized.
+      const h = settingsHash(settingsCategory.value);
+      if (location.hash === h) return;
+      if (isSettingsHash(location.hash)) history.replaceState(null, '', h);
+      else history.pushState(null, '', h);
+    }
     else if (t) history.replaceState(null, '', '#/fio/' + encodeURIComponent(t.rootId));
-    else if (location.hash === STATS_HASH || location.hash === BOARD_HASH || location.hash === SETTINGS_HASH) {
+    else if (location.hash === STATS_HASH || location.hash === BOARD_HASH || isSettingsHash(location.hash)) {
       history.replaceState(null, '', location.pathname + location.search);
     }
   });
 
   useEffect(() => {
-    const onHash = () => {
-      statsOpen.value = location.hash === STATS_HASH;
-      boardOpen.value = location.hash === BOARD_HASH;
-      settingsOpen.value = location.hash === SETTINGS_HASH;
-      workspaceHubId.value = location.hash.startsWith(WORKSPACE_HASH_PREFIX)
-        ? decodeURIComponent(location.hash.slice(WORKSPACE_HASH_PREFIX.length))
+    // Batched: the address effect must not see a half-applied route and rewrite the hash.
+    const onHash = () => batch(() => {
+      const hash = location.hash;
+      if (isSettingsHash(hash)) settingsCategory.value = parseSettingsHash(hash);
+      statsOpen.value = hash === STATS_HASH;
+      boardOpen.value = hash === BOARD_HASH;
+      settingsOpen.value = isSettingsHash(hash);
+      workspaceHubId.value = hash.startsWith(WORKSPACE_HASH_PREFIX)
+        ? decodeURIComponent(hash.slice(WORKSPACE_HASH_PREFIX.length))
         : null;
-    };
+    });
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -207,7 +218,7 @@ export function App() {
   })();
 
   return (
-    <div class={`app${sidebarCollapsed.value ? ' side-collapsed' : ''}`}
+    <div class={`app${sidebarCollapsed.value ? ' side-collapsed' : ''}${settingsOpen.value ? ' settings-mode' : ''}`}
       style={{ '--side-w': `${sidebarWidth.value}px`, '--sidebar-width': `${sidebarWidth.value}px` } as any}>
       <Sidebar />
       {!sidebarCollapsed.value && (
@@ -259,7 +270,7 @@ export function App() {
         {workspaceHubId.value && <WorkspaceHub id={workspaceHubId.value} />}
         {boardOpen.value && <Board />}
         {statsOpen.value && <Stats />}
-        {settingsOpen.value && <Settings />}
+        {settingsOpen.value && <SettingsScreen />}
       </div>
       <WorkspaceCreateModal />
       <ProjectPicker />

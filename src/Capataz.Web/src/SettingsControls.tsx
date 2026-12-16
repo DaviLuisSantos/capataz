@@ -1,6 +1,7 @@
+import { newAcpWorker, newMcpServer } from './settings/newEntries';
 import { useEffect, useId, useState } from 'preact/hooks';
 import type { ConfigField } from './types';
-import type { SettingMeta } from './settingsMeta';
+import type { SettingMeta } from './settings/types';
 import { Icon } from './ui';
 
 export type PendingChange = { kind: 'set'; value: unknown } | { kind: 'remove' };
@@ -49,7 +50,7 @@ function envVarStatus(f: ConfigField): 'defined' | 'missing' | null {
 
 // ---- Basic semantic controls ----
 
-function SwitchControl({ id, label, value, disabled, onChange }: {
+export function SwitchControl({ id, label, value, disabled, onChange }: {
   id: string; label: string; value: unknown; disabled: boolean; onChange: (v: boolean) => void;
 }) {
   const on = value === true;
@@ -59,7 +60,6 @@ function SwitchControl({ id, label, value, disabled, onChange }: {
         class={`cfg-switch${on ? ' on' : ''}`} onClick={() => onChange(!on)}>
         <span class="knob" />
       </button>
-      <span class="cfg-switch-state">{on ? 'Ligado' : 'Desligado'}</span>
     </div>
   );
 }
@@ -69,13 +69,27 @@ function SegmentedControl({ id, label, choices, choiceLabels, value, nullable, d
   value: unknown; nullable?: boolean; disabled: boolean; onChange: (v: unknown) => void;
 }) {
   const cur = typeof value === 'string' ? value : '';
+  const selectedIndex = choices.findIndex((c) => c.toLowerCase() === cur.toLowerCase());
+  const onKeyDown = (e: KeyboardEvent, i: number) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1
+      : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (d === 0) return;
+    e.preventDefault();
+    const j = (i + d + choices.length) % choices.length;
+    const group = (e.currentTarget as HTMLElement).parentElement;
+    group?.querySelectorAll<HTMLElement>('[role="radio"]')[j]?.focus();
+    onChange(choices[j]);
+  };
   return (
     <div id={id} class="cfg-seg" role="radiogroup" aria-label={label}>
-      {choices.map((c) => {
-        const selected = cur.toLowerCase() === c.toLowerCase();
+      {choices.map((c, i) => {
+        const selected = i === selectedIndex;
         return (
           <button key={c} type="button" role="radio" aria-checked={selected} disabled={disabled}
+            tabIndex={i === Math.max(selectedIndex, 0) ? 0 : -1}
             class={`cfg-seg-btn${selected ? ' sel' : ''}`}
+            onKeyDown={(e) => onKeyDown(e, i)}
             onClick={() => onChange(c)}>
             {choiceLabels?.[c] ?? c}
           </button>
@@ -142,7 +156,6 @@ function RangeNumberControl({ id, label, isRatio, value, min = 0, max = 100, ste
           }} />
         <span class="cfg-unit-tag">%</span>
       </div>
-      {isRatio && num !== null && <span class="muted cfg-preview">fator {num.toFixed(2)}</span>}
     </div>
   );
 }
@@ -595,8 +608,38 @@ export function LeadComplexityEditor({ ctx }: { ctx: EditorContext }) {
   );
 }
 
+function ItemToggle({ name, state, model, open, controls, onToggle }: {
+  name: string; state: string; model: string; open: boolean; controls: string; onToggle: () => void;
+}) {
+  return (
+    <button type="button" aria-expanded={open} aria-controls={controls} onClick={onToggle}
+      style={{
+        display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: 0, padding: '4px',
+        background: 'none', border: 0, borderRadius: 'var(--r-sm)', color: 'var(--fg)', textAlign: 'left',
+      }}>
+      <span class="chev" aria-hidden="true"><Icon name={open ? 'chevronDown' : 'chevron'} size={14} /></span>
+      <strong class="mono">{name}</strong>
+      <span class="muted">{state}</span>
+      <span class="muted mono" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{model}</span>
+    </button>
+  );
+}
+
+function useOpenItems() {
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const toggle = (name: string, force?: boolean) => setOpen((prev) => {
+    const next = new Set(prev);
+    if (force ?? !next.has(name)) next.add(name);
+    else next.delete(name);
+    return next;
+  });
+  return [open, toggle] as const;
+}
+
 export function AntigravityProfilesEditor({ ctx }: { ctx: EditorContext }) {
   const [newName, setNewName] = useState('');
+  const [openItems, toggleItem] = useOpenItems();
+  const baseId = useId();
   const names = collectGroupKeys(ctx, 'Antigravity.Profiles');
   const getDraftObj = (name: string) => {
     const whole = ctx.pending[`Antigravity.Profiles.${name}`];
@@ -617,7 +660,8 @@ export function AntigravityProfilesEditor({ ctx }: { ctx: EditorContext }) {
   const addProfile = () => {
     const clean = newName.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-');
     if (!clean || names.some((n) => n.toLowerCase() === clean)) return;
-    ctx.onSet(`Antigravity.Profiles.${clean}`, { enabled: true, model: 'gemini-4-hydrogen-medium', quotaScope: 'gemini', costRank: 45 });
+    ctx.onSet(`Antigravity.Profiles.${clean}`, { Enabled: true, Model: 'gemini-4-hydrogen-medium', QuotaScope: 'gemini', CostRank: 45 });
+    toggleItem(clean, true);
     setNewName('');
   };
 
@@ -634,11 +678,14 @@ export function AntigravityProfilesEditor({ ctx }: { ctx: EditorContext }) {
         const isPendingCreate = !!getDraftObj(name);
         const hasMachine = ctx.fields.some((f) => f.path.toLowerCase().startsWith(`antigravity.profiles.${name.toLowerCase()}.`) && f.machine != null);
         const hasBase = ctx.fields.some((f) => f.path.toLowerCase().startsWith(`antigravity.profiles.${name.toLowerCase()}.`) && f.base != null);
+        const open = openItems.has(name);
+        const bodyId = `${baseId}-${name}`;
 
         return (
           <div key={name} class="cfg-crud-card">
             <div class="cfg-crud-head">
-              <strong class="mono">{name}</strong>
+              <ItemToggle name={name} state={enabled ? 'Ativo' : 'Inativo'} model={model || 'modelo padrão'}
+                open={open} controls={bodyId} onToggle={() => toggleItem(name)} />
               <SwitchControl id={`agy-${name}`} label={`Ativar ${name}`} value={enabled} disabled={ctx.readOnly}
                 onChange={(v) => setProp(name, 'Enabled', v)} />
               {!ctx.readOnly && (
@@ -649,12 +696,12 @@ export function AntigravityProfilesEditor({ ctx }: { ctx: EditorContext }) {
                 }}>Remover</button>
               )}
             </div>
-            <div class="cfg-crud-grid">
+            <div id={bodyId} class="cfg-crud-grid" hidden={!open} style={open ? undefined : { display: 'none' }}>
               <label>Modelo<input class="field mono" disabled={ctx.readOnly} value={model} spellcheck={false}
                 onInput={(e) => setProp(name, 'Model', e.currentTarget.value || null)} /></label>
               <label>Escopo de cota<input class="field mono" disabled={ctx.readOnly} value={scope} spellcheck={false} placeholder="gemini ou claude"
                 onInput={(e) => setProp(name, 'QuotaScope', e.currentTarget.value || null)} /></label>
-              <label>Rank de custo<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={costRank ?? ''} placeholder="50"
+              <label>Prioridade de custo<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={costRank ?? ''} placeholder="50"
                 onInput={(e) => setProp(name, 'CostRank', e.currentTarget.value === '' ? null : Math.trunc(Number(e.currentTarget.value)))} /></label>
               <label>Família<input class="field mono" disabled={ctx.readOnly} value={family} spellcheck={false} placeholder="auto"
                 onInput={(e) => setProp(name, 'ModelFamily', e.currentTarget.value || null)} /></label>
@@ -679,6 +726,8 @@ export function AntigravityProfilesEditor({ ctx }: { ctx: EditorContext }) {
 export function WorkersCatalogEditor({ ctx }: { ctx: EditorContext }) {
   const known = ctx.fields.find((x) => x.path === 'Lead.Explorer')?.choices
     ?? ['claude', 'codex', 'dsh', 'gemini', 'opencode', 'copilot'];
+  const [openItems, toggleItem] = useOpenItems();
+  const baseId = useId();
   const configured = collectGroupKeys(ctx, 'Workers');
   const availableToAdd = known.filter((w) => !configured.some((c) => c.toLowerCase() === w.toLowerCase()));
   const getDraftObj = (name: string) => {
@@ -708,21 +757,30 @@ export function WorkersCatalogEditor({ ctx }: { ctx: EditorContext }) {
         const maxCtx = valOf(name, 'MaxContextTokens', null) as number | null;
         const models = valOf(name, 'Models', []) as string[];
         const isPendingCreate = !!getDraftObj(name);
+        const open = openItems.has(name);
+        const bodyId = `${baseId}-${name}`;
+        const state = enabled === null || enabled === undefined ? 'Padrão'
+          : String(enabled) === 'true' ? 'Ativo' : 'Inativo';
+        const modelList = Array.isArray(models) && models.length > 0 ? models.join(', ') : 'modelo padrão';
         return (
           <div key={name} class="cfg-crud-card">
             <div class="cfg-crud-head">
-              <strong class="mono">{name}</strong>
-              <span class="muted">Enabled:</span>
-              <SegmentedControl id={`wk-en-${name}`} label={`Enabled ${name}`} choices={['padrão', 'true', 'false']}
-                choiceLabels={{ 'padrão': 'Padrão', 'true': 'Ligado', 'false': 'Desligado' }}
-                value={enabled === null || enabled === undefined ? 'padrão' : String(enabled)} disabled={ctx.readOnly}
-                onChange={(v) => setProp(name, 'Enabled', v === 'padrão' ? null : v === 'true')} />
+              <ItemToggle name={name} state={state} model={modelList}
+                open={open} controls={bodyId} onToggle={() => toggleItem(name)} />
               {!ctx.readOnly && isPendingCreate && (
                 <button type="button" class="btn btn-sm" onClick={() => ctx.onRemovePending(`Workers.${name}`)}>Cancelar</button>
               )}
             </div>
+            <div id={bodyId} class="cfg-crud-stack" hidden={!open} style={open ? undefined : { display: 'none' }}>
+            <div class="cfg-crud-head">
+              <span class="muted">Ativo</span>
+              <SegmentedControl id={`wk-en-${name}`} label={`Ativo: ${name}`} choices={['padrão', 'true', 'false']}
+                choiceLabels={{ 'padrão': 'Padrão', 'true': 'Ligado', 'false': 'Desligado' }}
+                value={enabled === null || enabled === undefined ? 'padrão' : String(enabled)} disabled={ctx.readOnly}
+                onChange={(v) => setProp(name, 'Enabled', v === 'padrão' ? null : v === 'true')} />
+            </div>
             <div class="cfg-crud-grid">
-              <label>Rank de custo<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={costRank ?? ''} placeholder="catálogo"
+              <label>Prioridade de custo<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={costRank ?? ''} placeholder="catálogo"
                 onInput={(e) => setProp(name, 'CostRank', e.currentTarget.value === '' ? null : Math.trunc(Number(e.currentTarget.value)))} /></label>
               <label>Contexto máx. (tokens)<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={maxCtx ?? ''} placeholder="catálogo"
                 onInput={(e) => setProp(name, 'MaxContextTokens', e.currentTarget.value === '' ? null : Math.trunc(Number(e.currentTarget.value)))} /></label>
@@ -751,16 +809,20 @@ export function WorkersCatalogEditor({ ctx }: { ctx: EditorContext }) {
                 value={Array.isArray(models) ? models : []} disabled={ctx.readOnly}
                 onChange={(next) => setProp(name, 'Models', next.length > 0 ? next : null)} />
             </div>
+            </div>
           </div>
         );
       })}
       {!ctx.readOnly && availableToAdd.length > 0 && (
-        <select class="field" aria-label="Configurar override para worker" value=""
+        <select class="field" aria-label="Configurar ajuste para worker" value=""
           onChange={(e) => {
             const w = e.currentTarget.value;
-            if (w) ctx.onSet(`Workers.${w}`, { enabled: true });
+            if (w) {
+              ctx.onSet(`Workers.${w}`, { Enabled: true });
+              toggleItem(w, true);
+            }
           }}>
-          <option value="">+ Configurar override de worker…</option>
+          <option value="">+ Configurar ajuste de worker…</option>
           {availableToAdd.map((w) => <option key={w} value={w}>{w}</option>)}
         </select>
       )}
@@ -790,7 +852,7 @@ export function McpServersEditor({ ctx }: { ctx: EditorContext }) {
   const addServer = () => {
     const clean = newName.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-');
     if (!clean || names.some((n) => n.toLowerCase() === clean)) return;
-    ctx.onSet(`McpServers.${clean}`, { type: 'http', url: 'https://' });
+    ctx.onSet(`McpServers.${clean}`, newMcpServer());
     setNewName('');
   };
 
@@ -893,7 +955,7 @@ export function AcpWorkersEditor({ ctx }: { ctx: EditorContext }) {
   const addWorker = () => {
     const clean = newName.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-');
     if (!clean || names.some((n) => n.toLowerCase() === clean)) return;
-    ctx.onSet(`AcpWorkers.${clean}`, { enabled: true, executable: clean, arguments: [], pooled: false, costRank: 20 });
+    ctx.onSet(`AcpWorkers.${clean}`, newAcpWorker(clean));
     setNewName('');
   };
 
@@ -931,7 +993,7 @@ export function AcpWorkersEditor({ ctx }: { ctx: EditorContext }) {
                 onInput={(e) => setProp(name, 'Executable', e.currentTarget.value)} /></label>
               <label>Modelo<input class="field mono" disabled={ctx.readOnly} value={model} spellcheck={false} placeholder="opcional"
                 onInput={(e) => setProp(name, 'Model', e.currentTarget.value || null)} /></label>
-              <label>Rank de custo<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={costRank}
+              <label>Prioridade de custo<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={costRank}
                 onInput={(e) => setProp(name, 'CostRank', Math.trunc(Number(e.currentTarget.value || 20)))} /></label>
               <label>Timeout (seg)<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={timeout ?? ''} placeholder="padrão"
                 onInput={(e) => setProp(name, 'TimeoutSeconds', e.currentTarget.value === '' ? null : Math.trunc(Number(e.currentTarget.value)))} /></label>
@@ -1107,297 +1169,3 @@ export function NotifiersEditor({ ctx }: { ctx: EditorContext }) {
     </div>
   );
 }
-
-// ============================================================================
-// Providers List Editor
-// ============================================================================
-
-interface ProviderField {
-  key: string;
-  label: string;
-  control: 'switch' | 'text' | 'number' | 'ordered-list' | 'secret-kv' | 'env-var';
-  placeholder?: string;
-  help?: string;
-  min?: number;
-  max?: number;
-  choices?: string[];
-  choiceLabels?: Record<string, string>;
-}
-
-const PROVIDER_FIELD_CONFIGS: Record<string, ProviderField[]> = {
-  gemini: [
-    { key: 'Enabled', label: 'Ativado', control: 'switch' },
-    { key: 'ApiKeyVariable', label: 'Variável da API Key', control: 'env-var', placeholder: 'GOOGLE_AI_API_KEY', help: 'Nome da variável de ambiente com a API key' },
-    { key: 'Model', label: 'Modelo', control: 'text', placeholder: 'gemini-1.5-pro', help: 'Nome do modelo (ex: gemini-1.5-pro, gemini-1.5-flash)' },
-    { key: 'FallbackModels', label: 'Modelos fallback', control: 'ordered-list', help: 'Lista de modelos alternativos (ordem de prioridade)' },
-    { key: 'MaxRequestsPerMinute', label: 'Máx. requisições/min', control: 'number', min: 1, max: 1000, help: 'Limite de taxa da API' },
-    { key: 'MaxTokensPerMinute', label: 'Máx. tokens/min', control: 'number', min: 1000, max: 1000000, help: 'Limite de tokens por minuto' },
-    { key: 'Temperature', label: 'Temperatura', control: 'number', min: 0, max: 2, help: 'Aleatoriedade da resposta (0-2)' },
-    { key: 'TopP', label: 'Top-P', control: 'number', min: 0, max: 1, help: 'Amostragem nucleus (0-1)' },
-    { key: 'TopK', label: 'Top-K', control: 'number', min: 1, max: 100, help: 'Amostragem top-k (1-100)' },
-    { key: 'SystemPrompt', label: 'System prompt', control: 'text', placeholder: '', help: 'Instrução de sistema opcional' },
-  ],
-  openrouter: [
-    { key: 'Enabled', label: 'Ativado', control: 'switch' },
-    { key: 'ApiKeyVariable', label: 'Variável da API Key', control: 'env-var', placeholder: 'OPENROUTER_API_KEY', help: 'Nome da variável de ambiente com a API key' },
-    { key: 'Model', label: 'Modelo', control: 'text', placeholder: 'openrouter/auto', help: 'ID do modelo no OpenRouter (ex: anthropic/claude-3.5-sonnet)' },
-    { key: 'FallbackModels', label: 'Modelos fallback', control: 'ordered-list', help: 'Lista de modelos alternativos (ordem de prioridade)' },
-    { key: 'MaxBudgetUsd', label: 'Orçamento máximo (USD)', control: 'number', min: 0.1, max: 1000, help: 'Limite de custo por sessão em USD' },
-    { key: 'SiteUrl', label: 'URL do site', control: 'text', placeholder: 'https://seusite.com', help: 'Opcional: URL do seu site para rankings' },
-    { key: 'AppName', label: 'Nome do app', control: 'text', placeholder: 'Capataz', help: 'Nome do aplicativo para headers' },
-  ],
-  ollama: [
-    { key: 'Enabled', label: 'Ativado', control: 'switch' },
-    { key: 'BaseUrl', label: 'URL base', control: 'text', placeholder: 'http://localhost:11434', help: 'Endpoint do servidor Ollama' },
-    { key: 'Model', label: 'Modelo', control: 'text', placeholder: 'llama3.1:8b', help: 'Nome do modelo instalado no Ollama' },
-    { key: 'FallbackModels', label: 'Modelos fallback', control: 'ordered-list', help: 'Lista de modelos alternativos (ordem de prioridade)' },
-    { key: 'TimeoutSeconds', label: 'Timeout (seg)', control: 'number', min: 10, max: 600, help: 'Timeout máximo por requisição' },
-  ],
-  opencode: [
-    { key: 'Enabled', label: 'Ativado', control: 'switch' },
-    { key: 'Model', label: 'Modelo', control: 'text', placeholder: 'openrouter/anthropic/claude-3.5-sonnet', help: 'ID do modelo para OpenCode' },
-    { key: 'Executable', label: 'Executável', control: 'text', placeholder: 'opencode', help: 'Comando para executar o OpenCode CLI' },
-  ],
-  claude: [
-    { key: 'Enabled', label: 'Ativado', control: 'switch' },
-    { key: 'Model', label: 'Modelo', control: 'text', placeholder: 'claude-3-5-sonnet-20241022', help: 'Modelo do Claude Code' },
-    { key: 'FallbackModel', label: 'Modelo fallback', control: 'text', placeholder: 'claude-3-5-haiku-20241022', help: 'Modelo alternativo se o principal falhar' },
-    { key: 'MaxBudgetUsd', label: 'Orçamento máximo (USD)', control: 'number', min: 0.1, max: 1000, help: 'Limite de custo por sessão em USD' },
-    { key: 'MaxTurns', label: 'Máx. turnos', control: 'number', min: 1, max: 100, help: 'Número máximo de turnos por sessão' },
-    { key: 'Lean', label: 'Modo lean', control: 'switch', help: 'Modo otimizado para velocidade' },
-    { key: 'StablePrefix', label: 'Prefixo estável', control: 'text', placeholder: 'claude-', help: 'Prefixo para modelos estáveis' },
-  ],
-  codex: [
-    { key: 'Enabled', label: 'Ativado', control: 'switch' },
-    { key: 'Executable', label: 'Executável', control: 'text', placeholder: 'codex', help: 'Comando para executar o Codex CLI' },
-    { key: 'UseAppServer', label: 'Usar app server', control: 'switch', help: 'Conectar ao servidor local do Codex' },
-    { key: 'ReuseThreads', label: 'Reutilizar threads', control: 'switch', help: 'Manter contexto entre execuções' },
-    { key: 'IdleSeconds', label: 'Tempo ocioso (seg)', control: 'number', min: 1, max: 3600, help: 'Segundos antes de encerrar thread ociosa' },
-  ],
-  dsh: [
-    { key: 'Enabled', label: 'Ativado', control: 'switch' },
-    { key: 'Executable', label: 'Executável', control: 'text', placeholder: 'dsh', help: 'Comando para executar o dsh CLI' },
-    { key: 'Model', label: 'Modelo', control: 'text', placeholder: 'deepseek-chat', help: 'Modelo padrão do DeepSeek' },
-    { key: 'MaxSteps', label: 'Máx. passos', control: 'number', min: 1, max: 100, help: 'Número máximo de passos de raciocínio' },
-    { key: 'CheckBalance', label: 'Verificar saldo', control: 'switch', help: 'Verificar saldo da conta antes de executar' },
-    { key: 'ApiKeyVariable', label: 'Variável da API Key', control: 'env-var', placeholder: 'DEEPSEEK_API_KEY', help: 'Nome da variável de ambiente com a API key' },
-    { key: 'MinBalance', label: 'Saldo mínimo', control: 'number', min: 0, max: 1000, help: 'Saldo mínimo em USD para permitir execução' },
-  ],
-  copilot: [
-    { key: 'Enabled', label: 'Ativado', control: 'switch' },
-    { key: 'Model', label: 'Modelo', control: 'text', placeholder: 'gpt-4o', help: 'Modelo do GitHub Copilot' },
-    { key: 'MaxAiCredits', label: 'Máx. créditos IA', control: 'number', min: 1, max: 10000, help: 'Limite de créditos IA por requisição' },
-  ],
-  antigravity: [
-    { key: 'Enabled', label: 'Ativado', control: 'switch' },
-    { key: 'Executable', label: 'Executável', control: 'text', placeholder: 'agy', help: 'Comando para executar o agy ACP' },
-    { key: 'Pooled', label: 'Processo aquecido (Pooled)', control: 'switch', help: 'Manter processo rodando entre requisições' },
-    { key: 'IdleSeconds', label: 'Tempo ocioso (seg)', control: 'number', min: 1, max: 3600, help: 'Segundos antes de encerrar processo ocioso' },
-    { key: 'TimeoutSeconds', label: 'Timeout (seg)', control: 'number', min: 10, max: 600, help: 'Timeout máximo por requisição' },
-  ],
-  custom: [
-    { key: 'Enabled', label: 'Ativado', control: 'switch' },
-    { key: 'Type', label: 'Tipo interno', control: 'text', placeholder: 'custom', help: 'Identificador do tipo (não alterar)' },
-    { key: 'Config', label: 'Configuração (JSON)', control: 'secret-kv', help: 'Campos customizados como chave-valor' },
-  ],
-};
-
-const PROVIDER_TYPE_LABELS: Record<string, string> = {
-  gemini: 'Google Gemini (REST API)',
-  openrouter: 'OpenRouter',
-  ollama: 'Ollama (Local)',
-  opencode: 'OpenCode CLI',
-  claude: 'Claude Code CLI',
-  codex: 'OpenAI Codex CLI',
-  dsh: 'DeepSeek (dsh)',
-  copilot: 'GitHub Copilot CLI',
-  antigravity: 'Antigravity (agy acp)',
-  custom: 'Provedor Customizado',
-};
-
-const PROVIDER_TYPES = Object.keys(PROVIDER_FIELD_CONFIGS) as Array<keyof typeof PROVIDER_FIELD_CONFIGS>;
-
-type ProviderType = keyof typeof PROVIDER_FIELD_CONFIGS;
-
-export function ProvidersListEditor({ ctx }: { ctx: EditorContext }) {
-  const [newProviderId, setNewProviderId] = useState('');
-  const [newProviderType, setNewProviderType] = useState<ProviderType>('gemini');
-  const providerNames = collectGroupKeys(ctx, 'Providers');
-
-  const getDraftObj = (name: string) => {
-    const whole = ctx.pending[`Providers.${name}`];
-    if (whole?.kind === 'set' && whole.value && typeof whole.value === 'object') return whole.value as Record<string, unknown>;
-    return null;
-  };
-
-  const valOf = (name: string, prop: string, fb: unknown) => {
-    const obj = getDraftObj(name);
-    if (obj && prop in obj) return obj[prop];
-    return readEffective(ctx, `Providers.${name}.${prop}`, fb);
-  };
-
-  const setProp = (name: string, prop: string, v: unknown) => {
-    const obj = getDraftObj(name);
-    if (obj) ctx.onSet(`Providers.${name}`, { ...obj, [prop]: v });
-    else ctx.onSet(`Providers.${name}.${prop}`, v);
-  };
-
-  const addProvider = () => {
-    const clean = newProviderId.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-');
-    if (!clean || providerNames.some((n) => n.toLowerCase() === clean)) return;
-
-    // Create default config based on provider type
-    const defaults: Record<string, unknown> = { Enabled: true };
-    const fields = PROVIDER_FIELD_CONFIGS[newProviderType];
-    for (const f of fields) {
-      if (f.control === 'switch') defaults[f.key] = false;
-      else if (f.control === 'number') defaults[f.key] = f.min ?? 0;
-      else if (f.control === 'ordered-list') defaults[f.key] = [];
-      else if (f.control === 'env-var') defaults[f.key] = f.placeholder;
-      else if (f.control === 'text') defaults[f.key] = f.placeholder || '';
-      else if (f.control === 'secret-kv') defaults[f.key] = {};
-    }
-    defaults.Type = newProviderType;
-
-    ctx.onSet(`Providers.${clean}`, defaults);
-    setNewProviderId('');
-  };
-
-  const removeProvider = (name: string) => {
-    const path = `Providers.${name}`;
-    const hasDraft = !!getDraftObj(name);
-    const f = ctx.fields.find((x) => x.path.toLowerCase() === path.toLowerCase());
-    if (hasDraft) ctx.onRemovePending(path);
-    else if (f?.machine !== undefined && f.base === undefined) ctx.onDeletePath(path);
-    else ctx.onSet(path, null);
-  };
-
-  return (
-    <div class="cfg-crud-stack">
-      <p class="muted cfg-preview">
-        Cada provedor define um endpoint de modelo com suas credenciais e parâmetros.
-        O tipo determina quais campos aparecem; use "Provedor Customizado" para configurações avançadas via JSON.
-      </p>
-      {providerNames.map((name) => {
-        const typeVal = valOf(name, 'Type', 'gemini');
-        const typeKey = typeof typeVal === 'string' ? typeVal : 'gemini';
-        const typeLabel = PROVIDER_TYPE_LABELS[typeKey] ?? typeKey;
-        const fields = PROVIDER_FIELD_CONFIGS[typeKey] ?? PROVIDER_FIELD_CONFIGS.gemini;
-        const enabled = valOf(name, 'Enabled', false);
-
-        return (
-          <div key={name} class="cfg-crud-card">
-            <div class="cfg-crud-head">
-              <span class="cfg-type-badge">{typeLabel}</span>
-              <input class="field mono cfg-crud-id" disabled aria-label={`ID do provedor ${name}`} value={name} />
-              <SwitchControl id={`prov-en-${name}`} label="Ativado" value={enabled} disabled={ctx.readOnly}
-                onChange={(v) => setProp(name, 'Enabled', v)} />
-              {!ctx.readOnly && (
-                <button type="button" class="btn btn-sm btn-danger" onClick={() => removeProvider(name)}>Remover</button>
-              )}
-            </div>
-            <div class="cfg-crud-grid">
-              {fields.map((f) => (
-                <div key={f.key} class="cfg-crud-field">
-                  <label>{f.label}{f.help && <span class="cfg-help" title={f.help}>?</span>}</label>
-                  {f.control === 'switch' && (
-                    <SwitchControl
-                      id={`prov-${name}-${f.key}`}
-                      label={f.label}
-                      value={valOf(name, f.key, false)}
-                      disabled={ctx.readOnly}
-                      onChange={(v) => setProp(name, f.key, v)}
-                    />
-                  )}
-                  {f.control === 'text' && (
-                    <input
-                      class="field mono"
-                      id={`prov-${name}-${f.key}`}
-                      type="text"
-                      placeholder={f.placeholder || ''}
-                      disabled={ctx.readOnly}
-                      value={String(valOf(name, f.key, f.placeholder || '') ?? '')}
-                      onInput={(e) => setProp(name, f.key, e.currentTarget.value)}
-                    />
-                  )}
-                  {f.control === 'number' && (
-                    <input
-                      class="field cfg-num"
-                      id={`prov-${name}-${f.key}`}
-                      type="number"
-                      min={f.min}
-                      max={f.max}
-                      placeholder={f.placeholder || ''}
-                      disabled={ctx.readOnly}
-                      value={String(valOf(name, f.key, f.min ?? 0) ?? '')}
-                      onInput={(e) => setProp(name, f.key, Number(e.currentTarget.value) || 0)}
-                    />
-                  )}
-                  {f.control === 'ordered-list' && (
-                    <OrderedListControl
-                      id={`prov-${name}-${f.key}`}
-                      label={f.label}
-                      value={Array.isArray(valOf(name, f.key, [])) ? valOf(name, f.key, []) as unknown[] : []}
-                      disabled={ctx.readOnly}
-                      onChange={(v) => setProp(name, f.key, v)}
-                    />
-                  )}
-                  {f.control === 'secret-kv' && (
-                    <SecretKvControl
-                      id={`prov-${name}-${f.key}`}
-                      label={f.label}
-                      value={valOf(name, f.key, {})}
-                      disabled={ctx.readOnly}
-                      onChange={(v) => setProp(name, f.key, v)}
-                    />
-                  )}
-                  {f.control === 'env-var' && (
-                    <div class="cfg-env-var-row">
-                      <input
-                        class="field mono"
-                        id={`prov-${name}-${f.key}`}
-                        type="text"
-                        placeholder={f.placeholder || ''}
-                        disabled={ctx.readOnly}
-                        value={String(valOf(name, f.key, f.placeholder || '') ?? '')}
-                        onInput={(e) => setProp(name, f.key, e.currentTarget.value)}
-                      />
-                      <span class="cfg-env-status">{envVarStatus(ctx.fields.find((x) => x.path === `Providers.${name}.${f.key}`) ?? ({} as ConfigField)) === 'defined' ? '✓' : '✗'}</span>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      })}
-      <div class="cfg-crud-card cfg-add-form">
-        <div class="cfg-crud-head">
-          <span class="cfg-type-badge novo">Novo provedor</span>
-          <input
-            class="field mono cfg-crud-id"
-            placeholder="meu-provedor"
-            aria-label="ID do novo provedor (slug)"
-            value={newProviderId}
-            onInput={(e) => setNewProviderId(e.currentTarget.value)}
-          />
-          <SelectControl
-            id="new-prov-type"
-            label="Tipo"
-            choices={PROVIDER_TYPES}
-            choiceLabels={PROVIDER_TYPE_LABELS}
-            value={newProviderType}
-            disabled={ctx.readOnly}
-            onChange={(v) => setNewProviderType(v as ProviderType)}
-          />
-          {!ctx.readOnly && (
-            <button type="button" class="btn btn-primary" onClick={addProvider} disabled={!newProviderId.trim()}>
-              + Adicionar provedor
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-

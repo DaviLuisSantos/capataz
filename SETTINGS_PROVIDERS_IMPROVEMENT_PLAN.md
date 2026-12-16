@@ -1,3 +1,6 @@
+> **Substituído** pelo desenho de 2026-12-16 (`docs/superpowers/specs/2026-12-16-configuracoes-ui-design.md`).
+> A lista unificada `Providers.*` descrita aqui não é usada na execução: o servidor lê as chaves de cada provedor.
+
 # Plano de Melhoria: Seção "Provedores & Modelos" - Lista Unificada
 
 ## Análise Atual

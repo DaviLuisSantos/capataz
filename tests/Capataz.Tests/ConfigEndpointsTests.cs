@@ -377,6 +377,13 @@ public class ConfigEndpointsTests
         Assert.Equal(host.BasePath, written["BaseConfigPath"]!.GetValue<string>());
     }
 
+    [Theory]
+    [InlineData("ContextRouting.CharsPerToken", false)]
+    [InlineData("Remote.Token", true)]
+    [InlineData("Telemetry.Otlp.Headers", true)]
+    public void Secret_paths_ignore_per_token_ratios(string path, bool secret) =>
+        Assert.Equal(secret, ConfigSchema.IsSecretPath(path));
+
     [Fact]
     public async Task Api_key_values_are_never_returned()
     {

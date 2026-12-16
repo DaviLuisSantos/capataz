@@ -1,0 +1,83 @@
+/* Provider list and detail. In the list the whole row opens the detail; the switch sits above that hit area. */
+.set-row.set-prov-row {
+  position: relative; display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px 16px;
+  flex-direction: row; align-items: center; column-gap: 12px; padding: 0;
+}
+.set-prov-open {
+  min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  padding: 11px 0; border: none; background: none;
+  font: inherit; color: var(--fg); text-align: left; cursor: pointer;
+}
+.set-prov-open::after {
+  content: ''; position: absolute; inset: 0 -8px; border-radius: var(--r-sm);
+}
+.set-prov-open:focus-visible { outline: none; }
+.set-prov-open:focus-visible::after { outline: 2px solid var(--purple); outline-offset: -2px; }
+
+.set-prov-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.set-prov-name { font-size: 13px; font-weight: 500; color: var(--fg); }
+.set-prov-kind { font-size: 12px; color: var(--muted); }
+
+.set-prov-meta {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px;
+  min-width: 0; max-width: 100%; font-size: 12px; color: var(--muted);
+}
+.set-prov-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--fg-2); }
+.set-prov-state.off { color: var(--muted); }
+.set-prov-state .set-dot { width: 7px; height: 7px; }
+.set-prov-model {
+  min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.set-prov-quota {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.set-prov-meter {
+  display: block; width: 44px; height: 4px; overflow: hidden;
+  border-radius: 999px; background: var(--line);
+}
+.set-prov-meter > span { display: block; height: 100%; background: var(--purple); }
+.set-prov-quota.high .set-prov-meter > span { background: var(--orange); }
+
+.set-prov-switch { position: relative; z-index: 1; display: flex; justify-content: flex-end; }
+.set-prov-arrow {
+  display: flex; justify-content: center; color: var(--muted);
+  pointer-events: none; transition: color 120ms ease;
+}
+.set-prov-row:hover .set-prov-arrow,
+.set-prov-row:focus-within .set-prov-arrow { color: var(--fg); }
+.set-prov-row.is-off .set-prov-name { color: var(--fg-2); }
+
+.set-prov-detail { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.set-prov-back {
+  align-self: flex-start; padding: 4px 0; border: none; background: none;
+  font: inherit; font-size: 12px; color: var(--muted); cursor: pointer;
+  border-radius: var(--r-sm); transition: color 120ms ease;
+}
+.set-prov-back:hover { color: var(--fg); }
+.set-prov-back:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+.set-prov-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0;
+}
+.set-prov-head-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.set-prov-head h2 {
+  margin: 0; font-size: 16px; font-weight: 600; color: var(--fg);
+  align-self: flex-start; border-radius: var(--r-sm);
+}
+.set-prov-head h2:focus { outline: none; }
+.set-prov-head h2:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+
+.set-prov-key code {
+  font-family: var(--mono); font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere;
+}
+.set-prov-profiles { padding-bottom: 12px; }
+
+@media (max-width: 760px) {
+  .set-row.set-prov-row { gap: 0 12px; align-items: center; }
+  .set-prov-model { max-width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .set-prov-arrow, .set-prov-back { transition: none; }
+}

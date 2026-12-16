@@ -1,0 +1,8 @@
+/* Settings take the whole window. The sidebar stays mounted, only hidden, so it keeps its state. */
+.app.settings-mode,
+.app.settings-mode.side-collapsed { grid-template-columns: minmax(0, 1fr); transition: none; }
+.app.settings-mode > .side,
+.app.settings-mode > .side-resizer,
+.app.settings-mode > .scrim,
+.app.settings-mode .tabbar { display: none; }
+.app.settings-mode > .main { grid-column: 1; }

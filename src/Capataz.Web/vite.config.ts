@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config';
 import preact from '@preact/preset-vite';
 
 // The build goes straight into the server's wwwroot, with fixed file names: the server serves
-// exactly /, /app.js and /app.css from files embedded in the exe, so there is no hashing.
+// /, /app.js, /app.css and the fonts, from files embedded in the exe, so there is no hashing.
 export default defineConfig({
   plugins: [preact()],
   build: {
@@ -36,6 +36,10 @@ export default defineConfig({
       '/codex': 'http://127.0.0.1:5317',
       '/antigravity': 'http://127.0.0.1:5317',
       '/stats': 'http://127.0.0.1:5317',
+      '/config': 'http://127.0.0.1:5317',
+      '/workers': 'http://127.0.0.1:5317',
+      '/workspaces': 'http://127.0.0.1:5317',
+      '/threads': 'http://127.0.0.1:5317',
     },
   },
 });

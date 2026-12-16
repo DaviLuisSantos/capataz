@@ -8,6 +8,8 @@ import {
   announce,
 } from './store';
 import { mergeText } from './derive';
+import { SETTINGS_CATEGORIES } from './settings/meta';
+import { settingsHash } from './settings/route';
 import type { Tone } from './types';
 import { Dot, Icon } from './ui';
 import { workspaces, openWorkspaceHub, splitThread, openCreateWorkspaceModal, threadDisplayTitle } from './workspaces';
@@ -77,6 +79,11 @@ function PaletteModal() {
       search: 'configuracoes config settings provedores orcamento maquina base',
       run: () => { close(); openSettings(); },
     },
+    ...SETTINGS_CATEGORIES.map((c): PaletteItem => ({
+      id: 'act:settings:' + c.id, group: 'Ações', label: `Configurações: ${c.title}`, meta: settingsHash(c.id),
+      search: `configuracoes config settings ${c.id} ${c.title} ${c.subtitle}`,
+      run: () => { close(); openSettings(c.id); },
+    })),
     {
       id: 'act:sidebar', group: 'Ações',
       label: sidebarCollapsed.value ? 'Mostrar barra lateral' : 'Recolher barra lateral', meta: 'Ctrl+B',

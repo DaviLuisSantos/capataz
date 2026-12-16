@@ -1,0 +1,175 @@
+// The nine providers of the settings screen and what can be said about each one from the configuration and the machine probe.
+import type { ClaudeUsageStatus, ConfigField, MachineCapabilities } from '../types';
+import type { PendingChange, ProviderId } from './types';
+
+export type ProviderKind = 'API' | 'Assinatura' | 'Local';
+export type QuotaSource = 'claude' | 'codex' | 'antigravity';
+
+export interface ProviderInfo {
+  id: ProviderId;
+  name: string;
+  kind: ProviderKind;
+  /** Null when the provider has no switch of its own (Antigravity is switched per profile). */
+  enabledPath: string | null;
+  modelPath: string | null;
+  quotaSource: QuotaSource | null;
+}
+
+export const PROVIDERS: readonly ProviderInfo[] = [
+  { id: 'claude', name: 'Claude', kind: 'Assinatura', enabledPath: 'Workers.claude.Enabled', modelPath: 'ClaudeWorker.Model', quotaSource: 'claude' },
+  { id: 'codex', name: 'Codex', kind: 'Assinatura', enabledPath: 'Workers.codex.Enabled', modelPath: 'Workers.codex.Models', quotaSource: 'codex' },
+  { id: 'gemini', name: 'Gemini', kind: 'API', enabledPath: 'Gemini.Enabled', modelPath: 'Gemini.Model', quotaSource: null },
+  { id: 'antigravity', name: 'Antigravity', kind: 'Assinatura', enabledPath: null, modelPath: null, quotaSource: 'antigravity' },
+  { id: 'openrouter', name: 'OpenRouter', kind: 'API', enabledPath: 'OpenRouter.Enabled', modelPath: 'OpenRouter.Models', quotaSource: null },
+  { id: 'ollama', name: 'Ollama', kind: 'Local', enabledPath: 'Ollama.Enabled', modelPath: 'Ollama.Model', quotaSource: null },
+  { id: 'opencode', name: 'OpenCode', kind: 'API', enabledPath: 'OpenCode.Enabled', modelPath: 'OpenCode.Models', quotaSource: null },
+  { id: 'copilot', name: 'GitHub Copilot', kind: 'Assinatura', enabledPath: 'Copilot.Enabled', modelPath: 'Copilot.Model', quotaSource: null },
+  { id: 'dsh', name: 'DeepSeek', kind: 'API', enabledPath: 'Workers.dsh.Enabled', modelPath: 'Dsh.Model', quotaSource: null },
+];
+
+const KEY_VARIABLE_PATHS: Partial<Record<ProviderId, string>> = {
+  gemini: 'Gemini.ApiKeyVariable',
+  openrouter: 'OpenRouter.ApiKeyVariable',
+  dsh: 'Dsh.ApiKeyVariable',
+};
+
+type Get = (path: string) => unknown;
+
+export type ProviderTone = 'ok' | 'warn' | 'off';
+export interface ProviderStatus { tone: ProviderTone; text: string }
+
+const infoOf = (id: ProviderId) => PROVIDERS.find((p) => p.id === id)!;
+
+export function providerEnabled(id: ProviderId, get: Get): boolean {
+  const path = infoOf(id).enabledPath;
+  if (!path) return true;
+  const value = get(path);
+  // A worker without an override is on; the other providers are opt-in.
+  if (/^Workers\./.test(path)) return value !== false;
+  return value === true;
+}
+
+export interface KeyInfo {
+  /** Name of the environment variable the key is read from; empty when none is configured. */
+  variable: string;
+  /** `unknown`: the server said nothing about this variable (no name, or the name has an unsaved edit). */
+  state: 'defined' | 'missing' | 'unknown';
+}
+
+/** Where a provider's API key comes from and whether it is there, or null for providers without a key variable. */
+export function keyInfo(id: ProviderId, get: Get, fields: ConfigField[]): KeyInfo | null {
+  const path = KEY_VARIABLE_PATHS[id];
+  if (!path) return null;
+  const f = fields.find((x) => x.path.toLowerCase() === path.toLowerCase());
+  if (!f) return null;
+  const value = get(f.path);
+  const variable = typeof value === 'string' ? value : '';
+  // The server appends "(variável NAME: definida|ausente)" to the description, about the variable in force.
+  const match = /\(variável ([^:]+): (definida|ausente)\)/i.exec(f.description ?? '');
+  if (!match || match[1] !== variable) return { variable, state: 'unknown' };
+  return { variable, state: match[2].toLowerCase() === 'ausente' ? 'missing' : 'defined' };
+}
+
+function profileNames(fields: ConfigField[]): string[] {
+  const names = new Map<string, string>();
+  for (const f of fields) {
+    const m = /^Antigravity\.Profiles\.([^.]+)\./i.exec(f.path);
+    if (m && !names.has(m[1].toLowerCase())) names.set(m[1].toLowerCase(), m[1]);
+  }
+  return [...names.values()];
+}
+
+const notInstalled: ProviderStatus = { tone: 'warn', text: 'Não instalado' };
+
+export function providerStatus(
+  id: ProviderId, get: Get, caps: MachineCapabilities | null, fields: ConfigField[],
+): ProviderStatus {
+  if (!providerEnabled(id, get)) return { tone: 'off', text: 'Desligado' };
+
+  const key = keyInfo(id, get, fields);
+  if (key?.state === 'missing') return { tone: 'warn', text: `Falta a chave ${key.variable}` };
+
+  // Without the probe nothing can be asserted about what is installed or answering.
+  const on: ProviderStatus = { tone: 'ok', text: 'Ligado' };
+  const ready: ProviderStatus = { tone: 'ok', text: 'Pronto' };
+  switch (id) {
+    case 'ollama':
+      if (!caps) return on;
+      return caps.ollamaUp ? ready : { tone: 'warn', text: 'Não está respondendo' };
+    case 'opencode':
+      if (!caps) return on;
+      return caps.openCodeFound ? ready : notInstalled;
+    case 'dsh':
+      if (!caps) return on;
+      if (!caps.dshPath) return notInstalled;
+      return key?.state === 'defined' ? ready : on;
+    case 'antigravity': {
+      if (caps && !caps.agyPath) return notInstalled;
+      const names = profileNames(fields);
+      const active = names.filter((n) => get(`Antigravity.Profiles.${n}.Enabled`) !== false).length;
+      const noun = names.length === 1 ? 'perfil ativo' : 'perfis ativos';
+      return { tone: active > 0 ? 'ok' : 'off', text: `${active} de ${names.length} ${noun}` };
+    }
+    case 'gemini':
+    case 'openrouter':
+      return key?.state === 'defined' ? ready : on;
+    default:
+      return on;
+  }
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Reads a path taking into account a pending edit of one of its parents (the catalog editors stage whole entries). */
+export function pendingAwareGet(read: Get, pending: Record<string, PendingChange>): Get {
+  return (path) => {
+    if (path in pending) return read(path);
+    for (let i = path.lastIndexOf('.'); i > 0; i = path.lastIndexOf('.', i - 1)) {
+      const p = pending[path.slice(0, i)];
+      if (!p) continue;
+      if (p.kind === 'set' && isRecord(p.value)) return p.value[path.slice(i + 1)];
+      return undefined;
+    }
+    return read(path);
+  };
+}
+
+/** The fields as they will be after the pending edits, as far as Antigravity profiles go: removed ones out, new ones in. */
+export function liveFields(fields: ConfigField[], pending: Record<string, PendingChange>): ConfigField[] {
+  const removed = new Set<string>();
+  const added: ConfigField[] = [];
+  const known = new Set(profileNames(fields).map((n) => n.toLowerCase()));
+  for (const [path, p] of Object.entries(pending)) {
+    const m = /^Antigravity\.Profiles\.([^.]+)(\.|$)/i.exec(path);
+    if (!m) continue;
+    const name = m[1].toLowerCase();
+    const whole = m[2] === '';
+    if (whole && (p.kind === 'remove' || p.value === null)) {
+      removed.add(name);
+    } else if (p.kind === 'set' && !known.has(name)) {
+      known.add(name);
+      added.push({ path: `Antigravity.Profiles.${m[1]}.Enabled`, type: 'bool', origin: 'machine' });
+    }
+  }
+  const kept = fields.filter((f) => {
+    const m = /^Antigravity\.Profiles\.([^.]+)\./i.exec(f.path);
+    return !m || !removed.has(m[1].toLowerCase());
+  });
+  return added.length ? [...kept, ...added] : kept;
+}
+
+/** The model shown in the list: the value itself, or the first of an ordered list and how many follow. */
+export function modelLabel(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (!Array.isArray(value)) return '';
+  const models = value.filter((m): m is string => typeof m === 'string' && m.trim() !== '');
+  if (models.length === 0) return '';
+  return models.length === 1 ? models[0] : `${models[0]} e mais ${models.length - 1}`;
+}
+
+/** Percent used of the tightest quota window, or null when there is nothing to show. */
+export function quotaUsed(status: ClaudeUsageStatus | null): number | null {
+  const used = (status?.windows ?? []).map((w) => w.usedPercent).filter((n) => Number.isFinite(n));
+  if (used.length === 0) return null;
+  return Math.min(100, Math.max(0, Math.round(Math.max(...used))));
+}

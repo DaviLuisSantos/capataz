@@ -1,4 +1,6 @@
-import { computed, effect, signal } from '@preact/signals';
+import { batch, computed, effect, signal } from '@preact/signals';
+import { isSettingsHash, parseSettingsHash, settingsCategory } from './settings/route';
+import type { SettingsCategoryId } from './settings/types';
 import { api, getJson, postJson, sendJson } from './api';
 import {
   applyPending, clearLive, emptyPending, isCheckEvent, isPendingEmpty, jobKey, mergeCalls, mergeEvents, mergeMarks, parseDetail,
@@ -37,7 +39,8 @@ export const statsOpen = signal(location.hash === STATS_HASH);
 export const boardOpen = signal(location.hash === BOARD_HASH);
 export const SETTINGS_HASH = '#/config';
 /** The settings screen is shown instead of the sessions. */
-export const settingsOpen = signal(location.hash === SETTINGS_HASH);
+export const settingsOpen = signal(isSettingsHash(location.hash));
+if (settingsOpen.value) settingsCategory.value = parseSettingsHash(location.hash);
 export { workspaceHubId, WORKSPACE_HASH_PREFIX } from './workspaces';
 export const paletteOpen = signal(false);
 export const activeDiff = signal<{ key: string; id: string; file?: string } | null>(null);
@@ -88,11 +91,21 @@ export function openBoard() {
   workspaceHubId.value = null;
 }
 
-export function openSettings() {
-  statsOpen.value = false;
-  boardOpen.value = false;
-  settingsOpen.value = true;
-  workspaceHubId.value = null;
+export function openSettings(category?: SettingsCategoryId) {
+  batch(() => {
+    if (category) settingsCategory.value = category;
+    statsOpen.value = false;
+    boardOpen.value = false;
+    settingsOpen.value = true;
+    workspaceHubId.value = null;
+  });
+}
+
+/** Leaves the settings for the focused session and takes the address with it. */
+export function closeSettings() {
+  const t = focused.value ? threadOfKey(focused.value) : null;
+  history.replaceState(null, '', t ? '#/fio/' + encodeURIComponent(t.rootId) : location.pathname + location.search);
+  settingsOpen.value = false;
 }
 
 // ---------------------------------------------------------------- server state
@@ -1139,13 +1152,16 @@ export async function restoreLayout() {
   } else {
     layoutMode.value = 'single';
     // The empty session made at startup must not leave the screen the address asked for.
-    const stats = statsOpen.value;
-    const board = boardOpen.value;
-    const settings = settingsOpen.value;
-    newSession();
-    statsOpen.value = stats;
-    boardOpen.value = board;
-    settingsOpen.value = settings;
+    // Batched: an intermediate state would rewrite the address (and add a history entry).
+    batch(() => {
+      const stats = statsOpen.value;
+      const board = boardOpen.value;
+      const settings = settingsOpen.value;
+      newSession();
+      statsOpen.value = stats;
+      boardOpen.value = board;
+      settingsOpen.value = settings;
+    });
   }
 }
 
