@@ -78,7 +78,38 @@ public sealed class WorkspaceFileStore(
         return safeName;
     }
 
+    public async Task<string?> ReadTextFileAsync(string workspaceId, string storedName, CancellationToken ct = default)
+    {
+        var filePath = ResolveFilePath(workspaceId, storedName);
+        if (!File.Exists(filePath))
+            return null;
+
+        return await File.ReadAllTextAsync(filePath, ct).ConfigureAwait(false);
+    }
+
     public void DeleteFile(string workspaceId, string storedName)
+    {
+        var filePath = ResolveFilePath(workspaceId, storedName);
+
+        if (File.Exists(filePath))
+        {
+            File.Delete(filePath);
+        }
+
+        // Clean up empty directory
+        try
+        {
+            var workspaceDir = Path.Combine(paths.Root, "workspace-files", workspaceId);
+            if (Directory.Exists(workspaceDir) && !Directory.EnumerateFileSystemEntries(workspaceDir).Any())
+            {
+                Directory.Delete(workspaceDir);
+            }
+        }
+        catch { /* ignore */ }
+    }
+
+    /// <summary>Validates the stored name and returns the absolute path inside the workspace directory.</summary>
+    private string ResolveFilePath(string workspaceId, string storedName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(storedName);
@@ -104,19 +135,6 @@ public sealed class WorkspaceFileStore(
             throw new ArgumentException("Path traversal detected", nameof(storedName));
         }
 
-        if (File.Exists(filePath))
-        {
-            File.Delete(filePath);
-        }
-
-        // Clean up empty directory
-        try
-        {
-            if (Directory.Exists(workspaceDir) && !Directory.EnumerateFileSystemEntries(workspaceDir).Any())
-            {
-                Directory.Delete(workspaceDir);
-            }
-        }
-        catch { /* ignore */ }
+        return filePath;
     }
 }

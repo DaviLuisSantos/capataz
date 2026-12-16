@@ -331,6 +331,59 @@ public sealed class SqliteWorkspaceStore(
         }
     }
 
+    public async Task<WorkspaceContextItem?> UpdateContextItemAsync(string workspaceId, string itemId, WorkspaceContextItemPatch patch, CancellationToken ct = default)
+    {
+        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+            var item = await db.WorkspaceContextItems
+                .FirstOrDefaultAsync(i => i.Id == itemId && i.WorkspaceId == workspaceId, ct).ConfigureAwait(false);
+            if (item is null)
+                return null;
+
+            if (patch.Label is not null)
+            {
+                if (string.IsNullOrWhiteSpace(patch.Label))
+                    throw new ArgumentException("Label cannot be empty.", nameof(patch));
+                item.Label = patch.Label.Trim();
+            }
+
+            // Only notes carry an editable free-form value; file/repo items keep their stored name.
+            if (patch.Value is not null && item.Kind == WorkspaceContextKinds.Note)
+            {
+                if (string.IsNullOrWhiteSpace(patch.Value))
+                    throw new ArgumentException("Value cannot be empty.", nameof(patch));
+                item.Value = patch.Value.Trim();
+            }
+
+            if (patch.Pinned.HasValue)
+                item.Pinned = patch.Pinned.Value;
+
+            if (patch.SortOrder.HasValue)
+                item.SortOrder = patch.SortOrder.Value;
+
+            var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.Id == workspaceId, ct).ConfigureAwait(false);
+            if (ws is not null)
+                ws.UpdatedAt = _time.GetUtcNow();
+
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return new WorkspaceContextItem(
+                item.Id,
+                item.WorkspaceId,
+                item.Kind,
+                item.Label,
+                item.Value,
+                item.Pinned,
+                item.SortOrder,
+                item.CreatedAt);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
     public async Task<bool> RemoveContextItemAsync(string workspaceId, string itemId, CancellationToken ct = default)
     {
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
