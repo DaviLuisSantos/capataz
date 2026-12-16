@@ -5,7 +5,7 @@ import {
   workers, type QueuedPrompt,
 } from './store';
 import { parseInput } from './commands';
-import { workspaces } from './workspaces';
+import { workspaces, threadMetaMap, openWorkspaceHub } from './workspaces';
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
 import { Icon, MenuPill, startPointerResize } from './ui';
 
@@ -182,9 +182,27 @@ export function Composer({
           onInput={(e) => { setSlashOff(false); setIdx(0); onValue(e.currentTarget.value); }} />
         <div class="composer-row">
           <div class="composer-controls">
-          {thread ? (
-            <span class="pill" title={projectPath ?? ''}><Icon name="folder" size={13} /> {info?.name ?? projectPath?.split(/[\\/]/).pop()}</span>
-          ) : (() => {
+          {thread ? (() => {
+            if (projectPath) {
+              return (
+                <span class="pill" title={projectPath}><Icon name="folder" size={13} /> {info?.name ?? projectPath.split(/[\\/]/).pop()}</span>
+              );
+            }
+            // thread exists but no projectPath: resolve workspace via threadMetaMap
+            const meta = threadMetaMap.value[thread.rootId];
+            const wsId = meta?.workspaceId ?? null;
+            if (wsId) {
+              const ws = workspaces.value.find(w => w.workspace.id === wsId);
+              if (ws) {
+                return (
+                  <span class="pill" title={ws.workspace.name} onClick={() => openWorkspaceHub(wsId)} style={{ cursor: 'pointer' }}>
+                    <Icon name="folder" size={13} /> {ws.workspace.name}
+                  </span>
+                );
+              }
+            }
+            return <span class="pill" title=""><Icon name="folder" size={13} /></span>;
+          })() : (() => {
             const draft = isDraft(k) ? drafts.value[k] : null;
             const selectedVal = draft?.workspaceId ? `workspace:${draft.workspaceId}` : (projectPath ?? '');
             return (
