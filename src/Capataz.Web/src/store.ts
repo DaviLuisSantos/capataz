@@ -1,6 +1,8 @@
 import { batch, computed, effect, signal } from '@preact/signals';
 import { isSettingsHash, parseSettingsHash, settingsCategory } from './settings/route';
 import type { SettingsCategoryId } from './settings/types';
+import { appearanceVars, readAppearance } from './theme';
+import type { Appearance } from './theme';
 import { api, getJson, postJson, sendJson } from './api';
 import {
   applyPending, clearLive, emptyPending, isCheckEvent, isPendingEmpty, jobKey, mergeCalls, mergeEvents, mergeMarks, parseDetail,
@@ -16,7 +18,7 @@ import {
   workspaces,
 } from './workspaces';
 import type {
-  AnswerDelta, AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, ThemeName, Thread, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
+  AnswerDelta, AttentionKind, BudgetStatus, ClaudeUsageStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
   RemoteBehind, ProjectGroup, RequestOptions, ToolCall,
 } from './types';
 
@@ -53,29 +55,36 @@ export function closeDiff() {
   activeDiff.value = null;
 }
 
-export const THEMES: readonly ThemeName[] = ['dracula', 'slate', 'light'];
-export const THEME_LABELS: Record<ThemeName, string> = {
-  dracula: 'Dracula',
-  slate: 'Slate',
-  light: 'Claro',
-};
-const initialTheme = (): ThemeName => {
-  const saved = lsGet('capataz.theme');
-  return THEMES.includes(saved as ThemeName) ? (saved as ThemeName) : 'slate';
-};
-export const theme = signal<ThemeName>(initialTheme());
-if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme.value;
-effect(() => {
-  if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme.value;
-  lsSet('capataz.theme', theme.value);
-  // The desktop app paints its window frame to match; in a browser there is no `webview`.
-  if (typeof window !== 'undefined') window.chrome?.webview?.postMessage({ type: 'theme', value: theme.value });
-});
-export function setTheme(t: ThemeName) { theme.value = t; }
-export function cycleTheme() {
-  const i = THEMES.indexOf(theme.value);
-  setTheme(THEMES[(i + 1) % THEMES.length]);
+// ---------------------------------------------------------------- appearance
+/** Theme, fonts and density of this browser. `capataz.theme` (the old setting) is only read, to migrate. */
+export const appearance = signal<Appearance>(readAppearance(lsGet('capataz.appearance'), lsGet('capataz.theme')));
+export function setAppearance(patch: Partial<Appearance>) {
+  appearance.value = readAppearance(JSON.stringify({ ...appearance.value, ...patch }), null);
 }
+const resolvedAppearance = computed(() => appearanceVars(appearance.value));
+export const themeIsLight = computed(() => resolvedAppearance.value.light);
+export function toggleLightDark() { setAppearance({ theme: appearance.value.theme === 'cal' ? 'prumo' : 'cal' }); }
+// Runs at import time, so the variables are on the root before the first paint.
+effect(() => {
+  const a = appearance.value;
+  const { light, vars } = resolvedAppearance.value;
+  lsSet('capataz.appearance', JSON.stringify(a));
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement;
+    root.dataset.theme = a.theme;
+    const style = root.style as CSSStyleDeclaration | undefined;
+    if (typeof style?.setProperty === 'function') {
+      for (const [name, value] of Object.entries(vars)) style.setProperty(name, value);
+      style.colorScheme = light ? 'light' : 'dark';
+    }
+  }
+  // The desktop app paints its window frame to match; in a browser there is no `webview`.
+  // An older Desktop only knows `value`, and its light theme is called `light`.
+  if (typeof window !== 'undefined') window.chrome?.webview?.postMessage({
+    type: 'theme', value: a.theme === 'cal' ? 'light' : a.theme,
+    background: vars['--bg'], foreground: vars['--fg'], accent: vars['--run'], caption: vars['--bg-2'], dark: !light,
+  });
+});
 
 export function openStats() {
   boardOpen.value = false;

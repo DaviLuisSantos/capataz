@@ -1,6 +1,6 @@
 /* ---------- modal ---------- */
-.modal-back { position: fixed; inset: 0; background: rgba(25, 26, 33, .7); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
-.modal { background: var(--bg-elevated); border: 1px solid var(--border-strong); border-radius: var(--r-lg); padding: 20px; max-width: 460px; box-shadow: 0 16px 48px rgba(0, 0, 0, .5); }
+.modal-back { position: fixed; inset: 0; background: color-mix(in srgb, var(--g0) 70%, transparent); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+.modal { background: var(--bg-elevated); border: 1px solid var(--border-strong); border-radius: var(--r-lg); padding: 20px; max-width: 460px; box-shadow: var(--sh); }
 .modal p { margin: 0 0 16px; }
 .modal-btns { display: flex; justify-content: flex-end; gap: 8px; }
 
@@ -31,7 +31,7 @@
 .picker-item.sel { background: var(--line); color: var(--fg); }
 .picker-item svg { flex: none; }
 .picker-name { white-space: nowrap; font-weight: 500; }
-.picker-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--mono); color: var(--muted); text-align: right; }
+.picker-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--fm); color: var(--muted); text-align: right; }
 .picker .field-err, .picker .picker-empty { margin: 0; }
 .picker-empty { color: var(--muted); font-size: 12px; padding: 8px; }
 .picker-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }

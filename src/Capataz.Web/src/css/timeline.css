@@ -36,7 +36,7 @@
 .tl-ic { display: inline-flex; align-items: center; justify-content: center; height: 18px; color: var(--muted); flex: none; }
 .tl-row.s-error .tl-ic { color: var(--red); }
 .tl-main { min-width: 0; overflow-wrap: anywhere; }
-.tl-row.k-command .tl-text { font-family: var(--mono); font-size: 11.5px; }
+.tl-row.k-command .tl-text { font-family: var(--fm); font-size: 11.5px; }
 .tl-end { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 18px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .tl-state { display: inline-flex; align-items: center; justify-content: center; width: 14px; position: relative; }
 .tl-state.s-ok { color: var(--green); } .tl-state.s-error { color: var(--red); }

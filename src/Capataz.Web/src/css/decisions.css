@@ -3,8 +3,8 @@
 .decision-pill { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; text-align: left; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-md); padding: 5px 10px; color: var(--fg-2); font-size: 11px; cursor: pointer; }
 .decision-pill:hover, .decision-pill.open { border-color: var(--purple); color: var(--fg); }
 .decision-toggle { color: var(--muted); font-size: 11px; }
-.decision-tag { font: 10px var(--mono); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--fg-2); background: var(--bg); white-space: nowrap; }
-.decision-tag.warn { color: var(--orange); border-color: rgba(255, 184, 108, .55); }
+.decision-tag { font: 10px var(--fm); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--fg-2); background: var(--bg); white-space: nowrap; }
+.decision-tag.warn { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 55%, transparent); }
 .decision-card { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
 .decision-block { display: flex; flex-direction: column; gap: 4px; }
 .decision-lbl { font-size: 11px; font-weight: 600; color: var(--purple); }
@@ -42,8 +42,8 @@
 .ctx-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ctx-textarea { resize: vertical; font-family: inherit; line-height: 1.45; }
 .ctx-notice { font-size: 12px; padding: 8px 10px; border-radius: var(--r-md); border: 1px solid var(--border-subtle); }
-.ctx-notice.ok { color: var(--green); border-color: rgba(80, 250, 123, .4); }
-.ctx-notice.bad { color: var(--red); border-color: rgba(255, 85, 85, .4); }
+.ctx-notice.ok { color: var(--green); border-color: color-mix(in srgb, var(--green) 40%, transparent); }
+.ctx-notice.bad { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, transparent); }
 .ctx-markdown { font-size: 12px; overflow-wrap: anywhere; }
 .ctx-item { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--r-md); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
 .ctx-item-top { display: flex; align-items: flex-start; gap: 8px; }
@@ -54,15 +54,15 @@
 .ctx-item-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .ctx-preview { border-top: 1px solid var(--border-subtle); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow-y: auto; }
 .ctx-drop { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px; border: 1px dashed var(--line-2); border-radius: var(--r-md); color: var(--muted); font-size: 12px; }
-.ctx-drop.over { border-color: var(--purple); color: var(--fg); background: rgba(189, 147, 249, .08); }
+.ctx-drop.over { border-color: var(--purple); color: var(--fg); background: color-mix(in srgb, var(--purple) 8%, transparent); }
 .ctx-drop input[type="file"] { font-size: 12px; color: var(--fg-2); max-width: 100%; }
-.ctx-drop input[type="file"]::file-selector-button { margin-right: 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-3); color: var(--fg); font-family: var(--sans); font-size: 12px; cursor: pointer; }
+.ctx-drop input[type="file"]::file-selector-button { margin-right: 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-3); color: var(--fg); font-family: var(--fi); font-size: 12px; cursor: pointer; }
 .ctx-mcp-item { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 3px 0; cursor: pointer; }
 .ctx-mcp-item input { width: 14px; height: 14px; accent-color: var(--purple); flex: none; }
 .ctx-mcp-actions { justify-content: flex-start; }
 .ctx-alert-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); margin-left: 2px; flex: none; }
 
-.topbar-pop { position: fixed; z-index: 45; background: var(--bg-elevated); border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 10px 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); display: flex; flex-direction: column; gap: 6px; font-size: 12px; min-width: 220px; }
+.topbar-pop { position: fixed; z-index: 45; background: var(--bg-elevated); border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 10px 12px; box-shadow: var(--sh); display: flex; flex-direction: column; gap: 6px; font-size: 12px; min-width: 220px; }
 .quota-summary-pill { cursor: pointer; }
 .quota-summary-pill.open { border-color: var(--purple); color: var(--fg); }
 

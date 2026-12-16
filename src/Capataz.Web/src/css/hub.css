@@ -14,26 +14,26 @@
 .hub-repo { display: inline-flex; align-items: center; gap: 6px; }
 .hub-repo-path { cursor: pointer; text-decoration: underline; text-decoration-color: var(--cyan); text-underline-offset: 2px; }
 .hub-repo-path:hover { color: var(--cyan); }
-.hub-branch { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; background: rgba(139, 233, 253, .1); border: 1px solid rgba(139, 233, 253, .3); border-radius: 999px; font-size: 11px; }
+.hub-branch { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; background: color-mix(in srgb, var(--cyan) 10%, transparent); border: 1px solid color-mix(in srgb, var(--cyan) 30%, transparent); border-radius: 999px; font-size: 11px; }
 .hub-memory-mode { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
-.hub-memory-mode.project-only { color: var(--orange); border-color: var(--orange); background: rgba(255, 184, 108, .1); }
-.hub-badge { font: 10px var(--mono); padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-3); color: var(--fg-2); }
+.hub-memory-mode.project-only { color: var(--orange); border-color: var(--orange); background: color-mix(in srgb, var(--orange) 10%, transparent); }
+.hub-badge { font: 10px var(--fm); padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-3); color: var(--fg-2); }
 .hub-header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .hub-composer { background: var(--bg-2); border: 1px solid var(--border-subtle); border-radius: var(--r-lg); padding: 14px 16px; margin-bottom: 20px; }
 .hub-composer h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
 .hub-composer-row { display: flex; flex-direction: column; gap: 10px; }
-.hub-composer-text { width: 100%; min-height: 70px; resize: vertical; background: var(--bg-3); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px; font-family: var(--sans); }
+.hub-composer-text { width: 100%; min-height: 70px; resize: vertical; background: var(--bg-3); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px; font-family: var(--fi); }
 .hub-composer-pills { display: flex; flex-wrap: wrap; gap: 8px; }
 .hub-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--border-subtle); padding-bottom: 4px; }
 .hub-tab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--r-md) var(--r-md) 0 0; background: var(--bg-3); color: var(--fg-2); font-size: 12px; cursor: pointer; }
 .hub-tab:hover { color: var(--fg); background: var(--bg-2); border-color: var(--line); }
 .hub-tab.active { color: var(--fg); background: var(--bg); border-color: var(--border-subtle); border-bottom-color: var(--bg); font-weight: 500; }
-.hub-tab-count { font: 10px var(--mono); padding: 1px 6px; border-radius: 999px; background: var(--purple); color: var(--on-accent); }
+.hub-tab-count { font: 10px var(--fm); padding: 1px 6px; border-radius: 999px; background: var(--purple); color: var(--on-accent); }
 .hub-panel { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--r-lg); padding: 18px; }
 .hub-instructions-view .hub-markdown { max-height: 400px; overflow: auto; }
 .hub-instructions-view .hub-markdown > :last-child { margin-bottom: 16px; }
 .hub-edit-instructions { display: flex; flex-direction: column; gap: 12px; }
-.hub-instructions-text { width: 100%; min-height: 240px; resize: vertical; background: var(--bg-3); border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px; font-family: var(--sans); line-height: 1.6; }
+.hub-instructions-text { width: 100%; min-height: 240px; resize: vertical; background: var(--bg-3); border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px; font-family: var(--fi); line-height: 1.6; }
 .hub-panel-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .hub-knowledge-add { margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--border-subtle); }
 .hub-knowledge-add h4 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
@@ -43,7 +43,7 @@
 .hub-knowledge-form .field:nth-of-type(2) { min-width: 200px; flex: 2; }
 .hub-file-drop { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
 .hub-file-drop input[type="file"] { font-size: 12px; color: var(--fg-2); }
-.hub-file-drop input[type="file"]::file-selector-button { margin-right: 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-3); color: var(--fg); font-family: var(--sans); font-size: 12px; cursor: pointer; }
+.hub-file-drop input[type="file"]::file-selector-button { margin-right: 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-3); color: var(--fg); font-family: var(--fi); font-size: 12px; cursor: pointer; }
 .hub-instructions-pending { padding: 12px; border: 1px dashed var(--orange); border-radius: var(--r-md); background: var(--bg-2); }
 .hub-instructions-pending .hub-markdown { margin: 8px 0 12px; }
 .hub-knowledge-list { display: flex; flex-direction: column; gap: 8px; }
@@ -68,7 +68,7 @@
 .hub-checkbox input { width: 14px; height: 14px; accent-color: var(--purple); }
 .hub-defaults-summary { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--fg-2); }
 .hub-defaults-summary strong { color: var(--fg); }
-.hub-repo-path { font: 12px var(--mono); color: var(--cyan); }
+.hub-repo-path { font: 12px var(--fm); color: var(--cyan); }
 .hub-sessions-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
 .hub-search { flex: 1; min-width: 200px; max-width: 360px; }
 .hub-sessions-filter { display: flex; gap: 6px; }
@@ -76,14 +76,14 @@
 .hub-sessions-filter .chip.sel { background: var(--line); color: var(--fg); border-color: var(--purple); }
 .hub-sessions-list { display: flex; flex-direction: column; gap: 6px; }
 .hub-session-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-md); flex-wrap: wrap; }
-.hub-session-row.pinned { border-color: var(--purple); background: rgba(189, 147, 249, .08); }
+.hub-session-row.pinned { border-color: var(--purple); background: color-mix(in srgb, var(--purple) 8%, transparent); }
 .hub-session-row.archived { opacity: .6; }
 .hub-session-main { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; cursor: pointer; }
 .hub-session-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hub-moved-from { font-size: 11px; color: var(--orange); padding: 1px 6px; border-radius: 999px; border: 1px solid currentColor; background: rgba(255, 184, 108, .1); white-space: nowrap; }
+.hub-moved-from { font-size: 11px; color: var(--orange); padding: 1px 6px; border-radius: 999px; border: 1px solid currentColor; background: color-mix(in srgb, var(--orange) 10%, transparent); white-space: nowrap; }
 .hub-session-actions { display: inline-flex; gap: 4px; flex-wrap: wrap; }
-.hub-error { margin: 12px 0; padding: 8px 12px; background: rgba(255, 85, 85, .12); border: 1px solid var(--red); border-radius: var(--r-md); color: var(--red); font-size: 12px; }
-.hub-success { margin: 12px 0; padding: 8px 12px; background: rgba(80, 250, 123, .12); border: 1px solid var(--green); border-radius: var(--r-md); color: var(--green); font-size: 12px; }
+.hub-error { margin: 12px 0; padding: 8px 12px; background: color-mix(in srgb, var(--red) 12%, transparent); border: 1px solid var(--red); border-radius: var(--r-md); color: var(--red); font-size: 12px; }
+.hub-success { margin: 12px 0; padding: 8px 12px; background: color-mix(in srgb, var(--green) 12%, transparent); border: 1px solid var(--green); border-radius: var(--r-md); color: var(--green); font-size: 12px; }
 .hub-radio { display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; font-size: 12px; color: var(--fg-2); cursor: pointer; }
 .hub-radio input { width: 14px; height: 14px; accent-color: var(--purple); }
 @media (max-width: 640px) {

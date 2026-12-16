@@ -46,7 +46,7 @@ export const summaryOf = (j: JobState): JobSummary => ({
   skipPlan: j.skipPlan, unverified: j.unverified, escalatedTo: j.escalatedTo, continuesFrom: j.continuesFrom,
   integrationBranch: j.integrationBranch, question: j.question, chat: j.chat, workspaceId: j.workspaceId, warning: j.warning,
   decision: j.decision, noChanges: j.noChanges, partial: j.partial, contextCut: j.contextCut, behind: j.behind, merged: j.merged,
-  discarded: j.discarded,
+  discarded: j.discarded, deferred: j.deferred,
 });
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {

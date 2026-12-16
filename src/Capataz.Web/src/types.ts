@@ -429,7 +429,6 @@ export interface DiffFile {
   lines: DiffLine[];
 }
 
-export type ThemeName = 'dracula' | 'slate' | 'light';
 
 export interface FolderEntry { name: string; path: string; isRepo: boolean }
 export interface FolderListing { path?: string | null; parent?: string | null; isRepo: boolean; entries: FolderEntry[] }

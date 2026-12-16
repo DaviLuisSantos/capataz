@@ -1,5 +1,5 @@
-// Pure parts of the store: frame batching, merging of history, preferences. The store itself needs a DOM, so it is not imported.
-import { describe, expect, it } from 'vitest';
+// Pure parts of the store: frame batching, merging of history, preferences. Only the appearance tests import the store, over stubbed globals.
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   RAW_MAX, applyPending, appendLive, appendTail, clearLive, emptyPending, isCheckEvent, jobKey, mergeCalls, mergeEvents, mergeMarks,
   parseDetail, parseView, startsRun, upsertCalls,
@@ -124,5 +124,64 @@ describe('event classes and preferences', () => {
     expect(parseDetail('x')).toBe('auto');
     expect(parseView(null)).toBe('activity');
     expect(parseView('console')).toBe('console');
+  });
+});
+
+describe('appearance', () => {
+  async function load(saved: Record<string, string>) {
+    const storage = new Map(Object.entries(saved));
+    const props = new Map<string, string>();
+    const style = { colorScheme: '', setProperty: (k: string, v: string) => { props.set(k, v); } };
+    const posted: any[] = [];
+    const noop = () => {};
+    vi.resetModules();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => { storage.set(k, v); },
+      removeItem: (k: string) => { storage.delete(k); },
+    });
+    vi.stubGlobal('document', { hidden: false, getElementById: () => null, documentElement: { dataset: {}, style }, addEventListener: noop });
+    vi.stubGlobal('location', { hash: '' });
+    vi.stubGlobal('history', { replaceState: noop, pushState: noop });
+    vi.stubGlobal('window', {
+      addEventListener: noop, setTimeout, clearTimeout, focus: noop,
+      chrome: { webview: { postMessage: (m: any) => { posted.push(m); } } },
+    });
+    return { store: await import('./store'), storage, props, style, posted };
+  }
+
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('migrates the old theme and applies it on import, without writing the old key', async () => {
+    const { store, storage, props, style } = await load({ 'capataz.theme': 'light' });
+    expect(store.appearance.value.theme).toBe('cal');
+    expect(store.themeIsLight.value).toBe(true);
+    expect(style.colorScheme).toBe('light');
+    expect(props.get('--bg')).toBe('#ffffff');
+    expect(storage.get('capataz.theme')).toBe('light');
+    expect(JSON.parse(storage.get('capataz.appearance')!).theme).toBe('cal');
+  });
+
+  it('toggles between prumo and cal and tells the desktop', async () => {
+    const { store, props, style, posted } = await load({});
+    expect(store.appearance.value.theme).toBe('prumo');
+    expect(posted.at(-1)).toMatchObject({ type: 'theme', value: 'prumo', background: '#15181b', dark: true });
+    store.toggleLightDark();
+    expect(store.appearance.value.theme).toBe('cal');
+    expect(posted.at(-1)).toMatchObject({ type: 'theme', value: 'light', background: '#ffffff', dark: false });
+    expect(style.colorScheme).toBe('light');
+    for (const k of ['background', 'foreground', 'accent', 'caption']) expect(posted.at(-1)[k]).toMatch(/^#[0-9a-f]{6}$/);
+    store.toggleLightDark();
+    expect(props.get('--bg')).toBe('#15181b');
+  });
+
+  it('keeps a patch valid: size is clamped and a custom theme without colors falls back', async () => {
+    const { store, props } = await load({});
+    store.setAppearance({ size: 40 });
+    expect(store.appearance.value.size).toBe(18);
+    store.setAppearance({ theme: 'meu' });
+    expect(store.appearance.value.theme).toBe('prumo');
+    store.setAppearance({ compact: true });
+    expect(props.get('--py')).toBe('3px');
   });
 });

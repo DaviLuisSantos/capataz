@@ -78,7 +78,7 @@
 .set-prov-add-hint { font-size: 12px; color: var(--orange); }
 
 .set-prov-key code {
-  font-family: var(--mono); font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere;
+  font-family: var(--fm); font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere;
 }
 
 @media (max-width: 760px) {

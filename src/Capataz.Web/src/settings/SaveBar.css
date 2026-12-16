@@ -54,14 +54,14 @@
 .set-notice code {
   flex: 1 1 100%; min-width: 0; padding: 6px 8px; overflow-wrap: anywhere;
   background: var(--bg-3); border-radius: var(--r-sm);
-  font-family: var(--mono); font-size: 11px; color: var(--fg); user-select: all;
+  font-family: var(--fm); font-size: 11px; color: var(--fg); user-select: all;
 }
 .set-notice details { flex: 1 1 100%; min-width: 0; }
 .set-notice summary { cursor: pointer; color: var(--muted); border-radius: var(--r-sm); }
 .set-notice pre {
   margin: 8px 0 0; max-height: 240px; overflow: auto; padding: 8px;
   background: var(--bg-3); border-radius: var(--r-sm);
-  font-family: var(--mono); font-size: 11px; color: var(--fg);
+  font-family: var(--fm); font-size: 11px; color: var(--fg);
 }
 
 @media (prefers-reduced-motion: reduce) {

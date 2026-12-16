@@ -3,8 +3,8 @@
   .app, .app.side-collapsed { grid-template-columns: 0 5px minmax(0, 1fr); }
   .app.side-collapsed .side { padding: 18px 12px 12px; border-right: 1px solid var(--bg-3); opacity: 1; pointer-events: auto; visibility: visible; }
   .side { position: fixed; inset: 0 auto 0 0; width: var(--side-w); max-width: 86vw; z-index: 30; transform: translateX(-102%); transition: transform .16s; }
-  .side.open { transform: none; box-shadow: 8px 0 32px rgba(0, 0, 0, .5); }
-  .scrim { display: block; position: fixed; inset: 0; background: rgba(25, 26, 33, .6); z-index: 20; }
+  .side.open { transform: none; box-shadow: var(--sh); }
+  .scrim { display: block; position: fixed; inset: 0; background: color-mix(in srgb, var(--g0) 60%, transparent); z-index: 20; }
   .menu-btn { display: inline-flex; align-items: center; }
   .side-resizer { display: block; }
   .side-toggle, .layout-switch, .resizer { display: none; }
@@ -14,7 +14,7 @@
 }
 @media (prefers-reduced-motion: reduce) { .app, .side { transition: none; } }
 @container pane (max-width: 640px) {
-  .decisions-drawer, .ctx-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; box-shadow: -8px 0 32px rgba(0, 0, 0, .35); }
+  .decisions-drawer, .ctx-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; box-shadow: var(--sh); }
   .insp-resizer { display: none; }
   .pane-body:has(.decisions-drawer) .pane-scroll, .pane-body:has(.ctx-drawer) .pane-scroll { flex: 1 1 0; }
 }

@@ -1,5 +1,5 @@
 /* ---------- quadro e estatísticas ---------- */
-.side-link { display: flex; align-items: center; gap: 8px; padding: 7px 8px; margin: 0 -6px; border-radius: var(--r-md); color: var(--fg-2); text-decoration: none; font-size: 13px; }
+.side-link { display: flex; align-items: center; gap: 8px; padding: var(--py) 8px; margin: 0 -6px; border-radius: var(--r-md); color: var(--fg-2); text-decoration: none; font-size: 13px; }
 .side-link:hover { background: var(--bg); }
 .side-link.sel { background: var(--line); color: var(--fg); }
 .panes[hidden] { display: none; }
@@ -28,7 +28,7 @@
 .stats h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--purple); }
 .stats p { margin: 0; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
-.tile-value { font: 600 20px var(--mono); overflow-wrap: anywhere; }
+.tile-value { font: 600 20px var(--fm); overflow-wrap: anywhere; }
 .table-wrap { overflow-x: auto; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-md); }
 .table-wrap table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .table-wrap th, .table-wrap td { padding: 7px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
@@ -36,7 +36,7 @@
 .table-wrap tbody tr:last-child > * { border-bottom: 0; }
 .table-wrap th:first-child, .table-wrap td:first-child { text-align: left; }
 .table-wrap tbody th { color: var(--fg); }
-.table-wrap td { font-family: var(--mono); color: var(--fg-2); }
+.table-wrap td { font-family: var(--fm); color: var(--fg-2); }
 .table-wrap td.bar-cell { min-width: 140px; }
 .table-wrap td.t-warn { color: var(--orange); }
 .bar-cell .bar { margin-top: 4px; }

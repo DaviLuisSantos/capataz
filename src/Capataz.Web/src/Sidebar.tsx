@@ -4,10 +4,10 @@ import { statusOf } from './derive';
 import { baseName, clip, norm, whenShort } from './fmt';
 import { QuotaRings } from './Quotas';
 import {
-  BOARD_HASH, MAX_PANES, SETTINGS_HASH, STATS_HASH, settingsOpen, THEME_LABELS, activeProject, addToGrid, attentionMap, attentionThreads, boardOpen,
-  closeProjectPanel, createGroup, cycleTheme, deleteGroup, dialog, ensureProject, escalatedFrom, focused, groupOf, groups, health, isMerged,
+  BOARD_HASH, MAX_PANES, SETTINGS_HASH, STATS_HASH, settingsOpen, activeProject, addToGrid, attentionMap, attentionThreads, boardOpen,
+  closeProjectPanel, createGroup, deleteGroup, dialog, ensureProject, escalatedFrom, focused, groupOf, groups, health, isMerged,
   liveSummary, moveToGroup, newSession, notifyEnabled, openPicker, openSession, paletteOpen, panes, projectInfo,
-  projectList, projectPanel, renameGroup, saveCommands, statsOpen, theme, toggleNotify, toggleProjectPanel, unread, type ProjectEntry,
+  projectList, projectPanel, renameGroup, saveCommands, statsOpen, themeIsLight, toggleLightDark, toggleNotify, toggleProjectPanel, unread, type ProjectEntry,
   threads,
 } from './store';
 import {
@@ -665,10 +665,10 @@ export function Sidebar() {
           <span title={healthTooltip(h)}><span class={`dot ${h === 'down' ? 't-bad' : h ? 't-ok' : 't-muted'}`} /> {healthLabel(h)}</span>
           <span class="side-actions">
             <button type="button" class="icon-btn"
-              title={`Tema: ${THEME_LABELS[theme.value]} (clique para trocar)`}
-              aria-label={`Trocar tema (atual: ${THEME_LABELS[theme.value]})`}
-              onClick={cycleTheme}>
-              <Icon name={theme.value === 'light' ? 'sun' : 'moon'} size={14} />
+              title={themeIsLight.value ? 'Usar o tema escuro (Prumo)' : 'Usar o tema claro (Cal)'}
+              aria-label={themeIsLight.value ? 'Usar o tema escuro (Prumo)' : 'Usar o tema claro (Cal)'}
+              onClick={toggleLightDark}>
+              <Icon name={themeIsLight.value ? 'sun' : 'moon'} size={14} />
             </button>
             <button type="button" class={`icon-btn${notifyEnabled.value ? ' t-info' : ''}`}
               title={notifyEnabled.value ? 'Notificações do navegador ligadas' : 'Ligar notificações do navegador'}

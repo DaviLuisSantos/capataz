@@ -14,7 +14,7 @@
 .composer .wc-seg { flex: none; flex-wrap: nowrap; gap: 2px; padding: 2px; border-radius: 999px; }
 .composer .wc-seg-btn { padding: 2px 10px; border-radius: 999px; font-size: 11px; line-height: 1.5; }
 .composer .wc-seg-btn.sel { color: var(--on-accent); background: var(--purple); font-weight: 600; }
-.composer-controls button.pill.select[title^='Servidores MCP'] { flex: none; gap: 4px; padding: 2px 9px; font-size: 11px; color: var(--purple); border-color: rgba(189, 147, 249, .4); background: rgba(189, 147, 249, .08); }
+.composer-controls button.pill.select[title^='Servidores MCP'] { flex: none; gap: 4px; padding: 2px 9px; font-size: 11px; color: var(--purple); border-color: color-mix(in srgb, var(--purple) 40%, transparent); background: color-mix(in srgb, var(--purple) 8%, transparent); }
 .composer-controls button.pill.select[title^='Servidores MCP']:hover { color: var(--fg); border-color: var(--purple); }
 
 /* Cartão contextual de boas-vindas do Projeto no Empty do Pane. */

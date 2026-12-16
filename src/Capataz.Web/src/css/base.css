@@ -1,35 +1,5 @@
-/* Capataz — temas Dracula (padrão), Slate e Claro. */
+/* Capataz. Colors and fonts are set on the root by store.ts, from the chosen appearance (theme.ts). */
 :root {
-  --bg: #282a36;
-  --bg-2: #21222c;
-  --bg-3: #191a21;
-  --bubble-bg: #383b4e;
-  --bubble-border: #4c5068;
-  --line: #44475a;
-  --line-2: #6272a4;
-  --bg-canvas: #191a21;
-  --bg-sidebar: #21222c;
-  --bg-surface: #282a36;
-  --bg-elevated: #383b4e;
-  --border-subtle: #44475a;
-  --border-strong: #6272a4;
-  --fg: #f8f8f2;
-  --fg-2: #c9cde0;
-  --muted: #9aa5ce;
-  --purple: #bd93f9;
-  --pink: #ff79c6;
-  --cyan: #8be9fd;
-  --green: #50fa7b;
-  --orange: #ffb86c;
-  --yellow: #f1fa8c;
-  --red: #ff5555;
-  --on-accent: #191a21;
-  --hl-kw: #ff79c6;
-  --hl-str: #f1fa8c;
-  --hl-cmt: #7e8ab8;
-  --hl-num: #bd93f9;
-  --sans: Inter, 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --mono: 'JetBrains Mono', 'Cascadia Code', 'Cascadia Mono', Consolas, ui-monospace, monospace;
   --r-sm: 6px;
   --r-md: 10px;
   --r-lg: 14px;
@@ -37,88 +7,24 @@
   --sidebar-width: 276px;
   --diff-w: 268px;
   --insp-w: 340px;
-  color-scheme: dark;
-}
-
-:root[data-theme='slate'] {
-  --bg: #16181d;
-  --bg-2: #111317;
-  --bg-3: #0b0d10;
-  --bubble-bg: #222631;
-  --bubble-border: #313746;
-  --line: #272b34;
-  --line-2: #3d4454;
-  --bg-canvas: #0b0d10;
-  --bg-sidebar: #111317;
-  --bg-surface: #16181d;
-  --bg-elevated: #222631;
-  --border-subtle: #272b34;
-  --border-strong: #3d4454;
-  --fg: #eceff4;
-  --fg-2: #c5ccd9;
-  --muted: #8b95a8;
-  --purple: #9b87f5;
-  --pink: #e573b3;
-  --cyan: #67d4ef;
-  --green: #4ade80;
-  --orange: #f59e0b;
-  --yellow: #eab308;
-  --red: #f87171;
-  --on-accent: #0b0d10;
-  --hl-kw: #c084fc;
-  --hl-str: #a3e635;
-  --hl-cmt: #6c778c;
-  --hl-num: #f59e0b;
-  color-scheme: dark;
-}
-
-:root[data-theme='light'] {
-  --bg: #ffffff;
-  --bg-2: #f4f5f8;
-  --bg-3: #e8ebf0;
-  --bubble-bg: #eef0f6;
-  --bubble-border: #dce1ec;
-  --line: #d4d9e3;
-  --line-2: #9aa5b8;
-  --bg-canvas: #e8ebf0;
-  --bg-sidebar: #f4f5f8;
-  --bg-surface: #ffffff;
-  --bg-elevated: #eef0f6;
-  --border-subtle: #d4d9e3;
-  --border-strong: #9aa5b8;
-  --fg: #181a20;
-  --fg-2: #394050;
-  --muted: #5d677a;
-  --purple: #6d28d9;
-  --pink: #db2777;
-  --cyan: #0284c7;
-  --green: #15803d;
-  --orange: #c2410c;
-  --yellow: #a16207;
-  --red: #dc2626;
-  --on-accent: #ffffff;
-  --hl-kw: #9333ea;
-  --hl-str: #15803d;
-  --hl-cmt: #64748b;
-  --hl-num: #b45309;
-  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--bg-3); color: var(--fg); font: 14px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
+body { background: var(--bg-3); color: var(--fg); font: calc(var(--k) * 14px)/1.45 var(--fi); -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
 :focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; }
+h1, .set-card-title { font-family: var(--ft); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--fm); font-variant-numeric: tabular-nums; }
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .muted { color: var(--muted); }
 .grow { flex: 1; }
 .accent { color: var(--purple); }
-code { font-family: var(--mono); background: var(--bg-3); padding: 1px 5px; border-radius: var(--r-sm); }
-kbd { font-family: var(--mono); font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 1px 5px; }
+code { font-family: var(--fm); background: var(--bg-3); padding: 1px 5px; border-radius: var(--r-sm); }
+kbd { font-family: var(--fm); font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 1px 5px; }
 
 /* tons */
 .t-ok { color: var(--green); } .t-run { color: var(--cyan); } .t-bad { color: var(--red); }

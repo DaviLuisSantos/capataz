@@ -1,16 +1,23 @@
 // Development-only page (dev.html): one JobBlock per fixture, to look at every ending without a server.
 import { render } from 'preact';
 import { useState } from 'preact/hooks';
-import '@fontsource/inter/400.css';
-import '@fontsource/inter/500.css';
-import '@fontsource/inter/600.css';
-import '@fontsource/jetbrains-mono/400.css';
-import '@fontsource/jetbrains-mono/500.css';
+import '@fontsource/barlow-condensed/latin-600.css';
+import '@fontsource/ibm-plex-sans/latin-400.css';
+import '@fontsource/ibm-plex-sans/latin-500.css';
+import '@fontsource/ibm-plex-sans/latin-600.css';
+import '@fontsource/ibm-plex-mono/latin-400.css';
+import '@fontsource/ibm-plex-mono/latin-500.css';
+import '@fontsource/inter/latin-400.css';
+import '@fontsource/inter/latin-500.css';
+import '@fontsource/inter/latin-600.css';
+import '@fontsource/jetbrains-mono/latin-400.css';
+import '@fontsource/jetbrains-mono/latin-500.css';
 import '../styles.css';
 import { summaryOf } from '../derive';
 import { JobBlock } from '../Job';
 import * as store from '../store';
 import { FINALS } from '../test/fixtures';
+import { PRESETS } from '../theme';
 
 // Nothing here may reach the server: buttons that would call it fail in place.
 window.fetch = () => Promise.reject(new Error('Página de desenvolvimento: sem servidor.'));
@@ -22,14 +29,8 @@ store.jobData.value = Object.fromEntries(fixtures.map(([, f]) => [f.job.id, {
   j: f.job, events: f.events, draft: '', calls: {}, live: {}, raw: [], marks: [], history: 'ready' as const,
 }]));
 
-// Works with the theme signal of today and with the appearance signal that replaces it.
-const api = store as unknown as {
-  setAppearance?: (patch: { theme: string }) => void;
-  setTheme?: (theme: string) => void;
-  THEMES?: readonly string[];
-};
-const themes = api.setAppearance ? ['prumo', 'cal', 'planta', 'slate', 'dracula'] : [...(api.THEMES ?? [])];
-const applyTheme = (id: string) => (api.setAppearance ? api.setAppearance({ theme: id }) : api.setTheme?.(id));
+const themes = PRESETS.map((p) => p.id);
+const applyTheme = (id: (typeof themes)[number]) => store.setAppearance({ theme: id });
 
 function Page() {
   const [error, setError] = useState('');
