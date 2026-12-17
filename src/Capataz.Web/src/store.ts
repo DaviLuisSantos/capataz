@@ -1519,8 +1519,8 @@ export async function sendPrompt(
   // A race does not plan: it takes neither a plan nor "plan only".
   const race = folder && !read && opts.race && opts.race >= 2 && plan !== 'plan-only' && plan !== 'plan' ? opts.race : 0;
   const body: Record<string, unknown> = folder
-    ? { prompt, chat: false, ...turnBody(mode, plan, race) }
-    : { prompt, chat: true };
+    ? { prompt, chat: false, origin: { channel: 'ui' }, ...turnBody(mode, plan, race) }
+    : { prompt, chat: true, origin: { channel: 'ui' } };
   if (review) body.review = true;
   // The workers see what is not committed in the folder; merging the result leaves it uncommitted.
   if (folder && !read) body.includeUncommitted = true;
