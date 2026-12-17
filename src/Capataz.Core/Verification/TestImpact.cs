@@ -105,6 +105,7 @@ public static partial class TestImpact
     /// Narrows a test command to only the tests that failed in a previous run.
     /// Returns null when no failed tests can be identified (e.g., build error, unknown format).
     /// </summary>
+    // Medição: verificação focada.
     public static string? NarrowToFailedTests(string command, IReadOnlyList<string> failureOutput)
     {
         if (string.IsNullOrWhiteSpace(command) || failureOutput is null || failureOutput.Count == 0)
