@@ -67,7 +67,7 @@ public sealed class McpNestingTests
             """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", CancellationToken.None);
 
         using var doc = JsonDocument.Parse(response!);
-        Assert.Equal(18, doc.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
+        Assert.Equal(19, doc.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
     }
 
     [Fact]
