@@ -86,8 +86,8 @@ public sealed class JobScheduler(
         var levels = WaveVerifier.Levels(plan);
         var lastLevel = levels.Count == 0 ? 0 : levels.Values.Max();
         var waveCommand = string.IsNullOrWhiteSpace(job.BuildCommand) ? job.TestCommand : job.BuildCommand;
-        var checkWaves = _options.VerifyEachWave && _waveVerifier is not null && !job.Question && job.Race is not > 1
-            && !string.IsNullOrWhiteSpace(waveCommand);
+        var checkWaves = !_options.VerifyOnlyAtEnd && _options.VerifyEachWave && _waveVerifier is not null
+            && !job.Question && job.Race is not > 1 && !string.IsNullOrWhiteSpace(waveCommand);
         var pendingChecks = checkWaves
             ? plan.Subtasks.Where(s => !s.VerifyAlone && levels[s.Id] < lastLevel).Select(s => levels[s.Id]).ToHashSet()
             : [];
@@ -163,7 +163,7 @@ public sealed class JobScheduler(
                         branchOf[id],
                         MergeBranchesFor(s, byId, topo, branchOf),
                         // A subtask that does not compile on its own is checked only at integration.
-                        s.VerifyAlone ? job.BuildCommand : null,
+                        (!_options.VerifyOnlyAtEnd && s.VerifyAlone) ? job.BuildCommand : null,
                         timeoutSeconds,
                         job.Question,
                         repoMap,
@@ -251,7 +251,7 @@ public sealed class JobScheduler(
             jobId, subtask, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
             BranchName(jobId, subtask.Id),
             [],
-            subtask.VerifyAlone ? job.BuildCommand : null,
+            (!_options.VerifyOnlyAtEnd && subtask.VerifyAlone) ? job.BuildCommand : null,
             timeoutSeconds,
             job.Question,
             null,
