@@ -2,7 +2,9 @@ namespace Capataz.Core.Jobs;
 
 public sealed record JobOrigin(
     string Channel,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
     string? Client = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
     string? SessionId = null);
 
 public sealed record Subtask(
