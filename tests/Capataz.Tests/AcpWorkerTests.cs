@@ -2,6 +2,7 @@ using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
+using Capataz.Server;
 using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
@@ -273,6 +274,162 @@ public class AcpWorkerTests
         Assert.Equal(JsonValueKind.Null, FakeAcpAgent.Report(none).GetProperty("model").ValueKind);
         Assert.Equal(7, viaOptions.Tokens?.CachedInputTokens);
         Assert.Equal(10, viaOptions.Tokens?.InputTokens);
+    }
+
+    /// <summary>A data directory with its worktree inside, as the server lays it out.</summary>
+    private static (DataPaths Paths, string Work) CreateDataDirectory(string dir)
+    {
+        var paths = new DataPaths(Path.Combine(dir, "data"));
+        var work = paths.TaskWorktree("t1");
+        Directory.CreateDirectory(work);
+        return (paths, work);
+    }
+
+    private static JsonElement PermissionRequest(string? kind, string path, object? rawInput = null) =>
+        JsonSerializer.SerializeToElement(new
+        {
+            options = new[] { new { optionId = "a", kind = "allow_once" }, new { optionId = "r", kind = "reject_once" } },
+            toolCall = new { kind, locations = new[] { new { path } }, rawInput },
+        });
+
+    [Fact]
+    public void DecidePermission_allows_reading_the_logs_database_and_health_outside_the_worktree()
+    {
+        using var dir = new TempDir("capataz-acp-readable");
+        var (paths, work) = CreateDataDirectory(dir.Path);
+        var readable = ServiceCollectionExtensions.ReadableOutside(paths);
+        var log = paths.WorkerLog("t0");
+        File.WriteAllText(log, "line");
+
+        foreach (var path in new[]
+        {
+            log, paths.LogsDirectory, paths.DatabasePath, paths.DatabasePath + "-wal", paths.DatabasePath + "-shm",
+            Path.Combine(paths.Root, "health.json"),
+        })
+        {
+            foreach (var kind in new[] { "read", "search" })
+                Assert.Equal((true, "a"), AcpWorker.DecidePermission(PermissionRequest(kind, path), work, readableOutside: readable));
+            Assert.Equal((true, "a"), AcpWorker.DecidePermission(PermissionRequest("read", path), work, readOnly: true, readable));
+            Assert.Equal((false, "r"), AcpWorker.DecidePermission(PermissionRequest("read", path), work));
+        }
+    }
+
+    [Fact]
+    public void DecidePermission_still_denies_secrets_traversal_writes_and_commands_outside_the_worktree()
+    {
+        using var dir = new TempDir("capataz-acp-readable");
+        var (paths, work) = CreateDataDirectory(dir.Path);
+        var readable = ServiceCollectionExtensions.ReadableOutside(paths);
+        var log = paths.WorkerLog("t0");
+        var config = Path.Combine(paths.Root, "config.json");
+        File.WriteAllText(log, "line");
+        File.WriteAllText(config, "{}");
+
+        JsonElement[] denied =
+        [
+            PermissionRequest("read", config),
+            PermissionRequest("search", paths.Root),
+            PermissionRequest("read", Path.Combine(paths.Root, "remote-token")),
+            PermissionRequest("read", Path.Combine(paths.LogsDirectory, "..", "config.json")),
+            PermissionRequest("read", "../../logs/t0.jsonl"),
+            PermissionRequest("read", log, new { path = config }),
+            PermissionRequest("edit", log),
+            PermissionRequest("delete", log),
+            PermissionRequest("move", log),
+            PermissionRequest(null, log),
+            PermissionRequest("execute", log),
+            PermissionRequest("read", log, new { command = "cat config.json" }),
+        ];
+
+        foreach (var request in denied)
+            Assert.Equal((false, "r"), AcpWorker.DecidePermission(request, work, readableOutside: readable));
+    }
+
+    [Fact]
+    public async Task Fs_read_reaches_the_readable_files_outside_the_worktree_and_write_never_does()
+    {
+        using var dir = new TempDir("capataz-acp-fs-outside");
+        var exe = await FakeAcpAgent.CreateAsync(dir.Path);
+        var (paths, work) = CreateDataDirectory(dir.Path);
+        var log = paths.WorkerLog("t0");
+        var config = Path.Combine(paths.Root, "config.json");
+        await File.WriteAllTextAsync(log, "line");
+        await File.WriteAllTextAsync(config, "secret");
+
+        var worker = new AcpWorker("fake", new AcpWorkerOptions { Executable = exe },
+            readableOutside: ServiceCollectionExtensions.ReadableOutside(paths));
+        // The server is still writing its log while the agent reads it.
+        await using var writer = new FileStream(log, FileMode.Open, FileAccess.Write, FileShare.Read);
+        var result = await worker.RunAsync(work, FakeAcpAgent.Command(
+        [
+            FakeAcpAgent.Step("fs/read_text_file", new { path = log }),
+            FakeAcpAgent.Step("fs/read_text_file", new { path = config }),
+            FakeAcpAgent.Step("fs/write_text_file", new { path = log, content = "changed" }),
+        ]), TimeSpan.FromSeconds(20), _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        var results = FakeAcpAgent.Report(result).GetProperty("results");
+        Assert.Equal("line", results[0].GetProperty("content").GetString());
+        Assert.Contains("outside the worktree", results[1].GetProperty("error").GetString());
+        Assert.Contains("outside the worktree", results[2].GetProperty("error").GetString());
+        await writer.DisposeAsync();
+        Assert.Equal("line", await File.ReadAllTextAsync(log));
+    }
+
+    [Fact]
+    public async Task Tool_calls_with_different_inputs_on_one_file_differ_and_a_repeated_one_does_not()
+    {
+        using var dir = new TempDir("capataz-acp-input");
+        var scriptPath = Path.Combine(dir.Path, "acp-input.mjs");
+        await File.WriteAllTextAsync(scriptPath, """
+            import readline from 'node:readline';
+            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+            const out = (o) => console.log(JSON.stringify(o));
+            const edit = (text) => out({ jsonrpc: '2.0', method: 'session/update', params: { update: {
+              sessionUpdate: 'tool_call', title: 'Edit', locations: [{ path: 'a.cs' }], rawInput: { path: 'a.cs', new_text: text } } } });
+            rl.on('line', (line) => {
+              if (!line.trim()) return;
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') {
+                out({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
+              } else if (msg.method === 'session/new') {
+                out({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-1' } });
+              } else if (msg.method === 'session/prompt') {
+                edit('one');
+                edit('two');
+                edit('two');
+                out({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+                process.exit(0);
+              }
+            });
+            """);
+
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "acp-input.cmd");
+            await File.WriteAllTextAsync(exe, "@echo off\r\nnode \"%~dp0acp-input.mjs\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "acp-input.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\nexec node \"$(dirname \"$0\")/acp-input.mjs\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        var worker = new AcpWorker("custom-acp", new AcpWorkerOptions { Executable = exe });
+        var parser = new WorkerActivityParser();
+        var activities = new List<WorkerActivity>();
+        await worker.RunAsync(dir.Path, "Edit", TimeSpan.FromSeconds(15), line =>
+        {
+            if (line.Stream == OutputStream.StdOut && parser.Feed(line.Text) is { } act)
+                activities.Add(act);
+            return ValueTask.CompletedTask;
+        }, CancellationToken.None);
+
+        Assert.Equal(3, activities.Count);
+        Assert.All(activities, a => Assert.Equal("a.cs", a.Target));
+        Assert.NotEqual(activities[0].Input, activities[1].Input);
+        Assert.Equal(activities[1].Input, activities[2].Input);
     }
 
     [Fact]
