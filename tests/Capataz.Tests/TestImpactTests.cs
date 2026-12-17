@@ -97,7 +97,7 @@ public class TestImpactTests
         Assert.True(TestImpact.ShowsTestsRan(["Build started...", "Total tests: 5", "Build succeeded."]));
         Assert.False(TestImpact.ShowsTestsRan(["Build started...", "Build succeeded."]));
         Assert.False(TestImpact.ShowsTestsRan([]));
-        Assert.False(TestImpact.ShowsTestsRan(null!));
+        Assert.False(TestImpact.ShowsTestsRan((IReadOnlyList<string>)null!));
     }
 
     [Fact]
