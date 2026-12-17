@@ -7,8 +7,6 @@ public sealed record AdvisorInput(string Prompt, string? Conversation, IReadOnly
     string? PreviousWorker = null, DateTimeOffset? At = null, ModelPrice? Price = null, bool PreferIdle = false,
     bool PlanSkipSignals = false, RouterOptions? Router = null, bool LeadIsFree = false);
 
-public sealed record AdvisorSuggestion(string Exit, string Worker, string? Effort, string Rule, string Confidence = "medium");
-
 /// <summary>
 /// Suggests an exit and a worker from fixed rules, without any call. <see cref="AdvisorSuggestion.Rule"/> holds the
 /// id of the exit rule and that of the worker rule, joined by '+'. Without an eligible worker that is not direct,

@@ -152,7 +152,7 @@ public class RepoMemoryTests
     // ---- consolidator ----------------------------------------------------------------------------------------
 
     private static RepoMemoryConsolidator NewConsolidator(SqliteEventStore events, SqliteRepoMemoryStore memory, int ttlDays = 10) =>
-        new(events, memory, Options.Create(new CapatazOptions { Memory = new RepoMemoryOptions { Enabled = true, TtlDays = ttlDays } }), new FixedTime(Now));
+        Build.RepoMemoryConsolidator(events, memory, Options.Create(new CapatazOptions { Memory = new RepoMemoryOptions { Enabled = true, TtlDays = ttlDays } }), new FixedTime(Now));
 
     private static Task Append<T>(SqliteEventStore store, string jobId, string type, T payload, string? subtask = null, string? stream = null) =>
         store.AppendAsync(stream ?? jobId, type, payload, new EventScope(jobId, subtask));

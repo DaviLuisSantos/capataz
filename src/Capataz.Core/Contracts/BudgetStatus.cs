@@ -1,4 +1,4 @@
-namespace Capataz.Core.Budget;
+namespace Capataz.Core.Contracts;
 
 public sealed record ProviderSpend(string Provider, decimal SpentUsd, int Calls);
 

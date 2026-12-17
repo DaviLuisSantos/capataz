@@ -31,13 +31,13 @@ public sealed class DirectAnswerer(
     IOptions<CapatazOptions> options,
     TimeProvider time,
     ILogger<DirectAnswerer> logger,
-    IWorkerHealth? health = null,
-    IBudgetGuard? budget = null,
-    SharedWorktreePool? pool = null,
-    ProcessSlots? slots = null,
-    IWorkspaceStore? workspaces = null,
-    ToolCallRecorder? recorder = null,
-    McpApprovalBroker? approvals = null)
+    IWorkerHealth health,
+    IBudgetGuard budget,
+    SharedWorktreePool pool,
+    ProcessSlots slots,
+    IWorkspaceStore workspaces,
+    ToolCallRecorder recorder,
+    McpApprovalBroker approvals)
 {
     /// <summary>The subtask id of the run in the job's events.</summary>
     public const string SubtaskId = "answer";

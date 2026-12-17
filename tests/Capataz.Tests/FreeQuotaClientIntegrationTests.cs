@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -30,7 +31,7 @@ public class FreeQuotaClientIntegrationTests
     {
         var options = new CapatazOptions();
         configure?.Invoke(options);
-        return new FreeQuotaTracker(Options.Create(options));
+        return Build.FreeQuotaTracker(Options.Create(options));
     }
 
     private static HttpResponseMessage Json(HttpStatusCode status, object payload) => new(status)
@@ -63,7 +64,7 @@ public class FreeQuotaClientIntegrationTests
                 Models = models is null ? [First, Second] : [.. models],
             },
         };
-        return new OpenRouterClient(Options.Create(options), new HttpClient(handler), null, _ => "test-key", freeQuota);
+        return Build.OpenRouterClient(Options.Create(options), new HttpClient(handler), null, _ => "test-key", freeQuota);
     }
 
     [Fact]
@@ -120,7 +121,7 @@ public class FreeQuotaClientIntegrationTests
         {
             Gemini = new GeminiOptions { Enabled = true, FreeTierOnly = true, Model = "gemini-4-hydrogen" },
         };
-        var client = new GeminiClient(Options.Create(options), new HttpClient(handler), null, _ => "test-key", tracker);
+        var client = Build.GeminiClient(Options.Create(options), new HttpClient(handler), null, _ => "test-key", tracker);
 
         var ok = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None, model: "gemini-4-hydrogen");
         Assert.Null(ok.Error);

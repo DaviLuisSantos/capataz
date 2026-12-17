@@ -91,7 +91,7 @@ public class QuotaSignalJobPathTests
         var worker = new ThrottledWorker("fake-scout", health);
         var options = Options.Create(new CapatazOptions { Scout = new ScoutOptions { Enabled = true, Worker = "fake-scout" } });
         var registry = new WorkerRegistry([worker]);
-        var scout = new Scout(new NullStore(), registry, new WorkerCatalog(registry, options), options,
+        var scout = Build.Scout(new NullStore(), registry, Build.WorkerCatalog(registry, options), options,
             TimeProvider.System, NullLogger<Scout>.Instance, health);
         var job = new JobCreated(repo.Path, "Fix the bug", null, null, ["fake-scout"], "main", repo.InitialCommit, false);
 

@@ -348,9 +348,9 @@ public sealed class Scout(
     IOptions<CapatazOptions> options,
     TimeProvider time,
     ILogger<Scout> logger,
-    IWorkerHealth? health = null,
-    IBudgetGuard? budget = null,
-    ProcessSlots? slots = null) : IScout, ILeadExplorer
+    IWorkerHealth health,
+    IBudgetGuard budget,
+    ProcessSlots slots) : IScout, ILeadExplorer
 {
     public const string RepoChangedReason = "o repositório mudou durante o scout";
     public const string NoWorkerReason = "nenhum worker disponível para o scout";

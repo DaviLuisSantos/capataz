@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using Capataz.Core.Budget;
 using Capataz.Core.Processes;
 using Microsoft.Extensions.Options;
 

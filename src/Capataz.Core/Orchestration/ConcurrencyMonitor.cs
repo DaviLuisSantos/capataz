@@ -12,7 +12,7 @@ public sealed class ConcurrencyMonitor(
     ProcessSlots slots,
     IOptions<CapatazOptions> options,
     ILogger<ConcurrencyMonitor> logger,
-    TimeProvider? time = null,
+    TimeProvider time,
     Func<long?>? availableMemory = null) : BackgroundService
 {
     /// <summary>Reads the free RAM, applies the limit it supports and returns it.</summary>

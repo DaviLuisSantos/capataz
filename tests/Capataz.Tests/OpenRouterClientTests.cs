@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -56,7 +57,7 @@ public sealed class OpenRouterClientTests
             },
         };
 
-        return new OpenRouterClient(Options.Create(options), new HttpClient(handler), time, _ => apiKey);
+        return Build.OpenRouterClient(Options.Create(options), new HttpClient(handler), time, _ => apiKey);
     }
 
     private static HttpResponseMessage Json(HttpStatusCode status, object payload) => new(status)
@@ -167,7 +168,7 @@ public sealed class OpenRouterClientTests
             return Answer("<think>hidden</think>\n{\"ok\":true}");
         });
         var options = new CapatazOptions { OpenRouter = new OpenRouterOptions { Enabled = true, Models = [First] } };
-        var client = new OpenRouterClient(Options.Create(options), new HttpClient(handler), null, _ => "test-key");
+        var client = Build.OpenRouterClient(Options.Create(options), new HttpClient(handler), null, _ => "test-key");
 
         var response = await client.ChatAsync(
             "hello", "{\"type\":\"object\"}", TimeSpan.FromSeconds(30), CancellationToken.None);

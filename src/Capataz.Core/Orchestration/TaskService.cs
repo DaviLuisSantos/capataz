@@ -43,8 +43,13 @@ public abstract record DiffOutcome
 }
 
 /// <summary>Application service behind the HTTP API.</summary>
-public sealed class TaskService(IEventStore store, TaskQueue queue, WorkerRegistry workers, WorktreeManager worktrees, IBudgetGuard? budget = null,
-    IOptions<CapatazOptions>? options = null)
+public sealed class TaskService(
+    IEventStore store,
+    TaskQueue queue,
+    WorkerRegistry workers,
+    WorktreeManager worktrees,
+    IBudgetGuard budget,
+    IOptions<CapatazOptions> options)
 {
     public const int MaxTimeoutSeconds = 24 * 60 * 60;
 

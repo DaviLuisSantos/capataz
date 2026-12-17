@@ -240,7 +240,7 @@ public class CodexAppServerClientTests
         var exe = await WriteFakeAsync(dir);
         var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
         await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
-        var worker = new CodexWorker(
+        var worker = Build.CodexWorker(
             new CodexWorkerOptions { Executable = "does-not-exist", UseAppServer = true, Price = new CapatazOptions().CodexPrice },
             appServer: client);
         var lines = new List<OutputLine>();

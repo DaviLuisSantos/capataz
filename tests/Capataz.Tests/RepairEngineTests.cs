@@ -73,7 +73,7 @@ public class RepairEngineTests : IAsyncLifetime
         // The default is on; the tests that do not ask for the reset keep the failed attempt in place.
         capataz.Repair.CleanCrossFamilyReset = false;
         configure?.Invoke(capataz.Repair);
-        return new RepairEngine(
+        return Build.RepairEngine(
             new WorkerRegistry([rung1]),
             claude,
             _worktrees,
@@ -359,7 +359,7 @@ public class RepairEngineTests : IAsyncLifetime
             Interlocked.Decrement(ref active);
             return new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero);
         });
-        var engine = new RepairEngine(
+        var engine = Build.RepairEngine(
             new WorkerRegistry([worker]), new FakeWorker(Bad("claude")), _worktrees, new Verifier(_worktrees), _store, _paths,
             Options.Create(new CapatazOptions()), slots: new ProcessSlots(1));
 
@@ -378,10 +378,10 @@ public class RepairEngineTests : IAsyncLifetime
         capataz.Repair.CrossModelRung1 = false;
         capataz.Repair.RaceAfterRung2 = race;
         var registry = new WorkerRegistry(cheap);
-        var catalog = new WorkerCatalog(registry, Options.Create(capataz));
-        return new RepairEngine(
+        var catalog = Build.WorkerCatalog(registry, Options.Create(capataz));
+        return Build.RepairEngine(
             registry, escalation ?? new FakeWorker(Bad("claude")), _worktrees, new Verifier(_worktrees), _store, _paths,
-            Options.Create(capataz), policy: new ModelPolicy(_store, Options.Create(capataz), catalog: catalog), catalog: catalog);
+            Options.Create(capataz), policy: Build.ModelPolicy(_store, Options.Create(capataz), catalog: catalog), catalog: catalog);
     }
 
     [Fact]

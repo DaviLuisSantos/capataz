@@ -46,7 +46,7 @@ public sealed class QuotaFloorTests : IAsyncLifetime
     // ---- The catalog ----
 
     private Task<Eligibility> EligibleAsync(params string[] names) =>
-        new WorkerCatalog(new WorkerRegistry([_codex, _claude, _free]), Options.Create(new CapatazOptions()), _signals)
+        Build.WorkerCatalog(new WorkerRegistry([_codex, _claude, _free]), Options.Create(new CapatazOptions()), _signals)
             .EligibleAsync(names, forceClaude: false, CancellationToken.None);
 
     [Fact]
@@ -85,10 +85,10 @@ public sealed class QuotaFloorTests : IAsyncLifetime
         {
             CircuitBreaker = new CircuitBreakerOptions { Enabled = true, FailureThreshold = 1, CooldownSeconds = 300 },
         });
-        var health = new WorkerHealthTracker(options);
+        var health = Build.WorkerHealthTracker(options);
         health.RecordFailure("codex", "worker timed out");
         _signals.Value = Quotas(Used("codex", 100));
-        var catalog = new WorkerCatalog(new WorkerRegistry([_codex]), options, _signals, health: health);
+        var catalog = Build.WorkerCatalog(new WorkerRegistry([_codex]), options, _signals, health: health);
 
         var result = await catalog.EligibleAsync(["codex"], forceClaude: false, CancellationToken.None);
 

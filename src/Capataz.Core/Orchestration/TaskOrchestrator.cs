@@ -29,12 +29,12 @@ public sealed class TaskOrchestrator(
     DataPaths paths,
     TimeProvider time,
     ILogger<TaskOrchestrator> logger,
-    DependencySync? dependencySync = null,
-    SharedWorktreePool? sharedWorktrees = null,
-    IWorkerHealth? health = null,
-    IOptions<CapatazOptions>? options = null,
-    WorkerSteeringRegistry? steeringRegistry = null,
-    ToolCallRecorder? recorder = null)
+    DependencySync dependencySync,
+    SharedWorktreePool sharedWorktrees,
+    IWorkerHealth health,
+    IOptions<CapatazOptions> options,
+    WorkerSteeringRegistry steeringRegistry,
+    ToolCallRecorder recorder)
 {
     /// <summary>Shortest time limit a run restarted by a correction gets, even when the task's limit is almost used up.</summary>
     private static readonly TimeSpan MinRestartLimit = TimeSpan.FromSeconds(30);

@@ -16,8 +16,12 @@ namespace Capataz.Core.Memory;
 /// tries the next one and finally keeps the templates.
 /// </summary>
 public sealed class RepoMemoryConsolidator(
-    IEventStore store, IRepoMemoryStore memory, IOptions<CapatazOptions> options, TimeProvider time,
-    IOllamaClient? ollama = null, IOpenRouterClient? openRouter = null)
+    IEventStore store,
+    IRepoMemoryStore memory,
+    IOptions<CapatazOptions> options,
+    TimeProvider time,
+    IOllamaClient ollama,
+    IOpenRouterClient openRouter)
 {
     private const int MaxFiles = 10;
     private const int MaxFindings = 2;

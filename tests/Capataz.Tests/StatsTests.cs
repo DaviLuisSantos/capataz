@@ -214,7 +214,7 @@ public class StatsTests
         var stats = new StatsService(env.Store, Options.Create(new CapatazOptions()));
         var r = await stats.GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
         env.Time.Now = d;
-        var guard = new BudgetGuard(env.Store, Options.Create(new CapatazOptions()), env.Time);
+        var guard = Build.BudgetGuard(env.Store, Options.Create(new CapatazOptions()), env.Time);
         var status = await guard.GetStatusAsync(null, default);
 
         Assert.Null(r.Lead);

@@ -111,7 +111,10 @@ public sealed class RepairHistory(IReadOnlyList<RepairArm> arms, int minRuns, do
 /// context overflow, a run that got stuck) is left out. The rest weigh less the older they are
 /// (<c>Repair.HalfLifeDays</c>) and are also summed per repository. The reading is kept for a few minutes.
 /// </summary>
-public sealed class RepairStats(IEventStore store, IOptions<CapatazOptions> options, TimeProvider? time = null) : IRepairStats
+public sealed class RepairStats(
+    IEventStore store,
+    IOptions<CapatazOptions> options,
+    TimeProvider time) : IRepairStats
 {
     private static readonly TimeSpan KeptFor = TimeSpan.FromMinutes(5);
 

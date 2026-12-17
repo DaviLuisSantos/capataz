@@ -76,10 +76,10 @@ public class WaveReviewTests
         h.Repair.Handler = repair;
         var options = Microsoft.Extensions.Options.Options.Create(h.Options);
         var registry = new WorkerRegistry([(IWorker)new FakeWorker(new FakeWorkerOptions { Name = "a" })]);
-        var catalog = new WorkerCatalog(registry, options);
+        var catalog = Build.WorkerCatalog(registry, options);
         var runner = new BranchRunner(repo);
         var critic = new FakeCritic(review);
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog,
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog,
             worktrees: h.Worktrees, options: options, waveCritic: critic);
 
         // s2 depends on s1, so the branches are made one after the other.

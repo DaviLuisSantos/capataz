@@ -73,7 +73,7 @@ public class TaskRunnerSlotsTests
             var worker = new ProbeWorker(waitForPeer);
             var registry = new WorkerRegistry([worker]);
             var queue = new TaskQueue();
-            var orchestrator = new TaskOrchestrator(
+            var orchestrator = Build.TaskOrchestrator(
                 harness.Store, harness.Hub, registry, harness.Worktrees, new Verifier(harness.Worktrees), harness.Paths,
                 TimeProvider.System, NullLogger<TaskOrchestrator>.Instance,
                 new DependencySync(TestDependencySync.Options, harness.Worktrees), harness.QuestionWorktrees);
@@ -84,9 +84,9 @@ public class TaskRunnerSlotsTests
                 Worker = worker,
                 Slots = processSlots,
                 Queue = queue,
-                Unqueued = new TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard),
-                Tasks = new TaskService(harness.Store, queue, registry, harness.Worktrees, harness.Guard),
-                Runner = new TaskRunner(queue, orchestrator, loops, NullLogger<TaskRunner>.Instance, processSlots),
+                Unqueued = Build.TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard),
+                Tasks = Build.TaskService(harness.Store, queue, registry, harness.Worktrees, harness.Guard),
+                Runner = Build.TaskRunner(queue, orchestrator, loops, NullLogger<TaskRunner>.Instance, processSlots),
             };
             rig._loop = Task.Run(() => rig.Runner.RunAsync(rig._stop.Token));
             await Task.Yield();

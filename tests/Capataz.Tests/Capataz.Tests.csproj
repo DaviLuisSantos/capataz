@@ -47,4 +47,9 @@
   <ItemGroup>
     <Compile Include="..\..\src\Capataz.Desktop\DesktopTheme.cs" Link="Desktop\DesktopTheme.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Types shared by the Core layers (docs/architecture.md). -->
+    <Using Include="Capataz.Core.Contracts" />
+  </ItemGroup>
+
 </Project>

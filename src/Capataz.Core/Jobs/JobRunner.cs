@@ -38,28 +38,28 @@ public sealed class JobRunner(
     IRepairEngine repairEngine,
     WorktreeManager worktrees,
     DataPaths paths,
-    IBudgetGuard? budget = null,
-    ILead? fallbackLead = null,
-    IJobEscalator? escalator = null,
-    IRouteSignals? signals = null,
-    IWorkerCatalog? catalog = null,
-    IModelPolicy? policy = null,
-    DirectAnswerer? answerer = null,
-    GitSyncer? gitSyncer = null,
-    IssueReader? issueReader = null,
-    IDiffCritic? critic = null,
-    BranchMerger? merger = null,
-    ProjectStore? projects = null,
-    SharedWorktreePool? sharedWorktrees = null,
-    TaskEventHub? hub = null,
-    IRepoMemoryStore? memory = null,
-    IRaceTieJudge? tieJudge = null,
+    IModelPolicy policy,
+    IBudgetGuard budget,
+    ILead fallbackLead,
+    IJobEscalator escalator,
+    IRouteSignals signals,
+    IWorkerCatalog catalog,
+    DirectAnswerer answerer,
+    GitSyncer gitSyncer,
+    IssueReader issueReader,
+    IDiffCritic critic,
+    BranchMerger merger,
+    ProjectStore projects,
+    SharedWorktreePool sharedWorktrees,
+    TaskEventHub hub,
+    IRepoMemoryStore memory,
+    IRaceTieJudge tieJudge,
+    ILeadExplorer explorer,
+    IWebResearcher webResearcher,
+    IWorkerHealth health,
+    ToolCallRecorder recorder,
     CodexAppServerClient? codexThreads = null,
-    ILeadExplorer? explorer = null,
-    Func<string, ILead?>? resolveLead = null,
-    IWebResearcher? webResearcher = null,
-    IWorkerHealth? health = null,
-    ToolCallRecorder? recorder = null)
+    Func<string, ILead?>? resolveLead = null)
 {
     public const int MaxPlanAttempts = 2;
     public const string ShutdownReason = "interrupted (server shutting down)";
@@ -75,7 +75,7 @@ public sealed class JobRunner(
     public const string LeadSubtaskId = "lead";
 
     private readonly GitClient _git = new();
-    private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, options, budget, catalog);
+    private readonly IModelPolicy _policy = policy;
 
     /// <param name="ct">Cancelled by a user cancel or by the shutdown.</param>
     /// <param name="shutdown">Tells a shutdown apart from a user cancel.</param>

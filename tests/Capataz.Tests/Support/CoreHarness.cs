@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
@@ -70,17 +71,17 @@ public sealed class CoreHarness : IAsyncDisposable
         Queue = new TaskQueue();
         Options = new CapatazOptions();
         Options.Critic.Enabled = false; // the product default is on; tests turn it on where they need it
-        QuestionWorktrees = new SharedWorktreePool(git, Worktrees, Paths, Microsoft.Extensions.Options.Options.Create(Options));
-        var orchestrator = new TaskOrchestrator(
+        QuestionWorktrees = Build.SharedWorktreePool(git, Worktrees, Paths, Microsoft.Extensions.Options.Options.Create(Options));
+        var orchestrator = Build.TaskOrchestrator(
             Store, Hub, registry, Worktrees, new Verifier(Worktrees), Paths, time, NullLogger<TaskOrchestrator>.Instance,
             new DependencySync(TestDependencySync.Options, Worktrees), QuestionWorktrees);
-        Guard = new BudgetGuard(Store, Microsoft.Extensions.Options.Options.Create(Options), time);
-        Tasks = new TaskService(Store, Queue, registry, Worktrees, Guard);
-        Runner = new TaskRunner(Queue, orchestrator, maxConcurrency, NullLogger<TaskRunner>.Instance);
+        Guard = Build.BudgetGuard(Store, Microsoft.Extensions.Options.Options.Create(Options), time);
+        Tasks = Build.TaskService(Store, Queue, registry, Worktrees, Guard);
+        Runner = Build.TaskRunner(Queue, orchestrator, maxConcurrency, NullLogger<TaskRunner>.Instance);
         Repair = new FakeRepairEngine();
-        Policy = new ModelPolicy(Store, Microsoft.Extensions.Options.Options.Create(Options), Guard);
-        var catalog = new WorkerCatalog(_registry, Microsoft.Extensions.Options.Options.Create(Options), null, Guard);
-        Scheduler = new JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store, Repair, Guard, Policy, catalog,
+        Policy = Build.ModelPolicy(Store, Microsoft.Extensions.Options.Options.Create(Options), Guard);
+        var catalog = Build.WorkerCatalog(_registry, Microsoft.Extensions.Options.Options.Create(Options), null, Guard);
+        Scheduler = Build.JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store, Repair, Guard, Policy, catalog,
             worktrees: Worktrees, options: Microsoft.Extensions.Options.Options.Create(Options));
         Initializer = new CapatazInitializer(
             _services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Store, Queue, Worktrees, Paths, NullLogger<CapatazInitializer>.Instance);
@@ -157,12 +158,12 @@ public sealed class CoreHarness : IAsyncDisposable
         IssueReader? issueReader = null, IDiffCritic? critic = null)
     {
         var options = Microsoft.Extensions.Options.Options.Create(Options);
-        return new JobRunner(
+        return Build.JobRunner(
             lead, Scheduler, Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(Worktrees, Paths, Store),
             new JobVerifier(new Verifier(Worktrees), Worktrees, Store, options, Paths),
             Repair, Worktrees, Paths, Guard, fallbackLead, escalator, signals,
-            new WorkerCatalog(_registry, options, signals, Guard), Policy, issueReader: issueReader, critic: critic);
+            Build.WorkerCatalog(_registry, options, signals, Guard), Policy, issueReader: issueReader, critic: critic);
     }
 
     /// <summary>Events of the subtask's task stream (task.created onwards), in global order.</summary>

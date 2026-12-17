@@ -163,7 +163,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
         await using var h = await CoreHarness.CreateAsync();
         using var repo = await TempGitRepo.CreateAsync();
         var worker = new FakeWorker(new FakeWorkerOptions { MakeChanges = makeChanges, FinalMessage = finalMessage });
-        var orchestrator = new TaskOrchestrator(h.Store, h.Hub, new WorkerRegistry([worker]), h.Worktrees,
+        var orchestrator = Build.TaskOrchestrator(h.Store, h.Hub, new WorkerRegistry([worker]), h.Worktrees,
             new Verifier(h.Worktrees), h.Paths, TimeProvider.System, NullLogger<TaskOrchestrator>.Instance);
         var id = Guid.NewGuid().ToString("N");
         var prompt = question ? "why?\n\n" + WorkerPrompts.ReadOnly : "change it";

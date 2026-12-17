@@ -23,8 +23,8 @@ internal static class DshLead
 /// </summary>
 public sealed class ThreadTitleGenerator(
     IOptions<CapatazOptions> options,
-    IOllamaClient? ollama = null,
-    IOpenRouterClient? openRouter = null)
+    IOllamaClient ollama,
+    IOpenRouterClient openRouter)
 {
     private const int MaxTitleLength = 60;
     private const int MinPromptLengthForLlm = 50;

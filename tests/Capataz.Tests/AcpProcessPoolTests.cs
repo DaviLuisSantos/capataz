@@ -96,7 +96,7 @@ public class AcpProcessPoolTests
     {
         using var dir = new TempDir("capataz-acp-pool");
         var exe = await FakeAcpAgent.CreateAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
 
         var first = await RunAsync(worker, dir.Path, FakeAcpAgent.Command());
@@ -119,7 +119,7 @@ public class AcpProcessPoolTests
     {
         using var dir = new TempDir("capataz-acp-pool");
         var exe = await FakeAcpAgent.CreateAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var options = new AcpWorkerOptions { Executable = exe, Pooled = true };
 
         await using var one = await pool.AcquireAsync("w", options, CancellationToken.None);
@@ -135,7 +135,7 @@ public class AcpProcessPoolTests
     {
         using var dir = new TempDir("capataz-acp-pool");
         var exe = await FakeAcpAgent.CreateAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
 
         // The agent answers and exits by itself while parked in the pool.
@@ -161,7 +161,7 @@ public class AcpProcessPoolTests
     {
         using var dir = new TempDir("capataz-acp-pool");
         var exe = await FakeAcpAgent.CreateAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true, IdleSeconds = 1 }, pool: pool);
 
         var first = await RunAsync(worker, dir.Path, FakeAcpAgent.Command());

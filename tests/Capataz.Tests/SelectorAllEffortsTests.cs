@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Jobs;
@@ -29,7 +30,7 @@ public class SelectorAllEffortsTests
         if (weigh)
             options.Router.Multidimensional.Actions[action.ToString()] =
                 new ActionPolicyOptions { WeighAllEfforts = true, WeighAllModels = true };
-        var selector = new UnifiedRouteSelector(new Catalog([Claude]), Options.Create(options));
+        var selector = Build.UnifiedRouteSelector(new Catalog([Claude]), Options.Create(options));
         var result = await selector.SelectAsync(new RouteSelectionRequest(action, "repo", ["claude"]), CancellationToken.None);
         return result.Ranked.Select(r => r.Candidate).ToList();
     }

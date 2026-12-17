@@ -16,7 +16,7 @@ public class RouterTests
     private static WorkerEntry[] Entries(IEnumerable<string> names) => [.. names.Select(Entry)];
 
     /// <summary>The catalog with fake "dsh", "codex" and "claude" workers.</summary>
-    private static WorkerCatalog Catalog(IRouteSignals? signals = null, IBudgetGuard? budget = null) => new(
+    private static WorkerCatalog Catalog(IRouteSignals? signals = null, IBudgetGuard? budget = null) => Build.WorkerCatalog(
         new WorkerRegistry(All.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n }))),
         Microsoft.Extensions.Options.Options.Create(new CapatazOptions()), signals, budget);
 
@@ -59,7 +59,7 @@ public class RouterTests
         new("fix the bug in Slug.cs", repo, candidates ?? All, force, previous);
 
     private static ClaudeRouter Router(string exe, IBudgetGuard? budget = null, int timeoutSeconds = 30) =>
-        new(new RouterOptions { Executable = exe, TimeoutSeconds = timeoutSeconds }, Catalog(budget: budget), budget);
+        Build.ClaudeRouter(new RouterOptions { Executable = exe, TimeoutSeconds = timeoutSeconds }, Catalog(budget: budget), budget);
 
     private static void AssertRules(RouteDecision d)
     {
@@ -251,7 +251,7 @@ public class RouterTests
     }
 
     private static ClaudeRouter Router(string exe, IRouteSignals signals) =>
-        new(new RouterOptions { Executable = exe, TimeoutSeconds = 30 }, Catalog(signals), signals: signals);
+        Build.ClaudeRouter(new RouterOptions { Executable = exe, TimeoutSeconds = 30 }, Catalog(signals), signals: signals);
 
     private static FakeSignals Quotas(params (string Worker, double Used)[] quotas) =>
         new(new RouteSignals([.. quotas.Select(q => new QuotaSignal(q.Worker, q.Used, "30 dias", null))], []));
@@ -482,7 +482,7 @@ public class RouterTests
         var options = new RouterOptions();
         if (Environment.GetEnvironmentVariable("CAPATAZ_CLAUDE") is { Length: > 0 } exe)
             options.Executable = exe;
-        var router = new ClaudeRouter(options, Catalog());
+        var router = Build.ClaudeRouter(options, Catalog());
         (string Prompt, bool Question)[] cases =
         [
             ("Verifique as pendencias do sistema", true),
@@ -516,7 +516,7 @@ public class RouterTests
         // Without claude, which never plans.
         var request = new RouteRequest("Pode executar", dir.Path, ["dsh", "codex"], false, Conversation: conversation);
 
-        var d = await new ClaudeRouter(options, Catalog()).DecideAsync(request, CancellationToken.None);
+        var d = await Build.ClaudeRouter(options, Catalog()).DecideAsync(request, CancellationToken.None);
 
         Assert.True(d.Source == "haiku", $"fell back to rules: {d.Reason}");
         Assert.False(d.Question, $"routed as a question: {d.Reason}");
@@ -534,8 +534,8 @@ public class RouterTests
         var options = new RouterOptions { Executable = "missing-claude-executable-xyz", Fallback = "dsh", FallbackExecutable = fbExe };
         var price = new ModelPrice { InputPerMillion = 2m, CachedInputPerMillion = 0m, OutputPerMillion = 0m, PeakMultiplier = 1m };
 
-        var priced = await new ClaudeRouter(options, Catalog(), dshPrice: price).DecideAsync(Request(dir.Path), CancellationToken.None);
-        var unpriced = await new ClaudeRouter(options, Catalog()).DecideAsync(Request(dir.Path), CancellationToken.None);
+        var priced = await Build.ClaudeRouter(options, Catalog(), dshPrice: price).DecideAsync(Request(dir.Path), CancellationToken.None);
+        var unpriced = await Build.ClaudeRouter(options, Catalog()).DecideAsync(Request(dir.Path), CancellationToken.None);
 
         Assert.Equal(("dsh", 1.0m), (priced.Source, priced.Usage!.CostUsd));
         // Without a price the cost is not estimated: no made-up default.
@@ -549,7 +549,7 @@ public class RouterTests
     {
         using var dir = new TempDir("capataz-router-agy");
         var fbExe = await WriteFake(dir, "{}\n");
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Executable = "missing-claude-executable-xyz", Fallback = name, FallbackExecutable = fbExe }, Catalog());
 
         var d = await router.DecideAsync(Request(dir.Path), CancellationToken.None);

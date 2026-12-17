@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Jobs;
 using Capataz.Core.Routing;
@@ -21,7 +22,7 @@ public class RoutingGenericSelectorTests
     }
 
     private static UnifiedRouteSelector Selector(IWorkerCatalog catalog, CapatazOptions? options = null) =>
-        new(catalog, Options.Create(options ?? new CapatazOptions()));
+        Build.UnifiedRouteSelector(catalog, Options.Create(options ?? new CapatazOptions()));
 
     private static CapatazOptions WeighAllOptions()
     {

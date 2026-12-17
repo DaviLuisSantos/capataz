@@ -232,9 +232,9 @@ public class TrajectoryTests
         using var repo = await TempGitRepo.CreateAsync();
         await using var harness = await CoreHarness.CreateAsync();
         var registry = new WorkerRegistry([worker]);
-        var tasks = new TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard);
+        var tasks = Build.TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard);
         var options = new CapatazOptions { Trajectory = trajectory };
-        var orchestrator = new TaskOrchestrator(
+        var orchestrator = Build.TaskOrchestrator(
             harness.Store, harness.Hub, registry, harness.Worktrees, new Verifier(harness.Worktrees), harness.Paths,
             TimeProvider.System, NullLogger<TaskOrchestrator>.Instance, options: Options.Create(options));
 

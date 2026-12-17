@@ -98,7 +98,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
         var registry = new WorkerRegistry(rung1 is null ? [] : [rung1]);
         var verifier = new Verifier(_worktrees);
         var jobVerifier = new JobVerifier(verifier, _worktrees, _store, options, _paths);
-        var repair = new RepairEngine(
+        var repair = Build.RepairEngine(
             registry,
             new FakeWorker(new FakeWorkerOptions { Name = "claude", MakeChanges = false }),
             _worktrees,
@@ -107,8 +107,8 @@ public class JobBaseSyncerTests : IAsyncLifetime
             _paths,
             options);
         return streaming
-            ? new JobBaseSyncer(_store, _worktrees, jobVerifier, repair, _paths, options, verifier, _hub)
-            : new JobBaseSyncer(_store, _worktrees, jobVerifier, repair, _paths, options);
+            ? Build.JobBaseSyncer(_store, _worktrees, jobVerifier, repair, _paths, options, verifier, _hub)
+            : Build.JobBaseSyncer(_store, _worktrees, jobVerifier, repair, _paths, options);
     }
 
     [Fact]

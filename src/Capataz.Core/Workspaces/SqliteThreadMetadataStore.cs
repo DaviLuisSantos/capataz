@@ -6,7 +6,7 @@ namespace Capataz.Core.Workspaces;
 /// <summary>Thread metadata store backed by SQLite.</summary>
 public sealed class SqliteThreadMetadataStore(
     IDbContextFactory<CapatazDbContext> factory,
-    TimeProvider? time = null) : IThreadMetadataStore, IAsyncDisposable
+    TimeProvider time) : IThreadMetadataStore, IAsyncDisposable
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 

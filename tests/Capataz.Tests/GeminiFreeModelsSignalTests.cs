@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Jobs;
@@ -24,12 +25,12 @@ public sealed class GeminiFreeModelsSignalTests
     {
         _options.Gemini.FreeTierOnly = true;
         _options.Gemini.FreeModels = [First, Second];
-        _tracker = new FreeQuotaTracker(Options.Create(_options), null, _time);
+        _tracker = Build.FreeQuotaTracker(Options.Create(_options), null, _time);
     }
 
     private async Task<double> UsedAsync()
     {
-        var provider = new RouteSignalsProvider(
+        var provider = Build.RouteSignalsProvider(
             new Dictionary<string, IUsageSource>(), new EmptyHistory(), _options, time: _time, freeQuota: _tracker);
         var signals = await provider.GetAsync("", CancellationToken.None);
         return signals.Quotas.Where(q => q.Worker == "gemini").Max(q => q.UsedPercent);

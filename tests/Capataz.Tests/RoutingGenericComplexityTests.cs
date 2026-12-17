@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
@@ -30,7 +31,7 @@ public class RoutingGenericComplexityTests
         options.Router.Multidimensional.Mode = RoutingModes.Active;
         options.Router.Multidimensional.ActiveActions = ["Subtask"];
         var selector = new CapturingSelector();
-        var policy = new ModelPolicy(options: Options.Create(options), selector: selector);
+        var policy = Build.ModelPolicy(options: Options.Create(options), selector: selector);
         var req = new PolicyRequest(CallRole.Subtask, "job", "A", 1, 0, "dsh", null, null,
             ["dsh", "codex", "claude"], false, RouteReasons.Plan, Complexity: "complex");
         await policy.ChooseAsync(req, CancellationToken.None);

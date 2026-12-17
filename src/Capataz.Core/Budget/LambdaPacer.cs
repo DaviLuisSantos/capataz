@@ -21,7 +21,11 @@ public interface ILambdaPacer
 /// a day under it, less. λ starts at <c>LambdaPerUsd</c> and is kept in a small JSON file, so a restart keeps it.
 /// Best effort: a missing or damaged file starts again from the configured λ.
 /// </summary>
-public sealed class LambdaPacer(IOptions<CapatazOptions> options, IBudgetGuard budget, string path, TimeProvider? time = null)
+public sealed class LambdaPacer(
+    IOptions<CapatazOptions> options,
+    IBudgetGuard budget,
+    string path,
+    TimeProvider time)
     : ILambdaPacer
 {
     // A server stopped for long would otherwise read a day at a time back to its last update.

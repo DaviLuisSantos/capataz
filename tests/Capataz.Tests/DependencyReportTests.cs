@@ -12,7 +12,7 @@ public class DependencyReportTests
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
         var runner = new StubRunner(id => $"report of {id}");
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy);
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy);
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Do it", configure: j => j with
         {
             SkipPlan = true,
@@ -55,7 +55,7 @@ public class DependencyReportTests
             "s2" => "   \n\t  ",
             _ => "ok",
         });
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy);
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy);
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Do it", configure: j => j with
         {
             SkipPlan = true,

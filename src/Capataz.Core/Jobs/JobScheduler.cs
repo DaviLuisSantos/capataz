@@ -25,19 +25,31 @@ public sealed record ScheduleResult(
 /// Does not write the job's terminal events.
 /// </summary>
 public sealed class JobScheduler(
-    ISubtaskRunner runner, IEventStore store, IRepairEngine repair, IBudgetGuard? budget = null, IModelPolicy? policy = null,
-    IWorkerCatalog? catalog = null, IWorkerHealth? health = null, WorktreeManager? worktrees = null,
-    IOptions<CapatazOptions>? options = null, IQuotaReservations? reservations = null,
-    IScout? scout = null, IDiffCritic? waveCritic = null, WaveVerifier? waveVerifier = null, IQuotaWeights? quotaWeights = null,
-    IRouteSelector? selector = null, IRouteShadowSink? shadowSink = null, IWorkspaceStore? workspaces = null,
-    DataPaths? paths = null)
+    ISubtaskRunner runner,
+    IEventStore store,
+    IRepairEngine repair,
+    IModelPolicy policy,
+    IBudgetGuard budget,
+    IWorkerCatalog catalog,
+    IWorkerHealth health,
+    WorktreeManager worktrees,
+    IOptions<CapatazOptions> options,
+    IQuotaReservations reservations,
+    IScout scout,
+    IDiffCritic waveCritic,
+    WaveVerifier waveVerifier,
+    IQuotaWeights quotaWeights,
+    IRouteSelector selector,
+    IRouteShadowSink shadowSink,
+    IWorkspaceStore workspaces,
+    DataPaths paths)
 {
     private readonly IRouteSelector? _selector = selector;
     private readonly IRouteShadowSink? _shadowSink = shadowSink;
     private readonly WaveVerifier? _waveVerifier = waveVerifier;
     private readonly IScout? _scout = scout;
     private readonly IDiffCritic? _waveCritic = waveCritic;
-    private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, budget: budget);
+    private readonly IModelPolicy _policy = policy;
     private readonly CapatazOptions _options = options?.Value ?? new CapatazOptions();
     private readonly ContextRoutingOptions _context = options?.Value.ContextRouting ?? new ContextRoutingOptions();
     private readonly IWorkspaceStore? _workspaces = workspaces;

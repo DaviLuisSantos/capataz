@@ -80,7 +80,7 @@ public sealed class RepoMemoryProvidersTests
             new JobCompleted(true, ["main"], []), new EventScope("j1", null));
 
         var opts = Options.Create(new CapatazOptions { Memory = memoryOptions });
-        await new RepoMemoryConsolidator(events, memory, opts, TimeProvider.System, ollama, openRouter)
+        await Build.RepoMemoryConsolidator(events, memory, opts, TimeProvider.System, ollama, openRouter)
             .ConsolidateAsync("j1", CancellationToken.None);
 
         return await memory.RelevantAsync(

@@ -77,7 +77,7 @@ public class QuestionPromptTests
         });
         var logger = new WarningLogger();
         var options = Microsoft.Extensions.Options.Options.Create(harness.Options);
-        var runner = new JobRunner(
+        var runner = Build.JobRunner(
             new FakeLead(), harness.Scheduler, harness.Store, options, logger,
             new JobIntegrator(harness.Worktrees, harness.Paths, harness.Store),
             new JobVerifier(new Verifier(harness.Worktrees), harness.Worktrees, harness.Store, options, harness.Paths),

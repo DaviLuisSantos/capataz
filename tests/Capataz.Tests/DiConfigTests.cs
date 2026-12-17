@@ -67,6 +67,29 @@ public sealed class DiConfigTests : IDisposable
         Assert.NotNull(sp.GetRequiredService<ILead>());
     }
 
+    /// <summary>A forgotten registration fails here: every service of ours, not a hand-picked list.</summary>
+    [Fact]
+    public void Every_registered_service_resolves()
+    {
+        IServiceCollection? registered = null;
+        _host = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(services => registered = services));
+        _host.CreateClient();
+
+        var ours = registered!
+            .Where(d => !d.IsKeyedService && !d.ServiceType.IsGenericTypeDefinition)
+            .Select(d => d.ServiceType)
+            .Where(t => t.Namespace?.StartsWith("Capataz", StringComparison.Ordinal) == true)
+            // Optional by design: null unless CodexUseAppServer is on.
+            .Where(t => t != typeof(CodexAppServerClient))
+            .Distinct()
+            .ToList();
+        Assert.True(ours.Count > 50, $"only {ours.Count} services found");
+        using var scope = _host.Services.CreateScope();
+        foreach (var type in ours)
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService(type));
+        Assert.NotEmpty(_host.Services.GetServices<IHostedService>());
+    }
+
     [Fact]
     public void The_configured_model_lists_replace_the_defaults()
     {

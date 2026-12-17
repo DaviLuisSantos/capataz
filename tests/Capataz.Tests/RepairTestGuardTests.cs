@@ -69,7 +69,7 @@ public sealed class RepairTestGuardTests : IAsyncLifetime
         var capataz = new CapatazOptions { TestGuard = testGuard };
         capataz.Repair.CleanCrossFamilyReset = false;
         var escalation = new FakeWorkerOptions { Name = "claude", FileName = worker.FileName, Content = worker.Content };
-        return new RepairEngine(
+        return Build.RepairEngine(
             new WorkerRegistry([new FakeWorker(worker)]), new FakeWorker(escalation), _worktrees, new Verifier(_worktrees),
             _store, _paths, Options.Create(capataz));
     }
@@ -125,7 +125,7 @@ public sealed class JobRunnerTestGuardTests
     private static JobRunner Runner(CoreHarness h, IDiffCritic? critic = null)
     {
         var options = Options.Create(h.Options);
-        return new JobRunner(
+        return Build.JobRunner(
             new FakeLead(), h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),

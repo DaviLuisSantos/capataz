@@ -295,7 +295,7 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
         var runner = new FailingRunner();
         var plan = new Plan([new Subtask("main", "Ask", "Ask", [], [], "answered", "fake")]);
 
-        var result = await new JobScheduler(runner, harness.Store, harness.Repair)
+        var result = await Build.JobScheduler(runner, harness.Store, harness.Repair)
             .RunAsync(jobId, plan, job, 60, CancellationToken.None);
 
         Assert.False(result.Succeeded);

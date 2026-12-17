@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Jobs;
@@ -28,7 +29,7 @@ public sealed class QuotaPaceTests
 
     private static async Task<QuotaSignal> ClaudeSignalAsync(CapatazOptions options, params ClaudeUsageWindow[] windows)
     {
-        var provider = new RouteSignalsProvider(
+        var provider = Build.RouteSignalsProvider(
             new Dictionary<string, IUsageSource> { ["claude"] = new StaticUsage(windows) }, new EmptyHistory(), options,
             time: new ClaudeUsageTests.ManualTime(Now));
         return Assert.Single((await provider.GetAsync("", CancellationToken.None)).Quotas, q => q.Worker == "claude");

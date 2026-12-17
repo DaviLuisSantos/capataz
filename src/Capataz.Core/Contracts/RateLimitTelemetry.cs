@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace Capataz.Core.Budget;
+namespace Capataz.Core.Contracts;
 
 public sealed record RateLimitSnapshot(
     string Source,

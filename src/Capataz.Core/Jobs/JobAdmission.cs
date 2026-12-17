@@ -12,8 +12,11 @@ public sealed record AdmissionDecision(bool Admit, string Reason);
 /// deferred job is let in at a time. A job that waited <see cref="AdmissionOptions.MaxWaitHours"/> is let in anyway.
 /// </summary>
 public sealed class JobAdmission(
-    IRouteSignals signals, IOptions<CapatazOptions> options, TimeProvider? time = null, IWorkerHealth? health = null,
-    IWorkerCatalog? catalog = null)
+    IRouteSignals signals,
+    IOptions<CapatazOptions> options,
+    TimeProvider time,
+    IWorkerHealth health,
+    IWorkerCatalog catalog)
 {
     public const string WorkerUnavailable = "worker_unavailable";
 

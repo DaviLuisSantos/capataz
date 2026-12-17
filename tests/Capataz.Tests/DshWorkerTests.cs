@@ -121,7 +121,7 @@ public class DshWorkerTests
         using var dir = new TempDir("capataz-dsh");
         var exe = await WriteFakeAsync(dir);
         var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
-        var worker = new DshWorker(new DshOptions { Executable = exe }, new FixedTime(OffPeak));
+        var worker = Build.DshWorker(new DshOptions { Executable = exe }, new FixedTime(OffPeak));
 
         var result = await worker.RunAsync(workDir, "Fix the slug", TimeSpan.FromSeconds(30),
             _ => ValueTask.CompletedTask, CancellationToken.None);
@@ -146,7 +146,7 @@ public class DshWorkerTests
         using var dir = new TempDir("capataz-dsh");
         var exe = await WriteFakeAsync(dir, extraSteps: 5);
         var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
-        var worker = new DshWorker(new DshOptions { Executable = exe, MaxSteps = 2 });
+        var worker = Build.DshWorker(new DshOptions { Executable = exe, MaxSteps = 2 });
 
         var result = await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(60),
             _ => ValueTask.CompletedTask, CancellationToken.None);
@@ -165,7 +165,7 @@ public class DshWorkerTests
         using var dir = new TempDir("capataz-dsh");
         var exe = await WriteFakeAsync(dir);
         var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
-        var worker = new DshWorker(new DshOptions { Executable = exe });
+        var worker = Build.DshWorker(new DshOptions { Executable = exe });
 
         await worker.RunAsync(workDir, "Where is the slug?\n\n" + WorkerPrompts.ReadOnly, TimeSpan.FromSeconds(30),
             _ => ValueTask.CompletedTask, CancellationToken.None);
@@ -184,7 +184,7 @@ public class DshWorkerTests
         using var dir = new TempDir("capataz-dsh");
         var exe = await WriteFakeAsync(dir, fail: true);
         var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
-        var worker = new DshWorker(new DshOptions { Executable = exe });
+        var worker = Build.DshWorker(new DshOptions { Executable = exe });
 
         var result = await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(30),
             _ => ValueTask.CompletedTask, CancellationToken.None);
@@ -222,7 +222,7 @@ public class DshWorkerTests
         }
 
         var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
-        var worker = new DshWorker(new DshOptions { Executable = exe });
+        var worker = Build.DshWorker(new DshOptions { Executable = exe });
         var result = await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None);
 
         Assert.Equal(1, result.ExitCode);
@@ -249,7 +249,7 @@ public class DshWorkerTests
         var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
         var opts = new DshOptions { Executable = exe };
         opts.ModelPrices["deepseek-flash"] = new ModelPrice { InputPerMillion = 0m, CachedInputPerMillion = 0m, OutputPerMillion = 0m };
-        var worker = new DshWorker(opts, new FixedTime(OffPeak));
+        var worker = Build.DshWorker(opts, new FixedTime(OffPeak));
 
         var result = await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(30),
             _ => ValueTask.CompletedTask, CancellationToken.None, new WorkerSettings(Model: "deepseek-flash"));

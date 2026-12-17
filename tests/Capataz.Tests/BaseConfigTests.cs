@@ -271,7 +271,7 @@ public class BaseConfigTests
         // Hydrogen's free allowance is 20 calls a day: kept for the plans.
         Assert.Equal("gemini-3.6-flash", options.Gemini.CriticModel);
         Assert.Equal("gemini-3.6-flash", options.Gemini.ResearchModel);
-        var quota = new Capataz.Core.Budget.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(options));
+        var quota = Build.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(options));
         Assert.Equal(20, quota.GetSnapshot("gemini", "gemini-4-hydrogen").DailyRequestLimit);
         Assert.Equal(250, quota.GetSnapshot("gemini", "gemini-3.6-flash").DailyRequestLimit);
         Assert.Equal(24576, options.Ollama.NumCtx);

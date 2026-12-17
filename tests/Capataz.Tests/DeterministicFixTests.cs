@@ -65,7 +65,7 @@ public sealed class DeterministicFixTests : IAsyncLifetime
         var capataz = new CapatazOptions();
         configure?.Invoke(capataz.Repair);
         var content = workerFixes ? "FIXED\n" : "still broken\n";
-        return new RepairEngine(
+        return Build.RepairEngine(
             new WorkerRegistry([new FakeWorker(new FakeWorkerOptions { Name = "cheap", FileName = "build.txt", Content = content })]),
             new FakeWorker(new FakeWorkerOptions { Name = "claude", FileName = "build.txt", Content = "still broken\n" }),
             _worktrees, new Verifier(_worktrees), _store, _paths, Options.Create(capataz), hub: _hub);

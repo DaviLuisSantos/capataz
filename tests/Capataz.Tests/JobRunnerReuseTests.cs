@@ -39,7 +39,7 @@ public sealed class JobRunnerReuseTests : IDisposable
         CoreHarness h, ILead lead, IRepairEngine repair, IDiffCritic? critic = null, ProjectStore? projects = null)
     {
         var options = Options.Create(h.Options);
-        return new JobRunner(
+        return Build.JobRunner(
             lead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),

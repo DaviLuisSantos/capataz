@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Jobs;
 using Capataz.Core.Routing;
@@ -38,7 +39,7 @@ public class FreeFirstRoutingPolicyTests
 
     private static UnifiedRouteSelector Selector(IWorkerCatalog catalog, IRouteSignals? signals = null,
         CapatazOptions? options = null) =>
-        new(catalog, Options.Create(options ?? new CapatazOptions()), signals, null, null,
+        Build.UnifiedRouteSelector(catalog, Options.Create(options ?? new CapatazOptions()), signals, null, null,
             new FixedTime(new DateTimeOffset(2026, 12, 13, 3, 0, 0, TimeSpan.Zero)));
 
     [Fact]

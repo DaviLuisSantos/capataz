@@ -70,7 +70,7 @@ public class ScoutTests
     private static Scout NewScout(RecordingStore store, CapatazOptions options, params IWorker[] workers)
     {
         var opts = Options.Create(options);
-        return new Scout(store, new WorkerRegistry(workers), new WorkerCatalog(new WorkerRegistry(workers), opts), opts,
+        return Build.Scout(store, new WorkerRegistry(workers), Build.WorkerCatalog(new WorkerRegistry(workers), opts), opts,
             TimeProvider.System, NullLogger<Scout>.Instance);
     }
 

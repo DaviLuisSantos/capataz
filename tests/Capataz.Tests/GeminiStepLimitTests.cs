@@ -43,7 +43,7 @@ public sealed class GeminiStepLimitTests
         var worker = new GeminiWorker(
             Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } }),
             http, environment: _ => "key");
-        var orchestrator = new TaskOrchestrator(h.Store, h.Hub, new WorkerRegistry([worker]), h.Worktrees,
+        var orchestrator = Build.TaskOrchestrator(h.Store, h.Hub, new WorkerRegistry([worker]), h.Worktrees,
             new Verifier(h.Worktrees), h.Paths, TimeProvider.System, NullLogger<TaskOrchestrator>.Instance);
         var id = Guid.NewGuid().ToString("N");
         await h.Store.AppendAsync(id, EventTypes.TaskCreated,

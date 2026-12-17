@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using System.Net;
 using System.Text;
 using Capataz.Core;
@@ -32,7 +33,7 @@ public class GeminiFreeGuardrailTests
                 Model = "gemini-4-hydrogen",
             },
         };
-        return new GeminiClient(Options.Create(options), new HttpClient(handler), environment: _ => apiKey);
+        return Build.GeminiClient(Options.Create(options), new HttpClient(handler), environment: _ => apiKey);
     }
 
     private static HttpResponseMessage Json(HttpStatusCode status, string body) => new(status)
@@ -110,7 +111,7 @@ public class GeminiFreeGuardrailTests
                 Model = "gemini-4-carbon",
             },
         };
-        var client = new GeminiClient(Options.Create(options), new HttpClient(handler), environment: _ => "test-key");
+        var client = Build.GeminiClient(Options.Create(options), new HttpClient(handler), environment: _ => "test-key");
 
         Assert.Equal("gemini-4-hydrogen", client.DefaultModel);
 
@@ -214,7 +215,7 @@ public class GeminiFreeGuardrailTests
     public async Task GenerateAsync_fails_over_when_the_model_is_down_missing_or_silent(int status)
     {
         var handler = new BrokenHydrogen(status);
-        var client = new GeminiClient(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
+        var client = Build.GeminiClient(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
 
         var response = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(4), CancellationToken.None);
 
@@ -229,7 +230,7 @@ public class GeminiFreeGuardrailTests
     public async Task GenerateAsync_fails_over_only_to_the_models_given(bool light)
     {
         var handler = new BrokenHydrogen(503);
-        var client = new GeminiClient(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
+        var client = Build.GeminiClient(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
 
         var response = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(4), CancellationToken.None,
             failover: light ? ["gemini-3.5-flash-lite"] : []);
@@ -248,7 +249,7 @@ public class GeminiFreeGuardrailTests
             tried.Add(req.RequestUri!.ToString());
             return Json(HttpStatusCode.ServiceUnavailable, """{"error":{"message":"The model is down."}}""");
         });
-        var client = new GeminiClient(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
+        var client = Build.GeminiClient(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
 
         var response = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(4), CancellationToken.None, model: "gemini-3.6-flash");
 
@@ -261,7 +262,7 @@ public class GeminiFreeGuardrailTests
     public async Task GenerateAsync_does_not_try_other_models_with_a_bad_key()
     {
         var handler = new BrokenHydrogen(401);
-        var client = new GeminiClient(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
+        var client = Build.GeminiClient(FreeOptions(1), new HttpClient(handler), environment: _ => "test-key");
 
         var response = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(4), CancellationToken.None);
 

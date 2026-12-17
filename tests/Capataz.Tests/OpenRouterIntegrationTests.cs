@@ -34,7 +34,7 @@ public sealed class OpenRouterIntegrationTests
     private static OpenRouterResponse Answer(string content) =>
         new(content, new TokenUsage(400, 0, 0, 32, 0), 120, "google/gemma-4-31b-it:free", null, false);
 
-    private static WorkerCatalog Catalog() => new(
+    private static WorkerCatalog Catalog() => Build.WorkerCatalog(
         new WorkerRegistry(new[] { "dsh", "codex", "claude" }.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n }))),
         Options.Create(new CapatazOptions()), null, null);
 
@@ -48,7 +48,7 @@ public sealed class OpenRouterIntegrationTests
             Handler = (_, _) => Answer(
                 "{\"question\":false,\"worker\":\"codex\",\"effort\":\"medium\",\"plan\":false,\"confident\":true,\"reason\":\"alteração direta\"}"),
         };
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Provider = "openrouter", Executable = "missing-claude" },
             Catalog(), openRouterModel: "openrouter/free", openRouter: openRouter);
 
@@ -70,7 +70,7 @@ public sealed class OpenRouterIntegrationTests
             Handler = (_, _) => Answer(
                 "{\"question\":true,\"worker\":\"dsh\",\"plan\":false,\"confident\":true,\"reason\":\"leitura\"}"),
         };
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Provider = "claude", Executable = "missing-claude", Fallback = "openrouter" },
             Catalog(), openRouter: openRouter);
 
@@ -98,7 +98,7 @@ public sealed class OpenRouterIntegrationTests
         {
             Handler = (_, _) => Answer("{\"approved\":true,\"summary\":\"Tudo certo.\",\"findings\":[]}"),
         };
-        var critic = new DiffCritic(Options.Create(opts), openRouter: openRouter);
+        var critic = Build.DiffCritic(Options.Create(opts), openRouter: openRouter);
         var review = await critic.ReviewAsync(
             new CriticRequest("/repo", "Fix bug", "diff --git a/a.cs b/a.cs\n+x\n", "dsh"), CancellationToken.None);
 
@@ -125,10 +125,10 @@ public sealed class OpenRouterIntegrationTests
             [new("c1", "codex", "D1"), new("c2", "claude", "D2"), new("c3", "dsh", "D3")],
             ["codex", "claude", "dsh"]);
 
-        var disabled = new RaceTieJudge(Options.Create(new CapatazOptions()), Runner);
+        var disabled = Build.RaceTieJudge(Options.Create(new CapatazOptions()), Runner);
         Assert.Null(await disabled.PickAsync(request, CancellationToken.None));
 
-        var enabled = new RaceTieJudge(
+        var enabled = Build.RaceTieJudge(
             Options.Create(new CapatazOptions { OpenRouter = new OpenRouterOptions { Enabled = true } }), Runner);
         var verdict = await enabled.PickAsync(request, CancellationToken.None);
 
@@ -173,7 +173,7 @@ public sealed class OpenRouterIntegrationTests
                 "{\"negative\":\"Parser lança NullReferenceException com entrada vazia\",\"positive\":\"Validar null antes de parsear\"}"),
         };
 
-        await new RepoMemoryConsolidator(events, memory, opts, TimeProvider.System, openRouter: openRouter)
+        await Build.RepoMemoryConsolidator(events, memory, opts, TimeProvider.System, openRouter: openRouter)
             .ConsolidateAsync("j1", CancellationToken.None);
 
         var items = await memory.RelevantAsync(ArmStatistics.RepoKey("/repo/app"), "Parser null", [], 5, DateTimeOffset.UtcNow, CancellationToken.None);

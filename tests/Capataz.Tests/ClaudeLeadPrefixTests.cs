@@ -44,7 +44,7 @@ public class ClaudeLeadPrefixTests
         using var dir = new TempDir("capataz-lead-prefix");
         var exe = await WriteFake(dir);
         var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, StablePrefix = stable, TimeoutSeconds = 30 });
+        var lead = Build.ClaudeLead(new LeadOptions { Executable = exe, StablePrefix = stable, TimeoutSeconds = 30 });
 
         var result = await lead.PlanAsync(Request(repo), CancellationToken.None);
 

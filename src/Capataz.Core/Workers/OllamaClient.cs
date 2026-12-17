@@ -24,8 +24,8 @@ public interface IOllamaClient
 
 public sealed partial class OllamaClient(
     IOptions<CapatazOptions> options,
-    HttpClient? http = null,
-    TimeProvider? time = null) : IOllamaClient
+    TimeProvider time,
+    HttpClient? http = null) : IOllamaClient
 {
     private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     private readonly TimeProvider _time = time ?? TimeProvider.System;

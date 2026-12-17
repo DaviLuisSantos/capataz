@@ -72,7 +72,7 @@ public sealed class LeadOptimizationTests
             },
         };
         var budget = new ScriptedBudget();
-        var policy = new ModelPolicy(options: Options.Create(opts), budget: budget);
+        var policy = Build.ModelPolicy(options: Options.Create(opts), budget: budget);
 
         var attempt1 = await policy.ChooseAsync(
             new PolicyRequest(CallRole.Lead, "j1", null, 1, 0, "dsh", null, null, [], false, RouteReasons.Plan),
@@ -123,7 +123,7 @@ public sealed class LeadOptimizationTests
 
         var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { PlanOnly = true });
         var options = Options.Create(h.Options);
-        var runner = new JobRunner(
+        var runner = Build.JobRunner(
             cheapLead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
@@ -196,7 +196,7 @@ public sealed class LeadOptimizationTests
         }
 
         var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
-        var lead = new ClaudeLead(new LeadOptions
+        var lead = Build.ClaudeLead(new LeadOptions
         {
             Executable = exe,
             Primer = true,
@@ -251,7 +251,7 @@ public sealed class LeadOptimizationTests
         });
 
         var options = Options.Create(h.Options);
-        var runner = new JobRunner(
+        var runner = Build.JobRunner(
             lead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),

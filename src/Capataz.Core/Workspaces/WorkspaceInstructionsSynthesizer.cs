@@ -20,9 +20,9 @@ public sealed class WorkspaceInstructionsSynthesizer(
     IRepoMemoryStore? memory,
     IOptions<CapatazOptions> options,
     TimeProvider time,
-    IOllamaClient? ollama = null,
-    IOpenRouterClient? openRouter = null,
-    IGeminiClient? gemini = null)
+    IOllamaClient ollama,
+    IOpenRouterClient openRouter,
+    IGeminiClient gemini)
 {
     // We need a common interface for chat with JSON schema
     private interface ILlmWithSchema

@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
@@ -17,7 +18,7 @@ public class BudgetReservationTests
     {
         var options = new CapatazOptions();
         configure(options);
-        return new BudgetGuard(env.Store, Options.Create(options), env.Time, reservations, telemetry);
+        return Build.BudgetGuard(env.Store, Options.Create(options), env.Time, reservations, telemetry);
     }
 
     // ---- QuotaReservations ----
@@ -237,7 +238,7 @@ public class BudgetReservationTests
             await bothSeen.Task;
             return Ok(request);
         });
-        var scheduler = new JobScheduler(runner, env.Store, new UnusedRepair(), guard, new StubPolicy(),
+        var scheduler = Build.JobScheduler(runner, env.Store, new UnusedRepair(), guard, new StubPolicy(),
             options: Options.Create(new CapatazOptions()), reservations: reservations);
 
         var result = await scheduler.RunAsync("j1", new Plan([S("A", "dsh"), S("B", "dsh")]), Job("dsh"), 60, CancellationToken.None)
@@ -263,7 +264,7 @@ public class BudgetReservationTests
             during = reservations.Outstanding(QuotaScopes.Money);
             throw new InvalidOperationException("boom");
         });
-        var scheduler = new JobScheduler(runner, env.Store, new UnusedRepair(), guard, new StubPolicy(),
+        var scheduler = Build.JobScheduler(runner, env.Store, new UnusedRepair(), guard, new StubPolicy(),
             options: Options.Create(new CapatazOptions()), reservations: reservations);
 
         var result = await scheduler.RunAsync("j1", new Plan([S("A", "dsh")]), Job("dsh"), 60, CancellationToken.None)
@@ -291,7 +292,7 @@ public class BudgetReservationTests
             await Task.Delay(Timeout.Infinite, cts.Token);
             return Ok(request);
         });
-        var scheduler = new JobScheduler(runner, env.Store, new UnusedRepair(), guard, new StubPolicy(),
+        var scheduler = Build.JobScheduler(runner, env.Store, new UnusedRepair(), guard, new StubPolicy(),
             options: Options.Create(new CapatazOptions()), reservations: reservations);
 
         var run = scheduler.RunAsync("j1", new Plan([S("A", "dsh")]), Job("dsh"), 60, cts.Token);

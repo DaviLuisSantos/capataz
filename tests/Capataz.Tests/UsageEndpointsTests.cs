@@ -96,7 +96,7 @@ public class UsageEndpointsTests
         var stuck = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var host = new Host(configureServices: services =>
         {
-            services.AddSingleton(new ClaudeUsageReader(_ => stuck.Task, TimeProvider.System));
+            services.AddSingleton(Build.ClaudeUsageReader(_ => stuck.Task, TimeProvider.System));
             services.AddSingleton(new CodexUsageReader(_ => stuck.Task, TimeProvider.System));
         });
 

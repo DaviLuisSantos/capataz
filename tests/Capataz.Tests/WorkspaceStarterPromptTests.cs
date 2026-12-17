@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workspaces;
 using Microsoft.Data.Sqlite;
@@ -23,7 +24,7 @@ public sealed class WorkspaceStarterPromptTests : IDisposable
     {
         await using var db = new CapatazDbContext(Options);
         await db.Database.MigrateAsync();
-        return new SqliteWorkspaceStore(new InMemoryDbContextFactory(Options));
+        return Build.SqliteWorkspaceStore(new InMemoryDbContextFactory(Options));
     }
 
     [Fact]

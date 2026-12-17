@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -25,7 +26,7 @@ public class WorkspaceInstructionsSynthesizerTests
         var factory = new InMemoryDbContextFactory(options);
         await using var ctx = new CapatazDbContext(options);
         await ctx.Database.MigrateAsync();
-        var store = new SqliteWorkspaceStore(factory);
+        var store = Build.SqliteWorkspaceStore(factory);
         return (store, factory, tempFile);
     }
 
@@ -95,7 +96,7 @@ public class WorkspaceInstructionsSynthesizerTests
                     Exhausted: false);
             });
 
-            var synthesizer = new WorkspaceInstructionsSynthesizer(
+            var synthesizer = Build.WorkspaceInstructionsSynthesizer(
                 store, null!, null, options, time, openRouter: fakeClient);
 
             // Create workspace in suggest mode
@@ -150,7 +151,7 @@ public class WorkspaceInstructionsSynthesizerTests
                     Exhausted: false);
             });
 
-            var synthesizer = new WorkspaceInstructionsSynthesizer(
+            var synthesizer = Build.WorkspaceInstructionsSynthesizer(
                 store, null!, null, options, time, openRouter: fakeClient);
 
             // Create workspace in auto mode
@@ -266,7 +267,7 @@ public class WorkspaceInstructionsSynthesizerTests
                     Exhausted: false);
             });
 
-            var synthesizer = new WorkspaceInstructionsSynthesizer(
+            var synthesizer = Build.WorkspaceInstructionsSynthesizer(
                 store, null!, null, options, time, openRouter: fakeClient);
 
             var ws = await store.CreateAsync(new WorkspaceUpsert("Test Project")

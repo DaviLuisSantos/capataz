@@ -57,7 +57,7 @@ public sealed class ToolCallFlowTests
     }
 
     private static TaskOrchestrator Orchestrator(CoreHarness h, IWorker worker, ToolCallRecorder recorder) =>
-        new(h.Store, h.Hub, new WorkerRegistry([worker]), h.Worktrees, new Verifier(h.Worktrees), h.Paths,
+        Build.TaskOrchestrator(h.Store, h.Hub, new WorkerRegistry([worker]), h.Worktrees, new Verifier(h.Worktrees), h.Paths,
             TimeProvider.System, NullLogger<TaskOrchestrator>.Instance, recorder: recorder);
 
     private static async Task<string> CreateTaskAsync(CoreHarness h, TempGitRepo repo, string jobId, string subtaskId, string worker)
@@ -74,7 +74,7 @@ public sealed class ToolCallFlowTests
     {
         await using var h = await CoreHarness.CreateAsync();
         using var repo = await TempGitRepo.CreateAsync();
-        var recorder = new ToolCallRecorder(h.Paths, TimeProvider.System, NullLogger<ToolCallRecorder>.Instance, h.Hub);
+        var recorder = Build.ToolCallRecorder(h.Paths, TimeProvider.System, NullLogger<ToolCallRecorder>.Instance, h.Hub);
         var worker = new ScriptedWorker([Start("c1", "a.cs"), End("c1"), Start("c2", "b.cs")]);
         var jobId = Guid.NewGuid().ToString("N");
         var id = await CreateTaskAsync(h, repo, jobId, "s1", worker.Name);
@@ -107,7 +107,7 @@ public sealed class ToolCallFlowTests
     {
         await using var h = await CoreHarness.CreateAsync();
         using var repo = await TempGitRepo.CreateAsync();
-        var recorder = new ToolCallRecorder(h.Paths, TimeProvider.System, NullLogger<ToolCallRecorder>.Instance, h.Hub);
+        var recorder = Build.ToolCallRecorder(h.Paths, TimeProvider.System, NullLogger<ToolCallRecorder>.Instance, h.Hub);
         var worker = new ScriptedWorker([Start("c1", "a.cs")], hang: true);
         var jobId = Guid.NewGuid().ToString("N");
         var id = await CreateTaskAsync(h, repo, jobId, "s1", worker.Name);
@@ -128,10 +128,10 @@ public sealed class ToolCallFlowTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
-        var recorder = new ToolCallRecorder(h.Paths, TimeProvider.System, NullLogger<ToolCallRecorder>.Instance, h.Hub);
+        var recorder = Build.ToolCallRecorder(h.Paths, TimeProvider.System, NullLogger<ToolCallRecorder>.Instance, h.Hub);
         var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { PlanOnly = true });
         var options = Options.Create(h.Options);
-        var runner = new JobRunner(
+        var runner = Build.JobRunner(
             new LinesLead(Start("l1", "README.md"), End("l1"), Start("l2", "src/B.cs")),
             h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),

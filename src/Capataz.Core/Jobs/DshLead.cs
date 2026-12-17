@@ -40,7 +40,7 @@ public sealed class DshLead(DshLeadOptions options, TimeProvider? time = null) :
         var patchPath = Path.Combine(Path.GetTempPath(), $"capataz-lead-dsh-{Guid.NewGuid():N}.yml");
         try
         {
-            await File.WriteAllTextAsync(patchPath, PatchYaml(model), ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(patchPath, DshWorker.PatchYaml(model), ct).ConfigureAwait(false);
             var repo = RealPath.Resolve(request.RepoPath);
             var spec = new ProcessSpec
             {
@@ -97,9 +97,6 @@ public sealed class DshLead(DshLeadOptions options, TimeProvider? time = null) :
             try { File.Delete(patchPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
-
-    internal static string PatchYaml(string model) =>
-        "- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: " + model + "\n";
 
     internal static string BuildPrompt(LeadRequest request)
     {

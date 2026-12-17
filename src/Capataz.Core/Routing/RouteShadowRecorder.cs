@@ -4,7 +4,9 @@ using Microsoft.Extensions.Logging;
 
 namespace Capataz.Core.Routing;
 
-public sealed class EventStoreRouteShadowSink(IEventStore store, ILogger<EventStoreRouteShadowSink>? logger = null) : IRouteShadowSink
+public sealed class EventStoreRouteShadowSink(
+    IEventStore store,
+    ILogger<EventStoreRouteShadowSink> logger) : IRouteShadowSink
 {
     public const string StreamId = "routing-shadow";
     public const string EventType = "RouteShadowComparison";

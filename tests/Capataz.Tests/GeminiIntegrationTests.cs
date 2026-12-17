@@ -81,7 +81,7 @@ public sealed class GeminiIntegrationTests
         }
     }
 
-    private static WorkerCatalog Catalog(IBudgetGuard? budget = null) => new(
+    private static WorkerCatalog Catalog(IBudgetGuard? budget = null) => Build.WorkerCatalog(
         new WorkerRegistry(new[] { "dsh", "codex", "claude" }.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n }))),
         Options.Create(new CapatazOptions()), null, budget);
 
@@ -99,7 +99,7 @@ public sealed class GeminiIntegrationTests
             body = await req.Content!.ReadAsStringAsync(ct);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
         });
-        var client = new GeminiClient(
+        var client = Build.GeminiClient(
             Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } }),
             new HttpClient(handler), TimeProvider.System, _ => "key");
 
@@ -175,7 +175,7 @@ public sealed class GeminiIntegrationTests
                 Model = "gemini-4-hydrogen",
             },
         });
-        var client = new GeminiClient(
+        var client = Build.GeminiClient(
             opts,
             new HttpClient(handler),
             TimeProvider.System,
@@ -218,7 +218,7 @@ public sealed class GeminiIntegrationTests
     [Fact]
     public async Task GeminiClient_returns_errors_gracefully_without_throwing()
     {
-        var disabledClient = new GeminiClient(
+        var disabledClient = Build.GeminiClient(
             Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = false } }),
             new HttpClient(new StubHttpMessageHandler((_, _) => throw new InvalidOperationException("should not send"))),
             environment: _ => "secret");
@@ -227,7 +227,7 @@ public sealed class GeminiIntegrationTests
         Assert.Contains("not enabled", disabledResp.Error);
 
         var enabledOpts = Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } });
-        var noKeyClient = new GeminiClient(
+        var noKeyClient = Build.GeminiClient(
             enabledOpts,
             new HttpClient(new StubHttpMessageHandler((_, _) => throw new InvalidOperationException("should not send"))),
             environment: _ => null);
@@ -240,7 +240,7 @@ public sealed class GeminiIntegrationTests
             {
                 Content = new StringContent("{\"error\":{\"message\":\"API key not valid\"}}", Encoding.UTF8, "application/json"),
             }));
-        var httpErrResp = await new GeminiClient(enabledOpts, new HttpClient(httpErrHandler), environment: _ => "bad")
+        var httpErrResp = await Build.GeminiClient(enabledOpts, new HttpClient(httpErrHandler), environment: _ => "bad")
             .GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None);
         Assert.Null(httpErrResp.Content);
         Assert.Contains("401", httpErrResp.Error);
@@ -396,7 +396,7 @@ public sealed class GeminiIntegrationTests
         h.Options.Lead.ReusePlans = false;
         h.Options.Lead.Provider = "gemini";
         h.Options.Lead.Fallback = "openrouter";
-        var health = new WorkerHealthTracker(Options.Create(h.Options));
+        var health = Build.WorkerHealthTracker(Options.Create(h.Options));
         var gemini = new RecordingLead("gemini", _ => new LeadResult(
             null, "gemini HTTP 429: quota exceeded (requests per day)", new LeadUsage(null, 0m, 5, "gemini-4-hydrogen", false, null, "gemini"),
             ModelOnly: true));
@@ -406,7 +406,7 @@ public sealed class GeminiIntegrationTests
 
         var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { PlanOnly = true });
         var options = Options.Create(h.Options);
-        var runner = new JobRunner(
+        var runner = Build.JobRunner(
             gemini, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
@@ -475,7 +475,7 @@ public sealed class GeminiIntegrationTests
             },
         };
         var budget = new CountingBudget();
-        var policy = new ModelPolicy(options: Options.Create(opts), budget: budget);
+        var policy = Build.ModelPolicy(options: Options.Create(opts), budget: budget);
 
         var attempt1 = await policy.ChooseAsync(
             new PolicyRequest(CallRole.Lead, "j1", null, 1, 0, "gemini", null, null, ["codex"], false, RouteReasons.Plan),
@@ -529,7 +529,7 @@ public sealed class GeminiIntegrationTests
             },
         };
 
-        var primaryRouter = new ClaudeRouter(
+        var primaryRouter = Build.ClaudeRouter(
             new RouterOptions { Provider = "gemini", Executable = "missing-claude" },
             Catalog(budget), budget, gemini: gemini);
         var decision1 = await primaryRouter.DecideAsync(
@@ -541,7 +541,7 @@ public sealed class GeminiIntegrationTests
         Assert.Equal(0.000319m, decision1.Usage?.CostUsd);
         Assert.Equal("gemini", decision1.Usage?.Provider);
 
-        var fallbackRouter = new ClaudeRouter(
+        var fallbackRouter = Build.ClaudeRouter(
             new RouterOptions { Provider = "claude", Fallback = "gemini" },
             Catalog(budget), budget, gemini: gemini);
         var decision2 = await fallbackRouter.DecideAsync(
@@ -578,7 +578,7 @@ public sealed class GeminiIntegrationTests
             },
         };
 
-        var critic = new DiffCritic(Options.Create(opts), gemini: gemini);
+        var critic = Build.DiffCritic(Options.Create(opts), gemini: gemini);
         var review = await critic.ReviewAsync(
             new CriticRequest("/repo", "Fix bug", "diff --git a/a.cs b/a.cs\n+x\n", "codex"), CancellationToken.None);
 
@@ -589,7 +589,7 @@ public sealed class GeminiIntegrationTests
         Assert.Equal(600, review.Tokens?.InputTokens);
 
         // When Gemini is unavailable and fallback executable is also missing, critic skips cleanly (returns null).
-        var unavailableCritic = new DiffCritic(
+        var unavailableCritic = Build.DiffCritic(
             Options.Create(new CapatazOptions
             {
                 Gemini = new GeminiOptions { Enabled = true },
@@ -615,11 +615,11 @@ public sealed class GeminiIntegrationTests
             [new("c1", "codex", "D1"), new("c2", "claude", "D2"), new("c3", "dsh", "D3")],
             ["codex", "claude", "dsh"]);
 
-        var disabled = new RaceTieJudge(Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = false } }), Runner);
+        var disabled = Build.RaceTieJudge(Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = false } }), Runner);
         Assert.Null(await disabled.PickAsync(request, CancellationToken.None));
         Assert.Empty(seenProviders);
 
-        var enabled = new RaceTieJudge(Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } }), Runner);
+        var enabled = Build.RaceTieJudge(Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } }), Runner);
         var verdict = await enabled.PickAsync(request, CancellationToken.None);
 
         Assert.NotNull(verdict);
@@ -687,7 +687,7 @@ public sealed class GeminiIntegrationTests
         h.Options.Lead.Fallback = "codex";
 
         var unavailableGeminiLead = new GeminiLead(
-            new GeminiClient(Options.Create(h.Options), environment: _ => null),
+            Build.GeminiClient(Options.Create(h.Options), environment: _ => null),
             Options.Create(h.Options));
         var fallbackCodexLead = new RecordingLead("codex", _ =>
             new LeadResult(new Plan([new Subtask("main", "T", "D", ["a.txt"], [], "ok", "fake")]),
@@ -695,7 +695,7 @@ public sealed class GeminiIntegrationTests
 
         var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { PlanOnly = true });
         var options = Options.Create(h.Options);
-        var runner = new JobRunner(
+        var runner = Build.JobRunner(
             unavailableGeminiLead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),

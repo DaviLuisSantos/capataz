@@ -16,7 +16,7 @@ public class FreeQuotaTrackerTests
     {
         var options = new CapatazOptions();
         configure?.Invoke(options);
-        return new FreeQuotaTracker(Options.Create(options), store, time);
+        return Build.FreeQuotaTracker(Options.Create(options), store, time);
     }
 
     [Fact]

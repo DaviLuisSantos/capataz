@@ -36,7 +36,10 @@ public sealed class JobSummaryCache : IDisposable
     private readonly SemaphoreSlim _loadGate = new(1, 1);
     private volatile bool _loaded;
 
-    public JobSummaryCache(IEventStore store, TaskEventHub hub, TimeProvider? time = null)
+    public JobSummaryCache(
+        IEventStore store,
+        TaskEventHub hub,
+        TimeProvider time)
     {
         _store = store;
         _time = time ?? TimeProvider.System;

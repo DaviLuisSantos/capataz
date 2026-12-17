@@ -53,7 +53,7 @@ public class ClaudeLeadTests
         LeadResult result;
         try
         {
-            var lead = new ClaudeLead(new LeadOptions { Executable = exe, Lean = lean, Model = "m-test", TimeoutSeconds = 30 });
+            var lead = Build.ClaudeLead(new LeadOptions { Executable = exe, Lean = lean, Model = "m-test", TimeoutSeconds = 30 });
             result = await lead.PlanAsync(Request(repo, "cycle A -> B"), CancellationToken.None);
         }
         finally
@@ -94,7 +94,7 @@ public class ClaudeLeadTests
     {
         using var dir = new TempDir("capataz-lead");
         var exe = await WriteFake(dir, Envelope("\"structured_output\":" + PlanJson));
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, Model = "sonnet", MaxTurns = 0, Effort = null, TimeoutSeconds = 30 });
+        var lead = Build.ClaudeLead(new LeadOptions { Executable = exe, Model = "sonnet", MaxTurns = 0, Effort = null, TimeoutSeconds = 30 });
         var result = await lead.PlanAsync(Request(dir.Path) with { Model = "opus" }, CancellationToken.None);
 
         Assert.Null(result.Error);
@@ -118,7 +118,7 @@ public class ClaudeLeadTests
             Executable = exe, TimeoutSeconds = 30,
             MaxBudgetUsd = budget is null ? null : decimal.Parse(budget, System.Globalization.CultureInfo.InvariantCulture),
         };
-        await new ClaudeLead(options).PlanAsync(Request(dir.Path), CancellationToken.None);
+        await Build.ClaudeLead(options).PlanAsync(Request(dir.Path), CancellationToken.None);
 
         var args = File.ReadAllText(Path.Combine(dir.Path, "args.txt"));
         if (expected is null) Assert.DoesNotContain("--max-budget-usd", args);
@@ -146,7 +146,7 @@ public class ClaudeLeadTests
     {
         using var dir = new TempDir("capataz-lead");
         var exe = await WriteFake(dir, Envelope("\"structured_output\":" + PlanJson));
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, Model = "claude-sonnet-5-5", TimeoutSeconds = 30 });
+        var lead = Build.ClaudeLead(new LeadOptions { Executable = exe, Model = "claude-sonnet-5-5", TimeoutSeconds = 30 });
         var result = await lead.PlanAsync(Request(dir.Path), CancellationToken.None);
 
         Assert.Null(result.Error);
@@ -183,7 +183,7 @@ public class ClaudeLeadTests
             "\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":300,\"cache_read_input_tokens\":1000,\"output_tokens\":50," +
             "\"cache_creation\":{\"ephemeral_5m_input_tokens\":100,\"ephemeral_1h_input_tokens\":200}}}";
         var r = ClaudeLead.Parse(output, 0, "", 10, false);
-        Assert.Equal(new Core.Workers.TokenUsage(1310, 1000, 300, 50, 0, 100, 200), r.Usage.Tokens);
+        Assert.Equal(new TokenUsage(1310, 1000, 300, 50, 0, 100, 200), r.Usage.Tokens);
     }
 
     [Fact]
@@ -251,14 +251,14 @@ public class ClaudeLeadTests
     {
         using var dir = new TempDir("capataz-lead");
         var exe = await WriteFake(dir, Envelope("\"structured_output\":" + PlanJson));
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, TimeoutSeconds = 30 });
+        var lead = Build.ClaudeLead(new LeadOptions { Executable = exe, TimeoutSeconds = 30 });
         var result = await lead.PlanAsync(Request(dir.Path), CancellationToken.None);
 
         Assert.Null(result.Error);
         Assert.Equal(0.25m, result.Usage.CostUsd);
         Assert.Equal("claude-test", result.Usage.Model);
         Assert.Equal(1234, result.Usage.DurationMs);
-        Assert.Equal(new Core.Workers.TokenUsage(1110, 1000, 100, 50, 0), result.Usage.Tokens);
+        Assert.Equal(new TokenUsage(1110, 1000, 100, 50, 0), result.Usage.Tokens);
     }
 
     [Fact]
@@ -268,15 +268,15 @@ public class ClaudeLeadTests
         using var dir = new TempDir("capataz-lead");
         var stream = string.Join('\n', RateLimitLine(0.30, 0.05), RateLimitLine(0.33, 0.06), Envelope("\"structured_output\":" + PlanJson)) + "\n";
         var exe = await WriteFake(dir, stream);
-        var telemetry = new Capataz.Core.Budget.RateLimitTelemetry();
+        var telemetry = new RateLimitTelemetry();
         var before = DateTimeOffset.UtcNow.AddMinutes(-2);
-        telemetry.Report(new Capataz.Core.Budget.RateLimitSnapshot("claude", 0.28, 0.04, null, null, before));
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, TimeoutSeconds = 30 }, telemetry);
+        telemetry.Report(new RateLimitSnapshot("claude", 0.28, 0.04, null, null, before));
+        var lead = Build.ClaudeLead(new LeadOptions { Executable = exe, TimeoutSeconds = 30 }, telemetry);
 
         var result = await lead.PlanAsync(Request(dir.Path), CancellationToken.None);
 
         Assert.Null(result.Error);
-        var q = Assert.IsType<Capataz.Core.Budget.QuotaDelta>(result.Usage.Quota);
+        var q = Assert.IsType<QuotaDelta>(result.Usage.Quota);
         Assert.Equal(("claude", 0.28, 0.33, 0.04, 0.06, before), (q.Source, q.FiveHourBefore, q.FiveHourAfter, q.SevenDayBefore, q.SevenDayAfter, q.BeforeAt));
         Assert.Equal(0.33, telemetry.Latest("claude")?.FiveHourUtilization);
 
@@ -296,7 +296,7 @@ public class ClaudeLeadTests
         using var dir = new TempDir("capataz-lead");
         var fenced = "```json\n" + PlanJson + "\n```";
         var exe = await WriteFake(dir, Envelope("\"result\":" + System.Text.Json.JsonSerializer.Serialize(fenced)));
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, TimeoutSeconds = 30 });
+        var lead = Build.ClaudeLead(new LeadOptions { Executable = exe, TimeoutSeconds = 30 });
         var result = await lead.PlanAsync(Request(dir.Path), CancellationToken.None);
 
         Assert.Null(result.Error);
@@ -337,7 +337,7 @@ public class ClaudeLeadTests
         Assert.Equal(0.4947286m, r.Usage.CostUsd);
         Assert.Equal("claude-opus-5-5", r.Usage.Model);
         var tokens = r.Usage.Tokens!;
-        Assert.Equal(new Core.Workers.TokenUsage(6 + 54658 + 103003, 103003, 54658, 1842, 0),
+        Assert.Equal(new TokenUsage(6 + 54658 + 103003, 103003, 54658, 1842, 0),
             tokens with { CacheWrite5mInputTokens = null, CacheWrite1hInputTokens = null });
         // The real output carries the 5m/1h split of the cache write; the two parts add up to it.
         if (tokens.CacheWrite5mInputTokens is { } w5 && tokens.CacheWrite1hInputTokens is { } w1)

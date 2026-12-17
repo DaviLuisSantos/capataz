@@ -1,6 +1,5 @@
-using Capataz.Core.Workers;
 
-namespace Capataz.Core.Jobs;
+namespace Capataz.Core.Workers;
 
 /// <summary>Whether a worker's context window holds a job's prompt with room left for the answer.</summary>
 public static class ContextFit

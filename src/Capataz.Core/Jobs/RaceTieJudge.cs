@@ -49,14 +49,17 @@ public sealed class RaceTieJudge : IRaceTieJudge
     private readonly ReadOnlyJsonRunner _run;
     private readonly ILogger? _logger;
 
-    public RaceTieJudge(IOptions<CapatazOptions> options, ReadOnlyJsonRunner run, ILogger<RaceTieJudge>? logger = null)
+    public RaceTieJudge(
+        IOptions<CapatazOptions> options,
+        ReadOnlyJsonRunner run,
+        ILogger<RaceTieJudge> logger)
     {
         _options = options;
         _run = run;
         _logger = logger;
     }
 
-    public RaceTieJudge(IOptions<CapatazOptions> options, DiffCritic critic, ILogger<RaceTieJudge>? logger = null)
+    public RaceTieJudge(IOptions<CapatazOptions> options, DiffCritic critic, ILogger<RaceTieJudge> logger)
         : this(options, critic.RunReadOnlyAsync, logger)
     {
     }

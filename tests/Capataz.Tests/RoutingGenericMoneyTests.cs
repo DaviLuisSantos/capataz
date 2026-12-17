@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Routing;
@@ -37,7 +38,7 @@ public class RoutingGenericMoneyTests
         var options = new CapatazOptions();
         options.Budget.MonthlyMoneyUsd = 100m;
         var catalog = new Catalog([WorkerDefaults.Resolve("dsh", options), WorkerDefaults.Resolve("claude", options)]);
-        var selector = new UnifiedRouteSelector(catalog, Options.Create(options), budget: new Budget(spent));
+        var selector = Build.UnifiedRouteSelector(catalog, Options.Create(options), budget: new Budget(spent));
         return (options, selector);
     }
 
