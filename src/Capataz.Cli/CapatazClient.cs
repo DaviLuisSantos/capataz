@@ -320,11 +320,21 @@ public sealed class CapatazClient : IDisposable
         SendAsync<StatsReport>(HttpMethod.Get, PeriodUrl("stats", from, to), null, ct);
 
     /// <summary>Raw JSON of GET /stats/errors?days=N: failed jobs of the last days grouped by cause.</summary>
-    public Task<JsonElement> GetErrorsJsonAsync(int days, CancellationToken ct) =>
-        SendAsync<JsonElement>(HttpMethod.Get, $"stats/errors?days={days}", null, ct);
+    public Task<JsonElement> GetErrorsJsonAsync(int days, string? worker = null, string? origin = null, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Get, BuildErrorsUrl(days, worker, origin), null, ct);
 
-    public Task<ErrorStats> GetErrorsAsync(int days, CancellationToken ct) =>
-        SendAsync<ErrorStats>(HttpMethod.Get, $"stats/errors?days={days}", null, ct);
+    public Task<ErrorStats> GetErrorsAsync(int days, string? worker = null, string? origin = null, CancellationToken ct = default) =>
+        SendAsync<ErrorStats>(HttpMethod.Get, BuildErrorsUrl(days, worker, origin), null, ct);
+
+    private static string BuildErrorsUrl(int days, string? worker, string? origin)
+    {
+        var query = new List<string> { $"days={days}" };
+        if (!string.IsNullOrWhiteSpace(worker))
+            query.Add("worker=" + Uri.EscapeDataString(worker));
+        if (!string.IsNullOrWhiteSpace(origin))
+            query.Add("origin=" + Uri.EscapeDataString(origin));
+        return "stats/errors?" + string.Join('&', query);
+    }
 
     public Task<PairedSet> GetPairedCandidatesAsync(string name, CancellationToken ct) =>
         SendAsync<PairedSet>(HttpMethod.Get, $"paired/candidates?name={Uri.EscapeDataString(name)}", null, ct);

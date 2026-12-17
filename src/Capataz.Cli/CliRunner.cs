@@ -966,8 +966,8 @@ public sealed class CliRunner(
     }
 
     /// <summary>
-    /// <c>capataz errors [--since &lt;N&gt;d]</c>: failures of the last N days (default 7), grouped by category,
-    /// with their examples.
+    /// <c>capataz errors [--since &lt;N&gt;d] [--worker &lt;name>] [--origin &lt;source>]</c>: failures of the last N days (default 7), grouped by category,
+    /// with their examples. Optional filters by worker name and origin source.
     /// </summary>
     private async Task<int> ErrorsAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
@@ -975,7 +975,10 @@ public sealed class CliRunner(
         if (args.Get("since") is { } since && !TryParseDays(since, out days))
             return Usage($"Invalid --since '{since}' (use <N>d, e.g. 7d).");
 
-        var report = await client.GetErrorsAsync(days, ct).ConfigureAwait(false);
+        var worker = args.Get("worker");
+        var origin = args.Get("origin");
+
+        var report = await client.GetErrorsAsync(days, worker, origin, ct).ConfigureAwait(false);
         if (report.Total == 0)
         {
             stdout.WriteLine($"Nenhuma falha nos ultimos {report.Days} dias");
@@ -1379,7 +1382,7 @@ public sealed class CliRunner(
     private async Task<int> ConfigAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count == 0 || args.Positionals[0] != "show")
-            return Usage("Usage: capataz config show [prefix] [--origin] [--json]");
+            return Usage("Usage: capataz config show [prefix] [--show-origin] [--json]");
         var json = await client.GetEffectiveConfigJsonAsync(ct).ConfigureAwait(false);
         if (args.Has("json"))
         {
@@ -1387,7 +1390,7 @@ public sealed class CliRunner(
             return 0;
         }
         var prefix = args.Positionals.Count > 1 ? args.Positionals[1] : null;
-        ConfigShow.Write(stdout, json, prefix, args.Has("origin"));
+        ConfigShow.Write(stdout, json, prefix, args.Has("show-origin"));
         return 0;
     }
 

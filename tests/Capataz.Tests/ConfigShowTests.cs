@@ -38,9 +38,9 @@ public class ConfigShowTests
     [Fact]
     public void Parses_config_show_flags()
     {
-        var a = CliArgs.Parse(["config", "show", "Router", "--origin", "--json"]);
+        var a = CliArgs.Parse(["config", "show", "Router", "--show-origin", "--json"]);
         Assert.Null(a.Error);
-        Assert.True(a.Has("origin"));
+        Assert.True(a.Has("show-origin"));
         Assert.True(a.Has("json"));
         Assert.Equal(["show", "Router"], a.Positionals);
     }
