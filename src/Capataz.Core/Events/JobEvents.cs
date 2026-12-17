@@ -95,7 +95,8 @@ public sealed record JobCreated(
     bool ExecutesPlan = false,
     string? WorkspaceId = null,
     bool Chat = false,
-    IReadOnlyList<string>? McpServers = null);
+    IReadOnlyList<string>? McpServers = null,
+    JobOrigin? Origin = null);
 
 public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
 

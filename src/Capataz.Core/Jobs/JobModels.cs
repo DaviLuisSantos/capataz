@@ -1,5 +1,10 @@
 namespace Capataz.Core.Jobs;
 
+public sealed record JobOrigin(
+    string Channel,
+    string? Client = null,
+    string? SessionId = null);
+
 public sealed record Subtask(
     string Id,
     string Title,
@@ -65,4 +70,6 @@ public sealed record CreateJobRequest(
     /// <summary>A chat without a repository: a continuation leaves the folder of its session, and a new session does not take the one of its workspace.</summary>
     bool? DetachRepo = null,
     /// <summary>A change that starts from the checkout also sees what is not committed there; merging it leaves those changes uncommitted.</summary>
-    bool? IncludeUncommitted = null);
+    bool? IncludeUncommitted = null,
+    /// <summary>Where the job came from: channel (api, mcp, cli), optional client name, optional session id.</summary>
+    JobOrigin? Origin = null);
