@@ -403,13 +403,27 @@ public class RouterTests
     [InlineData(0.8, true, "lead", 0.5)]
     public void The_lead_trial_draws_and_records_the_arm(double draw, bool plan, string arm, double propensity)
     {
-        var decision = new RouteDecision(false, "dsh", null, null, false, "r", ClaudeRouter.Source);
+        var decision = new RouteDecision(false, "dsh", null, null, false, "r", ClaudeRouter.Source, Complexity: Complexities.Simple);
         var options = new RouterOptions { PlanTrialRate = 0.5 };
 
         var routed = ClaudeRouter.WithPlanForCheapWorker(decision, options, Entry("dsh"), new FixedRandom(draw));
 
         Assert.Equal(plan, routed.Plan);
         Assert.Equal(new PlanTrial(arm, propensity), routed.PlanTrial);
+    }
+
+    [Theory]
+    [InlineData(Complexities.Moderate)]
+    [InlineData(Complexities.Complex)]
+    [InlineData(null)]
+    public void The_lead_trial_never_draws_for_work_that_is_not_known_to_be_simple(string? complexity)
+    {
+        var decision = new RouteDecision(false, "dsh", null, null, false, "r", ClaudeRouter.Source, Complexity: complexity);
+        var options = new RouterOptions { PlanTrialRate = 1 };
+
+        var routed = ClaudeRouter.WithPlanForCheapWorker(decision, options, Entry("dsh"), new FixedRandom(0));
+
+        Assert.True(routed is { Plan: true, PlanTrial: null });
     }
 
     [Fact]
