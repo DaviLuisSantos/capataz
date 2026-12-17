@@ -156,8 +156,8 @@ public static class StatsEndpoints
     }
 
     private static async Task<IResult> GetErrorStatsAsync(
-        int? days, IEventStore store, TimeProvider time, CancellationToken ct) =>
-        Results.Ok(await BuildErrorStatsAsync(store, time.GetUtcNow(), days, ct).ConfigureAwait(false));
+        int? days, string? worker, string? origin, IEventStore store, TimeProvider time, CancellationToken ct) =>
+        Results.Ok(await BuildErrorStatsAsync(store, time.GetUtcNow(), days, ct, worker, origin).ConfigureAwait(false));
 
     /// <summary>
     /// Groups the job.failed events of the last <paramref name="days"/> days by category, newest examples first.
@@ -165,32 +165,83 @@ public static class StatsEndpoints
     /// category borrows the reason of the job's last task.failed event.
     /// </summary>
     public static async Task<ErrorStatsResponse> BuildErrorStatsAsync(
-        IEventStore store, DateTimeOffset now, int? days, CancellationToken ct = default)
+        IEventStore store, DateTimeOffset now, int? days, CancellationToken ct = default, string? worker = null, string? origin = null)
     {
         var window = Math.Clamp(days ?? 7, 1, 365);
         var events = await store.ReadByTypesAsync([JobEventTypes.JobFailed], now.AddDays(-window), now, ct)
             .ConfigureAwait(false);
 
-        var entries = new List<(long Id, FailureCategory Category, ErrorExample Example)>();
-        foreach (var e in events)
+        // Group by job id and keep only the newest job.failed event per job
+        var latestPerJob = events
+            .Where(e => e.JobId is not null)
+            .GroupBy(e => e.JobId!)
+            .Select(g => g.OrderByDescending(x => x.Id).First())
+            .ToList();
+
+        var entries = new List<(long Id, FailureCategory Category, ErrorExample Example, string JobId)>();
+        foreach (var e in latestPerJob)
         {
             var jobFailed = e.GetPayload<JobFailed>();
             var reason = jobFailed.Reason;
             var category = jobFailed.Category;
-            var jobId = e.JobId ?? e.TaskId;
+            var jobId = e.JobId!;
 
-            if (category == FailureCategory.Other
-                && reason.Contains(JobRunner.NeedsHuman, StringComparison.OrdinalIgnoreCase))
+            // Recompute category when stored category is Loop or Other
+            if (category == FailureCategory.Loop || category == FailureCategory.Other)
+            {
+                category = FailureCategoryClassifier.Classify(reason);
+            }
+
+            // For needs_human reason, use the newest task.failed event of the job whose reason does not contain needs_human
+            if (reason.Contains(JobRunner.NeedsHuman, StringComparison.OrdinalIgnoreCase))
             {
                 var jobEvents = await store.ReadJobAsync(jobId, ct: ct).ConfigureAwait(false);
-                if (jobEvents.LastOrDefault(x => x.Type == EventTypes.TaskFailed) is { } taskFailed)
+                var taskFailed = jobEvents
+                    .Where(x => x.Type == EventTypes.TaskFailed)
+                    .Select(x => x.GetPayload<TaskFailed>())
+                    .LastOrDefault(tf => !tf.Reason.Contains(JobRunner.NeedsHuman, StringComparison.OrdinalIgnoreCase));
+                if (taskFailed is not null)
                 {
-                    reason = taskFailed.GetPayload<TaskFailed>().Reason;
+                    reason = taskFailed.Reason;
                     category = FailureCategoryClassifier.Classify(reason);
                 }
             }
 
-            entries.Add((e.Id, category, new ErrorExample(jobId, e.OccurredAt, Cut(reason, 300))));
+            entries.Add((e.Id, category, new ErrorExample(jobId, e.OccurredAt, Cut(reason, 300)), jobId));
+        }
+
+        // Apply origin filter (case-insensitive match on JobState.Origin.Channel)
+        if (!string.IsNullOrWhiteSpace(origin))
+        {
+            var originLower = origin.Trim().ToLowerInvariant();
+            var filteredEntries = new List<(long Id, FailureCategory Category, ErrorExample Example, string JobId)>();
+            foreach (var entry in entries)
+            {
+                var jobEvents = await store.ReadJobAsync(entry.JobId, ct: ct).ConfigureAwait(false);
+                var jobState = JobProjection.Fold(jobEvents, now);
+                if (jobState.Origin?.Channel?.Equals(originLower, StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    filteredEntries.Add(entry);
+                }
+            }
+            entries = filteredEntries;
+        }
+
+        // Apply worker filter (case-insensitive match on any subtask worker)
+        if (!string.IsNullOrWhiteSpace(worker))
+        {
+            var workerLower = worker.Trim().ToLowerInvariant();
+            var filteredEntries = new List<(long Id, FailureCategory Category, ErrorExample Example, string JobId)>();
+            foreach (var entry in entries)
+            {
+                var jobEvents = await store.ReadJobAsync(entry.JobId, ct: ct).ConfigureAwait(false);
+                var jobState = JobProjection.Fold(jobEvents, now);
+                if (jobState.Subtasks.Any(s => s.Worker.Equals(workerLower, StringComparison.OrdinalIgnoreCase)))
+                {
+                    filteredEntries.Add(entry);
+                }
+            }
+            entries = filteredEntries;
         }
 
         var categories = entries
