@@ -18,6 +18,7 @@ public enum FailureCategory
     NoChanges,
     Timeout,
     Infra,
+    PlanRejected,
 }
 
 /// <summary>
@@ -151,6 +152,10 @@ public static partial class FailureCategoryClassifier
         if (PermissionPatterns.Any(p => lower.Contains(p, StringComparison.OrdinalIgnoreCase)))
             return FailureCategory.Permission;
 
+        // Timeout patterns (check before loop so "worker timed out" wins over "max_steps")
+        if (TimeoutPatterns.Any(p => lower.Contains(p, StringComparison.OrdinalIgnoreCase)))
+            return FailureCategory.Timeout;
+
         // Loop patterns
         if (LoopPatterns.Any(p => lower.Contains(p, StringComparison.OrdinalIgnoreCase)))
             return FailureCategory.Loop;
@@ -159,13 +164,13 @@ public static partial class FailureCategoryClassifier
         if (NoChangesPatterns.Any(p => lower.Contains(p, StringComparison.OrdinalIgnoreCase)))
             return FailureCategory.NoChanges;
 
-        // Timeout patterns
-        if (TimeoutPatterns.Any(p => lower.Contains(p, StringComparison.OrdinalIgnoreCase)))
-            return FailureCategory.Timeout;
-
         // Infra patterns
         if (InfraPatterns.Any(p => lower.Contains(p, StringComparison.OrdinalIgnoreCase)))
             return FailureCategory.Infra;
+
+        // "plan rejected" (case insensitive) only when no other category matched
+        if (lower.Contains("plan rejected"))
+            return FailureCategory.PlanRejected;
 
         return FailureCategory.Other;
     }
