@@ -203,6 +203,7 @@ public sealed class McpServer(
                 await client.SyncBaseAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), CapatazJson.Options),
             "capataz_ask_advisor" => await ToolAskAdvisorAsync(args, ct).ConfigureAwait(false),
             "capataz_workers" => (await client.GetWorkersAsync(ct).ConfigureAwait(false)).GetRawText(),
+            "capataz_errors" => (await client.GetErrorsAsync(OptionalInt(args, "days") ?? 7, ct).ConfigureAwait(false)).GetRawText(),
             "capataz_list_workspaces" => await ToolListWorkspacesAsync(args, ct).ConfigureAwait(false),
             "capataz_get_workspace" => await ToolGetWorkspaceAsync(args, ct).ConfigureAwait(false),
             "capataz_create_workspace" => await ToolCreateWorkspaceAsync(args, ct).ConfigureAwait(false),
@@ -500,6 +501,19 @@ public sealed class McpServer(
             name = "capataz_workers",
             description = "List registered Capataz workers and circuit-breaker health.",
             inputSchema = new { type = "object", properties = new Dictionary<string, object>() },
+        },
+        new
+        {
+            name = "capataz_errors",
+            description = "Failed Capataz jobs of the last days, grouped by cause, with examples.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new Dictionary<string, object>
+                {
+                    ["days"] = new { type = "integer", description = "How many days back to look (default 7)." },
+                },
+            },
         },
         new
         {

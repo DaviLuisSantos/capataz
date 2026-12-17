@@ -310,6 +310,10 @@ public sealed class CapatazClient : IDisposable
     public Task<StatsReport> GetStatsAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct) =>
         SendAsync<StatsReport>(HttpMethod.Get, PeriodUrl("stats", from, to), null, ct);
 
+    /// <summary>Raw JSON of GET /stats/errors?days=N: failed jobs of the last days grouped by cause.</summary>
+    public Task<JsonElement> GetErrorsAsync(int days, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Get, $"stats/errors?days={days}", null, ct);
+
     public Task<PairedSet> GetPairedCandidatesAsync(string name, CancellationToken ct) =>
         SendAsync<PairedSet>(HttpMethod.Get, $"paired/candidates?name={Uri.EscapeDataString(name)}", null, ct);
 
