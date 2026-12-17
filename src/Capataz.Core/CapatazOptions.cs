@@ -311,6 +311,12 @@ public sealed class McpServerConfig
     public string? Command { get; set; }
     public List<string>? Args { get; set; }
     public Dictionary<string, string>? Env { get; set; }
+
+    /// <summary>Tools that only read and run without asking. Every other tool asks the user first.</summary>
+    public List<string>? ReadTools { get; set; }
+
+    /// <summary>Every tool of this server runs without asking. Only for a server that cannot do harm.</summary>
+    public bool Trusted { get; set; }
 }
 
 /// <summary>One provider in the <c>Providers</c> catalog (unified model providers).</summary>

@@ -123,6 +123,16 @@ export interface JobSummary {
   behind?: RemoteBehind | null;
   /** The job.discarded event was recorded: the branches were deleted. */
   discarded?: boolean;
+  /** An MCP action waits for the user. */
+  waitingApproval?: boolean;
+}
+
+/** An MCP action that waits for the user; `input` is the whole input, as indented JSON. */
+export interface ApprovalRequested {
+  approvalId: string;
+  server: string;
+  tool: string;
+  input: string;
 }
 
 export interface TokenUsage {
@@ -234,6 +244,7 @@ export interface JobState extends JobSummary {
   reproTest?: boolean;
   routes?: JobRoute[];
   advice?: AdvisorSuggestion | null;
+  pendingApprovals?: ApprovalRequested[];
 }
 
 export interface ProjectGroup {

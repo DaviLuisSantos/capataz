@@ -184,3 +184,25 @@ error. Every field is optional, but at least one of `windows`, `balance` or `err
 ```
 
 A failed read keeps the previous windows and balance and shows the error.
+
+## MCP servers (`McpServers`)
+
+A chat, or a question about a folder, may use the servers of this catalog. Before a tool runs, Capataz asks you in the Web UI:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `ReadTools` | empty | Exact names of the tools that only read. They run without asking. Wildcards are ignored. |
+| `Trusted` | `false` | Every tool of the server runs without asking. Only for a server that cannot do harm. |
+
+```json
+"McpServers": {
+  "mail": { "Type": "http", "Url": "https://mail.example.com/mcp", "ReadTools": ["list_mail", "read_mail"] },
+  "docs": { "Type": "http", "Url": "https://docs.example.com/mcp", "Trusted": true }
+}
+```
+
+- A request without an answer in 10 minutes is refused. So is an input of more than 20,000 characters.
+- Only the `claude` worker can ask. `agy-*` and the workers of `AcpWorkers` receive trusted servers only; the others receive none.
+  The job records `mcp.skipped` when a server was left out.
+- A run that used MCP servers is never repeated by another worker, because it could do the same action twice.
+- The whole input of each request is kept in the job's history, in the local database.

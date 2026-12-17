@@ -46,7 +46,7 @@ export const summaryOf = (j: JobState): JobSummary => ({
   skipPlan: j.skipPlan, unverified: j.unverified, escalatedTo: j.escalatedTo, continuesFrom: j.continuesFrom,
   integrationBranch: j.integrationBranch, question: j.question, chat: j.chat, workspaceId: j.workspaceId, warning: j.warning,
   decision: j.decision, noChanges: j.noChanges, partial: j.partial, contextCut: j.contextCut, behind: j.behind, merged: j.merged,
-  discarded: j.discarded, deferred: j.deferred,
+  discarded: j.discarded, deferred: j.deferred, waitingApproval: j.waitingApproval,
 });
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {
@@ -67,7 +67,7 @@ export function attentionOf(
   isMergedFn: (id: string) => boolean,
   isDiscardedFn: (id: string) => boolean,
 ): AttentionKind {
-  if (!last.isTerminal) return 'running';
+  if (!last.isTerminal) return last.waitingApproval ? 'needs_attention' : 'running';
   if (last.status === 'planned' || (last.status === 'failed' && !last.escalatedTo) || !!last.partial || stepLimited(last.warning)) {
     return 'needs_attention';
   }
@@ -306,6 +306,10 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'plan.approved': return mk('plano', 'ok', 'plano aprovado — iniciando execução');
     case 'subtask.scheduled': return mk('fila', 'info', `${sub} em ${workerShort(p.worker)}`.trim());
     case 'subtask.skipped': return mk('ignorada', 'muted', `${sub}: ${p.reason}`.trim());
+    case 'approval.requested': return mk('aprovação', 'warn', `esperando você: ${p.tool} em ${p.server}`);
+    case 'approval.decided': return mk('aprovação', p.allowed ? 'ok' : 'bad', `${p.allowed ? 'aprovada' : 'recusada'}: ${p.tool} em ${p.server}`);
+    case 'mcp.skipped': return mk('mcp', 'warn',
+      `${workerShort(p.worker)} não sabe pedir aprovação e ficou sem: ${(p.servers || []).join(', ')}`);
     case 'subtask.steered': {
       const how = p.method === 'restart' ? 'worker reiniciado' : p.method === 'turn_interrupt' ? 'turno interrompido'
         : p.method === 'session_cancel' ? 'prompt cancelado' : String(p.method || '');

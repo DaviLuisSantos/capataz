@@ -57,6 +57,12 @@ public static class JobEventTypes
     public const string AdvisorAnswered = "advisor.answered";
     /// <summary>A person corrected a running worker without cancelling the job: see <see cref="Events.SubtaskSteered"/>.</summary>
     public const string SubtaskSteered = "subtask.steered";
+    /// <summary>An MCP tool call waits for the user: see <see cref="Events.ApprovalRequested"/>.</summary>
+    public const string ApprovalRequested = "approval.requested";
+    /// <summary>The user (or the time limit) answered: see <see cref="Events.ApprovalDecided"/>.</summary>
+    public const string ApprovalDecided = "approval.decided";
+    /// <summary>MCP servers left out of a run: see <see cref="Events.McpSkipped"/>.</summary>
+    public const string McpSkipped = "mcp.skipped";
 
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
@@ -352,3 +358,11 @@ public sealed record AdvisorAnswered(
 /// the worker (<see cref="Capataz.Core.Workers.SteerMethods"/>): turn_interrupt, session_cancel or restart.
 /// </summary>
 public sealed record SubtaskSteered(string SubtaskId, string TaskId, string Text, string Method);
+
+/// <summary>An MCP tool call that waits for the user. <paramref name="Input"/> is the whole input, as indented JSON.</summary>
+public sealed record ApprovalRequested(string ApprovalId, string Server, string Tool, string Input);
+
+public sealed record ApprovalDecided(string ApprovalId, string Server, string Tool, bool Allowed, string? Reason = null);
+
+/// <summary>The servers <paramref name="Worker"/> did not receive because it cannot ask the user before using them.</summary>
+public sealed record McpSkipped(string Worker, IReadOnlyList<string> Servers);
