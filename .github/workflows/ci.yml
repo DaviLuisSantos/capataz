@@ -23,6 +23,13 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      # Sem lock file, a chave vem dos arquivos que declaram pacotes; uma chave antiga ainda serve de base.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.*.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
       # Os testes criam repositórios e fazem commit; o runner não traz identidade.
       - name: Identidade do git
         run: |
