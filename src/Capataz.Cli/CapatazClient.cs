@@ -21,6 +21,15 @@ public sealed class ApiException(HttpStatusCode status, string message) : Except
 /// <summary>One server-sent event frame.</summary>
 public sealed record SseFrame(string? Id, string Event, JsonElement Data);
 
+/// <summary>GET /stats/errors: the failures of a period, grouped by category.</summary>
+public sealed record ErrorStats(int Days, int Total, IReadOnlyList<ErrorCategory> Categories);
+
+/// <summary>One failure category with its count and a few examples.</summary>
+public sealed record ErrorCategory(string Category, int Count, IReadOnlyList<ErrorExample> Examples);
+
+/// <summary>One example failure of a category.</summary>
+public sealed record ErrorExample(string JobId, DateTimeOffset At, string Reason);
+
 /// <summary>Minimal typed HTTP client for the Capataz API.</summary>
 public sealed class CapatazClient : IDisposable
 {
@@ -309,6 +318,9 @@ public sealed class CapatazClient : IDisposable
 
     public Task<StatsReport> GetStatsAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct) =>
         SendAsync<StatsReport>(HttpMethod.Get, PeriodUrl("stats", from, to), null, ct);
+
+    public Task<ErrorStats> GetErrorsAsync(int days, CancellationToken ct) =>
+        SendAsync<ErrorStats>(HttpMethod.Get, $"stats/errors?days={days}", null, ct);
 
     public Task<PairedSet> GetPairedCandidatesAsync(string name, CancellationToken ct) =>
         SendAsync<PairedSet>(HttpMethod.Get, $"paired/candidates?name={Uri.EscapeDataString(name)}", null, ct);
