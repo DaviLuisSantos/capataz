@@ -22,6 +22,7 @@ public sealed class JobEscalator(Lazy<JobService> service) : IJobEscalator
             EscalateOnFailure = false,
             EscalatedFrom = jobId,
             PriorFailure = failure,
+            Origin = job.Origin,
         };
         if (job.Decision is { } decision)
         {

@@ -111,7 +111,8 @@ public sealed class JobService(
         string? WorkspaceDefaultModel = null,
         bool WorkersFromWorkspaceDefault = false,
         bool FolderChanged = false,
-        bool FromCheckout = false);
+        bool FromCheckout = false,
+        JobOrigin? Origin = null);
 
     /// <summary>Validates, prepares and starts the job before returning (tests and git sync rely on it).</summary>
     public async Task<JobState> CreateAsync(CreateJobRequest request, CancellationToken ct = default)
@@ -139,6 +140,7 @@ public sealed class JobService(
                 // What was settled (inherited or not) stands in for the request until job.created carries it.
                 WorkspaceId = validated.WorkspaceId,
                 Chat = validated.Chat,
+                Origin = validated.Origin,
             }),
             new EventScope(jobId, null), ct).ConfigureAwait(false);
         if (request.Deferrable == true && admission is not null)
@@ -472,8 +474,12 @@ public sealed class JobService(
         if (errors.Count > 0)
             throw new JobValidationException(errors);
 
+        // Inherit origin from parent job for continuations if not explicitly provided.
+        // A request without origin is persisted as channel "api".
+        var origin = request.Origin ?? previous?.Origin ?? new JobOrigin("api");
+
         return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!, workspaceId, isChat,
-            workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault, switching || detaching, fromCheckout);
+            workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault, switching || detaching, fromCheckout, origin);
     }
 
     /// <summary>
@@ -520,7 +526,8 @@ public sealed class JobService(
                 ContinuesFrom: previous?.Id,
                 Question: true,
                 GitSync: sync.Operation,
-                McpServers: request.McpServers);
+                McpServers: request.McpServers,
+                Origin: validated.Origin);
         }
 
         // The rule advisor costs no call. In shadow it is only recorded; in hybrid it decides high-confidence prompts; when on, it takes the router's place.
@@ -866,7 +873,8 @@ public sealed class JobService(
             ExecutesPlan: executesPlan && !skipPlan,
             WorkspaceId: validated.WorkspaceId,
             Chat: chat,
-            McpServers: request.McpServers);
+            McpServers: request.McpServers,
+            Origin: validated.Origin);
     }
 
     /// <summary>
