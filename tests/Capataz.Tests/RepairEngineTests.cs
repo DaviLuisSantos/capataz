@@ -833,7 +833,7 @@ public class RepairEngineTests : IAsyncLifetime
             name = "dotnet.cmd";
             content =
                 "@echo off\r\n" +
-                "set LOG=%~1\r\n" +
+                "set LOG=%~2\r\n" +
                 "echo %* | findstr /c:\"--filter\" >nul\r\n" +
                 "if errorlevel 1 goto full\r\n" +
                 "echo fast>>\"%LOG%\"\r\n" +
@@ -847,7 +847,7 @@ public class RepairEngineTests : IAsyncLifetime
             name = "dotnet";
             content =
                 "#!/bin/sh\n" +
-                "log=\"$1\"\n" +
+                "log=\"$2\"\n" +
                 "case \"$*\" in\n" +
                 $"  *--filter*) echo fast >> \"$log\"; exit {fastExit} ;;\n" +
                 "  *) echo full >> \"$log\"; exit 0 ;;\n" +
