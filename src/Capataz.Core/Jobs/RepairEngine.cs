@@ -683,11 +683,36 @@ public sealed class RepairEngine(
                 overlay = report.Overlay(guardBase);
             }
 
+            ValueTask OnVerifyOutput(OutputLine line)
+            {
+                PublishOutput(request, taskId, EventTypes.VerifyOutput, line);
+                return ValueTask.CompletedTask;
+            }
+
+            var verifyTimeout = TimeSpan.FromSeconds(Math.Max(1, o.Repair.JobVerifyTimeoutSeconds));
+            // A failed test in the integration is first re-checked against only the tests that failed: a still-failing
+            // test ends the attempt without paying for the whole suite, and a pass still needs the complete command.
+            var fastCommand = o.Repair.FailFastRepair && request.Kind == RepairKind.IntegrationTest
+                ? TestImpact.NarrowToFailedTests(request.VerifyCommand, request.FailureOutputTail)
+                : null;
+            if (fastCommand is not null)
+            {
+                var fast = await verifier.VerifyAsync(
+                    request.RepoPath, commit, verifyPath, fastCommand, verifyTimeout,
+                    OnVerifyOutput, ct, overlay).ConfigureAwait(false);
+                if (fast.Cancelled)
+                    throw new OperationCanceledException(ct);
+                if (!fast.Passed)
+                {
+                    var fastOutput = fast.OutputTail.TakeLast(Math.Max(1, o.Repair.OutputTailLines)).ToArray();
+                    return new AttemptResult(null, tokens, cost, quota, fastOutput,
+                        fast.TimedOut ? "verification timed out" : $"verification failed (exit {fast.ExitCode})");
+                }
+            }
+
             var verification = await verifier.VerifyAsync(
-                request.RepoPath, commit, verifyPath, request.VerifyCommand,
-                TimeSpan.FromSeconds(Math.Max(1, o.Repair.JobVerifyTimeoutSeconds)),
-                line => { PublishOutput(request, taskId, EventTypes.VerifyOutput, line); return ValueTask.CompletedTask; },
-                ct, overlay).ConfigureAwait(false);
+                request.RepoPath, commit, verifyPath, request.VerifyCommand, verifyTimeout,
+                OnVerifyOutput, ct, overlay).ConfigureAwait(false);
             if (verification.Cancelled)
                 throw new OperationCanceledException(ct);
             var output = verification.OutputTail.TakeLast(Math.Max(1, o.Repair.OutputTailLines)).ToArray();
