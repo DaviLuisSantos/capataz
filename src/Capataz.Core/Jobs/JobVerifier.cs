@@ -48,25 +48,23 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
     }
 
     /// <param name="overlay">Existing tests to bring back from the base before the command runs (see <see cref="TestGuard"/>).</param>
-    /// <param name="baseCommit">Optional base commit to compute the diff and enable web-only optimization.</param>
+    /// <param name="baseCommit">Optional base commit to compute the diff and enable the docs-only, web-only and focused optimizations.</param>
     public async Task<VerificationResult> VerifyAsync(
         string jobId, string repoPath, string commit, string testCommand, CancellationToken ct, TestOverlay? overlay = null, string? baseCommit = null)
-    {
-        // Web-only and docs-only optimizations: when the command is "dotnet test", inspect the diff once.
-        var effectiveCommand = testCommand;
-        var docsOnly = false;
-        if (!string.IsNullOrWhiteSpace(baseCommit) && IsDotnetTestCommand(testCommand))
-        {
-            var changedFiles = await worktrees.ChangedFilesAsync(repoPath, baseCommit, commit, ct).ConfigureAwait(false);
-            if (IsDocsOnlyChange(changedFiles))
-                docsOnly = true;
-            else if (IsWebOnlyChange(changedFiles) && File.Exists(Path.Combine(repoPath, "src", "Capataz.Web", "package.json")))
-                effectiveCommand = "npm --prefix src/Capataz.Web run build";
-        }
+        => (await VerifyWithCommandAsync(jobId, repoPath, commit, testCommand, ct, overlay, baseCommit).ConfigureAwait(false)).Result;
 
-        var repair = options.Value.Repair;
+    /// <summary>
+    /// Same as <see cref="VerifyAsync"/>, also returning the command that was actually run (the focused command when the diff
+    /// narrowed it) so a caller can hand the same command to a repair.
+    /// </summary>
+    public async Task<(VerificationResult Result, string EffectiveCommand)> VerifyWithCommandAsync(
+        string jobId, string repoPath, string commit, string testCommand, CancellationToken ct, TestOverlay? overlay = null, string? baseCommit = null)
+    {
+        var (effectiveCommand, narrowed, docsOnly) = await ResolveCommandAsync(repoPath, commit, testCommand, baseCommit, overlay, ct).ConfigureAwait(false);
+
         var scope = new EventScope(jobId, null);
-        await store.AppendAsync(jobId, JobEventTypes.JobVerifyStarted, new JobVerifyStarted(effectiveCommand, commit), scope, CancellationToken.None)
+        var startedCommand = narrowed ?? effectiveCommand;
+        await store.AppendAsync(jobId, JobEventTypes.JobVerifyStarted, new JobVerifyStarted(startedCommand, commit), scope, CancellationToken.None)
             .ConfigureAwait(false);
 
         if (docsOnly)
@@ -75,22 +73,96 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
             await store.AppendAsync(jobId, JobEventTypes.JobVerifyFinished,
                 new JobVerifyFinished(true, 0, false, docsTail), scope, CancellationToken.None)
                 .ConfigureAwait(false);
-            return new VerificationResult(true, 0, false, false, TimeSpan.Zero, docsTail);
+            return (new VerificationResult(true, 0, false, false, TimeSpan.Zero, docsTail), effectiveCommand);
         }
 
         var verifyPath = paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}");
+        var (result, effective) = await RunFocusedAsync(repoPath, commit, verifyPath, effectiveCommand, narrowed, overlay, ct).ConfigureAwait(false);
+
+        await store.AppendAsync(jobId, JobEventTypes.JobVerifyFinished,
+            new JobVerifyFinished(result.Passed, result.ExitCode, result.TimedOut, result.OutputTail), scope, CancellationToken.None)
+            .ConfigureAwait(false);
+        return (result, effective);
+    }
+
+    /// <summary>
+    /// Resolves the command to run and the focused (narrowed) command for the diff: replaces dotnet test for web-only
+    /// changes, flags docs-only changes, and narrows to the changed (plus restored overlay) files when FocusedIntegration is on.
+    /// </summary>
+    private async Task<(string EffectiveCommand, string? Narrowed, bool DocsOnly)> ResolveCommandAsync(
+        string repoPath, string commit, string testCommand, string? baseCommit, TestOverlay? overlay, CancellationToken ct)
+    {
+        var effectiveCommand = testCommand;
+        var docsOnly = false;
+        var focused = options.Value.FocusedIntegration;
+        IReadOnlyList<string> changedFiles = [];
+        if (!string.IsNullOrWhiteSpace(baseCommit) && (IsDotnetTestCommand(testCommand) || focused))
+            changedFiles = await worktrees.ChangedFilesAsync(repoPath, baseCommit, commit, ct).ConfigureAwait(false);
+
+        if (IsDotnetTestCommand(testCommand))
+        {
+            if (IsDocsOnlyChange(changedFiles))
+                docsOnly = true;
+            else if (IsWebOnlyChange(changedFiles) && File.Exists(Path.Combine(repoPath, "src", "Capataz.Web", "package.json")))
+                effectiveCommand = "npm --prefix src/Capataz.Web run build";
+        }
+
+        string? narrowed = null;
+        if (focused && !docsOnly && changedFiles.Count > 0)
+        {
+            var impactFiles = changedFiles
+                .Concat(overlay?.RestorePaths ?? Array.Empty<string>())
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            narrowed = TestImpact.Narrow(effectiveCommand, impactFiles);
+        }
+        return (effectiveCommand, narrowed, docsOnly);
+    }
+
+    /// <summary>
+    /// Runs the command in the verify worktree, narrowing to <paramref name="narrowed"/> when present. A narrowed run that
+    /// passes without showing a test ran falls back to the full command or reports a clean compile, per options.
+    /// </summary>
+    private async Task<(VerificationResult Result, string EffectiveCommand)> RunFocusedAsync(
+        string repoPath, string commit, string verifyPath, string effectiveCommand, string? narrowed, TestOverlay? overlay, CancellationToken ct)
+    {
+        var repair = options.Value.Repair;
+        var commandToRun = narrowed ?? effectiveCommand;
+        var testsRan = false;
         var result = await verifier.VerifyAsync(
-            repoPath, commit, verifyPath, effectiveCommand,
+            repoPath, commit, verifyPath, commandToRun,
             TimeSpan.FromSeconds(repair.JobVerifyTimeoutSeconds),
-            _ => ValueTask.CompletedTask,
+            line =>
+            {
+                if (narrowed is not null && !testsRan && TestImpact.ShowsTestsRan(line.Text))
+                    testsRan = true;
+                return ValueTask.CompletedTask;
+            },
             ct, overlay).ConfigureAwait(false);
 
+        var effective = commandToRun;
+        string? note = null;
+        if (narrowed is not null && result.Passed && !testsRan)
+        {
+            if (options.Value.FocusedIntegrationFallbackToFull)
+            {
+                result = await verifier.VerifyAsync(
+                    repoPath, commit, verifyPath, effectiveCommand,
+                    TimeSpan.FromSeconds(repair.JobVerifyTimeoutSeconds),
+                    _ => ValueTask.CompletedTask,
+                    ct, overlay).ConfigureAwait(false);
+                effective = effectiveCommand;
+            }
+            else
+            {
+                note = "Focused integration: compiled cleanly (0 matching tests for diff).";
+            }
+        }
+
         var tail = repair.OutputTailLines > 0 ? result.OutputTail.TakeLast(repair.OutputTailLines).ToArray() : [];
-        result = result with { OutputTail = tail };
-        await store.AppendAsync(jobId, JobEventTypes.JobVerifyFinished,
-            new JobVerifyFinished(result.Passed, result.ExitCode, result.TimedOut, tail), scope, CancellationToken.None)
-            .ConfigureAwait(false);
-        return result;
+        if (note is not null)
+            tail = [.. tail, note];
+        return (result with { OutputTail = tail }, effective);
     }
 
     /// <summary>
@@ -142,31 +214,16 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
     }
 
     /// <summary>Same as <see cref="VerifyAsync"/>, in the worktree <c>job-{id8}-{slot}</c>, writing no event.</summary>
-    /// <param name="baseCommit">Optional base commit to compute the diff and enable web-only optimization.</param>
+    /// <param name="baseCommit">Optional base commit to compute the diff and enable the docs-only, web-only and focused optimizations.</param>
     public async Task<VerificationResult> VerifyQuietAsync(
         string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct, TestOverlay? overlay = null, string? baseCommit = null)
     {
-        var effectiveCommand = command;
-        if (!string.IsNullOrWhiteSpace(baseCommit) && IsDotnetTestCommand(command))
-        {
-            var changedFiles = await worktrees.ChangedFilesAsync(repoPath, baseCommit, commit, ct).ConfigureAwait(false);
-            if (IsDocsOnlyChange(changedFiles))
-                return new VerificationResult(true, 0, false, false, TimeSpan.Zero, ["Skipped test command: docs-only change."]);
-            if (IsWebOnlyChange(changedFiles) && File.Exists(Path.Combine(repoPath, "src", "Capataz.Web", "package.json")))
-            {
-                effectiveCommand = "npm --prefix src/Capataz.Web run build";
-            }
-        }
+        var (effectiveCommand, narrowed, docsOnly) = await ResolveCommandAsync(repoPath, commit, command, baseCommit, overlay, ct).ConfigureAwait(false);
+        if (docsOnly)
+            return new VerificationResult(true, 0, false, false, TimeSpan.Zero, ["Skipped test command: docs-only change."]);
 
-        var repair = options.Value.Repair;
         var verifyPath = paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}-{slot}");
-        var result = await verifier.VerifyAsync(
-            repoPath, commit, verifyPath, effectiveCommand,
-            TimeSpan.FromSeconds(repair.JobVerifyTimeoutSeconds),
-            _ => ValueTask.CompletedTask,
-            ct, overlay).ConfigureAwait(false);
-
-        var tail = repair.OutputTailLines > 0 ? result.OutputTail.TakeLast(repair.OutputTailLines).ToArray() : [];
-        return result with { OutputTail = tail };
+        var (result, _) = await RunFocusedAsync(repoPath, commit, verifyPath, effectiveCommand, narrowed, overlay, ct).ConfigureAwait(false);
+        return result;
     }
 }
