@@ -10,7 +10,7 @@ public sealed class CliArgs
         ["build"] = ["run", "chat"],
         ["workers"] = ["run", "chat"],
         ["base"] = ["run"],
-        ["worker"] = ["run"],
+        ["worker"] = ["run", "errors"],
         ["model"] = ["run"],
         ["race"] = ["run"],
         ["continue"] = ["run"],
@@ -18,7 +18,6 @@ public sealed class CliArgs
         ["from"] = ["stats"],
         ["to"] = ["stats"],
         ["since"] = ["errors"],
-        ["worker"] = ["errors"],
         ["origin"] = ["errors"],
         ["name"] = ["paired"],
         ["note"] = ["review"],
@@ -78,7 +77,7 @@ public sealed class CliArgs
         ["status"] = ["update"],
         ["rotate"] = ["remote"],
         ["tray"] = ["desktop"],
-        ["show-origin"] = ["config"],
+        ["origin"] = ["config"],
         ["json"] = ["config"],
         ["force"] = ["golden"],
         ["help"] = ["*"],
@@ -169,7 +168,10 @@ public sealed class CliArgs
                 name = name[..eq];
             }
 
-            if (Flags.TryGetValue(name, out var flagCommands))
+            var isFlag = Flags.TryGetValue(name, out var flagCommands);
+            var isValue = ValueOptions.TryGetValue(name, out var valueCommands);
+            // A name may be a boolean flag for one command and a value option for another (origin).
+            if (isFlag && (!isValue || Accepts(flagCommands!, first)))
             {
                 if (!Accepts(flagCommands, first))
                     return result.Fail($"Option '--{name}' does not apply to '{first}'.");
@@ -177,9 +179,9 @@ public sealed class CliArgs
                     return result.Fail($"Option '--{name}' takes no value.");
                 result._flags.Add(name);
             }
-            else if (ValueOptions.TryGetValue(name, out var valueCommands))
+            else if (isValue)
             {
-                if (!Accepts(valueCommands, first))
+                if (!Accepts(valueCommands!, first))
                     return result.Fail($"Option '--{name}' does not apply to '{first}'.");
                 if (inlineValue is null)
                 {
@@ -262,7 +264,7 @@ public sealed class CliArgs
           golden report              Approval of the last golden run against the previous one, task by task;
                                      exit 1 when it fell more than Golden:AlertDropPoints
           budget                     Show the monthly budget and Claude call limits
-          config show [prefix]       Effective configuration as key = value (--show-origin: layer of each value;
+          config show [prefix]       Effective configuration as key = value (--origin: layer of each value;
                                       --json: raw JSON); prefix filters keys (e.g. Router)
           doctor                     Check git, codex, dsh and claude
           version                    Print the version (also --version, -v)

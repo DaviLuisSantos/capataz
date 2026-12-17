@@ -1382,7 +1382,7 @@ public sealed class CliRunner(
     private async Task<int> ConfigAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count == 0 || args.Positionals[0] != "show")
-            return Usage("Usage: capataz config show [prefix] [--show-origin] [--json]");
+            return Usage("Usage: capataz config show [prefix] [--origin] [--json]");
         var json = await client.GetEffectiveConfigJsonAsync(ct).ConfigureAwait(false);
         if (args.Has("json"))
         {
@@ -1390,7 +1390,7 @@ public sealed class CliRunner(
             return 0;
         }
         var prefix = args.Positionals.Count > 1 ? args.Positionals[1] : null;
-        ConfigShow.Write(stdout, json, prefix, args.Has("show-origin"));
+        ConfigShow.Write(stdout, json, prefix, args.Has("origin"));
         return 0;
     }
 
