@@ -431,7 +431,9 @@ public sealed class ClaudeRouter(
             return decision;
 
         var rate = Math.Clamp(options.PlanTrialRate, 0, 1);
-        if (rng is null || rate <= 0)
+        // Only small work is drawn: a larger change run direct times out on a cheap worker and is planned anyway.
+        var small = decision.Complexity is Complexities.Trivial or Complexities.Simple;
+        if (rng is null || rate <= 0 || !small)
             return decision with { Plan = true };
         return rng.NextDouble() < rate
             ? decision with { PlanTrial = new PlanTrial(PlanTrial.Direct, rate) }

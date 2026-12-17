@@ -72,9 +72,8 @@ public sealed class RouteSignalsProvider(
                 try
                 {
                     var snap = freeQuota.GetSnapshot(provider);
-                    quotas.Add(new QuotaSignal(snap.Provider,
-                        snap.DailyExhausted ? 100.0 : snap.UsedPercent, "24h", snap.ResetsAt,
-                        Paced: snap.DailyExhausted ? 100.0 : snap.UsedPercent, UnderPace: false));
+                    var used = snap.DailyExhausted || AllFreeModelsBlocked(freeQuota, provider) ? 100.0 : snap.UsedPercent;
+                    quotas.Add(new QuotaSignal(snap.Provider, used, "24h", snap.ResetsAt, Paced: used, UnderPace: false));
                 }
                 catch (Exception) when (!ct.IsCancellationRequested)
                 {
@@ -84,6 +83,19 @@ public sealed class RouteSignalsProvider(
         }
 
         return new RouteSignals(quotas, runs, unknown);
+    }
+
+    /// <summary>
+    /// Gemini's free allowances are per model, so the provider can look nearly unused while every model the worker may
+    /// call is out. A block that ends within minutes (a per-minute limit) does not count.
+    /// </summary>
+    private bool AllFreeModelsBlocked(IFreeQuotaTracker tracker, string provider)
+    {
+        if (provider != "gemini" || !options.Gemini.FreeTierOnly)
+            return false;
+        var models = WorkerDefaults.Resolve(provider, options).Models;
+        var soon = (time ?? TimeProvider.System).GetUtcNow().AddMinutes(10);
+        return models.Count > 0 && models.All(m => tracker.CanAccept(provider, m) is { Allowed: false, RetryAt: { } at } && at > soon);
     }
 
     private static ClaudeUsageStatus? PeekOrNull(IUsageSource source)
