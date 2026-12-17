@@ -59,6 +59,7 @@ public class CliRestartTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Restart_waits_for_running_jobs_longer_than_the_switch_timeout_and_counts_them()
     {
         var since = DateTime.UtcNow;
@@ -136,6 +137,7 @@ public class CliRestartTests
     [InlineData("status", false)]
     [InlineData("doctor", true)]
     [InlineData("doctor", false)]
+    [Trait("Category", "Slow")]
     public async Task Status_and_doctor_say_when_a_config_edit_waits_for_a_restart(string command, bool pending)
     {
         HealthSequence(() => Health(10, pending: pending));

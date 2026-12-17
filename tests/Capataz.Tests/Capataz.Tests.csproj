@@ -7,6 +7,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!--
+      A plain "dotnet test" leaves the [Trait("Category", "Slow")] tests out. An explicit filter replaces this one, and
+      -p:AllTests=true runs everything (the release does).
+    -->
+    <VSTestTestCaseFilter Condition="'$(VSTestTestCaseFilter)' == '' and '$(AllTests)' != 'true'">Category!=Slow</VSTestTestCaseFilter>
   </PropertyGroup>
 
   <ItemGroup>

@@ -108,6 +108,7 @@ public class ClaudeLeadTests
     [InlineData("0.5", "--max-budget-usd 0.5")]
     [InlineData("0", null)]
     [InlineData(null, null)]
+    [Trait("Category", "Slow")]
     public async Task The_budget_cap_is_passed_only_when_positive(string? budget, string? expected)
     {
         using var dir = new TempDir("capataz-lead");
@@ -261,6 +262,7 @@ public class ClaudeLeadTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_lead_usage_carries_the_quota_delta_of_its_call()
     {
         using var dir = new TempDir("capataz-lead");

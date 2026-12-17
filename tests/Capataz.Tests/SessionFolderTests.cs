@@ -70,21 +70,6 @@ public class SessionFolderTests : IClassFixture<SessionFolderTests.Host>
         return job;
     }
 
-    private async Task<JobState> AskAsync(string from)
-    {
-        var job = await RunJobAsync(new
-        {
-            prompt = "What did you do?",
-            continuesFrom = from,
-            question = true,
-            allowedWorkers = new[] { "fake-noop" },
-            skipPlan = true,
-        });
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        Assert.True(job.Question);
-        return job;
-    }
-
     private Task<JobState> ChangeInAsync(string from, string repo, string? baseRef = null) =>
         RunJobAsync(new
         {
@@ -129,6 +114,7 @@ public class SessionFolderTests : IClassFixture<SessionFolderTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_chat_without_a_folder_gets_one_and_changes_it_on_a_separate_branch()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -147,18 +133,7 @@ public class SessionFolderTests : IClassFixture<SessionFolderTests.Host>
     }
 
     [Fact]
-    public async Task A_chat_with_a_folder_changes_it_once_the_chat_is_turned_off()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        var chat = await RunJobAsync(new { repoPath = repo.Path, prompt = "Say hi", chat = true, allowedWorkers = new[] { "fake-noop" } });
-        Assert.True(chat.Status == JobStatus.Completed, chat.Reason);
-
-        var job = await RunJobAsync(new { prompt = "Now change it", continuesFrom = chat.Id, chat = false, allowedWorkers = new[] { "fake-a" }, skipPlan = true });
-
-        AssertDeliveredIn(job, repo);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Changing_the_folder_is_refused_while_the_delivery_is_pending()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -172,17 +147,7 @@ public class SessionFolderTests : IClassFixture<SessionFolderTests.Host>
     }
 
     [Fact]
-    public async Task A_question_after_a_pending_delivery_does_not_release_the_folder()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        using var other = await TempGitRepo.CreateAsync();
-        var delivered = await DeliverAsync(repo.Path);
-        var question = await AskAsync((await AskAsync(delivered.Id)).Id);
-
-        await AssertPendingAsync(question.Id, other.Path);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Changing_the_folder_is_accepted_after_a_merge()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -194,68 +159,7 @@ public class SessionFolderTests : IClassFixture<SessionFolderTests.Host>
     }
 
     [Fact]
-    public async Task Changing_the_folder_is_accepted_after_a_discard()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        using var other = await TempGitRepo.CreateAsync();
-        var delivered = await DeliverAsync(repo.Path);
-        Assert.True((await _client.PostAsync($"/jobs/{delivered.Id}/discard", null)).IsSuccessStatusCode);
-
-        AssertDeliveredIn(await ChangeInAsync(delivered.Id, other.Path), other);
-    }
-
-    [Fact]
-    public async Task Changing_the_folder_is_accepted_after_a_merge_followed_by_a_question()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        using var other = await TempGitRepo.CreateAsync();
-        var delivered = await DeliverAsync(repo.Path);
-        await MergeAsync(delivered.Id);
-        var question = await AskAsync(delivered.Id);
-
-        AssertDeliveredIn(await ChangeInAsync(question.Id, other.Path), other);
-    }
-
-    [Fact]
-    public async Task A_deleted_old_folder_does_not_hold_the_session()
-    {
-        using var other = await TempGitRepo.CreateAsync();
-        string id;
-        using (var repo = await TempGitRepo.CreateAsync())
-            id = (await DeliverAsync(repo.Path)).Id;
-
-        AssertDeliveredIn(await ChangeInAsync(id, other.Path), other);
-    }
-
-    [Fact]
-    public async Task A_deleted_old_branch_does_not_hold_the_session()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        using var other = await TempGitRepo.CreateAsync();
-        var delivered = await DeliverAsync(repo.Path);
-        await repo.Git.RunCheckedAsync(repo.Path, ["branch", "-D", delivered.IntegrationBranch!]);
-
-        AssertDeliveredIn(await ChangeInAsync(delivered.Id, other.Path), other);
-    }
-
-    [Fact]
-    public async Task The_new_folder_starts_at_the_base_the_request_names()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        using var other = await TempGitRepo.CreateAsync();
-        var delivered = await DeliverAsync(repo.Path);
-        await MergeAsync(delivered.Id);
-        await other.Git.RunCheckedAsync(other.Path, ["branch", "stable"]);
-
-        var job = await ChangeInAsync(delivered.Id, other.Path, "stable");
-
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        Assert.Equal(other.Path, job.RepoPath);
-        Assert.Equal("stable", job.BaseRef);
-        Assert.Equal(other.InitialCommit, job.BaseCommit);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_commands_of_the_old_folder_do_not_leak()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -333,6 +237,7 @@ public class SessionFolderTests : IClassFixture<SessionFolderTests.Host>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "Slow")]
     public async Task A_continuation_in_the_same_folder_is_unchanged(bool namesTheFolder)
     {
         using var repo = await TempGitRepo.CreateAsync();

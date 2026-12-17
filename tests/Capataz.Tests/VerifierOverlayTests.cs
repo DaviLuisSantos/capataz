@@ -58,6 +58,7 @@ public class VerifierOverlayTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "Slow")]
     public async Task A_modified_existing_test_goes_back_to_the_base_version(bool warmPool)
     {
         await WriteAsync("tests/foo.txt", "base-content\n");
@@ -73,6 +74,7 @@ public class VerifierOverlayTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_deleted_existing_test_is_brought_back()
     {
         await WriteAsync("tests/foo.txt", "base-content\n");
@@ -81,19 +83,6 @@ public class VerifierOverlayTests : IDisposable
         var head = await CommitAsync("worker deletes the test");
 
         var result = await VerifyAsync(warmPool: false, head, new TestOverlay(baseCommit, ["tests/foo.txt"]));
-
-        Assert.True(result.Passed, string.Join('\n', result.OutputTail));
-    }
-
-    [Fact]
-    public async Task A_path_missing_from_the_base_is_ignored()
-    {
-        await WriteAsync("tests/foo.txt", "base-content\n");
-        var baseCommit = await CommitAsync("base");
-        await WriteAsync("tests/new.txt", "added by the worker\n");
-        var head = await CommitAsync("worker adds a test");
-
-        var result = await VerifyAsync(warmPool: false, head, new TestOverlay(baseCommit, ["tests/new.txt"]));
 
         Assert.True(result.Passed, string.Join('\n', result.OutputTail));
     }

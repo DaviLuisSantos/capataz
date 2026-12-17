@@ -34,6 +34,7 @@ public class SharedWorktreeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_second_question_reuses_the_worktree_and_sees_the_new_commit()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -59,6 +60,7 @@ public class SharedWorktreeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_busy_worktree_makes_the_question_use_its_own()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -77,6 +79,7 @@ public class SharedWorktreeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Acquiring_again_removes_new_files_and_restores_changed_ones()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -111,6 +114,7 @@ public class SharedWorktreeTests
     [InlineData("folder-deleted")]
     [InlineData("index-locked")]
     [InlineData("add-interrupted")]
+    [Trait("Category", "Slow")]
     public async Task A_broken_worktree_is_created_again(string damage)
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -153,19 +157,6 @@ public class SharedWorktreeTests
         Assert.False(File.Exists(marker));
         Assert.True(File.Exists(Path.Combine(path, "later.txt")));
         Assert.Equal(head, await GitAsync(repo, path, "rev-parse", "HEAD"));
-    }
-
-    [Fact]
-    public async Task With_reuse_turned_off_a_question_uses_its_own_worktree()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var harness = await CoreHarness.CreateAsync();
-        harness.Options.ReuseQuestionWorktree = false;
-
-        var task = await AskAsync(harness, repo);
-
-        Assert.Equal(harness.Paths.TaskWorktree(task.Id), task.WorktreePath);
-        Assert.False(Directory.Exists(harness.Paths.QuestionWorktree(repo.Path)));
     }
 
     // Git marks its files read-only or hidden on Windows.

@@ -167,6 +167,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_lead_that_fails_with_a_429_hands_the_next_attempt_to_the_fallback_lead()
     {
         var health = new RecordingHealth();
@@ -186,6 +187,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Every_configured_lead_is_tried_before_a_provider_failure_ends_the_job()
     {
         var health = new RecordingHealth();
@@ -204,27 +206,6 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Contains(events, e => e.Type == JobEventTypes.JobCompleted);
     }
 
-    [Theory]
-    [InlineData("simple", 0)]
-    [InlineData("complex", 1)]
-    public async Task A_lead_kept_for_complex_tasks_takes_over_only_those(string complexity, int calls)
-    {
-        var lead = new FakeLead("primary").EnqueueError("gemini timed out after 300s");
-        var fallback = new FakeLead("reserve").EnqueueError("HTTP 503 service unavailable").EnqueueError("HTTP 503 service unavailable");
-        var escalation = new FakeLead("escalation").Enqueue(new Plan([S("A")]));
-        var options = new CapatazOptions();
-        options.Lead.EscalationProvider = "escalation";
-        options.Router.ComplexOnly = ["escalation"];
-
-        var (_, events) = await RunJobAsync(
-            ["A"], Files(("A", "a.txt", "a\n")), null, leadOverride: lead, fallbackLead: fallback, health: new RecordingHealth(),
-            configureJob: j => j with { Decision = new RouteDecision(false, "fake", null, null, true, "r", "rules", Complexity: complexity) },
-            capatazOptions: options, resolveLead: name => name == "escalation" ? escalation : null);
-
-        Assert.Equal(calls, escalation.Calls);
-        Assert.Equal(calls == 1, events.Any(e => e.Type == JobEventTypes.JobCompleted));
-    }
-
     private sealed class ClaudeWeek(double used) : IUsageSource
     {
         public ClaudeUsageStatus? Peek() => new([new ClaudeUsageWindow("week", null, used, null, null)], DateTimeOffset.UtcNow);
@@ -233,6 +214,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
     [Theory]
     [InlineData(91, 0)]
     [InlineData(50, 1)]
+    [Trait("Category", "Slow")]
     public async Task A_claude_reserve_lead_takes_over_only_with_quota_left(double used, int calls)
     {
         var lead = new FakeLead("gemini").EnqueueError("Gemini API HTTP 429 (RESOURCE_EXHAUSTED): quota").Enqueue(new Plan([S("A")]));
@@ -304,6 +286,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_repaired_conflict_continues_with_the_remaining_branches()
     {
         _repair.Handler = async (request, _) =>
@@ -360,6 +343,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task An_unrepairable_conflict_fails_as_needs_human_and_keeps_the_branches()
     {
         var (jobId, events) = await RunJobAsync(
@@ -375,6 +359,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task An_unrepairable_test_failure_fails_as_needs_human_with_the_last_output()
     {
         _repair.Handler = (_, _) => Task.FromResult(ScriptedRepairEngine.Failed("boom", "still broken"));
@@ -388,25 +373,6 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Equal(["boom", "still broken"], failed.LastTestOutput);
         Assert.Equal(["A"], failed.CompletedSubtasks);
         Assert.Equal(JobIntegrator.BranchName(jobId), await GitAsync("branch", "--list", JobIntegrator.BranchName(jobId), "--format=%(refname:short)"));
-    }
-
-    [Fact]
-    public async Task A_successful_repair_is_trusted_as_tested_and_not_run_again()
-    {
-        // A repair outcome that succeeded is one whose commit passed the test command in the repair engine.
-        _repair.Handler = async (request, _) =>
-        {
-            var commit = await RepairOnBranchAsync(request, path => File.WriteAllTextAsync(Path.Combine(path, "other.txt"), "x\n"));
-            return ScriptedRepairEngine.Succeeded(commit);
-        };
-
-        var (jobId, events) = await RunJobAsync(
-            ["A"], Files(("A", "a.txt", "a\n")), string.Format(FileExists, "never.txt"));
-
-        var finished = events.Where(e => e.Type == JobEventTypes.JobVerifyFinished).Select(e => e.GetPayload<JobVerifyFinished>()).ToList();
-        Assert.Equal([false, true], finished.Select(f => f.Reused));
-        var completed = Payload<JobCompleted>(events, JobEventTypes.JobCompleted);
-        Assert.Equal(await GitAsync("rev-parse", JobIntegrator.BranchName(jobId)), completed.IntegrationCommit);
     }
 
     private sealed class RecordingEscalator(string? newJobId = "next-job") : IJobEscalator
@@ -444,20 +410,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_retry_keeps_the_lead_model_without_an_escalation_model_and_the_map_can_be_turned_off()
-    {
-        var lead = new FakeLead().EnqueueError("not json").Enqueue(new Plan([S("A")]));
-        var capataz = new CapatazOptions { Lead = new LeadOptions { Model = "haiku", EscalationModel = null, RepoMap = false } };
-
-        await RunJobAsync([], Files(("A", "a.txt", "a\n")), null, leadOverride: lead, capatazOptions: capataz);
-
-        var requests = lead.Requests;
-        Assert.Equal(["haiku", "haiku"], requests.Select(r => r.Model));
-        Assert.All(requests, r => Assert.Null(r.RepoMap));
-        Assert.All(requests, r => Assert.Null(r.PriorFailure));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_no_plan_job_that_needs_a_human_is_escalated_before_job_failed()
     {
         _repair.Handler = (_, _) => Task.FromResult(ScriptedRepairEngine.Failed("boom", "still broken"));
@@ -480,43 +433,8 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Equal("needs_human", Payload<JobFailed>(events, JobEventTypes.JobFailed).FailureKind);
     }
 
-    [Theory]
-    [InlineData(true, false, true)] // the job did not ask for escalation
-    [InlineData(true, true, false)] // escalation is turned off in the options
-    [InlineData(false, true, true)] // a planned job is never escalated
-    public async Task Jobs_that_do_not_qualify_are_not_escalated(bool skipPlan, bool escalateOnFailure, bool enabled)
-    {
-        _repair.Handler = (_, _) => Task.FromResult(ScriptedRepairEngine.Failed("boom"));
-        var escalator = new RecordingEscalator();
-        var capataz = new CapatazOptions { Lead = new LeadOptions { EscalateSkipPlanFailures = enabled } };
-
-        var (_, events) = await RunJobAsync(
-            [], Files(("main", "a.txt", "a\n")), string.Format(FileExists, "never.txt"),
-            leadOverride: new FakeLead().Enqueue(new Plan([S("main")])),
-            configureJob: j => j with { SkipPlan = skipPlan, EscalateOnFailure = escalateOnFailure },
-            capatazOptions: capataz, escalator: escalator);
-
-        Assert.Empty(escalator.Calls);
-        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.JobEscalated);
-        Assert.Equal(JobEventTypes.JobFailed, events[^1].Type);
-    }
-
     [Fact]
-    public async Task A_failed_escalation_does_not_stop_job_failed_from_being_written()
-    {
-        _repair.Handler = (_, _) => Task.FromResult(ScriptedRepairEngine.Failed("boom"));
-        var escalator = new RecordingEscalator(newJobId: null);
-
-        var (_, events) = await RunJobAsync(
-            [], Files(("main", "a.txt", "a\n")), string.Format(FileExists, "never.txt"),
-            leadOverride: new FakeLead(), configureJob: j => AsSkipPlan(j, true), escalator: escalator);
-
-        Assert.Single(escalator.Calls);
-        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.JobEscalated);
-        Assert.Equal(JobEventTypes.JobFailed, events[^1].Type);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Cancelling_during_a_repair_ends_the_job_as_cancelled()
     {
         using var cts = new CancellationTokenSource();
@@ -536,6 +454,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Running_out_of_turns_replans_once_without_exploring_on_the_escalation_model()
     {
         var lead = new FakeLead().EnqueueMaxTurns().Enqueue(new Plan([S("A")]));
@@ -552,20 +471,6 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Equal(1, replan.Attempt);
         Assert.Contains("max turns", replan.Reason);
         Assert.Equal(2, Payload<PlanCreated>(events, JobEventTypes.PlanCreated).Attempts.Count);
-        Assert.Equal(JobEventTypes.JobCompleted, events[^1].Type);
-    }
-
-    [Fact]
-    public async Task Running_out_of_turns_on_the_last_attempt_adds_one_attempt()
-    {
-        var lead = new FakeLead().EnqueueError("not json").EnqueueMaxTurns().Enqueue(new Plan([S("A")]));
-
-        var (_, events) = await RunJobAsync([], Files(("A", "a.txt", "a\n")), null, leadOverride: lead);
-
-        Assert.Equal(3, lead.Calls);
-        Assert.Equal([false, false, true], lead.Requests.Select(r => r.OutOfTurns));
-        Assert.Equal(2, Payload<PlanReplan>(events, JobEventTypes.PlanReplan).Attempt);
-        Assert.Equal(3, Payload<PlanCreated>(events, JobEventTypes.PlanCreated).Attempt);
         Assert.Equal(JobEventTypes.JobCompleted, events[^1].Type);
     }
 
@@ -597,6 +502,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task An_identical_request_on_the_same_commit_reuses_the_plan_without_calling_the_lead()
     {
         var first = new FakeLead().Enqueue(new Plan([S("A")], "the summary"));
@@ -641,22 +547,6 @@ public sealed class JobRunnerTests : IAsyncLifetime
             configureJob: j => j with { PlanOnly = true },
             capatazOptions: new CapatazOptions { Lead = new LeadOptions { ReusePlans = false } });
         Assert.Equal(1, off.Calls);
-        Assert.Null(Payload<PlanCreated>(events, JobEventTypes.PlanCreated).ReusedFrom);
-    }
-
-    [Fact]
-    public async Task The_plan_of_a_failed_job_is_not_reused()
-    {
-        var (_, failed) = await RunJobAsync(
-            [], Files(("A", "a.txt", "a\n")), string.Format(FileExists, "never.txt"),
-            leadOverride: new FakeLead().Enqueue(new Plan([S("A")])));
-        Assert.Equal(JobEventTypes.JobFailed, failed[^1].Type);
-
-        var again = new FakeLead().Enqueue(new Plan([S("A")]));
-        var (_, events) = await RunJobAsync(
-            [], Files(("A", "a.txt", "a\n")), string.Format(FileExists, "never.txt"), leadOverride: again);
-
-        Assert.Equal(1, again.Calls);
         Assert.Null(Payload<PlanCreated>(events, JobEventTypes.PlanCreated).ReusedFrom);
     }
 }

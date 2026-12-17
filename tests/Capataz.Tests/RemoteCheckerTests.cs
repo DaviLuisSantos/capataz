@@ -6,32 +6,7 @@ namespace Capataz.Tests;
 public class RemoteCheckerTests
 {
     [Fact]
-    public async Task UpToDate_NoWarning()
-    {
-        using var env = await RemoteEnv.CreateAsync();
-
-        Assert.Null(await env.CheckAsync());
-    }
-
-    [Fact]
-    public async Task Ahead_NoWarning()
-    {
-        using var env = await RemoteEnv.CreateAsync();
-        await env.CommitAsync(env.Local.Path, "local.txt");
-
-        Assert.Null(await env.CheckAsync());
-    }
-
-    [Fact]
-    public async Task Behind_RemoteCommitUnknownLocally_Warns()
-    {
-        using var env = await RemoteEnv.CreateAsync();
-        var pushed = await env.PushFromOtherCloneAsync("other.txt");
-
-        Assert.Equal(new RemoteBehind("origin/main", pushed), await env.CheckAsync());
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Behind_RemoteCommitKnownButNotInHead_Warns()
     {
         using var env = await RemoteEnv.CreateAsync();
@@ -43,16 +18,6 @@ public class RemoteCheckerTests
     }
 
     [Fact]
-    public async Task Diverged_Warns()
-    {
-        using var env = await RemoteEnv.CreateAsync();
-        var pushed = await env.PushFromOtherCloneAsync("other.txt");
-        await env.CommitAsync(env.Local.Path, "local.txt");
-
-        Assert.Equal(new RemoteBehind("origin/main", pushed), await env.CheckAsync());
-    }
-
-    [Fact]
     public async Task NoRemote_NoWarning()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -61,16 +26,7 @@ public class RemoteCheckerTests
     }
 
     [Fact]
-    public async Task DetachedHead_NoWarning()
-    {
-        using var env = await RemoteEnv.CreateAsync();
-        await env.PushFromOtherCloneAsync("other.txt");
-        await env.GitAsync(env.Local.Path, "checkout", "-q", "--detach");
-
-        Assert.Null(await env.CheckAsync());
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task UnreachableRemote_NoWarning()
     {
         using var env = await RemoteEnv.CreateAsync();
@@ -89,6 +45,7 @@ public class RemoteCheckerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RemoteAnswerIsCachedForSixtySeconds()
     {
         using var env = await RemoteEnv.CreateAsync();

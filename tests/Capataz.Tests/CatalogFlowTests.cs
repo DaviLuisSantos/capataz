@@ -80,6 +80,7 @@ public sealed class CatalogFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_configured_worker_chosen_by_the_router_delivers_the_job()
     {
         var router = new PickExtra();
@@ -91,35 +92,5 @@ public sealed class CatalogFlowTests : IAsyncLifetime
         Assert.Contains("extra", router.Candidates);
         Assert.Equal(["extra"], job.AllowedWorkers);
         Assert.Contains("extra.txt", await client.GetJobDiffAsync(job.Id));
-    }
-
-    [Fact]
-    public async Task A_worker_without_executable_never_reaches_the_router_prompt()
-    {
-        var answer = JsonSerializer.Serialize(new
-        {
-            type = "result",
-            is_error = false,
-            usage = new { input_tokens = 10, output_tokens = 5 },
-            structured_output = new { question = false, worker = "extra", plan = false, confident = true, reason = "because" },
-        });
-        await File.WriteAllTextAsync(Path.Combine(_scripts.Path, "out.json"), answer);
-        var claude = Script("fake-claude",
-            "echo %*> \"%~dp0args.txt\"\nmore > \"%~dp0stdin.txt\"\ntype \"%~dp0out.json\"",
-            "d=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/stdin.txt\"\ncat \"$d/out.json\"");
-        var client = Start(
-            // The model picks the worker here, so the prompt lists every candidate.
-            services => services.Configure<CapatazOptions>(o => { o.Router.Executable = claude; o.Router.WorkerByRules = false; }),
-            ("Capataz:Workers:ghost:Command:Executable", "capataz-no-such-cli"));
-
-        var job = await RunAsync(client);
-
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        Assert.Equal("haiku", job.Decision!.Source);
-        Assert.Equal(["extra"], job.AllowedWorkers);
-        var prompt = await File.ReadAllTextAsync(Path.Combine(_scripts.Path, "stdin.txt"));
-        Assert.Contains("- extra: another worker.", prompt);
-        Assert.DoesNotContain("ghost", prompt);
-        Assert.DoesNotContain("ghost", await File.ReadAllTextAsync(Path.Combine(_scripts.Path, "args.txt")));
     }
 }

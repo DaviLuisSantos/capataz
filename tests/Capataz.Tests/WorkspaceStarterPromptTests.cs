@@ -48,6 +48,7 @@ public sealed class WorkspaceStarterPromptTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Absent_field_keeps_prompts_and_empty_list_clears_them()
     {
         await using var store = await OpenStoreAsync();

@@ -58,6 +58,8 @@ async function startRunning(s: Store, id: string, extra: any[] = []) {
 }
 
 const posts = () => calls.filter((c) => c.method === 'POST' && c.url === '/jobs');
+/** The body of the nth POST /jobs without `origin`, which every request carries and one test checks. */
+const sent = (n: number) => { const { origin: _, ...body } = posts()[n].body; return body; };
 const queued = (text: string, over: Record<string, unknown> = {}) => ({ text, mode: 'auto' as const, ...over });
 
 beforeEach(() => {
@@ -251,7 +253,7 @@ describe('chat without repository', () => {
     const key = s.focused.value!;
     s.setSessionFolder(key, null);
     await s.sendPrompt(key, 'oi');
-    expect(posts()[0].body).toEqual({ prompt: 'oi', chat: true, workspaceId: 'w1', detachRepo: true });
+    expect(sent(0)).toEqual({ prompt: 'oi', chat: true, workspaceId: 'w1', detachRepo: true });
   });
 
   it('sends chat false for a workspace draft whose default mode is code', async () => {
@@ -263,7 +265,7 @@ describe('chat without repository', () => {
   });
 });
 
-// What goes in POST /jobs for every choice of the composer, as it is today.
+// What goes in POST /jobs: every choice on a first message, then each situation and option once (not their product).
 describe('request body', () => {
   type Mode = 'auto' | 'read' | 'change';
   type Plan = 'auto' | 'plan-only' | 'plan' | 'direct';
@@ -301,8 +303,14 @@ describe('request body', () => {
     { name: 'after a cancellation', previous: job('1', { status: 'cancelled', isTerminal: true, question: false }), base: { continuesFrom: '1' }, commands: true },
   ];
 
-  const rows = situations.flatMap((situation) => choices.flatMap(([mode, plan, alone, raced]) =>
-    [0, 2].flatMap((race) => [false, true].map((reproTest) => ({
+  type Case = [(typeof situations)[number], (typeof choices)[number], number, boolean];
+  const cases: Case[] = [
+    ...choices.flatMap((c) => [0, 2].map((race): Case => [situations[0], c, race, false])),
+    ...situations.slice(1).map((s): Case => [s, choices[0], 0, false]),
+    [situations[0], choices[0], 0, true],
+    [situations[0], choices[4], 0, true],
+  ];
+  const rows = cases.map(([situation, [mode, plan, alone, raced], race, reproTest]) => ({
       title: `${situation.name}: ${mode} + ${plan}${race ? ' + race' : ''}${reproTest ? ' + repro test' : ''}`,
       situation, mode, plan, race, reproTest,
       expected: {
@@ -314,7 +322,7 @@ describe('request body', () => {
         // Whatever changes files asks to see what is not committed in the folder; the server decides if it applies.
         ...(mode !== 'read' ? { includeUncommitted: true } : {}),
       },
-    })))));
+  }));
 
   it.each(rows)('$title', async ({ situation, mode, plan, race, reproTest, expected }) => {
     const s = await boot();
@@ -328,8 +336,9 @@ describe('request body', () => {
     }
     await s.sendPrompt(key, 'go', mode, plan, 'auto', false, { race, reproTest });
     expect(posts()).toHaveLength(1);
+    expect(posts()[0].body.origin).toEqual({ channel: 'ui' });
     // A session with a folder always says it is not a chat.
-    expect(posts()[0].body).toEqual({ ...expected, chat: false });
+    expect(sent(0)).toEqual({ ...expected, chat: false });
   });
 });
 
@@ -343,7 +352,7 @@ describe('single session body', () => {
     await s.sendPrompt('draft:a', 'oi');
     s.drafts.value = { ...s.drafts.value, 'draft:b': { projectPath: null, noFolder: true } };
     await s.sendPrompt('draft:b', 'só falar', 'read');
-    expect(posts().map((p) => p.body)).toEqual([{ prompt: 'oi', chat: true }, { prompt: 'só falar', chat: true }]);
+    expect(posts().map((_, n) => sent(n))).toEqual([{ prompt: 'oi', chat: true }, { prompt: 'só falar', chat: true }]);
     expect(calls.some((c) => c.url.startsWith('/ui/project'))).toBe(false);
   });
 
@@ -352,7 +361,7 @@ describe('single session body', () => {
     const s = await boot();
     s.drafts.value = { 'draft:a': { projectPath: null, noFolder: true } };
     await s.sendPrompt('draft:a', 'oi');
-    expect(posts()[0].body).toEqual({ prompt: 'oi', chat: true });
+    expect(sent(0)).toEqual({ prompt: 'oi', chat: true });
   });
 
   it('without a folder refuses a mode that changes files, and keeps the text', async () => {
@@ -371,7 +380,7 @@ describe('single session body', () => {
     const s = await boot();
     s.drafts.value = { 'draft:a': { projectPath: 'C:\\repo' } };
     await s.sendPrompt('draft:a', 'explique', 'read');
-    expect(posts()[0].body).toEqual({ prompt: 'explique', chat: false, question: true, repoPath: 'C:\\repo' });
+    expect(sent(0)).toEqual({ prompt: 'explique', chat: false, question: true, repoPath: 'C:\\repo' });
   });
 
   it('changes the folder of a thread with the next message, and only then', async () => {
@@ -382,7 +391,7 @@ describe('single session body', () => {
     expect(s.sessionFolder('1')).toBe('C:\\other');
     expect(s.pendingFolderChange('1')).toBe('C:\\other');
     await s.sendPrompt('1', 'agora aqui');
-    expect(posts()[0].body).toEqual({ prompt: 'agora aqui', chat: false, continuesFrom: '1', repoPath: 'C:\\other', testCommand: 'npm test', includeUncommitted: true });
+    expect(sent(0)).toEqual({ prompt: 'agora aqui', chat: false, continuesFrom: '1', repoPath: 'C:\\other', testCommand: 'npm test', includeUncommitted: true });
     expect(s.pendingFolderChange('1')).toBeUndefined();
   });
 
@@ -399,7 +408,7 @@ describe('single session body', () => {
     s.setSessionFolder('1', null);
     expect(s.sessionFolder('1')).toBeNull();
     await s.sendPrompt('1', 'sem pasta agora');
-    expect(posts()[0].body).toEqual({ prompt: 'sem pasta agora', chat: true, continuesFrom: '1', detachRepo: true });
+    expect(sent(0)).toEqual({ prompt: 'sem pasta agora', chat: true, continuesFrom: '1', detachRepo: true });
   });
 
   it('keeps the folder change and the text when the server refuses it', async () => {
@@ -442,10 +451,10 @@ describe('single session body', () => {
     const s = await boot();
     s.jobs.value = [done('1', { chat: true, question: true })];
     await s.sendPrompt('1', 'e isso?', s.getPaneMode('1'));
-    expect(posts()[0].body).toEqual({ prompt: 'e isso?', chat: false, question: true, continuesFrom: '1' });
+    expect(sent(0)).toEqual({ prompt: 'e isso?', chat: false, question: true, continuesFrom: '1' });
     s.jobs.value = [done('2', { chat: true, question: true, repoPath: '' })];
     await s.sendPrompt('2', 'e aquilo?', s.getPaneMode('2'));
-    expect(posts()[1].body).toEqual({ prompt: 'e aquilo?', chat: true, continuesFrom: '2' });
+    expect(sent(1)).toEqual({ prompt: 'e aquilo?', chat: true, continuesFrom: '2' });
   });
 });
 

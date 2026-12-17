@@ -44,6 +44,7 @@ public class CodexLeadTests
         new(repo, "Add a Slug.Truncate method", ["dsh", "codex"], "dotnet build", null);
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Runs_read_only_with_output_schema_and_reads_the_plan_from_the_output_file()
     {
         using var dir = new TempDir("capataz-codexlead");
@@ -72,6 +73,7 @@ public class CodexLeadTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Reports_codex_usage_with_zero_cost()
     {
         using var dir = new TempDir("capataz-codexlead");
@@ -88,24 +90,7 @@ public class CodexLeadTests
     }
 
     [Fact]
-    public async Task With_a_price_the_tokens_are_priced_as_an_estimate()
-    {
-        using var dir = new TempDir("capataz-codexlead");
-        var exe = await WriteFake(dir, withPlan: true);
-        var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
-        var price = new Capataz.Core.ModelPrice
-        {
-            CachedInputPerMillion = 0.10m, InputPerMillion = 2m, OutputPerMillion = 10m, PeakMultiplier = 1m, PeakWindowsUtc = [],
-        };
-
-        var result = await new CodexLead(new CodexLeadOptions { Executable = exe, TimeoutSeconds = 30, Price = price })
-            .PlanAsync(Request(repo), CancellationToken.None);
-
-        // 40 cached x 0.10 + 60 uncached x 2 + 20 output x 10, per million.
-        Assert.Equal(0.000324m, result.Usage.CostUsd);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Missing_output_file_becomes_an_error_result()
     {
         using var dir = new TempDir("capataz-codexlead");

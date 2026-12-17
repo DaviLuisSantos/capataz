@@ -117,6 +117,7 @@ public sealed class RepairStatsTests : IAsyncLifetime
     [InlineData("context_length_exceeded: prompt is too long")]
     [InlineData("stuck_loop: no progress for 5 minutes")]
     [InlineData("max_steps: 50 steps")]
+    [Trait("Category", "Slow")]
     public async Task Failures_that_say_nothing_about_the_worker_are_left_out(string reason)
     {
         await RepairsAsync("codex", "test_failed", ok: 0, failed: 5, failReason: reason);

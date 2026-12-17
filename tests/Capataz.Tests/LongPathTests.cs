@@ -6,6 +6,7 @@ namespace Capataz.Tests;
 public sealed class LongPathTests
 {
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Worktree_with_files_past_the_windows_path_limit_is_created_and_committed()
     {
         using var repo = await TempGitRepo.CreateAsync();

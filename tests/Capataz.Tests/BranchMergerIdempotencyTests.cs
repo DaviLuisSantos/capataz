@@ -34,6 +34,7 @@ public class BranchMergerIdempotencyTests
         int.Parse((await repo.Git.RunCheckedAsync(repo.Path, ["rev-list", "--count", "HEAD"])).Trim());
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_rebuilt_branch_with_the_same_files_is_not_merged_twice()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -57,6 +58,7 @@ public class BranchMergerIdempotencyTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_branch_with_other_files_or_of_another_job_is_merged()
     {
         using var repo = await TempGitRepo.CreateAsync();

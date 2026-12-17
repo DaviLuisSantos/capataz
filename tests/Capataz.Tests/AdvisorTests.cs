@@ -63,6 +63,7 @@ public class AdvisorTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Asks_opus_read_only_with_the_cap_and_records_the_answer_on_the_subtask()
     {
         using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 10));

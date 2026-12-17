@@ -23,6 +23,7 @@ public class ProcessRunnerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Timeout_kills_the_whole_tree()
     {
         using var dir = new TempDir();

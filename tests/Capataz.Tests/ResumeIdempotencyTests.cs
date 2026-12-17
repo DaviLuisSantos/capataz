@@ -67,6 +67,7 @@ public sealed class ResumeIdempotencyTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_committed_and_verified_subtask_is_kept_without_the_succeeded_projection()
     {
         var (jobId, _) = await SeedCrashedJobAsync("A", taskVerified: true);
@@ -80,6 +81,7 @@ public sealed class ResumeIdempotencyTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_commit_without_the_trailer_is_redone()
     {
         var (jobId, _) = await SeedCrashedJobAsync(trailerSubtask: null, taskVerified: true);
@@ -91,6 +93,7 @@ public sealed class ResumeIdempotencyTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_commit_whose_task_was_not_verified_is_redone()
     {
         var (jobId, _) = await SeedCrashedJobAsync("A", taskVerified: false);

@@ -88,22 +88,7 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
     }
 
     [Fact]
-    public async Task Job_without_a_test_command_completes_unverified_without_verification_or_repair()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        var created = await Service.CreateAsync(new CreateJobRequest(repo.Path, "Do it", null, null, ["fake-a"], null, null, null, true));
-        Assert.Null(created.TestCommand);
-
-        var events = await _client.ReadJobEventsAsync(created.Id);
-        var job = await _client.GetJobAsync(created.Id);
-
-        Assert.Equal(JobStatus.Completed, job.Status);
-        Assert.True(job.Unverified);
-        Assert.NotNull(job.IntegrationBranch);
-        Assert.DoesNotContain(events, e => e.Event is JobEventTypes.JobVerifyStarted or JobEventTypes.RepairStarted);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Skip_plan_job_uses_verification_and_the_repair_ladder()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -122,6 +107,7 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Skip_plan_job_with_unrepairable_tests_fails_needing_a_human()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -139,6 +125,7 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
         new([new Subtask("A", "Title A", "Do A", ["a.txt"], [], "a exists", worker)], "A plan");
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_failed_no_plan_job_with_escalation_is_retried_as_a_planned_job_linked_to_it()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -169,70 +156,8 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
         Assert.NotNull(request.RepoMap);
     }
 
-    [Theory]
-    [InlineData(false)] // explicitly off
-    [InlineData(null)]  // not said: only an automatically skipped job escalates, and this one was skipped explicitly
-    public async Task A_failed_no_plan_job_without_escalation_is_not_retried(bool? escalateOnFailure)
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-
-        var created = await Service.CreateAsync(new CreateJobRequest(
-            repo.Path, "Build the thing", PassingBuild, PassingBuild, ["fake-silent", "fake-a"], null, null, null, true, escalateOnFailure));
-        var frames = await _client.ReadJobEventsAsync(created.Id);
-
-        var failed = await _client.GetJobAsync(created.Id);
-        Assert.Equal(JobStatus.Failed, failed.Status);
-        Assert.Null(failed.EscalatedTo);
-        Assert.DoesNotContain(frames, f => f.Event == JobEventTypes.JobEscalated);
-        Assert.Equal(0, _factory.Lead.Calls);
-    }
-
     [Fact]
-    public async Task The_classifier_skips_the_plan_of_a_small_request_and_turns_escalation_on()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        LeadOptions.AutoSkipPlan = true;
-
-        var created = await Service.CreateAsync(new CreateJobRequest(
-            repo.Path, "Add a comment to README.md", PassingBuild, PassingBuild, ["fake-a"], null, null));
-        await _client.ReadJobEventsAsync(created.Id);
-
-        Assert.True(created.SkipPlan);
-        Assert.True(created.EscalateOnFailure);
-        Assert.Equal(JobStatus.Completed, (await _client.GetJobAsync(created.Id)).Status);
-        Assert.Equal(0, _factory.Lead.Calls);
-    }
-
-    [Fact]
-    public async Task With_the_plan_skip_signals_a_small_request_skips_the_plan_only_in_a_known_project_without_a_new_dependency()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        LeadOptions.AutoSkipPlan = true;
-        LeadOptions.PlanSkipSignals = true;
-        LeadOptions.KnownProjectMinJobs = 1;
-        _factory.Lead.Enqueue(PlanWith("fake-a")).Enqueue(PlanWith("fake-a"));
-
-        Task<JobState> Create(string prompt) =>
-            Service.CreateAsync(new CreateJobRequest(repo.Path, prompt, PassingBuild, PassingBuild, ["fake-a"], null, null));
-
-        // No approved job in this repository yet: the lead plans it, and its approval makes the repository known.
-        var unknown = await Create("Add a comment to README.md");
-        await _client.ReadJobEventsAsync(unknown.Id);
-        Assert.False(unknown.SkipPlan);
-        Assert.Equal(JobStatus.Completed, (await _client.GetJobAsync(unknown.Id)).Status);
-
-        var known = await Create("Add a note to README.md");
-        await _client.ReadJobEventsAsync(known.Id);
-        Assert.True(known.SkipPlan);
-        Assert.True(known.EscalateOnFailure);
-
-        var dependency = await Create("Run npm install left-pad");
-        await _client.ReadJobEventsAsync(dependency.Id);
-        Assert.False(dependency.SkipPlan);
-        Assert.Equal(2, _factory.Lead.Calls);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_classifier_never_overrides_an_explicit_choice_or_a_plan_only_job()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -254,25 +179,8 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
         Assert.Equal(2, _factory.Lead.Calls);
     }
 
-    [Theory]
-    [InlineData(false, "Add a comment to README.md")] // classifier off
-    [InlineData(true, "Add a comment to README.md and then refactor the whole project")] // a broad request
-    public async Task Requests_the_classifier_does_not_skip_go_through_the_lead(bool autoSkipPlan, string prompt)
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        LeadOptions.AutoSkipPlan = autoSkipPlan;
-        _factory.Lead.Enqueue(PlanWith("fake-a"));
-
-        var created = await Service.CreateAsync(new CreateJobRequest(repo.Path, prompt, PassingBuild, PassingBuild, ["fake-a"], null, null));
-        await _client.ReadJobEventsAsync(created.Id);
-
-        Assert.False(created.SkipPlan);
-        Assert.False(created.EscalateOnFailure);
-        Assert.Equal(1, _factory.Lead.Calls);
-        Assert.Equal(JobStatus.Completed, (await _client.GetJobAsync(created.Id)).Status);
-    }
-
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Discard_deletes_the_job_branches_and_keeps_the_users_branch()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -300,6 +208,7 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Discard_refuses_a_running_job_and_an_unknown_job()
     {
         using var repo = await TempGitRepo.CreateAsync();

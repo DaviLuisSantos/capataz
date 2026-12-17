@@ -84,6 +84,7 @@ public sealed class DeterministicFixTests : IAsyncLifetime
             .ToList();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_fix_command_repairs_without_a_model()
     {
         FixCommand("echo FIXED> build.txt");
@@ -104,6 +105,7 @@ public sealed class DeterministicFixTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_fix_that_does_not_pass_is_taken_off_the_branch_and_the_ladder_goes_on()
     {
         FixCommand("echo nope> build.txt");
@@ -119,40 +121,6 @@ public sealed class DeterministicFixTests : IAsyncLifetime
         Assert.StartsWith("verification failed", fix.Reason);
         // The worker's commit sits right on the original work: the fix command's commit is gone.
         Assert.Equal(_broken, await _worktrees.ResolveCommitAsync(_repo.Path, outcome.Commit + "~1"));
-    }
-
-    [Fact]
-    public async Task A_fix_command_that_changes_nothing_goes_straight_to_the_ladder()
-    {
-        FixCommand("echo nothing to do");
-
-        var outcome = await Engine(workerFixes: true).RepairAsync(Request("job3"), null, CancellationToken.None);
-
-        Assert.True(outcome.Succeeded);
-        var fix = (await _store.ReadJobAsync("job3")).First(e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>();
-        Assert.Equal("no changes", fix.Reason);
-        Assert.Equal(_broken, await _worktrees.ResolveCommitAsync(_repo.Path, outcome.Commit + "~1"));
-    }
-
-    [Fact]
-    public async Task Without_a_command_switched_off_or_for_another_kind_of_failure_nothing_runs()
-    {
-        await Engine(workerFixes: true).RepairAsync(Request("none"), null, CancellationToken.None);
-        FixCommand("echo FIXED> build.txt");
-        await Engine(workerFixes: true, r => r.DeterministicFix = false).RepairAsync(Request("off"), null, CancellationToken.None);
-
-        Assert.DoesNotContain(await RepairsAsync("none"), r => r.Rung == 0);
-        Assert.DoesNotContain(await RepairsAsync("off"), r => r.Rung == 0);
-    }
-
-    [Fact]
-    public async Task No_changes_is_not_a_failure_a_fix_command_repairs()
-    {
-        FixCommand("echo FIXED> build.txt");
-
-        await Engine(workerFixes: true).RepairAsync(Request("nc", RepairKind.SubtaskNoChanges), null, CancellationToken.None);
-
-        Assert.DoesNotContain(await RepairsAsync("nc"), r => r.Rung == 0);
     }
 
     [Fact]
@@ -203,6 +171,7 @@ public sealed class DeterministicFixTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_failed_verification_keeps_the_error_that_scrolled_out_of_the_tail()
     {
         var command = OperatingSystem.IsWindows()

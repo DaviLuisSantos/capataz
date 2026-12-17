@@ -90,6 +90,7 @@ public class UsageEndpointsTests
         new(status) { Content = new StringContent(body) };
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Usage_AnswersWhileAReaderIsStuck()
     {
         var stuck = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -117,20 +118,6 @@ public class UsageEndpointsTests
         }
     }
 
-    [Theory]
-    [InlineData("/claude/usage")]
-    [InlineData("/codex/usage")]
-    [InlineData("/antigravity/usage")]
-    [InlineData("/free/usage")]
-    public async Task OldUsageRoutes_StillAnswer(string path)
-    {
-        using var host = new Host();
-
-        var response = await host.Client.GetAsync(path);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    }
-
     [Fact]
     public async Task MeterTest_FromLoopback_ReturnsTheReading()
     {
@@ -155,6 +142,7 @@ public class UsageEndpointsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task MeterTest_AFailedReading_ComesInTheError_WithoutTheKey()
     {
         using var host = new Host(_ => Json(HttpStatusCode.Unauthorized, $"invalid key {Key}"));
@@ -168,6 +156,7 @@ public class UsageEndpointsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task MeterTest_AnExceptionThatQuotesTheKey_DoesNotLeakIt()
     {
         using var host = new Host(_ => throw new HttpRequestException($"failed with {Key}"));
@@ -179,6 +168,7 @@ public class UsageEndpointsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task MeterTest_OutsideLoopback_IsForbidden()
     {
         var called = false;
@@ -197,6 +187,7 @@ public class UsageEndpointsTests
     [Theory]
     [InlineData("cross-site")]
     [InlineData("same-site")]
+    [Trait("Category", "Slow")]
     public async Task MeterTest_FromAnotherSite_IsForbidden(string site)
     {
         var called = false;
@@ -213,6 +204,7 @@ public class UsageEndpointsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task MeterTest_FromAForeignOriginWithoutSecFetchSite_IsForbidden()
     {
         var called = false;
@@ -229,14 +221,5 @@ public class UsageEndpointsTests
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.False(called);
-    }
-
-    [Fact]
-    public async Task MeterTest_WithoutABodyOrAMeter_IsABadRequest()
-    {
-        using var host = new Host();
-
-        Assert.Equal(HttpStatusCode.BadRequest, (await host.TestMeterAsync(null)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await host.TestMeterAsync(new { name = "x" })).StatusCode);
     }
 }

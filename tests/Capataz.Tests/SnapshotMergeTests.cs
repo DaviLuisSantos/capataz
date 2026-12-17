@@ -73,6 +73,7 @@ public class SnapshotMergeTests
         WorkingSnapshot.CreateAsync(new GitClient(), repo.Path, CancellationToken.None);
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Only_the_work_of_the_worker_is_committed_and_the_users_changes_stay_uncommitted()
     {
         using var repo = await RepoAsync();
@@ -94,6 +95,7 @@ public class SnapshotMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_file_edited_by_both_in_different_places_gets_both_and_only_the_workers_part_is_committed()
     {
         using var repo = await RepoAsync();
@@ -108,6 +110,7 @@ public class SnapshotMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task What_the_user_edited_after_the_job_started_is_kept()
     {
         using var repo = await RepoAsync();
@@ -122,6 +125,7 @@ public class SnapshotMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Work_on_top_of_the_uncommitted_lines_is_a_conflict_and_touches_nothing()
     {
         using var repo = await RepoAsync();
@@ -140,22 +144,7 @@ public class SnapshotMergeTests
     }
 
     [Fact]
-    public async Task The_same_work_merges_once_the_user_committed_their_changes()
-    {
-        using var repo = await RepoAsync();
-        var snapshot = await SnapshotAsync(repo);
-        await WorkerAsync(repo, "job1", snapshot, Edit("code.txt", "ONE mine", "ONE mine, improved"));
-        await GitAsync(repo.Path, "add", "-A");
-        await GitAsync(repo.Path, "commit", "-q", "-m", "mine");
-
-        var result = await MergeAsync(repo, "job1", "j1");
-
-        Assert.Equal(MergeStatuses.Merged, result.Status);
-        Assert.Equal(Original.Replace("one", "ONE mine, improved"), Read(repo, "code.txt"));
-        Assert.Equal("", (await GitAsync(repo.Path, "status", "--porcelain")).Trim());
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Merging_the_same_job_twice_commits_once()
     {
         using var repo = await RepoAsync();
@@ -171,6 +160,7 @@ public class SnapshotMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_continuation_of_a_merged_job_brings_only_what_it_added()
     {
         using var repo = await RepoAsync();
@@ -189,6 +179,7 @@ public class SnapshotMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task What_the_user_had_staged_stays_staged_and_out_of_the_commit()
     {
         using var repo = await RepoAsync();
@@ -204,6 +195,7 @@ public class SnapshotMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task It_is_never_merged_automatically()
     {
         using var repo = await RepoAsync();

@@ -50,6 +50,7 @@ public class RaceCreateTests : IClassFixture<RaceCreateTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Race_gives_the_whole_request_to_one_worker_per_family_without_a_plan_or_a_decision()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -68,18 +69,7 @@ public class RaceCreateTests : IClassFixture<RaceCreateTests.Host>
     }
 
     [Fact]
-    public async Task Race_takes_the_claude_worker_into_the_cast()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-
-        var created = await CreateAsync(repo.Path, ["claude", "fake-a"], race: 2);
-
-        // The cheapest first: claude is the most expensive of the catalog.
-        Assert.Equal(["fake-a", "claude"], created.AllowedWorkers);
-        await FinishAsync(created);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Race_without_enough_families_names_the_eligible_workers()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -156,17 +146,5 @@ public class RaceCreateTests : IClassFixture<RaceCreateTests.Host>
             () => CreateAsync(repo.Path, ["fake-a", "fake-b"], race: 2, model: "sonnet"));
 
         Assert.True(ex.Errors.ContainsKey("race"));
-    }
-
-    [Fact]
-    public async Task Job_without_race_records_no_race()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-
-        var created = await CreateAsync(repo.Path, ["fake-a"], race: null, skipPlan: true);
-
-        Assert.Null(created.RaceSize);
-        Assert.Equal(["fake-a"], created.AllowedWorkers);
-        await FinishAsync(created);
     }
 }

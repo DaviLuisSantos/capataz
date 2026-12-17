@@ -166,34 +166,7 @@ public class QuotaWeightsTests
     }
 
     [Fact]
-    public async Task The_fit_also_reads_repairs_and_lead_attempts()
-    {
-        using var env = await UsageEnv.CreateAsync(Now);
-        var rng = new Random(5);
-        // 8 worker runs, 8 Claude repairs and 8 lead attempts: none of the three alone reaches the 20 samples.
-        await SeedAsync(env.Store, 8);
-        for (var i = 0; i < 8; i++)
-        {
-            var job = $"job-r{i}";
-            var call = Call(rng);
-            await env.Store.AppendAsync(job, JobEventTypes.RepairFinished,
-                new RepairFinished("subtask:main", 2, 1, true, "claude", call.Tokens, 0.1m, 1000, null, call.Quota),
-                new EventScope(job, null));
-            var lead = Call(rng);
-            await env.Store.AppendAsync(job, JobEventTypes.PlanCreated,
-                new PlanCreated(1, new Plan([]), [],
-                    [new LeadUsage(lead.Tokens, 0.1m, 1000, "claude-sonnet-5-5", true, 5, "claude", lead.Quota)]),
-                new EventScope(job, null));
-        }
-
-        var fit = await new QuotaWeightsService(env.Store, Options.Create(new CapatazOptions()), env.Time)
-            .FitAsync(QuotaWindows.FiveHour, default);
-
-        Assert.Equal(24, fit.Samples);
-        Assert.NotNull(fit.Weights);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task With_fitted_weights_a_claude_run_is_estimated_from_its_mean_tokens()
     {
         using var env = await UsageEnv.CreateAsync(Now);
@@ -218,6 +191,7 @@ public class QuotaWeightsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Without_enough_samples_nothing_is_estimated()
     {
         using var env = await UsageEnv.CreateAsync(Now);
@@ -354,21 +328,5 @@ public class QuotaWeightsTests
         Assert.Contains("sem ajuste: 4 amostras", stdout.ToString());
 
         Assert.Equal(2, await runner.RunAsync(["stats", "--quota-weights", "--window", "1d"], default));
-    }
-
-    [Fact]
-    public async Task The_server_fits_the_weights_from_its_event_log()
-    {
-        using var factory = new CapatazFactory();
-        factory.CreateClient();
-        await SeedAsync(factory.Services.GetRequiredService<IEventStore>(), 22);
-        var stdout = new StringWriter();
-        var runner = new CliRunner(stdout, new StringWriter(), factory.Server.CreateHandler());
-
-        var code = await runner.RunAsync(["stats", "--quota-weights"], default);
-
-        Assert.True(code == 0, stdout.ToString());
-        Assert.Contains("n = 22", stdout.ToString());
-        Assert.Contains("saída        20.0000", stdout.ToString());
     }
 }

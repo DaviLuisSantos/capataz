@@ -25,7 +25,7 @@ jobs:
           if ($env:GITHUB_REF_NAME -ne "v$v") { throw "A tag $env:GITHUB_REF_NAME nao bate com a versao $v do Directory.Build.props." }
 
       - name: Testes
-        run: dotnet test tests/Capataz.Tests -c Release --nologo
+        run: dotnet test tests/Capataz.Tests -c Release --nologo -p:AllTests=true
 
       - name: Empacotar
         shell: pwsh

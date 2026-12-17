@@ -21,6 +21,7 @@ public sealed class GeminiStepLimitTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Work_done_before_the_turn_limit_is_committed_and_delivered_with_a_warning()
     {
         await using var h = await CoreHarness.CreateAsync();

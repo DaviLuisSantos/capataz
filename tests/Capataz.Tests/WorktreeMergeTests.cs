@@ -39,6 +39,7 @@ public class WorktreeMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Conflict_is_left_in_place_and_can_be_resolved()
     {
         using var repo = await TempGitRepo.CreateAsync();

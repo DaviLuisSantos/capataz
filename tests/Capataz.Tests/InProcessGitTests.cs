@@ -97,6 +97,7 @@ public class InProcessGitTests
         view == "log" ? string.Join('\n', text.Split('\n').Order(StringComparer.Ordinal)) : text;
 
     [Fact]
+    [Trait("Category", "Slow")]
     public Task A_job_with_two_branches_and_their_integration() => CompareAsync(async (s, log) =>
     {
         log(await s.GitAsync(s.Repo, "rev-parse", "--is-inside-work-tree", "--show-toplevel"));
@@ -135,6 +136,7 @@ public class InProcessGitTests
     });
 
     [Fact]
+    [Trait("Category", "Slow")]
     public Task Merges_that_fast_forward_and_that_do_not() => CompareAsync(async (s, log) =>
     {
         foreach (var name in new[] { "a", "b" })
@@ -150,6 +152,7 @@ public class InProcessGitTests
     });
 
     [Fact]
+    [Trait("Category", "Slow")]
     public Task A_pooled_worktree_goes_back_and_branches_come_and_go() => CompareAsync(async (s, log) =>
     {
         log(await s.GitAsync(s.Repo, "--version"));

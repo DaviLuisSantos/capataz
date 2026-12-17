@@ -12,6 +12,7 @@ namespace Capataz.Tests;
 public class IntegrityLabelTests
 {
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Low_integrity_worktree_can_be_committed_verified_and_removed()
     {
         if (!OperatingSystem.IsWindows())

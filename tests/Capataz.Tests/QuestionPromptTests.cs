@@ -46,6 +46,7 @@ public class QuestionPromptTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    [Trait("Category", "Slow")]
     public async Task A_question_job_puts_the_map_in_the_task_prompt_only_when_it_is_on(bool enabled)
     {
         using var repo = await TempGitRepo.CreateAsync();

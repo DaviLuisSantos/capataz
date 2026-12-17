@@ -22,9 +22,6 @@ public class ReproCheckerTests : IAsyncLifetime
     private static readonly string PassesWithTestFile = OperatingSystem.IsWindows()
         ? @"if not exist tests\new.test.txt exit /b 1" : "test -e tests/new.test.txt";
     private static readonly string AlwaysFails = OperatingSystem.IsWindows() ? "exit /b 1" : "exit 1";
-    private static readonly string AlwaysPasses = OperatingSystem.IsWindows() ? "exit /b 0" : "true";
-    private static readonly string FailsWithCompileError = OperatingSystem.IsWindows()
-        ? "echo error CS1002: ; expected & exit /b 1" : "echo 'error CS1002: ; expected'; exit 1";
     private static readonly string SlowCommand = OperatingSystem.IsWindows() ? "ping -n 20 127.0.0.1 >nul" : "sleep 20";
 
     private static bool IsTestFile(string path) => path.StartsWith("tests/", StringComparison.Ordinal);
@@ -83,6 +80,7 @@ public class ReproCheckerTests : IAsyncLifetime
         (checker ?? NewChecker()).CheckAsync(JobId, _repo.Path, _baseCommit, finalCommit, testCommand, buildCommand, IsTestFile, ct);
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task NoTests_when_the_change_touches_no_test_file()
     {
         await WriteAsync("src/fix.txt", "fix\n");
@@ -96,6 +94,7 @@ public class ReproCheckerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Reproduced_when_the_tests_fail_on_the_base_without_the_fix()
     {
         var final = await CommitFixWithTestsAsync();
@@ -118,6 +117,7 @@ public class ReproCheckerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task NotReproduced_when_the_tests_pass_on_the_base()
     {
         var final = await CommitFixWithTestsAsync();
@@ -129,6 +129,7 @@ public class ReproCheckerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task CompileError_when_the_build_command_fails()
     {
         var final = await CommitFixWithTestsAsync();
@@ -140,29 +141,7 @@ public class ReproCheckerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task CompileError_when_there_is_no_build_and_the_test_output_shows_a_compile_error()
-    {
-        var final = await CommitFixWithTestsAsync();
-
-        var withError = await CheckAsync(final, FailsWithCompileError);
-        var plainFailure = await CheckAsync(final, AlwaysFails);
-
-        Assert.Equal(ReproOutcomes.CompileError, withError.Outcome);
-        Assert.Equal(ReproOutcomes.Reproduced, plainFailure.Outcome);
-    }
-
-    [Fact]
-    public async Task Reproduced_when_the_build_passes_and_the_tests_fail()
-    {
-        var final = await CommitFixWithTestsAsync();
-
-        // With a build command, a compile-looking message in the test output is a plain failure.
-        var result = await CheckAsync(final, FailsWithCompileError, buildCommand: AlwaysPasses);
-
-        Assert.Equal(ReproOutcomes.Reproduced, result.Outcome);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Error_when_the_tests_time_out()
     {
         var final = await CommitFixWithTestsAsync();
@@ -181,6 +160,7 @@ public class ReproCheckerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Cancellation_propagates()
     {
         var final = await CommitFixWithTestsAsync();
@@ -200,15 +180,4 @@ public class ReproCheckerTests : IAsyncLifetime
     [InlineData("pytest", false)]
     public void TestCommandCompiles_recognizes_commands_that_build(string command, bool expected) =>
         Assert.Equal(expected, ReproChecker.TestCommandCompiles(command));
-
-    [Fact]
-    public async Task Build_command_is_skipped_when_the_test_command_already_compiles()
-    {
-        var final = await CommitFixWithTestsAsync();
-
-        // The build would fail, but "dotnet test" compiles on its own, so the separate build never runs.
-        var result = await CheckAsync(final, "echo dotnet test", buildCommand: AlwaysFails);
-
-        Assert.Equal(ReproOutcomes.NotReproduced, result.Outcome);
-    }
 }

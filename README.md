@@ -58,6 +58,9 @@ dotnet test
 dotnet run --project src/Capataz.Server -c Release -- serve
 ```
 
+`dotnet test` runs the fast tests (about a minute). End-to-end variations are marked `[Trait("Category", "Slow")]` and stay out of
+it; the release runs everything with `dotnet test tests/Capataz.Tests -p:AllTests=true`. An explicit `--filter` includes the slow ones it matches.
+
 The server project is the same binary as the CLI, so running it from source needs the `serve` argument: without
 arguments in a terminal it opens the interactive CLI session instead (see "Conversation UI" below).
 

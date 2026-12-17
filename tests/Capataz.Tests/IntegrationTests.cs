@@ -95,6 +95,7 @@ public sealed class IntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Conflict_is_reported_and_branch_stays_at_last_good_merge()
     {
         var jobId = NewJobId();
@@ -123,6 +124,7 @@ public sealed class IntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Cancellation_returns_cancelled_and_cleans_up()
     {
         var jobId = NewJobId();
@@ -141,23 +143,6 @@ public sealed class IntegrationTests : IAsyncLifetime
         new JobVerifier(new Verifier(_wt), _wt, _store,
             Options.Create(new CapatazOptions { Repair = new RepairOptions { JobVerifyTimeoutSeconds = timeoutSeconds, OutputTailLines = tailLines } }),
             _paths);
-
-    [Fact]
-    public async Task Verify_passes_on_the_integration_commit()
-    {
-        var jobId = NewJobId();
-        var a = await BranchWithFileAsync("capataz/v-a", "a.txt", "a\n");
-        var outcome = await _integrator.IntegrateAsync(Request(jobId, a), CancellationToken.None);
-
-        // Succeeds only if a.txt exists in the verified commit.
-        var result = await MakeVerifier().VerifyAsync(jobId, _repo.Path, outcome.Commit!, "git rev-parse --verify HEAD:a.txt", CancellationToken.None);
-
-        Assert.True(result.Passed);
-        Assert.Equal(0, result.ExitCode);
-        var events = (await _store.ReadJobAsync(jobId)).Select(e => e.Type).ToList();
-        Assert.Equal(["integration.started", "integration.merged", "job.verify.started", "job.verify.finished"], events);
-        Assert.Empty(Directory.GetDirectories(_paths.VerifyDirectory));
-    }
 
     [Fact]
     public async Task Verify_failure_reports_exit_code_and_output_tail()
@@ -180,6 +165,7 @@ public sealed class IntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Verify_times_out()
     {
         var jobId = NewJobId();

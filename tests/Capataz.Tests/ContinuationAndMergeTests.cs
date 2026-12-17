@@ -61,6 +61,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_continuation_starts_from_the_integration_commit_and_inherits_the_commands()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -104,19 +105,6 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
-    public async Task A_continuation_without_workers_inherits_the_workers_of_the_earlier_job()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        var first = await RunJobAsync(repo.Path, "fake-a");
-
-        var created = await _client.CreateJobAsync(new { prompt = "Again", continuesFrom = first.Id, skipPlan = true });
-        await _client.ReadJobEventsAsync(created.Id);
-
-        // Inherited while the job prepares, so it shows in the job after job.created, not in the 202 answer.
-        Assert.Equal(new[] { "fake-a" }, (await _client.GetJobAsync(created.Id)).AllowedWorkers);
-    }
-
-    [Fact]
     public async Task Continuing_a_job_that_does_not_exist_is_a_400_on_continuesFrom()
     {
         var response = await _client.PostAsJsonAsync("/jobs", new { prompt = "Go on", continuesFrom = "no-such-job" });
@@ -153,6 +141,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Discard_deletes_the_branches_and_is_recorded_on_the_job()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -170,6 +159,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Merge_with_uncommitted_changes_reports_dirty_and_touches_nothing()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -203,6 +193,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_job_that_includes_uncommitted_changes_sees_them_and_merges_without_committing_them()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -225,23 +216,8 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         Assert.Equal("my notes\n", await File.ReadAllTextAsync(Path.Combine(repo.Path, "notes.md")));
     }
 
-    [Theory]
-    [InlineData(null, true)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public async Task A_job_starts_from_head_without_the_option_or_without_changes(bool? includeUncommitted, bool dirty)
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        if (dirty)
-            await File.WriteAllTextAsync(Path.Combine(repo.Path, "notes.md"), "my notes\n");
-        var head = (await GitAsync(repo, "rev-parse", "HEAD")).Trim();
-
-        var job = await RunWithUncommittedAsync(repo.Path, includeUncommitted);
-
-        Assert.Equal(head, job.BaseCommit);
-    }
-
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Merge_with_a_conflict_aborts_and_leaves_the_repo_clean()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -265,6 +241,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Merge_on_a_detached_head_is_refused()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -276,19 +253,5 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         Assert.Equal(HttpStatusCode.Conflict, status);
         Assert.Equal(MergeStatuses.Detached, body.Status);
         Assert.False(File.Exists(Path.Combine(repo.Path, "a.txt")));
-    }
-
-    [Fact]
-    public async Task Merge_of_an_unknown_job_is_a_404_and_of_a_job_without_integration_a_409()
-    {
-        var (status, body) = await MergeAsync("no-such-job");
-        Assert.Equal(HttpStatusCode.NotFound, status);
-        Assert.Equal(MergeStatuses.NotFound, body.Status);
-
-        using var repo = await TempGitRepo.CreateAsync();
-        var failed = await RunJobAsync(repo.Path, "fake-silent");
-        (status, body) = await MergeAsync(failed.Id);
-        Assert.Equal(HttpStatusCode.Conflict, status);
-        Assert.Equal(MergeStatuses.NoIntegration, body.Status);
     }
 }

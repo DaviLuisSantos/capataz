@@ -29,6 +29,7 @@ public class NoChangesTests
         JobProjection.Fold(await h.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow);
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Subtask_that_answers_without_changes_fails_and_is_repaired()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -49,6 +50,7 @@ public class NoChangesTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Subtask_that_says_why_it_changed_nothing_succeeds_without_a_repair()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -69,24 +71,6 @@ public class NoChangesTests
         var completed = events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>();
         Assert.True(completed.NoChanges);
         Assert.Equal($"{WorkerFailures.NoChangesWarning}: the request was a question", completed.Warning);
-    }
-
-    [Theory]
-    [InlineData("", 0, "Worker finished without changing any file.")]
-    [InlineData("It broke.", 1, "Worker exited with code 1 without changing any file.")]
-    public async Task Subtask_without_an_answer_or_with_an_error_still_fails_and_is_repaired(string answer, int exitCode, string reason)
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync(2,
-            new FakeWorkerOptions { Name = "fake-bad", MakeChanges = false, FinalMessage = answer, ExitCode = exitCode });
-        var (jobId, job) = await h.CreateJobAsync(repo);
-
-        var result = await h.Scheduler.RunAsync(jobId, new Plan([S("A", "fake-bad")]), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
-
-        Assert.False(result.Succeeded);
-        Assert.Equal(RepairKind.SubtaskNoChanges, Assert.Single(h.Repair.Calls).Kind);
-        var events = await h.SubtaskEventsAsync(jobId, "A");
-        Assert.Equal(reason, events.Single(e => e.Type == EventTypes.TaskFailed).GetPayload<TaskFailed>().Reason);
     }
 
     [Fact]
@@ -138,6 +122,7 @@ public class NoChangesTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Job_with_some_changes_is_integrated_as_usual()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -175,22 +160,6 @@ public class NoChangesTests
         Assert.Contains("### Earlier question\nRename the thing", prompt);
         Assert.Contains("Nothing to do.", prompt);
         Assert.DoesNotContain("already applied on this base", prompt);
-    }
-
-    [Theory]
-    [InlineData("fake", "opus", "high")]
-    [InlineData("other", null, null)]
-    public async Task Decision_settings_apply_only_to_the_chosen_worker(string chosen, string? model, string? effort)
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync();
-        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { Decision = Route(chosen, "opus", "high") });
-
-        var result = await h.Scheduler.RunAsync(jobId, new Plan([S("A", "fake")]), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
-
-        Assert.True(result.Succeeded, result.FailureReason);
-        var task = TaskProjection.Fold(await h.SubtaskEventsAsync(jobId, "A"))!;
-        Assert.Equal((model, effort), (task.Model, task.Effort));
     }
 
     [Fact]

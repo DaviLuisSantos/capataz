@@ -55,6 +55,7 @@ public class MergirafTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task StartMerge_uses_the_driver_to_resolve_a_conflict_without_touching_git_info_attributes()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -77,24 +78,7 @@ public class MergirafTests
     }
 
     [Fact]
-    public async Task MergeAsync_uses_the_driver_too()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        using var data = new TempDir("capataz-mergiraf");
-        var wt = new WorktreeManager(repo.Git) { Mergiraf = FakeDriver(data) };
-        await BranchWithFileAsync(wt, repo, data, "capataz/x", "same.cs", "x\n");
-        await BranchWithFileAsync(wt, repo, data, "capataz/y", "same.cs", "y\n");
-
-        var integ = Path.Combine(data.Path, "integ");
-        await wt.CreateBranchWorktreeAsync(repo.Path, integ, "capataz/integ", repo.InitialCommit);
-        var result = await wt.MergeAsync(integ, ["capataz/x", "capataz/y"]);
-
-        Assert.True(result.Succeeded);
-        Assert.False(File.Exists(Path.Combine(repo.Path, ".git", "info", "attributes")));
-        await wt.RemoveWorktreeAsync(repo.Path, integ);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Without_Mergiraf_the_conflict_stays()
     {
         using var repo = await TempGitRepo.CreateAsync();

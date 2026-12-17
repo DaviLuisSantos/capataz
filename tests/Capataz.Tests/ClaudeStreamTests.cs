@@ -138,6 +138,7 @@ public class ClaudeStreamTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    [Trait("Category", "Slow")]
     public async Task Lead_uses_stream_json_and_toggles_dynamic_sections(bool exclude)
     {
         using var dir = new TempDir("capataz-stream");

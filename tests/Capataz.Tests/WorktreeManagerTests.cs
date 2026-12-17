@@ -28,6 +28,7 @@ public class WorktreeManagerTests
     /// The cancel is sent when the branch appears, so it lands while git is still checking the files out.
     /// </summary>
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_cancelled_add_leaves_no_registration_and_its_branch_can_be_deleted()
     {
         using var repo = await TempGitRepo.CreateAsync();
