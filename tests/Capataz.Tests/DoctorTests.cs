@@ -5,6 +5,39 @@ namespace Capataz.Tests;
 
 public class DoctorTests
 {
+    private static Capataz.Core.Config.MachineCapabilities Caps(
+        bool ollama = false, bool claude = false, bool codex = false, bool gemini = false, bool openRouter = false) =>
+        new(ollama, false, openRouter, null, null, new Dictionary<string, string>(), claude, codex, gemini);
+
+    [Fact]
+    public void NoProviderMessage_NothingAvailable_SaysWhatToInstall()
+    {
+        var text = Doctor.NoProviderMessage(Caps());
+
+        Assert.NotNull(text);
+        Assert.Contains("nenhum provider", text);
+        Assert.Contains("claude", text);
+        Assert.Contains("GEMINI_API_KEY", text);
+    }
+
+    [Fact]
+    public void NoProviderMessage_OnlyOllama_SaysTheLeadNeedsAProvider()
+    {
+        var text = Doctor.NoProviderMessage(Caps(ollama: true));
+
+        Assert.NotNull(text);
+        Assert.Contains("lead", text);
+        Assert.Contains("ollama", text);
+    }
+
+    [Theory]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, true, false, false)]
+    [InlineData(false, false, true, false)]
+    [InlineData(false, false, false, true)]
+    public void NoProviderMessage_AnyLeadProvider_IsSilent(bool claude, bool codex, bool gemini, bool openRouter) =>
+        Assert.Null(Doctor.NoProviderMessage(Caps(claude: claude, codex: codex, gemini: gemini, openRouter: openRouter)));
+
     [Fact]
     public void DescribeLayers_PrintsBaseAndExceptionCount()
     {

@@ -727,8 +727,9 @@ public sealed class CliRunner(
     }
 
     /// <summary>
-    /// <c>capataz update</c>: asks the running server to publish this checkout and restart itself (the updater is a
-    /// child of the server, so it survives the restart), or runs the updater directly when no server answers.
+    /// <c>capataz update</c>: asks the running server to publish this checkout (or, without one, install the latest
+    /// release package) and restart itself (the updater is detached from the server, so it survives the restart), or runs
+    /// the updater directly when no server answers.
     /// </summary>
     private async Task<int> UpdateAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
@@ -748,12 +749,6 @@ public sealed class CliRunner(
             return recorded.Phase == "failed" ? 1 : 0;
         }
 
-        if (!OperatingSystem.IsWindows())
-        {
-            stderr.WriteLine("The updater publishes win-x64 with a PowerShell script; it is Windows only.");
-            return 2;
-        }
-
         // A status file left by an earlier run must not count as this update finishing.
         var requestedAt = DateTime.UtcNow;
 
@@ -762,7 +757,8 @@ public sealed class CliRunner(
         if (await client.TryHealthAsync(ct).ConfigureAwait(false) is null)
         {
             if (!Updater.TryResolve(
-                    repo, args.Get("install-dir"), BaseConfig.BuildRepoRoot(), dataDirectory, out var target, out var error))
+                    repo, args.Get("install-dir"), BaseConfig.BuildRepoRoot(), dataDirectory, out var target, out var error,
+                    binaryDirectory: Path.GetDirectoryName(Environment.ProcessPath)))
             {
                 stderr.WriteLine($"Error: {error}");
                 return 2;
@@ -783,7 +779,7 @@ public sealed class CliRunner(
         switch (status)
         {
             case "updating":
-                stdout.WriteLine("Update started: the server publishes its checkout, then restarts.");
+                stdout.WriteLine("Update started: the server installs the new version (from its checkout, or the latest release), then restarts.");
                 break;
             case "waiting":
                 stdout.WriteLine($"Update scheduled: it starts when the running jobs finish ({running} running).");

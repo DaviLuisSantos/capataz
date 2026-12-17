@@ -213,6 +213,25 @@ public class UsageEndpointsTests
     }
 
     [Fact]
+    public async Task MeterTest_FromAForeignOriginWithoutSecFetchSite_IsForbidden()
+    {
+        var called = false;
+        using var host = new Host(_ =>
+        {
+            called = true;
+            return Json(HttpStatusCode.OK, "{}");
+        });
+        var request = new HttpRequestMessage(HttpMethod.Post, "/usage/meters/test") { Content = JsonContent.Create(Request()) };
+        request.Headers.Add("X-Test-Local", "1");
+        request.Headers.Add("Origin", "http://evil.example.com");
+
+        var response = await host.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.False(called);
+    }
+
+    [Fact]
     public async Task MeterTest_WithoutABodyOrAMeter_IsABadRequest()
     {
         using var host = new Host();

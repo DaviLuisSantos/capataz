@@ -261,6 +261,24 @@ public class ConfigEndpointsTests
         Assert.Equal(before, await File.ReadAllBytesAsync(host.MachinePath));
     }
 
+    [Theory]
+    [InlineData("/config/apply")]
+    [InlineData("/config/machine/prune")]
+    public async Task Post_from_a_foreign_origin_without_sec_fetch_site_is_forbidden(string url)
+    {
+        using var host = new Host(machineExtra: """
+            { "Gemini": { "RouterModel": "gemini-3.8-flash" } }
+            """);
+        var before = await File.ReadAllBytesAsync(host.MachinePath);
+
+        var request = host.Local(HttpMethod.Post, url);
+        request.Headers.Add("Origin", "http://evil.example.com");
+        var response = await host.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(before, await File.ReadAllBytesAsync(host.MachinePath));
+    }
+
     [Fact]
     public async Task Apply_with_failed_launch_answers_500_and_keeps_the_restart_pending()
     {

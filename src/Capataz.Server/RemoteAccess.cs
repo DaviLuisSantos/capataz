@@ -28,6 +28,15 @@ public static class RemoteAccess
         var token = app.ApplicationServices.GetRequiredService<RemoteToken>();
         return app.Use(async (context, next) =>
         {
+            // Before the loopback shortcut: a page in the user's browser reaches loopback too.
+            if (RequestOrigin.IsCrossSite(context))
+            {
+                await Results.Problem(
+                    statusCode: StatusCodes.Status403Forbidden, title: "Forbidden.",
+                    detail: "Esta ação não pode ser pedida a partir de outro site.").ExecuteAsync(context);
+                return;
+            }
+
             var address = context.Connection.RemoteIpAddress;
             // The in-memory test server has no address; real connections always do.
             var fromLoopback = address is null || IPAddress.IsLoopback(address);

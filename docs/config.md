@@ -7,9 +7,11 @@ highest layer that defines it.
 
 1. **code**: `CapatazOptions` and the worker catalog. Fine tuning (models, rates, context sizes, cost ranks) lives here.
 2. **base**: `config/base.json` (embedded in the binary as a fallback; `Capataz:BaseConfigPath` points to another file).
-   Project policy only: which providers and accounts are used, and which features spend calls.
-3. **detected**: what this machine has (Antigravity, `dsh`, Ollama reachable, OpenRouter key present). Detection can
-   only switch things off, never on.
+   Project policy only: model lists, free-tier limits and which features spend calls. It names no account or provider
+   for a role, so it fits any machine.
+3. **detected**: what this machine has (`claude`, `codex`, Antigravity, `dsh`, Ollama reachable, Gemini and OpenRouter
+   keys present). It switches off what is missing and picks the provider of a role whose own is missing (see "Provider
+   detection"); it never switches anything on.
 4. **machine**: `<DataDirectory>/config.json`, the exceptions of one machine (`Budget.MonthlyMoneyUsd`, `Dsh.Executable`).
 5. **env**: environment variables.
 6. **cli**: server command line arguments.
@@ -24,15 +26,33 @@ equal to the code default. To change a default, change the code; to change the p
 
 | Key | Why it is policy |
 | --- | --- |
-| `Lead.Provider`, `Lead.Fallback`, `Lead.EscalationProvider` | which account plans and which one rescues it |
-| `Lead.Explorer`, `Lead.WebResearch`, `Lead.Primer`, `Lead.PlanSkipSignals` | features that spend calls |
-| `Critic.Provider` | which account reviews |
-| `Router.Providers`, `Router.PlanForWorkers` | which providers route and which workers need a plan |
-| `Memory.Providers` | which providers write memory |
-| `Gemini.Enabled`, `Ollama.Enabled`, `OpenCode.Enabled`, `OpenRouter.Enabled` | which providers exist for the project |
-| `Workers.codex.Enabled`, `Workers.claude.Direct` | which workers are used and whether Claude answers directly |
-| `Antigravity.Profiles` (`agy-gemini`, `agy-claude`) | which accounts and models the profiles use |
-| `Budget.ClaudeCallsPerDay`, `Budget.ClaudeCallsPerWeek` | the call allowance of the project |
+| `Lead.GeminiGoogleSearch`, `Lead.WebResearch`, `Lead.Primer`, `Lead.PlanSkipSignals` | features that spend calls |
+| `Gemini.Enabled`, `Ollama.Enabled`, `OpenCode.Enabled`, `OpenRouter.Enabled` | which providers may be used when the machine has them |
+| `Gemini.FreeTierOnly`, `Gemini.FreeLimits` | the free-tier guardrail and limits |
+| `Gemini.*Model`, `OpenCode.Models`, `OpenRouter.Models`, `OpenRouter.RouterModel` | which models are used |
+
+Provider choices, Antigravity profiles, worker switches and call allowances are personal: they go in the machine file,
+`<DataDirectory>/config.json`. For example:
+
+```json
+{
+  "Capataz": {
+    "Lead": { "Provider": "gemini", "Fallback": "openrouter" },
+    "Critic": { "Provider": "gemini" },
+    "Router": { "Providers": ["gemini", "openrouter", "ollama"] },
+    "Budget": { "ClaudeCallsPerDay": 40 }
+  }
+}
+```
+
+## Provider detection
+
+When the provider of the lead, the critic or the router is not available on the machine, and the machine file does not
+set that key, the role takes the first available one in this order: `claude`, `codex`, `gemini`, `openrouter`, `ollama`.
+`claude` and `codex` count as available when their executable is found, `gemini` and `openrouter` when their API key
+variable is set, and `ollama` when it answers. The lead cannot use `ollama`. Detection does not check the login of a CLI.
+
+With no provider for the lead, the server still starts, and `capataz doctor` and the startup log say what to install.
 
 ## Worker order (`Router.Order`)
 

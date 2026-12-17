@@ -11,10 +11,47 @@ loop cannot hang the task.
 
 Plan, status and backlog (in Portuguese): [`docs/PLANO.md`](docs/PLANO.md).
 
-## Run
+## Install (beta)
+
+Packages are on the [releases page](https://github.com/DaviLuisSantos/capataz/releases), for x64 only. They need no
+.NET installed, only git and one provider (below). While the repository is private, downloading them needs a GitHub login.
+
+| Platform | Package | What it has |
+|---|---|---|
+| Windows | `capataz-<version>-win-x64.zip` | CLI, server and Web UI (`capataz.exe`), desktop app (`capataz-desktop.exe`), updater |
+| Linux | `capataz-<version>-linux-x64.tar.gz` | CLI, server and Web UI (`capataz`), `install.sh`. No desktop app |
+
+**Windows.** Extract the zip into `%LOCALAPPDATA%\Programs\Capataz`, then in that folder:
+
+```powershell
+.\capataz.exe doctor
+.\capataz.exe serve
+```
+
+**Linux.** Extract the package into a folder of its own and run the installer in it. It copies the files to
+`~/.local/opt/capataz` and links `~/.local/bin/capataz` (`sh install.sh --help` lists the options):
+
+```sh
+mkdir capataz-pkg && tar -xzf capataz-*-linux-x64.tar.gz -C capataz-pkg
+sh capataz-pkg/install.sh
+capataz doctor
+capataz serve
+```
+
+Then open `http://127.0.0.1:5317`.
+
+**One provider is required** to plan and change code: the `claude` or the `codex` CLI on `PATH` and logged in, or an API
+key in `GEMINI_API_KEY` or `OPENROUTER_API_KEY`. Ollama alone is not enough, since it cannot be the lead. Capataz picks
+the one this machine has (see [docs/config.md](docs/config.md)); with none, the server still starts, and `capataz doctor`
+and the startup log say what to install.
+
+**Update.** `capataz update` downloads the newest release, pre-releases included, replaces the files and restarts the
+server. By hand it is `Update-Capataz.ps1 -FromRelease` on Windows and `install.sh`, in the installed folder, on Linux.
+
+## Run from source
 
 Requirements: .NET 10 SDK, git, and on `PATH` the CLIs you use: `dsh` (with its API key), `codex` and `claude`
-(logged in; `claude` runs the router, the lead and the Claude worker).
+(logged in).
 
 ```powershell
 dotnet test
@@ -61,6 +98,17 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 Data directory layout: `capataz.db` (event log), `logs/{taskId}.jsonl` (raw worker stdout),
 `logs/{taskId}.stderr.log`, `worktrees/{taskId}` and `verify/{taskId}` (both removed when the task ends), and
 `qworktrees/{hash}` (the shared question worktree of each repository, kept between runs).
+
+### Requests from other sites
+
+A page open in your browser can send requests to the local server, so every request other than GET, HEAD and OPTIONS is
+checked for its origin, on loopback too, and answered `403` when it comes from another site:
+
+- with `Sec-Fetch-Site`, only `same-origin` and `none` pass;
+- without it, an `Origin` must have the same host and port as `Host` (`null` is refused);
+- with neither header (CLI, MCP, scripts, `curl`) the request passes.
+
+A reverse proxy in front of Capataz must therefore keep the original `Host`.
 
 ### Remote access
 
@@ -429,7 +477,11 @@ With a job still running it asks first, since a restart marks the job `interrupt
 `capataz resume <id>`). `-RestartOnly` restarts without publishing, and `-Force` skips the question. Publishing over
 a running exe works because `Directory.Build.targets` renames the old one to `<name>.exe.old-<ticks>` first.
 
-`capataz update` does the same without closing a terminal: it asks the running server (`POST /admin/update`, loopback
+Without a checkout, `-FromRelease` installs the release package instead of publishing: it takes the newest release (or
+`-Version <tag>`, or a local `-ZipPath`), checks that it contains `capataz.exe`, and only then replaces the files.
+
+`capataz update` does the same without closing a terminal (from the checkout when there is one, else from the release
+package; on Linux only from the package, with `install.sh`): it asks the running server (`POST /admin/update`, loopback
 only) to launch the updater **detached**, and the desktop tray menu has "Atualizar e reiniciar". The updater is a child
 of the server, not of the job that asked, so it survives the server stopping; it also publishes before stopping the
 server, so a failed build leaves it running. By default it waits for the running jobs to finish and then updates (the
@@ -439,7 +491,11 @@ folder used last time to `<DataDirectory>\update.json` (overridable with `--repo
 
 **NuGet package ID.** For a future `dotnet tool`, the ID is `Capataz` (command `capataz`). On 2026-12-09 it was free
 on NuGet.org, and so were `Capataz.Cli`, `Capataz.Tool` and `dotnet-capataz` (the fallbacks, in that order). Nothing
-is packed or published yet.
+is published there yet.
+
+**Release packages.** `scripts/Pack-Capataz.ps1` builds both packages into `artifacts/package`. The version is the
+`<Version>` of `Directory.Build.props`; pushing the matching tag (`v<version>`) runs `.github/workflows/release.yml`,
+which runs the tests and publishes them as a pre-release.
 
 | Command | What it does |
 |---|---|
@@ -452,7 +508,7 @@ is packed or published yet.
 | `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists; for claude, `claude auth status` when the CLI has it: logged in or not, method and plan, never the account) |
 | `stop` | `POST /admin/stop` |
 | `restart [--wait\|--now]` | `POST /config/apply`, so the server reads the edited config; follows `/health` and prints the new pid. `--wait` (default) waits for the running jobs, `--now` does not. Starts the server when none is running |
-| `update [--repo <path>] [--install-dir <path>] [--now] [--wait] [--status]` | Publishes this checkout into the installed folder and restarts (Windows; see "Update and restart"). Without a server it runs the updater directly |
+| `update [--repo <path>] [--install-dir <path>] [--now] [--wait] [--status]` | Publishes this checkout (Windows), or without one installs the newest release package, and restarts (see "Update and restart"). Without a server it runs the updater directly |
 | `desktop [--job <id>] [--hotkey <keys>] [--tray]` | Opens the desktop app (Windows; see "Desktop app") |
 
 `--include-uncommitted` snapshots tracked and untracked (not ignored) files into a temporary commit built with a
@@ -602,8 +658,8 @@ Optional `<DataDirectory>/config.json` has the same shape as `appsettings.json`.
 
 ### Configuration
 
-The code is the only default; `config/base.json` holds only project policy (which providers and accounts are used).
-`capataz config show --origin` prints each effective key and the layer it comes from. Details in
+The code is the only default; `config/base.json` holds only project policy (models, free-tier limits and features), no account or
+provider choice. `capataz config show --origin` prints each effective key and the layer it comes from. Details in
 [docs/config.md](docs/config.md).
 
 Settings come in layers (code, base, detected, machine, env, cli), each one overriding the one below it:
@@ -611,8 +667,9 @@ Settings come in layers (code, base, detected, machine, env, cli), each one over
 1. **Base** (`config/base.json` in the repo, also embedded in the binary as a fallback): the defaults shared by every
    machine. It holds no machine paths, no `Budget.MonthlyMoneyUsd`, no `Dsh.Executable` and no API key values. A
    different base file can be pointed to with `Capataz:BaseConfigPath`.
-2. **Detected**: what this machine has (Antigravity, `dsh`, Ollama reachable, OpenRouter key present). Detection can
-   only switch things off, never on.
+2. **Detected**: what this machine has (Antigravity, `dsh`, Ollama reachable, API keys present, `claude` and `codex` found).
+   It switches off what is missing, and gives the lead, the critic and the router a provider the machine has when theirs
+   is missing.
 3. **Machine** (`<DataDirectory>/config.json`): the exceptions of this machine. It wins over the other two.
 
 Objects merge key by key, arrays and scalars replace, and `null` deletes. A list written as `[]` on a higher layer
@@ -780,7 +837,7 @@ worker did recently, and is asked to cite in `reason` the signal that weighed in
 | `Capataz:Router:Executable` | `claude` | The router CLI |
 | `Capataz:Router:Model` | `haiku` | Passed as `--model` |
 | `Capataz:Router:WorkerByRules` | `true` | The worker is chosen by rule; the model only classifies the request. `false` = the model also picks the worker |
-| `Capataz:Router:ComplexOnly` | empty (`config/base.json`: `agy-gemini`, `agy-claude`, `claude`) | Workers kept for complex tasks: never the automatic first choice; a fallback, escalation lead or repair only when the router called the task `complex`. A worker named by the request still runs |
+| `Capataz:Router:ComplexOnly` | empty | Workers kept for complex tasks: never the automatic first choice; a fallback, escalation lead or repair only when the router called the task `complex`. A worker named by the request still runs |
 | `Capataz:Router:TimeoutSeconds` | `30` | Time limit of the call; beyond it the local rules decide |
 | `Capataz:Router:AvoidAtPercent` | `90` | A worker with this much of its quota used is not a candidate |
 | `Capataz:Router:WarnAtPercent` | `75` | From this much used, the router is told to prefer another worker |
@@ -1270,6 +1327,10 @@ passes (2200 passed, 9 skipped, 0 failed), and a real job (`capataz run ... --ch
 - The desktop app is Windows-only; everything else (CLI, server, Web UI) is the same.
 - Repository paths are compared case-insensitively on every OS (`ArmStatistics.RepoKey`), so on Linux two
   repositories whose paths differ only by case share history statistics.
+
+## License
+
+[MIT](LICENSE).
 
 ## Known limitations
 
