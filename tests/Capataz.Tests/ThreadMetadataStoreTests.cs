@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using System;
 using System.IO;
 using System.Threading.Tasks;
@@ -22,8 +23,8 @@ public class ThreadMetadataStoreTests
         var factory = new InMemoryDbContextFactory(options);
         await using var ctx = new CapatazDbContext(options);
         await ctx.Database.MigrateAsync();
-        var threadStore = new SqliteThreadMetadataStore(factory);
-        var wsStore = new SqliteWorkspaceStore(factory);
+        var threadStore = Build.SqliteThreadMetadataStore(factory);
+        var wsStore = Build.SqliteWorkspaceStore(factory);
         return (threadStore, wsStore);
     }
 

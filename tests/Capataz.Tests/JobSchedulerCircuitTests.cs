@@ -109,9 +109,9 @@ public class JobSchedulerCircuitTests
         configure?.Invoke(h.Options);
         var options = Microsoft.Extensions.Options.Options.Create(h.Options);
         var registry = new WorkerRegistry(workers.Select(w => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = w })));
-        var catalog = new WorkerCatalog(registry, options, health: health);
+        var catalog = Build.WorkerCatalog(registry, options, health: health);
         var runner = new StubRunner(failureOf);
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, health, options: options);
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, health, options: options);
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
         {
             Question = question,

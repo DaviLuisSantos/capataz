@@ -36,4 +36,9 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Types shared by the Core layers (docs/architecture.md). -->
+    <Using Include="Capataz.Core.Contracts" />
+  </ItemGroup>
+
 </Project>

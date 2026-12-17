@@ -169,7 +169,7 @@ public class DiffCriticTests
         };
         options.Critic.Provider = "codex";
         options.Critic.FallbackProvider = "";
-        var critic = new DiffCritic(Microsoft.Extensions.Options.Options.Create(options));
+        var critic = Build.DiffCritic(Microsoft.Extensions.Options.Options.Create(options));
 
         var review = await critic.ReviewAsync(new CriticRequest(dir.Path, "Fix it", CodeSection, "dsh"), CancellationToken.None);
 
@@ -184,7 +184,7 @@ public class DiffCriticTests
         options.Critic.Provider = "ollama";
         options.Critic.FallbackProvider = "";
         var health = new FakeHealth();
-        var critic = new DiffCritic(
+        var critic = Build.DiffCritic(
             Microsoft.Extensions.Options.Options.Create(options),
             health: health,
             ollama: new ThrowingOllama());
@@ -243,7 +243,7 @@ public class DiffCriticTests
         options.Critic.FallbackProvider = "";
         var acpWorker = new AcpWorker("agy-gemini", options.AcpWorkers["agy-gemini"]);
         var registry = new WorkerRegistry([acpWorker]);
-        var critic = new DiffCritic(Microsoft.Extensions.Options.Options.Create(options), workers: registry);
+        var critic = Build.DiffCritic(Microsoft.Extensions.Options.Options.Create(options), workers: registry);
 
         var review = await critic.ReviewAsync(new CriticRequest(dir.Path, "Fix it", CodeSection, "opencode"), CancellationToken.None);
 

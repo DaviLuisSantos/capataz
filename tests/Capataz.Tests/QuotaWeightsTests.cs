@@ -172,7 +172,7 @@ public class QuotaWeightsTests
         using var env = await UsageEnv.CreateAsync(Now);
         await SeedAsync(env.Store, 24);
         var options = new CapatazOptions();
-        var service = new QuotaWeightsService(env.Store, Options.Create(options), env.Time);
+        var service = Build.QuotaWeightsService(env.Store, Options.Create(options), env.Time);
 
         // Off by default.
         Assert.Null(await service.EstimateAsync("claude", default));
@@ -198,7 +198,7 @@ public class QuotaWeightsTests
         await SeedAsync(env.Store, 5);
         var options = new CapatazOptions { Budget = { QuotaWeights = "fitted" } };
 
-        Assert.Null(await new QuotaWeightsService(env.Store, Options.Create(options), env.Time).EstimateAsync("claude", default));
+        Assert.Null(await Build.QuotaWeightsService(env.Store, Options.Create(options), env.Time).EstimateAsync("claude", default));
     }
 
     private sealed class FixedWeights(QuotaEstimate? estimate) : IQuotaWeights
@@ -278,7 +278,7 @@ public class QuotaWeightsTests
         async Task<QuotaSignal> SignalAsync(string mode)
         {
             var options = new CapatazOptions { Budget = { QuotaWeights = mode }, Router = { QuotaPacing = false } };
-            var provider = new RouteSignalsProvider(new Dictionary<string, IUsageSource> { ["claude"] = new StaticUsage(status) },
+            var provider = Build.RouteSignalsProvider(new Dictionary<string, IUsageSource> { ["claude"] = new StaticUsage(status) },
                 new EmptyHistory(), options, reservations: reservations);
             return Assert.Single((await provider.GetAsync("C:\\repo", default)).Quotas, q => q.Worker == "claude");
         }

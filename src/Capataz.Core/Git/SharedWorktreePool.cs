@@ -32,7 +32,7 @@ public sealed class SharedWorktreePool(
     GitClient git,
     WorktreeManager worktrees,
     DataPaths paths,
-    IOptions<CapatazOptions>? options = null)
+    IOptions<CapatazOptions> options)
 {
     // Keyed by the worktree path, which derives from the normalized repository path.
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new(StringComparer.Ordinal);

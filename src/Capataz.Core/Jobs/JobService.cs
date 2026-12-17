@@ -47,18 +47,18 @@ public sealed class JobService(
     WorkerRegistry workers,
     IWorkerCatalog catalog,
     JobRunnerHost host,
-    IOptions<CapatazOptions>? options = null,
-    IRouter? router = null,
-    RemoteChecker? remote = null,
-    IssueReader? issueReader = null,
-    IRouteSignals? signals = null,
-    ProjectStore? projects = null,
-    BanditAdvisor? bandit = null,
-    TimeProvider? time = null,
-    JobAdmission? admission = null,
-    IApprovedJobs? approvedJobs = null,
-    IWorkspaceStore? workspaces = null,
-    IThreadMetadataStore? threads = null)
+    IOptions<CapatazOptions> options,
+    IRouter router,
+    RemoteChecker remote,
+    IssueReader issueReader,
+    IRouteSignals signals,
+    ProjectStore projects,
+    BanditAdvisor bandit,
+    TimeProvider time,
+    JobAdmission admission,
+    IApprovedJobs approvedJobs,
+    IWorkspaceStore workspaces,
+    IThreadMetadataStore threads)
 {
     private const string AdvisorShadow = "shadow";
     private const string AdvisorHybrid = "hybrid";

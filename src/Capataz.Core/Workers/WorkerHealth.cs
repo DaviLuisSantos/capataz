@@ -1,4 +1,3 @@
-using Capataz.Core.Budget;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -62,8 +61,10 @@ public sealed class WorkerHealthTracker : IWorkerHealth
     private readonly Dictionary<string, Circuit> _circuits = new(StringComparer.OrdinalIgnoreCase);
 
     public WorkerHealthTracker(
-        IOptions<CapatazOptions>? options = null, TimeProvider? time = null, IHealthStore? store = null,
-        RateLimitTelemetry? telemetry = null)
+        IOptions<CapatazOptions> options,
+        TimeProvider time,
+        IHealthStore store,
+        RateLimitTelemetry telemetry)
     {
         _options = options;
         _time = time ?? TimeProvider.System;
@@ -311,7 +312,7 @@ public sealed class WorkerHealthTracker : IWorkerHealth
     private (string Execution, string Quota) Keys(string worker, string? model)
     {
         var entry = WorkerDefaults.Resolve(worker, _options?.Value ?? new CapatazOptions());
-        return ($"w:{worker}|m:{model ?? "*"}", $"q:{QuotaScopes.AccountKey(entry, worker)}");
+        return ($"w:{worker}|m:{model ?? "*"}", $"q:{QuotaAccount.Key(entry, worker)}");
     }
 
     private Circuit? Find(string key) => _circuits.GetValueOrDefault(key);

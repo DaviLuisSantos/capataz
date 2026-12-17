@@ -7,7 +7,7 @@ namespace Capataz.Core.Workspaces;
 /// <summary>Workspace (Project) store backed by SQLite.</summary>
 public sealed class SqliteWorkspaceStore(
     IDbContextFactory<CapatazDbContext> factory,
-    TimeProvider? time = null) : IWorkspaceStore, IAsyncDisposable
+    TimeProvider time) : IWorkspaceStore, IAsyncDisposable
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 

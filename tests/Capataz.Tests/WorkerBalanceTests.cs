@@ -44,7 +44,7 @@ public class WorkerBalanceTests
     }
 
     private static DeepSeekBalance Balance(Handler handler, DshOptions? options = null, string? key = "sk-test") =>
-        new(options ?? new DshOptions(), new HttpClient(handler), environment: _ => key);
+        Build.DeepSeekBalance(options ?? new DshOptions(), new HttpClient(handler), environment: _ => key);
 
     [Theory]
     [InlineData("""{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"3.50"}]}""", BalanceState.Available)]
@@ -139,7 +139,7 @@ public class WorkerBalanceTests
     [Fact]
     public async Task The_catalog_never_offers_a_worker_whose_account_is_empty()
     {
-        var catalog = new WorkerCatalog(new WorkerRegistry([new Fake("dsh"), new Fake("codex")]),
+        var catalog = Build.WorkerCatalog(new WorkerRegistry([new Fake("dsh"), new Fake("codex")]),
             Options.Create(new CapatazOptions()), balance: new FixedBalance(BalanceState.Empty));
 
         var (eligible, excluded) = await catalog.EligibleAsync(["dsh", "codex"], false, CancellationToken.None);
@@ -155,7 +155,7 @@ public class WorkerBalanceTests
     [Fact]
     public async Task The_catalog_keeps_a_worker_whose_balance_is_unknown()
     {
-        var catalog = new WorkerCatalog(new WorkerRegistry([new Fake("dsh")]),
+        var catalog = Build.WorkerCatalog(new WorkerRegistry([new Fake("dsh")]),
             Options.Create(new CapatazOptions()), balance: new FixedBalance(BalanceState.Unknown));
 
         var (eligible, _) = await catalog.EligibleAsync(["dsh"], false, CancellationToken.None);
@@ -169,7 +169,7 @@ public class WorkerBalanceTests
         using var dir = new TempDir("capataz-dsh-balance");
         // Any executable on PATH: the run must stop before starting it.
         var exe = OperatingSystem.IsWindows() ? "cmd" : "sh";
-        var worker = new DshWorker(new DshOptions { Executable = exe }, balance: new FixedBalance(BalanceState.Empty));
+        var worker = Build.DshWorker(new DshOptions { Executable = exe }, balance: new FixedBalance(BalanceState.Empty));
 
         var result = await worker.RunAsync(dir.Path, "change a file", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask,
             CancellationToken.None);

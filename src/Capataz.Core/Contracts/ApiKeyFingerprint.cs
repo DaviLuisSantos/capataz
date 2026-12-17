@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Capataz.Core.Budget;
+namespace Capataz.Core.Contracts;
 
 /// <summary>Non-reversible fingerprint of an API key so spend can be grouped without storing the secret.</summary>
 public static class ApiKeyFingerprint

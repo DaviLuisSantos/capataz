@@ -13,11 +13,11 @@ namespace Capataz.Core.Routing;
 public sealed class UnifiedRouteSelector(
     IWorkerCatalog catalog,
     IOptions<CapatazOptions> options,
-    IRouteSignals? signals = null,
-    IQuotaReservations? reservations = null,
-    IWorkerHealth? health = null,
-    TimeProvider? time = null,
-    IBudgetGuard? budget = null) : IRouteSelector
+    IRouteSignals signals,
+    IQuotaReservations reservations,
+    IWorkerHealth health,
+    TimeProvider time,
+    IBudgetGuard budget) : IRouteSelector
 {
     private static readonly string[] EffortOrder = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 

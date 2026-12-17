@@ -165,8 +165,12 @@ public sealed class HierarchicalBanditSelector(
 /// the paced one when <paramref name="pacer"/> paces it (<c>Router.Bandit.Pacing</c>).
 /// </summary>
 public sealed class BanditAdvisor(
-    IArmStatsSource source, IOptions<CapatazOptions> options, TimeProvider time, Capataz.Core.Budget.ILambdaPacer? pacer = null,
-    IDuelSource? duels = null, ITaskEmbedder? embedder = null)
+    IArmStatsSource source,
+    IOptions<CapatazOptions> options,
+    TimeProvider time,
+    Capataz.Core.Budget.ILambdaPacer pacer,
+    IDuelSource duels,
+    ITaskEmbedder embedder)
 {
     /// <summary>
     /// Null when no worker can be an arm. Workers with Direct are never one. With <c>Router:Bandit:KnnPrior</c> and a

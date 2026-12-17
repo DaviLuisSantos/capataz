@@ -36,15 +36,15 @@ public sealed class RepairEngine(
     IEventStore store,
     DataPaths paths,
     IOptions<CapatazOptions> options,
-    TimeProvider? clock = null,
-    IBudgetGuard? budget = null,
-    DependencySync? dependencySync = null,
-    IModelPolicy? policy = null,
-    IWorkerHealth? health = null,
-    ProcessSlots? slots = null,
-    TaskEventHub? hub = null,
-    IWorkerCatalog? catalog = null,
-    ToolCallRecorder? recorder = null) : IRepairEngine
+    IModelPolicy policy,
+    TimeProvider clock,
+    IBudgetGuard budget,
+    DependencySync dependencySync,
+    IWorkerHealth health,
+    ProcessSlots slots,
+    TaskEventHub hub,
+    IWorkerCatalog catalog,
+    ToolCallRecorder recorder) : IRepairEngine
 {
     /// <summary>The rung of the race run when a subtask's escalation failed too (<c>Repair.RaceAfterRung2</c>).</summary>
     public const int RaceRung = 3;
@@ -54,7 +54,7 @@ public sealed class RepairEngine(
     private const int MaxDiagnosticDiffChars = 12_000;
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, options, budget);
+    private readonly IModelPolicy _policy = policy;
 
     public async Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
     {

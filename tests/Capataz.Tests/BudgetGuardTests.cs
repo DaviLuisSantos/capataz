@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
@@ -14,7 +15,7 @@ public class BudgetGuardTests
     {
         var options = new CapatazOptions();
         configure(options.Budget);
-        return new BudgetGuard(env.Store, Options.Create(options), env.Time);
+        return Build.BudgetGuard(env.Store, Options.Create(options), env.Time);
     }
 
     private static async Task<List<TaskEvent>> EventsOfAsync(UsageEnv env, string jobId, string type) =>
@@ -213,7 +214,7 @@ public class BudgetGuardTests
     {
         var options = new CapatazOptions();
         options.Router.MinRemainingPercent = minRemaining;
-        return new BudgetGuard(env.Store, Options.Create(options), env.Time, claudeUsage: usage);
+        return Build.BudgetGuard(env.Store, Options.Create(options), env.Time, claudeUsage: usage);
     }
 
     [Fact]
@@ -344,7 +345,7 @@ public class BudgetGuardTests
         var options = new CapatazOptions();
         options.Budget.MonthlyMoneyUsd = 1m;
         options.Workers["extra"] = new WorkerEntryOptions { Billing = "money" };
-        var guard = new BudgetGuard(env.Store, Options.Create(options), env.Time);
+        var guard = Build.BudgetGuard(env.Store, Options.Create(options), env.Time);
 
         var refused = await guard.CheckWorkerAsync("extra", ["extra", "dsh"], null, null, false, default);
         var swapped = await guard.CheckWorkerAsync("extra", ["extra", "codex"], null, null, false, default);
@@ -363,7 +364,7 @@ public class BudgetGuardTests
         var options = new CapatazOptions();
         options.Budget.MonthlyMoneyUsd = 1m;
         options.Workers["codex"] = new WorkerEntryOptions { Billing = "money" };
-        var guard = new BudgetGuard(env.Store, Options.Create(options), env.Time);
+        var guard = Build.BudgetGuard(env.Store, Options.Create(options), env.Time);
 
         // codex stays in the default SubscriptionWorkers list.
         Assert.Equal(BudgetAction.Allow, (await guard.CheckWorkerAsync("codex", ["codex"], null, null, false, default)).Action);

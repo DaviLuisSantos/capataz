@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Jobs;
 using Capataz.Core.Stats;
@@ -199,7 +200,7 @@ public sealed class KnnPriorTests
         options.Router.Bandit.KnnPrior = on;
         options.Router.Bandit.KnnMaxWeight = 6;
 
-        var trace = await new BanditAdvisor(new Source(runs), Options.Create(options), new FixedTime())
+        var trace = await Build.BanditAdvisor(new Source(runs), Options.Create(options), new FixedTime())
             .SuggestAsync([Worker("a"), Worker("b")], RouteSignals.Empty, "repo", "change", 30, false, new Random(5),
                 CancellationToken.None, "fix the login form validation");
 

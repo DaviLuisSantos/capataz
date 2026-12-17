@@ -8,7 +8,9 @@ using Capataz.Core.Workers;
 namespace Capataz.Core.Jobs;
 
 /// <summary>Plans with `claude -p` in plan mode. It never edits the repository.</summary>
-public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetry = null) : ILead
+public sealed class ClaudeLead(
+    LeadOptions options,
+    RateLimitTelemetry telemetry) : ILead
 {
     public string Name => "claude";
 

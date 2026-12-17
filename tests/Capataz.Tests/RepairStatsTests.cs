@@ -77,7 +77,7 @@ public sealed class RepairStatsTests : IAsyncLifetime
     private ModelPolicy Policy()
     {
         var registry = new WorkerRegistry(All.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n })));
-        return new ModelPolicy(_store, Options.Create(_options), null, new WorkerCatalog(registry, Options.Create(_options)), Stats());
+        return Build.ModelPolicy(_store, Options.Create(_options), null, Build.WorkerCatalog(registry, Options.Create(_options)), Stats());
     }
 
     private static PolicyRequest Repair(int rung, string worker, RepairKind kind, int attempt = 1) =>

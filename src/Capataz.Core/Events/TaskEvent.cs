@@ -105,7 +105,7 @@ public sealed record WorkerFinished(
     decimal? EstimatedCostUsd = null,
     bool StepLimitHit = false,
     // How the run moved the subscription windows (Claude only, null when its stream had no rate_limit_event).
-    Capataz.Core.Budget.QuotaDelta? Quota = null,
+    QuotaDelta? Quota = null,
     // Trajectory signals of the run (tool calls, file changes, errors) and the early-escalation rule's verdict.
     TrajectorySummary? Trajectory = null);
 

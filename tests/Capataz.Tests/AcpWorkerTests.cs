@@ -650,7 +650,7 @@ public class AcpCancelTests : IDisposable
     {
         using var dir = new TempDir("capataz-acp-cancel");
         var (exe, marker) = await CreateAgentAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
 
         var cancelled = await RunAndCancelAsync(worker, dir.Path);
@@ -712,7 +712,7 @@ public class AcpCancelTests : IDisposable
         ProcessRunner.InterruptGrace = TimeSpan.Zero;
         using var dir = new TempDir("capataz-acp-cancel");
         var (exe, marker) = await CreateAgentAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
 
         var cancelled = await RunAndCancelAsync(worker, dir.Path);

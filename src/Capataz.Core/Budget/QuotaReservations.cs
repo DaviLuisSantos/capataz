@@ -36,10 +36,7 @@ public static class QuotaScopes
     /// The account a worker draws on: <c>source/scope</c> when it has both (the same scope name under two sources is
     /// two accounts), else the scope, else the source, else the worker itself.
     /// </summary>
-    public static string AccountKey(WorkerEntry entry, string worker) =>
-        entry.QuotaScope is { } scope && entry.QuotaSource is { } source
-            ? $"{source}/{scope}"
-            : entry.QuotaScope ?? entry.QuotaSource ?? worker;
+    public static string AccountKey(WorkerEntry entry, string worker) => QuotaAccount.Key(entry, worker);
 
     /// <summary>
     /// Points of the windows of <paramref name="source"/> held by the runs in flight: every worker drawing on the source

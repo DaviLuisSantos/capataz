@@ -1,4 +1,3 @@
-using Capataz.Core.Jobs;
 
 namespace Capataz.Core.Workers;
 

@@ -2,7 +2,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Capataz.Core.Api;
-using Capataz.Core.Budget;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -31,10 +30,10 @@ public interface IOpenRouterClient
 /// <summary>OpenRouter chat completions client, failing over through the configured (free) models.</summary>
 public sealed partial class OpenRouterClient(
     IOptions<CapatazOptions> options,
+    TimeProvider time,
+    IFreeQuotaTracker freeQuota,
     HttpClient? http = null,
-    TimeProvider? time = null,
-    Func<string, string?>? environment = null,
-    IFreeQuotaTracker? freeQuota = null) : IOpenRouterClient
+    Func<string, string?>? environment = null) : IOpenRouterClient
 {
     private const string FallbackModel = "openrouter/free";
     private static readonly TimeSpan RateWindow = TimeSpan.FromMinutes(1);

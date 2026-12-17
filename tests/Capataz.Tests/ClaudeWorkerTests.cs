@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Workers;
 
@@ -200,7 +201,7 @@ public class ClaudeWorkerTests
     [Fact]
     public void Worker_is_named_claude()
     {
-        Assert.Equal("claude", new ClaudeWorker(new ClaudeWorkerOptions()).Name);
+        Assert.Equal("claude", Build.ClaudeWorker(new ClaudeWorkerOptions()).Name);
     }
 
     [Fact]
@@ -261,17 +262,17 @@ public class ClaudeWorkerTests
             await File.WriteAllTextAsync(exe, "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/stdin.txt\"\ncat \"$d/out.json\"\n");
             File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
-        var telemetry = new Capataz.Core.Budget.RateLimitTelemetry();
+        var telemetry = new RateLimitTelemetry();
         var before = DateTimeOffset.UtcNow.AddMinutes(-3);
-        telemetry.Report(new Capataz.Core.Budget.RateLimitSnapshot("claude", 0.38, 0.09, null, null, before));
-        var worker = new ClaudeWorker(new ClaudeWorkerOptions { Executable = exe, MaxBudgetUsd = 0.75m }, telemetry);
+        telemetry.Report(new RateLimitSnapshot("claude", 0.38, 0.09, null, null, before));
+        var worker = Build.ClaudeWorker(new ClaudeWorkerOptions { Executable = exe, MaxBudgetUsd = 0.75m }, telemetry);
 
         var result = await worker.RunAsync(dir.Path, "do it", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None);
 
         Assert.Contains("--max-budget-usd 0.75", File.ReadAllText(Path.Combine(dir.Path, "args.txt")));
         Assert.True(result.StepLimitHit);
         Assert.NotEqual(0, result.ExitCode);
-        var q = Assert.IsType<Capataz.Core.Budget.QuotaDelta>(result.Quota);
+        var q = Assert.IsType<QuotaDelta>(result.Quota);
         Assert.Equal(("claude", 0.38, 0.42, 0.09, 0.11, before, 0), (q.Source, q.FiveHourBefore, q.FiveHourAfter, q.SevenDayBefore, q.SevenDayAfter, q.BeforeAt, q.Concurrent));
         Assert.Equal(0.42, telemetry.Latest("claude")?.FiveHourUtilization);
 

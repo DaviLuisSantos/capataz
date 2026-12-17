@@ -1,4 +1,4 @@
-namespace Capataz.Core.Budget;
+namespace Capataz.Core.Contracts;
 
 public enum BudgetAction { Allow, Swap, Refuse }
 

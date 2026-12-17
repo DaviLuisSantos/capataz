@@ -68,7 +68,7 @@ public class CodexWorkerArgsTests
         }
 
         var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
-        var worker = new CodexWorker(new CodexWorkerOptions { Executable = exe });
+        var worker = Build.CodexWorker(new CodexWorkerOptions { Executable = exe });
 
         var result = await worker.RunAsync(workDir, "Fix it", TimeSpan.FromSeconds(30),
             _ => ValueTask.CompletedTask, CancellationToken.None);
@@ -94,10 +94,10 @@ public class CodexWorkerArgsTests
     [Fact]
     public void Only_a_codex_worker_on_the_app_server_gets_the_job_as_its_session()
     {
-        var exec = new CodexWorker(new CodexWorkerOptions());
-        var appServer = new CodexWorker(new CodexWorkerOptions { UseAppServer = true },
+        var exec = Build.CodexWorker(new CodexWorkerOptions());
+        var appServer = Build.CodexWorker(new CodexWorkerOptions { UseAppServer = true },
             appServer: new CodexAppServerClient("does-not-exist", TimeSpan.FromMinutes(1)));
-        var noReuse = new CodexWorker(new CodexWorkerOptions { UseAppServer = true, ReuseThreads = false },
+        var noReuse = Build.CodexWorker(new CodexWorkerOptions { UseAppServer = true, ReuseThreads = false },
             appServer: new CodexAppServerClient("does-not-exist", TimeSpan.FromMinutes(1)));
 
         Assert.Null(TaskOrchestrator.SettingsFor(exec, TaskFor("job-1")));

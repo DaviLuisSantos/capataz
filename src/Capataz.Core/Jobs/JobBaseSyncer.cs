@@ -45,10 +45,10 @@ public sealed class JobBaseSyncer(
     IRepairEngine repair,
     DataPaths paths,
     IOptions<CapatazOptions> options,
-    Verifier? rawVerifier = null,
-    TaskEventHub? hub = null,
-    TimeProvider? time = null,
-    ILogger<JobBaseSyncer>? log = null)
+    Verifier rawVerifier,
+    TaskEventHub hub,
+    TimeProvider time,
+    ILogger<JobBaseSyncer> log)
 {
     private readonly ConcurrentDictionary<string, byte> _running = new();
 

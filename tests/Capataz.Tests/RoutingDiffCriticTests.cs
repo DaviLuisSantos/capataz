@@ -83,7 +83,7 @@ public class RoutingDiffCriticTests
         using var dir = new TempDir("capataz-critic-route");
         var selector = new FakeSelector("dsh");
         var sink = new FakeSink();
-        var critic = new DiffCritic(Microsoft.Extensions.Options.Options.Create(Options(await WriteFakeAsync(dir), "shadow")),
+        var critic = Build.DiffCritic(Microsoft.Extensions.Options.Options.Create(Options(await WriteFakeAsync(dir), "shadow")),
             selector: selector, shadowSink: sink, catalog: new FakeCatalog("claude", "dsh"));
 
         var review = await critic.ReviewAsync(Request(dir.Path), CancellationToken.None);
@@ -109,7 +109,7 @@ public class RoutingDiffCriticTests
         var o = Options(await WriteFakeAsync(dir), "active");
         o.Critic.Provider = "dsh";
         o.Critic.FallbackProvider = "claude";
-        var critic = new DiffCritic(Microsoft.Extensions.Options.Options.Create(o),
+        var critic = Build.DiffCritic(Microsoft.Extensions.Options.Options.Create(o),
             selector: new FakeSelector("claude"), shadowSink: new FakeSink(), catalog: new FakeCatalog("claude", "dsh"));
 
         var review = await critic.ReviewAsync(Request(dir.Path), CancellationToken.None);

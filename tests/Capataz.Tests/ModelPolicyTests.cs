@@ -39,7 +39,7 @@ public class ModelPolicyTests : IAsyncLifetime
         return Task.CompletedTask;
     }
 
-    private ModelPolicy Policy() => new(_store, Options.Create(_options), _budget);
+    private ModelPolicy Policy() => Build.ModelPolicy(_store, Options.Create(_options), _budget);
 
     private Task<PolicyChoice> ChooseAsync(PolicyRequest request) => Policy().ChooseAsync(request, CancellationToken.None);
 
@@ -293,8 +293,8 @@ public class ModelPolicyTests : IAsyncLifetime
         _options.Repair.CrossModelRung1 = true;
         var registry = new Capataz.Core.Workers.WorkerRegistry(
             All.Select(n => (Capataz.Core.Workers.IWorker)new FakeWorker(new FakeWorkerOptions { Name = n })));
-        var catalog = new Capataz.Core.Workers.WorkerCatalog(registry, Options.Create(_options));
-        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, catalog);
+        var catalog = Build.WorkerCatalog(registry, Options.Create(_options));
+        var policy = Build.ModelPolicy(_store, Options.Create(_options), _budget, catalog);
 
         var first = await policy.ChooseAsync(Repair(1, "dsh", attempt: 1), CancellationToken.None);
         var cross = await policy.ChooseAsync(Repair(1, "dsh", attempt: 2) with { ExcludedWorkers = ["dsh"] }, CancellationToken.None);
@@ -312,7 +312,7 @@ public class ModelPolicyTests : IAsyncLifetime
     private ModelPolicy CatalogPolicy(params string[] names)
     {
         var registry = new WorkerRegistry(names.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n })));
-        return new ModelPolicy(_store, Options.Create(_options), _budget, new WorkerCatalog(registry, Options.Create(_options)));
+        return Build.ModelPolicy(_store, Options.Create(_options), _budget, Build.WorkerCatalog(registry, Options.Create(_options)));
     }
 
     /// <summary>A second DeepSeek worker, cheaper than `codex`.</summary>
@@ -375,7 +375,7 @@ public class ModelPolicyTests : IAsyncLifetime
         _options.Lead.EscalationModel = "opus";
         _options.Lead.EscalationProvider = "claude";
         var health = new ScriptedHealth("codex");
-        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, health: health);
+        var policy = Build.ModelPolicy(_store, Options.Create(_options), _budget, health: health);
 
         var choice = await policy.ChooseAsync(Lead("codex", attempt, reserve: "dsh"), CancellationToken.None);
 
@@ -388,7 +388,7 @@ public class ModelPolicyTests : IAsyncLifetime
     public async Task An_unavailable_lead_without_an_available_reserve_goes_on_as_planned()
     {
         var health = new ScriptedHealth("claude", "codex");
-        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, health: health);
+        var policy = Build.ModelPolicy(_store, Options.Create(_options), _budget, health: health);
 
         var noReserve = await policy.ChooseAsync(Lead("claude"), CancellationToken.None);
         var reserveDown = await policy.ChooseAsync(Lead("claude", reserve: "codex"), CancellationToken.None);
@@ -400,7 +400,7 @@ public class ModelPolicyTests : IAsyncLifetime
     [Fact]
     public async Task An_available_lead_is_not_replaced()
     {
-        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, health: new ScriptedHealth("dsh"));
+        var policy = Build.ModelPolicy(_store, Options.Create(_options), _budget, health: new ScriptedHealth("dsh"));
 
         var choice = await policy.ChooseAsync(Lead("claude", reserve: "dsh"), CancellationToken.None);
 
@@ -412,8 +412,8 @@ public class ModelPolicyTests : IAsyncLifetime
     {
         var registry = new WorkerRegistry(names.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n })));
         var signals = new FixedSignals(new QuotaSignal("codex", 95, "week", null));
-        return new ModelPolicy(_store, Options.Create(_options), _budget,
-            new WorkerCatalog(registry, Options.Create(_options), signals));
+        return Build.ModelPolicy(_store, Options.Create(_options), _budget,
+            Build.WorkerCatalog(registry, Options.Create(_options), signals));
     }
 
     private Task CreateRoutedJobAsync(bool autoWorkers) => CreateJobAsync(
@@ -542,7 +542,7 @@ public class ModelPolicyTests : IAsyncLifetime
     {
         var history = new Capataz.Core.Stats.RepairHistory(
             [.. HistoryWhereFails("claude", "build_failed").Arms, .. HistoryWhereFails("codex", "build_failed").Arms], 3);
-        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, repairStats: new FixedStats(history));
+        var policy = Build.ModelPolicy(_store, Options.Create(_options), _budget, repairStats: new FixedStats(history));
 
         var claude = await policy.ChooseAsync(Repair(2, "claude"), CancellationToken.None);
         var codex = await policy.ChooseAsync(Repair(2, "codex"), CancellationToken.None);
@@ -559,7 +559,7 @@ public class ModelPolicyTests : IAsyncLifetime
         await CreateJobAsync("job", new RouteDecision(false, "dsh", null, null, true, "r", "rules"));
         // Only the arm of this job's repository ("repo") says dsh fails, and it has enough runs of its own.
         var stats = new FixedStats(HistoryWhereFails("dsh", "build_failed", repo: Capataz.Core.Stats.ArmStatistics.RepoKey("repo")));
-        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, repairStats: stats);
+        var policy = Build.ModelPolicy(_store, Options.Create(_options), _budget, repairStats: stats);
 
         var choice = await policy.ChooseAsync(Repair(1, "dsh"), CancellationToken.None);
 
@@ -577,7 +577,7 @@ public class ModelPolicyTests : IAsyncLifetime
     {
         _options.Lead.EscalationProvider = "claude";
         _budget.RefuseClaude = true;
-        var policy = new ModelPolicy(_store, Options.Create(_options), _budget, health: new ScriptedHealth("gemini"));
+        var policy = Build.ModelPolicy(_store, Options.Create(_options), _budget, health: new ScriptedHealth("gemini"));
 
         var refused = await policy.ChooseAsync(Lead("gemini", attempt: 2, reserve: "claude"), CancellationToken.None);
         _budget.RefuseClaude = false;

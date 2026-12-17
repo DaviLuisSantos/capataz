@@ -35,7 +35,7 @@ public sealed class RouteSignalsTests
             new ClaudeUsageWindow("secondary", null, 77, Reset, "30 dias"));
         var run = new HistorySignal("dsh", false, true, 4, 3, 1000);
         string? asked = null;
-        var provider = new RouteSignalsProvider(claude, codex, new FakeHistory(repo => { asked = repo; return [run]; }));
+        var provider = Build.RouteSignalsProvider(claude, codex, new FakeHistory(repo => { asked = repo; return [run]; }));
 
         var signals = await provider.GetAsync("C:/repo", default);
 
@@ -49,7 +49,7 @@ public sealed class RouteSignalsTests
     [Fact]
     public async Task A_source_without_a_reading_gives_no_quota()
     {
-        var provider = new RouteSignalsProvider(
+        var provider = Build.RouteSignalsProvider(
             new FakeUsage(null),
             new FakeUsage(new ClaudeUsageStatus([], Reset, "falhou")),
             new FakeHistory(_ => []));
@@ -63,7 +63,7 @@ public sealed class RouteSignalsTests
     [Fact]
     public async Task A_failing_history_keeps_the_quotas()
     {
-        var provider = new RouteSignalsProvider(
+        var provider = Build.RouteSignalsProvider(
             new FakeUsage(null),
             Usage(new ClaudeUsageWindow("primary", null, 95, null, null)),
             new FakeHistory(_ => throw new InvalidOperationException("sem banco")));
@@ -85,7 +85,7 @@ public sealed class RouteSignalsTests
             ["claude"] = new FakeUsage(null),
             ["codex"] = Usage(new ClaudeUsageWindow("primary", null, 60, Reset, "30 dias")),
         };
-        var provider = new RouteSignalsProvider(sources, new FakeHistory(_ => []), options);
+        var provider = Build.RouteSignalsProvider(sources, new FakeHistory(_ => []), options);
 
         var signals = await provider.GetAsync("C:/repo", default);
 

@@ -40,7 +40,7 @@ public class CriticalPathTests
         await using var h = await CoreHarness.CreateAsync();
         var (jobId, job) = await h.CreateJobAsync(repo);
         var runner = new RecordingRunner();
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, policy: new PassThroughPolicy());
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, policy: new PassThroughPolicy());
         var plan = new Plan([S("D"), S("E"), S("A"), S("B", "A"), S("C", "B")]);
 
         var result = await scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeouts.Flow);

@@ -23,7 +23,7 @@ public class JobSchedulerTests
     private static TaskEvent Single(IEnumerable<TaskEvent> events, string type) => events.Single(e => e.Type == type);
 
     private static JobScheduler SchedulerWith(CoreHarness h, CapatazOptions options, WaveVerifier? waveVerifier = null) =>
-        new(new QueuedSubtaskRunner(h.Store, h.Queue, h.Tasks, h.Hub), h.Store, h.Repair, h.Guard, h.Policy,
+        Build.JobScheduler(new QueuedSubtaskRunner(h.Store, h.Queue, h.Tasks, h.Hub), h.Store, h.Repair, h.Guard, h.Policy,
             worktrees: h.Worktrees, options: Microsoft.Extensions.Options.Options.Create(options), waveVerifier: waveVerifier);
 
     private static CapatazOptions LegacyOptions() => new() { VerifyOnlyAtEnd = false };
@@ -333,9 +333,9 @@ public class JobSchedulerTests
                 new FakeWorker(new FakeWorkerOptions { Name = "codex" }),
             ]);
             await using var h = await CoreHarness.CreateAsync();
-            var health = new WorkerHealthTracker(Microsoft.Extensions.Options.Options.Create(h.Options), clock);
-            var catalog = new WorkerCatalog(registry, Microsoft.Extensions.Options.Options.Create(h.Options), health: health);
-            var scheduler = new JobScheduler(dshRunner, h.Store, h.Repair, h.Guard, h.Policy, catalog);
+            var health = Build.WorkerHealthTracker(Microsoft.Extensions.Options.Options.Create(h.Options), clock);
+            var catalog = Build.WorkerCatalog(registry, Microsoft.Extensions.Options.Options.Create(h.Options), health: health);
+            var scheduler = Build.JobScheduler(dshRunner, h.Store, h.Repair, h.Guard, h.Policy, catalog);
 
             var decision = new RouteDecision(true, "dsh", null, null, false, "cheapest", "haiku", AutoWorkers: true);
             var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
@@ -393,8 +393,8 @@ public class JobSchedulerTests
             new FakeWorker(new FakeWorkerOptions { Name = "dsh" }),
             new FakeWorker(new FakeWorkerOptions { Name = "codex" }),
         ]);
-        var catalog = new WorkerCatalog(registry, Microsoft.Extensions.Options.Options.Create(h.Options));
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog);
+        var catalog = Build.WorkerCatalog(registry, Microsoft.Extensions.Options.Options.Create(h.Options));
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog);
 
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
         {

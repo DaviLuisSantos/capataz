@@ -103,7 +103,11 @@ public sealed class TaskQueue
 /// of the shared pool while its task runs, so tasks and auxiliary processes (repair, direct answer, critic) count together.
 /// </summary>
 public sealed class TaskRunner(
-    TaskQueue queue, TaskOrchestrator orchestrator, int maxConcurrency, ILogger<TaskRunner> logger, ProcessSlots? slots = null)
+    TaskQueue queue,
+    TaskOrchestrator orchestrator,
+    int maxConcurrency,
+    ILogger<TaskRunner> logger,
+    ProcessSlots slots)
 {
     public Task RunAsync(CancellationToken stoppingToken)
     {

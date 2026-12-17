@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Events;
@@ -54,7 +55,7 @@ public class RepoMemoryServiceTests
 
     private static RepoMemoryService Service(CountingStore store, bool enabled) =>
         new(new TaskEventHub(),
-            new RepoMemoryConsolidator(store, new NoMemory(), Options.Create(new CapatazOptions()), TimeProvider.System),
+            Build.RepoMemoryConsolidator(store, new NoMemory(), Options.Create(new CapatazOptions()), TimeProvider.System),
             Options.Create(new CapatazOptions { Memory = new RepoMemoryOptions { Enabled = enabled } }),
             NullLogger<RepoMemoryService>.Instance);
 

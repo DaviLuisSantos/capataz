@@ -11,18 +11,18 @@ namespace Capataz.Core.Jobs;
 /// fails, the scoped workers are listed in <see cref="RouteSignals.UnknownQuota"/>. A failing source leaves out only its own signals.
 /// </summary>
 public sealed class RouteSignalsProvider(
-    IReadOnlyDictionary<string, IUsageSource> sources, IWorkerHistory history, CapatazOptions options,
-    QuotaLog? quotaLog = null, TimeProvider? time = null, IQuotaReservations? reservations = null,
-    ILogger<RouteSignalsProvider>? logger = null, IFreeQuotaTracker? freeQuota = null) : IRouteSignals
+    IReadOnlyDictionary<string, IUsageSource> sources,
+    IWorkerHistory history,
+    CapatazOptions options,
+    TimeProvider time,
+    IQuotaReservations reservations,
+    ILogger<RouteSignalsProvider> logger,
+    IFreeQuotaTracker freeQuota,
+    QuotaLog? quotaLog = null) : IRouteSignals
 {
     private readonly ConcurrentDictionary<string, byte> _warned = new();
 
     private const string ClaudeSource = "claude";
-
-    public RouteSignalsProvider(IUsageSource claude, IUsageSource codex, IWorkerHistory history)
-        : this(new Dictionary<string, IUsageSource> { [ClaudeSource] = claude, ["codex"] = codex }, history, new CapatazOptions())
-    {
-    }
 
     public async Task<RouteSignals> GetAsync(string repoPath, CancellationToken ct)
     {

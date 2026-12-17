@@ -30,19 +30,19 @@ public interface IDiffCritic
 /// </summary>
 public sealed class DiffCritic(
     IOptions<CapatazOptions> options,
-    ILogger<DiffCritic>? logger = null,
-    TimeProvider? time = null,
-    IWorkerHealth? health = null,
-    IBudgetGuard? budget = null,
-    ProcessSlots? slots = null,
-    CodexAppServerClient? appServer = null,
-    IOllamaClient? ollama = null,
-    IGeminiClient? gemini = null,
-    IOpenRouterClient? openRouter = null,
-    IRouteSelector? selector = null,
-    IRouteShadowSink? shadowSink = null,
-    IWorkerCatalog? catalog = null,
-    WorkerRegistry? workers = null) : IDiffCritic
+    ILogger<DiffCritic> logger,
+    TimeProvider time,
+    IWorkerHealth health,
+    IBudgetGuard budget,
+    ProcessSlots slots,
+    IOllamaClient ollama,
+    IGeminiClient gemini,
+    IOpenRouterClient openRouter,
+    IRouteSelector selector,
+    IRouteShadowSink shadowSink,
+    IWorkerCatalog catalog,
+    WorkerRegistry workers,
+    CodexAppServerClient? appServer = null) : IDiffCritic
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 

@@ -41,7 +41,7 @@ public class ReproFlowTests
         var projects = new ProjectStore(h.Paths, h.Worktrees);
         await projects.SaveAutoMergeAsync(repo.Path, true);
         var options = Options.Create(h.Options);
-        var runner = new JobRunner(
+        var runner = Build.JobRunner(
             new FakeLead().Enqueue(plan), h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Capataz.Core.Verification.Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),

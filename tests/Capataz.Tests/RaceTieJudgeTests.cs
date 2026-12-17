@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Jobs;
 using Microsoft.Extensions.Options;
@@ -18,7 +19,7 @@ public class RaceTieJudgeTests
     }
 
     private static RaceTieJudge Judge(FakeRunner runner) =>
-        new(Options.Create(new CapatazOptions()), runner.Run);
+        Build.RaceTieJudge(Options.Create(new CapatazOptions()), runner.Run);
 
     private static RaceTieRequest Request(params string[] excluded) => new(
         "repo", "make x into y",
@@ -98,7 +99,7 @@ public class RaceTieJudgeTests
     [Fact]
     public async Task Runner_failure_gives_null()
     {
-        var judge = new RaceTieJudge(Options.Create(new CapatazOptions()),
+        var judge = Build.RaceTieJudge(Options.Create(new CapatazOptions()),
             (_, _, _, _, _) => throw new InvalidOperationException("boom"));
 
         Assert.Null(await judge.PickAsync(Request("codex"), CancellationToken.None));
@@ -143,7 +144,7 @@ public class RaceTieJudgeTests
         };
         options.Critic.Provider = "codex";
         options.Critic.FallbackProvider = "dsh";
-        var judge = new RaceTieJudge(Options.Create(options), runner.Run);
+        var judge = Build.RaceTieJudge(Options.Create(options), runner.Run);
 
         // Neither codex nor dsh is in excluded, yet disabled codex must be skipped in favor of dsh.
         var verdict = await judge.PickAsync(Request("claude"), CancellationToken.None);

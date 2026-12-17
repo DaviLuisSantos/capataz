@@ -130,13 +130,13 @@ public sealed class JobRunnerTests : IAsyncLifetime
 
         var lead = leadOverride ?? new FakeLead().Enqueue(new Plan([.. subtasks.Select(S)]));
         var options = Options.Create(capatazOptions ?? new CapatazOptions());
-        var scheduler = new JobScheduler(new FileWritingSubtaskRunner(this, files), _store, _repair);
-        var runner = new JobRunner(
+        var scheduler = Build.JobScheduler(new FileWritingSubtaskRunner(this, files), _store, _repair);
+        var runner = Build.JobRunner(
             lead, scheduler, _store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(_wt, _paths, _store),
             new JobVerifier(new Verifier(_wt), _wt, _store, options, _paths),
             _repair, _wt, _paths,
-            budget: claudeUsage is null ? null : new BudgetGuard(_store, options, TimeProvider.System, claudeUsage: claudeUsage),
+            budget: claudeUsage is null ? null : Build.BudgetGuard(_store, options, TimeProvider.System, claudeUsage: claudeUsage),
             escalator: escalator, fallbackLead: fallbackLead, health: health, resolveLead: resolveLead);
 
         await runner.RunAsync(jobId, job, ct, CancellationToken.None).WaitAsync(TestTimeout);

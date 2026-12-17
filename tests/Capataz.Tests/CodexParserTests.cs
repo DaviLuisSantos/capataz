@@ -101,7 +101,7 @@ public class CodexParserTests
         using var dir = new TempDir("capataz-codex");
         var exe = await WriteFakeCodex(dir);
         var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
-        var worker = new CodexWorker(new CodexWorkerOptions { Executable = exe, Price = price });
+        var worker = Build.CodexWorker(new CodexWorkerOptions { Executable = exe, Price = price });
         return await worker.RunAsync(workDir, "Fix the slug", TimeSpan.FromSeconds(30),
             _ => ValueTask.CompletedTask, CancellationToken.None);
     }
@@ -132,7 +132,7 @@ public class CodexParserTests
 
         var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
         var lines = new List<OutputLine>();
-        var worker = new CodexWorker(new CodexWorkerOptions { Executable = exe });
+        var worker = Build.CodexWorker(new CodexWorkerOptions { Executable = exe });
         var result = await worker.RunAsync(workDir, "Fix the slug", TimeSpan.FromSeconds(30),
             l => { lines.Add(l); return ValueTask.CompletedTask; }, CancellationToken.None);
 

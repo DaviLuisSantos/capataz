@@ -85,7 +85,7 @@ public class UsageCatalogTests
 
         public QuotaHistory? History { get; set; }
 
-        public UsageCatalog Build() => new(
+        public UsageCatalog Build() => Capataz.Tests.Support.Build.UsageCatalog(
             Options, Workers, Claude, Codex, Agy, FreeQuota, Budget,
             new UsageMeters(Options.Usage, Path.GetTempPath(), new FixedTime()),
             OpenRouterKey, DeepSeek, new FixedTime(), name => Environment.GetValueOrDefault(name), History);

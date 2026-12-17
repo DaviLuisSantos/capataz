@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
@@ -53,7 +54,7 @@ public class UiDemoSeeder
 
         var clock = new SeedClock();
         var store = new SqliteEventStore(factory, new TaskEventHub(), clock);
-        var recorder = new ToolCallRecorder(paths, clock, NullLogger<ToolCallRecorder>.Instance);
+        var recorder = Build.ToolCallRecorder(paths, clock, NullLogger<ToolCallRecorder>.Instance);
         var seeder = new Seeder(store, clock, git, repo, baseCommit, paths.Root, paths, recorder);
 
         var now = DateTimeOffset.UtcNow;

@@ -23,17 +23,17 @@ public class RouteTelemetryTests
             extraWorkers: [new FakeWorkerOptions { Name = "fake-silent", MakeChanges = false, FinalMessage = "" }]);
         h.Options.Repair.Rung1Worker = "fixer";
         var options = Microsoft.Extensions.Options.Options.Create(h.Options);
-        var repair = new RepairEngine(
+        var repair = Build.RepairEngine(
             new WorkerRegistry([new FakeWorker(new FakeWorkerOptions { Name = "fixer", FileName = "fixed.txt" })]),
             new FakeWorker(new FakeWorkerOptions { Name = "claude" }),
             h.Worktrees, new Verifier(h.Worktrees), h.Store, h.Paths, options, budget: h.Guard, policy: h.Policy);
-        var scheduler = new JobScheduler(
+        var scheduler = Build.JobScheduler(
             new QueuedSubtaskRunner(h.Store, h.Queue, h.Tasks, h.Hub), h.Store, repair, h.Guard, h.Policy);
         var lead = new FakeLead().Enqueue(new Plan([
             new Subtask("a", "A", "Write a file", ["FAKE_WORKER.txt"], [], "ok", "fake"),
             new Subtask("b", "B", "Write another file", ["fixed.txt"], ["a"], "ok", "fake-silent"),
         ]));
-        var runner = new JobRunner(
+        var runner = Build.JobRunner(
             lead, scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),

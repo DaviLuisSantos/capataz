@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using System.Text.Json;
 using Capataz.Core.Budget;
 
@@ -27,8 +28,12 @@ public class ClaudeUsageTests
         Assert.Equal(["session", "week", "week"], windows.Select(w => w.Kind));
         Assert.Equal([null, null, "Fable"], windows.Select(w => w.Scope));
         Assert.Equal([6d, 20d, 13d], windows.Select(w => w.UsedPercent));
-        Assert.Equal(new DateTimeOffset(2026, 11, 25, 19, 30, 0, TimeSpan.Zero), windows[0].ResetsAt);
-        Assert.Equal(new DateTimeOffset(2026, 12, 1, 14, 0, 0, TimeSpan.Zero), windows[1].ResetsAt);
+        // Without ICU, Windows does not know IANA ids and the reader takes the machine's zone: expect what it can see.
+        var zone = TimeZoneInfo.TryFindSystemTimeZoneById("America/Sao_Paulo", out var found) ? found : TimeZoneInfo.Local;
+        DateTimeOffset Utc(int month, int day, int hour, int minute) =>
+            new(TimeZoneInfo.ConvertTimeToUtc(new DateTime(2026, month, day, hour, minute, 0), zone), TimeSpan.Zero);
+        Assert.Equal(Utc(11, 25, 16, 30), windows[0].ResetsAt);
+        Assert.Equal(Utc(12, 1, 11, 0), windows[1].ResetsAt);
         Assert.Equal(2027, windows[2].ResetsAt!.Value.Year);
     }
 
@@ -38,7 +43,7 @@ public class ClaudeUsageTests
         var time = new ManualTime(Now);
         var calls = 0;
         var answer = Output(Report);
-        var reader = new ClaudeUsageReader(_ => { calls++; return Task.FromResult(answer); }, time);
+        var reader = Build.ClaudeUsageReader(_ => { calls++; return Task.FromResult(answer); }, time);
 
         await reader.GetAsync(default);
         await reader.GetAsync(default);
@@ -58,7 +63,7 @@ public class ClaudeUsageTests
     {
         var time = new ManualTime(Now);
         var calls = 0;
-        var reader = new ClaudeUsageReader(_ => { calls++; return Task.FromResult(Output("hello", turns: 1)); }, time);
+        var reader = Build.ClaudeUsageReader(_ => { calls++; return Task.FromResult(Output("hello", turns: 1)); }, time);
 
         await reader.GetAsync(default);
         time.Now += TimeSpan.FromHours(1);
@@ -74,7 +79,7 @@ public class ClaudeUsageTests
         var time = new ManualTime(Now);
         var calls = 0;
         var answer = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var reader = new ClaudeUsageReader(_ => { Interlocked.Increment(ref calls); return answer.Task; }, time);
+        var reader = Build.ClaudeUsageReader(_ => { Interlocked.Increment(ref calls); return answer.Task; }, time);
 
         Assert.Null(reader.Peek());
         Assert.Null(reader.Peek());
@@ -99,7 +104,7 @@ public class ClaudeUsageTests
     {
         var time = new ManualTime(Now);
         var telemetry = new RateLimitTelemetry();
-        var reader = new ClaudeUsageReader(_ => Task.FromResult(Output(Report)), time, telemetry);
+        var reader = Build.ClaudeUsageReader(_ => Task.FromResult(Output(Report)), time, telemetry);
         var polled = await PeekUntil(reader, s => s is not null);
 
         // No snapshot, or one older than the poll: the poll stands.

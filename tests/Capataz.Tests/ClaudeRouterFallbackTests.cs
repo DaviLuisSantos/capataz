@@ -9,7 +9,7 @@ public class ClaudeRouterFallbackTests
 {
     private static readonly string[] All = ["dsh", "codex", "claude"];
 
-    private static WorkerCatalog Catalog() => new(
+    private static WorkerCatalog Catalog() => Build.WorkerCatalog(
         new WorkerRegistry(All.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n }))),
         Microsoft.Extensions.Options.Options.Create(new CapatazOptions()));
 
@@ -17,7 +17,7 @@ public class ClaudeRouterFallbackTests
     {
         using var dir = new TempDir("capataz-router-rules");
         // Primary and fallback both unavailable: the rules decide.
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions
             {
                 Executable = "missing-claude-executable-xyz",

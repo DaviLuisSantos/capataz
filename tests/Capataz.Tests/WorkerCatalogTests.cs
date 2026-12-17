@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Jobs;
@@ -45,7 +46,7 @@ public class WorkerCatalogTests
 
     private static WorkerCatalog Catalog(CapatazOptions? options = null, IRouteSignals? signals = null,
         IBudgetGuard? budget = null, params IWorker[] workers) =>
-        new(new WorkerRegistry(workers.Length > 0 ? workers : [new Fake("claude"), new Fake("codex"), new Fake("dsh")]),
+        Build.WorkerCatalog(new WorkerRegistry(workers.Length > 0 ? workers : [new Fake("claude"), new Fake("codex"), new Fake("dsh")]),
             Options.Create(options ?? new CapatazOptions()), signals, budget);
 
     private static Task<Eligibility> Eligible(WorkerCatalog catalog, IReadOnlyList<string> candidates, bool forceClaude = false) =>
@@ -202,13 +203,13 @@ public class WorkerCatalogTests
     [Fact]
     public async Task OpenCircuitExcludesWorkerUntilCooldownOrWhenNoOtherRemains()
     {
-        var health = new WorkerHealthTracker(Options.Create(new CapatazOptions
+        var health = Build.WorkerHealthTracker(Options.Create(new CapatazOptions
         {
             CircuitBreaker = new CircuitBreakerOptions { Enabled = true, FailureThreshold = 1, CooldownSeconds = 300 },
         }));
         health.RecordFailure("dsh", "worker timed out");
 
-        var catalog = new WorkerCatalog(
+        var catalog = Build.WorkerCatalog(
             new WorkerRegistry([new Fake("dsh"), new Fake("codex")]),
             Options.Create(new CapatazOptions()),
             health: health);
@@ -225,12 +226,12 @@ public class WorkerCatalogTests
     [Fact]
     public async Task OpenCircuitStaysExcludedWhileQuotaLimitedOnesComeBack()
     {
-        var health = new WorkerHealthTracker(Options.Create(new CapatazOptions
+        var health = Build.WorkerHealthTracker(Options.Create(new CapatazOptions
         {
             CircuitBreaker = new CircuitBreakerOptions { Enabled = true, FailureThreshold = 1, CooldownSeconds = 300 },
         }));
         health.RecordFailure("dsh", "worker timed out");
-        var catalog = new WorkerCatalog(
+        var catalog = Build.WorkerCatalog(
             new WorkerRegistry([new Fake("dsh"), new Fake("codex")]),
             Options.Create(new CapatazOptions()),
             new Signals(OverPace("codex")),
@@ -242,7 +243,7 @@ public class WorkerCatalogTests
         Assert.Equal([new WorkerExclusion("dsh", WorkerExclusions.CircuitOpen)], result.Excluded);
     }
 
-    private static WorkerCatalog GeminiCatalog(bool enabled, string? key) => new(
+    private static WorkerCatalog GeminiCatalog(bool enabled, string? key) => Build.WorkerCatalog(
         new WorkerRegistry([new Fake("gemini"), new Fake("codex")]),
         Options.Create(new CapatazOptions { Gemini = { Enabled = enabled } }),
         env: _ => key);
@@ -270,7 +271,7 @@ public class WorkerCatalogTests
         Assert.Equal(["gemini", "codex"], result.Eligible.Select(w => w.Name));
     }
 
-    private static WorkerCatalog OpenCodeCatalog(bool enabled, string? key) => new(
+    private static WorkerCatalog OpenCodeCatalog(bool enabled, string? key) => Build.WorkerCatalog(
         new WorkerRegistry([new Fake("opencode"), new Fake("codex")]),
         Options.Create(new CapatazOptions { OpenCode = { Enabled = enabled } }),
         env: name => name == "OPENROUTER_API_KEY" ? key : null);

@@ -14,9 +14,16 @@ namespace Capataz.Core.Jobs;
 /// unreadable answer) falls back to <see cref="RuleRouter"/>; the usage of a call that was made is always kept.
 /// </summary>
 public sealed class ClaudeRouter(
-    RouterOptions options, IWorkerCatalog catalog, IBudgetGuard? budget = null, IRouteSignals? signals = null,
-    IModelPolicy? policy = null, ModelPrice? dshPrice = null, IOllamaClient? ollama = null, IGeminiClient? gemini = null,
-    string? openRouterModel = null, IOpenRouterClient? openRouter = null) : IRouter
+    RouterOptions options,
+    IWorkerCatalog catalog,
+    IModelPolicy policy,
+    IBudgetGuard budget,
+    IRouteSignals signals,
+    IOllamaClient ollama,
+    IGeminiClient gemini,
+    IOpenRouterClient openRouter,
+    ModelPrice? dshPrice = null,
+    string? openRouterModel = null) : IRouter
 {
     public const string Source = "haiku";
     public const string OllamaSource = "ollama";
@@ -27,7 +34,7 @@ public sealed class ClaudeRouter(
     private const int MaxConversationChars = 12000;
     private const int MaxReasonChars = 300;
 
-    private readonly IModelPolicy _policy = policy ?? new ModelPolicy(budget: budget, catalog: catalog);
+    private readonly IModelPolicy _policy = policy;
 
     public async Task<RouteDecision> DecideAsync(RouteRequest request, CancellationToken ct)
     {

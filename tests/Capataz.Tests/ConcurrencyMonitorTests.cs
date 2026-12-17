@@ -17,7 +17,7 @@ public class ConcurrencyMonitorTests
     /// <summary>Free RAM, in bytes, that fits exactly this many new workers.</summary>
     private static long RoomFor(int workers) => (ReserveMb + workers * PerWorkerMb) * 1024 * 1024;
 
-    private ConcurrencyMonitor Monitor(ProcessSlots slots, bool auto = true) => new(
+    private ConcurrencyMonitor Monitor(ProcessSlots slots, bool auto = true) => Build.ConcurrencyMonitor(
         slots,
         Options.Create(new CapatazOptions
         {

@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using System;
 using System.IO;
 using System.Threading.Tasks;
@@ -22,7 +23,7 @@ public class WorkspaceStoreTests
         var factory = new InMemoryDbContextFactory(options);
         await using var ctx = new CapatazDbContext(options);
         await ctx.Database.MigrateAsync();
-        return new SqliteWorkspaceStore(factory);
+        return Build.SqliteWorkspaceStore(factory);
     }
 
     private static string CreateTempDbFile()

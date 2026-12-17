@@ -259,7 +259,7 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
             // worker: the tests must not depend on the hour they run at.
             services.Configure<CapatazOptions>(o => o.Dsh.Price.PeakWindowsUtc = []);
             // The usage readers would run the real CLIs, also at startup: these answer nothing readable.
-            services.AddSingleton(new ClaudeUsageReader(_ => Task.FromResult(""), TimeProvider.System));
+            services.AddSingleton(Build.ClaudeUsageReader(_ => Task.FromResult(""), TimeProvider.System));
             services.AddSingleton(new CodexUsageReader(_ => Task.FromResult(""), TimeProvider.System));
             // The default limit of a few seconds drops the warning on a loaded machine.
             services.AddSingleton(new RemoteChecker(TimeProvider.System, limit: TestTimeouts.Flow));

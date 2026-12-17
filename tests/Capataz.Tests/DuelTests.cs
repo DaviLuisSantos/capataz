@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
@@ -153,7 +154,7 @@ public sealed class DuelTests
 
     private static async Task<IReadOnlyDictionary<string, double>> Propensities(CapatazOptions o, IDuelSource? duels)
     {
-        var trace = await new BanditAdvisor(new NoRuns(), Options.Create(o), new FixedTime(), null, duels).SuggestAsync(
+        var trace = await Build.BanditAdvisor(new NoRuns(), Options.Create(o), new FixedTime(), null, duels).SuggestAsync(
             [Worker("a"), Worker("b")], RouteSignals.Empty, "r", "change", 10, false, new Random(3), CancellationToken.None);
         return trace!.Propensities;
     }

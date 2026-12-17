@@ -129,7 +129,7 @@ public sealed class LeadExplorerTests
     private static JobRunner Runner(CoreHarness h, ILead lead, ILeadExplorer explorer)
     {
         var options = Options.Create(h.Options);
-        return new JobRunner(
+        return Build.JobRunner(
             lead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
@@ -213,7 +213,7 @@ public sealed class LeadExplorerTests
     }
 
     private static LeadUsage Usage(decimal cost, int turns, long input) =>
-        new(new Capataz.Core.Workers.TokenUsage(input, 0, 0, 100, 0), cost, 1000, "sonnet", true, turns);
+        new(new TokenUsage(input, 0, 0, 100, 0), cost, 1000, "sonnet", true, turns);
 
     [Fact]
     public async Task The_explorer_trial_compares_lead_cost_turns_and_approval_per_arm()
@@ -226,7 +226,7 @@ public sealed class LeadExplorerTests
         await ExplorerJobAsync(env, "n2", ExplorerTrial.None, null, true, true);
         await ExplorerJobAsync(env, "n3", ExplorerTrial.None, [Usage(0.2m, 8, 4000)], true, null);
 
-        var arms = (await new AdvisorReportService(env.Store, Options.Create(new CapatazOptions()))
+        var arms = (await Build.AdvisorReportService(env.Store, Options.Create(new CapatazOptions()))
             .GetAsync(UsageEnv.Utc(2026, 11, 1, 0), UsageEnv.Utc(2026, 12, 1, 0), CancellationToken.None)).ExplorerTrial!;
 
         Assert.Equal([ExplorerTrial.Explorer, ExplorerTrial.None], arms.Select(a => a.Arm));

@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Workers;
@@ -77,7 +78,7 @@ public sealed class QuotaTaxonomyTests
     public void A_quota_failure_opens_the_account_circuit_for_the_fatal_cooldown_without_a_reset()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
 
         tracker.RecordFailure("dsh", "billing_error: no credit");
 
@@ -94,7 +95,7 @@ public sealed class QuotaTaxonomyTests
         var clock = Clock();
         var telemetry = new RateLimitTelemetry();
         telemetry.Report(new RateLimitSnapshot("codex", 1.0, 0.4, clock.Now.AddHours(2), clock.Now.AddDays(3), clock.Now));
-        var tracker = new WorkerHealthTracker(Settings(), clock, telemetry: telemetry);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock, telemetry: telemetry);
 
         tracker.RecordFailure("codex", "enforced_spend_limit_reached");
 
@@ -111,7 +112,7 @@ public sealed class QuotaTaxonomyTests
         var clock = Clock();
         var telemetry = new RateLimitTelemetry();
         telemetry.Report(new RateLimitSnapshot("codex", 0.5, 1.0, null, clock.Now.AddDays(3), clock.Now));
-        var tracker = new WorkerHealthTracker(Settings(), clock, telemetry: telemetry);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock, telemetry: telemetry);
 
         tracker.RecordFailure("codex", "billing_error");
 
@@ -122,7 +123,7 @@ public sealed class QuotaTaxonomyTests
     public void A_quota_signal_opens_until_its_reset_and_is_shared_by_the_scope()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
         var resets = clock.Now.AddHours(4);
 
         tracker.RecordQuotaSignal("codex", new QuotaFailureSignal(FailureClass.QuotaExhausted, "codex: usage window at 100%", null, resets));
@@ -137,7 +138,7 @@ public sealed class QuotaTaxonomyTests
     public void A_quota_signal_without_reset_uses_the_retry_after_then_the_fatal_cooldown()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
 
         tracker.RecordQuotaSignal("dsh", new QuotaFailureSignal(FailureClass.QuotaExhausted, "a", TimeSpan.FromMinutes(10), null));
         Assert.Equal(clock.Now.AddMinutes(10), tracker.GetStatus("dsh").CircuitOpenUntil);
@@ -150,7 +151,7 @@ public sealed class QuotaTaxonomyTests
     public void An_explicit_reset_of_115_hours_blocks_for_115_hours_not_for_the_5h_ceiling()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
         var resets = clock.Now.AddHours(115);
 
         tracker.RecordQuotaSignal("codex", new QuotaFailureSignal(FailureClass.QuotaExhausted, "codex: weekly", null, resets));
@@ -164,7 +165,7 @@ public sealed class QuotaTaxonomyTests
     public void An_explicit_reset_is_capped_by_the_known_reset_ceiling_and_an_unknown_one_keeps_the_5h_ceiling()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(o => o.CircuitBreaker.QuotaKnownResetMaxSeconds = 86400), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(o => o.CircuitBreaker.QuotaKnownResetMaxSeconds = 86400), clock);
 
         tracker.RecordQuotaSignal("codex", new QuotaFailureSignal(FailureClass.QuotaExhausted, "codex", TimeSpan.FromDays(3), null));
         Assert.Equal(clock.Now.AddDays(1), tracker.GetStatus("codex").CircuitOpenUntil);
@@ -178,7 +179,7 @@ public sealed class QuotaTaxonomyTests
     public void A_failure_reason_with_resets_in_opens_the_circuit_for_that_time()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
 
         tracker.RecordFailure("agy", "Third-party quota reached. Resets in 114h59m23s.");
 
@@ -190,7 +191,7 @@ public sealed class QuotaTaxonomyTests
     public void A_rate_limit_signal_only_throttles_and_other_classes_are_ignored()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
 
         tracker.RecordQuotaSignal("dsh", new QuotaFailureSignal(FailureClass.TransientInfra, "x", null, null));
         tracker.RecordQuotaSignal("dsh", new QuotaFailureSignal(FailureClass.ProviderAuthOrBilling, "x", null, null));
@@ -215,10 +216,10 @@ public sealed class QuotaTaxonomyTests
         {
             var clock = Clock();
             var store = new FileHealthStore(Path.Combine(directory, "health.json"));
-            var first = new WorkerHealthTracker(Settings(), clock, store);
+            var first = Build.WorkerHealthTracker(Settings(), clock, store);
             first.RecordQuotaSignal("codex", new QuotaFailureSignal(FailureClass.QuotaExhausted, "codex: usage window at 100%", null, clock.Now.AddHours(3)));
 
-            var second = new WorkerHealthTracker(Settings(), clock, store);
+            var second = Build.WorkerHealthTracker(Settings(), clock, store);
 
             Assert.False(second.IsAvailable("codex"));
             Assert.Equal(clock.Now.AddHours(3), second.GetStatus("codex").CircuitOpenUntil);

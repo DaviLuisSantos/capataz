@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using System.Diagnostics;
 using Capataz.Core;
 using Capataz.Core.Jobs;
@@ -47,7 +48,7 @@ public sealed class BanditSelectorTests
 
     private static Task<BanditTrace?> Suggest(Source source, IReadOnlyList<WorkerEntry> eligible, RouteSignals? signals = null,
         string repo = "old", bool apply = false) =>
-        new BanditAdvisor(source, Options.Create(new CapatazOptions()), new FixedTime())
+        Build.BanditAdvisor(source, Options.Create(new CapatazOptions()), new FixedTime())
             .SuggestAsync(eligible, signals ?? RouteSignals.Empty, repo, "change", 42, apply, new Random(7), CancellationToken.None);
 
     [Fact]

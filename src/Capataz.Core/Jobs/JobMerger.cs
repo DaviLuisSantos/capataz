@@ -7,7 +7,11 @@ namespace Capataz.Core.Jobs;
 
 /// <summary>Merges the integration branch of a finished job when the user asks for it.</summary>
 /// <param name="store">Where a done merge is recorded (job.merged); without one it is not recorded.</param>
-public sealed class JobMerger(JobService jobs, GitClient git, BranchMerger merger, IEventStore? store = null)
+public sealed class JobMerger(
+    JobService jobs,
+    GitClient git,
+    BranchMerger merger,
+    IEventStore store)
 {
     /// <param name="source">Who asked for the merge: "ui", "cli", "mcp" or "auto".</param>
     public async Task<MergeResponse> MergeAsync(string jobId, CancellationToken ct, string source = "ui")

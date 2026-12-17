@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -31,7 +32,7 @@ public class ThreadTitleAndBackgroundTests
         var factory = new InMemoryDbContextFactory(options);
         await using var ctx = new CapatazDbContext(options);
         await ctx.Database.MigrateAsync();
-        var store = new SqliteWorkspaceStore(factory);
+        var store = Build.SqliteWorkspaceStore(factory);
         var eventStore = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
         return (store, factory, tempFile, eventStore);
     }
@@ -138,7 +139,7 @@ public class ThreadTitleAndBackgroundTests
     public async Task ThreadTitleGenerator_falls_back_cleanly_when_llm_unavailable()
     {
         var options = Options.Create(CreateTestOptions());
-        var generator = new ThreadTitleGenerator(options, openRouter: null, ollama: null);
+        var generator = Build.ThreadTitleGenerator(options, openRouter: null, ollama: null);
 
         // Short prompt - should use fallback
         var title1 = await generator.GenerateAsync("Fix a bug in the login flow");
@@ -174,7 +175,7 @@ public class ThreadTitleAndBackgroundTests
                 Exhausted: false);
         });
 
-        var generator = new ThreadTitleGenerator(options, openRouter: fakeClient);
+        var generator = Build.ThreadTitleGenerator(options, openRouter: fakeClient);
 
         var title = await generator.GenerateAsync("Create a comprehensive user authentication module with JWT tokens and refresh logic");
         Assert.NotNull(title);
@@ -190,7 +191,7 @@ public class ThreadTitleAndBackgroundTests
             var options = Options.Create(CreateTestOptions());
             var hub = new TaskEventHub();
             var threadStore = new FakeThreadMetadataStore();
-            var generator = new ThreadTitleGenerator(options, openRouter: null, ollama: null);
+            var generator = Build.ThreadTitleGenerator(options, openRouter: null, ollama: null);
             var logger = new Microsoft.Extensions.Logging.Abstractions.NullLogger<ThreadTitleService>();
 
             var service = new ThreadTitleService(hub, threadStore, generator, options, logger);
@@ -280,7 +281,7 @@ public class ThreadTitleAndBackgroundTests
                     Exhausted: false);
             });
 
-            var synthesizer = new WorkspaceInstructionsSynthesizer(
+            var synthesizer = Build.WorkspaceInstructionsSynthesizer(
                 store, eventStore, null, options, TimeProvider.System, openRouter: fakeClient);
 
             var service = new WorkspaceInstructionsService(

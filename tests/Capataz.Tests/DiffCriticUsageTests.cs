@@ -40,7 +40,7 @@ public class DiffCriticUsageTests
         o.Critic.FallbackProvider = "";
         o.Critic.Executable = exe;
         o.Critic.TimeoutSeconds = 30;
-        return new DiffCritic(Options.Create(o), appServer: appServer);
+        return Build.DiffCritic(Options.Create(o), appServer: appServer);
     }
 
     private static CriticRequest Request(string repo) => new(repo, "change x to y", Diff, "dsh");

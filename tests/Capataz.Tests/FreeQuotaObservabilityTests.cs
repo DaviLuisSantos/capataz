@@ -44,7 +44,7 @@ public sealed class FreeQuotaObservabilityTests : IDisposable
         // The singleton registered by AddCapataz is the one the clients/signals resolve.
         var gemini = provider.GetService<Capataz.Core.Workers.IGeminiClient>();
         var router = provider.GetService<Capataz.Core.Workers.IOpenRouterClient>();
-        var signals = provider.GetService<Capataz.Core.Jobs.IRouteSignals>();
+        var signals = provider.GetService<IRouteSignals>();
         Assert.NotNull(gemini);
         Assert.NotNull(router);
         Assert.NotNull(signals);
@@ -53,7 +53,7 @@ public sealed class FreeQuotaObservabilityTests : IDisposable
     [Fact]
     public async Task Budget_and_free_usage_endpoints_return_free_quota_snapshots()
     {
-        var tracker = new FreeQuotaTracker(Options.Create(new CapatazOptions()));
+        var tracker = Build.FreeQuotaTracker(Options.Create(new CapatazOptions()));
         tracker.RecordAttempt("openrouter", "openrouter/free", 100, rateLimited: false, dailyExhausted: false);
         tracker.RecordAttempt("gemini", "gemini-4-hydrogen", 500, rateLimited: false, dailyExhausted: false);
 

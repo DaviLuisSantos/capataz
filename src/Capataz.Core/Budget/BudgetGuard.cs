@@ -9,8 +9,12 @@ using Microsoft.Extensions.Options;
 namespace Capataz.Core.Budget;
 
 public sealed class BudgetGuard(
-    IEventStore store, IOptions<CapatazOptions> options, TimeProvider time,
-    IQuotaReservations? reservations = null, RateLimitTelemetry? telemetry = null, IQuotaWeights? quotaWeights = null,
+    IEventStore store,
+    IOptions<CapatazOptions> options,
+    TimeProvider time,
+    IQuotaReservations reservations,
+    RateLimitTelemetry telemetry,
+    IQuotaWeights quotaWeights,
     IUsageSource? claudeUsage = null) : IBudgetGuard
 {
     private const string ExceededReason = "budget_exceeded";

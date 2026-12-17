@@ -68,8 +68,8 @@ public class TaskTestGuardTests
     {
         await using var harness = await CoreHarness.CreateAsync();
         var registry = new WorkerRegistry([worker]);
-        var tasks = new TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard);
-        var orchestrator = new TaskOrchestrator(
+        var tasks = Build.TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard);
+        var orchestrator = Build.TaskOrchestrator(
             harness.Store, harness.Hub, registry, harness.Worktrees, new Verifier(harness.Worktrees), harness.Paths,
             TimeProvider.System, NullLogger<TaskOrchestrator>.Instance, health: health);
 

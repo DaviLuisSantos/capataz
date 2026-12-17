@@ -1,5 +1,3 @@
-using Capataz.Core.Budget;
-using Capataz.Core.Jobs;
 using Capataz.Core.Processes;
 using Microsoft.Extensions.Options;
 
@@ -215,10 +213,10 @@ public static class WorkerDefaults
 public sealed class WorkerCatalog(
     WorkerRegistry registry,
     IOptions<CapatazOptions> options,
-    IRouteSignals? signals = null,
-    IBudgetGuard? budget = null,
-    IWorkerHealth? health = null,
-    IWorkerBalance? balance = null,
+    IRouteSignals signals,
+    IBudgetGuard budget,
+    IWorkerHealth health,
+    IWorkerBalance balance,
     Func<string, string?>? env = null) : IWorkerCatalog
 {
     private readonly Func<string, string?> readEnv = env ?? Environment.GetEnvironmentVariable;
