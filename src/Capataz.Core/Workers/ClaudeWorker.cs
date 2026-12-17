@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Capataz.Core.Approvals;
 using Capataz.Core.Budget;
 using Capataz.Core.Processes;
 
@@ -55,18 +56,20 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
             "--add-dir", workingDirectory,
             "--no-session-persistence",
         ]);
-        if (options.Lean) args.Add("--safe-mode");
+        var hasMcp = !string.IsNullOrWhiteSpace(mcpConfigPath);
+        // --safe-mode also switches off the servers of --mcp-config, so a run with MCP goes without it.
+        if (options.Lean && !hasMcp) args.Add("--safe-mode");
         if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
-        if (!string.IsNullOrWhiteSpace(mcpConfigPath))
+        if (hasMcp)
         {
-            args.AddRange(["--mcp-config", mcpConfigPath]);
+            args.AddRange(["--mcp-config", mcpConfigPath!]);
             if (!options.StablePrefix) args.Add("--strict-mcp-config");
-            var servers = settings?.McpServers;
-            if (servers is { Count: > 0 })
-            {
-                var allowed = string.Join(",", servers.Select(s => $"mcp__{s.Name}__*"));
-                args.AddRange(["--allowedTools", allowed]);
-            }
+            var allowed = McpAccess.PreApproved(settings?.McpServers ?? []);
+            if (allowed.Count > 0)
+                args.AddRange(["--allowedTools", string.Join(",", allowed)]);
+            // Without it, a tool that is not in --allowedTools is refused by the CLI.
+            if (settings?.McpApproval is not null)
+                args.AddRange(["--permission-prompt-tool", McpAccess.ApprovalToolFullName]);
         }
         var model = string.IsNullOrWhiteSpace(settings?.Model) ? options.Model : settings.Model;
         if (!string.IsNullOrWhiteSpace(model)) args.AddRange(["--model", model]);
@@ -82,7 +85,7 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
     }
 
     /// <summary>Serializes resolved MCP servers in the <c>--mcp-config</c> file format (<c>{"mcpServers":{...}}</c>).</summary>
-    public static string BuildMcpConfigJson(IReadOnlyList<ResolvedMcpServer> servers)
+    public static string BuildMcpConfigJson(IReadOnlyList<ResolvedMcpServer> servers, McpApprovalEndpoint? approval = null)
     {
         var mcpServers = new Dictionary<string, object>(StringComparer.Ordinal);
         foreach (var server in servers)
@@ -109,6 +112,17 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
                 mcpServers[server.Name] = entry;
             }
         }
+        if (approval is not null)
+        {
+            mcpServers[McpAccess.ApprovalServer] = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                ["type"] = "http",
+                ["url"] = approval.Url,
+                // Milliseconds. The default is 60 s, too short for a person; one minute more than Capataz itself waits.
+                ["timeout"] = (long)(McpApprovalBroker.WaitLimit + TimeSpan.FromMinutes(1)).TotalMilliseconds,
+                ["headers"] = new Dictionary<string, string>(StringComparer.Ordinal) { ["Authorization"] = $"Bearer {approval.Token}" },
+            };
+        }
         return JsonSerializer.Serialize(new Dictionary<string, object> { ["mcpServers"] = mcpServers });
     }
 
@@ -130,7 +144,7 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
             if (settings?.McpServers is { Count: > 0 } mcpServers)
             {
                 mcpConfigPath = Path.Combine(Path.GetTempPath(), $"capataz-mcp-{Guid.CreateVersion7():N}.json");
-                await File.WriteAllTextAsync(mcpConfigPath, BuildMcpConfigJson(mcpServers), cancellationToken).ConfigureAwait(false);
+                await File.WriteAllTextAsync(mcpConfigPath, BuildMcpConfigJson(mcpServers, settings.McpApproval), cancellationToken).ConfigureAwait(false);
             }
 
             var chatMode = settings?.ChatMode == true;

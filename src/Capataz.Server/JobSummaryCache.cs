@@ -140,7 +140,8 @@ public sealed class JobSummaryCache : IDisposable
         new(s.Id, s.Status, s.RepoPath, s.Prompt, s.EstimatedCostUsd, s.DurationMs, s.CreatedAt, s.IsTerminal,
             s.Reason, s.FailureKind, s.SkipPlan, s.Unverified, s.EscalatedTo,
             s.ContinuesFrom, s.IntegrationBranch, s.Question, s.Warning, s.Decision, s.NoChanges,
-            s.Partial, s.ContextCut, s.Behind, s.Merged, s.Discarded, s.WorkspaceId, s.Chat);
+            s.Partial, s.ContextCut, s.Behind, s.Merged, s.Discarded, s.WorkspaceId, s.Chat,
+            s.WaitingApproval);
 
     public void Dispose()
     {

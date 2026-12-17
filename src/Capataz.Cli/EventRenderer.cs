@@ -193,6 +193,12 @@ public sealed class EventRenderer(TextWriter output)
                 return $"reviewed: {Str(p, "verdict")}{(Str(p, "note") is { Length: > 0 } reviewNote ? $" - {reviewNote.ReplaceLineEndings(" ")}" : "")}";
             case JobEventTypes.AdvisorAnswered:
                 return $"advisor asked by {Str(p, "subtaskId")}: " + (Str(p, "answer") is { Length: > 0 } ? "answered" : $"no answer - {Str(p, "error")}");
+            case JobEventTypes.ApprovalRequested:
+                return $"waiting for your approval in the Web UI: {Str(p, "server")} / {Str(p, "tool")}";
+            case JobEventTypes.ApprovalDecided:
+                return $"{(Bool(p, "allowed") ? "approved" : "refused")}: {Str(p, "server")} / {Str(p, "tool")}";
+            case JobEventTypes.McpSkipped:
+                return $"MCP servers not given to {Str(p, "worker")}: {string.Join(", ", Strings(p, "servers"))}";
             case JobEventTypes.SubtaskSteered:
                 return $"correction sent to {Str(p, "subtaskId")}" + (Str(p, "method") switch
                 {

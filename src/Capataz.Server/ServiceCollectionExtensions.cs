@@ -1,4 +1,5 @@
 using Capataz.Core;
+using Capataz.Core.Approvals;
 using Capataz.Core.Budget;
 using Capataz.Core.Config;
 using Capataz.Core.Stats;
@@ -280,6 +281,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<TaskOrchestrator>();
         services.AddSingleton<WorkerSteeringRegistry>();
         services.AddSingleton<SubtaskSteerer>();
+        services.AddSingleton<McpApprovalBroker>();
         services.AddSingleton<TaskService>();
         services.AddSingleton<CapatazInitializer>();
         services.AddSingleton(sp =>
@@ -371,7 +373,8 @@ public static class ServiceCollectionExtensions
             sp.GetService<SharedWorktreePool>(),
             sp.GetService<ProcessSlots>(),
             sp.GetService<IWorkspaceStore>(),
-            recorder: sp.GetRequiredService<ToolCallRecorder>()));
+            recorder: sp.GetRequiredService<ToolCallRecorder>(),
+            approvals: sp.GetRequiredService<McpApprovalBroker>()));
         services.AddSingleton<GitSyncer>();
         services.AddSingleton(sp => new DiffCritic(
             sp.GetRequiredService<IOptions<CapatazOptions>>(),

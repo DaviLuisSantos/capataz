@@ -127,16 +127,47 @@ public class ClaudeWorkerTests
     {
         var servers = new ResolvedMcpServer[]
         {
-            new("figma", "http", Url: "https://mcp.figma.com/mcp", Headers: new Dictionary<string, string> { ["X-Api-Key"] = "k" }),
-            new("local", "stdio", Command: "node", Args: ["server.js"], Env: new Dictionary<string, string> { ["TOKEN"] = "t" }),
+            new("figma", "http", Url: "https://mcp.figma.com/mcp", Trusted: true),
+            new("local", "stdio", Command: "node", Args: ["server.js"], ReadTools: ["list"]),
         };
-        var settings = new WorkerSettings(Model: "sonnet", McpServers: servers, ChatMode: true);
+        var settings = new WorkerSettings(Model: "sonnet", McpServers: servers, ChatMode: true,
+            McpApproval: new McpApprovalEndpoint("http://127.0.0.1:5317/mcp-approval", "secret"));
         var args = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", settings, mcpConfigPath: "/tmp/mcp.json");
 
         Assert.Equal("/tmp/mcp.json", ValueAfter(args, "--mcp-config"));
         Assert.Contains("--strict-mcp-config", args);
-        Assert.Equal("mcp__figma__*,mcp__local__*", ValueAfter(args, "--allowedTools"));
+        Assert.Equal("mcp__figma__*,mcp__local__list", ValueAfter(args, "--allowedTools"));
+        Assert.Equal("mcp__capataz_approval__approve", ValueAfter(args, "--permission-prompt-tool"));
         Assert.Equal("Read,Glob,Grep", ValueAfter(args, "--tools"));
+        // --safe-mode would switch the MCP servers off.
+        Assert.DoesNotContain("--safe-mode", args);
+        // The secret goes in the config file, never in the command line.
+        Assert.DoesNotContain(args, a => a.Contains("secret", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Without_an_approval_server_nothing_else_is_allowed()
+    {
+        var settings = new WorkerSettings(McpServers: [new ResolvedMcpServer("mail", "http", Url: "https://mail.test")], ChatMode: true);
+        var args = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", settings, mcpConfigPath: "/tmp/mcp.json");
+
+        Assert.DoesNotContain("--allowedTools", args);
+        Assert.DoesNotContain("--permission-prompt-tool", args);
+    }
+
+    [Fact]
+    public void The_approval_server_goes_in_the_mcp_config_with_a_long_timeout()
+    {
+        var json = ClaudeWorker.BuildMcpConfigJson(
+            [new ResolvedMcpServer("mail", "http", Url: "https://mail.test")],
+            new McpApprovalEndpoint("http://127.0.0.1:5317/mcp-approval", "secret"));
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+
+        var approval = doc.RootElement.GetProperty("mcpServers").GetProperty("capataz_approval");
+        Assert.Equal("http", approval.GetProperty("type").GetString());
+        Assert.Equal("http://127.0.0.1:5317/mcp-approval", approval.GetProperty("url").GetString());
+        Assert.Equal(660_000, approval.GetProperty("timeout").GetInt64());
+        Assert.Equal("Bearer secret", approval.GetProperty("headers").GetProperty("Authorization").GetString());
     }
 
     [Fact]

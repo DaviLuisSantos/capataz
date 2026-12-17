@@ -7,12 +7,19 @@ namespace Capataz.Core.Workers;
 
 public enum WorkerBilling { Money, Subscription, Free }
 
+/// <summary>
+/// What a worker does with MCP servers. None: it cannot use them. TrustedOnly: it uses them but Capataz cannot stop a
+/// call, so it only gets trusted servers. Gated: every call that is not pre-approved asks the user.
+/// </summary>
+public enum McpSupport { None, TrustedOnly, Gated }
+
 /// <summary>Direct: never part of a plan. CheapRepair: may be rung 1. AnswersInPlace: answers in the repository folder.
 /// SimpleOnly: a free or small model, preferred for simple tasks and the last choice for the others.</summary>
 public sealed record WorkerEntry(string Name, string Description, WorkerBilling Billing, bool Shell, bool Network,
     IReadOnlyList<string> Models, IReadOnlyList<string> Efforts, int CostRank, string? QuotaSource,
     bool NeedsPlan, bool Direct, bool CheapRepair, bool AnswersInPlace, string? QuotaScope = null,
-    string? ModelFamily = null, int? MaxContextTokens = null, bool Enabled = true, bool SimpleOnly = false);
+    string? ModelFamily = null, int? MaxContextTokens = null, bool Enabled = true, bool SimpleOnly = false,
+    McpSupport Mcp = McpSupport.None);
 
 public sealed record WorkerExclusion(string Name, string Reason);
 
@@ -97,7 +104,8 @@ public static class WorkerDefaults
             NeedsPlan: false, Direct: false, CheapRepair: false, AnswersInPlace: false),
         new("claude", "expensive. Only for difficult or risky work. Has no shell and no network access.",
             WorkerBilling.Subscription, Shell: false, Network: false, Models: ["haiku", "sonnet", "opus"], Efforts: ["low", "medium", "high", "xhigh", "max"], CostRank: 90, QuotaSource: "claude",
-            NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: true, ModelFamily: "anthropic", MaxContextTokens: 1_000_000),
+            NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: true, ModelFamily: "anthropic", MaxContextTokens: 1_000_000,
+            Mcp: McpSupport.Gated),
     ];
 
     public static WorkerEntry Resolve(string name, CapatazOptions options)
@@ -114,13 +122,14 @@ public static class WorkerDefaults
                     QuotaScope: profile.QuotaScope,
                     ModelFamily: profile.ModelFamily ?? ModelFamilies.FromModel(profile.Model),
                     MaxContextTokens: profile.MaxContextTokens,
-                    Enabled: profile.Enabled)
+                    Enabled: profile.Enabled, Mcp: McpSupport.TrustedOnly)
                 : acp is not null
                 ? new WorkerEntry(name, acp.Description ?? "ACP worker.", WorkerBilling.Subscription, Shell: true, Network: true,
                     Models: [], Efforts: [], CostRank: acp.CostRank, QuotaSource: null, NeedsPlan: false, Direct: false,
-                    CheapRepair: acp.CheapRepair, AnswersInPlace: false, Enabled: acp.Enabled)
+                    CheapRepair: acp.CheapRepair, AnswersInPlace: false, Enabled: acp.Enabled,
+                    Mcp: McpSupport.TrustedOnly)
                 : new WorkerEntry(name, "another worker.", WorkerBilling.Subscription, false, false, [], [], 50, null,
-                    false, false, false, false));
+                    false, false, false, false, Mcp: McpSupport.TrustedOnly));
         if (string.Equals(entry.Name, CopilotWorker.WorkerName, StringComparison.OrdinalIgnoreCase))
             entry = entry with { ModelFamily = ModelFamilies.FromModel(options.Copilot.Model) };
         if (string.Equals(entry.Name, OpenCodeWorker.WorkerName, StringComparison.OrdinalIgnoreCase))
