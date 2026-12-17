@@ -43,7 +43,7 @@ public sealed class RepairTestGuardTests : IAsyncLifetime
             .UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options;
         var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, hub, TimeProvider.System);
 
         // The base has one existing test; the branch being repaired starts on it.

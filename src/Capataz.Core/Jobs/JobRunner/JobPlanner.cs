@@ -1,0 +1,180 @@
+using System.Diagnostics;
+using Capataz.Core.Events;
+using Capataz.Core.Stats;
+using Capataz.Core.Workers;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>Gets the plan of a job: the fixed one of a race or of a job that skips the lead, a reused one, or the lead's.</summary>
+internal sealed class JobPlanner(
+    JobEventLog eventLog, LeadSelector selector, LeadPreparation preparation, LeadWorkerList workerList, LeadCheckouts checkouts,
+    LeadCaller caller, EarlySubtasks earlySubtasks, PlanReuser reuser, IWorkerCatalog? catalog, IOptions<CapatazOptions> options)
+{
+    /// <summary>Returns the validated plan, or null after writing plan.rejected and job.failed.</summary>
+    /// <param name="early">
+    /// Receives the subtasks started while the plan was streamed and kept by the final plan (see
+    /// <see cref="LeadOptions.StreamPlan"/>); null = the plan is not streamed.
+    /// </param>
+    internal async Task<Plan?> PlanAsync(
+        string jobId, JobCreated job, string? context, Task<string?> memoryTask, CancellationToken ct,
+        List<EarlySubtask>? early = null)
+    {
+        // Subtasks started early by the attempt under way; the final plan keeps or discards them.
+        var live = new List<EarlySubtask>();
+        try
+        {
+            return await PlanCoreAsync(jobId, job, context, memoryTask, ct, early, live).ConfigureAwait(false);
+        }
+        catch
+        {
+            await earlySubtasks.DiscardAsync(jobId, job.RepoPath, live, EarlyDiscardReasons.Stopped).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task<Plan?> PlanCoreAsync(
+        string jobId, JobCreated job, string? context, Task<string?> memoryTask, CancellationToken ct,
+        List<EarlySubtask>? early, List<EarlySubtask> live)
+    {
+        // A race does not ask the lead: every contestant gets the whole request.
+        if (job.Race is > 1)
+            return await RaceAsync(jobId, job).ConfigureAwait(false);
+
+        if (job.SkipPlan)
+        {
+            var plan = SyntheticPlan(job);
+            await eventLog.AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, plan, [], [])).ConfigureAwait(false);
+            return plan;
+        }
+
+        var lean = options.Value.Lead.Lean;
+        var leadPrompt = JobPrompts.WithConversation(job.Prompt, context);
+        preparation.PrewarmVerification(jobId, job);
+        // The map, the workers and the checkout do not depend on each other. A reused plan needs only the workers, so the
+        // map and the checkout start after the lookup.
+        var workersTask = workerList.LeadWorkersAsync(job, ct);
+        var cacheKey = PlanCache.Key(
+            leadPrompt, job.BaseCommit, job.AllowedWorkers, selector.Configured.Name, selector.Configured.ConfiguredModel(options.Value),
+            job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath),
+            job.ExecutesPlan);
+        if (await reuser.ReusedPlanAsync(jobId, cacheKey, workersTask, job.Prompt, ct).ConfigureAwait(false) is { } reused)
+            return reused;
+        var mapTask = preparation.RepoMapAsync(job, ct);
+        // The lead explores the commit the job starts from, which may differ from what the repository has checked out.
+        var checkoutTask = checkouts.LeadCheckoutAsync(jobId, job, ct);
+        var webResearchTask = preparation.WebResearchAsync(jobId, job, ct);
+        try
+        {
+            await Task.WhenAll(mapTask, workersTask, checkoutTask, memoryTask, webResearchTask).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (checkoutTask.IsCompletedSuccessfully)
+                await checkoutTask.Result.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+        var repoMap = mapTask.Result;
+        var (workers, workerSignals) = workersTask.Result;
+        await using var checkout = checkoutTask.Result;
+
+        // The explorer arm of the trial: a read-only run in the lead's checkout, whose handoff goes into the lead prompt.
+        var explorerHandoff = job.ExplorerTrial is { Arm: ExplorerTrial.Explorer } trial
+            ? await preparation.ExploreAsync(jobId, job, checkout.Directory, trial.Worker, repoMap, ct).ConfigureAwait(false)
+            : null;
+        var referencedFiles = await ReferencedFilesReader.ReadAsync(checkout.Directory, leadPrompt, ct: ct, sourceRoot: job.RepoPath).ConfigureAwait(false);
+        var inputs = new LeadInputs(
+            checkout.Directory, leadPrompt, context, workers, workerSignals, repoMap, memoryTask.Result, webResearchTask.Result,
+            explorerHandoff, referencedFiles, lean);
+
+        // With StreamPlan, root subtasks start while the lead writes the plan (a question or a plan to approve runs nothing).
+        var streamPlan = early is not null && options.Value.Lead.StreamPlan && !job.Question && !job.PlanOnly;
+
+        var attempts = new List<LeadUsage>();
+        string? previousError = null;
+        // Running out of turns gets one extra attempt per job, told to answer without exploring.
+        var replanned = false;
+        var outOfTurns = false;
+        var maxAttempts = JobRunner.MaxPlanAttempts;
+        // Leads out for this job: each one that failed on its provider hands the plan to the next that has not.
+        var failedLeads = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            var (chosen, planModel, choice) = await selector.ChooseAsync(jobId, job, attempt, failedLeads, ct).ConfigureAwait(false);
+            if (chosen is not { } active)
+            {
+                await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed,
+                    new JobFailed($"plan not requested: {choice.StopReason}", [], JobScheduler.BudgetExceeded, null, FailureCategoryClassifier.Classify($"plan not requested: {choice.StopReason}"))).ConfigureAwait(false);
+                return null;
+            }
+
+            await eventLog.AppendAsync(jobId, JobEventTypes.PlanRequested, new PlanRequested(attempt, active.Name, lean, previousError, choice.Route)).ConfigureAwait(false);
+
+            var clock = Stopwatch.StartNew();
+            var result = await caller.AskAsync(
+                jobId, job, inputs, active, planModel, choice.Route.Effort, attempt, previousError, outOfTurns,
+                streamPlan ? live : null, clock, ct).ConfigureAwait(false);
+            attempts.Add(result.Usage);
+            outOfTurns = false;
+
+            if (await selector.RecordAsync(jobId, job, active, result, failedLeads, ct).ConfigureAwait(false))
+                maxAttempts++;
+
+            if (result.Plan is null)
+            {
+                await earlySubtasks.DiscardAsync(jobId, job.RepoPath, live, EarlyDiscardReasons.PlanInvalid).ConfigureAwait(false);
+                previousError = result.Error ?? "the lead returned no plan";
+                if (result.HitMaxTurns && !replanned && options.Value.Lead.ReplanOnMaxTurns)
+                {
+                    replanned = outOfTurns = true;
+                    if (attempt == maxAttempts)
+                        maxAttempts++;
+                    await eventLog.AppendAsync(jobId, JobEventTypes.PlanReplan, new PlanReplan(attempt, previousError)).ConfigureAwait(false);
+                }
+                continue;
+            }
+
+            var validation = PlanValidator.Validate(result.Plan, workers, job.Prompt, p => ReferencedFilesReader.Exists(checkout.Directory, p));
+            if (validation.IsValid && validation.Plan is { } valid)
+            {
+                var kept = await earlySubtasks.KeepAsync(jobId, job.RepoPath, live, valid).ConfigureAwait(false);
+                early?.AddRange(kept);
+                var firstMs = kept.Count > 0 ? kept.Min(k => k.ElapsedMs) : clock.ElapsedMilliseconds;
+                await eventLog.AppendAsync(jobId, JobEventTypes.PlanCreated,
+                    new PlanCreated(attempt, valid, validation.AddedDependencies, attempts, cacheKey,
+                        EarlySubtasks: kept.Count > 0 ? kept.Select(k => k.Subtask.Id).ToList() : null,
+                        FirstSubtaskMs: firstMs)).ConfigureAwait(false);
+                return valid;
+            }
+            await earlySubtasks.DiscardAsync(jobId, job.RepoPath, live, EarlyDiscardReasons.PlanInvalid).ConfigureAwait(false);
+            previousError = string.Join("; ", validation.Errors);
+        }
+
+        var reason = previousError ?? "no valid plan";
+        await eventLog.AppendAsync(jobId, JobEventTypes.PlanRejected, new PlanRejected(reason, attempts)).ConfigureAwait(false);
+        await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"plan rejected: {reason}", [], null, null, FailureCategoryClassifier.Classify($"plan rejected: {reason}"))).ConfigureAwait(false);
+        return null;
+    }
+
+    private async Task<Plan> RaceAsync(string jobId, JobCreated job)
+    {
+        var race = RaceRoster.Plan(job.Prompt, job.AllowedWorkers);
+        await eventLog.AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, race, [], [])).ConfigureAwait(false);
+        var contestants = race.Subtasks
+            .Select(s => new RaceContestant(s.Id, s.Worker, WorkerFamily.Of(s.Worker, catalog, options.Value)))
+            .ToList();
+        await eventLog.AppendAsync(jobId, JobEventTypes.RaceStarted, new RaceStarted(contestants)).ConfigureAwait(false);
+        return race;
+    }
+
+    /// <summary>The single-subtask plan used when the user skips the lead.</summary>
+    private static Plan SyntheticPlan(JobCreated job)
+    {
+        var line = string.Join(' ', job.Prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var title = line.Length <= 80 ? line : line[..77].TrimEnd() + "...";
+        return new Plan([
+            new Subtask("main", title, job.Prompt, [], [],
+                "The request is done and the build and tests pass.", job.AllowedWorkers[0]),
+        ]);
+    }
+}

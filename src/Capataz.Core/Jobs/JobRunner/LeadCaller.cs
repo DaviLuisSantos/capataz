@@ -1,0 +1,126 @@
+using System.Diagnostics;
+using Capataz.Core.Events;
+using Capataz.Core.Streaming;
+using Capataz.Core.Verification;
+using Capataz.Core.Workers;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>Makes one planning call to a lead, with its output on the live stream and its tool calls in the activity log.</summary>
+internal sealed class LeadCaller(
+    EarlySubtasks early, TaskEventHub? hub, ToolCallRecorder? recorder, IWorkerCatalog? catalog, IOptions<CapatazOptions> options,
+    ILogger logger)
+{
+    /// <summary>What the lead answered; a lead that throws gives a result with the error and no plan.</summary>
+    /// <param name="outOfTurns">The attempt before ran out of turns: the lead is told to answer without exploring.</param>
+    /// <param name="live">Receives the subtasks started while the plan is streamed; null = the plan is not streamed.</param>
+    /// <param name="clock">Runs since the start of the attempt.</param>
+    internal async Task<LeadResult> AskAsync(
+        string jobId, JobCreated job, LeadInputs inputs, ILead active, string? model, string? effort, int attempt,
+        string? previousError, bool outOfTurns, List<EarlySubtask>? live, Stopwatch clock, CancellationToken ct)
+    {
+        var onLine = LeadLineSink(jobId, quietDeltas: live is not null);
+        if (live is not null)
+        {
+            var picker = new EarlySubtaskPicker(inputs.Workers);
+            var sink = onLine;
+            onLine = async line =>
+            {
+                if (sink is not null)
+                    await sink(line).ConfigureAwait(false);
+                foreach (var subtask in picker.Feed(line))
+                    await early.StartAsync(
+                        jobId, job, live, subtask, attempt, clock.ElapsedMilliseconds, Math.Max(2, picker.Started),
+                        inputs.Context, inputs.Memory, ct).ConfigureAwait(false);
+            };
+        }
+
+        // One recorded run per planning attempt: the lead's tool calls go to the job's activity log.
+        var calls = recorder?.Begin(jobId, jobId, JobRunner.LeadSubtaskId, ToolCallSource.Lead, active.Name);
+        if (calls is not null)
+        {
+            var inner = onLine;
+            onLine = line =>
+            {
+                calls.Feed(line);
+                return inner is null ? ValueTask.CompletedTask : inner(line);
+            };
+        }
+
+        var singleShot = outOfTurns
+            || (attempt == 1 && !string.IsNullOrWhiteSpace(inputs.Explorer) && options.Value.Lead.ExplorerSingleShot);
+        try
+        {
+            return await active.PlanAsync(
+                new LeadRequest(
+                    inputs.Directory, inputs.Prompt, inputs.Workers, job.BuildCommand, outOfTurns ? null : previousError,
+                    model, inputs.RepoMap, job.PriorFailure, inputs.Signals, ReproTest: job.ReproTest, Effort: effort,
+                    OnLine: onLine, Memory: inputs.Memory, OutOfTurns: outOfTurns, Explorer: inputs.Explorer,
+                    ProtectedPaths: ProtectedFiles.Describe(ProtectedFiles.For(options.Value.ProtectedFiles, job.Prompt)),
+                    SingleShot: singleShot,
+                    WebResearch: inputs.WebResearch,
+                    ExecutesPlan: job.ExecutesPlan,
+                    SimpleWorkers: catalog is null ? null : [.. inputs.Workers.Where(w => catalog.Get(w).SimpleOnly)],
+                    Complexity: job.Decision?.Complexity,
+                    ReferencedFiles: inputs.ReferencedFiles),
+                ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new LeadResult(null, $"lead failed: {ex.Message}", new LeadUsage(null, null, 0, null, inputs.Lean));
+        }
+        finally
+        {
+            calls?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Publishes each stdout line of the lead as worker.output and, when it is a tool call, as worker.activity, on the
+    /// job's live stream with the subtask id "lead". Null without a hub. A new sink per attempt: the parser keeps the step.
+    /// </summary>
+    /// <param name="quietDeltas">
+    /// Leaves out the <c>stream_event</c> lines of <c>--include-partial-messages</c>: they are chunks of messages that also
+    /// arrive whole.
+    /// </param>
+    private Func<string, ValueTask>? LeadLineSink(string jobId, bool quietDeltas = false)
+    {
+        if (hub is null)
+            return null;
+        var activities = new WorkerActivityParser();
+        return line =>
+        {
+            if (quietDeltas && line.StartsWith("{\"type\":\"stream_event\"", StringComparison.Ordinal))
+                return ValueTask.CompletedTask;
+            try
+            {
+                var now = DateTimeOffset.UtcNow;
+                hub.Publish(StreamEvent.Transient(jobId, EventTypes.WorkerOutput, now, new { stream = "stdout", line }, jobId, JobRunner.LeadSubtaskId));
+                if (activities.Feed(line) is { } activity)
+                    hub.Publish(StreamEvent.Transient(
+                        jobId, EventTypes.WorkerActivity, now,
+                        System.Text.Json.JsonSerializer.SerializeToElement(activity, System.Text.Json.JsonSerializerOptions.Web),
+                        jobId, JobRunner.LeadSubtaskId));
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Could not publish a line of the lead");
+            }
+            return ValueTask.CompletedTask;
+        };
+    }
+}
+
+/// <summary>What every planning attempt of a job gives the lead.</summary>
+/// <param name="Directory">The checkout the lead reads.</param>
+/// <param name="Prompt">The request followed by the earlier <paramref name="Context"/>.</param>
+/// <param name="Signals">The quota and history of the workers.</param>
+internal sealed record LeadInputs(
+    string Directory, string Prompt, string? Context, IReadOnlyList<string> Workers, string? Signals, string? RepoMap, string? Memory,
+    string? WebResearch, string? Explorer, string? ReferencedFiles, bool Lean);

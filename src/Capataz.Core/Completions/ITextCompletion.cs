@@ -1,0 +1,76 @@
+namespace Capataz.Core.Completions;
+
+/// <summary>
+/// One read-only prompt that answers with a JSON object, on one provider. The caller keeps what it decides today: which
+/// provider, the model, the timeout, the budget, the health and the process slot.
+/// </summary>
+public interface ITextCompletion
+{
+    string Name { get; }
+
+    /// <summary>The client is enabled or the default executable exists; a call with its own executable does not depend on it.</summary>
+    bool IsAvailable { get; }
+
+    /// <summary>
+    /// A failed, timed out or cancelled CLI call comes back as a result without <see cref="TextCompletionResult.Success"/>;
+    /// what a client or the start of the process throws reaches the caller.
+    /// </summary>
+    Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct);
+}
+
+/// <param name="Model">Null = the provider's default. dsh and the ACP agents have no model per call and ignore it.</param>
+/// <param name="WorkingDirectory">Where a CLI runs; null = the temp folder. The HTTP clients ignore it.</param>
+/// <param name="Executable">Replaces the configured executable of a CLI.</param>
+/// <param name="Effort">Reasoning level, for the providers that take one per call (gemini).</param>
+/// <param name="Think">Turns the reasoning of a local model on or off (ollama); null = the model's default.</param>
+/// <param name="OwnProcess">Always a process of its own, never the shared <c>codex app-server</c>.</param>
+/// <param name="StablePrefix">Keeps the prompt prefix equal between runs, for the provider cache (claude).</param>
+public sealed record TextCompletionRequest(
+    string Prompt,
+    string JsonSchema,
+    TimeSpan Timeout,
+    string? Model = null,
+    string? WorkingDirectory = null,
+    string? Executable = null,
+    string? Effort = null,
+    bool? Think = null,
+    bool OwnProcess = false,
+    bool StablePrefix = false);
+
+/// <param name="Json">The JSON object of the answer, out of any envelope, fence or text around it. Not validated against the schema.</param>
+/// <param name="Usage">Also filled when a call that was made failed.</param>
+/// <param name="Raw">The answer as it came (the whole envelope of claude); null when the call failed or answered nothing.</param>
+/// <param name="Model">The model that answered, when known.</param>
+/// <param name="Turns">Turns or steps the agent took, when the CLI says.</param>
+/// <param name="NotRun">No call was made: the client is disabled or the executable is missing.</param>
+public sealed record TextCompletionResult(
+    bool Success,
+    string? Json,
+    TokenUsage? Usage,
+    decimal? CostUsd,
+    string? Error,
+    string? Raw = null,
+    string? Model = null,
+    long DurationMs = 0,
+    int? Turns = null,
+    bool NotRun = false)
+{
+    internal static TextCompletionResult Skipped(string error) => new(false, null, null, null, error, NotRun: true);
+
+    /// <summary>The result of an answer in plain text: without one, the call failed with <paramref name="error"/>.</summary>
+    internal static TextCompletionResult FromAnswer(
+        string? answer, string? error, TokenUsage? usage, decimal? cost, string? model, long durationMs, int? turns = null) =>
+        string.IsNullOrWhiteSpace(answer)
+            ? new(false, null, usage, cost, error ?? "empty output", null, model, durationMs, turns)
+            : new(true, JsonText.Extract(answer), usage, cost, null, answer, model, durationMs, turns);
+}
+
+public sealed class TextCompletionRegistry(IEnumerable<ITextCompletion> providers)
+{
+    // Later registrations win, as in the worker registry.
+    private readonly Dictionary<string, ITextCompletion> _byName = providers
+        .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+        .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
+
+    public ITextCompletion? Find(string name) => _byName.GetValueOrDefault(name);
+}

@@ -39,6 +39,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Approved_task_streams_events_and_exposes_diff()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -86,6 +87,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Failing_tests_reject_the_task()
     {
         using var repo = await TempGitRepo.CreateAsync();

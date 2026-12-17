@@ -40,7 +40,7 @@ public class RepairEngineTests : IAsyncLifetime
             .UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options;
         var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, _hub, TimeProvider.System);
 
         // The subtask "built" something that fails verification.
@@ -155,6 +155,7 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Not_fixed_needs_human_and_keeps_the_branch()
     {
         var engine = Engine(Bad("weak"), Bad("claude"));

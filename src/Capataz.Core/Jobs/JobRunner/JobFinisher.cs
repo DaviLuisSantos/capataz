@@ -1,0 +1,38 @@
+using Capataz.Core.Events;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>Turns the completed subtasks of a job into its integrated, verified and reviewed branch.</summary>
+internal sealed class JobFinisher(
+    JobEventLog eventLog, IntegrationMerger merger, IntegrationVerifier verifier, IntegrationReviewer reviewer, JobAutoMerger autoMerger)
+{
+    /// <summary>
+    /// Merges the completed subtask branches, repairs conflicts, verifies the result with the job's test command (repairing
+    /// once) and writes the terminal event. Branches are never deleted.
+    /// </summary>
+    /// <param name="priorReview">A review the critic already made of the same diff (a race winner's); it is reused.</param>
+    /// <param name="priorVerification">
+    /// A run of the test command already made (a race winner's); reused when the integration commit is that same commit.
+    /// </param>
+    internal async Task IntegrateAndFinishAsync(
+        string jobId, JobCreated job, Plan plan, ScheduleResult result, string? context, CancellationToken ct, CancellationToken shutdown,
+        CriticReview? priorReview = null, VerifiedCommit? priorVerification = null)
+    {
+        var defaultWorker = plan.Subtasks.FirstOrDefault(s => result.Completed.Contains(s.Id))?.Worker ?? job.AllowedWorkers.FirstOrDefault() ?? "";
+        var delivery = new JobDelivery(
+            jobId, job, result.Completed, JobPrompts.WithConversation(JobPrompts.WithIssues(job).Prompt, context), defaultWorker);
+
+        if (await merger.MergeAsync(delivery, plan, ct, shutdown).ConfigureAwait(false) is not { } integrated)
+            return;
+        if (await verifier.VerifyAsync(delivery, integrated, priorVerification, ct, shutdown).ConfigureAwait(false) is not { } commit)
+            return;
+        var branch = integrated.Branch;
+        if (await reviewer.ReviewAsync(delivery, branch, commit, priorReview, ct, shutdown).ConfigureAwait(false) is not { } reviewed)
+            return;
+
+        await autoMerger.AutoMergeAsync(jobId, job, branch, result.Completed, reviewed.Held, ct).ConfigureAwait(false);
+
+        await eventLog.AppendAsync(jobId, JobEventTypes.JobCompleted,
+            new JobCompleted(false, result.Completed, result.Branches, branch, reviewed.Commit)).ConfigureAwait(false);
+    }
+}

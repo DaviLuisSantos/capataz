@@ -106,46 +106,6 @@ public static partial class ServiceCollectionExtensions
         o.Enabled && !string.IsNullOrWhiteSpace(o.Executable) && Capataz.Core.Processes.ExecutableResolver.Resolve(o.Executable) is not null
             ? [new OpenCodeWorker(o, time, databasePath: paths.OpenCodeDatabase)]
             : [];
-
-    /// <summary>The list the configuration sets under the Capataz section; null when it sets none.</summary>
-    /// <summary>The lead for a provider name ("claude", "codex", "dsh", "gemini", "openrouter", or an ACP/Antigravity profile); null for an unknown name.</summary>
-    private static ILead? CreateLead(
-        IOptions<CapatazOptions> options, string? provider, RateLimitTelemetry? telemetry = null, IGeminiClient? gemini = null,
-        IOpenRouterClient? openRouter = null, WorkerRegistry? workers = null)
-    {
-        var o = options.Value;
-        var key = provider?.Trim().ToLowerInvariant();
-        if (key is "claude" or "codex" or "dsh" && !WorkerDefaults.IsEnabled(key, o))
-            return null;
-        if (!string.IsNullOrEmpty(key)
-            && (o.Antigravity.Profiles.ContainsKey(key) || o.AcpWorkers.ContainsKey(key))
-            && WorkerDefaults.IsEnabled(key, o)
-            && workers?.Find(key) is AcpWorker acpWorker)
-            return new AcpLead(acpWorker.Name, acpWorker, options);
-        return key switch
-        {
-            "claude" => new ClaudeLead(options: o.Lead, telemetry: telemetry),
-            "codex" => new CodexLead(new CodexLeadOptions
-            {
-                Executable = o.CodexExecutable,
-                Model = o.Lead.CodexModel,
-                TimeoutSeconds = o.Lead.TimeoutSeconds,
-                Price = o.CodexPrice,
-            }),
-            "dsh" => new DshLead(new DshLeadOptions
-            {
-                Executable = o.Dsh.Executable,
-                Model = o.Lead.DshModel,
-                TimeoutSeconds = o.Lead.TimeoutSeconds,
-                Price = o.Lead.DshPrice,
-            }),
-            "gemini" => gemini is null ? null : new GeminiLead(gemini, options),
-            "openrouter" => openRouter is null ? null : new OpenRouterLead(openRouter, options),
-            _ => workers?.Find(provider?.Trim() ?? "") is AcpWorker registeredAcp && WorkerDefaults.IsEnabled(registeredAcp.Name, o)
-                ? new AcpLead(registeredAcp.Name, registeredAcp, options)
-                : null,
-        };
-    }
 }
 
 internal sealed class InitializerHostedService(CapatazInitializer initializer) : IHostedService

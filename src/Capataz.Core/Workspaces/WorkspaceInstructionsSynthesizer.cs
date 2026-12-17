@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Memory;
@@ -20,46 +21,10 @@ public sealed class WorkspaceInstructionsSynthesizer(
     IRepoMemoryStore? memory,
     IOptions<CapatazOptions> options,
     TimeProvider time,
-    IOllamaClient ollama,
-    IOpenRouterClient openRouter,
-    IGeminiClient gemini)
+    TextCompletionRegistry completions)
 {
-    // We need a common interface for chat with JSON schema
-    private interface ILlmWithSchema
-    {
-        bool IsAvailable { get; }
-        Task<string?> ChatWithSchemaAsync(string prompt, string schema, TimeSpan timeout, CancellationToken ct);
-    }
-
-    private sealed class OllamaWrapper(IOllamaClient client) : ILlmWithSchema
-    {
-        public bool IsAvailable => client.IsEnabled;
-        public async Task<string?> ChatWithSchemaAsync(string prompt, string schema, TimeSpan timeout, CancellationToken ct)
-        {
-            var result = await client.ChatAsync(prompt, schema, timeout, ct, think: false).ConfigureAwait(false);
-            return result.Content;
-        }
-    }
-
-    private sealed class OpenRouterWrapper(IOpenRouterClient client) : ILlmWithSchema
-    {
-        public bool IsAvailable => client.IsEnabled;
-        public async Task<string?> ChatWithSchemaAsync(string prompt, string schema, TimeSpan timeout, CancellationToken ct)
-        {
-            var result = await client.ChatAsync(prompt, schema, timeout, ct).ConfigureAwait(false);
-            return result.Content;
-        }
-    }
-
-    private sealed class GeminiWrapper(IGeminiClient client) : ILlmWithSchema
-    {
-        public bool IsAvailable => client.IsAvailable;
-        public async Task<string?> ChatWithSchemaAsync(string prompt, string schema, TimeSpan timeout, CancellationToken ct)
-        {
-            var result = await client.GenerateAsync(prompt, schema, timeout, ct).ConfigureAwait(false);
-            return result.Content;
-        }
-    }
+    /// <summary>The providers that synthesize; the others of <c>Memory:Providers</c> are skipped.</summary>
+    private static readonly string[] Synthesizers = ["openrouter", "gemini", "ollama"];
 
     private const int MaxFiles = 10;
     private const int MaxFindings = 3;
@@ -153,19 +118,11 @@ public sealed class WorkspaceInstructionsSynthesizer(
         // Try each provider in order
         foreach (var provider in options.Value.Memory.EffectiveProviders)
         {
-            var enabled = provider switch
-            {
-                "openrouter" => openRouter is { IsEnabled: true },
-                "gemini" => gemini is { IsAvailable: true },
-                "ollama" => ollama is { IsEnabled: true },
-                _ => false
-            };
-
-            if (!enabled)
+            if (!Synthesizers.Contains(provider) || completions.Find(provider) is not { IsAvailable: true } completion)
                 continue;
 
             var synthesized = await TrySynthesizeAsync(
-                provider,
+                completion,
                 contextSb.ToString(),
                 workspace.Instructions,
                 options.Value.Workspaces.MaxInstructionsChars,
@@ -221,7 +178,7 @@ public sealed class WorkspaceInstructionsSynthesizer(
     }
 
     private async Task<(bool Updated, string? Instructions, string? Reason)?> TrySynthesizeAsync(
-        string provider,
+        ITextCompletion completion,
         string context,
         string? currentInstructions,
         int maxChars,
@@ -246,26 +203,16 @@ public sealed class WorkspaceInstructionsSynthesizer(
             sb.AppendLine("- O campo reason deve explicar brevemente o que mudou");
 
             var timeout = TimeSpan.FromSeconds(Math.Max(5,
-                provider == "openrouter" ? options.Value.OpenRouter.TimeoutSeconds :
-                provider == "gemini" ? options.Value.Gemini.TimeoutSeconds :
+                completion.Name == "openrouter" ? options.Value.OpenRouter.TimeoutSeconds :
+                completion.Name == "gemini" ? options.Value.Gemini.TimeoutSeconds :
                 options.Value.Ollama.TimeoutSeconds));
 
-            ILlmWithSchema? client = provider switch
-            {
-                "openrouter" => openRouter is { IsEnabled: true } ? new OpenRouterWrapper(openRouter) : null,
-                "gemini" => gemini is { IsAvailable: true } ? new GeminiWrapper(gemini) : null,
-                "ollama" => ollama is { IsEnabled: true } ? new OllamaWrapper(ollama) : null,
-                _ => null
-            };
-
-            if (client is null || !client.IsAvailable)
+            var result = await completion.CompleteAsync(
+                new TextCompletionRequest(sb.ToString(), InstructionsSchema, timeout, Think: false), ct).ConfigureAwait(false);
+            if (!result.Success || string.IsNullOrWhiteSpace(result.Json))
                 return null;
 
-            var content = await client.ChatWithSchemaAsync(sb.ToString(), InstructionsSchema, timeout, ct).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(content))
-                return null;
-
-            using var doc = JsonDocument.Parse(DshLead.ExtractJson(content));
+            using var doc = JsonDocument.Parse(result.Json);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 return null;

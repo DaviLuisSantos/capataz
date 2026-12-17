@@ -22,7 +22,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         public void Dispose() => Factory.Dispose();
     }
 
-    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+    private const string PassingBuild = "exit 0";
 
     private readonly CapatazFactory _factory;
     private readonly HttpClient _client;
@@ -115,6 +115,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Merge_into_a_clean_repo_creates_a_merge_commit_on_the_current_branch()
     {
         using var repo = await TempGitRepo.CreateAsync();

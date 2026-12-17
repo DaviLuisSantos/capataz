@@ -30,7 +30,7 @@ public sealed class IntegrationTests : IAsyncLifetime
             .UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options;
         var factory = new PooledDbContextFactory<CapatazDbContext>(options);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
         _wt = new WorktreeManager(_repo.Git);
         _integrator = new JobIntegrator(_wt, _paths, _store);
@@ -65,6 +65,7 @@ public sealed class IntegrationTests : IAsyncLifetime
     private async Task<string> GitAsync(params string[] args) => (await _repo.Git.RunCheckedAsync(_repo.Path, args)).Trim();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Merges_branches_in_order_into_the_integration_branch()
     {
         var jobId = NewJobId();

@@ -1,0 +1,104 @@
+# Telemetry
+
+Moved from the README.
+
+## Telemetry
+
+Usage and cost come from the event log. The period defaults to the current month (UTC), and costs are estimates.
+
+| Command | Endpoint | What it shows |
+|---|---|---|
+| `capataz stats [--from D] [--to D]` | `GET /stats?from=&to=` | Requests and approval; totals by role, worker and day; lead and routes |
+| `capataz stats --advisor [--from D] [--to D]` | `GET /stats/advisor?from=&to=` | Advisor agreement (see "Rule advisor") |
+| `capataz stats --trajectory [--from D] [--to D]` | `GET /stats/trajectory?from=&to=` | Trajectory rule in shadow mode over the history (all of it by default) |
+| `capataz stats --quota-weights [--window 5h\|7d]` | `GET /stats/quota-weights?window=` | Token weights of the Claude quota by NNLS (see "Quota weights by token kind") |
+| `capataz golden init\|run\|report` | `POST /golden/init`, `GET /golden`, `GET /golden/report` | Golden set (see "Golden set") |
+| `capataz review <id> <verdict> [--note T]` | `POST /jobs/{id}/review` | Records a person's check of an approved job (`job.reviewed`) |
+| `capataz budget` | `GET /budget` | Money for the month, subscription equivalent and Claude calls for the day and the week, with the limits |
+| (Web UI sidebar) | `GET /usage` | Subscription quotas |
+
+`D` is a `yyyy-MM-dd` date. A cancelled repair attempt also counts in the totals: it writes `repair.finished`
+with `succeeded: false`, `reason: "cancelled"` and the partial tokens and cost known so far.
+
+**Statistics screen.** The **Estatísticas** link (the UI label is in Portuguese) in the Web UI sidebar (or
+`#/estatisticas`) opens the view for the chosen month (UTC): requests and approval, money and subscription equivalent,
+calls and tokens, tables by role, worker and day, cache and calls without usage data, lead, routes and advisor. The
+budget and quotas block always shows the current state, whatever the month.
+
+**Cache and calls without usage.** Each `/stats` total carries `cachedInputTokens` (input read from the cache),
+`cacheWriteInputTokens` (input written to the cache; Claude events also keep the split in `tokens.cacheWrite5mInputTokens`
+and `tokens.cacheWrite1hInputTokens` when the CLI reports it) and `callsWithoutUsage` (calls that did not record tokens: they
+count in `calls` but add zero tokens, so the totals may be underestimated). In `capataz stats` they appear as
+`cache read X, write Y` and, when there are any, `N without usage data`.
+
+**Codex cost** (`Capataz:CodexPrice`). The `codex` worker uses a subscription; Capataz estimates the cost of each run
+that reports tokens and adds it to the subscription equivalent, not to money. The default, in USD per million tokens,
+is `CachedInputPerMillion` 0.10, `InputPerMillion` 2 and `OutputPerMillion` 10, with no peak multiplier: the standard
+API price of GPT-6.2 Sol, checked on the OpenAI pricing page on 2026-12-10 (cache writes, fast mode and long-context
+rates are not modelled). Change it if Codex runs another model for you. The same price estimates the Codex lead and the
+Codex critic.
+
+**False green.** Nothing in Capataz can tell that an approved job was wrong, so a person checks a sample by hand and
+records the verdict with `capataz review <id> correct|wrong|partial` (`POST /jobs/{id}/review` with
+`{"verdict": "...", "note": "..."}`). Only a job that completed with its subtasks run can be reviewed (not a plan or a
+question: 409). The latest review of a job replaces the earlier ones, `GET /jobs/{id}` shows it as `humanReview`, and
+`/stats` gains `reviews` (`reviewed`, `correct`, `wrong`, `partial`, `falseGreenRate` = wrong / reviewed) for the
+reviews made in the period; `capataz stats` prints it as `reviewed by hand`. Choosing the sample is up to you.
+
+**OpenTelemetry traces (off by default).** Capataz emits spans for each job, each subtask run and each repair attempt
+from the "Capataz" `ActivitySource`, built on the same data the events already carry. Nothing is exported, and no
+exporter is registered, until you set an OTLP endpoint, for example a local Jaeger or Tempo:
+
+```json
+{
+  "Capataz": {
+    "Telemetry": {
+      "Otlp": {
+        "Endpoint": "http://localhost:4317",
+        "Protocol": "grpc",
+        "Headers": "x-api-key=...",
+        "ServiceName": "capataz"
+      }
+    }
+  }
+}
+```
+
+Keys (all under `Capataz:Telemetry:Otlp`, so the environment variable form is `Capataz__Telemetry__Otlp__Endpoint`):
+`Endpoint` (empty = off), `Protocol` (`grpc`, the default, or `http` for http/protobuf, where `/v1/traces` is appended
+to the endpoint when missing), `Headers` (`name=value,name2=value2`, optional) and `ServiceName` (default `capataz`).
+To try it with Jaeger: `docker run --rm -p 16686:16686 -p 4317:4317 jaegertracing/all-in-one`, set the endpoint to
+`http://localhost:4317`, restart the server, run a job and open `http://localhost:16686`.
+
+| Span | Per | Main tags |
+|---|---|---|
+| `capataz.job` | job | `capataz.job.id`, `capataz.job.question`, `capataz.job.plan_only`, `capataz.job.race`, `capataz.job.escalated`, `capataz.job.subtasks_completed`, `capataz.outcome` (`completed`, `failed`, `cancelled`), `capataz.failure_kind`, `capataz.reason` |
+| `capataz.task` | subtask or task run (child of the job span) | `capataz.task.id`, `capataz.job.id`, `capataz.subtask.id`, `capataz.worker`, `capataz.model`, `capataz.effort`, `capataz.tokens.input`, `.cached_input`, `.output`, `.total`, `capataz.cost_usd`, `capataz.exit_code`, `capataz.timed_out`, `capataz.duration_ms`, `capataz.outcome` |
+| `capataz.repair` | repair attempt (including the deterministic fix) | `capataz.job.id`, `capataz.subtask.id`, `capataz.repair.target`, `.rung`, `.attempt`, `capataz.worker`, `capataz.model`, tokens and cost as above, `capataz.outcome` (`succeeded`, `failed`), `capataz.reason` |
+
+A failed job, task or repair attempt has span status `Error`. Costs are the same estimates as in the statistics.
+
+**Server log.** Besides the console, the server writes to `<DataDirectory>/logs/server.log`, with the same level
+filters as the host. Each line is `yyyy-MM-ddTHH:mm:ss.fffZ LEVEL Category: message`, followed by the exception, if
+any. When it exceeds 5 MB the file becomes `server.log.1` (only one is kept). If the server started by the CLI does not
+come up, look at that file.
+
+**Budget example** in `<DataDirectory>/config.json` (on Windows, `%LOCALAPPDATA%\Capataz\config.json`), read when the
+server starts. Without `Budget` there is no limit; the meaning of each limit is under **Budget**, above.
+
+```json
+{
+  "Capataz": {
+    "Budget": {
+      "MonthlyMoneyUsd": 10,
+      "ClaudeCallsPerDay": 40,
+      "ClaudeCallsPerWeek": 150
+    },
+    "CodexPrice": {
+      "CachedInputPerMillion": 0.10,
+      "InputPerMillion": 2,
+      "OutputPerMillion": 10
+    }
+  }
+}
+```

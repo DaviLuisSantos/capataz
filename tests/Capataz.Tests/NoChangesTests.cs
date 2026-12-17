@@ -179,7 +179,7 @@ public class NoChangesTests
         var state = created;
         while (!state.IsTerminal && DateTime.UtcNow < deadline)
         {
-            await Task.Delay(100);
+            await Task.Delay(20);
             state = (await jobs.GetAsync(created.Id))!;
         }
 

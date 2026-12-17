@@ -57,7 +57,7 @@ public class JobListCacheTests : IAsyncLifetime
             .UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
         var dbFactory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await dbFactory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _hub = new TaskEventHub();
         _store = new CountingStore(new SqliteEventStore(dbFactory, _hub, TimeProvider.System));
     }

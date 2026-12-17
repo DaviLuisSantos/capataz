@@ -28,7 +28,7 @@ public sealed class RepairStatsTests : IAsyncLifetime
             .UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
         var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
     }
 
@@ -84,6 +84,7 @@ public sealed class RepairStatsTests : IAsyncLifetime
         new(CallRole.Repair, "job", "A", attempt, rung, worker, null, null, All, false, RouteReasons.Repair, Kind: kind);
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_history_is_summarized_by_worker_and_trigger()
     {
         await RepairsAsync("dsh", "test_failed", ok: 4, failed: 0, cost: 0.02m);
@@ -150,6 +151,7 @@ public sealed class RepairStatsTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_repository_has_its_own_arm_once_it_has_enough_runs()
     {
         _options.Repair.RetestAfterDays = 0;

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Budget;
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
@@ -187,7 +188,7 @@ public sealed class ClaudeLead(
                 return LeadPlanParser.FromJson(so.GetRawText(), usage);
 
             if (resultText is not null)
-                return LeadPlanParser.FromJson(LeadPlanParser.StripFences(resultText), usage);
+                return LeadPlanParser.FromJson(JsonText.StripFences(resultText), usage);
 
             return new LeadResult(null, "Lead answer had neither structured_output nor result.", usage);
         }

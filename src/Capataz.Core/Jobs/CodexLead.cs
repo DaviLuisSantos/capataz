@@ -1,4 +1,5 @@
 using System.Text;
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
@@ -27,6 +28,8 @@ public sealed class CodexLeadOptions
 public sealed class CodexLead(CodexLeadOptions options) : ILead
 {
     public string Name => "codex";
+
+    public string? ConfiguredModel(CapatazOptions root) => root.Lead.CodexModel;
 
     public async Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
     {
@@ -93,7 +96,7 @@ public sealed class CodexLead(CodexLeadOptions options) : ILead
             if (string.IsNullOrWhiteSpace(json))
                 return new LeadResult(null, $"Lead wrote no plan. {Clip(acc.Error ?? stderr.ToString())}".Trim(), usage);
 
-            return LeadPlanParser.FromJson(LeadPlanParser.StripFences(json), usage);
+            return LeadPlanParser.FromJson(JsonText.StripFences(json), usage);
         }
         finally
         {

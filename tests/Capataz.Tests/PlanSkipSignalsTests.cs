@@ -110,6 +110,7 @@ public sealed class PlanSkipSignalsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Approved_jobs_are_counted_per_repository_and_read_again_as_new_ones_end()
     {
         using var env = await UsageEnv.CreateAsync(At);

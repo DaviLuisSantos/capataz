@@ -3,6 +3,7 @@ using Capataz.Server;
 using Microsoft.EntityFrameworkCore;
 using Capataz.Core;
 using Capataz.Core.Budget;
+using Capataz.Core.Completions;
 using Capataz.Core.Config;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
@@ -182,11 +183,35 @@ internal static class Build
             budget: budget!,
             signals: signals!,
             policy: policy ?? ModelPolicy(budget: budget!, catalog: catalog),
-            dshPrice: dshPrice,
-            ollama: ollama!,
             gemini: gemini!,
-            openRouterModel: openRouterModel,
-            openRouter: openRouter!);
+            completions: Completions(new CapatazOptions(), dshPrice: dshPrice, ollama: ollama, gemini: gemini, openRouter: openRouter),
+            openRouterModel: openRouterModel);
+
+    /// <summary>The completion providers of a test: the CLIs by their configured executables, the clients that were given.</summary>
+    public static TextCompletionRegistry Completions(
+        CapatazOptions options,
+        TimeProvider? time = null,
+        CodexAppServerClient? appServer = null,
+        ModelPrice? dshPrice = null,
+        IOllamaClient? ollama = null,
+        IGeminiClient? gemini = null,
+        IOpenRouterClient? openRouter = null,
+        WorkerRegistry? workers = null)
+    {
+        time ??= TimeProvider.System;
+        List<ITextCompletion> providers =
+        [
+            new ClaudeCompletion(options.Lead.Executable),
+            new CodexCompletion(options.CodexExecutable, options.CodexPrice, time, appServer),
+            new DshCompletion(options.Dsh.Executable, dshPrice, time),
+        ];
+        if (ollama is not null) providers.Add(new OllamaCompletion(ollama));
+        if (gemini is not null) providers.Add(new GeminiCompletion(gemini));
+        if (openRouter is not null) providers.Add(new OpenRouterCompletion(openRouter));
+        if (workers is not null)
+            providers.AddRange(workers.Names.Select(workers.Find).OfType<AcpWorker>().Select(w => new AcpCompletion(w)));
+        return new TextCompletionRegistry(providers);
+    }
 
     public static AcpProcessPool AcpProcessPool(
         TimeProvider? time = null) =>
@@ -301,14 +326,11 @@ internal static class Build
             health: health!,
             budget: budget!,
             slots: slots!,
-            appServer: appServer,
-            ollama: ollama!,
             gemini: gemini!,
-            openRouter: openRouter!,
             selector: selector!,
             shadowSink: shadowSink!,
             catalog: catalog!,
-            workers: workers!);
+            completions: Completions(options.Value, time, appServer, options.Value.Dsh.Price, ollama, gemini, openRouter, workers));
 
     public static DshWorker DshWorker(
         DshOptions options,
@@ -444,8 +466,7 @@ internal static class Build
             memory: memory,
             options: options,
             time: time,
-            ollama: ollama!,
-            openRouter: openRouter!);
+            completions: Completions(options.Value, time, ollama: ollama, openRouter: openRouter));
 
     public static RouteSignalsProvider RouteSignalsProvider(
         IReadOnlyDictionary<string, IUsageSource> sources,
@@ -577,8 +598,7 @@ internal static class Build
         IOpenRouterClient? openRouter = null) =>
         new(
             options: options,
-            ollama: ollama!,
-            openRouter: openRouter!);
+            completions: Completions(options.Value, ollama: ollama, openRouter: openRouter));
 
     public static ToolCallRecorder ToolCallRecorder(
         DataPaths paths,
@@ -651,9 +671,7 @@ internal static class Build
             memory: memory,
             options: options,
             time: time,
-            ollama: ollama!,
-            openRouter: openRouter!,
-            gemini: gemini!);
+            completions: Completions(options.Value, ollama: ollama, gemini: gemini, openRouter: openRouter));
 
     public static RouteSignalsProvider RouteSignalsProvider(IUsageSource claude, IUsageSource codex, IWorkerHistory history) =>
         RouteSignalsProvider(new Dictionary<string, IUsageSource> { ["claude"] = claude, ["codex"] = codex }, history, new CapatazOptions());

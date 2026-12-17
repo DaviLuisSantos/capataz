@@ -1,0 +1,149 @@
+# Remote access, API and events
+
+Origin checks, remote access, HTTP API, Server-Sent Events and the event model, moved from the README.
+
+### Requests from other sites
+
+A page open in your browser can send requests to the local server, so every request other than GET, HEAD and OPTIONS is
+checked for its origin, on loopback too, and answered `403` when it comes from another site:
+
+- with `Sec-Fetch-Site`, only `same-origin` and `none` pass;
+- without it, an `Origin` must have the same host and port as `Host` (`null` is refused);
+- with neither header (CLI, MCP, scripts, `curl`) the request passes.
+
+A reverse proxy in front of Capataz must therefore keep the original `Host`.
+
+### Remote access
+
+Off by default. To send tasks from another machine, set `Capataz:Remote:Listen` (for example in
+`<data>/config.json`: `{"Capataz": {"Remote": {"Listen": "100.64.0.5:5317"}}}`) and restart the server. It keeps
+listening on loopback and also listens on that address (`0.0.0.0:<Port>` or `[::]:<Port>` replaces the loopback
+binding, which it covers).
+
+- **Token.** Every request that does not come from loopback must carry the access token, a random 32-byte value
+  (base64url) created on first use in `<data>/remote-token` (mode `0600` on Linux/macOS; on Windows the data
+  directory is in the user profile). Without it, or with a wrong one, the answer is `401`. Loopback requests need no
+  token. On the server machine, `capataz remote token` prints it and `capataz remote token --rotate` replaces it;
+  the running server picks up the new token at once and the old one stops working.
+- **CLI and MCP.** On the other machine set `CAPATAZ_URL=http://<server>:5317` and `CAPATAZ_TOKEN=<token>`; both are
+  sent with every request (`Authorization: Bearer <token>`), including `capataz mcp`. Any other client does the same.
+- **Web UI.** Open `http://<server>:5317/?token=<token>` once: the server answers with a cookie (`HttpOnly`,
+  `SameSite=Strict`, 30 days, `Secure` over HTTPS) and redirects to the same address without the token. Live
+  updates (SSE) use the cookie too. Rotating the token logs the browser out.
+- **Paths.** `repoPath` and every other path are paths of the server machine; nothing is synced between machines.
+  Picking a folder in the Web UI (`/ui/folders`, `/ui/pick-folder`, `/ui/repositories`) stays local-only.
+- **DNS rebinding.** A loopback connection addressed to a name other than `localhost`/`127.0.0.1`/`[::1]` is still
+  answered `421` unless it carries the token (as a local reverse proxy would); with remote mode off, everything that
+  is not loopback is answered `421`.
+
+Prefer a private network or a tunnel to exposing plain HTTP: Tailscale or WireGuard (listen on the tunnel address,
+e.g. `100.x.y.z:5317`), or SSH port forwarding, which needs no remote mode at all since the request arrives on
+loopback (`ssh -L 5317:127.0.0.1:5317 server`, then `CAPATAZ_URL=http://127.0.0.1:5317` with no token). The token
+travels in clear over HTTP. There is no TLS code of its own: for HTTPS, add an endpoint with your certificate through
+Kestrel's standard configuration (here the plain endpoint stays on loopback, and `Remote:Listen` set to it only turns
+remote mode on; keep the certificate password in the environment, `Kestrel__Endpoints__Https__Certificate__Password`):
+
+```json
+{
+  "Kestrel": {
+    "Endpoints": {
+      "Https": {
+        "Url": "https://0.0.0.0:5318",
+        "Certificate": { "Path": "C:/certs/capataz.pfx" }
+      }
+    }
+  },
+  "Capataz": { "Remote": { "Listen": "127.0.0.1:5317" } }
+}
+```
+
+Any endpoint configured this way gets the same rules: requests from other machines need the token, and remote mode
+must be on (`Remote:Listen` set) for them to be accepted.
+
+## API
+
+Errors use `application/problem+json` (ProblemDetails; validation errors under `errors`).
+
+| Method | Path | Result |
+|---|---|---|
+| `POST` | `/tasks` | `202` + derived state. Body: `{ repoPath, prompt, worker, testCommand, timeoutSeconds?, baseRef? }` |
+| `GET` | `/tasks/{id}` | Derived state |
+| `GET` | `/tasks/{id}/events` | Server-Sent Events (see below) |
+| `GET` | `/tasks/{id}/diff` | `text/x-diff` from the base commit to the task commit; `409` if nothing was committed |
+| `POST` | `/tasks/{id}/cancel` | `202` (running: process tree killed), `200` (was queued), `409` (already finished) |
+
+`repoPath` must be an absolute path inside a git work tree (it is normalised to the top level).
+`baseRef` defaults to `HEAD`. `timeoutSeconds` (1–86400) applies to the worker and, separately,
+to the test command; when omitted it is `Capataz:SubtaskTimeoutSeconds` (brought into that range).
+`worker` is `dsh`, `codex` or `claude` (or `fake` when enabled).
+
+```powershell
+$body = @{ repoPath = "C:\src\myrepo"; prompt = "Make the tests pass"; worker = "codex";
+           testCommand = "dotnet test"; timeoutSeconds = 900 } | ConvertTo-Json
+$task = Invoke-RestMethod -Method Post http://127.0.0.1:5317/tasks -ContentType application/json -Body $body
+curl.exe -N "http://127.0.0.1:5317/tasks/$($task.id)/events"
+```
+
+### Server-Sent Events
+
+The stream replays the durable events after `Last-Event-ID` (header, or `?lastEventId=`), then follows
+live and closes after the terminal event. Durable events carry `id: <seq>`; worker and test output is
+streamed as non-durable `worker.output` / `verify.output` events **without** an id, so a reconnect
+resumes from the last durable event. A `: keep-alive` comment is sent every 15 s.
+
+For DSH runs, each tool call is also streamed as a transient `worker.activity` event (never stored), with `data`
+`{ step, tool, target, scope, description }` (unknown values are `null`), for example
+`{"step":12,"tool":"read","target":"scripts/status.ts","scope":null,"description":null}`.
+
+Every worker (Claude, Codex, Antigravity, DSH, ACP, Gemini, OpenCode), the repairs, the lead and the direct answer also emit a
+transient `tool.call` event on the job stream, one per change of state of a call (it starts as `running`, then ends `ok`, `error` or
+`unknown`). Its `data` is the whole call, not a delta: `{ id, seq, taskId, subtaskId?, source, worker?, kind, tool, target?, scope?,
+description?, state, at, endedAt?, durationMs?, exitCode?, error? }` (camelCase, nulls omitted). `kind` is `read`, `search`, `edit`,
+`command`, `web` or `other`; `source` is `worker`, `repair`, `lead` or `answer`. A reader keeps the record of highest `seq` per `id`.
+`target` and `error` are one line, and tokens such as `Bearer ...`, `sk-...`, `ghp_...` and `key=value` pairs for key, token,
+password and secret are masked (common formats only, not every secret). The CLI ignores the event.
+
+**Activity file.** The same records are appended to `logs/<jobId>.activity.jsonl`, one file per job (the id of a repair task is not
+durable, so a file per task would lose the repairs). It is what `GET /jobs/{id}/activity` reads and what the Web UI timeline loads for a
+finished job; the raw `logs/<taskId>.jsonl` stays as the source of the Console tab. Failing to write it never stops a worker.
+
+```
+id: 8
+event: task.completed
+data: {"taskId":"…","seq":8,"type":"task.completed","occurredAt":"…","payload":{"approved":true}}
+
+event: worker.output
+data: {"taskId":"…","type":"worker.output","occurredAt":"…","data":{"stream":"stdout","line":"{…codex JSONL…}"}}
+```
+
+## Event model
+
+The SQLite table `events` (`id, taskId, seq, type, occurredAt, payload`) is the single source of truth.
+It is append-only: EF refuses modified/deleted rows and database triggers abort any `UPDATE` or `DELETE`.
+A task's state is always computed by folding its events (`TaskProjection.Fold`).
+
+| Event | Payload |
+|---|---|
+| `task.created` | `repoPath, prompt, worker, testCommand, timeoutSeconds, baseRef, baseCommit, model, effort` |
+| `worktree.created` | `path, branch` (`capataz/{taskId}`), `baseCommit` |
+| `worker.started` | `worker` |
+| `worker.finished` | `exitCode, tokens, durationMs, timedOut, cancelled, finalMessage`; `quota` for a Claude run (see below) |
+| `changes.committed` | `commit, files` (`git add -A` + commit in the task worktree) |
+| `verify.started` | `command, commit` |
+| `verify.finished` | `passed, exitCode, timedOut, durationMs, outputTail` (last 40 lines) |
+| `task.completed` | `approved` (tests passed or not), `verified`, `noChanges` (see "No file changed"), `partial` (see "Partial delivery") |
+| `task.failed` | `reason` (timeout, no changes and no answer, `interrupted`, unexpected error) |
+| `task.cancelled` | `reason` |
+
+Derived status: `queued → running → verifying →` one of `approved` ("verified and approved"),
+`rejected` (tests failed), `failed`, `cancelled`.
+
+Lifecycle: create branch `capataz/{id}` + worktree at the base commit → run the worker → commit
+everything → if nothing changed, finish as described in "No file changed" → otherwise create a clean detached worktree at the commit, run the
+test command there with a timeout, remove it → remove the task worktree (the branch is kept) →
+terminal event. On timeout or cancel the whole process tree is killed; a job's subtask cancelled by request also loses
+its branch (it holds no finished work), so a cancelled job leaves no worktree and no `capataz/*` branch of an unfinished
+subtask (branches of subtasks that already succeeded stay for `resume`; a standalone task keeps its branch). Tasks are queued in memory;
+on startup a task created through `/tasks` that is still `queued` is enqueued again from the event log, so it
+survives the restart. A task that was already running (or verifying), and any unfinished subtask of a job,
+becomes `task.failed` with reason `interrupted`.

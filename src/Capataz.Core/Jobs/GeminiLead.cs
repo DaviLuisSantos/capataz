@@ -1,3 +1,4 @@
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
@@ -13,6 +14,11 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
     public string Name => "gemini";
 
     public bool IsAvailable => gemini.IsAvailable;
+
+    public bool CanStart => IsAvailable;
+
+    public string? ConfiguredModel(CapatazOptions root) =>
+        string.IsNullOrWhiteSpace(root.Lead.GeminiModel) ? root.Gemini.Model : root.Lead.GeminiModel;
 
     public async Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
     {
@@ -58,7 +64,7 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
             return new LeadResult(null, resp.Error ?? "Gemini lead wrote no plan.", usage,
                 ModelOnly: failover is { Count: 0 } && (resp.RateLimited || resp.DailyQuotaExhausted || resp.ModelUnavailable));
 
-        return LeadPlanParser.FromJson(DshLead.ExtractJson(resp.Content), usage);
+        return LeadPlanParser.FromJson(JsonText.Extract(resp.Content), usage);
     }
 
     private string ResolveModel(string? requested, CapatazOptions o)

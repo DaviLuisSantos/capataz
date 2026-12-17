@@ -1,3 +1,4 @@
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
@@ -11,6 +12,12 @@ namespace Capataz.Core.Jobs;
 public sealed class AcpLead(string name, IWorker worker, IOptions<CapatazOptions> options) : ILead
 {
     public string Name => name;
+
+    public string? ConfiguredModel(CapatazOptions root) =>
+        string.Equals(name, "opencode", StringComparison.OrdinalIgnoreCase) ? root.OpenCode.Models.FirstOrDefault()
+        : root.Antigravity.Profiles.TryGetValue(name, out var profile) ? profile.Model
+        : root.AcpWorkers.TryGetValue(name, out var acp) ? acp.Model
+        : root.Lead.Model;
 
     public async Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
     {
@@ -39,6 +46,6 @@ public sealed class AcpLead(string name, IWorker worker, IOptions<CapatazOptions
         if (res.ExitCode != 0 || string.IsNullOrWhiteSpace(res.FinalMessage))
             return new LeadResult(null, res.FailureReason ?? res.ErrorTail ?? $"{Name} lead wrote no plan.", usage);
 
-        return LeadPlanParser.FromJson(DshLead.ExtractJson(res.FinalMessage), usage);
+        return LeadPlanParser.FromJson(JsonText.Extract(res.FinalMessage), usage);
     }
 }

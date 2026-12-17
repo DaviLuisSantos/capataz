@@ -1,3 +1,4 @@
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
@@ -13,6 +14,8 @@ public sealed class OpenRouterLead(IOpenRouterClient openRouter, IOptions<Capata
     public string Name => "openrouter";
 
     public bool IsAvailable => openRouter.IsEnabled;
+
+    public string? ConfiguredModel(CapatazOptions root) => root.OpenRouter.Models.FirstOrDefault();
 
     public async Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
     {
@@ -37,6 +40,6 @@ public sealed class OpenRouterLead(IOpenRouterClient openRouter, IOptions<Capata
         if (string.IsNullOrWhiteSpace(resp.Content))
             return new LeadResult(null, resp.Error ?? "OpenRouter lead wrote no plan.", usage);
 
-        return LeadPlanParser.FromJson(DshLead.ExtractJson(resp.Content), usage);
+        return LeadPlanParser.FromJson(JsonText.Extract(resp.Content), usage);
     }
 }

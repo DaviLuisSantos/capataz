@@ -42,7 +42,7 @@ internal sealed class UsageEnv : IDisposable
         var factory = new PooledDbContextFactory<CapatazDbContext>(
             new DbContextOptionsBuilder<CapatazDbContext>().UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         var time = new MutableTime(now);
         return new UsageEnv(dir, time, new SqliteEventStore(factory, new TaskEventHub(), time));
     }

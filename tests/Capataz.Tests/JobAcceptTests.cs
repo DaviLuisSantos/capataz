@@ -84,7 +84,7 @@ public sealed class JobAcceptTests : IAsyncLifetime
                 return job;
             if (DateTime.UtcNow > deadline)
                 throw new TimeoutException($"Job {jobId} stuck in {job.Status}.");
-            await Task.Delay(100);
+            await Task.Delay(20);
         }
     }
 

@@ -22,7 +22,7 @@ public class AutoMergeTests : IClassFixture<AutoMergeTests.Host>
         public void Dispose() => Factory.Dispose();
     }
 
-    private const string Passing = "git cat-file -e HEAD:README.md";
+    private const string Passing = "exit 0";
 
     private readonly CapatazFactory _factory;
     private readonly HttpClient _client;

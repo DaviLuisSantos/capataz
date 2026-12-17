@@ -18,7 +18,7 @@ public class RaceCreateTests : IClassFixture<RaceCreateTests.Host>
         public void Dispose() => Factory.Dispose();
     }
 
-    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+    private const string PassingBuild = "exit 0";
 
     private readonly CapatazFactory _factory;
     private readonly HttpClient _client;

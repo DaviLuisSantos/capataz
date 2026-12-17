@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
@@ -20,9 +21,11 @@ public sealed class RepoMemoryConsolidator(
     IRepoMemoryStore memory,
     IOptions<CapatazOptions> options,
     TimeProvider time,
-    IOllamaClient ollama,
-    IOpenRouterClient openRouter)
+    TextCompletionRegistry completions)
 {
+    /// <summary>The providers that synthesize a memory; the others of <c>Memory:Providers</c> are skipped.</summary>
+    private static readonly string[] Synthesizers = ["openrouter", "ollama"];
+
     private const int MaxFiles = 10;
     private const int MaxFindings = 2;
     private const int MaxMessageLength = 160;
@@ -117,15 +120,11 @@ public sealed class RepoMemoryConsolidator(
 
         foreach (var provider in options.Value.Memory.EffectiveProviders)
         {
-            var useOpenRouter = provider == "openrouter";
-            var enabled = useOpenRouter
-                ? openRouter is { IsEnabled: true }
-                : provider == "ollama" && ollama is { IsEnabled: true };
-            if (!enabled)
+            if (!Synthesizers.Contains(provider) || completions.Find(provider) is not { IsAvailable: true } completion)
                 continue;
 
             var synthesized = await TrySynthesizeAsync(
-                useOpenRouter, created.Prompt, negative?.Text, positiveText, repairs, blocking, ct).ConfigureAwait(false);
+                completion, created.Prompt, negative?.Text, positiveText, repairs, blocking, ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(synthesized.Negative) && string.IsNullOrWhiteSpace(synthesized.Positive))
                 continue;
 
@@ -147,7 +146,7 @@ public sealed class RepoMemoryConsolidator(
     }
 
     private async Task<(string? Negative, string? Positive)> TrySynthesizeAsync(
-        bool useOpenRouter,
+        ITextCompletion completion,
         string jobPrompt,
         string? fallbackNegative,
         string? fallbackPositive,
@@ -173,14 +172,13 @@ public sealed class RepoMemoryConsolidator(
                 sb.AppendLine($"Correção observada: {fallbackPositive}");
 
             var timeout = TimeSpan.FromSeconds(Math.Max(5,
-                useOpenRouter ? options.Value.OpenRouter.TimeoutSeconds : options.Value.Ollama.TimeoutSeconds));
-            var content = useOpenRouter
-                ? (await openRouter!.ChatAsync(sb.ToString(), MemorySchema, timeout, ct).ConfigureAwait(false)).Content
-                : (await ollama!.ChatAsync(sb.ToString(), MemorySchema, timeout, ct, think: false).ConfigureAwait(false)).Content;
-            if (string.IsNullOrWhiteSpace(content))
+                completion.Name == "openrouter" ? options.Value.OpenRouter.TimeoutSeconds : options.Value.Ollama.TimeoutSeconds));
+            var result = await completion.CompleteAsync(
+                new TextCompletionRequest(sb.ToString(), MemorySchema, timeout, Think: false), ct).ConfigureAwait(false);
+            if (!result.Success || string.IsNullOrWhiteSpace(result.Json))
                 return (null, null);
 
-            using var doc = JsonDocument.Parse(DshLead.ExtractJson(content));
+            using var doc = JsonDocument.Parse(result.Json);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 return (null, null);

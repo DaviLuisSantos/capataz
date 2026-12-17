@@ -32,7 +32,7 @@ public class SessionFolderTests : IClassFixture<SessionFolderTests.Host>
         }
     }
 
-    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+    private const string PassingBuild = "exit 0";
     private const string Pending = "Esta sessão tem uma entrega que ainda não foi integrada. Faça o merge ou descarte antes de trocar a pasta.";
 
     private readonly CapatazFactory _factory;
@@ -176,6 +176,7 @@ public class SessionFolderTests : IClassFixture<SessionFolderTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Detaching_in_a_workspace_with_a_repository_leaves_the_session_without_a_folder()
     {
         using var repo = await TempGitRepo.CreateAsync();

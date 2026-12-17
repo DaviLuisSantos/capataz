@@ -17,7 +17,7 @@ public class ContextRoutingCreateTests : IClassFixture<ContextRoutingCreateTests
         public void Dispose() => Factory.Dispose();
     }
 
-    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+    private const string PassingBuild = "exit 0";
 
     // About 57 thousand tokens, so a job needs a window of about 96 thousand; a short prompt needs about 26 thousand.
     private static readonly string BigPrompt = "Build the thing. " + new string('x', 200_000);

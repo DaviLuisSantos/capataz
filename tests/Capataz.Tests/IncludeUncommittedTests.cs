@@ -96,7 +96,7 @@ public class IncludeUncommittedTests
         var added = TempIndexes().Except(before).ToList();
         var deadline = DateTime.UtcNow + TestTimeouts.Flow;
         while (added.Any(File.Exists) && DateTime.UtcNow < deadline)
-            await Task.Delay(100);
+            await Task.Delay(20);
         Assert.DoesNotContain(added, File.Exists);
     }
 }

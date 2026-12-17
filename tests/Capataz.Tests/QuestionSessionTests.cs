@@ -152,8 +152,8 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
         {
             repoPath = repo.Path,
             prompt = "Build the thing",
-            testCommand = "git cat-file -e HEAD:README.md",
-            buildCommand = "git cat-file -e HEAD:README.md",
+            testCommand = "exit 0",
+            buildCommand = "exit 0",
             chat = false,
             allowedWorkers = new[] { "fake-a" },
             skipPlan = true,

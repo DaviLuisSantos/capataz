@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Capataz.Core.Completions;
 using Capataz.Core.Stats;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
@@ -145,7 +146,7 @@ public sealed class RaceTieJudge : IRaceTieJudge
     {
         try
         {
-            var json = DshLead.ExtractJson(raw);
+            var json = JsonText.Extract(raw);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
@@ -157,7 +158,7 @@ public sealed class RaceTieJudge : IRaceTieJudge
             if (root.TryGetProperty("result", out var result) && result.ValueKind == JsonValueKind.String
                 && result.GetString() is { Length: > 0 } inner)
             {
-                using var innerDoc = JsonDocument.Parse(DshLead.ExtractJson(inner));
+                using var innerDoc = JsonDocument.Parse(JsonText.Extract(inner));
                 return ParseObject(innerDoc.RootElement, candidates, judge);
             }
             return ParseObject(root, candidates, judge);

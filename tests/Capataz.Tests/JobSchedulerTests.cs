@@ -35,6 +35,7 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Dependencies_run_in_order_and_independent_subtasks_overlap()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -255,6 +256,7 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Failing_build_command_fails_the_subtask()
     {
         using var repo = await TempGitRepo.CreateAsync();
