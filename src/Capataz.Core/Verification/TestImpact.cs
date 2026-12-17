@@ -48,7 +48,7 @@ public static partial class TestImpact
     private static partial Regex VstestFailedLine();
 
     // "FAIL  path/to/test.file.ts" (Vitest summary line for a failed test file).
-    [GeneratedRegex(@"^\s*FAIL\s+(.+\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts))")]
+    [GeneratedRegex(@"^\s*FAIL\s+(.+\.(?:tsx|jsx|mjs|cjs|mts|cts|ts|js))(?=\s|$)")]
     private static partial Regex VitestFailLine();
 
     // "FAILED  path/to/test_file.py::TestClass::test_method" (Pytest summary line for a failed test).
