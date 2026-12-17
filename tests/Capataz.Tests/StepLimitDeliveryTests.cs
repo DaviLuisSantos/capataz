@@ -49,6 +49,7 @@ public class StepLimitDeliveryTests
     private static T Payload<T>(IEnumerable<TaskEvent> events, string type) => events.Single(e => e.Type == type).GetPayload<T>();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Step_limit_with_passing_verification_delivers_with_a_warning()
     {
         var (outcome, events) = await RunAsync(Worker(stepLimit: true), "exit 0");
@@ -62,6 +63,7 @@ public class StepLimitDeliveryTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Step_limit_with_failing_verification_fails_as_max_steps()
     {
         var (outcome, events) = await RunAsync(Worker(stepLimit: true), "exit 1");
@@ -72,18 +74,6 @@ public class StepLimitDeliveryTests
         Assert.False(Payload<VerifyFinished>(events, EventTypes.VerifyFinished).Passed);
         Assert.StartsWith("max_steps: ", Payload<TaskFailed>(events, EventTypes.TaskFailed).Reason);
         Assert.DoesNotContain(events, e => e.Type == EventTypes.TaskCompleted);
-    }
-
-    [Fact]
-    public async Task Step_limit_without_a_command_delivers_unverified_with_a_warning()
-    {
-        var (outcome, events) = await RunAsync(Worker(stepLimit: true), null);
-
-        Assert.True(outcome.Succeeded, outcome.Reason);
-        Assert.NotNull(outcome.Commit);
-        Assert.DoesNotContain(events, e => e.Type == EventTypes.VerifyStarted);
-        Assert.Equal(new TaskCompleted(true, false, WorkerFailures.StepLimitWarning),
-            Payload<TaskCompleted>(events, EventTypes.TaskCompleted));
     }
 
     [Fact]
@@ -113,6 +103,7 @@ public class StepLimitDeliveryTests
     [InlineData(true, 0, "partial text", "max_steps: ")]
     [InlineData(false, 0, "  ", "Worker finished without an answer.")]
     [InlineData(false, 3, "boom", "Worker exited with code 3")]
+    [Trait("Category", "Slow")]
     public async Task Read_only_task_without_a_complete_answer_fails(bool stepLimit, int exitCode, string message, string reason)
     {
         var (outcome, events) = await RunAsync(

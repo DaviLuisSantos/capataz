@@ -290,6 +290,7 @@ public class CliRunExitCodeTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Include_uncommitted_sends_the_snapshot_commit_as_base_ref()
     {
         await File.WriteAllTextAsync(Path.Combine(_repo.Path, "wip.txt"), "wip");

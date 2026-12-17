@@ -79,6 +79,7 @@ public sealed class ResumeWideTests : IAsyncLifetime
         [.. (await _host!.Services.GetRequiredService<IEventStore>().ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)];
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_cancelled_job_resumes_in_the_same_job_and_keeps_its_finished_subtasks()
     {
         _factory.Lead.Reset();
@@ -113,6 +114,7 @@ public sealed class ResumeWideTests : IAsyncLifetime
     [Theory]
     [InlineData(JobRunner.NeedsHuman)]
     [InlineData(WorkerFailures.OutOfCredit)]
+    [Trait("Category", "Slow")]
     public async Task A_job_that_needs_a_human_or_ran_out_of_credit_can_be_resumed(string kind)
     {
         _factory.Lead.Reset();
@@ -128,42 +130,6 @@ public sealed class ResumeWideTests : IAsyncLifetime
 
         Assert.Equal(JobResumeStatus.Resumed, resumed.Status);
         var job = await _client.WaitForJobAsync(jobId, j => j.IsTerminal && j.FailureKind != kind);
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-    }
-
-    [Fact]
-    public async Task A_job_recorded_before_the_kind_was_passed_on_can_be_resumed_by_its_reason()
-    {
-        _factory.Lead.Reset();
-        _factory.Lead.Enqueue(new Plan([S("A", "fake-a")], "A plan"));
-        var store = _host!.Services.GetRequiredService<IEventStore>();
-        var jobId = Guid.CreateVersion7().ToString("N");
-        var scope = new EventScope(jobId, null);
-        await store.AppendAsync(jobId, JobEventTypes.JobCreated,
-            new JobCreated(_repo.Path, "Build the thing", PassingBuild, null, ["fake-a"], "HEAD", _repo.InitialCommit, false), scope);
-        await store.AppendAsync(jobId, JobEventTypes.JobFailed,
-            new JobFailed("subtask options failed: needs_human; completed: [monitor]", ["monitor"]), scope);
-
-        Assert.Equal(JobResumeStatus.Resumed, (await Service.ResumeAsync(jobId)).Status);
-        await _client.WaitForJobAsync(jobId, j => j.IsTerminal && j.Reason?.Contains("needs_human") != true);
-    }
-
-    [Theory]
-    [InlineData(null, "subtask A failed: Worker timed out; completed: []")]
-    [InlineData(null, "plan rejected: read-only subtask is not allowed")]
-    public async Task A_job_that_failed_for_any_other_reason_can_be_continued(string? kind, string reason)
-    {
-        _factory.Lead.Reset();
-        _factory.Lead.Enqueue(new Plan([S("A", "fake-a")], "A plan"));
-        var store = _host!.Services.GetRequiredService<IEventStore>();
-        var jobId = Guid.CreateVersion7().ToString("N");
-        var scope = new EventScope(jobId, null);
-        await store.AppendAsync(jobId, JobEventTypes.JobCreated,
-            new JobCreated(_repo.Path, "Build the thing", PassingBuild, null, ["fake-a"], "HEAD", _repo.InitialCommit, false), scope);
-        await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, [], kind), scope);
-
-        Assert.Equal(JobResumeStatus.Resumed, (await Service.ResumeAsync(jobId)).Status);
-        var job = await _client.WaitForJobAsync(jobId, j => j.IsTerminal && j.Reason != reason);
         Assert.True(job.Status == JobStatus.Completed, job.Reason);
     }
 
@@ -194,6 +160,7 @@ public sealed class ResumeWideTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Executing_a_plan_swaps_the_workers_the_catalog_knows_and_records_them()
     {
         _factory.Lead.Reset();

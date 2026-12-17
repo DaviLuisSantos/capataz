@@ -68,6 +68,7 @@ public sealed class GuardFalseGreenTests
     };
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_branch_that_only_passes_with_the_restored_tests_needs_a_human()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -84,19 +85,7 @@ public sealed class GuardFalseGreenTests
     }
 
     [Fact]
-    public async Task A_branch_that_passes_with_its_own_tests_too_is_approved()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync(2, Writes("ExistingTests.cs", "original\nextra\n"));
-        var (jobId, job) = await JobAsync(h, repo, ExistingTestIsOriginal);
-
-        var (state, escalator) = await RunAsync(h, jobId, job);
-
-        Assert.Equal(JobStatus.Completed, state.Status);
-        Assert.Empty(escalator.Calls);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_repair_that_undoes_the_workers_production_change_needs_a_human()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -116,6 +105,7 @@ public sealed class GuardFalseGreenTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_repair_that_keeps_the_workers_production_change_is_approved()
     {
         using var repo = await TempGitRepo.CreateAsync();

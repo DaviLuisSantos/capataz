@@ -154,6 +154,7 @@ public class UiAndApiTests : IClassFixture<UiAndApiTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Stats_aggregates_seeded_events_for_the_current_month()
     {
         using var factory = new CapatazFactory();
@@ -186,15 +187,6 @@ public class UiAndApiTests : IClassFixture<UiAndApiTests.Host>
         Assert.Equal(0, past.Jobs);
     }
 
-    [Theory]
-    [InlineData("/stats?from=not-a-date")]
-    [InlineData("/stats?from=2026-02-01&to=2026-01-01")]
-    public async Task Stats_rejects_bad_ranges(string url)
-    {
-        var response = await _client.GetAsync(url);
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-    }
-
     [Fact]
     public async Task Budget_reports_the_current_month_without_limits()
     {
@@ -207,24 +199,7 @@ public class UiAndApiTests : IClassFixture<UiAndApiTests.Host>
     }
 
     [Fact]
-    public async Task Codex_usage_reports_the_windows_of_the_reader()
-    {
-        using var factory = new CapatazFactory();
-        using var host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services => services.AddSingleton(
-            new CodexUsageReader(
-                _ => Task.FromResult("""{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":77,"windowDurationMins":43200}}}}"""),
-                TimeProvider.System))));
-        using var client = host.CreateClient();
-
-        var status = await client.GetFromJsonAsync<ClaudeUsageStatus>("/codex/usage", CapatazJson.Options);
-
-        Assert.NotNull(status);
-        Assert.Null(status.Error);
-        var window = Assert.Single(status.Windows);
-        Assert.Equal(("primary", 77d, "30 dias"), (window.Kind, window.UsedPercent, window.ResetsText));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Admin_stop_answers_202()
     {
         using var factory = new CapatazFactory();

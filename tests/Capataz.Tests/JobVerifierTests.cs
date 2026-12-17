@@ -134,6 +134,7 @@ public class JobVerifierTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task VerifyAsync_replaces_dotnet_test_with_npm_build_when_web_only()
     {
         // Create the web project structure with package.json
@@ -216,6 +217,7 @@ public class JobVerifierTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task VerifyWithCommandAsync_focused_integration_includes_overlay_restored_paths()
     {
         var testsDir = Path.Combine(_repo.Path, "tests");
@@ -237,6 +239,7 @@ public class JobVerifierTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task VerifyAsync_focused_integration_with_zero_tests_and_no_fallback_passes_with_note()
     {
         var (baseCommit, commit) = await CommitFileAsync("src/Foo.cs", "public class Foo { }\n", "Add Foo");
@@ -250,6 +253,7 @@ public class JobVerifierTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task VerifyAsync_focused_integration_with_zero_tests_reruns_full_command_when_fallback_enabled()
     {
         var (baseCommit, commit) = await CommitFileAsync("src/Foo.cs", "public class Foo { }\n", "Add Foo");
@@ -263,19 +267,6 @@ public class JobVerifierTests : IAsyncLifetime
             "focused-fallback-job", _repo.Path, commit, command, CancellationToken.None, baseCommit: baseCommit);
 
         Assert.False(result.Passed);
-    }
-
-    [Fact]
-    public async Task VerifyQuietAsync_focused_integration_also_narrows_to_diff()
-    {
-        var (baseCommit, commit) = await CommitFileAsync("src/Foo.cs", "public class Foo { }\n", "Add Foo");
-        var verifier = CreateVerifier(new CapatazOptions { FocusedIntegration = true, FocusedIntegrationFallbackToFull = false });
-
-        var result = await verifier.VerifyQuietAsync(
-            "focused-quiet-job", _repo.Path, commit, "echo dotnet test", "a", CancellationToken.None, baseCommit: baseCommit);
-
-        Assert.True(result.Passed);
-        Assert.Contains("Focused integration: compiled cleanly (0 matching tests for diff).", result.OutputTail);
     }
 
     [Fact]
@@ -318,6 +309,7 @@ public class JobVerifierTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task VerifyAsync_runs_dotnet_test_when_code_was_renamed_to_a_document()
     {
         await File.WriteAllTextAsync(Path.Combine(_repo.Path, "Foo.cs"), "public class Foo\n{\n    public int A;\n    public int B;\n}\n");

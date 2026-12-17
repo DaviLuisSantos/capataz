@@ -171,6 +171,7 @@ public sealed class LeadOptimizationTests
     // ---- ClaudeLead SingleShot + Primer fix -----------------------------------------------------------------
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task ClaudeLead_SingleShot_uses_empty_tools_and_Primer_omits_exclude_dynamic_sections()
     {
         using var dir = new TempDir("capataz-lead-ss");
@@ -218,6 +219,7 @@ public sealed class LeadOptimizationTests
     // ---- JobRunner two-stage SingleShot + retry with tools --------------------------------------------------
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task JobRunner_runs_first_attempt_SingleShot_with_explorer_context_and_retries_with_tools_on_failure()
     {
         using var repo = await TempGitRepo.CreateAsync();

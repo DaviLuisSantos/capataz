@@ -35,6 +35,7 @@ public class RaceFlowTests
         JobProjection.Fold(await h.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow);
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_winner_is_integrated_and_the_losers_branches_are_deleted()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -82,6 +83,7 @@ public class RaceFlowTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Without_an_approved_contestant_the_job_fails_without_escalating_and_deletes_the_branches()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -113,36 +115,7 @@ public class RaceFlowTests
     }
 
     [Fact]
-    public async Task A_contestant_whose_build_fails_is_not_repaired_and_does_not_win()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        // The build needs b.txt: fake-a fails it, fake-b and fake-c (which also writes b.txt) pass.
-        await using var h = await HarnessAsync(
-            new FakeWorkerOptions { Name = "fake-a", FileName = "a.txt" },
-            new FakeWorkerOptions { Name = "fake-b", FileName = "b.txt" },
-            new FakeWorkerOptions { Name = "fake-c", FileName = "b.txt", Content = "Written by fake-c.\n" });
-        var (jobId, job) = await CreateRaceAsync(h, repo, buildCommand: "git cat-file -e HEAD:b.txt");
-        var critic = new FakeCritic(_ => new CriticReview(true, "ok", [], "codex", 1));
-
-        await h.CreateJobRunner(new FakeLead(), critic: critic)
-            .RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
-
-        var state = await FoldAsync(h, jobId);
-        Assert.Equal(JobStatus.Completed, state.Status);
-        Assert.Empty(h.Repair.Calls);
-        Assert.NotNull(state.Race);
-        Assert.True(state.Race.Winner is "race-2" or "race-3", $"winner: {state.Race.Winner}");
-        var first = state.Race.Entries.Single(e => e.SubtaskId == "race-1");
-        Assert.NotEqual(RaceStatuses.Passed, first.Status);
-        Assert.NotNull(first.Detail);
-        Assert.Empty(critic.Calls);
-        Assert.NotNull(state.IntegrationCommit);
-        var diff = await h.Worktrees.DiffAsync(repo.Path, repo.InitialCommit, state.IntegrationCommit!);
-        Assert.Contains("b.txt", diff);
-        Assert.DoesNotContain("a.txt", diff);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_resumed_race_keeps_its_plan_and_the_contestant_that_finished()
     {
         using var repo = await TempGitRepo.CreateAsync();

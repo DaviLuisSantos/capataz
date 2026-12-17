@@ -210,6 +210,7 @@ public class GeminiFreeGuardrailTests
     [InlineData(503)]
     [InlineData(404)]
     [InlineData(0)]
+    [Trait("Category", "Slow")]
     public async Task GenerateAsync_fails_over_when_the_model_is_down_missing_or_silent(int status)
     {
         var handler = new BrokenHydrogen(status);

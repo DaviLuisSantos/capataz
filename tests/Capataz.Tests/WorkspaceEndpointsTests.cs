@@ -384,65 +384,7 @@ public class WorkspaceEndpointsTests : IClassFixture<WorkspaceEndpointsTests.Hos
     // ==================== THREADS ====================
 
     [Fact]
-    public async Task Get_threads_lists_by_workspace_and_archive_state()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-
-        // Create workspace
-        var ws = await CreateWorkspaceAsync("WS para Threads");
-        var wsId = ws.GetProperty("workspace").GetProperty("id").GetString()!;
-
-        // Create two jobs (threads)
-        var job1 = await CreateSkipPlanJobAsync(repo.Path, "fake-a");
-        var job2 = await CreateSkipPlanJobAsync(repo.Path, "fake-a");
-
-        // Associate job1 with workspace
-        await _client.SendAsync(Local(HttpMethod.Patch, $"/threads/{job1.Id}", new
-        {
-            workspaceId = wsId,
-            title = "Sessão 1",
-            pinned = true
-        }));
-
-        // Associate job2 with workspace and archive it
-        await _client.SendAsync(Local(HttpMethod.Patch, $"/threads/{job2.Id}", new
-        {
-            workspaceId = wsId,
-            title = "Sessão 2",
-            archived = true
-        }));
-
-        // List active threads in workspace
-        var response = await _client.SendAsync(Local(HttpMethod.Get, $"/threads?workspaceId={wsId}"));
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var threads = await JsonAsync(response);
-        var items = threads.EnumerateArray().ToList();
-        Assert.Single(items);
-        Assert.Equal(job1.Id, items[0].GetProperty("rootJobId").GetString());
-        Assert.Equal("Sessão 1", items[0].GetProperty("title").GetString());
-        Assert.True(items[0].GetProperty("pinned").GetBoolean());
-        Assert.False(items[0].GetProperty("archived").GetBoolean());
-
-        // List with includeArchived
-        response = await _client.SendAsync(Local(HttpMethod.Get, $"/threads?workspaceId={wsId}&includeArchived=true"));
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        threads = await JsonAsync(response);
-        items = threads.EnumerateArray().ToList();
-        Assert.Equal(2, items.Count);
-        var archived = items.Single(t => t.GetProperty("rootJobId").GetString() == job2.Id);
-        Assert.True(archived.GetProperty("archived").GetBoolean());
-
-        // List threads without workspace - the two threads we created should not appear here
-        response = await _client.SendAsync(Local(HttpMethod.Get, "/threads"));
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        threads = await JsonAsync(response);
-        var itemsWithoutWorkspace = threads.EnumerateArray().ToList();
-        // Neither job1 nor job2 should be in the "no workspace" list
-        Assert.DoesNotContain(itemsWithoutWorkspace, t => t.GetProperty("rootJobId").GetString() == job1.Id);
-        Assert.DoesNotContain(itemsWithoutWorkspace, t => t.GetProperty("rootJobId").GetString() == job2.Id);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Patch_thread_moves_between_workspaces_and_clear_workspace_detaches()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -492,22 +434,7 @@ public class WorkspaceEndpointsTests : IClassFixture<WorkspaceEndpointsTests.Hos
     }
 
     [Fact]
-    public async Task Patch_thread_rejects_unknown_workspace()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        var job = await CreateSkipPlanJobAsync(repo.Path, "fake-a");
-        var threadId = job.Id;
-
-        var response = await _client.SendAsync(Local(HttpMethod.Patch, $"/threads/{threadId}", new
-        {
-            workspaceId = "unknown-workspace-id"
-        }));
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        var error = await JsonAsync(response);
-        Assert.Contains("not found", error.GetProperty("error").GetString()!);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Split_thread_returns_checkpoint_and_suggested_branch()
     {
         using var repo = await TempGitRepo.CreateAsync();

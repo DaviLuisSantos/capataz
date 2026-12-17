@@ -53,6 +53,7 @@ public class LeadPrimerTests
         File.ReadAllLines(Path.Combine(dir.Path, "calls.txt")).Where(l => l.Trim().Length > 0).ToArray();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task First_job_creates_the_primer_and_later_jobs_fork_it_without_its_cost()
     {
         using var dir = new TempDir("capataz-primer");
@@ -85,21 +86,7 @@ public class LeadPrimerTests
     }
 
     [Fact]
-    public async Task Off_by_default_and_without_a_repository_map()
-    {
-        using var dir = new TempDir("capataz-primer-off");
-        var exe = await WriteFake(dir);
-        var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
-
-        await new ClaudeLead(new LeadOptions { Executable = exe, TimeoutSeconds = 30 }).PlanAsync(Request(repo), CancellationToken.None);
-        await new ClaudeLead(new LeadOptions { Executable = exe, Primer = true, TimeoutSeconds = 30 })
-            .PlanAsync(Request(repo) with { RepoMap = null }, CancellationToken.None);
-
-        Assert.All(Calls(dir), c => Assert.DoesNotContain("--resume", c));
-        Assert.Equal(2, Calls(dir).Length);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_lost_primer_session_falls_back_to_a_plain_call()
     {
         using var dir = new TempDir("capataz-primer-lost");

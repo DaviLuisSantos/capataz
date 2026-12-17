@@ -177,6 +177,7 @@ public class TrajectoryTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_shadow_service_replays_worker_logs_of_finished_tasks()
     {
         await using var harness = await CoreHarness.CreateAsync();
@@ -261,6 +262,7 @@ public class TrajectoryTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task In_shadow_mode_the_run_goes_on_and_the_verdict_is_stored_on_worker_finished()
     {
         var (state, events) = await RunTaskAsync(new WanderingWorker(8, hang: false), Rule(noChange: 5, escalate: false));

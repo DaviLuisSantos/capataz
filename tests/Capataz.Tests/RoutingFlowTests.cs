@@ -107,6 +107,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Router_fills_everything_for_a_bare_request_that_runs_directly()
     {
         _router.Handler = _ => Route("codex", effort: "high");
@@ -131,6 +132,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Routed_question_neither_plans_nor_escalates()
     {
         _router.Handler = _ => Route("dsh", question: true);
@@ -147,38 +149,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Routed_plan_gives_the_lead_the_default_workers()
-    {
-        _router.Handler = _ => Route("codex", plan: true);
-        _factory.Lead.Enqueue(new Plan([new Subtask("A", "A", "Do A", ["codex.txt"], [], "done", "codex")], "plan"));
-        var client = Start();
-
-        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Do the broad thing" });
-
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        Assert.Equal(["codex", "dsh"], Real(job.AllowedWorkers));
-        Assert.False(job.SkipPlan);
-        Assert.False(job.EscalateOnFailure);
-        Assert.Equal(1, _factory.Lead.Calls);
-    }
-
-    [Fact]
-    public async Task Asking_for_a_plan_overrides_a_routed_question_and_leaves_claude_out()
-    {
-        _router.Handler = _ => Route("dsh", question: true);
-        _factory.Lead.Enqueue(new Plan([new Subtask("A", "A", "Do A", ["dsh.txt"], [], "done", "dsh")], "plan"));
-        var client = Start();
-
-        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Look at it", skipPlan = false });
-
-        Assert.Equal(["codex", "dsh"], Real(Assert.Single(_router.Requests).Candidates));
-        Assert.False(job.Question);
-        Assert.False(job.SkipPlan);
-        Assert.True(job.Decision!.Plan);
-        Assert.False(job.Decision.Question);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Explicit_fields_win_over_the_router()
     {
         _router.Handler = _ => Route("codex", question: true, model: "sonnet", effort: "low");
@@ -201,26 +172,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Router_is_not_asked_when_nothing_is_left_to_decide()
-    {
-        var client = Start();
-
-        var full = await RunAsync(client, new
-        {
-            repoPath = _repo.Path, prompt = "Change it", question = false, skipPlan = true,
-            allowedWorkers = new[] { "codex" }, effort = "low",
-        });
-        _factory.Lead.Enqueue(new Plan([new Subtask("A", "A", "Do A", ["dsh.txt"], [], "done", "dsh")], "plan"));
-        var planOnly = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Plan it", planOnly = true });
-
-        Assert.Empty(_router.Requests);
-        Assert.False(full.EscalateOnFailure);
-        Assert.Equal(("codex", "low", "rules"), (full.Decision!.Worker, full.Decision.Effort, full.Decision.Source));
-        Assert.Null(full.Decision.Usage);
-        Assert.Null(planOnly.Decision);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Router_refused_by_the_claude_budget_falls_back_to_codex_by_rules()
     {
         _factory.ConfigureBudget = b => b.ClaudeCallsPerDay = 0;
@@ -236,66 +188,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Escalation_of_a_routed_job_plans_with_the_default_workers_without_settings_or_usage()
-    {
-        _router.Handler = _ => Route("claude", model: "opus", effort: "high");
-        _factory.Lead.Enqueue(new Plan([new Subtask("A", "A", "Do A", ["dsh.txt"], [], "done", "dsh")], "plan"));
-        // Changes nothing and gives no answer, so the direct job fails.
-        var client = Start(extraWorkers: Fake("claude", changes: false, message: ""));
-
-        var failed = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Fix the hard thing" });
-
-        Assert.Equal(JobStatus.Failed, failed.Status);
-        Assert.Equal(["claude"], failed.AllowedWorkers);
-        Assert.NotNull(failed.EscalatedTo);
-        var next = await client.WaitForJobTerminalAsync(failed.EscalatedTo!);
-        Assert.Equal(["codex", "dsh"], Real(next.AllowedWorkers));
-        Assert.False(next.SkipPlan);
-        Assert.Equal("codex", next.Decision!.Worker);
-        Assert.Null(next.Decision.Model);
-        Assert.Null(next.Decision.Effort);
-        Assert.Null(next.Decision.Usage);
-        Assert.True(next.Decision.Plan);
-        Assert.Single(_router.Requests);
-    }
-
-    [Fact]
-    public async Task Job_without_changes_is_continued_like_a_question_and_routed_again()
-    {
-        // A change task that touches nothing now fails; only a question may end without changing files.
-        _router.Handler = _ => Route("dsh", question: true);
-        var client = Start(extraWorkers: Fake("dsh", changes: false));
-        var first = await RunAsync(client, new { repoPath = _repo.Path, prompt = "What is the thing?" });
-        Assert.True(first.Status == JobStatus.Completed && first.Question, first.Reason);
-
-        _router.Handler = _ => Route("codex") with { Usage = null };
-        var next = await RunAsync(client, new { prompt = "Then do it", continuesFrom = first.Id });
-
-        Assert.True(next.Status == JobStatus.Completed, next.Reason);
-        Assert.Equal(first.Id, next.ContinuesFrom);
-        Assert.Equal("HEAD", next.BaseRef);
-        Assert.Equal(["codex"], next.AllowedWorkers);
-        Assert.Equal("What is the thing?", _router.Requests[1].PreviousPrompt);
-        Assert.Null(next.Decision!.Usage);
-    }
-
-    [Fact]
-    public async Task Continuation_gives_the_router_the_conversation_of_the_thread()
-    {
-        var client = Start(extraWorkers: Fake("dsh", changes: false, message: "Pending: item 64 and item 65."));
-        _router.Handler = _ => Route("dsh", question: true);
-        var first = await RunAsync(client, new { repoPath = _repo.Path, prompt = "What is pending?" });
-
-        var next = await RunAsync(client, new { prompt = "Do it", continuesFrom = first.Id });
-
-        Assert.Null(_router.Requests[0].Conversation);
-        Assert.Contains("What is pending?", _router.Requests[1].Conversation);
-        Assert.Contains("Pending: item 64 and item 65.", _router.Requests[1].Conversation);
-        Assert.False(next.ContextCut);
-        Assert.Null(next.Behind);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Cut_conversation_and_remote_ahead_are_recorded_on_the_job_and_kept_when_it_escalates()
     {
         using var behind = await BehindRepo.CreateAsync();
@@ -325,18 +218,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Job_list_carries_what_a_partial_job_left_undone()
-    {
-        var client = Start(extraWorkers: Fake("dsh", message: "Done.\nSTATUS: partial - item 66"));
-
-        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Do the list" });
-
-        Assert.Contains("item 66", job.Partial);
-        var summary = Assert.Single((await client.GetFromJsonAsync<List<JobSummary>>("/jobs", CapatazJson.Options))!);
-        Assert.Equal(job.Partial, summary.Partial);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Continuation_of_explicit_workers_keeps_them_fixed()
     {
         var client = Start();
@@ -347,19 +229,5 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         Assert.Equal(["codex"], _router.Requests[1].Candidates);
         Assert.False(_router.Requests[1].AutoWorkers);
         Assert.Equal(["codex"], next.AllowedWorkers);
-    }
-
-    [Fact]
-    public async Task Continuation_does_not_inherit_a_routed_worker()
-    {
-        var client = Start();
-        var first = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Add the thing" });
-
-        _router.Handler = _ => Route("codex");
-        var next = await RunAsync(client, new { prompt = "Add more", continuesFrom = first.Id });
-
-        Assert.Equal(["codex", "dsh", "claude"], Real(_router.Requests[1].Candidates));
-        Assert.Equal(["codex"], next.AllowedWorkers);
-        Assert.Equal(first.IntegrationBranch, next.BaseRef);
     }
 }

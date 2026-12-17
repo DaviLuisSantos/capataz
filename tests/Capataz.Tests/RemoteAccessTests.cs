@@ -98,6 +98,7 @@ public class RemoteAccessTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Loopback_needs_no_token_and_still_refuses_foreign_hosts()
     {
         using var host = new Host(remote: true);
@@ -160,6 +161,7 @@ public class RemoteAccessTests
     [Theory]
     [InlineData("/jobs/nope/merge")]
     [InlineData("/jobs/nope/discard")]
+    [Trait("Category", "Slow")]
     public async Task Post_without_browser_headers_or_from_the_same_origin_reaches_the_endpoint(string path)
     {
         using var host = new Host(remote: false);
@@ -176,6 +178,7 @@ public class RemoteAccessTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Origin_with_another_port_or_host_is_cross_site()
     {
         using var host = new Host(remote: false);
@@ -191,6 +194,7 @@ public class RemoteAccessTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Remote_post_with_the_token_needs_a_same_origin_too()
     {
         using var host = new Host(remote: true);
@@ -214,6 +218,7 @@ public class RemoteAccessTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Without_remote_mode_other_machines_are_refused_even_with_a_token()
     {
         using var host = new Host(remote: false);
@@ -225,6 +230,7 @@ public class RemoteAccessTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Web_ui_trades_the_token_in_the_url_for_a_strict_http_only_cookie()
     {
         using var host = new Host(remote: true);
@@ -261,6 +267,7 @@ public class RemoteAccessTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Rotation_invalidates_the_old_token_without_a_restart()
     {
         using var host = new Host(remote: true);

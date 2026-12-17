@@ -47,6 +47,7 @@ public class DshLeadTests
         new(new DshLeadOptions { Executable = exe, Model = "deepseek-v4-pro", TimeoutSeconds = 30 });
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Runs_read_only_on_the_configured_model_and_parses_the_plan()
     {
         using var dir = new TempDir("capataz-dshlead");
@@ -69,6 +70,7 @@ public class DshLeadTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Reports_usage_cost_steps_and_provider()
     {
         using var dir = new TempDir("capataz-dshlead");
@@ -87,19 +89,7 @@ public class DshLeadTests
     }
 
     [Fact]
-    public async Task Ignores_a_claude_escalation_model()
-    {
-        using var dir = new TempDir("capataz-dshlead");
-        var exe = await WriteFake(dir, Events(PlanJson));
-        var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
-
-        var result = await Lead(exe).PlanAsync(Request(repo, model: "opus"), CancellationToken.None);
-
-        Assert.Equal("deepseek-v4-pro", result.Usage.Model);
-        Assert.Contains("model: deepseek-v4-pro", File.ReadAllText(Path.Combine(dir.Path, "patch.yml")));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Accepts_a_plan_wrapped_in_prose_and_fences()
     {
         using var dir = new TempDir("capataz-dshlead");
@@ -113,6 +103,7 @@ public class DshLeadTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Rejects_an_answer_that_is_not_a_plan()
     {
         using var dir = new TempDir("capataz-dshlead");

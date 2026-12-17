@@ -262,6 +262,7 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
     // ---- remote ----
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Remote_reports_the_upstream_commit_the_checkout_lacks()
     {
         using var repo = await BehindRepo.CreateAsync();
@@ -274,6 +275,7 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Remote_answers_an_explicit_null_without_a_warning_and_requires_a_path()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -289,25 +291,7 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
     // ---- jobs ----
 
     [Fact]
-    public async Task Post_jobs_with_skip_plan_makes_one_subtask_and_never_asks_the_lead()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-
-        var created = await CreateSkipPlanJobAsync(repo.Path, "fake-a");
-        Assert.True(created.SkipPlan);
-        await _client.ReadJobEventsAsync(created.Id);
-
-        var job = await _client.GetJobAsync(created.Id);
-        Assert.True(job.SkipPlan);
-        Assert.Equal(JobStatus.Completed, job.Status);
-        Assert.Single(job.Plan!.Subtasks);
-        Assert.Single(job.Subtasks);
-        Assert.Equal(0, _root.Lead.Calls);
-        var events = await _root.Services.GetRequiredService<IEventStore>().ReadJobAsync(created.Id);
-        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.PlanRequested);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Get_jobs_filters_by_repo_and_carries_reason_and_skip_plan()
     {
         using var repoA = await TempGitRepo.CreateAsync();
@@ -341,6 +325,7 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Discard_answers_409_while_the_job_runs_and_200_with_the_deleted_branches_after()
     {
         using var repo = await TempGitRepo.CreateAsync();

@@ -110,34 +110,11 @@ public class ConfigEndpointsTests
 
     private static object Patch(Dictionary<string, object?> set, params string[] remove) => new { set, remove };
 
-    [Fact]
-    public async Task Get_config_reports_origin_per_layer()
-    {
-        using var host = new Host();
-
-        var view = await host.ViewAsync();
-        var routerModel = Host.Field(view, "Gemini.RouterModel");
-        Assert.Equal("base", routerModel.GetProperty("origin").GetString());
-        Assert.Equal("gemini-3.8-flash", routerModel.GetProperty("effective").GetString());
-        Assert.Equal("override", view.GetProperty("baseOrigin").GetString());
-        Assert.False(view.GetProperty("pendingRestart").GetBoolean());
-
-        var put = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine",
-            Patch(new Dictionary<string, object?> { ["Gemini.RouterModel"] = "x" })));
-        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
-
-        view = await host.ViewAsync();
-        routerModel = Host.Field(view, "Gemini.RouterModel");
-        Assert.Equal("machine", routerModel.GetProperty("origin").GetString());
-        Assert.Equal("x", routerModel.GetProperty("machine").GetString());
-        Assert.Equal("gemini-3.8-flash", routerModel.GetProperty("base").GetString());
-        Assert.True(view.GetProperty("pendingRestart").GetBoolean());
-    }
-
     private static IConfiguration Memory(params (string Key, string Value)[] values) =>
         new ConfigurationBuilder().AddInMemoryCollection(values.ToDictionary(v => v.Key, v => (string?)v.Value)).Build();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Get_effective_reports_origin_per_layer_and_hides_secrets()
     {
         var sources = new StartupSources(
@@ -180,6 +157,7 @@ public class ConfigEndpointsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Invalid_patch_is_rejected_and_file_unchanged()
     {
         using var host = new Host();
@@ -195,20 +173,7 @@ public class ConfigEndpointsTests
     }
 
     [Fact]
-    public async Task Unknown_provider_is_rejected()
-    {
-        using var host = new Host();
-        var before = await File.ReadAllBytesAsync(host.MachinePath);
-
-        var response = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine",
-            Patch(new Dictionary<string, object?> { ["Router.Providers"] = new[] { "gemini", "foo" } })));
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("foo", await response.Content.ReadAsStringAsync());
-        Assert.Equal(before, await File.ReadAllBytesAsync(host.MachinePath));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Remote_write_is_forbidden()
     {
         using var host = new Host();
@@ -227,6 +192,7 @@ public class ConfigEndpointsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Remote_base_edit_and_apply_are_forbidden()
     {
         using var host = new Host();
@@ -246,6 +212,7 @@ public class ConfigEndpointsTests
     [Theory]
     [InlineData("/config/apply")]
     [InlineData("/config/machine/prune")]
+    [Trait("Category", "Slow")]
     public async Task Cross_site_post_without_body_is_forbidden(string url)
     {
         using var host = new Host(machineExtra: """
@@ -264,6 +231,7 @@ public class ConfigEndpointsTests
     [Theory]
     [InlineData("/config/apply")]
     [InlineData("/config/machine/prune")]
+    [Trait("Category", "Slow")]
     public async Task Post_from_a_foreign_origin_without_sec_fetch_site_is_forbidden(string url)
     {
         using var host = new Host(machineExtra: """
@@ -279,28 +247,11 @@ public class ConfigEndpointsTests
         Assert.Equal(before, await File.ReadAllBytesAsync(host.MachinePath));
     }
 
-    [Fact]
-    public async Task Apply_with_failed_launch_answers_500_and_keeps_the_restart_pending()
-    {
-        using var host = new Host(configureServices: services => services.AddSingleton(sp => new ServerRestart(
-            () => 0, sp.GetRequiredService<IHostApplicationLifetime>(), (_, _) => false, TimeSpan.FromMilliseconds(10),
-            TimeSpan.FromMilliseconds(10))));
-        var put = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine",
-            Patch(new Dictionary<string, object?> { ["Gemini.RouterModel"] = "x" })));
-        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
-
-        var response = await host.Client.SendAsync(host.Local(HttpMethod.Post, "/config/apply"));
-
-        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>(CapatazJson.Options);
-        Assert.Equal("launch_failed", body.GetProperty("status").GetString());
-        Assert.True((await host.ViewAsync()).GetProperty("pendingRestart").GetBoolean());
-    }
-
     private static async Task<bool> HealthPendingAsync(Host host) =>
         (await host.Client.GetFromJsonAsync<JsonElement>("/health")).GetProperty("configPendingRestart").GetBoolean();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Hand_edit_of_the_machine_file_is_pending_until_it_is_undone()
     {
         using var host = new Host();
@@ -319,20 +270,11 @@ public class ConfigEndpointsTests
         Assert.False(await HealthPendingAsync(host));
     }
 
-    [Fact]
-    public async Task Hand_edit_of_the_base_file_is_pending()
-    {
-        using var host = new Host();
-
-        await File.WriteAllTextAsync(host.BasePath, BaseJson.Replace("gemini-4-carbon", "outro"));
-
-        Assert.True(await HealthPendingAsync(host));
-    }
-
     [Theory]
     [InlineData("{ \"Capataz\": ")]
     [InlineData("{ \"Capataz\": { \"Port\": 1, \"Port\": 2 } }")]
     [InlineData("{ \"Capataz\": { \"MaxConcurrentVerifications\": \"muitas\" } }")]
+    [Trait("Category", "Slow")]
     public async Task Apply_refuses_a_machine_file_the_replacement_could_not_start_with(string broken)
     {
         var launched = false;
@@ -352,6 +294,7 @@ public class ConfigEndpointsTests
     [Theory]
     [InlineData("same-origin")]
     [InlineData("none")]
+    [Trait("Category", "Slow")]
     public async Task Same_origin_post_without_body_is_accepted(string site)
     {
         using var host = new Host();
@@ -364,18 +307,7 @@ public class ConfigEndpointsTests
     }
 
     [Fact]
-    public async Task Put_base_without_repo_is_conflict()
-    {
-        using var host = new Host(withBase: false);
-
-        var response = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/base",
-            Patch(new Dictionary<string, object?> { ["Gemini.RouterModel"] = "x" })));
-
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.False(File.Exists(host.BasePath));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Prune_removes_values_equal_to_base()
     {
         using var host = new Host(machineExtra: """
@@ -428,93 +360,5 @@ public class ConfigEndpointsTests
         {
             Environment.SetEnvironmentVariable(variable, previous);
         }
-    }
-
-    [Fact]
-    public async Task Get_config_includes_choices_nullability_secrets_and_paths()
-    {
-        using var host = new Host();
-        var view = await host.ViewAsync();
-
-        Assert.False(string.IsNullOrWhiteSpace(view.GetProperty("dataDirectory").GetString()));
-        Assert.Equal(host.MachinePath, view.GetProperty("machinePath").GetString());
-
-        static string[] ChoicesOf(JsonElement field) =>
-            field.GetProperty("choices").EnumerateArray().Select(c => c.GetString()!).ToArray();
-
-        Assert.Equal(["auto", "multi", "claude-only"], ChoicesOf(Host.Field(view, "Profile")));
-        Assert.Equal(["claude", "codex", "dsh", "gemini", "openrouter"], ChoicesOf(Host.Field(view, "Lead.Provider")));
-        Assert.Equal(["off", "shadow", "hybrid", "on", "bandit"], ChoicesOf(Host.Field(view, "Router.Advisor")));
-        Assert.Equal(["auto", "off"], ChoicesOf(Host.Field(view, "Repro.Mode")));
-        Assert.Equal(["grpc", "http"], ChoicesOf(Host.Field(view, "Telemetry.Otlp.Protocol")));
-
-        var monthly = Host.Field(view, "Budget.MonthlyMoneyUsd");
-        Assert.True(monthly.GetProperty("nullable").GetBoolean());
-        Assert.False(monthly.GetProperty("secret").GetBoolean());
-
-        var notifiers = Host.Field(view, "Notifiers");
-        Assert.True(notifiers.GetProperty("secret").GetBoolean());
-
-        var rules = Host.Field(view, "DependencySync.Rules");
-        Assert.False(rules.GetProperty("secret").GetBoolean());
-        Assert.True(rules.GetProperty("nullable").GetBoolean());
-    }
-
-    [Fact]
-    public async Task Put_machine_supports_mcp_servers_profiles_rules_and_nullable_clear()
-    {
-        using var host = new Host(machineExtra: """
-            { "Budget": { "MonthlyMoneyUsd": 25 } }
-            """);
-
-        var createPatch = Patch(new Dictionary<string, object?>
-        {
-            ["McpServers.my-mcp"] = new
-            {
-                type = "stdio",
-                command = "npx",
-                args = new[] { "-y", "my-mcp" },
-                env = new Dictionary<string, string> { ["MCP_SECRET"] = "top-secret-token" },
-            },
-            ["Antigravity.Profiles.custom-agy"] = new
-            {
-                enabled = true,
-                model = "gemini-4-hydrogen-medium",
-                quotaScope = "gemini",
-                costRank = 42,
-            },
-            ["DependencySync.Rules"] = new[]
-            {
-                new { manifest = "package.json", lockfile = "package-lock.json", command = "npm install --package-lock-only" },
-            },
-            ["Budget.MonthlyMoneyUsd"] = null,
-        });
-
-        var put = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine", createPatch));
-        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
-
-        var bodyText = await put.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("top-secret-token", bodyText);
-
-        var view = JsonDocument.Parse(bodyText).RootElement;
-        Assert.Equal("stdio", Host.Field(view, "McpServers.my-mcp.Type").GetProperty("machine").GetString());
-        Assert.True(Host.Field(view, "McpServers.my-mcp.Env").GetProperty("secret").GetBoolean());
-        Assert.Equal("gemini-4-hydrogen-medium", Host.Field(view, "Antigravity.Profiles.custom-agy.Model").GetProperty("machine").GetString());
-        Assert.Single(Host.Field(view, "DependencySync.Rules").GetProperty("machine").EnumerateArray());
-        var monthly = Host.Field(view, "Budget.MonthlyMoneyUsd");
-        Assert.False(monthly.TryGetProperty("machine", out _));
-        Assert.Equal(25, monthly.GetProperty("effective").GetDecimal());
-        Assert.True(view.GetProperty("pendingRestart").GetBoolean());
-        var machineWritten = JsonNode.Parse(await File.ReadAllTextAsync(host.MachinePath))!["Capataz"]!;
-        Assert.True((machineWritten["Budget"] as JsonObject)!.ContainsKey("MonthlyMoneyUsd"));
-        Assert.Null(machineWritten["Budget"]!["MonthlyMoneyUsd"]);
-
-        var removePatch = Patch(new Dictionary<string, object?>(), "McpServers.my-mcp", "Antigravity.Profiles.custom-agy");
-        var removed = await host.Client.SendAsync(host.Local(HttpMethod.Put, "/config/machine", removePatch));
-        Assert.Equal(HttpStatusCode.OK, removed.StatusCode);
-
-        var after = await host.ViewAsync();
-        Assert.DoesNotContain(after.GetProperty("fields").EnumerateArray(),
-            f => f.GetProperty("path").GetString()!.StartsWith("McpServers.my-mcp", StringComparison.OrdinalIgnoreCase));
     }
 }

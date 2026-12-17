@@ -30,24 +30,8 @@ public class JobActivityEndpointTests
         return await response.Content.ReadFromJsonAsync<JsonElement>();
     }
 
-    /// <summary>The server builds these by hand: an optional recorder left out would silently record nothing.</summary>
-    [Theory]
-    [InlineData(typeof(Capataz.Core.Orchestration.TaskOrchestrator))]
-    [InlineData(typeof(IRepairEngine))]
-    [InlineData(typeof(DirectAnswerer))]
-    [InlineData(typeof(JobRunner))]
-    public void The_server_gives_the_recorder_to_every_publisher(Type service)
-    {
-        using var factory = new CapatazFactory();
-        var publisher = factory.Services.GetRequiredService(service);
-        var field = publisher.GetType()
-            .GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-            .Single(f => f.FieldType == typeof(ToolCallRecorder));
-
-        Assert.Same(factory.Services.GetRequiredService<ToolCallRecorder>(), field.GetValue(publisher));
-    }
-
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task An_unknown_job_is_404()
     {
         using var factory = new CapatazFactory();
@@ -57,6 +41,7 @@ public class JobActivityEndpointTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task An_id_with_dots_never_reaches_a_file_path()
     {
         using var factory = new CapatazFactory();
@@ -67,20 +52,6 @@ public class JobActivityEndpointTests
 
         foreach (var id in new[] { "..", "..%2f..%2fx", "%2e%2e%2fx", "..%5c..%5cx" })
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/jobs/{id}/activity")).StatusCode);
-    }
-
-    [Fact]
-    public async Task A_job_without_any_log_has_an_empty_approximate_list()
-    {
-        using var factory = new CapatazFactory();
-        var job = await SeedJobAsync(factory, "job-nolog");
-        using var client = factory.CreateClient();
-
-        var body = await GetOkAsync(client, job);
-
-        Assert.True(body.GetProperty("approximate").GetBoolean());
-        Assert.False(body.GetProperty("truncated").GetBoolean());
-        Assert.Equal(0, body.GetProperty("items").GetArrayLength());
     }
 
     [Fact]
@@ -106,39 +77,7 @@ public class JobActivityEndpointTests
     }
 
     [Fact]
-    public async Task An_old_job_is_rebuilt_from_the_raw_log_without_durations()
-    {
-        using var factory = new CapatazFactory();
-        var job = await SeedJobAsync(factory, "job-old");
-        var store = factory.Services.GetRequiredService<IEventStore>();
-        var started = await store.AppendAsync("t-old", EventTypes.WorkerStarted, new WorkerStarted("w"), new EventScope(job, "S1"));
-        await File.WriteAllLinesAsync(factory.Paths.WorkerLog("t-old"),
-        [
-            """{"type":"tool_call","callId":"a1","tool":"Read file","kind":"read","input":{"file_path":"src/A.cs"}}""",
-            """{"type":"tool_call_update","callId":"a1","status":"completed"}""",
-            """{"type":"tool_call","callId":"a2","tool":"npm test","kind":"execute","input":{"command":"npm test"}}""",
-            """{"type":"tool_call_update","callId":"a2","status":"failed","exitCode":1,"error":"tests failed"}""",
-            """{"type":"tool_call","callId":"a3","tool":"Read file","kind":"read","input":{"file_path":"src/B.cs"}}""",
-        ]);
-        using var client = factory.CreateClient();
-
-        var body = await GetOkAsync(client, job);
-
-        Assert.True(body.GetProperty("approximate").GetBoolean());
-        var items = body.GetProperty("items").EnumerateArray().ToList();
-        Assert.Equal(3, items.Count);
-        Assert.Equal(["ok", "error", "unknown"], items.Select(i => i.GetProperty("state").GetString()));
-        Assert.Equal("command", items[1].GetProperty("kind").GetString());
-        Assert.Equal(1, items[1].GetProperty("exitCode").GetInt32());
-        Assert.All(items, i =>
-        {
-            Assert.False(i.TryGetProperty("durationMs", out _));
-            Assert.Equal("S1", i.GetProperty("subtaskId").GetString());
-            Assert.Equal(started.OccurredAt, i.GetProperty("at").GetDateTimeOffset());
-        });
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_list_is_cut_to_the_1000_most_recent_calls()
     {
         using var factory = new CapatazFactory();

@@ -95,6 +95,7 @@ public sealed class RouteSignalsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_server_provides_the_signals_without_running_the_real_clis()
     {
         using var factory = new CapatazFactory();

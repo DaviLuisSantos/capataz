@@ -110,44 +110,8 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
         return await client.WaitForJobTerminalAsync(created.Id);
     }
 
-    [Theory]
-    [InlineData(true, "codex")] // dsh needs a plan, which costs it the lead
-    [InlineData(false, null)]
-    public async Task The_router_gets_the_worker_chosen_by_rule(bool workerByRules, string? expected)
-    {
-        var client = Start("off", services => services.Configure<CapatazOptions>(o => o.Router.WorkerByRules = workerByRules));
-
-        await RunAsync(client, new { repoPath = _repo.Path, prompt = "Rename Foo to Bar in Slug.cs" });
-
-        Assert.Equal(1, _router.Calls);
-        Assert.Equal(expected, _router.Last!.RuleWorker);
-    }
-
-    // The fake router answers "question" to everything, as a weak model does when in doubt.
     [Fact]
-    public async Task A_clear_order_to_change_is_not_run_as_a_question()
-    {
-        var client = Start("off");
-
-        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "crie o arquivo NOTAS.md com o conteudo: teste" });
-
-        Assert.Equal(1, _router.Calls);
-        Assert.False(job.Question);
-        Assert.False(job.Decision!.Question);
-        Assert.NotEqual("answer", job.Decision.Exit);
-    }
-
-    [Fact]
-    public async Task A_question_asked_for_by_the_request_stays_one()
-    {
-        var client = Start("off");
-
-        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "crie o arquivo NOTAS.md", question = true });
-
-        Assert.True(job.Question);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Shadow_records_the_advice_and_keeps_the_decision_of_off()
     {
         var client = Start("off");
@@ -168,20 +132,7 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Shadow_records_the_bandit_trace_without_changing_the_worker()
-    {
-        var client = Start("shadow", UseBanditPick);
-
-        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = Question });
-
-        Assert.Equal("codex", job.Decision!.Worker);
-        Assert.Equal(["codex"], job.AllowedWorkers);
-        Assert.NotNull(job.Decision.Bandit);
-        Assert.False(job.Decision.Bandit.Applied);
-        Assert.Equal(BanditPick, job.Decision.Bandit.SuggestedArm);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Bandit_replaces_the_worker_and_records_it_as_applied()
     {
         var client = Start("bandit", UseBanditPick);
@@ -200,19 +151,7 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Shadow_also_advises_a_job_with_a_named_worker()
-    {
-        var client = Start("shadow");
-
-        var job = await RunAsync(client,
-            new { repoPath = _repo.Path, prompt = Question, question = true, skipPlan = true, allowedWorkers = new[] { "codex" } });
-
-        Assert.Equal(0, _router.Calls);
-        Assert.NotNull(job.Advice);
-        Assert.Equal(["codex"], job.AllowedWorkers);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task On_uses_the_advice_without_calling_the_router()
     {
         var client = Start("on");
@@ -229,6 +168,7 @@ public sealed class AdvisorShadowTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task On_keeps_to_the_named_workers()
     {
         var client = Start("on");

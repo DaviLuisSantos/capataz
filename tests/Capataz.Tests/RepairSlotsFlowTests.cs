@@ -24,6 +24,7 @@ public sealed class RepairSlotsFlowTests : IDisposable
     public void Dispose() => _factory.Dispose();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task With_one_slot_a_failed_subtask_is_repaired_without_a_deadlock()
     {
         using var repo = await TempGitRepo.CreateAsync();

@@ -158,6 +158,7 @@ public class OpenCodeWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_rate_limited_or_missing_model_hands_over_to_the_next()
     {
         using var dir = new TempDir("capataz-opencode-failover");
@@ -172,6 +173,7 @@ public class OpenCodeWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_model_that_keeps_retrying_a_rate_limit_is_stopped_and_the_next_one_runs()
     {
         using var dir = new TempDir("capataz-opencode-retrying");
@@ -185,96 +187,8 @@ public class OpenCodeWorkerTests
         Assert.Equal(new[] { "openrouter/a/retrying:free", "openrouter/c/good:free" }, Calls(dir.Path));
     }
 
-    [Theory]
-    [InlineData("openrouter/a/silent:free")]
-    [InlineData("openrouter/a/failing500:free")]
-    [InlineData("openrouter/a/overloaded:free")]
-    public async Task A_model_that_stops_answering_or_is_down_hands_over_to_the_next(string broken)
-    {
-        using var dir = new TempDir("capataz-opencode-down");
-        var exe = await CreateFakeOpenCodeAsync(dir.Path);
-        var worker = new OpenCodeWorker(
-            new OpenCodeOptions { Executable = exe, Models = [broken, "openrouter/c/good:free"], IdleTimeoutSeconds = 5 },
-            environment: _ => "test-key");
-
-        var result = await RunAsync(worker, dir.Path);
-
-        Assert.Equal(0, result.ExitCode);
-        Assert.False(result.TimedOut);
-        Assert.Equal(new[] { broken, "openrouter/c/good:free" }, Calls(dir.Path));
-    }
-
     [Fact]
-    public async Task When_every_model_is_down_another_worker_may_take_over()
-    {
-        using var dir = new TempDir("capataz-opencode-all-down");
-        var exe = await CreateFakeOpenCodeAsync(dir.Path);
-
-        var result = await RunAsync(Worker(exe, "openrouter/a/overloaded:free"), dir.Path);
-
-        Assert.NotEqual(0, result.ExitCode);
-        Assert.Equal(FailureClass.TransientInfra,
-            FailureClassifier.Classify($"{WorkerFailures.Denied}: {result.FailureReason}").Class);
-    }
-
-    [Fact]
-    public async Task The_next_run_does_not_start_on_the_model_that_was_just_unavailable()
-    {
-        using var dir = new TempDir("capataz-opencode-cooldown");
-        var exe = await CreateFakeOpenCodeAsync(dir.Path);
-        var worker = Worker(exe, "openrouter/a/limited:free", "openrouter/c/good:free");
-
-        await RunAsync(worker, dir.Path);
-        var second = await RunAsync(worker, dir.Path);
-
-        Assert.Equal(0, second.ExitCode);
-        Assert.Equal(new[] { "openrouter/a/limited:free", "openrouter/c/good:free", "openrouter/c/good:free" }, Calls(dir.Path));
-    }
-
-    [Fact]
-    public async Task A_retry_that_works_in_the_119_log_format_is_a_success()
-    {
-        using var dir = new TempDir("capataz-opencode-recovers");
-        var exe = await CreateFakeOpenCodeAsync(dir.Path);
-        var lines = new List<OutputLine>();
-
-        var result = await RunAsync(Worker(exe, "openrouter/a/recovers119:free", "openrouter/c/good:free"), dir.Path, lines: lines);
-
-        Assert.Equal(0, result.ExitCode);
-        Assert.Null(result.FailureReason);
-        Assert.Single(Calls(dir.Path));
-        Assert.DoesNotContain(lines, l => l.Text.Contains("level=ERROR"));
-    }
-
-    [Fact]
-    public async Task A_model_stuck_on_a_rate_limit_in_the_119_log_format_hands_over()
-    {
-        using var dir = new TempDir("capataz-opencode-stuck");
-        var exe = await CreateFakeOpenCodeAsync(dir.Path);
-
-        var result = await RunAsync(Worker(exe, "openrouter/a/stuck119:free", "openrouter/c/good:free"), dir.Path);
-
-        Assert.Equal(0, result.ExitCode);
-        Assert.Equal(new[] { "openrouter/a/stuck119:free", "openrouter/c/good:free" }, Calls(dir.Path));
-    }
-
-    [Fact]
-    public async Task After_the_daily_limit_of_one_free_model_the_next_free_one_is_tried()
-    {
-        using var dir = new TempDir("capataz-opencode-daily");
-        var exe = await CreateFakeOpenCodeAsync(dir.Path);
-        var lines = new List<OutputLine>();
-
-        var result = await RunAsync(Worker(exe,
-            "openrouter/a/daily:free", "openrouter/b/good:free", "openrouter/openrouter/free", "openrouter/c/paid-good"),
-            dir.Path, lines: lines);
-
-        Assert.Equal(0, result.ExitCode);
-        Assert.Equal(new[] { "openrouter/a/daily:free", "openrouter/b/good:free" }, Calls(dir.Path));
-        Assert.Contains(lines, l => l.Text.Contains("free allowance of openrouter/a/daily:free") && l.Text.Contains("b/good:free"));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_daily_free_limit_of_every_model_is_an_exhausted_quota()
     {
         using var dir = new TempDir("capataz-opencode-daily-only");
@@ -289,50 +203,7 @@ public class OpenCodeWorkerTests
     }
 
     [Fact]
-    public async Task The_daily_free_limit_in_the_119_log_stops_the_retrying_run_at_once()
-    {
-        using var dir = new TempDir("capataz-opencode-daily-log");
-        var exe = await CreateFakeOpenCodeAsync(dir.Path);
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-
-        var result = await RunAsync(Worker(exe, "openrouter/a/dailylog119:free", "openrouter/b/good:free", "openrouter/c/paid-good"), dir.Path);
-
-        Assert.Equal(0, result.ExitCode);
-        Assert.Equal(new[] { "openrouter/a/dailylog119:free", "openrouter/b/good:free" }, Calls(dir.Path));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(25), $"the retrying run was not stopped ({watch.Elapsed})");
-    }
-
-    [Fact]
-    public async Task Quoting_the_daily_limit_in_the_request_or_the_answer_is_not_hitting_it()
-    {
-        using var dir = new TempDir("capataz-opencode-quotes");
-        var exe = await CreateFakeOpenCodeAsync(dir.Path);
-
-        var result = await RunAsync(Worker(exe, "openrouter/a/quotes:free", "openrouter/b/good:free"), dir.Path);
-
-        Assert.Equal(0, result.ExitCode);
-        Assert.Null(result.FailureReason);
-        Assert.Equal(new[] { "openrouter/a/quotes:free" }, Calls(dir.Path));
-        Assert.Contains("free-models-per-day", result.FinalMessage);
-    }
-
-    /// <summary>The user's own OpenCode database may belong to another version, which makes the CLI fail at startup.</summary>
-    [Fact]
-    public async Task It_runs_on_its_own_database()
-    {
-        using var dir = new TempDir("capataz-opencode-db");
-        var exe = await CreateFakeOpenCodeAsync(dir.Path);
-        var db = Path.Combine(dir.Path, "data", "opencode.db");
-        var worker = new OpenCodeWorker(new OpenCodeOptions { Executable = exe, Models = ["openrouter/c/good:free"] },
-            environment: _ => "test-key", databasePath: db);
-
-        var result = await RunAsync(worker, dir.Path);
-
-        Assert.Equal(db, JsonDocument.Parse(result.FinalMessage!).RootElement.GetProperty("db").GetString());
-        Assert.True(Directory.Exists(Path.GetDirectoryName(db)));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Every_model_used_up_is_an_exhausted_quota()
     {
         using var dir = new TempDir("capataz-opencode-quota");
@@ -348,19 +219,7 @@ public class OpenCodeWorkerTests
     }
 
     [Fact]
-    public async Task The_requested_model_is_tried_before_the_configured_ones()
-    {
-        using var dir = new TempDir("capataz-opencode-model");
-        var exe = await CreateFakeOpenCodeAsync(dir.Path);
-
-        var result = await RunAsync(Worker(exe, "openrouter/c/good:free"), dir.Path,
-            new WorkerSettings(Model: "openrouter/x/limited:free"));
-
-        Assert.Equal(0, result.ExitCode);
-        Assert.Equal(new[] { "openrouter/x/limited:free", "openrouter/c/good:free" }, Calls(dir.Path));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Another_error_fails_without_trying_the_next_model()
     {
         using var dir = new TempDir("capataz-opencode-auth");

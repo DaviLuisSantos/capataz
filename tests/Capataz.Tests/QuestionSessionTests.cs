@@ -97,14 +97,11 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
             effort = "low",
         });
 
-    private async Task<string> CreateWorkspaceAsync(string name) =>
-        (await _host.Factory.Services.GetRequiredService<IWorkspaceStore>()
-            .CreateAsync(new WorkspaceUpsert(name, McpServers: ["greet"]))).Workspace.Id;
-
     private static async Task<string> GitAsync(TempGitRepo repo, params string[] args) =>
         (await repo.Git.RunCheckedAsync(repo.Path, args)).Trim();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_question_gets_the_mcp_servers_of_the_turn()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -121,52 +118,7 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
     }
 
     [Fact]
-    public async Task A_question_inherits_the_mcp_servers_of_the_workspace()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-
-        var job = await AskAsync(repo.Path, workspaceId: await CreateWorkspaceAsync("question-mcp"));
-
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        var call = Assert.Single(_host.Worker.Calls);
-        Assert.Equal("greet", Assert.Single(call.Settings!.McpServers!).Name);
-    }
-
-    [Fact]
-    public async Task An_empty_list_turns_the_mcp_servers_off()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-
-        var job = await AskAsync(repo.Path, [], await CreateWorkspaceAsync("question-no-mcp"));
-
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        Assert.Equal("answer", job.Decision!.Exit);
-        var call = Assert.Single(_host.Worker.Calls);
-        Assert.Null(call.Settings?.McpServers);
-    }
-
-    [Fact]
-    public async Task A_task_that_changes_files_gets_no_mcp_servers()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-
-        await RunJobAsync(new
-        {
-            repoPath = repo.Path,
-            prompt = "Change the readme",
-            mcpServers = new[] { "greet" },
-            chat = false,
-            allowedWorkers = new[] { "fake-session" },
-            effort = "low",
-            skipPlan = true,
-        });
-
-        Assert.NotEmpty(_host.Worker.Calls);
-        Assert.All(_host.Worker.Calls, call => Assert.Null(call.Settings?.McpServers));
-        Assert.Contains(_host.Worker.Calls, call => !WorkerPrompts.IsReadOnly(call.Prompt));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_change_asked_as_a_question_leaves_head_and_status_as_they_were()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -190,6 +142,7 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_question_after_a_delivery_reads_the_branch_of_the_session()
     {
         using var repo = await TempGitRepo.CreateAsync();

@@ -57,6 +57,7 @@ public sealed class LeadWorkersTests
     [Theory]
     [InlineData(true, "fake")]
     [InlineData(false, "fake,fake-noop")]
+    [Trait("Category", "Slow")]
     public async Task A_worker_near_its_quota_is_left_out_only_when_capataz_chose_the_workers(bool auto, string expected)
     {
         using var repo = await TempGitRepo.CreateAsync();

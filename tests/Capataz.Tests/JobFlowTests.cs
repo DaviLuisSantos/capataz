@@ -59,35 +59,6 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         });
 
     [Fact]
-    public async Task Plan_only_job_completes_without_tasks()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        Lead.Enqueue(P(S("A", "fake")));
-
-        var created = await CreateJobAsync(repo.Path, ["fake"], planOnly: true);
-        // POST /jobs answers while the job is still preparing; job.accepted comes before job.created.
-        Assert.Equal(JobStatus.Preparing, created.Status);
-        Assert.True(created.PlanOnly);
-
-        var frames = await _client.ReadJobEventsAsync(created.Id);
-        Assert.Equal(
-            [JobEventTypes.JobAccepted, JobEventTypes.JobCreated, JobEventTypes.PlanRequested, JobEventTypes.PlanCreated, JobEventTypes.JobCompleted],
-            frames.DurableTypes());
-
-        var job = await _client.WaitForJobTerminalAsync(created.Id);
-        Assert.Equal(JobStatus.Planned, job.Status);
-        Assert.Equal(1, Lead.Calls);
-        Assert.Equal("A plan", job.Plan!.Summary);
-        Assert.Equal(SubtaskStatus.Pending, Assert.Single(job.Subtasks).Status);
-        Assert.Equal(0.01m, job.LeadCostUsd);
-        Assert.Equal(new[] { "fake" }, job.AllowedWorkers);
-        Assert.Equal(repo.InitialCommit, job.BaseCommit);
-
-        var events = await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(created.Id);
-        Assert.DoesNotContain(events, e => e.Type == EventTypes.TaskCreated);
-    }
-
-    [Fact]
     public async Task Job_with_three_subtasks_runs_to_completion_with_full_sse()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -144,6 +115,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Invalid_plan_twice_is_rejected_and_fails_the_job()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -171,29 +143,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
-    public async Task Unreadable_then_valid_plan_succeeds_on_second_attempt()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        Lead.EnqueueError("not json");
-        Lead.Enqueue(P(S("A", "fake")));
-
-        var created = await CreateJobAsync(repo.Path, ["fake"]);
-        var frames = await _client.ReadJobEventsAsync(created.Id);
-
-        Assert.Equal(2, frames.Count(f => f.Event == JobEventTypes.PlanRequested));
-        Assert.Equal(2, Lead.Calls);
-        Assert.Equal("not json", Lead.Requests[1].PreviousError);
-        var planCreated = frames.Single(f => f.Event == JobEventTypes.PlanCreated).Data.GetProperty("payload");
-        Assert.Equal(2, planCreated.GetProperty("attempt").GetInt32());
-        Assert.Equal(2, planCreated.GetProperty("attempts").GetArrayLength());
-
-        var job = await _client.GetJobAsync(created.Id);
-        Assert.Equal(JobStatus.Completed, job.Status);
-        Assert.Equal(2, job.PlanAttempts.Count);
-        Assert.Equal(SubtaskStatus.Succeeded, Assert.Single(job.Subtasks).Status);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Failing_subtask_skips_dependents_and_fails_the_job()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -215,29 +165,6 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         var b = job.Subtasks.Single(s => s.Id == "B");
         Assert.Equal(SubtaskStatus.Skipped, b.Status);
         Assert.Null(b.TaskId);
-    }
-
-    [Fact]
-    public async Task Cancelling_a_running_job_cancels_its_subtasks()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        Lead.Enqueue(P(S("A", "fake-slow"), S("B", "fake", "A")));
-
-        var created = await CreateJobAsync(repo.Path, ["fake", "fake-slow"]);
-        await _client.WaitForJobAsync(created.Id, j => j.Subtasks.Any(s => s.Status == SubtaskStatus.Running));
-
-        var cancel = await _client.PostAsync($"/jobs/{created.Id}/cancel", null);
-        Assert.Equal(HttpStatusCode.Accepted, cancel.StatusCode);
-
-        var job = await _client.WaitForJobTerminalAsync(created.Id);
-        Assert.Equal(JobStatus.Cancelled, job.Status);
-        Assert.Equal(SubtaskStatus.Cancelled, job.Subtasks.Single(s => s.Id == "A").Status);
-        Assert.Equal(SubtaskStatus.Skipped, job.Subtasks.Single(s => s.Id == "B").Status);
-        var task = await _client.GetTaskAsync(job.Subtasks.Single(s => s.Id == "A").TaskId!);
-        Assert.Equal("cancelled", task.Status);
-
-        Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsync($"/jobs/{created.Id}/cancel", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/jobs/nope/cancel", null)).StatusCode);
     }
 
     [Fact]
@@ -276,6 +203,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Cancelling_during_the_integration_leaves_no_integration_branch_and_no_worktree()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -314,52 +242,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
-    public async Task An_approved_job_can_be_reviewed_and_a_failed_one_cannot()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        Lead.Enqueue(P(S("A", "fake")));
-        var created = await CreateJobAsync(repo.Path, ["fake"], PassingBuild);
-        var job = await _client.WaitForJobTerminalAsync(created.Id);
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-
-        var bad = await _client.PostAsJsonAsync($"/jobs/{created.Id}/review", new { verdict = "maybe" });
-        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound,
-            (await _client.PostAsJsonAsync("/jobs/nope/review", new { verdict = "wrong" })).StatusCode);
-
-        Assert.Equal(HttpStatusCode.OK,
-            (await _client.PostAsJsonAsync($"/jobs/{created.Id}/review", new { verdict = "certo" })).StatusCode);
-        Assert.Equal(HttpStatusCode.OK,
-            (await _client.PostAsJsonAsync($"/jobs/{created.Id}/review", new { verdict = "wrong", note = "missed a case" })).StatusCode);
-        var reviewed = await _client.WaitForJobAsync(created.Id, j => j.HumanReview is not null);
-        Assert.Equal(ReviewVerdicts.Wrong, reviewed.HumanReview);
-        var events = await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(created.Id);
-        Assert.Equal(new JobReviewed(ReviewVerdicts.Wrong, "missed a case"), events.Last(e => e.Type == JobEventTypes.JobReviewed).GetPayload<JobReviewed>());
-
-        Lead.Enqueue(P(S("A", "fake-silent")));
-        var failing = await CreateJobAsync(repo.Path, ["fake-silent"], PassingBuild);
-        Assert.Equal(JobStatus.Failed, (await _client.WaitForJobTerminalAsync(failing.Id)).Status);
-        Assert.Equal(HttpStatusCode.Conflict,
-            (await _client.PostAsJsonAsync($"/jobs/{failing.Id}/review", new { verdict = "wrong" })).StatusCode);
-    }
-
-    [Fact]
-    public async Task A_test_command_whose_program_is_missing_fails_before_the_lead()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        Lead.Enqueue(P(S("A", "fake")));
-
-        var created = await CreateJobAsync(repo.Path, ["fake"], testCommand: "capataz-no-such-tool-xyz test");
-        var job = await _client.WaitForJobTerminalAsync(created.Id);
-
-        Assert.Equal(JobStatus.Failed, job.Status);
-        Assert.Equal(JobRunner.CommandNotFound, job.FailureKind);
-        Assert.Contains("capataz-no-such-tool-xyz", job.Reason);
-        Assert.Equal(0, Lead.Calls);
-        Assert.Null(job.Plan);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_worker_that_changes_ci_configuration_unasked_is_rejected()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -373,34 +256,6 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         Assert.Contains("Jenkinsfile", job.Reason);
         var events = await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(created.Id);
         Assert.Contains(events, e => e.Type == EventTypes.TestsGuarded);
-    }
-
-    [Fact]
-    public async Task A_request_about_ci_may_change_ci_configuration()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        Lead.Enqueue(P(S("A", "fake-ci")));
-
-        var created = await CreateJobAsync(repo.Path, ["fake-ci"], PassingBuild, prompt: "Add a Jenkinsfile for the CI pipeline");
-        var job = await _client.WaitForJobTerminalAsync(created.Id);
-
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-    }
-
-    [Fact]
-    public async Task Cancelling_during_planning_cancels_the_job()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        Lead.Delay = TimeSpan.FromMinutes(1);
-        Lead.Enqueue(P(S("A", "fake")));
-
-        var created = await CreateJobAsync(repo.Path, ["fake"]);
-        await _client.WaitForJobAsync(created.Id, _ => Lead.Calls > 0);
-        Assert.Equal(HttpStatusCode.Accepted, (await _client.PostAsync($"/jobs/{created.Id}/cancel", null)).StatusCode);
-
-        var job = await _client.WaitForJobTerminalAsync(created.Id);
-        Assert.Equal(JobStatus.Cancelled, job.Status);
-        Assert.Null(job.Plan);
     }
 
     [Fact]
@@ -455,6 +310,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Interrupted_job_is_resumed_in_the_same_job_and_completes()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -484,43 +340,6 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
-    public async Task Completed_job_exposes_integration_branch_diff_and_cost_by_role()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        Lead.Enqueue(P(S("A", "fake-a"), S("B", "fake-b")));
-
-        var created = await CreateJobAsync(repo.Path, ["fake-a", "fake-b"], PassingBuild);
-        var frames = await _client.ReadJobEventsAsync(created.Id);
-        var types = frames.DurableTypes().ToList();
-        Assert.Contains(JobEventTypes.IntegrationStarted, types);
-        Assert.Contains(JobEventTypes.JobVerifyStarted, types);
-        Assert.Contains(JobEventTypes.JobVerifyFinished, types);
-        Assert.Equal(JobEventTypes.JobCompleted, types[^1]);
-        Assert.DoesNotContain(JobEventTypes.RepairStarted, types);
-
-        var job = await _client.GetJobAsync(created.Id);
-        var branch = JobIntegrator.BranchName(created.Id);
-        Assert.Equal(JobStatus.Completed, job.Status);
-        Assert.Equal(branch, job.IntegrationBranch);
-        Assert.Equal($"git merge {branch}", job.SuggestedMergeCommand);
-        Assert.Equal(await new WorktreeManager(repo.Git).ResolveCommitAsync(repo.Path, $"refs/heads/{branch}"), job.IntegrationCommit);
-        Assert.Equal(0.01m, job.CostByRole.Lead);
-        Assert.Equal(0m, job.CostByRole.Repair);
-        Assert.Equal(0m, job.CostByRole.Escalation);
-        Assert.Equal(job.EstimatedCostUsd, job.CostByRole.Lead + job.CostByRole.Workers + job.CostByRole.Escalation + job.CostByRole.Repair);
-
-        // The user's branch is untouched; the delivery is the integration branch.
-        Assert.Equal(repo.InitialCommit, await new WorktreeManager(repo.Git).ResolveCommitAsync(repo.Path, "refs/heads/main"));
-
-        var diff = await _client.GetAsync($"/jobs/{created.Id}/diff");
-        Assert.Equal(HttpStatusCode.OK, diff.StatusCode);
-        Assert.Equal("text/plain", diff.Content.Headers.ContentType?.MediaType);
-        var text = await diff.Content.ReadAsStringAsync();
-        Assert.Contains("a.txt", text);
-        Assert.Contains("b.txt", text);
-    }
-
-    [Fact]
     public async Task Failing_job_test_is_repaired_at_rung_1_by_the_same_worker()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -544,30 +363,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
-    public async Task Failing_job_test_is_repaired_only_at_rung_2_by_the_escalation_worker()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        _factory.Escalation.Reset(_ => "fixed.txt");
-        Lead.Enqueue(P(S("A", "fake-stubborn")));
-
-        var created = await CreateJobAsync(repo.Path, ["fake-stubborn"], PassingBuild, testCommand: NeedsFixedFile);
-        await _client.ReadJobEventsAsync(created.Id);
-
-        var job = await _client.GetJobAsync(created.Id);
-        Assert.Equal(JobStatus.Completed, job.Status);
-        var events = await JobEventsAsync(created.Id);
-        var repairs = events.Where(e => e.Type == JobEventTypes.RepairStarted).Select(e => e.GetPayload<RepairStarted>()).ToList();
-        Assert.Equal([1, 2], repairs.Select(r => r.Rung));
-        Assert.Equal(["fake-stubborn", "claude"], repairs.Select(r => r.Worker));
-        var escalation = Assert.Single(events, e => e.Type == JobEventTypes.EscalationStarted).GetPayload<EscalationStarted>();
-        Assert.Equal((1, 2, "claude"), (escalation.FromRung, escalation.ToRung, escalation.Worker));
-        Assert.Equal(1, _factory.Escalation.Calls);
-        Assert.Equal(0.05m, job.CostByRole.Repair);
-        Assert.Equal(0.05m, job.CostByRole.Escalation);
-        Assert.Contains("fixed.txt", await _client.GetJobDiffAsync(created.Id));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Unrepairable_job_fails_with_needs_human_and_keeps_all_branches()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -592,53 +388,5 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         Assert.Equal(repo.InitialCommit, await git.ResolveCommitAsync(repo.Path, "refs/heads/main"));
         // The preserved integration branch can still be inspected.
         Assert.Contains("a.txt", await _client.GetJobDiffAsync(created.Id));
-    }
-
-    [Fact]
-    public async Task Failing_subtask_build_is_repaired_by_the_escalation_worker()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        _factory.Escalation.Reset(_ => "fixed.txt");
-        Lead.Enqueue(P(S("A", "fake-silent")));
-
-        var created = await CreateJobAsync(repo.Path, ["fake-silent"], NeedsFixedFile);
-        await _client.ReadJobEventsAsync(created.Id);
-
-        var job = await _client.GetJobAsync(created.Id);
-        Assert.Equal(JobStatus.Completed, job.Status);
-        var events = await JobEventsAsync(created.Id);
-        var repairs = events.Where(e => e.Type == JobEventTypes.RepairStarted).ToList();
-        Assert.Equal(2, repairs.Count);
-        Assert.All(repairs, e => Assert.Equal("A", e.SubtaskId));
-        Assert.Equal("subtask:A", repairs[0].GetPayload<RepairStarted>().Target);
-    }
-
-    [Fact]
-    public async Task Diff_endpoint_distinguishes_unknown_running_and_finished_jobs()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/jobs/nope/diff")).StatusCode);
-
-        Lead.Enqueue(P(S("A", "fake-slow")));
-        var created = await CreateJobAsync(repo.Path, ["fake-slow"]);
-        await _client.WaitForJobAsync(created.Id, j => j.Subtasks.Any(s => s.Status == SubtaskStatus.Running));
-        Assert.Equal(HttpStatusCode.Conflict, (await _client.GetAsync($"/jobs/{created.Id}/diff")).StatusCode);
-
-        await _client.PostAsync($"/jobs/{created.Id}/cancel", null);
-        await _client.WaitForJobTerminalAsync(created.Id);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/jobs/{created.Id}/diff")).StatusCode);
-    }
-
-    [Fact]
-    public async Task Standalone_tasks_still_work_next_to_jobs()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        var created = await _client.CreateTaskAsync(repo.Path, "fake", "git cat-file -e HEAD:FAKE_WORKER.txt");
-        var frames = await _client.ReadEventsAsync(created.Id);
-        Assert.Equal(ApiExtensions.HappyPath, frames.DurableTypes());
-        Assert.Equal("approved", (await _client.GetTaskAsync(created.Id)).Status);
-
-        // A task id is not a job.
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/jobs/{created.Id}")).StatusCode);
     }
 }

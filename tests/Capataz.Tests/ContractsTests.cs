@@ -30,6 +30,7 @@ public class ContractsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task VerifyQuietAsync_runs_two_slots_in_parallel_without_writing_events()
     {
         using var repo = await TempGitRepo.CreateAsync();

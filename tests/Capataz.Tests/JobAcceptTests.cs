@@ -96,6 +96,7 @@ public sealed class JobAcceptTests : IAsyncLifetime
         new(repoPath ?? _repo.Path, "Add the thing", null, null, null, null, null);
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Accept_returns_before_the_slow_preparation_and_the_job_runs_after_it()
     {
         var service = Start();
@@ -134,6 +135,7 @@ public sealed class JobAcceptTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_failed_preparation_fails_the_job()
     {
         var service = Start();
@@ -149,6 +151,7 @@ public sealed class JobAcceptTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Cancelling_a_job_being_prepared_stops_the_preparation()
     {
         var service = Start();

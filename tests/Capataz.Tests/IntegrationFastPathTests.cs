@@ -55,6 +55,7 @@ public sealed class IntegrationFastPathTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Single_branch_points_the_integration_branch_at_the_subtask_commit_without_a_worktree()
     {
         var jobId = Guid.CreateVersion7().ToString("N");

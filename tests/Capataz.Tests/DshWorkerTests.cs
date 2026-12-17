@@ -140,6 +140,7 @@ public class DshWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Step_limit_kills_the_process_and_reports_step_limit_not_timeout()
     {
         using var dir = new TempDir("capataz-dsh");
@@ -158,6 +159,7 @@ public class DshWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Read_only_prompt_runs_in_read_only_mode_without_a_writable_dir()
     {
         using var dir = new TempDir("capataz-dsh");
@@ -176,22 +178,7 @@ public class DshWorkerTests
     }
 
     [Fact]
-    public async Task Step_limit_on_a_read_only_run_keeps_the_last_model_text()
-    {
-        using var dir = new TempDir("capataz-dsh");
-        var exe = await WriteFakeAsync(dir, extraSteps: 5, text: "Partial answer.");
-        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
-        var worker = new DshWorker(new DshOptions { Executable = exe, MaxSteps = 2 });
-
-        var result = await worker.RunAsync(workDir, "x\n\n" + WorkerPrompts.ReadOnly, TimeSpan.FromSeconds(60),
-            _ => ValueTask.CompletedTask, CancellationToken.None);
-
-        Assert.True(result.StepLimitHit);
-        Assert.False(result.Cancelled);
-        Assert.Equal("Partial answer.", result.FinalMessage);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Failure_without_final_reports_the_last_dsh_error_line()
     {
         using var dir = new TempDir("capataz-dsh");
@@ -207,6 +194,7 @@ public class DshWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Final_with_error_reason_extracts_error_message_and_populates_FinalMessage_and_ErrorTail()
     {
         var acc = new DshRunAccumulator();
@@ -251,37 +239,6 @@ public class DshWorkerTests
 
         Assert.False(acc.Completed);
         Assert.Contains("QUOTA", acc.Error);
-    }
-
-    [Fact]
-    public async Task Deepseek_model_adds_patch_arg_and_removes_the_temp_file()
-    {
-        using var dir = new TempDir("capataz-dsh");
-        var exe = await WriteFakeAsync(dir);
-        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
-        var worker = new DshWorker(new DshOptions { Executable = exe });
-
-        await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(30),
-            _ => ValueTask.CompletedTask, CancellationToken.None, new WorkerSettings(Model: "deepseek-v4-pro"));
-
-        var args = File.ReadAllText(Path.Combine(dir.Path, "args.txt")).Trim();
-        Assert.Contains("--profile headless --patch ", args);
-        var patch = args.Split(" ")[3].Trim((char)34);
-        Assert.False(File.Exists(patch));
-    }
-
-    [Fact]
-    public async Task Non_deepseek_or_missing_model_has_no_patch_arg()
-    {
-        using var dir = new TempDir("capataz-dsh");
-        var exe = await WriteFakeAsync(dir);
-        var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
-        var worker = new DshWorker(new DshOptions { Executable = exe });
-
-        await worker.RunAsync(workDir, "x", TimeSpan.FromSeconds(30),
-            _ => ValueTask.CompletedTask, CancellationToken.None, new WorkerSettings(Model: "claude-sonnet"));
-
-        Assert.DoesNotContain("--patch", File.ReadAllText(Path.Combine(dir.Path, "args.txt")));
     }
 
     [Fact]

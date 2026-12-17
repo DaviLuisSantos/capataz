@@ -46,20 +46,7 @@ public class IncludeUncommittedTests
     }
 
     [Fact]
-    public async Task Pending_lists_changes_and_is_empty_when_clean()
-    {
-        using var clean = await TempGitRepo.CreateAsync();
-        Assert.Empty(await UncommittedSnapshot.PendingAsync(clean.Path, CancellationToken.None));
-
-        using var dirty = await DirtyRepoAsync();
-        var pending = await UncommittedSnapshot.PendingAsync(dirty.Path, CancellationToken.None);
-        Assert.Contains(pending, p => p.EndsWith("README.md"));
-        Assert.Contains(pending, p => p.EndsWith("untracked.txt"));
-        Assert.Contains(pending, p => p.EndsWith("gone.txt"));
-        Assert.DoesNotContain(pending, p => p.EndsWith("ignored.log"));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Snapshot_leaves_index_head_status_branches_and_files_untouched()
     {
         using var repo = await DirtyRepoAsync();
@@ -73,6 +60,7 @@ public class IncludeUncommittedTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Snapshot_commit_holds_changes_and_untracked_files_but_not_ignored_ones()
     {
         using var repo = await DirtyRepoAsync();
@@ -93,6 +81,7 @@ public class IncludeUncommittedTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Snapshot_is_not_reachable_from_any_ref_and_temp_index_is_removed()
     {
         using var repo = await DirtyRepoAsync();

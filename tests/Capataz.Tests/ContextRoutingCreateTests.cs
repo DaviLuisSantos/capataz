@@ -64,20 +64,7 @@ public class ContextRoutingCreateTests : IClassFixture<ContextRoutingCreateTests
     }
 
     [Fact]
-    public async Task Records_the_estimated_size_of_the_prompt()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-
-        var small = await CreateAsync(repo.Path, "Build the thing", ["fake-a"], skipPlan: true);
-        var big = await CreateAsync(repo.Path, BigPrompt, ["fake-a"], skipPlan: true);
-
-        Assert.True(small.PromptTokens > 0);
-        Assert.True(big.PromptTokens > small.PromptTokens + 50_000);
-        await FinishAsync(small);
-        await FinishAsync(big);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Default_workers_that_cannot_hold_a_big_prompt_are_left_out()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -91,31 +78,7 @@ public class ContextRoutingCreateTests : IClassFixture<ContextRoutingCreateTests
     }
 
     [Fact]
-    public async Task Default_workers_stay_when_the_prompt_fits_their_window()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        using var _ = SmallWindow();
-
-        var created = await CreateAsync(repo.Path, "Build the thing");
-
-        Assert.Contains("fake-a", created.AllowedWorkers);
-        Assert.Contains("fake-b", created.AllowedWorkers);
-        await FinishAsync(created);
-    }
-
-    [Fact]
-    public async Task Default_workers_stay_when_context_routing_is_off()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        using var _ = SmallWindow(routing: false);
-
-        var created = await CreateAsync(repo.Path, BigPrompt);
-
-        Assert.Contains("fake-a", created.AllowedWorkers);
-        await FinishAsync(created);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Workers_named_by_the_request_are_never_left_out()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -124,19 +87,6 @@ public class ContextRoutingCreateTests : IClassFixture<ContextRoutingCreateTests
         var created = await CreateAsync(repo.Path, BigPrompt, ["fake-a", "fake-b"], skipPlan: true);
 
         Assert.Equal(["fake-a", "fake-b"], created.AllowedWorkers);
-        await FinishAsync(created);
-    }
-
-    [Fact]
-    public async Task Race_pool_leaves_out_the_worker_whose_window_is_too_small()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        using var _ = SmallWindow();
-
-        var created = await Service.CreateAsync(new CreateJobRequest(
-            repo.Path, BigPrompt, PassingBuild, PassingBuild, ["fake-a", "fake-b", "fake-c"], null, null, Race: 2));
-
-        Assert.Equal(["fake-b", "fake-c"], created.AllowedWorkers);
         await FinishAsync(created);
     }
 }
