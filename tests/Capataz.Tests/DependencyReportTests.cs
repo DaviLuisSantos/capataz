@@ -112,6 +112,7 @@ public class DependencyReportTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
+        h.Options.VerifyOnlyAtEnd = false;
         var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "exit 1");
         var plan = new Plan([new Subtask("s1", "First", "Do it", [], [], "done", "fake")]);
 

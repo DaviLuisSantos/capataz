@@ -23,6 +23,7 @@ public class WaveVerificationTests
     {
         using var factory = new CapatazFactory();
         factory.Settings["Capataz:VerifyEachWave"] = verifyEachWave ? "true" : "false";
+        factory.Settings["Capataz:VerifyOnlyAtEnd"] = "false";
         var client = factory.CreateClient();
         using var repo = await TempGitRepo.CreateAsync();
         factory.Lead.Enqueue(WavePlan());
