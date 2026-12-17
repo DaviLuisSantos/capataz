@@ -135,7 +135,7 @@ public sealed class PairedReportTests : IAsyncLifetime
             while (!(await service.GetAsync(id))!.IsTerminal)
             {
                 Assert.True(DateTime.UtcNow < deadline, "the paired jobs did not end");
-                await Task.Delay(100);
+                await Task.Delay(20);
             }
         }
 

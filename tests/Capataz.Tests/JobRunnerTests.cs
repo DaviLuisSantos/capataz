@@ -38,7 +38,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
             .UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options;
         var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
         _wt = new WorktreeManager(_repo.Git);
     }
@@ -255,6 +255,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Merges_verifies_and_completes_with_the_integration_branch()
     {
         var (jobId, events) = await RunJobAsync(
@@ -316,6 +317,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_failing_test_is_repaired_and_reverified()
     {
         _repair.Handler = async (request, _) =>
@@ -526,6 +528,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_different_request_or_workers_or_disabled_reuse_calls_the_lead()
     {
         await RunJobAsync(

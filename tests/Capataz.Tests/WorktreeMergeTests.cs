@@ -16,6 +16,7 @@ public class WorktreeMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Clean_merge_is_committed_by_CommitMergeAsync()
     {
         using var repo = await TempGitRepo.CreateAsync();

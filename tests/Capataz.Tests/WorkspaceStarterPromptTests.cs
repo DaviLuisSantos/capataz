@@ -23,7 +23,7 @@ public sealed class WorkspaceStarterPromptTests : IDisposable
     private async Task<SqliteWorkspaceStore> OpenStoreAsync()
     {
         await using var db = new CapatazDbContext(Options);
-        await db.Database.MigrateAsync();
+        await TestDb.MigrateAsync(db);
         return Build.SqliteWorkspaceStore(new InMemoryDbContextFactory(Options));
     }
 

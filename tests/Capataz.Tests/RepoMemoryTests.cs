@@ -33,7 +33,7 @@ public class RepoMemoryTests
     {
         var factory = NewFactory(dir);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         return (factory, new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System), new SqliteRepoMemoryStore(factory));
     }
 
@@ -71,7 +71,7 @@ public class RepoMemoryTests
         await events.AppendAsync("t1", EventTypes.TaskFailed, new TaskFailed("antes"));
 
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
 
         Assert.Single(await events.ReadAsync("t1"));
         await new SqliteRepoMemoryStore(factory).AddAsync(Item("repo", "positive", "x", [], "j1"), default);

@@ -48,7 +48,7 @@ public class UiDemoSeeder
         var factory = provider.GetRequiredService<IDbContextFactory<CapatazDbContext>>();
         await using (var db = await factory.CreateDbContextAsync())
         {
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
             await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
         }
 

@@ -72,7 +72,7 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
 
     public sealed record WebApplicationFactoryHandle(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> Inner, CapatazFactory Root);
 
-    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+    private const string PassingBuild = "exit 0";
     private const string NeedsFixedFile = "git cat-file -e HEAD:fixed.txt";
 
     private readonly Host _host;

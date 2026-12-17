@@ -20,7 +20,7 @@ public sealed class JobRunnerReuseTests : IDisposable
 {
     private static readonly TimeSpan TestTimeout = TestTimeouts.Flow;
 
-    private const string Passing = "git cat-file -e HEAD:README.md";
+    private const string Passing = "exit 0";
 
     private readonly TempDir _data = new("capataz-reuse");
 

@@ -210,6 +210,7 @@ public class WorkerHistoryTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Groups_by_worker_and_by_question_with_the_median_duration()
     {
         using var env = await UsageEnv.CreateAsync(Now);

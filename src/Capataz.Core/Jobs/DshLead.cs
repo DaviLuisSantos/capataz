@@ -1,4 +1,5 @@
 using System.Text;
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
@@ -28,6 +29,8 @@ public sealed class DshLead(DshLeadOptions options, TimeProvider? time = null) :
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     public string Name => "dsh";
+
+    public string? ConfiguredModel(CapatazOptions root) => root.Lead.DshModel;
 
     public async Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
     {
@@ -90,7 +93,7 @@ public sealed class DshLead(DshLeadOptions options, TimeProvider? time = null) :
             if (string.IsNullOrWhiteSpace(acc.FinalMessage))
                 return new LeadResult(null, "Lead wrote no plan.", usage);
 
-            return LeadPlanParser.FromJson(ExtractJson(acc.FinalMessage), usage);
+            return LeadPlanParser.FromJson(JsonText.Extract(acc.FinalMessage), usage);
         }
         finally
         {
@@ -105,15 +108,6 @@ public sealed class DshLead(DshLeadOptions options, TimeProvider? time = null) :
         sb.AppendLine("Required schema of your final answer (JSON Schema). Your final message must be only this JSON object, with no text or code fences around it:");
         sb.AppendLine(PlanSchema.ForStrict(request.AllowedWorkers));
         return sb.ToString();
-    }
-
-    /// <summary>The JSON object in the answer: fences are stripped, and text around the outermost braces is dropped.</summary>
-    internal static string ExtractJson(string text)
-    {
-        var t = LeadPlanParser.StripFences(text);
-        var start = t.IndexOf('{');
-        var end = t.LastIndexOf('}');
-        return start >= 0 && end > start ? t[start..(end + 1)] : t;
     }
 
     private static string Clip(string? s)

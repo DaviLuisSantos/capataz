@@ -58,6 +58,7 @@ public sealed class CoreHarness : IAsyncDisposable
     private CoreHarness(IEnumerable<FakeWorkerOptions> workerOptions, int maxConcurrency)
     {
         Paths = new DataPaths(_data.Path);
+        TestDb.Seed(Paths.DatabasePath);
         var services = new ServiceCollection();
         services.AddDbContextFactory<CapatazDbContext>(o => o.UseSqlite($"Data Source={Paths.DatabasePath}"));
         _services = services.BuildServiceProvider();
@@ -180,7 +181,7 @@ public sealed class CoreHarness : IAsyncDisposable
         {
             if (await condition())
                 return true;
-            await Task.Delay(50);
+            await Task.Delay(10);
         }
         return false;
     }

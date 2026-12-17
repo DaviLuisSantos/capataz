@@ -17,7 +17,7 @@ public class WaveVerificationTests
         new Subtask("C", "C", "Do C", ["c.txt"], ["A", "B"], "c.txt exists", "fake-c"),
     ], "Two waves");
 
-    private const string Passing = "git cat-file -e HEAD:README.md";
+    private const string Passing = "exit 0";
 
     private static async Task<(JobState Job, List<WaveVerified> Checks)> RunAsync(bool verifyEachWave, string buildCommand)
     {

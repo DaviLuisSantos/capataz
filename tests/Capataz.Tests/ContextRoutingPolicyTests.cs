@@ -27,7 +27,7 @@ public class ContextRoutingPolicyTests : IAsyncLifetime
             .UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
         var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
     }
 

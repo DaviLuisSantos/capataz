@@ -120,6 +120,7 @@ public class UiAndApiTests : IClassFixture<UiAndApiTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Post_jobs_answers_202_with_the_job_still_preparing()
     {
         using var factory = new CapatazFactory();

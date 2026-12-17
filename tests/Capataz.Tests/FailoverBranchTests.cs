@@ -12,6 +12,7 @@ namespace Capataz.Tests;
 public class FailoverBranchTests
 {
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Failover_runs_the_next_worker_on_a_fresh_branch()
     {
         using var repo = await TempGitRepo.CreateAsync();

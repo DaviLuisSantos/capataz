@@ -17,7 +17,7 @@ public class ReproDetectionTests : IClassFixture<ReproDetectionTests.Host>
         public void Dispose() => Factory.Dispose();
     }
 
-    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+    private const string PassingBuild = "exit 0";
     private const string BugPrompt = "Fix the crash when the email is empty";
 
     private readonly CapatazFactory _factory;

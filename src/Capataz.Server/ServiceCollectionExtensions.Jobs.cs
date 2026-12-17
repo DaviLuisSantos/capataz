@@ -133,14 +133,11 @@ public static partial class ServiceCollectionExtensions
             health: sp.GetRequiredService<IWorkerHealth>(),
             budget: sp.GetRequiredService<IBudgetGuard>(),
             slots: sp.GetRequiredService<ProcessSlots>(),
-            appServer: sp.GetService<CodexAppServerClient>(),
-            ollama: sp.GetRequiredService<IOllamaClient>(),
             gemini: sp.GetRequiredService<IGeminiClient>(),
-            openRouter: sp.GetRequiredService<IOpenRouterClient>(),
             selector: sp.GetRequiredService<Capataz.Core.Routing.IRouteSelector>(),
             shadowSink: sp.GetRequiredService<Capataz.Core.Routing.IRouteShadowSink>(),
             catalog: sp.GetRequiredService<IWorkerCatalog>(),
-            workers: sp.GetRequiredService<WorkerRegistry>()));
+            completions: sp.GetRequiredService<Capataz.Core.Completions.TextCompletionRegistry>()));
         services.AddSingleton<IDiffCritic>(sp => sp.GetRequiredService<DiffCritic>());
         services.AddSingleton<IRaceTieJudge>(sp => new RaceTieJudge(
             options: sp.GetRequiredService<IOptions<CapatazOptions>>(),
@@ -162,16 +159,12 @@ public static partial class ServiceCollectionExtensions
             var opts = sp.GetRequiredService<IOptions<CapatazOptions>>();
             var o = opts.Value;
             var lead = sp.GetRequiredService<ILead>();
-            var telemetry = sp.GetRequiredService<RateLimitTelemetry>();
-            var gemini = sp.GetRequiredService<IGeminiClient>();
-            var openRouter = sp.GetRequiredService<IOpenRouterClient>();
-            var workers = sp.GetRequiredService<WorkerRegistry>();
+            var leads = sp.GetRequiredService<LeadRegistry>();
             // The fallback must be the other provider: a Claude lead falls back to Codex and the reverse.
             var fallback = o.Lead.Fallback is { } name && !string.IsNullOrWhiteSpace(name)
                 && !string.Equals(name.Trim(), lead.Name, StringComparison.OrdinalIgnoreCase)
-                    ? CreateLead(opts, name.Trim(), telemetry, gemini, openRouter, workers)
+                    ? leads.Get(name)
                     : null;
-            var extraLeads = new System.Collections.Concurrent.ConcurrentDictionary<string, ILead?>(StringComparer.OrdinalIgnoreCase);
             return new JobRunner(
                 lead: lead,
                 scheduler: sp.GetRequiredService<JobScheduler>(),
@@ -207,7 +200,7 @@ public static partial class ServiceCollectionExtensions
                         return lead;
                     if (fallback is not null && string.Equals(providerName, fallback.Name, StringComparison.OrdinalIgnoreCase))
                         return fallback;
-                    return extraLeads.GetOrAdd(providerName, n => CreateLead(opts, n, telemetry, gemini, openRouter, workers));
+                    return leads.Get(providerName);
                 },
                 webResearcher: sp.GetRequiredService<IWebResearcher>(),
                 health: sp.GetRequiredService<IWorkerHealth>(),
@@ -218,11 +211,9 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
             options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, catalog: sp.GetRequiredService<IWorkerCatalog>(),
             policy: sp.GetRequiredService<IModelPolicy>(), budget: sp.GetRequiredService<IBudgetGuard>(), signals: sp.GetRequiredService<IRouteSignals>(),
-            dshPrice: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh.Price,
-            ollama: sp.GetRequiredService<IOllamaClient>(),
             gemini: sp.GetRequiredService<IGeminiClient>(),
-            openRouterModel: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.OpenRouter.RouterModel,
-            openRouter: sp.GetRequiredService<IOpenRouterClient>()));
+            completions: sp.GetRequiredService<Capataz.Core.Completions.TextCompletionRegistry>(),
+            openRouterModel: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.OpenRouter.RouterModel));
         services.AddSingleton<JobService>(sp => new JobService(
             store: sp.GetRequiredService<IEventStore>(),
             worktrees: sp.GetRequiredService<WorktreeManager>(),

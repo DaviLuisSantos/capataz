@@ -491,7 +491,7 @@ public class WorkspaceEndpointsTests : IClassFixture<WorkspaceEndpointsTests.Hos
         return await JsonAsync(response);
     }
 
-    private Task<JobState> CreateSkipPlanJobAsync(string repo, string worker, string testCommand = "git cat-file -e HEAD:README.md") =>
+    private Task<JobState> CreateSkipPlanJobAsync(string repo, string worker, string testCommand = "exit 0") =>
         _client.CreateJobAsync(new
         {
             repoPath = repo,

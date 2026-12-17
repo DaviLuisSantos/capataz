@@ -35,7 +35,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
             .UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options;
         _dbFactory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await _dbFactory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _hub = new TaskEventHub();
         _store = new SqliteEventStore(_dbFactory, _hub, TimeProvider.System);
     }
@@ -87,7 +87,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
             var events = await _store.ReadJobAsync(jobId);
             if (events.Any(e => e.Type == type))
                 return events;
-            await Task.Delay(50);
+            await Task.Delay(10);
         }
         throw new TimeoutException($"No {type} for job {jobId}.");
     }

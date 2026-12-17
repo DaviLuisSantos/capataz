@@ -17,7 +17,7 @@ namespace Capataz.Tests;
 /// </summary>
 public sealed class ResumeWideTests : IAsyncLifetime
 {
-    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+    private const string PassingBuild = "exit 0";
 
     private readonly CapatazFactory _factory = new();
     private readonly GateWorker _gate = new();

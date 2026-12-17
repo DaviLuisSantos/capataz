@@ -84,7 +84,7 @@ public class FreeQuotaTrackerTests
             new DbContextOptionsBuilder<CapatazDbContext>()
                 .UseSqlite($"Data Source={Path.Combine(dir.Path, "test.db")};Pooling=False").Options);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         var store = new SqliteEventStore(factory, new TaskEventHub(), time);
 
         var first = Tracker(time, store);

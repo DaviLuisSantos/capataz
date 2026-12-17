@@ -141,6 +141,7 @@ public class ConfigEndpointsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Put_machine_writes_patch_and_backup()
     {
         using var host = new Host();
@@ -335,6 +336,7 @@ public class ConfigEndpointsTests
         Assert.Equal(secret, ConfigSchema.IsSecretPath(path));
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Api_key_values_are_never_returned()
     {
         const string variable = "GEMINI_API_KEY";

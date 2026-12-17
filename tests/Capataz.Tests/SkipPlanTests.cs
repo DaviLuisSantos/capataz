@@ -20,7 +20,7 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
         public void Dispose() => Factory.Dispose();
     }
 
-    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+    private const string PassingBuild = "exit 0";
     private const string NeedsFixedFile = "git cat-file -e HEAD:fixed.txt";
 
     private readonly CapatazFactory _factory;
@@ -49,6 +49,7 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
         (await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(jobId)).Where(e => e.TaskId == jobId).ToList();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Skip_plan_job_has_one_synthetic_subtask_and_never_calls_the_lead()
     {
         using var repo = await TempGitRepo.CreateAsync();

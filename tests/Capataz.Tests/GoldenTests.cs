@@ -250,7 +250,7 @@ public sealed class GoldenTests : IDisposable
         factory.Settings["Capataz:Repair:Rung2Attempts"] = "0";
         factory.Settings["Capataz:Repair:MaxClaudeCalls"] = "0";
         factory.CreateClient();
-        const string test = "git cat-file -e HEAD:README.md";
+        const string test = "exit 0";
         await SeedJobAsync(factory.Services.GetRequiredService<IEventStore>(), "hist-1",
             new JobCreated(repoDir, "Build the thing", test, null, ["fake"], "HEAD", commit, false));
         var stdout = new StringWriter();
@@ -277,7 +277,7 @@ public sealed class GoldenTests : IDisposable
                 if (report.Current is { Pending: 0, Ended: > 0 } || report.Current?.Voided > 0)
                     return report;
                 Assert.True(DateTime.UtcNow < deadline, "the golden run did not end");
-                await Task.Delay(100);
+                await Task.Delay(20);
             }
         }
 

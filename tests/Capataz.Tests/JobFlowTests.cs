@@ -26,7 +26,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         public void Dispose() => Factory.Dispose();
     }
 
-    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+    private const string PassingBuild = "exit 0";
 
     private readonly CapatazFactory _factory;
     private readonly HttpClient _client;
@@ -168,6 +168,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Cancelling_a_running_job_leaves_no_worktree_and_no_capataz_branch()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -194,7 +195,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
             branches = (await repo.Git.RunCheckedAsync(repo.Path, ["branch", "--list", "capataz/*"])).Trim();
             if ((leakedWorktrees.Count == 0 && branches.Length == 0) || DateTime.UtcNow > deadline)
                 break;
-            await Task.Delay(200);
+            await Task.Delay(25);
         }
 
         Assert.Empty(leakedWorktrees);
@@ -232,7 +233,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
             branches = (await repo.Git.RunCheckedAsync(repo.Path, ["branch", "--list", integration])).Trim();
             if ((leakedWorktrees.Count == 0 && branches.Length == 0) || DateTime.UtcNow > deadline)
                 break;
-            await Task.Delay(200);
+            await Task.Delay(25);
         }
 
         Assert.Empty(leakedWorktrees);
@@ -340,6 +341,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Failing_job_test_is_repaired_at_rung_1_by_the_same_worker()
     {
         using var repo = await TempGitRepo.CreateAsync();

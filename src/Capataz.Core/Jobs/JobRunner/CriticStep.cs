@@ -1,0 +1,95 @@
+using System.Diagnostics;
+using Capataz.Core.Events;
+using Capataz.Core.Git;
+using Capataz.Core.Workers;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>The critic's review of an integrated branch, and the repair of what it blocks.</summary>
+internal sealed class CriticStep(
+    JobEventLog eventLog, IDiffCritic? critic, IWorkerCatalog? catalog, WorktreeManager worktrees, TestProtection protection,
+    IntegrationRepair repairs, IOptions<CapatazOptions> options, ILogger logger)
+{
+    /// <summary>Is there a critic to ask?</summary>
+    internal bool Enabled => critic is not null;
+
+    /// <summary>
+    /// Asks the critic for a review of the branch's diff and writes critic.started and critic.finished. critic.finished is
+    /// always written once started: when the critic gives no review or fails, with an empty approval and the reason in
+    /// Skipped. Null without a critic.
+    /// </summary>
+    /// <param name="priorReview">
+    /// A review already made of the same diff: it is recorded and acted on without asking the critic again.
+    /// </param>
+    internal async Task<CriticPass?> ReviewAsync(
+        JobDelivery delivery, string branch, CancellationToken ct, CriticReview? priorReview = null)
+    {
+        var (jobId, job, defaultWorker) = (delivery.JobId, delivery.Job, delivery.DefaultWorker);
+        if (priorReview is not null)
+        {
+            await eventLog.AppendAsync(jobId, JobEventTypes.CriticFinished, new CriticFinished(priorReview)).ConfigureAwait(false);
+            return new CriticPass(priorReview, null);
+        }
+        if (critic is null)
+            return null;
+
+        var o = options.Value;
+        var provider = DiffCritic.ChooseProvider(defaultWorker, o.Critic, w => WorkerFamily.Of(w, catalog, o));
+        await eventLog.AppendAsync(jobId, JobEventTypes.CriticStarted, new CriticStarted(provider, o.Critic.Model)).ConfigureAwait(false);
+        var watch = Stopwatch.StartNew();
+        CriticReview? review;
+        string? skipped;
+        try
+        {
+            var diff = await worktrees.DiffAsync(job.RepoPath, job.BaseCommit, branch, ct).ConfigureAwait(false);
+            var modifiedTests = await protection.ModifiedTestsAsync(job, branch, ct).ConfigureAwait(false);
+            review = await critic.ReviewAsync(
+                new CriticRequest(job.RepoPath, delivery.OriginalPrompt, diff, defaultWorker, branch, modifiedTests), ct).ConfigureAwait(false);
+            skipped = review is null ? "the critic gave no review" : null;
+        }
+        catch (Exception ex)
+        {
+            var cancelled = ct.IsCancellationRequested;
+            if (!cancelled)
+                logger.LogWarning(ex, "Job {JobId}: the critic could not review the diff", jobId);
+            var empty = new CriticReview(true, "", [], provider, watch.ElapsedMilliseconds);
+            var reason = cancelled ? "cancelled" : $"the critic failed: {ex.Message}";
+            await eventLog.AppendAsync(jobId, JobEventTypes.CriticFinished, new CriticFinished(empty, reason)).ConfigureAwait(false);
+            if (cancelled)
+                throw;
+            return new CriticPass(empty, reason);
+        }
+
+        review ??= new CriticReview(true, "", [], provider, watch.ElapsedMilliseconds);
+        await eventLog.AppendAsync(jobId, JobEventTypes.CriticFinished, new CriticFinished(review, skipped)).ConfigureAwait(false);
+        return new CriticPass(review, skipped);
+    }
+
+    /// <summary>
+    /// Asks the repair engine to fix the critic's blocking findings on the branch. Returns the successful outcome (its commit
+    /// is the branch's new tip, already tested with the job's test command by the engine), or null.
+    /// </summary>
+    internal async Task<RepairOutcome?> RepairAsync(
+        JobDelivery delivery, string branch, CriticReview review, CancellationToken ct)
+    {
+        var blocking = review.Findings
+            .Where(f => string.Equals(f.Severity, "blocking", StringComparison.OrdinalIgnoreCase))
+            .Select(f => $"[{f.Severity}] {(string.IsNullOrEmpty(f.File) ? "" : f.File + ": ")}{f.Message}")
+            .ToList();
+        if (blocking.Count == 0)
+            blocking.Add(review.Summary);
+
+        var job = delivery.Job;
+        var repair = await repairs.RepairAsync(
+            new RepairRequest(
+                delivery.JobId, null, RepairKind.CriticFeedback, job.RepoPath, branch, delivery.OriginalPrompt, delivery.DefaultWorker,
+                job.TestCommand ?? "", [], blocking, [], null, BaseCommit: job.BaseCommit),
+            ct).ConfigureAwait(false);
+        return IntegrationRepair.Succeeded(repair) ? repair : null;
+    }
+}
+
+/// <summary>What the critic said, or why it said nothing (<paramref name="Skipped"/>; the review is then an empty approval).</summary>
+internal sealed record CriticPass(CriticReview Review, string? Skipped);

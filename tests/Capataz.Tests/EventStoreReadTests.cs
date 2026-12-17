@@ -30,7 +30,7 @@ public sealed class EventStoreReadTests(ITestOutputHelper output) : IDisposable
     {
         var factory = new Factory(_file);
         await using var db = factory.CreateDbContext();
-        await db.Database.MigrateAsync();
+        await Capataz.Tests.Support.TestDb.MigrateAsync(db);
         return (factory, new SqliteEventStore(factory, new TaskEventHub(), _clock));
     }
 

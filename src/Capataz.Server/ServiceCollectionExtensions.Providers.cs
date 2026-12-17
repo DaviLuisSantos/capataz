@@ -1,6 +1,7 @@
 using Capataz.Core;
 using Capataz.Core.Approvals;
 using Capataz.Core.Budget;
+using Capataz.Core.Completions;
 using Capataz.Core.Config;
 using Capataz.Core.Stats;
 using Capataz.Core.Git;
@@ -74,16 +75,14 @@ public static partial class ServiceCollectionExtensions
         // Claude as a subtask worker: only a routed or explicit choice puts it in a job's allowed workers.
         services.AddSingleton<IWorker>(sp => sp.GetRequiredService<ClaudeWorker>());
         services.AddSingleton<IWorkerCatalog, WorkerCatalog>();
+        services.AddSingleton<LeadRegistry>();
         services.AddSingleton<ILead>(sp =>
         {
             var opts = sp.GetRequiredService<IOptions<CapatazOptions>>();
-            var telemetry = sp.GetRequiredService<RateLimitTelemetry>();
-            var gemini = sp.GetRequiredService<IGeminiClient>();
-            var openRouter = sp.GetRequiredService<IOpenRouterClient>();
-            var workers = sp.GetRequiredService<WorkerRegistry>();
-            return CreateLead(opts, opts.Value.Lead.Provider, telemetry, gemini, openRouter, workers)
-                ?? CreateLead(opts, "claude", telemetry, gemini, openRouter, workers)
-                ?? new ClaudeLead(options: opts.Value.Lead, telemetry: telemetry);
+            var leads = sp.GetRequiredService<LeadRegistry>();
+            return leads.Get(opts.Value.Lead.Provider)
+                ?? leads.Get("claude")
+                ?? new ClaudeLead(options: opts.Value.Lead, telemetry: sp.GetRequiredService<RateLimitTelemetry>());
         });
         // The escalation worker is the registry's "claude" under its own key, so it can be replaced separately.
         services.AddSingleton(sp => new ClaudeWorker(
@@ -115,6 +114,38 @@ public static partial class ServiceCollectionExtensions
                         sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>(), readable)),
             ];
             return new WorkerRegistry(allWorkers.Where(w => WorkerDefaults.IsEnabled(w.Name, o)));
+        });
+        AddCompletions(services);
+    }
+
+    /// <summary>One <see cref="ITextCompletion"/> per provider, found by name in the <see cref="TextCompletionRegistry"/>.</summary>
+    private static void AddCompletions(IServiceCollection services)
+    {
+        services.AddSingleton<ITextCompletion>(sp =>
+            new ClaudeCompletion(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Lead.Executable));
+        services.AddSingleton<ITextCompletion>(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            return new CodexCompletion(
+                o.CodexExecutable, o.CodexPrice, sp.GetRequiredService<TimeProvider>(), sp.GetService<CodexAppServerClient>());
+        });
+        services.AddSingleton<ITextCompletion>(sp =>
+        {
+            var dsh = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh;
+            return new DshCompletion(dsh.Executable, dsh.Price, sp.GetRequiredService<TimeProvider>());
+        });
+        services.AddSingleton<ITextCompletion, OllamaCompletion>();
+        services.AddSingleton<ITextCompletion, GeminiCompletion>();
+        services.AddSingleton<ITextCompletion, OpenRouterCompletion>();
+        services.AddSingleton(sp =>
+        {
+            var workers = sp.GetRequiredService<WorkerRegistry>();
+            // The ACP agents come from the configuration; first, so a built-in provider keeps its name.
+            return new TextCompletionRegistry(
+            [
+                .. workers.Names.Select(workers.Find).OfType<AcpWorker>().Select(w => new AcpCompletion(w)),
+                .. sp.GetServices<ITextCompletion>(),
+            ]);
         });
     }
 }

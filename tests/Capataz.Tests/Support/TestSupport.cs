@@ -192,6 +192,7 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
             dataDirectory = _ownedDir.Path;
         }
         DataDirectory = dataDirectory;
+        TestDb.Seed(new DataPaths(dataDirectory).DatabasePath);
     }
 
     public string DataDirectory { get; }
@@ -345,7 +346,7 @@ public static class ApiExtensions
                 return task;
             if (DateTime.UtcNow > deadline)
                 throw new TimeoutException($"Task {id} stuck in {task.Status}.");
-            await Task.Delay(100);
+            await Task.Delay(20);
         }
     }
 
@@ -407,7 +408,7 @@ public static class ApiExtensions
                 return job;
             if (DateTime.UtcNow > deadline)
                 throw new TimeoutException($"Job {id} stuck in {job.Status}.");
-            await Task.Delay(100);
+            await Task.Delay(20);
         }
     }
 
