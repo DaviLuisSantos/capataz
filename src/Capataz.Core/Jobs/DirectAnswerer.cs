@@ -178,7 +178,7 @@ public sealed class DirectAnswerer(
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 if (shutdown.IsCancellationRequested)
-                    await AppendAsync(runTaskId, EventTypes.TaskFailed, new TaskFailed(JobRunner.ShutdownReason)).ConfigureAwait(false);
+                    await AppendAsync(runTaskId, EventTypes.TaskFailed, new TaskFailed(JobRunner.ShutdownReason, FailureCategoryClassifier.Classify(JobRunner.ShutdownReason))).ConfigureAwait(false);
                 else
                     await AppendAsync(runTaskId, EventTypes.TaskCancelled, new TaskCancelled("Cancelled by request.")).ConfigureAwait(false);
                 throw;
@@ -226,7 +226,7 @@ public sealed class DirectAnswerer(
             {
                 await using (lease.ConfigureAwait(false))
                 {
-                    await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(RepoChangedReason)).ConfigureAwait(false);
+                    await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(RepoChangedReason, FailureCategoryClassifier.Classify(RepoChangedReason))).ConfigureAwait(false);
                     taskId = Guid.CreateVersion7().ToString("N");
                     await store.AppendAsync(taskId, EventTypes.TaskCreated,
                         new TaskCreated(lease.Path, prompt, worker.Name, null, timeout, job.BaseRef, job.BaseCommit,
@@ -253,7 +253,7 @@ public sealed class DirectAnswerer(
         if (canHealthRecord || failureClass == FailureClass.QuotaExhausted)
             health?.RecordFailure(worker.Name, failure, route.Model);
 
-        await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(failure)).ConfigureAwait(false);
+        await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(failure, FailureCategoryClassifier.Classify(failure))).ConfigureAwait(false);
 
         if (failure != RepoChangedReason
             // A denied permission says nothing about the provider's health, but another worker may still answer.
