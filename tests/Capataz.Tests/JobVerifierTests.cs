@@ -1,4 +1,5 @@
 using Capataz.Core;
+using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
@@ -162,7 +163,7 @@ public class JobVerifierTests : IAsyncLifetime
             new Verifier(new WorktreeManager(_repo.Git)),
             new WorktreeManager(_repo.Git),
             _store,
-            Options.Create(new CapatazOptions()),
+            LegacyOptions(),
             _paths);
 
         var result = await verifier.VerifyAsync(
@@ -171,6 +172,110 @@ public class JobVerifierTests : IAsyncLifetime
 
         // The command should have been replaced with npm build
         Assert.True(result.Passed, $"Command failed: {string.Join('\n', result.OutputTail)}");
+    }
+
+    private static IOptions<CapatazOptions> LegacyOptions() =>
+        Options.Create(new CapatazOptions { FocusedIntegration = false });
+
+    private static async Task<string> StartedCommandAsync(IEventStore store, string jobId) =>
+        (await store.ReadAsync(jobId)).Single(e => e.Type == JobEventTypes.JobVerifyStarted)
+            .GetPayload<JobVerifyStarted>().Command;
+
+    private async Task<(string BaseCommit, string Commit)> CommitFileAsync(string relativePath, string content, string message)
+    {
+        var baseCommit = (await _repo.Git.RunCheckedAsync(_repo.Path, ["rev-parse", "HEAD"])).Trim();
+        var fullPath = Path.Combine(_repo.Path, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        await File.WriteAllTextAsync(fullPath, content);
+        await _repo.Git.RunCheckedAsync(_repo.Path, ["add", "."], CancellationToken.None);
+        await _repo.Git.RunCheckedAsync(_repo.Path, ["commit", "-m", message], CancellationToken.None);
+        var commit = (await _repo.Git.RunCheckedAsync(_repo.Path, ["rev-parse", "HEAD"])).Trim();
+        return (baseCommit, commit);
+    }
+
+    private JobVerifier CreateVerifier(CapatazOptions? options = null)
+    {
+        var worktrees = new WorktreeManager(_repo.Git);
+        return new JobVerifier(new Verifier(worktrees), worktrees, _store, Options.Create(options ?? new CapatazOptions()), _paths);
+    }
+
+    [Fact]
+    public async Task VerifyWithCommandAsync_focused_integration_narrows_dotnet_test_to_diff_files()
+    {
+        var (baseCommit, commit) = await CommitFileAsync("src/Foo.cs", "public class Foo { }\n", "Add Foo");
+        var verifier = CreateVerifier(new CapatazOptions { FocusedIntegration = true, FocusedIntegrationFallbackToFull = false });
+        var jobId = "focused-diff-job";
+
+        var (result, effective) = await verifier.VerifyWithCommandAsync(
+            jobId, _repo.Path, commit, "echo dotnet test", CancellationToken.None, baseCommit: baseCommit);
+
+        const string expected = "echo dotnet test --filter \"FullyQualifiedName~Foo\"";
+        Assert.Equal(expected, effective);
+        Assert.Equal(expected, await StartedCommandAsync(_store, jobId));
+        Assert.True(result.Passed, string.Join('\n', result.OutputTail));
+    }
+
+    [Fact]
+    public async Task VerifyWithCommandAsync_focused_integration_includes_overlay_restored_paths()
+    {
+        var testsDir = Path.Combine(_repo.Path, "tests");
+        Directory.CreateDirectory(testsDir);
+        await File.WriteAllTextAsync(Path.Combine(testsDir, "BarTests.cs"), "public class BarTests { }\n");
+        await _repo.Git.RunCheckedAsync(_repo.Path, ["add", "."], CancellationToken.None);
+        await _repo.Git.RunCheckedAsync(_repo.Path, ["commit", "-m", "Add BarTests"], CancellationToken.None);
+        var (baseCommit, commit) = await CommitFileAsync("data.json", "{}\n", "Change data");
+        var overlay = new TestOverlay(baseCommit, ["tests/BarTests.cs"]);
+        var verifier = CreateVerifier(new CapatazOptions { FocusedIntegration = true });
+        var jobId = "focused-overlay-job";
+
+        var (result, effective) = await verifier.VerifyWithCommandAsync(
+            jobId, _repo.Path, commit, "echo dotnet test", CancellationToken.None, overlay, baseCommit);
+
+        Assert.Contains("FullyQualifiedName~BarTests", effective);
+        Assert.Equal(effective, await StartedCommandAsync(_store, jobId));
+        Assert.True(result.Passed, string.Join('\n', result.OutputTail));
+    }
+
+    [Fact]
+    public async Task VerifyAsync_focused_integration_with_zero_tests_and_no_fallback_passes_with_note()
+    {
+        var (baseCommit, commit) = await CommitFileAsync("src/Foo.cs", "public class Foo { }\n", "Add Foo");
+        var verifier = CreateVerifier(new CapatazOptions { FocusedIntegration = true, FocusedIntegrationFallbackToFull = false });
+
+        var result = await verifier.VerifyAsync(
+            "focused-zero-tests-job", _repo.Path, commit, "echo dotnet test", CancellationToken.None, baseCommit: baseCommit);
+
+        Assert.True(result.Passed);
+        Assert.Contains("Focused integration: compiled cleanly (0 matching tests for diff).", result.OutputTail);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_focused_integration_with_zero_tests_reruns_full_command_when_fallback_enabled()
+    {
+        var (baseCommit, commit) = await CommitFileAsync("src/Foo.cs", "public class Foo { }\n", "Add Foo");
+        // The narrowed line contains "filter" (via --filter); the full line does not, so only a full re-run fails.
+        var command = OperatingSystem.IsWindows()
+            ? "echo dotnet test | findstr filter"
+            : "echo dotnet test | grep filter";
+        var verifier = CreateVerifier(new CapatazOptions { FocusedIntegration = true, FocusedIntegrationFallbackToFull = true });
+
+        var result = await verifier.VerifyAsync(
+            "focused-fallback-job", _repo.Path, commit, command, CancellationToken.None, baseCommit: baseCommit);
+
+        Assert.False(result.Passed);
+    }
+
+    [Fact]
+    public async Task VerifyQuietAsync_focused_integration_also_narrows_to_diff()
+    {
+        var (baseCommit, commit) = await CommitFileAsync("src/Foo.cs", "public class Foo { }\n", "Add Foo");
+        var verifier = CreateVerifier(new CapatazOptions { FocusedIntegration = true, FocusedIntegrationFallbackToFull = false });
+
+        var result = await verifier.VerifyQuietAsync(
+            "focused-quiet-job", _repo.Path, commit, "echo dotnet test", "a", CancellationToken.None, baseCommit: baseCommit);
+
+        Assert.True(result.Passed);
+        Assert.Contains("Focused integration: compiled cleanly (0 matching tests for diff).", result.OutputTail);
     }
 
     [Fact]
@@ -200,7 +305,7 @@ public class JobVerifierTests : IAsyncLifetime
             new Verifier(new WorktreeManager(_repo.Git)),
             new WorktreeManager(_repo.Git),
             _store,
-            Options.Create(new CapatazOptions()),
+            LegacyOptions(),
             _paths);
 
         // No .sln/.csproj exists in TempGitRepo, so running `dotnet test` would fail; skipping passes immediately.
@@ -223,7 +328,7 @@ public class JobVerifierTests : IAsyncLifetime
         await _repo.Git.RunCheckedAsync(_repo.Path, ["commit", "-m", "Rename"], CancellationToken.None);
         var commit = (await _repo.Git.RunCheckedAsync(_repo.Path, ["rev-parse", "HEAD"], CancellationToken.None)).Trim();
         var worktrees = new WorktreeManager(_repo.Git);
-        var verifier = new JobVerifier(new Verifier(worktrees), worktrees, _store, Options.Create(new CapatazOptions()), _paths);
+        var verifier = new JobVerifier(new Verifier(worktrees), worktrees, _store, LegacyOptions(), _paths);
 
         // Without a project `dotnet test` fails, so passing would mean it was skipped.
         var result = await verifier.VerifyAsync(
