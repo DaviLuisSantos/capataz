@@ -9,6 +9,7 @@ using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Capataz.Tests.Support;
@@ -54,7 +55,49 @@ public sealed class TempGitRepo : IDisposable
     public string Path => _dir.Path;
     public string InitialCommit { get; private set; } = "";
 
+    /// <summary>
+    /// One repository made with git, copied by every <see cref="CreateAsync"/>: making one takes five git processes, and
+    /// hundreds of tests need one.
+    /// </summary>
+    private static readonly Lazy<Task<TempGitRepo>> Template = new(() =>
+    {
+        // Process exit, not a test, ends its life.
+        var template = BuildAsync();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            if (template.IsCompletedSuccessfully)
+                template.Result.Dispose();
+        };
+        return template;
+    });
+
     public static async Task<TempGitRepo> CreateAsync()
+    {
+        var template = await Template.Value;
+        var repo = new TempGitRepo { InitialCommit = template.InitialCommit };
+        Copy(new DirectoryInfo(template.Path), repo.Path);
+        // The index records inode and change time, which a copy cannot keep outside Windows.
+        if (!OperatingSystem.IsWindows())
+            await repo.Git.RunCheckedAsync(repo.Path, ["update-index", "-q", "--refresh"]);
+        return repo;
+    }
+
+    private static void Copy(DirectoryInfo from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var file in from.EnumerateFiles())
+        {
+            var target = System.IO.Path.Combine(to, file.Name);
+            file.CopyTo(target);
+            // The index compares the creation time on Windows: without it git would take the copy for a changed file.
+            if (OperatingSystem.IsWindows() && !file.IsReadOnly)
+                File.SetCreationTimeUtc(target, file.CreationTimeUtc);
+        }
+        foreach (var dir in from.EnumerateDirectories())
+            Copy(dir, System.IO.Path.Combine(to, dir.Name));
+    }
+
+    private static async Task<TempGitRepo> BuildAsync()
     {
         var repo = new TempGitRepo();
         // Same as `init -b main`, which git before 2.28 does not know.
@@ -65,6 +108,8 @@ public sealed class TempGitRepo : IDisposable
         await repo.Git.RunCheckedAsync(repo.Path,
             ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "initial"]);
         repo.InitialCommit = (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
+        foreach (var sample in Directory.EnumerateFiles(System.IO.Path.Combine(repo.Path, ".git", "hooks"), "*.sample"))
+            File.Delete(sample);
         return repo;
     }
 
@@ -246,8 +291,11 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing)
-            _ownedDir?.Dispose();
+        if (!disposing || _ownedDir is null)
+            return;
+        // A pooled connection keeps the database open, and the folder could not be deleted: two seconds of retries a test.
+        SqliteConnection.ClearAllPools();
+        _ownedDir.Dispose();
     }
 }
 
