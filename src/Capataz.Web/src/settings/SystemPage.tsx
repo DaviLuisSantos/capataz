@@ -71,7 +71,7 @@ export function SystemPage() {
   const c = caps.value;
   const v = view.value;
   // OpenRouter's key is already reported by the capabilities probe.
-  const keys = (v?.fields ?? []).filter((f) => /ApiKeyVariable$/i.test(f.path) && !/^OpenRouter\./i.test(f.path));
+  const keys = (v?.fields ?? []).filter((f) => /ApiKeyVariable$/i.test(f.path) && !/^(OpenRouter|Usage)\./i.test(f.path));
   const ownerOf = (f: ConfigField) => {
     const head = f.path.split('.')[0];
     return KEY_OWNERS[head.toLowerCase()] ?? head;

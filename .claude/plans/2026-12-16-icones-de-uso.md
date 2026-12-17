@@ -137,7 +137,7 @@ Regras de `iconStates`: sem `statsOnly`; já ordenado. `stopped` = `isSpent` ou 
 - [x] Onda 1: T2 ✓, T3 ✓, T4 ✓, T5 ✓ | verificação: `dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~UsageMeter|FullyQualifiedName~WorkerBalance|FullyQualifiedName~Config" && npm --prefix src/Capataz.Web run typecheck && npm --prefix src/Capataz.Web test` | correções: 1
 - [x] Onda 2: T6 ✓, T7 ✓ | verificação: `dotnet test Capataz.sln && npm --prefix src/Capataz.Web run typecheck && npm --prefix src/Capataz.Web test` | correções: 0
 - [x] Onda 3: T8 ✓, T9 ✓ | verificação: `npm --prefix src/Capataz.Web run typecheck && npm --prefix src/Capataz.Web test && npm --prefix src/Capataz.Web run build` | correções: 0
-- [ ] Onda 4: T10 | verificação: a verificação final | correções: 0
+- [x] Onda 4: T10 ✓ | verificação: a verificação final | correções: 0
 
 ## T1
 - O que: criar os contratos em código: records e `LazyReading<T>` (implementado), `UsageOptions`/`UsageMeterOptions` com XML doc, tipos TS. Testes de `LazyReading`: primeira chamada de `Peek` devolve nulo e inicia uma só leitura; valor expirado é devolvido e renovado em segundo plano; exceção mantém o último valor; `GetAsync` simultâneos fazem uma leitura.
@@ -247,4 +247,10 @@ Regras de `iconStates`: sem `statsOnly`; já ordenado. `stopped` = `isSpent` ou 
 
 ## Bloqueios
 (vazio)
-- Conferido em 2026-12-16 (plano interface-prumo-2): roteiro passou (Sempre/Nunca, ordem, medidores de API e de comando, erros, saldo, 10 ícones normal e compacta, três temas, 1440 e 390, Estatísticas, Provedores, Sistema). Falta só a navegação completa por teclado.
+
+## Resultado
+Status: concluído
+Turnos: 13 de 35
+Correções por onda: Onda 0: 0, Onda 1: 1, Onda 2: 0, Onda 3: 0, Onda 4: 0
+Tarefas que precisaram de correção: T2 (sonnet/high): slug dependia de `string.Normalize`, que não decompõe acentos com globalização invariante
+Tarefas bloqueadas: nenhuma

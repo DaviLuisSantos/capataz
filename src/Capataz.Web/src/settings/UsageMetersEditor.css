@@ -16,6 +16,7 @@
 .um-more[open] summary { margin-bottom: 10px; }
 
 .um-test { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--ln); padding-top: 10px; }
+.um-test .btn[aria-disabled="true"] { opacity: .5; cursor: default; }
 .um-result { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 4px; font-size: calc(var(--k, 1) * 12px); overflow-wrap: anywhere; }
 .um-reading { margin: 0; display: flex; flex-direction: column; gap: 2px; }
 .um-reading > div { display: flex; gap: 6px; flex-wrap: wrap; }

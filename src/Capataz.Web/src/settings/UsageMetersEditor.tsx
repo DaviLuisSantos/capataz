@@ -5,6 +5,7 @@ import {
   OrderedListControl, SegmentedControl, SwitchControl, collectGroupKeys, readEffective, type EditorContext,
 } from '../SettingsControls';
 import { ApiError, postJson } from '../api';
+import { amountText } from '../Quotas';
 import type { UsageEntry } from '../types';
 import { newUsageMeter, newUsageMeterName } from './newEntries';
 import './UsageMetersEditor.css';
@@ -35,7 +36,6 @@ type TestState =
   | { phase: 'failed'; text: string };
 
 const percent = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
-const amount = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
 const when = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
 function formatReset(iso: string | null | undefined): string {
@@ -65,7 +65,7 @@ function TestResult({ state }: { state: TestState }) {
           {balance && (
             <div>
               <dt>{balance.label}</dt>
-              <dd>{amount.format(balance.amount)}{balance.currency ? ` ${balance.currency}` : ''}</dd>
+              <dd>{amountText(balance)}</dd>
             </div>
           )}
         </dl>
@@ -279,8 +279,9 @@ function MeterCard({ ctx, name, onRemoved }: { ctx: EditorContext; name: string;
       </details>
 
       <div class="um-test">
-        <button type="button" class="btn btn-sm" disabled={test.phase === 'reading'}
-          aria-label={`Testar ${name}`} onClick={() => void runTest()}>Testar</button>
+        {/* aria-disabled, not disabled: a disabled button drops keyboard focus while the read runs. */}
+        <button type="button" class="btn btn-sm" aria-disabled={test.phase === 'reading'}
+          aria-label={`Testar ${name}`} onClick={() => { if (test.phase !== 'reading') void runTest(); }}>Testar</button>
         <div class="um-result" role="status">
           <TestResult state={test} />
         </div>
