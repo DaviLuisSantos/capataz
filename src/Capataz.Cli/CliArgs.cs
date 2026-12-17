@@ -10,7 +10,7 @@ public sealed class CliArgs
         ["build"] = ["run", "chat"],
         ["workers"] = ["run", "chat"],
         ["base"] = ["run"],
-        ["worker"] = ["run"],
+        ["worker"] = ["run", "errors"],
         ["model"] = ["run"],
         ["race"] = ["run"],
         ["continue"] = ["run"],
@@ -18,6 +18,7 @@ public sealed class CliArgs
         ["from"] = ["stats"],
         ["to"] = ["stats"],
         ["since"] = ["errors"],
+        ["origin"] = ["errors"],
         ["name"] = ["paired"],
         ["note"] = ["review"],
         ["subtask"] = ["steer"],
@@ -167,7 +168,10 @@ public sealed class CliArgs
                 name = name[..eq];
             }
 
-            if (Flags.TryGetValue(name, out var flagCommands))
+            var isFlag = Flags.TryGetValue(name, out var flagCommands);
+            var isValue = ValueOptions.TryGetValue(name, out var valueCommands);
+            // A name may be a boolean flag for one command and a value option for another (origin).
+            if (isFlag && (!isValue || Accepts(flagCommands!, first)))
             {
                 if (!Accepts(flagCommands, first))
                     return result.Fail($"Option '--{name}' does not apply to '{first}'.");
@@ -175,9 +179,9 @@ public sealed class CliArgs
                     return result.Fail($"Option '--{name}' takes no value.");
                 result._flags.Add(name);
             }
-            else if (ValueOptions.TryGetValue(name, out var valueCommands))
+            else if (isValue)
             {
-                if (!Accepts(valueCommands, first))
+                if (!Accepts(valueCommands!, first))
                     return result.Fail($"Option '--{name}' does not apply to '{first}'.");
                 if (inlineValue is null)
                 {
@@ -248,7 +252,7 @@ public sealed class CliArgs
           stats --advisor            How often the rule advisor agreed with the choices made (same period options)
           stats --duels              Duels (two-way races on idle quota): Bradley-Terry score per worker
           stats --quota-weights      Fit by NNLS how much each token kind moves the Claude quota (--window 5h|7d)
-          errors [--since <N>d]      Failures of the last N days grouped by category, with examples (default: 7d)
+          errors [--since <N>d] [--worker <name>] [--origin <source>]  Failures of the last N days grouped by category, with examples (default: 7d)
           paired init <file>         Write a paired set from the tested changes of the past (--name <set>)
           paired run <file>          Run every task of the set in every arm, as deferrable jobs (--now: at once;
                                      --again: also the pairs that already have a job)
@@ -261,7 +265,7 @@ public sealed class CliArgs
                                      exit 1 when it fell more than Golden:AlertDropPoints
           budget                     Show the monthly budget and Claude call limits
           config show [prefix]       Effective configuration as key = value (--origin: layer of each value;
-                                     --json: raw JSON); prefix filters keys (e.g. Router)
+                                      --json: raw JSON); prefix filters keys (e.g. Router)
           doctor                     Check git, codex, dsh and claude
           version                    Print the version (also --version, -v)
           remote token [--rotate]    Print the access token of remote mode (Capataz:Remote:Listen), creating it

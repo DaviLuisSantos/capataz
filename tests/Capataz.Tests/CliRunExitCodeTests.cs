@@ -14,6 +14,7 @@ namespace Capataz.Tests;
 public sealed class FakeCapatazHandler : HttpMessageHandler
 {
     public List<(HttpMethod Method, string Path, string Body)> Requests { get; } = [];
+    public List<(HttpMethod Method, string Path, string Body)> RequestsWithQuery { get; } = [];
     public Dictionary<string, Func<string, HttpResponseMessage>> Routes { get; } = [];
 
     public string? BodyOf(string method, string path) =>
@@ -21,12 +22,20 @@ public sealed class FakeCapatazHandler : HttpMessageHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var path = request.RequestUri!.AbsolutePath.TrimStart('/');
+        var uri = request.RequestUri!;
+        var pathOnly = uri.AbsolutePath.TrimStart('/');
+        var pathAndQuery = pathOnly + (string.IsNullOrEmpty(uri.Query) ? "" : uri.Query);
         var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
-        Requests.Add((request.Method, path, body));
-        return Routes.TryGetValue($"{request.Method.Method} {path}", out var route)
-            ? route(body)
-            : new HttpResponseMessage(HttpStatusCode.NotFound);
+        Requests.Add((request.Method, pathOnly, body));
+        RequestsWithQuery.Add((request.Method, pathAndQuery, body));
+        // Match exact path+query first, then path prefix (for routes registered without query)
+        var key = $"{request.Method.Method} {pathAndQuery}";
+        if (Routes.TryGetValue(key, out var route))
+            return route(body);
+        var prefixKey = $"{request.Method.Method} {pathOnly}";
+        if (Routes.TryGetValue(prefixKey, out var prefixRoute))
+            return prefixRoute(body);
+        return new HttpResponseMessage(HttpStatusCode.NotFound);
     }
 
     public static HttpResponseMessage Json(object value, HttpStatusCode status = HttpStatusCode.OK) =>
