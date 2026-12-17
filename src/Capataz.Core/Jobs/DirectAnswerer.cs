@@ -1,3 +1,4 @@
+using Capataz.Core.Approvals;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
@@ -35,7 +36,8 @@ public sealed class DirectAnswerer(
     SharedWorktreePool? pool = null,
     ProcessSlots? slots = null,
     IWorkspaceStore? workspaces = null,
-    ToolCallRecorder? recorder = null)
+    ToolCallRecorder? recorder = null,
+    McpApprovalBroker? approvals = null)
 {
     /// <summary>The subtask id of the run in the job's events.</summary>
     public const string SubtaskId = "answer";
@@ -90,7 +92,8 @@ public sealed class DirectAnswerer(
         {
             if (string.IsNullOrWhiteSpace(name)
                 || !options.Value.McpServers.TryGetValue(name.Trim(), out var cfg)
-                || cfg is null)
+                || cfg is null
+                || string.Equals(name.Trim(), McpAccess.ApprovalServer, StringComparison.OrdinalIgnoreCase))
                 continue;
             resolved.Add(new ResolvedMcpServer(
                 name.Trim(),
@@ -99,7 +102,9 @@ public sealed class DirectAnswerer(
                 cfg.Headers is { Count: > 0 } headers ? new Dictionary<string, string>(headers, StringComparer.OrdinalIgnoreCase) : null,
                 cfg.Command,
                 cfg.Args is { Count: > 0 } args ? args.ToList() : null,
-                cfg.Env is { Count: > 0 } env ? new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase) : null));
+                cfg.Env is { Count: > 0 } env ? new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase) : null,
+                cfg.ReadTools is { Count: > 0 } read ? read.ToList() : null,
+                cfg.Trusted));
         }
         return resolved.Count == 0 ? null : resolved;
     }
@@ -146,6 +151,22 @@ public sealed class DirectAnswerer(
         var subtask = new Subtask(SubtaskId, "Answer the question", work.Prompt, [], [], "answered", worker.Name);
         // Only runs that read get MCP servers: a chat and a question about the folder. Jobs that change files have none.
         var resolvedMcp = job.Chat || job.Question ? await ResolveMcpServersAsync(job, ct).ConfigureAwait(false) : null;
+        if (resolvedMcp is not null)
+        {
+            // A worker that cannot ask the user only gets the trusted servers.
+            var usable = McpAccess.Usable(catalog.Get(worker.Name).Mcp, resolvedMcp);
+            if (usable.Count < resolvedMcp.Count)
+                await store.AppendAsync(jobId, JobEventTypes.McpSkipped,
+                    new McpSkipped(worker.Name, [.. resolvedMcp.Except(usable).Select(s => s.Name)]),
+                    new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+            resolvedMcp = usable.Count == 0 ? null : usable;
+        }
+        // Valid only until this method ends. The time the user takes to answer counts against the limit of the run.
+        using var approvalRun = approvals is not null && resolvedMcp?.Any(s => !s.Trusted) == true ? approvals.Begin(jobId) : null;
+        var approval = approvalRun is null ? null
+            : new McpApprovalEndpoint($"http://127.0.0.1:{options.Value.Port}{McpApprovalBroker.Path}", approvalRun.Token);
+        if (approvalRun is not null)
+            timeout = Math.Max(timeout, McpApprovalBroker.RunTimeoutSeconds);
         var prompt = SubtaskPrompt.Build(new SubtaskRunRequest(
             jobId, subtask, job.RepoPath, work.Prompt, job.BaseRef, job.BaseCommit, "", [], null, timeout,
             Question: job.Chat ? false : true,
@@ -168,7 +189,7 @@ public sealed class DirectAnswerer(
         {
             try
             {
-                var result = await RunWorkerAsync(jobId, runTaskId, worker, dir, prompt, timeout, route, ct, resolvedMcp, job.Chat)
+                var result = await RunWorkerAsync(jobId, runTaskId, worker, dir, prompt, timeout, route, ct, resolvedMcp, job.Chat, approval)
                     .ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 var report = WorkerStatus.Parse(result.FinalMessage);
@@ -210,7 +231,8 @@ public sealed class DirectAnswerer(
 
         // The folder changed (the user kept working, or the worker wrote): the question is answered again, at the base
         // commit, in the shared worktree. The folder itself is never touched.
-        if (failure == RepoChangedReason && pool is not null)
+        // Never after a run with MCP servers: it would repeat what was already done outside.
+        if (failure == RepoChangedReason && pool is not null && resolvedMcp is null)
         {
             SharedWorktreeLease? lease = null;
             try
@@ -256,6 +278,8 @@ public sealed class DirectAnswerer(
         await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(failure, FailureCategoryClassifier.Classify(failure))).ConfigureAwait(false);
 
         if (failure != RepoChangedReason
+            // Another worker would repeat what this one already did through the MCP servers.
+            && resolvedMcp is null
             // A denied permission says nothing about the provider's health, but another worker may still answer.
             && (canHealthRecord || failureClass is FailureClass.QuotaExhausted or FailureClass.PermissionDenied
                 || (exitNonZero && job.Decision?.AutoWorkers == true))
@@ -346,7 +370,7 @@ public sealed class DirectAnswerer(
     private async Task<WorkerResult> RunWorkerAsync(
         string jobId, string taskId, IWorker worker, string repo, string prompt, int timeoutSeconds,
         RouteResolution route, CancellationToken ct,
-        IReadOnlyList<ResolvedMcpServer>? mcpServers = null, bool chat = false)
+        IReadOnlyList<ResolvedMcpServer>? mcpServers = null, bool chat = false, McpApprovalEndpoint? approval = null)
     {
         using var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name,
@@ -387,7 +411,7 @@ public sealed class DirectAnswerer(
                 ct,
                 route.Model is null && route.Effort is null && mcpServers is null && !chat
                     ? null
-                    : new WorkerSettings(route.Model, route.Effort, McpServers: mcpServers, ChatMode: chat)).ConfigureAwait(false);
+                    : new WorkerSettings(route.Model, route.Effort, McpServers: mcpServers, ChatMode: chat, McpApproval: approval)).ConfigureAwait(false);
         }
 
         await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(

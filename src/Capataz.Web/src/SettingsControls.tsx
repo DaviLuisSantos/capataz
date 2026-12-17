@@ -864,6 +864,8 @@ export function McpServersEditor({ ctx }: { ctx: EditorContext }) {
         const url = String(valOf(name, 'Url', '') ?? '');
         const command = String(valOf(name, 'Command', '') ?? '');
         const args = valOf(name, 'Args', []) as string[];
+        const readTools = valOf(name, 'ReadTools', []) as string[];
+        const trusted = valOf(name, 'Trusted', false) === true;
         const isStdio = type.toLowerCase() === 'stdio';
         const isPendingCreate = !!getDraftObj(name);
         const hasMachine = ctx.fields.some((f) => f.path.toLowerCase().startsWith(`mcpservers.${name.toLowerCase()}.`) && f.machine != null);
@@ -917,6 +919,19 @@ export function McpServersEditor({ ctx }: { ctx: EditorContext }) {
                     onChange={(v) => setProp(name, 'Env', v)} />
                 </div>
               </>
+            )}
+            <div class="cfg-crud-sub">
+              <span class="muted">Confiar neste servidor (nenhuma ação pede aprovação):</span>
+              <SwitchControl id={`mcp-trusted-${name}`} label={`Confiar em ${name}`} value={trusted}
+                disabled={ctx.readOnly} onChange={(v) => setProp(name, 'Trusted', v)} />
+            </div>
+            {!trusted && (
+              <div class="cfg-crud-sub">
+                <span class="muted">Ferramentas só de leitura (rodam sem pedir aprovação; as outras pedem):</span>
+                <OrderedListControl id={`mcp-read-${name}`} label={`Ferramentas de leitura de ${name}`}
+                  value={Array.isArray(readTools) ? readTools : []} disabled={ctx.readOnly}
+                  onChange={(next) => setProp(name, 'ReadTools', next)} />
+              </div>
             )}
           </div>
         );

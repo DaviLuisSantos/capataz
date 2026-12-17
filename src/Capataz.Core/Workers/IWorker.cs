@@ -45,7 +45,8 @@ public static class WorkerValues
 /// </param>
 /// <param name="McpServers">MCP servers resolved for this run (from the workspace's allowlist); null/empty = none.</param>
 /// <param name="ChatMode">True for a chat run: read-only local tools, no edit-only instruction.</param>
-public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null, WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false);
+/// <param name="McpApproval">Where the run asks the user about an MCP tool; null = what is not pre-approved is refused.</param>
+public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null, WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false, McpApprovalEndpoint? McpApproval = null);
 
 /// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
 public sealed record ResolvedMcpServer(
@@ -55,7 +56,12 @@ public sealed record ResolvedMcpServer(
     IReadOnlyDictionary<string, string>? Headers = null,
     string? Command = null,
     IReadOnlyList<string>? Args = null,
-    IReadOnlyDictionary<string, string>? Env = null);
+    IReadOnlyDictionary<string, string>? Env = null,
+    IReadOnlyList<string>? ReadTools = null,
+    bool Trusted = false);
+
+/// <summary>The address and the secret of the approval server of one run.</summary>
+public sealed record McpApprovalEndpoint(string Url, string Token);
 
 public sealed record WorkerResult(
     int ExitCode,

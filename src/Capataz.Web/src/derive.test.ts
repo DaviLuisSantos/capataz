@@ -121,6 +121,14 @@ describe.each(Object.entries(cases))('%s', (key, expected) => {
   });
 });
 
+describe('an MCP action that waits for the user', () => {
+  it('needs attention while the job runs', () => {
+    const waiting = { ...summaryOf(FINALS.running.job), waitingApproval: true };
+    expect(attentionOf(waiting, () => false, () => false)).toBe('needs_attention');
+    expect(summaryOf({ ...FINALS.running.job, waitingApproval: true }).waitingApproval).toBe(true);
+  });
+});
+
 describe('summaryOf', () => {
   it('keeps chat and workspaceId', () => {
     expect(summaryOf(FINALS.chat.job)).toMatchObject({ chat: true, workspaceId: 'fx-workspace' });

@@ -58,6 +58,9 @@ public sealed record JobState
     public bool Chat { get; init; }
     /// <summary>MCP servers the run may use; null keeps the workspace defaults.</summary>
     public IReadOnlyList<string>? McpServers { get; init; }
+    /// <summary>MCP tool calls that wait for the user; always empty once the job ended.</summary>
+    public IReadOnlyList<ApprovalRequested> PendingApprovals { get; init; } = [];
+    public bool WaitingApproval => PendingApprovals.Count > 0;
     public string? GitSync { get; init; }
     /// <summary>Where the job came from: channel (api, mcp, cli), optional client name, optional session id.</summary>
     public JobOrigin? Origin { get; init; }
@@ -226,6 +229,7 @@ public static class JobProjection
         var syncing = false;
         JobSynced? lastSync = null;
         string? reviewSkipped = null;
+        var approvals = new List<ApprovalRequested>();
 
         // Events written before routes were recorded carry none.
         void AddRoute(string target, RouteResolution? route)
@@ -265,6 +269,19 @@ public static class JobProjection
                 continue;
             }
 
+            if (e.Type == JobEventTypes.ApprovalRequested)
+            {
+                approvals.Add(e.GetPayload<ApprovalRequested>());
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.ApprovalDecided)
+            {
+                var decided = e.GetPayload<ApprovalDecided>();
+                approvals.RemoveAll(a => a.ApprovalId == decided.ApprovalId);
+                continue;
+            }
+
             if (e.Type == JobEventTypes.ScoutFinished)
             {
                 var sf = e.GetPayload<ScoutFinished>();
@@ -299,6 +316,7 @@ public static class JobProjection
 
             if (e.Type == JobEventTypes.JobResumed)
             {
+                approvals.Clear();
                 // Back to running: only what already succeeded stays; the rest starts over.
                 terminal = false;
                 terminalAt = null;
@@ -547,6 +565,7 @@ public static class JobProjection
             Question = created.Question,
             Chat = created.Chat,
             McpServers = created.McpServers,
+            PendingApprovals = terminal ? [] : approvals,
             GitSync = created.GitSync,
             Origin = created.Origin,
             Answer = created.Question || noChanges ? answer : null,

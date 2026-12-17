@@ -423,6 +423,7 @@ const TYPES = [
   'worker.output', 'verify.output', 'answer.delta', 'tool.call',
   'job.accepted', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro',
   'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started', 'subtask.steered',
+  'approval.requested', 'approval.decided', 'mcp.skipped',
 ];
 const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
 
@@ -1590,6 +1591,17 @@ export async function steerJob(id: string, text: string, subtaskId?: string): Pr
   const res = await postJson<SteerResult>(path, { text });
   refreshJob(id).catch(() => { /* the event stream catches up */ });
   return res;
+}
+
+/** Answers one MCP action that waits for the user. */
+export async function decideApproval(jobId: string, approvalId: string, allow: boolean) {
+  try {
+    await postJson('/jobs/' + encodeURIComponent(jobId) + '/approvals/' + encodeURIComponent(approvalId), { allow });
+  } finally {
+    // Also after an error: the request may have been answered in another window, or have expired.
+    await refreshJob(jobId);
+    refreshJobs();
+  }
 }
 
 export async function cancelJob(id: string) {

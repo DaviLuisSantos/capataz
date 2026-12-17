@@ -1,4 +1,5 @@
 using System.Globalization;
+using Capataz.Core.Approvals;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
@@ -112,7 +113,8 @@ public sealed class JobService(
         bool WorkersFromWorkspaceDefault = false,
         bool FolderChanged = false,
         bool FromCheckout = false,
-        JobOrigin? Origin = null);
+        JobOrigin? Origin = null,
+        IReadOnlyList<string>? McpServers = null);
 
     /// <summary>Validates, prepares and starts the job before returning (tests and git sync rely on it).</summary>
     public async Task<JobState> CreateAsync(CreateJobRequest request, CancellationToken ct = default)
@@ -479,7 +481,8 @@ public sealed class JobService(
         var origin = request.Origin ?? previous?.Origin ?? new JobOrigin("api");
 
         return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!, workspaceId, isChat,
-            workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault, switching || detaching, fromCheckout, origin);
+            workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault, switching || detaching, fromCheckout, origin,
+            request.McpServers ?? workspaceDetail?.Workspace.McpServers);
     }
 
     /// <summary>
@@ -722,8 +725,17 @@ public sealed class JobService(
             // The default workers that cannot be used now or cannot hold the prompt are left out.
             var defaults = await TryEligible(DefaultWorkers.Select(catalog.Get), skipPlan ? null : routingTokens).ConfigureAwait(false);
             IReadOnlyList<string> chosen;
+            // A chat with MCP servers goes to the first worker that may use all of them. Without one it goes on as usual,
+            // and the job records which servers were left out.
+            List<McpServerConfig> servers = chat
+                ? [.. (validated.McpServers ?? []).Select(n => settings.McpServers.GetValueOrDefault(n.Trim())).OfType<McpServerConfig>()]
+                : [];
+            if (servers.Count > 0
+                && await TryEligible(catalog.All.Where(e => e.AnswersInPlace && servers.All(s => McpAccess.CanUse(e.Mcp, s.Trusted))), null)
+                    .ConfigureAwait(false) is { Eligible: [var withMcp, ..] })
+                chosen = [withMcp.Name];
             // A chat without a repository can only be answered in place: the first worker that may do so.
-            if (chat && string.IsNullOrWhiteSpace(repoRoot)
+            else if (chat && string.IsNullOrWhiteSpace(repoRoot)
                 && await TryEligible(catalog.All.Where(e => e.AnswersInPlace), null).ConfigureAwait(false) is { Eligible: [var inPlace, ..] })
                 chosen = [inPlace.Name];
             else if (skipPlan)

@@ -51,6 +51,8 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
             _root.Settings["Capataz:Workers:fake-session:AnswersInPlace"] = "true";
             _root.Settings["Capataz:McpServers:greet:Type"] = "http";
             _root.Settings["Capataz:McpServers:greet:Url"] = "https://mcp.example.test/greet";
+            // A test worker cannot ask the user, so it only receives trusted servers.
+            _root.Settings["Capataz:McpServers:greet:Trusted"] = "true";
             Factory = _root.WithWebHostBuilder(b =>
                 b.ConfigureServices(s => s.AddSingleton<IWorker>(Worker)));
             Client = Factory.CreateClient();

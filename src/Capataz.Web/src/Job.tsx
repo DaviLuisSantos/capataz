@@ -15,6 +15,7 @@ import { Elapsed, Icon } from './ui';
 import { Timeline } from './Timeline';
 import { ActivityPanel } from './job/Activity';
 import { Answer, FileRefContext } from './job/Answer';
+import { Approvals } from './job/Approvals';
 import { FinalCard } from './job/Final';
 import { InlineDiff } from './job/InlineDiff';
 import { MessageActions } from './job/MessageActions';
@@ -231,6 +232,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
             )}
           </div>
         )}
+        <Approvals jobId={job.id} pending={job.pendingApprovals} />
         {text ? (
           <Answer text={text} live={!done} footerExtra={<>{actions(job)}{detailsButton}</>} />
         ) : (
