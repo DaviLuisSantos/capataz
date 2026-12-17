@@ -7,6 +7,7 @@ O Core é um projeto só. As pastas funcionam como camadas, e `ArchitectureTests
 | `Contracts` | `Jobs`, `Events`, `Workers`, `Budget` | tipos usados por mais de uma camada |
 | `Events` | `Jobs` | o formato do log |
 | `Workers` | `Jobs`, `Budget` | quem executa um prompt |
+| `Completions` | `Jobs`, `Events`, `Budget` | chamada de texto por provider (`ITextCompletion`) |
 
 `Jobs` orquestra e pode usar todos. `Budget` pode usar `Workers`.
 
