@@ -8,8 +8,27 @@ namespace Capataz.Cli;
 /// Minimal MCP (Model Context Protocol) server speaking JSON-RPC 2.0 over stdin/stdout so external AI clients
 /// (Claude Code, Codex, Antigravity, Cursor) can orchestrate Capataz jobs directly.
 /// </summary>
-public sealed class McpServer(CapatazClient client, TextReader input, TextWriter output)
+/// <param name="insideWorker">
+/// True when this process was started by a worker of the Capataz server. Such a client only gets the tools that read
+/// and the advisor: with the others a worker could create jobs inside its own job, or merge them.
+/// </param>
+public sealed class McpServer(
+    CapatazClient client, TextReader input, TextWriter output, Func<CancellationToken, Task<bool>>? insideWorker = null)
 {
+    private static readonly HashSet<string> WorkerTools = new(StringComparer.Ordinal)
+    {
+        "capataz_ask_advisor", "capataz_diff_job", "capataz_get_job", "capataz_get_workspace",
+        "capataz_list_jobs", "capataz_list_workspaces", "capataz_wait_job", "capataz_workers",
+    };
+
+    private async Task<bool> InsideWorkerAsync(CancellationToken ct) =>
+        insideWorker is not null && await insideWorker(ct).ConfigureAwait(false);
+
+    private async Task<object[]> VisibleToolsAsync(CancellationToken ct) =>
+        await InsideWorkerAsync(ct).ConfigureAwait(false)
+            ? [.. ToolDefinitions().Where(t => WorkerTools.Contains((string)t.GetType().GetProperty("name")!.GetValue(t)!))]
+            : ToolDefinitions();
+
     /// <summary>
     /// Reads requests until the input ends. Every line is handled on its own task so a slow tool (a job wait, a sync)
     /// never blocks <c>ping</c> or the other tools; responses go out one at a time, in the order they finish.
@@ -108,7 +127,7 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
                         serverInfo = new { name = "capataz", version = "1.0.0" },
                     },
                     "ping" => new { },
-                    "tools/list" => new { tools = ToolDefinitions() },
+                    "tools/list" => new { tools = await VisibleToolsAsync(ct).ConfigureAwait(false) },
                     "tools/call" => await CallToolAsync(
                         root.TryGetProperty("params", out var p) ? p : default, ct).ConfigureAwait(false),
                     _ => throw new KeyNotFoundException($"Method not found: {method}"),
@@ -142,6 +161,9 @@ public sealed class McpServer(CapatazClient client, TextReader input, TextWriter
             || !@params.TryGetProperty("name", out var nameEl)
             || nameEl.GetString() is not { Length: > 0 } toolName)
             throw new ArgumentException("Missing tool name.");
+
+        if (!WorkerTools.Contains(toolName) && await InsideWorkerAsync(ct).ConfigureAwait(false))
+            throw new InvalidOperationException($"'{toolName}' is not available to a worker of a Capataz job. Do the subtask yourself.");
 
         @params.TryGetProperty("arguments", out var args);
 
