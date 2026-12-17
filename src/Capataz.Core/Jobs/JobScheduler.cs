@@ -163,7 +163,7 @@ public sealed class JobScheduler(
                         branchOf[id],
                         MergeBranchesFor(s, byId, topo, branchOf),
                         // A subtask that does not compile on its own is checked only at integration.
-                        (!_options.VerifyOnlyAtEnd && s.VerifyAlone) ? job.BuildCommand : null,
+                        ((!_options.VerifyOnlyAtEnd || job.Race is > 1) && s.VerifyAlone) ? job.BuildCommand : null,
                         timeoutSeconds,
                         job.Question,
                         repoMap,
@@ -251,7 +251,7 @@ public sealed class JobScheduler(
             jobId, subtask, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
             BranchName(jobId, subtask.Id),
             [],
-            (!_options.VerifyOnlyAtEnd && subtask.VerifyAlone) ? job.BuildCommand : null,
+            ((!_options.VerifyOnlyAtEnd || job.Race is > 1) && subtask.VerifyAlone) ? job.BuildCommand : null,
             timeoutSeconds,
             job.Question,
             null,

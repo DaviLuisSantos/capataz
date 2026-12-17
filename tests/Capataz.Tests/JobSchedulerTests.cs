@@ -519,6 +519,29 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    public async Task VerifyOnlyAtEnd_keeps_build_command_for_race_jobs()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2,
+            new FakeWorkerOptions { Name = "fake-a", FileName = "a.txt" },
+            new FakeWorkerOptions { Name = "fake-b", FileName = "b.txt" });
+        var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "exit 1", configure: j => j with
+        {
+            Race = 2, SkipPlan = true, AllowedWorkers = ["fake-a", "fake-b"],
+        });
+        var options = new CapatazOptions { VerifyOnlyAtEnd = true, VerifyEachWave = true };
+        var scheduler = SchedulerWith(h, options);
+
+        var result = await scheduler.RunAsync(jobId, P(S("race-1", "fake-a"), S("race-2", "fake-b")), job, 60,
+            CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.False(result.Succeeded);
+        foreach (var id in new[] { "race-1", "race-2" })
+            Assert.Equal("exit 1", Single(await h.SubtaskEventsAsync(jobId, id), EventTypes.TaskCreated)
+                .GetPayload<TaskCreated>().TestCommand);
+    }
+
+    [Fact]
     public async Task VerifyOnlyAtEnd_false_keeps_legacy_build_command_and_wave_checks()
     {
         using var repo = await TempGitRepo.CreateAsync();
