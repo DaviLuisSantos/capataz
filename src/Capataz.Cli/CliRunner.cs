@@ -218,8 +218,13 @@ public sealed class CliRunner(
     {
         if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
             return 2;
-        return await new McpServer(client, Input ?? Console.In, stdout).RunAsync(ct).ConfigureAwait(false);
+        return await new McpServer(client, Input ?? Console.In, stdout, token => IsInsideWorkerAsync(client, token)).RunAsync(ct).ConfigureAwait(false);
     }
+
+    /// <summary>Asked on every use, not once: the server's pid changes when it restarts.</summary>
+    private static async Task<bool> IsInsideWorkerAsync(CapatazClient client, CancellationToken ct) =>
+        await client.TryHealthAsync(ct).ConfigureAwait(false) is { } health
+        && ProcessAncestry.DescendsFrom(Environment.ProcessId, health.Pid);
 
     // ---------------------------------------------------------------- chat
 
