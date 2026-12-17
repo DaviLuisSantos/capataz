@@ -186,12 +186,11 @@ public sealed class CapatazInitializer(
             await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct).ConfigureAwait(false);
         }
 
-        var repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var taskId in await store.ListTaskIdsAsync(ct).ConfigureAwait(false))
+        var repos = new HashSet<string>(await store.ListRepoPathsAsync(ct).ConfigureAwait(false), StringComparer.OrdinalIgnoreCase);
+        repos.RemoveWhere(string.IsNullOrWhiteSpace);
+        foreach (var taskId in await store.ListUnfinishedTaskIdsAsync(ct).ConfigureAwait(false))
         {
             var state = TaskProjection.Fold(await store.ReadAsync(taskId, 0, ct).ConfigureAwait(false));
-            if (state is not null && !string.IsNullOrWhiteSpace(state.RepoPath))
-                repos.Add(state.RepoPath);
             if (state is null || state.IsTerminal)
                 continue;
 
@@ -222,11 +221,9 @@ public sealed class CapatazInitializer(
         }
 
         // Jobs last: their subtasks' tasks were just closed above.
-        foreach (var jobId in await store.ListJobIdsAsync(ct).ConfigureAwait(false))
+        foreach (var jobId in await store.ListUnfinishedJobIdsAsync(ct).ConfigureAwait(false))
         {
             var job = JobProjection.Fold(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false), DateTimeOffset.UtcNow);
-            if (!string.IsNullOrWhiteSpace(job.RepoPath))
-                repos.Add(job.RepoPath);
             if (job.IsTerminal)
                 continue;
             if (job.Deferred)
