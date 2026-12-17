@@ -79,6 +79,21 @@ public class InteractiveSessionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Chat_sends_origin_with_cli_channel()
+    {
+        var (runner, server, _, _) = Setup("add a version flag\n/sair\n");
+
+        await runner.RunAsync(["chat", "--test", "run-tests"], CancellationToken.None);
+
+        var posts = JobPosts(server);
+        var body = Assert.Single(posts).RootElement;
+        Assert.True(body.TryGetProperty("origin", out var origin), "origin property should be present");
+        Assert.Equal("cli", origin.GetProperty("channel").GetString());
+        Assert.Null(origin.GetProperty("client").GetString());
+        Assert.Null(origin.GetProperty("sessionId").GetString());
+    }
+
+    [Fact]
     public async Task The_second_request_continues_the_delivered_job()
     {
         var (runner, server, stdout, _) = Setup("first\nsecond\n/sair\n");

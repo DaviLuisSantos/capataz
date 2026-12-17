@@ -406,13 +406,15 @@ public sealed class CliRunner(
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 ContinuesFrom: continuesFrom, Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
-                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null)
+                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null,
+                Origin: new JobOrigin("cli", null, null))
             : new CreateJobRequest(
                 WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, (question is true || race is not null) && !s.ExplicitWorkers ? null : s.Workers, baseRef,
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
-                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null);
+                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null,
+                Origin: new JobOrigin("cli", null, null));
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine(continuesFrom is not null ? $"Job {created.Id} created (continues {continuesFrom})." : $"Job {created.Id} created.");
         if (defer)
@@ -1154,7 +1156,8 @@ public sealed class CliRunner(
                     var job = await client.CreateJobAsync(new CreateJobRequest(
                         task.Repo, task.Prompt, task.TestCommand, task.BuildCommand, [arm.Worker], task.BaseRef, null,
                         SkipPlan: arm.SkipPlan, EscalateOnFailure: false, Question: false, Model: arm.Model, Effort: arm.Effort,
-                        Deferrable: args.Has("now") ? null : true, Paired: new PairedRun(set.Name, task.Id, arm.Name)), ct)
+                        Deferrable: args.Has("now") ? null : true, Paired: new PairedRun(set.Name, task.Id, arm.Name),
+                        Origin: new JobOrigin("cli", null, null)), ct)
                         .ConfigureAwait(false);
                     started++;
                     stdout.WriteLine($"{task.Id} / {arm.Name}: job {job.Id}");
@@ -1280,7 +1283,8 @@ public sealed class CliRunner(
                     task.Repo, task.Prompt, task.AcceptanceCommand, task.BuildCommand,
                     task.Workers is { Count: > 0 } workers ? workers : null, task.BaseRef, null,
                     EscalateOnFailure: false, Question: false, Deferrable: args.Has("now") ? null : true,
-                    Paired: new PairedRun(run, task.Id, GoldenService.Arm)), ct).ConfigureAwait(false);
+                    Paired: new PairedRun(run, task.Id, GoldenService.Arm),
+                    Origin: new JobOrigin("cli", null, null)), ct).ConfigureAwait(false);
                 started++;
                 stdout.WriteLine($"{task.Id}: job {job.Id}");
             }
