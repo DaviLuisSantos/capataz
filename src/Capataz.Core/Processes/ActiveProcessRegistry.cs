@@ -158,7 +158,7 @@ public static class ActiveProcessRegistry
         return children;
     }
 
-    private static List<(int Pid, int Ppid)> ParentsFromSnapshotWindows()
+    internal static List<(int Pid, int Ppid)> ParentsFromSnapshotWindows()
     {
         var result = new List<(int, int)>();
         var snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);

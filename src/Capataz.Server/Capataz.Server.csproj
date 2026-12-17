@@ -11,7 +11,7 @@
     <EmbeddedResource Include="..\..\config\base.json" LogicalName="Capataz.base.json" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(CapatazPackage)' != 'true'">
     <!-- The repo this binary was built from: the server reads <repo>/config/base.json at runtime (BaseConfig). -->
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>CapatazRepoRoot</_Parameter1>

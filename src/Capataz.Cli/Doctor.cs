@@ -142,11 +142,38 @@ public static class Doctor
             : 0;
     }
 
+    /// <summary>
+    /// What to tell the user when the machine has no provider (claude, codex, gemini key, openrouter key, ollama), or only
+    /// ollama, which the lead cannot use; null when a provider exists for every role.
+    /// </summary>
+    public static string? NoProviderMessage(MachineCapabilities caps)
+    {
+        const string Options = "instale e entre no claude ou no codex, ou defina GEMINI_API_KEY ou OPENROUTER_API_KEY";
+        var leadProvider = caps.ClaudeFound || caps.CodexFound || caps.GeminiKey || caps.OpenRouterKey;
+        if (leadProvider)
+            return null;
+        return caps.OllamaUp
+            ? $"aviso: falta um provider para o lead (o ollama não serve de lead): {Options}."
+            : $"aviso: nenhum provider disponível: {Options}, ou suba o ollama.";
+    }
+
     public static async Task<int> RunAsync(TextWriter stdout, string? dataDirectory, CancellationToken ct, IFreeQuotaTracker? freeQuota = null)
     {
         var configPath = ConfigPath(dataDirectory);
         stdout.WriteLine(File.Exists(configPath) ? $"config: {configPath}" : $"config: none ({configPath})");
         DescribeLayers(stdout, configPath);
+        try
+        {
+            var machine = File.Exists(configPath)
+                ? JsonNode.Parse(File.ReadAllText(configPath), documentOptions: LenientJson) as JsonObject
+                : null;
+            if (NoProviderMessage(CapabilityProbe.ProbeLocal(machine ?? new JsonObject())) is { } noProvider)
+                stdout.WriteLine(noProvider);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            // An unreadable config.json is reported elsewhere.
+        }
 
         var codexName = ReadConfigString(configPath, "Capataz", "CodexExecutable") ?? "codex";
         var claudeName = ReadConfigString(configPath, "Capataz", "ClaudeWorker", "Executable")

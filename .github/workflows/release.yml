@@ -1,0 +1,38 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Verificar tag contra Directory.Build.props
+        shell: pwsh
+        run: |
+          [xml]$p = Get-Content Directory.Build.props -Raw
+          $v = ($p.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ } | Select-Object -First 1).Trim()
+          if ($env:GITHUB_REF_NAME -ne "v$v") { throw "A tag $env:GITHUB_REF_NAME nao bate com a versao $v do Directory.Build.props." }
+
+      - name: Testes
+        run: dotnet test tests/Capataz.Tests -c Release --nologo
+
+      - name: Empacotar
+        shell: pwsh
+        run: ./scripts/Pack-Capataz.ps1 -Tag $env:GITHUB_REF_NAME
+
+      - name: Publicar como pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME artifacts/package/* --prerelease --title $env:GITHUB_REF_NAME --generate-notes

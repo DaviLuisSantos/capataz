@@ -2,22 +2,9 @@
   "Capataz": {
     "Lead": {
       "GeminiGoogleSearch": false,
-      "Provider": "gemini",
-      "Fallback": "openrouter",
-      "EscalationProvider": "agy-gemini",
       "WebResearch": true,
       "Primer": true,
-      "PlanSkipSignals": true,
-      "Explorer": "opencode"
-    },
-    "Critic": {
-      "Provider": "gemini",
-      "FallbackProvider": "openrouter"
-    },
-    "Router": {
-      "Providers": [ "gemini", "openrouter", "ollama" ],
-      "PlanForWorkers": [ "opencode" ],
-      "ComplexOnly": [ "agy-gemini", "agy-claude", "claude" ]
+      "PlanSkipSignals": true
     },
     "Gemini": {
       "Enabled": true,
@@ -28,23 +15,6 @@
       "FreeLimits": { "gemini-4-hydrogen": { "RequestsPerDay": 20 } }
     },
     "Ollama": { "Enabled": true },
-    "Antigravity": {
-      "Profiles": {
-        "agy-gemini": {
-          "Model": "gemini-4-hydrogen-medium",
-          "QuotaScope": "gemini",
-          "CostRank": 40
-        },
-        "agy-claude": {
-          "Model": "claude-sonnet-5-5-low",
-          "QuotaScope": "claude"
-        }
-      }
-    },
-    "Workers": {
-      "codex": { "Enabled": false },
-      "claude": { "Direct": false }
-    },
     "OpenCode": {
       "Enabled": true,
       "Models": [
@@ -67,13 +37,6 @@
         "nvidia/nemotron-3.5-lightning:free",
         "openrouter/free"
       ]
-    },
-    "Memory": {
-      "Providers": [ "ollama", "openrouter" ]
-    },
-    "Budget": {
-      "ClaudeCallsPerDay": 40,
-      "ClaudeCallsPerWeek": 150
     }
   }
 }

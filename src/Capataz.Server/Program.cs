@@ -57,7 +57,7 @@ var dataDirectory = builder.Configuration[$"{CapatazOptions.Section}:{nameof(Cap
 // The detected layer sits between them: it switches off what this machine lacks (Ollama down, no key, no executable).
 // An empty base (test hosts) has nothing to switch off, so nothing is probed.
 IReadOnlyList<string> importedKeys = [];
-var capabilities = new MachineCapabilities(true, true, true, null, null, new Dictionary<string, string>());
+var capabilities = new MachineCapabilities(true, true, true, null, null, new Dictionary<string, string>(), ClaudeFound: true, CodexFound: true, GeminiKey: true);
 var (mergedConfig, configLayers) = LayeredConfig.Build(dataDirectory, (baseLayer, machineLayer) =>
 {
     if (baseLayer.Count == 0)
@@ -130,6 +130,8 @@ if (importedKeys.Count > 0)
 // What the detected layer switched off: without this a missing worker just never shows up.
 foreach (var (name, note) in capabilities.Notes)
     app.Logger.LogWarning("{Name} is off on this machine: {Note}", name, note);
+if (Capataz.Cli.Doctor.NoProviderMessage(capabilities) is { } noProvider)
+    app.Logger.LogWarning("{Problem}", noProvider);
 
 if (!string.IsNullOrWhiteSpace(remoteListen))
 {

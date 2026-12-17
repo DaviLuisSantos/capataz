@@ -106,28 +106,81 @@ public static class ProcessRunner
     }
 
     /// <summary>
-    /// Interrupts the process (Ctrl+C / SIGINT) and gives it <see cref="InterruptGrace"/> to exit by itself; kills
-    /// the whole tree when it does not, or right away when the grace is zero or the interrupt could not be sent.
+    /// Interrupts the process (Ctrl+C / SIGINT) and gives its whole tree <see cref="InterruptGrace"/> to exit by itself;
+    /// kills what is left of the tree after that, or right away when the grace is zero or the interrupt could not be
+    /// sent. The descendants are listed before the interrupt: a shell may exit and leave behind a command that ignored
+    /// it, which can no longer be found from the shell and would keep the output pipes open.
     /// </summary>
     private static async Task StopAsync(Process process)
     {
         var grace = InterruptGrace;
-        if (grace > TimeSpan.Zero && ProcessInterrupt.TryInterrupt(process))
+        var descendants = grace > TimeSpan.Zero ? OpenDescendants(process) : [];
+        try
         {
-            using var graceCts = new CancellationTokenSource(grace);
-            try
+            if (grace > TimeSpan.Zero && ProcessInterrupt.TryInterrupt(process))
             {
-                await process.WaitForExitAsync(graceCts.Token).ConfigureAwait(false);
-                return;
+                using var graceCts = new CancellationTokenSource(grace);
+                try
+                {
+                    await process.WaitForExitAsync(graceCts.Token).ConfigureAwait(false);
+                    foreach (var descendant in descendants)
+                        await descendant.WaitForExitAsync(graceCts.Token).ConfigureAwait(false);
+                    return;
+                }
+                catch (OperationCanceledException)
+                {
+                    // Did not stop in time.
+                }
             }
-            catch (OperationCanceledException)
+
+            KillTree(process);
+            foreach (var descendant in descendants)
+                KillTree(descendant);
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            foreach (var descendant in descendants)
+                descendant.Dispose();
+        }
+    }
+
+    /// <summary>The processes below <paramref name="root"/>, opened so that their ids cannot be reused meanwhile.</summary>
+    private static List<Process> OpenDescendants(Process root)
+    {
+        var result = new List<Process>();
+        try
+        {
+            var rootStart = root.StartTime;
+            foreach (var pid in ProcessInterrupt.Descendants(root.Id))
             {
-                // Did not stop in time.
+                Process? child = null;
+                try
+                {
+                    child = Process.GetProcessById(pid);
+                    _ = child.SafeHandle;
+                    // Older than the root: it only names a dead parent whose id the root now has.
+                    if (child.StartTime >= rootStart)
+                    {
+                        result.Add(child);
+                        child = null;
+                    }
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    // Already gone, or not ours to open.
+                }
+                finally
+                {
+                    child?.Dispose();
+                }
             }
         }
-
-        KillTree(process);
-        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // The root already exited.
+        }
+        return result;
     }
 
     public static void KillTree(Process process)
