@@ -33,13 +33,14 @@ public class WorktreeManagerTests
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-wt-cancel");
         // Enough files that the checkout after the branch is made takes a while.
-        for (var i = 0; i < 3000; i++)
+        for (var i = 0; i < 1000; i++)
             await File.WriteAllTextAsync(Path.Combine(repo.Path, $"f{i:D4}.txt"), new string('x', 200));
         await repo.Git.RunCheckedAsync(repo.Path, ["add", "-A"]);
         await repo.Git.RunCheckedAsync(repo.Path,
             ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "many"]);
         var head = (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
-        var wt = new WorktreeManager(repo.Git);
+        // By its path, so that it is the real process, not the in-process git, that gets interrupted.
+        var wt = new WorktreeManager(new GitClient(Capataz.Core.Processes.ExecutableResolver.Resolve("git")!));
         var registrations = Path.Combine(repo.Path, ".git", "worktrees");
 
         var interrupted = false;
