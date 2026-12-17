@@ -18,6 +18,8 @@ public sealed class CliArgs
         ["from"] = ["stats"],
         ["to"] = ["stats"],
         ["since"] = ["errors"],
+        ["worker"] = ["errors"],
+        ["origin"] = ["errors"],
         ["name"] = ["paired"],
         ["note"] = ["review"],
         ["subtask"] = ["steer"],
@@ -76,7 +78,7 @@ public sealed class CliArgs
         ["status"] = ["update"],
         ["rotate"] = ["remote"],
         ["tray"] = ["desktop"],
-        ["origin"] = ["config"],
+        ["show-origin"] = ["config"],
         ["json"] = ["config"],
         ["force"] = ["golden"],
         ["help"] = ["*"],
@@ -248,7 +250,7 @@ public sealed class CliArgs
           stats --advisor            How often the rule advisor agreed with the choices made (same period options)
           stats --duels              Duels (two-way races on idle quota): Bradley-Terry score per worker
           stats --quota-weights      Fit by NNLS how much each token kind moves the Claude quota (--window 5h|7d)
-          errors [--since <N>d]      Failures of the last N days grouped by category, with examples (default: 7d)
+          errors [--since <N>d] [--worker <name>] [--origin <source>]  Failures of the last N days grouped by category, with examples (default: 7d)
           paired init <file>         Write a paired set from the tested changes of the past (--name <set>)
           paired run <file>          Run every task of the set in every arm, as deferrable jobs (--now: at once;
                                      --again: also the pairs that already have a job)
@@ -260,8 +262,8 @@ public sealed class CliArgs
           golden report              Approval of the last golden run against the previous one, task by task;
                                      exit 1 when it fell more than Golden:AlertDropPoints
           budget                     Show the monthly budget and Claude call limits
-          config show [prefix]       Effective configuration as key = value (--origin: layer of each value;
-                                     --json: raw JSON); prefix filters keys (e.g. Router)
+          config show [prefix]       Effective configuration as key = value (--show-origin: layer of each value;
+                                      --json: raw JSON); prefix filters keys (e.g. Router)
           doctor                     Check git, codex, dsh and claude
           version                    Print the version (also --version, -v)
           remote token [--rotate]    Print the access token of remote mode (Capataz:Remote:Listen), creating it
