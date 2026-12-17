@@ -1,7 +1,11 @@
 using System.Globalization;
+using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Api;
 using Capataz.Core.Budget;
+using Capataz.Core.Events;
+using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
 using Capataz.Core.Stats;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
@@ -28,6 +32,7 @@ public static class StatsEndpoints
                 : Results.Problem($"{golden.FilePath} already exists (curated tasks would be lost); use force to replace it.",
                     statusCode: StatusCodes.Status409Conflict));
         app.MapGet("/golden/report", (IGoldenService golden, CancellationToken ct) => golden.ReportAsync(ct));
+        app.MapGet("/stats/errors", GetErrorStatsAsync);
         app.MapGet("/stats/quota-weights", async (string? window, IQuotaWeights weights, CancellationToken ct) =>
             QuotaWindows.TryParse(window, out var w)
                 ? Results.Ok(await weights.FitAsync(w, ct))
@@ -150,6 +155,64 @@ public static class StatsEndpoints
         return Results.Ok(items);
     }
 
+    private static async Task<IResult> GetErrorStatsAsync(
+        int? days, IEventStore store, TimeProvider time, CancellationToken ct) =>
+        Results.Ok(await BuildErrorStatsAsync(store, time.GetUtcNow(), days, ct).ConfigureAwait(false));
+
+    /// <summary>
+    /// Groups the job.failed events of the last <paramref name="days"/> days by category, newest examples first.
+    /// Legacy events without a category are classified from their reason; a needs_human reason with the Other
+    /// category borrows the reason of the job's last task.failed event.
+    /// </summary>
+    public static async Task<ErrorStatsResponse> BuildErrorStatsAsync(
+        IEventStore store, DateTimeOffset now, int? days, CancellationToken ct = default)
+    {
+        var window = Math.Clamp(days ?? 7, 1, 365);
+        var events = await store.ReadByTypesAsync([JobEventTypes.JobFailed], now.AddDays(-window), now, ct)
+            .ConfigureAwait(false);
+
+        var entries = new List<(long Id, FailureCategory Category, ErrorExample Example)>();
+        foreach (var e in events)
+        {
+            var jobFailed = e.GetPayload<JobFailed>();
+            var reason = jobFailed.Reason;
+            var category = jobFailed.Category;
+            var jobId = e.JobId ?? e.TaskId;
+
+            if (category == FailureCategory.Other
+                && reason.Contains(JobRunner.NeedsHuman, StringComparison.OrdinalIgnoreCase))
+            {
+                var jobEvents = await store.ReadJobAsync(jobId, ct: ct).ConfigureAwait(false);
+                if (jobEvents.LastOrDefault(x => x.Type == EventTypes.TaskFailed) is { } taskFailed)
+                {
+                    reason = taskFailed.GetPayload<TaskFailed>().Reason;
+                    category = FailureCategoryClassifier.Classify(reason);
+                }
+            }
+
+            entries.Add((e.Id, category, new ErrorExample(jobId, e.OccurredAt, Cut(reason, 300))));
+        }
+
+        var categories = entries
+            .GroupBy(x => x.Category)
+            .OrderByDescending(g => g.Count())
+            .ThenBy(g => g.Key)
+            .Select(g => new ErrorCategoryStats(
+                JsonNamingPolicy.SnakeCaseLower.ConvertName(g.Key.ToString()),
+                g.Count(),
+                g.OrderByDescending(x => x.Example.At)
+                    .ThenByDescending(x => x.Id)
+                    .Take(3)
+                    .Select(x => x.Example)
+                    .ToList()))
+            .ToList();
+
+        return new ErrorStatsResponse(window, entries.Count, categories);
+    }
+
+    private static string Cut(string? text, int max) =>
+        text is null ? "" : text.Length <= max ? text : text[..max];
+
     private static bool TryParse(string? raw, DateTimeOffset fallback, out DateTimeOffset value)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -161,4 +224,10 @@ public static class StatsEndpoints
         return DateTimeOffset.TryParse(raw.Trim().Replace(' ', '+'), CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out value);
     }
+
+    public sealed record ErrorStatsResponse(int Days, int Total, IReadOnlyList<ErrorCategoryStats> Categories);
+
+    public sealed record ErrorCategoryStats(string Category, int Count, IReadOnlyList<ErrorExample> Examples);
+
+    public sealed record ErrorExample(string JobId, DateTimeOffset At, string Reason);
 }
