@@ -186,7 +186,7 @@ public sealed class JobRunner(
                 var reason = $"{result.FailureReason ?? "job failed"}; completed: [{string.Join(", ", result.Completed)}]";
                 if (result.FailureKind is not (JobScheduler.BudgetExceeded or WorkerFailures.OutOfCredit))
                     await EscalateAsync(jobId, job, reason, []).ConfigureAwait(false);
-                await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed, result.FailureKind, null, FailureCategoryClassifier.Classify(reason))).ConfigureAwait(false);
+                await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed, result.FailureKind, null, FailureCategoryClassifier.Classify(result.FailureCause ?? reason))).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

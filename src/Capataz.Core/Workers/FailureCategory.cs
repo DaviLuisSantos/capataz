@@ -1,7 +1,13 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace Capataz.Core.Workers;
 
+public sealed class FailureCategoryJsonConverter()
+    : JsonStringEnumConverter<FailureCategory>(JsonNamingPolicy.SnakeCaseLower);
+
+[JsonConverter(typeof(FailureCategoryJsonConverter))]
 public enum FailureCategory
 {
     Other,
