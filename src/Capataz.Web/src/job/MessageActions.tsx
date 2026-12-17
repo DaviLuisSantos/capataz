@@ -38,7 +38,7 @@ function previousTurn(sum: JobSummary): string | null {
 async function resend(sum: JobSummary, job: JobState, prompt: string, worker?: string) {
   const repo = job.repoPath || '';
   const chat = !!job.chat || !repo;
-  const body: Record<string, unknown> = { prompt, chat };
+  const body: Record<string, unknown> = { prompt, chat, origin: { channel: 'ui' } };
   // The new request keeps the kind of the original one.
   if (!chat) {
     if (job.question) body.question = true;

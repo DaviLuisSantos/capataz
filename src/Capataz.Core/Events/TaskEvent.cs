@@ -7,9 +7,21 @@ namespace Capataz.Core.Events;
 /// <summary>A durable event from the append-only log.</summary>
 public sealed record TaskEvent(long Id, string TaskId, int Seq, string Type, DateTimeOffset OccurredAt, JsonElement Payload, string? JobId = null, string? SubtaskId = null)
 {
-    public T GetPayload<T>() =>
-        Payload.Deserialize<T>(CapatazJson.Options)
-        ?? throw new InvalidOperationException($"Event {TaskId}#{Seq} ({Type}) has an empty payload.");
+    public T GetPayload<T>()
+    {
+        var value = Payload.Deserialize<T>(CapatazJson.Options)
+            ?? throw new InvalidOperationException($"Event {TaskId}#{Seq} ({Type}) has an empty payload.");
+        if (Payload.ValueKind == JsonValueKind.Object
+            && !Payload.TryGetProperty("category", out _)
+            && !Payload.TryGetProperty("Category", out _))
+        {
+            if (value is JobFailed jf)
+                return (T)(object)(jf with { Category = FailureCategoryClassifier.Classify(jf.Reason) });
+            if (value is TaskFailed tf)
+                return (T)(object)(tf with { Category = FailureCategoryClassifier.Classify(tf.Reason) });
+        }
+        return value;
+    }
 }
 
 public static class EventTypes
@@ -123,6 +135,6 @@ public sealed record TestsGuarded(IReadOnlyList<string> Restored, IReadOnlyList<
 
 public sealed record TaskCompleted(bool Approved, bool Verified = true, string? Warning = null, bool NoChanges = false, string? Partial = null);
 
-public sealed record TaskFailed(string Reason);
+public sealed record TaskFailed(string Reason, FailureCategory Category = FailureCategory.Other);
 
 public sealed record TaskCancelled(string Reason);

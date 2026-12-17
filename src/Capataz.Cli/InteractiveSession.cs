@@ -480,12 +480,14 @@ public sealed class InteractiveSession(
             // The server inherits repo, commands and workers from the job it continues.
             ? new CreateJobRequest(null, prompt, null, null, null, null, null,
                 settings.ForceClaude ? true : null, skipPlan, null, _continuesFrom, question,
-                Model: _model, Effort: _effort, Review: _review ? true : null)
+                Model: _model, Effort: _effort, Review: _review ? true : null,
+                Origin: new JobOrigin("cli", null, null))
             : new CreateJobRequest(settings.RepoPath, prompt, settings.TestCommand, settings.BuildCommand,
                 // Configured workers are for changes: a question goes to the server default (DeepSeek, read-only).
                 question is true ? null : settings.Workers, null, null,
                 settings.ForceClaude ? true : null, skipPlan, Question: question,
-                Model: _model, Effort: _effort, Review: _review ? true : null);
+                Model: _model, Effort: _effort, Review: _review ? true : null,
+                Origin: new JobOrigin("cli", null, null));
 
         var created = await client.CreateJobAsync(request, CancellationToken.None).ConfigureAwait(false);
         _lastJobId = created.Id;

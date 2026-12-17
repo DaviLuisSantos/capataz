@@ -28,6 +28,7 @@ public sealed record SubtaskState
     public string? Warning { get; init; }
     public bool NoChanges { get; init; }
     public string? Partial { get; init; }
+    public FailureCategory? FailureCategory { get; init; }
 }
 
 /// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2).</summary>
@@ -58,6 +59,8 @@ public sealed record JobState
     /// <summary>MCP servers the run may use; null keeps the workspace defaults.</summary>
     public IReadOnlyList<string>? McpServers { get; init; }
     public string? GitSync { get; init; }
+    /// <summary>Where the job came from: channel (api, mcp, cli), optional client name, optional session id.</summary>
+    public JobOrigin? Origin { get; init; }
 
     /// <summary>
     /// The last final message of a worker, or the answer recorded when the job completed: of a question job (also when
@@ -107,6 +110,7 @@ public sealed record JobState
     public string? ReviewSkipped { get; init; }
     public IReadOnlyList<string> LastTestOutput { get; init; } = [];
     public string? FailureKind { get; init; }
+    public FailureCategory? FailureCategory { get; init; }
     public long DurationMs { get; init; }
     public string? Reason { get; init; }
     public IReadOnlyList<string> CompletedSubtasks { get; init; } = [];
@@ -173,7 +177,8 @@ public static class JobProjection
                 req.ForceClaude ?? false, req.SkipPlan ?? false, req.EscalateOnFailure ?? false,
                 ContinuesFrom: req.ContinuesFrom, Question: req.Question ?? false, Review: req.Review ?? false,
                 Race: req.Race, ReproTest: req.ReproTest ?? false, Scout: req.Scout ?? false,
-                WorkspaceId: req.WorkspaceId, Chat: req.Chat ?? false, McpServers: req.McpServers);
+                WorkspaceId: req.WorkspaceId, Chat: req.Chat ?? false, McpServers: req.McpServers,
+                Origin: req.Origin);
         }
 
         var status = createdEvent is null ? JobStatus.Preparing : JobStatus.Planning;
@@ -194,6 +199,7 @@ public static class JobProjection
         }
 
         string? integrationBranch = null, integrationCommit = null, failureKind = null;
+        FailureCategory? failureCategory = null;
         var baseCommit = created.BaseCommit;
         IReadOnlyList<string> lastTestOutput = [];
         var repairCost = 0m;
@@ -473,6 +479,7 @@ public static class JobProjection
                     status = JobStatus.Failed;
                     reason = jf.Reason;
                     failureKind = jf.FailureKind;
+                    failureCategory = jf.Category;
                     if (jf.LastTestOutput is not null) lastTestOutput = jf.LastTestOutput;
                     terminalCompleted = jf.CompletedSubtasks;
                     Terminal(e);
@@ -541,6 +548,7 @@ public static class JobProjection
             Chat = created.Chat,
             McpServers = created.McpServers,
             GitSync = created.GitSync,
+            Origin = created.Origin,
             Answer = created.Question || noChanges ? answer : null,
             Decision = created.Decision,
             Advice = created.Advice,
@@ -583,6 +591,7 @@ public static class JobProjection
                 ? $"git merge {integrationBranch}" : null,
             LastTestOutput = lastTestOutput,
             FailureKind = failureKind,
+            FailureCategory = failureCategory,
             DurationMs = Math.Max(0, (long)(end - first.OccurredAt).TotalMilliseconds),
             Reason = reason,
             CompletedSubtasks = terminalCompleted
@@ -632,7 +641,7 @@ public static class JobProjection
 
             case EventTypes.TaskFailed:
                 var tf = e.GetPayload<TaskFailed>();
-                update(subtaskId, s => s with { Status = SubtaskStatus.Failed, Reason = tf.Reason });
+                update(subtaskId, s => s with { Status = SubtaskStatus.Failed, Reason = tf.Reason, FailureCategory = tf.Category });
                 break;
 
             case EventTypes.TaskCancelled:

@@ -1,4 +1,5 @@
 using Capataz.Cli;
+using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
 
@@ -255,4 +256,42 @@ public class CliArgsTests
     [Fact]
     public void Continue_is_not_an_option_of_other_commands() =>
         Assert.NotNull(CliArgs.Parse(["list", "--continue", "job-1"]).Error);
+
+    [Fact]
+    public async Task Run_sends_origin_with_cli_channel()
+    {
+        var repo = await TempGitRepo.CreateAsync();
+        try
+        {
+            var server = new FakeCapatazHandler();
+            server.Routes["GET health"] = _ => FakeCapatazHandler.Json(new { status = "ok", version = "1", pid = 1, workingSetBytes = 1 });
+            server.Routes["POST jobs"] = _ => FakeCapatazHandler.Json(
+                FakeCapatazHandler.Job("job-1", Capataz.Core.Jobs.JobStatus.Planning, terminal: false), System.Net.HttpStatusCode.Accepted);
+            server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(FakeCapatazHandler.Job("job-1", Capataz.Core.Jobs.JobStatus.Completed));
+            server.Routes["GET jobs/job-1/events"] = _ => FakeCapatazHandler.Sse(("1", "job.completed", new { planOnly = false }));
+            var stdout = new StringWriter();
+            var stderr = new StringWriter();
+            var runner = new CliRunner(stdout, stderr, server)
+            {
+                WorkingDirectory = repo.Path,
+                ReconnectDelay = TimeSpan.FromMilliseconds(10),
+            };
+
+            var code = await runner.RunAsync(["run", "fix the bug", "--test", "exit 0"], CancellationToken.None);
+
+            var stderrText = stderr.ToString();
+            var stdoutText = stdout.ToString();
+            Assert.True(code == 0, $"Exit code was {code}. STDOUT: {stdoutText} STDERR: {stderrText}");
+            using var body = System.Text.Json.JsonDocument.Parse(server.BodyOf("POST", "jobs")!);
+            var root = body.RootElement;
+            Assert.True(root.TryGetProperty("origin", out var origin), "origin property should be present");
+            Assert.Equal("cli", origin.GetProperty("channel").GetString());
+            Assert.Null(origin.GetProperty("client").GetString());
+            Assert.Null(origin.GetProperty("sessionId").GetString());
+        }
+        finally
+        {
+            repo.Dispose();
+        }
+    }
 }

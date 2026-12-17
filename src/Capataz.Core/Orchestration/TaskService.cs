@@ -217,7 +217,7 @@ public sealed class CapatazInitializer(
                 }
             }
 
-            await store.AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(InterruptedReason), ct).ConfigureAwait(false);
+            await store.AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(InterruptedReason, FailureCategoryClassifier.Classify(InterruptedReason)), ct).ConfigureAwait(false);
             logger.LogInformation("Task {TaskId} was in progress at startup and is now failed (interrupted)", taskId);
         }
 
@@ -236,7 +236,7 @@ public sealed class CapatazInitializer(
             }
 
             var completed = job.Subtasks.Where(s => s.Status == SubtaskStatus.Succeeded).Select(s => s.Id).ToList();
-            await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(InterruptedReason, completed),
+            await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(InterruptedReason, completed, null, null, FailureCategoryClassifier.Classify(InterruptedReason)),
                 new EventScope(jobId, null), ct).ConfigureAwait(false);
             _interruptedJobIds.Add(jobId);
             logger.LogInformation("Job {JobId} was in progress at startup and is now failed (interrupted)", jobId);

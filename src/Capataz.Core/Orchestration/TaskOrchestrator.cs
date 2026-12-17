@@ -105,7 +105,7 @@ public sealed class TaskOrchestrator(
 
     private sealed record Terminal(string Type, object Payload);
 
-    private static Terminal Failed(string reason) => new(EventTypes.TaskFailed, new TaskFailed(reason));
+    private static Terminal Failed(string reason) => new(EventTypes.TaskFailed, new TaskFailed(reason, FailureCategoryClassifier.Classify(reason)));
 
     /// <summary>
     /// The task's model and effort; a worker that can continue a conversation also gets the job as its session, so
@@ -557,7 +557,7 @@ public sealed class TaskOrchestrator(
     }
 
     private Task FailAsync(string taskId, string reason) =>
-        AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(reason));
+        AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(reason, FailureCategoryClassifier.Classify(reason)));
 
     private void PublishOutput(TaskState state, string type, OutputLine line) =>
         hub.Publish(StreamEvent.Transient(state.Id, type, time.GetUtcNow(), new

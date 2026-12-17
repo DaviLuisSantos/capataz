@@ -11,6 +11,8 @@ internal static class HermeticGitConfig
     [ModuleInitializer]
     internal static void Initialize()
     {
+        // Read by `capataz mcp` as the origin of a job: a run from inside Claude Code would otherwise leak its session.
+        Environment.SetEnvironmentVariable("CLAUDE_CODE_SESSION_ID", null);
         Environment.SetEnvironmentVariable("GIT_CONFIG_PARAMETERS", null);
         Environment.SetEnvironmentVariable("GIT_CONFIG_COUNT", "1");
         Environment.SetEnvironmentVariable("GIT_CONFIG_KEY_0", "safe.bareRepository");

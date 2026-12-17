@@ -115,6 +115,7 @@ public sealed class CliRunner(
                 "sync" => await SyncAsync(parsed, client, ct).ConfigureAwait(false),
                 "mcp" => await McpAsync(client, ct).ConfigureAwait(false),
                 "stats" => await StatsAsync(parsed, client, ct).ConfigureAwait(false),
+                "errors" => await ErrorsAsync(parsed, client, ct).ConfigureAwait(false),
                 "paired" => await PairedAsync(parsed, client, ct).ConfigureAwait(false),
                 "golden" => await GoldenAsync(parsed, client, ct).ConfigureAwait(false),
                 "config" => await ConfigAsync(parsed, client, ct).ConfigureAwait(false),
@@ -406,13 +407,15 @@ public sealed class CliRunner(
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 ContinuesFrom: continuesFrom, Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
-                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null)
+                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null,
+                Origin: new JobOrigin("cli", null, null))
             : new CreateJobRequest(
                 WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, (question is true || race is not null) && !s.ExplicitWorkers ? null : s.Workers, baseRef,
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
-                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null);
+                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null,
+                Origin: new JobOrigin("cli", null, null));
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine(continuesFrom is not null ? $"Job {created.Id} created (continues {continuesFrom})." : $"Job {created.Id} created.");
         if (defer)
@@ -962,6 +965,42 @@ public sealed class CliRunner(
         return 0;
     }
 
+    /// <summary>
+    /// <c>capataz errors [--since &lt;N&gt;d]</c>: failures of the last N days (default 7), grouped by category,
+    /// with their examples.
+    /// </summary>
+    private async Task<int> ErrorsAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        var days = 7;
+        if (args.Get("since") is { } since && !TryParseDays(since, out days))
+            return Usage($"Invalid --since '{since}' (use <N>d, e.g. 7d).");
+
+        var report = await client.GetErrorsAsync(days, ct).ConfigureAwait(false);
+        if (report.Total == 0)
+        {
+            stdout.WriteLine($"Nenhuma falha nos ultimos {report.Days} dias");
+            return 0;
+        }
+
+        stdout.WriteLine($"{report.Total} falhas nos ultimos {report.Days} dias");
+        foreach (var category in report.Categories)
+        {
+            stdout.WriteLine($"{category.Category}  {category.Count}");
+            foreach (var example in category.Examples)
+                stdout.WriteLine($"  {example.JobId}  {example.Reason}");
+        }
+        return 0;
+    }
+
+    private static bool TryParseDays(string raw, out int days)
+    {
+        days = 0;
+        var text = raw.Trim();
+        return text.Length >= 2 && text.EndsWith('d')
+            && int.TryParse(text[..^1], NumberStyles.None, CultureInfo.InvariantCulture, out days)
+            && days > 0;
+    }
+
     private void WriteTrajectory(TrajectoryReport r)
     {
         var rules = new List<string>();
@@ -1154,7 +1193,8 @@ public sealed class CliRunner(
                     var job = await client.CreateJobAsync(new CreateJobRequest(
                         task.Repo, task.Prompt, task.TestCommand, task.BuildCommand, [arm.Worker], task.BaseRef, null,
                         SkipPlan: arm.SkipPlan, EscalateOnFailure: false, Question: false, Model: arm.Model, Effort: arm.Effort,
-                        Deferrable: args.Has("now") ? null : true, Paired: new PairedRun(set.Name, task.Id, arm.Name)), ct)
+                        Deferrable: args.Has("now") ? null : true, Paired: new PairedRun(set.Name, task.Id, arm.Name),
+                        Origin: new JobOrigin("cli", null, null)), ct)
                         .ConfigureAwait(false);
                     started++;
                     stdout.WriteLine($"{task.Id} / {arm.Name}: job {job.Id}");
@@ -1280,7 +1320,8 @@ public sealed class CliRunner(
                     task.Repo, task.Prompt, task.AcceptanceCommand, task.BuildCommand,
                     task.Workers is { Count: > 0 } workers ? workers : null, task.BaseRef, null,
                     EscalateOnFailure: false, Question: false, Deferrable: args.Has("now") ? null : true,
-                    Paired: new PairedRun(run, task.Id, GoldenService.Arm)), ct).ConfigureAwait(false);
+                    Paired: new PairedRun(run, task.Id, GoldenService.Arm),
+                    Origin: new JobOrigin("cli", null, null)), ct).ConfigureAwait(false);
                 started++;
                 stdout.WriteLine($"{task.Id}: job {job.Id}");
             }
