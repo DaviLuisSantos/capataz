@@ -18,7 +18,11 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     {
         public CapatazFactory Factory { get; } = new();
         public HttpClient Client { get; }
-        public Host() => Client = Factory.CreateClient();
+        public Host()
+        {
+            Factory.Settings["Capataz:VerifyOnlyAtEnd"] = "false";
+            Client = Factory.CreateClient();
+        }
         public void Dispose() => Factory.Dispose();
     }
 
