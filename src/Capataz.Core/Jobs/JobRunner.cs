@@ -1109,14 +1109,23 @@ public sealed class JobRunner(
             // was in the base.
             var (overlay, tamper) = await GuardTestsAsync(jobId, job, commit, ct).ConfigureAwait(false);
             // The race winner's tip, integrated as is, was already tested with this command: without an overlay.
+            var verifyCommand = testCommand;
             VerificationResult? verification = null;
             if (tamper is null)
             {
-                verification = priorVerification is { Result.Passed: true } prior
+                if (priorVerification is { Result.Passed: true } prior
                     && overlay is null
-                    && string.Equals(prior.Commit, commit, StringComparison.OrdinalIgnoreCase)
-                        ? await verifier.ReuseAsync(jobId, commit, testCommand, prior.Result).ConfigureAwait(false)
-                        : await verifier.VerifyAsync(jobId, job.RepoPath, commit, testCommand, ct, overlay, job.BaseCommit).ConfigureAwait(false);
+                    && string.Equals(prior.Commit, commit, StringComparison.OrdinalIgnoreCase))
+                {
+                    verification = await verifier.ReuseAsync(jobId, commit, testCommand, prior.Result).ConfigureAwait(false);
+                }
+                else
+                {
+                    var (verified, focusedCommand) = await verifier.VerifyWithCommandAsync(
+                        jobId, job.RepoPath, commit, testCommand, ct, overlay, job.BaseCommit).ConfigureAwait(false);
+                    verification = verified;
+                    verifyCommand = focusedCommand;
+                }
             }
             if (verification?.Cancelled == true || ct.IsCancellationRequested)
             {
@@ -1128,7 +1137,7 @@ public sealed class JobRunner(
             {
                 IReadOnlyList<string> failureTail = tamper is not null ? [tamper] : verification!.OutputTail;
                 var request = new RepairRequest(
-                    jobId, null, RepairKind.IntegrationTest, job.RepoPath, branch, originalPrompt, defaultWorker, testCommand,
+                    jobId, null, RepairKind.IntegrationTest, job.RepoPath, branch, originalPrompt, defaultWorker, verifyCommand,
                     [], failureTail, [], null, BaseCommit: job.BaseCommit);
                 var repair = await repairEngine.RepairAsync(request, logger, ct).ConfigureAwait(false);
                 if (!repair.Succeeded || repair.Commit is null)

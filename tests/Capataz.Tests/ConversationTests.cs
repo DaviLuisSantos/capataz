@@ -77,6 +77,7 @@ public class ConversationTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
+        h.Options.VerifyOnlyAtEnd = false;
         var earlier = await EarlierAsync(h, repo, "What is pending?", [("main", List)]);
         var (jobId, job) = await h.CreateJobAsync(repo, buildCommand, "Go ahead", j => j with
         {

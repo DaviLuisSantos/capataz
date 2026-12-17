@@ -816,4 +816,85 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Contains("trivial no-op diff", finished.Reason);
         await AssertNoWorktreesLeftAsync();
     }
+
+    /// <summary>
+    /// Commits a fake <c>dotnet</c> test runner to the branch. It logs each invocation ("fast" when the command carries
+    /// the <c>--filter</c> of a narrowed run, "full" otherwise) and passes or fails the narrowed run as asked.
+    /// </summary>
+    private async Task<string> TestRunnerAsync(bool fastPasses)
+    {
+        var seed = Path.Combine(_data.Path, "seed-runner");
+        await _worktrees.CreateWorktreeOnBranchAsync(_repo.Path, seed, Branch);
+        var fastExit = fastPasses ? "0" : "1";
+        string name;
+        string content;
+        if (OperatingSystem.IsWindows())
+        {
+            name = "dotnet.cmd";
+            content =
+                "@echo off\r\n" +
+                "set LOG=%~2\r\n" +
+                "echo %* | findstr /c:\"--filter\" >nul\r\n" +
+                "if errorlevel 1 goto full\r\n" +
+                "echo fast>>\"%LOG%\"\r\n" +
+                $"exit /b {fastExit}\r\n" +
+                ":full\r\n" +
+                "echo full>>\"%LOG%\"\r\n" +
+                "exit /b 0\r\n";
+        }
+        else
+        {
+            name = "dotnet";
+            content =
+                "#!/bin/sh\n" +
+                "log=\"$2\"\n" +
+                "case \"$*\" in\n" +
+                $"  *--filter*) echo fast >> \"$log\"; exit {fastExit} ;;\n" +
+                "  *) echo full >> \"$log\"; exit 0 ;;\n" +
+                "esac\n";
+        }
+        var path = Path.Combine(seed, name);
+        await File.WriteAllTextAsync(path, content);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        await _worktrees.CommitAllAsync(seed, "fake test runner");
+        await _worktrees.RemoveWorktreeAsync(_repo.Path, seed);
+        return OperatingSystem.IsWindows() ? @".\dotnet" : "./dotnet";
+    }
+
+    private RepairRequest IntegrationRequest(string jobId, string runner, string calls) => new(
+        jobId, "s1", RepairKind.IntegrationTest, _repo.Path, Branch, "Make the tests pass", "fixer",
+        $"{runner} test \"{calls}\"", ["build.txt"], ["Failed Suite.Class.ShouldPass"], [], null);
+
+    [Fact]
+    public async Task Integration_test_repair_fails_fast_without_running_the_full_suite_when_the_failed_tests_still_fail()
+    {
+        var runner = await TestRunnerAsync(fastPasses: false);
+        var calls = Path.Combine(_data.Path, "calls-fail.txt");
+        var engine = Engine(Fixer("fixer"), Bad("claude"));
+
+        var outcome = await engine.RepairAsync(IntegrationRequest("job-fast-fail", runner, calls), null, CancellationToken.None);
+
+        Assert.False(outcome.Succeeded);
+        Assert.Equal("needs_human", outcome.Reason);
+        var ran = await File.ReadAllLinesAsync(calls);
+        Assert.Contains("fast", ran);
+        Assert.DoesNotContain("full", ran);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
+    public async Task Integration_test_repair_confirms_with_the_full_suite_when_the_failed_tests_pass()
+    {
+        var runner = await TestRunnerAsync(fastPasses: true);
+        var calls = Path.Combine(_data.Path, "calls-pass.txt");
+        var engine = Engine(Fixer("fixer"), Bad("claude"));
+
+        var outcome = await engine.RepairAsync(IntegrationRequest("job-fast-pass", runner, calls), null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(1, outcome.RungUsed);
+        Assert.Equal(["fast", "full"], await File.ReadAllLinesAsync(calls));
+        await AssertNoWorktreesLeftAsync();
+    }
 }
