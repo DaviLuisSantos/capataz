@@ -284,6 +284,21 @@ public sealed class CapatazOptions
     /// broken combination fails before the next wave starts instead of at integration. The next wave waits for it.
     /// </summary>
     public bool VerifyEachWave { get; set; } = true;
+
+    /// <summary>
+    /// Skips per-subtask and per-wave build/verify; runs a single verification at final integration.
+    /// </summary>
+    public bool VerifyOnlyAtEnd { get; set; } = true;
+
+    /// <summary>
+    /// When enabled, applies TestImpact.Narrow on final integration over BaseCommit..commit changed files.
+    /// </summary>
+    public bool FocusedIntegration { get; set; } = true;
+
+    /// <summary>
+    /// If FocusedIntegration is on and the diff filter matches no tests: false = accept clean compile; true = run full suite.
+    /// </summary>
+    public bool FocusedIntegrationFallbackToFull { get; set; } = false;
 }
 
 /// <summary>One MCP server in the <c>McpServers</c> catalog (<c>http</c>/<c>sse</c> remote, or <c>stdio</c> local process).</summary>
@@ -1165,6 +1180,12 @@ public sealed class RepairOptions
 
     public int FixTimeoutSeconds { get; set; } = 300;
     public int OutputTailLines { get; set; } = 60;
+
+    /// <summary>
+    /// In repair of an integration test failure, first run only the failed tests extracted from the previous output;
+    /// only run the broader command if they pass.
+    /// </summary>
+    public bool FailFastRepair { get; set; } = true;
 }
 
 public sealed class ClaudeWorkerOptions

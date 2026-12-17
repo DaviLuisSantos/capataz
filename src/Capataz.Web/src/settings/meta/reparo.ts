@@ -39,6 +39,7 @@ export const META: Record<string, PartialMeta> = {
 
   'Repair.DeterministicFix': { group: fix, tier: 'essential', control: 'switch', label: 'Tentar correção automática antes do modelo', description: 'Antes de chamar um modelo, roda o comando de correção do repositório e só mantém o resultado se a verificação passar.' },
   'Repair.AutoDetectFix': { group: fix, tier: 'essential', control: 'switch', label: 'Formatar projetos .NET automaticamente', description: 'Sem comando de correção próprio, um repositório .NET recebe o dotnet format nos arquivos C# alterados.' },
+  'Repair.FailFastRepair': { group: fix, tier: 'essential', control: 'switch', label: 'Reparo rápido de falhas de teste', description: 'No reparo de falha de integração, roda primeiro só os testes que falharam; só roda a suíte completa se passarem.' },
   'Repair.JobVerifyTimeoutSeconds': { group: fix, tier: 'advanced', control: 'duration', durationUnit: 's', label: 'Tempo limite da verificação do job', description: 'Tempo máximo que a verificação do job pode levar.', min: 0, step: 30 },
   'Repair.FixTimeoutSeconds': { group: fix, tier: 'advanced', control: 'duration', durationUnit: 's', label: 'Tempo limite da correção automática', description: 'Tempo máximo que o comando de correção automática pode levar.', min: 0, step: 15 },
   'Repair.OutputTailLines': { group: fix, tier: 'expert', control: 'number', label: 'Linhas finais da saída com erro', description: 'Quantas linhas do fim da saída de uma verificação que falhou são guardadas e usadas no reparo.', min: 0, step: 10, unit: 'linhas' },

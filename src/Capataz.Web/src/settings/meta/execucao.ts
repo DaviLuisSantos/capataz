@@ -119,4 +119,19 @@ export const META: Record<string, PartialMeta> = {
     label: 'Proteger lockfiles sem alteração de manifesto',
     description: 'Sinaliza alterações em package-lock.json, pnpm-lock.yaml, Cargo.lock etc. sem mudança de manifesto.',
   },
+  'VerifyOnlyAtEnd': {
+    group: 'Verificação & Segurança de Código', tier: 'essential', control: 'switch',
+    label: 'Verificar apenas na integração final',
+    description: 'Pula build/verify de cada subtask e onda; roda uma única verificação na integração final.',
+  },
+  'FocusedIntegration': {
+    group: 'Verificação & Segurança de Código', tier: 'essential', control: 'switch',
+    label: 'Integração focada no diff',
+    description: 'Na integração final, roda apenas os testes impactados pelas alterações (BaseCommit..commit).',
+  },
+  'FocusedIntegrationFallbackToFull': {
+    group: 'Verificação & Segurança de Código', tier: 'advanced', control: 'switch',
+    label: 'Fallback para suíte completa se nenhum teste bater',
+    description: 'Se a integração focada não encontrar testes para o diff: false = aceita compilação limpa; true = roda todos os testes.',
+  },
 };
