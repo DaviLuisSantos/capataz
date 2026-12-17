@@ -1121,9 +1121,9 @@ public sealed class JobRunner(
                 }
                 else
                 {
-                    var (result, focusedCommand) = await verifier.VerifyWithCommandAsync(
+                    var (focusedResult, focusedCommand) = await verifier.VerifyWithCommandAsync(
                         jobId, job.RepoPath, commit, testCommand, ct, overlay, job.BaseCommit).ConfigureAwait(false);
-                    verification = result;
+                    verification = focusedResult;
                     verifyCommand = focusedCommand;
                 }
             }
