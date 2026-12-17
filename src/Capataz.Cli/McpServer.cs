@@ -21,6 +21,8 @@ public sealed class McpServer(
         "capataz_list_jobs", "capataz_list_workspaces", "capataz_wait_job", "capataz_workers",
     };
 
+    private string? _mcpClientName;
+
     private async Task<bool> InsideWorkerAsync(CancellationToken ct) =>
         insideWorker is not null && await insideWorker(ct).ConfigureAwait(false);
 
@@ -120,12 +122,7 @@ public sealed class McpServer(
             {
                 object result = method switch
                 {
-                    "initialize" => new
-                    {
-                        protocolVersion = "2024-11-05",
-                        capabilities = new { tools = new { } },
-                        serverInfo = new { name = "capataz", version = "1.0.0" },
-                    },
+                    "initialize" => Initialize(root),
                     "ping" => new { },
                     "tools/list" => new { tools = await VisibleToolsAsync(ct).ConfigureAwait(false) },
                     "tools/call" => await CallToolAsync(
@@ -153,6 +150,21 @@ public sealed class McpServer(
                 return JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result = errPayload }, CapatazJson.Options);
             }
         }
+    }
+
+    private object Initialize(JsonElement root)
+    {
+        if (root.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object
+            && p.TryGetProperty("clientInfo", out var ci) && ci.ValueKind == JsonValueKind.Object
+            && ci.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String)
+            _mcpClientName = nameEl.GetString();
+
+        return new
+        {
+            protocolVersion = "2024-11-05",
+            capabilities = new { tools = new { } },
+            serverInfo = new { name = "capataz", version = "1.0.0" },
+        };
     }
 
     private async Task<object> CallToolAsync(JsonElement @params, CancellationToken ct)
@@ -207,6 +219,9 @@ public sealed class McpServer(
 
     private async Task<string> ToolCreateJobAsync(JsonElement args, CancellationToken ct)
     {
+        var sessionId = Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID");
+        if (string.IsNullOrWhiteSpace(sessionId))
+            sessionId = null;
         var req = new CreateJobRequest(
             RepoPath: RequiredString(args, "repoPath"),
             Prompt: RequiredString(args, "prompt"),
@@ -225,7 +240,8 @@ public sealed class McpServer(
             Deferrable: OptionalBool(args, "deferrable"),
             Model: OptionalString(args, "model"),
             Effort: OptionalString(args, "effort"),
-            ForceClaude: OptionalBool(args, "forceClaude"));
+            ForceClaude: OptionalBool(args, "forceClaude"),
+            Origin: new JobOrigin("mcp", _mcpClientName, sessionId));
         var job = await client.CreateJobAsync(req, ct).ConfigureAwait(false);
         return JsonSerializer.Serialize(job, CapatazJson.Options);
     }
