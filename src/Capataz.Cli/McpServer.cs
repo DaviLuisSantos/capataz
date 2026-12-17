@@ -203,7 +203,7 @@ public sealed class McpServer(
                 await client.SyncBaseAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), CapatazJson.Options),
             "capataz_ask_advisor" => await ToolAskAdvisorAsync(args, ct).ConfigureAwait(false),
             "capataz_workers" => (await client.GetWorkersAsync(ct).ConfigureAwait(false)).GetRawText(),
-            "capataz_errors" => (await client.GetErrorsAsync(OptionalInt(args, "days") ?? 7, ct).ConfigureAwait(false)).GetRawText(),
+            "capataz_errors" => (await client.GetErrorsJsonAsync(OptionalInt(args, "days") ?? 7, ct).ConfigureAwait(false)).GetRawText(),
             "capataz_list_workspaces" => await ToolListWorkspacesAsync(args, ct).ConfigureAwait(false),
             "capataz_get_workspace" => await ToolGetWorkspaceAsync(args, ct).ConfigureAwait(false),
             "capataz_create_workspace" => await ToolCreateWorkspaceAsync(args, ct).ConfigureAwait(false),

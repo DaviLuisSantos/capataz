@@ -17,6 +17,7 @@ public sealed class CliArgs
         ["effort"] = ["run"],
         ["from"] = ["stats"],
         ["to"] = ["stats"],
+        ["since"] = ["errors"],
         ["name"] = ["paired"],
         ["note"] = ["review"],
         ["subtask"] = ["steer"],
@@ -85,7 +86,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "restart", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "help", "version", "workspaces"];
+        ["serve", "stop", "restart", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "help", "version", "workspaces"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -247,6 +248,7 @@ public sealed class CliArgs
           stats --advisor            How often the rule advisor agreed with the choices made (same period options)
           stats --duels              Duels (two-way races on idle quota): Bradley-Terry score per worker
           stats --quota-weights      Fit by NNLS how much each token kind moves the Claude quota (--window 5h|7d)
+          errors [--since <N>d]      Failures of the last N days grouped by category, with examples (default: 7d)
           paired init <file>         Write a paired set from the tested changes of the past (--name <set>)
           paired run <file>          Run every task of the set in every arm, as deferrable jobs (--now: at once;
                                      --again: also the pairs that already have a job)
