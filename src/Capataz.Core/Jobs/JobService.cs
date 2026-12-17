@@ -166,7 +166,7 @@ public sealed class JobService(
         }
         catch (JobValidationException ex)
         {
-            await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(ReasonOf(ex), []),
+            await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(ReasonOf(ex), [], null, null, FailureCategoryClassifier.Classify(ReasonOf(ex))),
                 new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
             return false;
         }
@@ -211,7 +211,7 @@ public sealed class JobService(
             }
             catch (JobValidationException ex)
             {
-                await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(ReasonOf(ex), []), scope,
+                await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(ReasonOf(ex), [], null, null, FailureCategoryClassifier.Classify(ReasonOf(ex))), scope,
                     CancellationToken.None).ConfigureAwait(false);
                 return null;
             }
@@ -237,7 +237,7 @@ public sealed class JobService(
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             if (shutdown.IsCancellationRequested)
-                await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(PreparingInterruptedReason, []),
+                await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(PreparingInterruptedReason, [], null, null, FailureCategoryClassifier.Classify(PreparingInterruptedReason)),
                     new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
             else
                 await store.AppendAsync(jobId, JobEventTypes.JobCancelled, new JobCancelled("Cancelled while preparing.", []),
@@ -252,7 +252,7 @@ public sealed class JobService(
         {
             reason = $"preparing failed: {ex.Message}";
         }
-        await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, []),
+        await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, [], null, null, FailureCategoryClassifier.Classify(reason)),
             new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
         return null;
     }

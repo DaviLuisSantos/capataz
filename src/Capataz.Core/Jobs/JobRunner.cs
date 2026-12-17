@@ -125,7 +125,7 @@ public sealed class JobRunner(
                 if (direct is not null)
                 {
                     if (direct.FailureReason is { } failure)
-                        await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(failure, [], direct.FailureKind)).ConfigureAwait(false);
+                        await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(failure, [], direct.FailureKind, null, FailureCategoryClassifier.Classify(failure))).ConfigureAwait(false);
                     else
                         await AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, [], [], Answer: direct.Answer)).ConfigureAwait(false);
                     return;
@@ -137,7 +137,7 @@ public sealed class JobRunner(
             if (job.Chat && string.IsNullOrWhiteSpace(job.RepoPath))
             {
                 await AppendAsync(jobId, JobEventTypes.JobFailed,
-                    new JobFailed("A conversa sem repositório não pôde ser respondida: nenhum worker respondeu direto.", [])).ConfigureAwait(false);
+                    new JobFailed("A conversa sem repositório não pôde ser respondida: nenhum worker respondeu direto.", [], null, null, FailureCategoryClassifier.Classify("A conversa sem repositório não pôde ser respondida: nenhum worker respondeu direto."))).ConfigureAwait(false);
                 return;
             }
 
@@ -145,7 +145,7 @@ public sealed class JobRunner(
             // paid for: the job stops here instead.
             if (CommandNotFoundReason(job) is { } missing)
             {
-                await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(missing, completed, CommandNotFound)).ConfigureAwait(false);
+                await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(missing, completed, CommandNotFound, null, FailureCategoryClassifier.Classify(missing))).ConfigureAwait(false);
                 return;
             }
 
@@ -186,7 +186,7 @@ public sealed class JobRunner(
                 var reason = $"{result.FailureReason ?? "job failed"}; completed: [{string.Join(", ", result.Completed)}]";
                 if (result.FailureKind is not (JobScheduler.BudgetExceeded or WorkerFailures.OutOfCredit))
                     await EscalateAsync(jobId, job, reason, []).ConfigureAwait(false);
-                await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed, result.FailureKind)).ConfigureAwait(false);
+                await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed, result.FailureKind, null, FailureCategoryClassifier.Classify(reason))).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -196,7 +196,7 @@ public sealed class JobRunner(
         catch (Exception ex)
         {
             logger.LogError(ex, "Job {JobId} crashed", jobId);
-            await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"internal error: {ex.Message}", completed)).ConfigureAwait(false);
+            await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"internal error: {ex.Message}", completed, null, null, FailureCategoryClassifier.Classify($"internal error: {ex.Message}"))).ConfigureAwait(false);
         }
         finally
         {
@@ -240,7 +240,7 @@ public sealed class JobRunner(
             : await gitSyncer.RunAsync(
                 jobId, job.RepoPath, request, job.TestCommand ?? job.BuildCommand, ct).ConfigureAwait(false);
         if (outcome.FailureReason is { } failure)
-            await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(failure, [])).ConfigureAwait(false);
+            await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(failure, [], null, null, FailureCategoryClassifier.Classify(failure))).ConfigureAwait(false);
         else
             await AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, [], [], Answer: outcome.Report)).ConfigureAwait(false);
     }
@@ -369,7 +369,7 @@ public sealed class JobRunner(
             if (!choice.Proceed)
             {
                 await AppendAsync(jobId, JobEventTypes.JobFailed,
-                    new JobFailed($"plan not requested: {choice.StopReason}", [], JobScheduler.BudgetExceeded)).ConfigureAwait(false);
+                    new JobFailed($"plan not requested: {choice.StopReason}", [], JobScheduler.BudgetExceeded, null, FailureCategoryClassifier.Classify($"plan not requested: {choice.StopReason}"))).ConfigureAwait(false);
                 return null;
             }
             var active = choice.Route.Reason == RouteReasons.LeadFallback ? fallbackLead!
@@ -511,7 +511,7 @@ public sealed class JobRunner(
 
         var reason = previousError ?? "no valid plan";
         await AppendAsync(jobId, JobEventTypes.PlanRejected, new PlanRejected(reason, attempts)).ConfigureAwait(false);
-        await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"plan rejected: {reason}", [])).ConfigureAwait(false);
+        await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"plan rejected: {reason}", [], null, null, FailureCategoryClassifier.Classify($"plan rejected: {reason}"))).ConfigureAwait(false);
         return null;
     }
 
@@ -997,7 +997,7 @@ public sealed class JobRunner(
             var summary = string.Join("; ", outcome.Finished.Entries.Select(e =>
                 e.Detail is null ? $"{e.SubtaskId} ({e.Worker}): {e.Status}" : $"{e.SubtaskId} ({e.Worker}): {e.Status}, {e.Detail}"));
             await AppendAsync(jobId, JobEventTypes.JobFailed,
-                new JobFailed($"race: nenhum competidor passou: {summary}", result.Completed, RaceStatuses.NoWinner)).ConfigureAwait(false);
+                new JobFailed($"race: nenhum competidor passou: {summary}", result.Completed, RaceStatuses.NoWinner, null, FailureCategoryClassifier.Classify($"race: nenhum competidor passou: {summary}"))).ConfigureAwait(false);
             return;
         }
 
@@ -1566,7 +1566,7 @@ public sealed class JobRunner(
     {
         logger.LogWarning("Job {JobId} needs a human: {Detail}", jobId, detail);
         await EscalateAsync(jobId, job, detail, lastOutput).ConfigureAwait(false);
-        await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(NeedsHuman, completed, NeedsHuman, lastOutput)).ConfigureAwait(false);
+        await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(NeedsHuman, completed, NeedsHuman, lastOutput, FailureCategoryClassifier.Classify(detail))).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1657,7 +1657,7 @@ public sealed class JobRunner(
     {
         if (shutdown.IsCancellationRequested)
         {
-            await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(ShutdownReason, completed)).ConfigureAwait(false);
+            await AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(ShutdownReason, completed, null, null, FailureCategoryClassifier.Classify(ShutdownReason))).ConfigureAwait(false);
             return;
         }
 

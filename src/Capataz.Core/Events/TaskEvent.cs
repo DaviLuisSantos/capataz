@@ -123,6 +123,6 @@ public sealed record TestsGuarded(IReadOnlyList<string> Restored, IReadOnlyList<
 
 public sealed record TaskCompleted(bool Approved, bool Verified = true, string? Warning = null, bool NoChanges = false, string? Partial = null);
 
-public sealed record TaskFailed(string Reason);
+public sealed record TaskFailed(string Reason, FailureCategory Category = FailureCategory.Other);
 
 public sealed record TaskCancelled(string Reason);

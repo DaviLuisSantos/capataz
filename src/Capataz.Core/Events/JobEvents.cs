@@ -174,7 +174,8 @@ public sealed record JobFailed(
     string Reason,
     IReadOnlyList<string> CompletedSubtasks,
     string? FailureKind = null,
-    IReadOnlyList<string>? LastTestOutput = null);
+    IReadOnlyList<string>? LastTestOutput = null,
+    FailureCategory Category = FailureCategory.Other);
 
 public sealed record JobCancelled(string Reason, IReadOnlyList<string> CompletedSubtasks);
 
