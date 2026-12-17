@@ -217,12 +217,12 @@ public sealed class FailureCategoryClassifierTests
         var legacyTaskPayload = JsonDocument.Parse("""{"reason":"Worker finished without changing any file."}""").RootElement;
 
         var jobCreated = new TaskEvent(1, "j1", 1, JobEventTypes.JobCreated, t0,
-            JsonSerializer.SerializeToElement(new JobCreated("C:/repo", "fix", null, null, ["codex"], "HEAD", "abc123"), CapatazJson.Options),
+            JsonSerializer.SerializeToElement(new JobCreated("C:/repo", "fix", null, null, ["codex"], "HEAD", "abc123", false), CapatazJson.Options),
             JobId: "j1");
         var jobFailedEvent = new TaskEvent(2, "j1", 2, JobEventTypes.JobFailed, t0.AddSeconds(5), legacyJobPayload, JobId: "j1");
 
         Assert.Equal(FailureCategory.Loop, jobFailedEvent.GetPayload<JobFailed>().Category);
-        var jobState = JobState.Fold([jobCreated, jobFailedEvent], t0.AddSeconds(10));
+        var jobState = JobProjection.Fold([jobCreated, jobFailedEvent], t0.AddSeconds(10));
         Assert.Equal(FailureCategory.Loop, jobState.FailureCategory);
 
         var taskCreated = new TaskEvent(1, "t1", 1, EventTypes.TaskCreated, t0,

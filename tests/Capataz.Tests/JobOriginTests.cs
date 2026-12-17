@@ -98,7 +98,7 @@ public class JobOriginTests
             null,
             null,
             null,
-            origin);
+            Origin: origin);
 
         var json = JsonSerializer.Serialize(request, CapatazJson.Options);
         var deserialized = JsonSerializer.Deserialize<CreateJobRequest>(json, CapatazJson.Options);
@@ -186,7 +186,7 @@ public class JobOriginTests
             null,
             null,
             null,
-            origin);
+            Origin: origin);
 
         var accepted = new JobAccepted(request);
 
