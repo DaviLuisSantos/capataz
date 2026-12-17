@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Capataz.Core.Events;
 using Capataz.Core.Streaming;
@@ -28,6 +29,27 @@ public interface IEventStore
 
     /// <summary>Task streams only; job streams are excluded.</summary>
     Task<IReadOnlyList<string>> ListTaskIdsAsync(CancellationToken ct = default);
+
+    /// <summary>Task streams that may still be running or queued; a superset is fine, a finished one may be left out.</summary>
+    Task<IReadOnlyList<string>> ListUnfinishedTaskIdsAsync(CancellationToken ct = default) => ListTaskIdsAsync(ct);
+
+    /// <summary>Jobs that may still be running; same contract as <see cref="ListUnfinishedTaskIdsAsync"/>.</summary>
+    Task<IReadOnlyList<string>> ListUnfinishedJobIdsAsync(CancellationToken ct = default) => ListJobIdsAsync(ct);
+
+    /// <summary>The repositories any task or job was created for, without loading their streams.</summary>
+    async Task<IReadOnlyList<string>> ListRepoPathsAsync(CancellationToken ct = default)
+    {
+        var events = await ReadByTypesAsync(
+            [EventTypes.TaskCreated, JobEventTypes.JobCreated, JobEventTypes.JobAccepted],
+            DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+        return events
+            .Select(e => e.Type == JobEventTypes.JobAccepted
+                ? e.GetPayload<JobAccepted>().Request.RepoPath
+                : e.Payload.GetProperty("repoPath").GetString())
+            .OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
 
     /// <summary>Events of the given types with from &lt;= OccurredAt &lt; to, in global id order.</summary>
     Task<IReadOnlyList<TaskEvent>> ReadByTypesAsync(IReadOnlyCollection<string> types, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default);
@@ -211,6 +233,9 @@ public sealed class CapatazDbContext(DbContextOptions<CapatazDbContext> options)
         e.Property(x => x.SubtaskId).HasColumnName("subtaskId");
         e.HasIndex(x => new { x.TaskId, x.Seq }).IsUnique();
         e.HasIndex(x => x.JobId);
+        e.HasIndex(x => new { x.Type, x.OccurredAt });
+        // The first event of each stream: how startup walks the jobs without reading the whole log.
+        e.HasIndex(x => x.TaskId).HasFilter("\"seq\" = 1");
     }
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
@@ -335,17 +360,73 @@ public sealed class SqliteEventStore(IDbContextFactory<CapatazDbContext> factory
             .ToListAsync(ct).ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<string>> ListUnfinishedTaskIdsAsync(CancellationToken ct = default)
+    {
+        // A task stream is open while no terminal event follows its creation or its last (re)start.
+        var sql = $"""
+            SELECT DISTINCT s.taskId AS Value FROM events s
+            WHERE s.type IN ({Quoted(EventTypes.TaskCreated, EventTypes.WorktreeCreated, EventTypes.WorkerStarted, EventTypes.VerifyStarted)})
+              AND s.jobId IS NOT s.taskId
+              AND NOT EXISTS (SELECT 1 FROM events t WHERE t.taskId = s.taskId AND t.seq > s.seq
+                  AND t.type IN ({Quoted(EventTypes.TaskCompleted, EventTypes.TaskFailed, EventTypes.TaskCancelled)}))
+            ORDER BY s.taskId
+            """;
+        return await QueryStringsAsync(sql, ct).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<string>> ListUnfinishedJobIdsAsync(CancellationToken ct = default)
+    {
+        const string open = "SELECT s.taskId AS Value FROM events s WHERE {0} AND s.jobId = s.taskId "
+            + "AND NOT EXISTS (SELECT 1 FROM events t WHERE t.taskId = s.taskId AND t.seq > s.seq AND t.type IN ({1}))";
+        var terminal = Quoted(JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled);
+        var sql = string.Format(open, "s.seq = 1", terminal)
+            + " UNION "
+            + string.Format(open, $"s.type IN ({Quoted(JobEventTypes.PlanApproved, JobEventTypes.JobResumed)})", terminal)
+            + " ORDER BY 1";
+        return await QueryStringsAsync(sql, ct).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<string>> ListRepoPathsAsync(CancellationToken ct = default)
+    {
+        var sql = $"""
+            SELECT DISTINCT COALESCE(json_extract(payload, '$.repoPath'), json_extract(payload, '$.request.repoPath'), '') AS Value
+            FROM events WHERE type IN ({Quoted(EventTypes.TaskCreated, JobEventTypes.JobCreated, JobEventTypes.JobAccepted)})
+            """;
+        return await QueryStringsAsync(sql, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>For the event type constants only: nothing from outside the code may reach this.</summary>
+    private static string Quoted(params string[] constants) => string.Join(", ", constants.Select(c => $"'{c}'"));
+
+    private async Task<IReadOnlyList<string>> QueryStringsAsync(string sql, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+#pragma warning disable EF1002 // Built from constants only.
+        return await db.Database.SqlQueryRaw<string>(sql).ToListAsync(ct).ConfigureAwait(false);
+#pragma warning restore EF1002
+    }
+
     public async Task<IReadOnlyList<TaskEvent>> ReadByTypesAsync(IReadOnlyCollection<string> types, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default)
     {
-        var typeList = types.ToList();
+        if (types.Count == 0)
+            return [];
+        // EF does not translate DateTimeOffset comparisons on SQLite. The column is UTC text in the provider's format,
+        // which sorts chronologically, so the range is compared as text.
+        var args = new List<object>(types) { Stored(from), Stored(to) };
+        var placeholders = string.Join(", ", Enumerable.Range(0, types.Count).Select(i => $"{{{i}}}"));
+        var sql = $"SELECT * FROM events WHERE type IN ({placeholders}) "
+            + $"AND occurredAt >= {{{types.Count}}} AND occurredAt < {{{types.Count + 1}}}";
         await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
-        var rows = await db.Events.AsNoTracking()
-            .Where(x => typeList.Contains(x.Type))
+#pragma warning disable EF1002 // Only placeholders are interpolated; the values are parameters.
+        var rows = await db.Events.FromSqlRaw(sql, args.ToArray()).AsNoTracking()
             .OrderBy(x => x.Id)
             .ToListAsync(ct).ConfigureAwait(false);
-        // DateTimeOffset comparisons are not reliably translated by the SQLite provider; filter in memory.
-        return rows.Where(r => r.OccurredAt >= from && r.OccurredAt < to).Select(ToEvent).ToList();
+#pragma warning restore EF1002
+        return rows.Select(ToEvent).ToList();
     }
+
+    private static string Stored(DateTimeOffset value) =>
+        value.ToUniversalTime().ToString(@"yyyy\-MM\-dd HH\:mm\:ss.FFFFFFFzzz", CultureInfo.InvariantCulture);
 
     public async Task<IReadOnlyList<TaskEvent>> FindByPayloadAsync(
         string type, string fragment, DateTimeOffset from, int max, CancellationToken ct = default)

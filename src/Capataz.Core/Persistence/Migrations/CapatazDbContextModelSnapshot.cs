@@ -59,6 +59,11 @@ namespace Capataz.Core.Persistence.Migrations
 
                     b.HasIndex("JobId");
 
+                    b.HasIndex("TaskId")
+                        .HasFilter("\"seq\" = 1");
+
+                    b.HasIndex("Type", "OccurredAt");
+
                     b.HasIndex("TaskId", "Seq")
                         .IsUnique();
 
