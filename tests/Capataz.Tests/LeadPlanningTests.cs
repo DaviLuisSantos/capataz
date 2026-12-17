@@ -73,7 +73,7 @@ public class LeadPlanningTests
 
         Assert.Null(result.Error);
         Assert.Equal(PlanSchema.MaxSubtasks + 5, result.Plan!.Subtasks.Count);
-        Assert.True(PlanValidator.Validate(result.Plan, ["dsh"]).IsValid);
+        Assert.True(PlanValidator.Validate(result.Plan, ["dsh"], fileExists: _ => true).IsValid);
     }
 
     [Fact]

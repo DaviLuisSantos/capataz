@@ -485,7 +485,7 @@ public sealed class JobRunner(
                 continue;
             }
 
-            var validation = PlanValidator.Validate(result.Plan, workers, job.Prompt);
+            var validation = PlanValidator.Validate(result.Plan, workers, job.Prompt, p => File.Exists(Path.Combine(job.RepoPath, p)));
             if (validation.IsValid && validation.Plan is { } valid)
             {
                 var kept = new List<EarlySubtask>();
@@ -620,7 +620,7 @@ public sealed class JobRunner(
                 return null;
             var (source, sourceJob) = hit;
             var (workers, _) = await workersTask.ConfigureAwait(false);
-            var validation = PlanValidator.Validate(source.Plan, workers, jobPrompt);
+            var validation = PlanValidator.Validate(source.Plan, workers, jobPrompt, p => File.Exists(Path.Combine(sourceJob.RepoPath, p)));
             if (!validation.IsValid || validation.Plan is not { } valid)
                 return null;
             await AppendAsync(jobId, JobEventTypes.PlanCreated,
