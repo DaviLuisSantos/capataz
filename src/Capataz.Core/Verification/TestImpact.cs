@@ -43,6 +43,18 @@ public static partial class TestImpact
     [GeneratedRegex(@"^\s*(?:Tests\s|=+\s).*\b0*[1-9]\d* (?:passed|failed)\b")]
     private static partial Regex VitestOrPytestSummary();
 
+    // "Failed  Namespace.Class.Method" (VSTest summary line for a failed test).
+    [GeneratedRegex(@"^\s*Failed\s+([A-Za-z0-9_.]+(?:\.[A-Za-z0-9_]+)+)")]
+    private static partial Regex VstestFailedLine();
+
+    // "FAIL  path/to/test.file.ts" (Vitest summary line for a failed test file).
+    [GeneratedRegex(@"^\s*FAIL\s+(.+\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts))")]
+    private static partial Regex VitestFailLine();
+
+    // "FAILED  path/to/test_file.py::TestClass::test_method" (Pytest summary line for a failed test).
+    [GeneratedRegex(@"^\s*FAILED\s+(.+\.py::.+)")]
+    private static partial Regex PytestFailedLine();
+
     /// <summary>
     /// The command filtered to the changed files, or null when it cannot be narrowed safely (unknown runner, no usable
     /// file, a filter already there): null means "run the complete command".
@@ -74,6 +86,43 @@ public static partial class TestImpact
         return VstestSummary().IsMatch(text) || DotnetTotal().IsMatch(text) || VitestOrPytestSummary().IsMatch(text);
     }
 
+    /// <summary>
+    /// True when any line in <paramref name="lines"/> is a summary that counts at least one test.
+    /// </summary>
+    public static bool ShowsTestsRan(IReadOnlyList<string> lines)
+    {
+        if (lines is null)
+            return false;
+        foreach (var line in lines)
+        {
+            if (ShowsTestsRan(line))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Narrows a test command to only the tests that failed in a previous run.
+    /// Returns null when no failed tests can be identified (e.g., build error, unknown format).
+    /// </summary>
+    public static string? NarrowToFailedTests(string command, IReadOnlyList<string> failureOutput)
+    {
+        if (string.IsNullOrWhiteSpace(command) || failureOutput is null || failureOutput.Count == 0)
+            return null;
+
+        var cleaned = failureOutput
+            .Select(l => AnsiCode().Replace(l, ""))
+            .ToList();
+
+        if (DotnetTest().IsMatch(command))
+            return NarrowDotnetToFailed(command, cleaned);
+        if (Vitest().IsMatch(command))
+            return NarrowVitestToFailed(command, cleaned);
+        if (Pytest().IsMatch(command))
+            return NarrowPytestToFailed(command, cleaned);
+        return null;
+    }
+
     private static string? NarrowDotnet(string command, IReadOnlyList<string> changedFiles)
     {
         // Two test commands in one line, or a filter the user already chose: not ours to narrow.
@@ -89,7 +138,46 @@ public static partial class TestImpact
         if (names.Count == 0)
             return null;
 
+        // Cap at 25 unique names; above that, run the full suite.
+        if (names.Count > 25)
+            return null;
+
         var filter = $"--filter \"{string.Join('|', names.Select(n => "FullyQualifiedName~" + n))}\"";
+        var start = DotnetTest().Match(command).Index;
+        var separator = CommandSeparator().Match(command, start);
+        if (!separator.Success)
+            return $"{command.TrimEnd()} {filter}";
+
+        var head = command[..separator.Index].TrimEnd();
+        return $"{head} {filter} {command[separator.Index..]}";
+    }
+
+    private static string? NarrowDotnetToFailed(string command, IReadOnlyList<string> cleanedOutput)
+    {
+        // Two test commands in one line, or a filter the user already chose: not ours to narrow.
+        if (DotnetTest().Matches(command).Count != 1 || command.Contains("--filter", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var failedNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in cleanedOutput)
+        {
+            var match = VstestFailedLine().Match(line);
+            if (match.Success)
+            {
+                var fqn = match.Groups[1].Value;
+                // Strip [Theory] inline data arguments like "MyTest(1,2)" -> "MyTest"
+                var parenIdx = fqn.IndexOf('(');
+                if (parenIdx > 0)
+                    fqn = fqn[..parenIdx];
+                if (SafeTypeName().IsMatch(fqn))
+                    failedNames.Add(fqn);
+            }
+        }
+
+        if (failedNames.Count == 0)
+            return null;
+
+        var filter = $"--filter \"{string.Join('|', failedNames.Select(n => "FullyQualifiedName~" + n))}\"";
         var start = DotnetTest().Match(command).Index;
         var separator = CommandSeparator().Match(command, start);
         if (!separator.Success)
@@ -117,6 +205,29 @@ public static partial class TestImpact
         return Vitest().Replace(command, replacement, 1);
     }
 
+    private static string? NarrowVitestToFailed(string command, IReadOnlyList<string> cleanedOutput)
+    {
+        if (Regex.IsMatch(command, @"\bvitest\s+related\b", RegexOptions.IgnoreCase))
+            return null;
+
+        var failedFiles = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in cleanedOutput)
+        {
+            var match = VitestFailLine().Match(line);
+            if (match.Success)
+            {
+                var file = match.Groups[1].Value.Trim();
+                failedFiles.Add(file);
+            }
+        }
+
+        if (failedFiles.Count == 0)
+            return null;
+
+        var replacement = $"vitest run {string.Join(' ', failedFiles.Select(Quote))}";
+        return Vitest().Replace(command, replacement, 1);
+    }
+
     // Only when pytest-testmon is detectable in the command itself (installed or enabled there) and not already on.
     private static string? NarrowPytest(string command)
     {
@@ -129,6 +240,33 @@ public static partial class TestImpact
         // Last `pytest` that is a command (not the package name in `pip install pytest-testmon`).
         var match = Regex.Matches(command, @"\bpytest\b(?!-)", RegexOptions.IgnoreCase).LastOrDefault();
         return match is null ? null : command.Insert(match.Index + match.Length, " --testmon");
+    }
+
+    private static string? NarrowPytestToFailed(string command, IReadOnlyList<string> cleanedOutput)
+    {
+        var failedNodeIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in cleanedOutput)
+        {
+            var match = PytestFailedLine().Match(line);
+            if (match.Success)
+            {
+                var nodeId = match.Groups[1].Value.Trim();
+                failedNodeIds.Add(nodeId);
+            }
+        }
+
+        if (failedNodeIds.Count == 0)
+            return null;
+
+        // Find the last pytest command occurrence
+        var matches = Regex.Matches(command, @"\bpytest\b(?!-)", RegexOptions.IgnoreCase);
+        if (matches.Count == 0)
+            return null;
+        var lastMatch = matches[^1];
+        var before = command[..(lastMatch.Index + lastMatch.Length)];
+        var after = command[(lastMatch.Index + lastMatch.Length)..];
+        var nodeIds = string.Join(' ', failedNodeIds.Select(Quote));
+        return $"{before} {nodeIds}{after}";
     }
 
     private static string Quote(string path) =>

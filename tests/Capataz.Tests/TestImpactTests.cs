@@ -37,6 +37,13 @@ public class TestImpactTests
     }
 
     [Fact]
+    public void Dotnet_test_more_than_25_unique_names_returns_null()
+    {
+        var files = Enumerable.Range(1, 26).Select(i => $"src/Class{i}.cs").ToList();
+        Assert.Null(TestImpact.Narrow("dotnet test", files));
+    }
+
+    [Fact]
     public void Vitest_runs_only_the_related_tests_of_the_ts_and_js_files()
     {
         Assert.Equal(
@@ -83,6 +90,96 @@ public class TestImpactTests
     [InlineData("============ no tests ran in 0.01s ============")]
     [InlineData("Build succeeded.")]
     public void Other_lines_do_not_show_that_tests_ran(string line) => Assert.False(TestImpact.ShowsTestsRan(line));
+
+    [Fact]
+    public void ShowsTestsRan_IReadOnlyList_returns_true_when_any_line_shows_tests_ran()
+    {
+        Assert.True(TestImpact.ShowsTestsRan(["Build started...", "Total tests: 5", "Build succeeded."]));
+        Assert.False(TestImpact.ShowsTestsRan(["Build started...", "Build succeeded."]));
+        Assert.False(TestImpact.ShowsTestsRan([]));
+        Assert.False(TestImpact.ShowsTestsRan(null!));
+    }
+
+    [Fact]
+    public void NarrowToFailedTests_VSTest_extracts_failed_test_names_and_cleans_ansi_and_theory_args()
+    {
+        var output = new[]
+        {
+            "\u001b[31mFailed   Namespace.Class.Method1\u001b[0m",
+            "Failed Namespace.Class.Method2(int, string)",
+            "Passed Namespace.Class.Method3",
+            "Some other line"
+        };
+        var narrowed = TestImpact.NarrowToFailedTests("dotnet test", output);
+        Assert.Equal("dotnet test --filter \"FullyQualifiedName~Namespace.Class.Method1|FullyQualifiedName~Namespace.Class.Method2\"", narrowed);
+    }
+
+    [Fact]
+    public void NarrowToFailedTests_VSTest_returns_null_when_no_failed_tests_or_build_error()
+    {
+        // Build error
+        Assert.Null(TestImpact.NarrowToFailedTests("dotnet test", ["error CS1001: Identifier expected", "Build FAILED."]));
+        // All passed
+        Assert.Null(TestImpact.NarrowToFailedTests("dotnet test", ["Passed!  - Failed: 0, Passed: 5, Skipped: 0, Total: 5"]));
+        // Empty
+        Assert.Null(TestImpact.NarrowToFailedTests("dotnet test", []));
+        Assert.Null(TestImpact.NarrowToFailedTests("dotnet test", null!));
+    }
+
+    [Fact]
+    public void NarrowToFailedTests_VSTest_returns_null_when_command_already_has_filter_or_multiple_commands()
+    {
+        Assert.Null(TestImpact.NarrowToFailedTests("dotnet test --filter Category=Fast", ["Failed Namespace.Class.Method"]));
+        Assert.Null(TestImpact.NarrowToFailedTests("dotnet test && dotnet test", ["Failed Namespace.Class.Method"]));
+    }
+
+    [Fact]
+    public void NarrowToFailedTests_Vitest_extracts_failed_files()
+    {
+        var output = new[]
+        {
+            "FAIL  src/components/Button.test.tsx",
+            "FAIL  src/utils/helpers.test.ts",
+            "PASS  src/other.test.ts"
+        };
+        var narrowed = TestImpact.NarrowToFailedTests("vitest run", output);
+        Assert.Equal("vitest run src/components/Button.test.tsx src/utils/helpers.test.ts", narrowed);
+    }
+
+    [Fact]
+    public void NarrowToFailedTests_Vitest_returns_null_when_no_failures_or_already_related()
+    {
+        Assert.Null(TestImpact.NarrowToFailedTests("vitest run", ["PASS  src/a.test.ts"]));
+        Assert.Null(TestImpact.NarrowToFailedTests("vitest related --run a.ts", ["FAIL  src/a.test.ts"]));
+        Assert.Null(TestImpact.NarrowToFailedTests("vitest run", []));
+    }
+
+    [Fact]
+    public void NarrowToFailedTests_Pytest_extracts_failed_nodeids()
+    {
+        var output = new[]
+        {
+            "FAILED tests/test_foo.py::TestClass::test_method1",
+            "FAILED tests/test_bar.py::test_function",
+            "PASSED tests/test_baz.py::test_other"
+        };
+        var narrowed = TestImpact.NarrowToFailedTests("pytest", output);
+        Assert.Equal("pytest tests/test_foo.py::TestClass::test_method1 tests/test_bar.py::test_function", narrowed);
+    }
+
+    [Fact]
+    public void NarrowToFailedTests_Pytest_returns_null_when_no_failures()
+    {
+        Assert.Null(TestImpact.NarrowToFailedTests("pytest", ["PASSED tests/test_foo.py::test_method"]));
+        Assert.Null(TestImpact.NarrowToFailedTests("pytest", []));
+    }
+
+    [Fact]
+    public void NarrowToFailedTests_unknown_runner_returns_null()
+    {
+        Assert.Null(TestImpact.NarrowToFailedTests("npm test", ["Failed something"]));
+        Assert.Null(TestImpact.NarrowToFailedTests("cargo test", ["FAILED something"]));
+    }
 
     [Fact]
     public void Other_runners_and_empty_lists_run_complete()
