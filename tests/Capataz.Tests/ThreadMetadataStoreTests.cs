@@ -70,6 +70,36 @@ public class ThreadMetadataStoreTests
     }
 
     [Fact]
+    public async Task Concurrent_patches_on_a_new_thread_both_apply()
+    {
+        var tempFile = CreateTempDbFile();
+        SqliteThreadMetadataStore? threadStore = null;
+        SqliteWorkspaceStore? wsStore = null;
+        try
+        {
+            (threadStore, wsStore) = await CreateStoresAsync(tempFile);
+            var ws = await wsStore.CreateAsync(new WorkspaceUpsert("Race"));
+            var rootJobId = Guid.CreateVersion7().ToString("N");
+
+            // The title service and a PATCH from the UI both find no row and would both insert.
+            await Task.WhenAll(
+                Task.Run(() => threadStore.PatchAsync(rootJobId, new ThreadMetadataPatch(Title: "Title"))),
+                Task.Run(() => threadStore.PatchAsync(rootJobId, new ThreadMetadataPatch(WorkspaceId: ws.Workspace.Id))));
+
+            var thread = await threadStore.GetAsync(rootJobId);
+            Assert.Equal("Title", thread!.Title);
+            Assert.Equal(ws.Workspace.Id, thread.WorkspaceId);
+        }
+        finally
+        {
+            if (threadStore is not null) await threadStore.DisposeAsync();
+            if (wsStore is not null) await wsStore.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
     public async Task Patch_creates_missing_row_and_sets_title_pinned_archived()
     {
         var tempFile = CreateTempDbFile();

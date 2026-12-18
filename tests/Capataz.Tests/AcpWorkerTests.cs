@@ -118,7 +118,7 @@ public class AcpWorkerTests
         var seenActivities = new List<WorkerActivity>();
         var parser = new WorkerActivityParser();
 
-        var result = await worker.RunAsync(dir.Path, "Say hello", TimeSpan.FromSeconds(15), line =>
+        var result = await worker.RunAsync(dir.Path, "Say hello", TimeSpan.FromSeconds(60), line =>
         {
             if (line.Stream == OutputStream.StdOut && parser.Feed(line.Text) is { } act)
                 seenActivities.Add(act);

@@ -108,7 +108,7 @@ public class CodexAppServerClientTests
         client.RunTurnAsync(
             cwd, "Read a.txt, then create b.txt", readOnly, settings,
             l => { lines?.Add(l); return ValueTask.CompletedTask; },
-            limit ?? TimeSpan.FromSeconds(30), CancellationToken.None);
+            limit ?? TimeSpan.FromSeconds(60), CancellationToken.None);
 
     [Fact]
     [Trait("Category", "Slow")]

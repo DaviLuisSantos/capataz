@@ -10,6 +10,12 @@ public sealed class SqliteThreadMetadataStore(
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
+    /// <summary>
+    /// Writes one at a time: two writers that both find no record (the title service and a PATCH) would both insert,
+    /// and the second would fail on the key and lose its change.
+    /// </summary>
+    private readonly SemaphoreSlim _writes = new(1, 1);
+
     public async Task<IReadOnlyList<ThreadMetadata>> ListAsync(string? workspaceId = null, bool includeArchived = false, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
@@ -56,6 +62,19 @@ public sealed class SqliteThreadMetadataStore(
     }
 
     public async Task<ThreadMetadata> EnsureAsync(string rootJobId, string? workspaceId = null, string? summaryCheckpoint = null, CancellationToken ct = default)
+    {
+        await _writes.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await EnsureCoreAsync(rootJobId, workspaceId, summaryCheckpoint, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writes.Release();
+        }
+    }
+
+    private async Task<ThreadMetadata> EnsureCoreAsync(string rootJobId, string? workspaceId, string? summaryCheckpoint, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
         var existing = await db.ThreadMetadata.FirstOrDefaultAsync(t => t.RootJobId == rootJobId, ct).ConfigureAwait(false);
@@ -117,6 +136,19 @@ public sealed class SqliteThreadMetadataStore(
     }
 
     public async Task<ThreadMetadata> PatchAsync(string rootJobId, ThreadMetadataPatch patch, CancellationToken ct = default)
+    {
+        await _writes.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await PatchCoreAsync(rootJobId, patch, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writes.Release();
+        }
+    }
+
+    private async Task<ThreadMetadata> PatchCoreAsync(string rootJobId, ThreadMetadataPatch patch, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
         var existing = await db.ThreadMetadata.FirstOrDefaultAsync(t => t.RootJobId == rootJobId, ct).ConfigureAwait(false);
