@@ -211,6 +211,10 @@ public sealed class JobRunner
             }
 
             var repoMap = job.Question ? await preparation.RepoMapAsync(job, ct).ConfigureAwait(false) : null;
+            
+            // Initialize task list for this job
+            await scheduler.InitializeTaskListAsync(jobId, plan, ct).ConfigureAwait(false);
+            
             var result = await scheduler.RunAsync(
                 jobId, job.Question ? plan : await issues.WithCitedIssuesAsync(job, plan, ct).ConfigureAwait(false),
                 work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context,

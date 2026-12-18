@@ -63,6 +63,18 @@ public static class JobEventTypes
     /// <summary>MCP servers left out of a run: see <see cref="Events.McpSkipped"/>.</summary>
     public const string McpSkipped = "mcp.skipped";
 
+    /// <summary>A worker claimed a subtask from the shared task list.</summary>
+    public const string SubtaskClaimed = "subtask.claimed";
+
+    /// <summary>Progress update for a claimed subtask.</summary>
+    public const string SubtaskProgress = "subtask.progress";
+
+    /// <summary>A subtask completed successfully.</summary>
+    public const string SubtaskCompleted = "subtask.completed";
+
+    /// <summary>A subtask failed.</summary>
+    public const string SubtaskFailed = "subtask.failed";
+
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
 }
@@ -361,3 +373,28 @@ public sealed record ApprovalDecided(string ApprovalId, string Server, string To
 
 /// <summary>The servers <paramref name="Worker"/> did not receive because it cannot ask the user before using them.</summary>
 public sealed record McpSkipped(string Worker, IReadOnlyList<string> Servers);
+
+/// <summary>A worker claimed a subtask from the shared task list.</summary>
+public sealed record SubtaskClaimed(string SubtaskId, string WorkerName);
+
+/// <summary>Progress update for a claimed subtask.</summary>
+public sealed record SubtaskProgress(string SubtaskId, SubtaskExecutionStatus Status, string? Note);
+
+/// <summary>A subtask completed successfully.</summary>
+public sealed record SubtaskCompleted(string SubtaskId, string TaskId, string? Commit, string? Report, IReadOnlyList<string>? ChangedFiles);
+
+/// <summary>A subtask failed.</summary>
+public sealed record SubtaskFailed(string SubtaskId, string Reason);
+
+/// <summary>Execution status of a subtask.</summary>
+public enum SubtaskExecutionStatus
+{
+    Pending,      // Not yet available (dependencies not met)
+    Available,    // Dependencies met, not yet claimed
+    Claimed,      // Claimed by a worker, not yet started
+    InProgress,   // Worker is actively working on it
+    Completed,    // Successfully completed
+    Failed,       // Failed (may be retried)
+    Blocked,      // Blocked by external factor
+    Skipped       // Skipped (e.g., job cancelled, dependency failed)
+}

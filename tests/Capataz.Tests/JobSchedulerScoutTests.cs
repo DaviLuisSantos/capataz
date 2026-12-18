@@ -111,7 +111,7 @@ public class JobSchedulerScoutTests
         var registry = new WorkerRegistry(workers.Select(w => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = w })));
         var catalog = Build.WorkerCatalog(registry, options);
         var runner = new StubRunner();
-        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, options: options, scout: scout);
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, options: options, scout: scout, paths: h.Paths);
 
         var plan = race is { } n
             ? new Plan(Enumerable.Range(1, n)

@@ -208,6 +208,14 @@ public sealed class EventRenderer(TextWriter output)
                     { Length: > 0 } other => $" ({other})",
                     _ => "",
                 }) + (Str(p, "text") is { Length: > 0 } steerText ? $": {Clip(steerText.ReplaceLineEndings(" "))}" : "");
+            case JobEventTypes.SubtaskClaimed:
+                return $"subtask claimed by {Str(p, "worker")}";
+            case JobEventTypes.SubtaskProgress:
+                return $"subtask progress: {Str(p, "message")}";
+            case JobEventTypes.SubtaskCompleted:
+                return $"subtask completed: {Str(p, "summary")}";
+            case JobEventTypes.SubtaskFailed:
+                return $"subtask failed: {Str(p, "reason")}";
             case JobEventTypes.PlanApproved:
                 return DescribeApproval(p);
             case JobEventTypes.CriticStarted:

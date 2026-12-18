@@ -80,7 +80,7 @@ public class WaveReviewTests
         var runner = new BranchRunner(repo);
         var critic = new FakeCritic(review);
         var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog,
-            worktrees: h.Worktrees, options: options, waveCritic: critic);
+            worktrees: h.Worktrees, options: options, waveCritic: critic, paths: h.Paths);
 
         // s2 depends on s1, so the branches are made one after the other.
         var plan = new Plan(Enumerable.Range(1, subtasks)

@@ -114,7 +114,7 @@ public class RoutingFailoverTests
             return Task.FromResult(new SubtaskOutcome(request.Subtask.Id, "t", true, null, null));
         });
         var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, new EffortPolicy(effort), catalog,
-            options: options, reservations: reservations);
+            options: options, reservations: reservations, paths: h.Paths);
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
         {
             Question = true,
@@ -143,7 +143,7 @@ public class RoutingFailoverTests
         var selector = Build.UnifiedRouteSelector(catalog, options, health: health);
         var runner = new StubRunner(failureOf);
         var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, health,
-            options: options, selector: selector, shadowSink: sink);
+            options: options, selector: selector, shadowSink: sink, paths: h.Paths);
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Corrija o bug", configure: j => j with
         {
             SkipPlan = true,

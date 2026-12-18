@@ -130,7 +130,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
 
         var lead = leadOverride ?? new FakeLead().Enqueue(new Plan([.. subtasks.Select(S)]));
         var options = Options.Create(capatazOptions ?? new CapatazOptions());
-        var scheduler = Build.JobScheduler(new FileWritingSubtaskRunner(this, files), _store, _repair);
+        var scheduler = Build.JobScheduler(new FileWritingSubtaskRunner(this, files), _store, _repair, paths: _paths);
         var runner = Build.JobRunner(
             lead, scheduler, _store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(_wt, _paths, _store),

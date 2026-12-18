@@ -25,15 +25,17 @@ internal sealed class UsageEnv : IDisposable
 {
     private readonly TempDir _dir;
 
-    private UsageEnv(TempDir dir, MutableTime time, SqliteEventStore store)
+    private UsageEnv(TempDir dir, MutableTime time, SqliteEventStore store, DataPaths paths)
     {
         _dir = dir;
         Time = time;
         Store = store;
+        Paths = paths;
     }
 
     public MutableTime Time { get; }
     public SqliteEventStore Store { get; }
+    public DataPaths Paths { get; }
 
     public static async Task<UsageEnv> CreateAsync(DateTimeOffset now)
     {
@@ -44,7 +46,7 @@ internal sealed class UsageEnv : IDisposable
         await using (var db = await factory.CreateDbContextAsync())
             await TestDb.MigrateAsync(db);
         var time = new MutableTime(now);
-        return new UsageEnv(dir, time, new SqliteEventStore(factory, new TaskEventHub(), time));
+        return new UsageEnv(dir, time, new SqliteEventStore(factory, new TaskEventHub(), time), paths);
     }
 
     public static DateTimeOffset Utc(int y, int mo, int d, int h = 12) => new(y, mo, d, h, 0, 0, TimeSpan.Zero);

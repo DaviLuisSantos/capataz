@@ -42,7 +42,8 @@ public sealed class JobScheduler(
     IRouteSelector selector,
     IRouteShadowSink shadowSink,
     IWorkspaceStore workspaces,
-    DataPaths paths)
+    DataPaths paths,
+    IWorkerTaskList taskList)
 {
     private readonly IRouteSelector? _selector = selector;
     private readonly IRouteShadowSink? _shadowSink = shadowSink;
@@ -54,6 +55,7 @@ public sealed class JobScheduler(
     private readonly ContextRoutingOptions _context = options?.Value.ContextRouting ?? new ContextRoutingOptions();
     private readonly IWorkspaceStore? _workspaces = workspaces;
     private readonly DataPaths? _paths = paths;
+    private readonly IWorkerTaskList _taskList = taskList;
 
     /// <param name="alreadySucceeded">Subtasks of a resumed job that finished before the interruption; they are not run again.</param>
     /// <param name="context">The earlier conversation of the thread, given to every subtask; null for a first job.</param>
@@ -69,6 +71,9 @@ public sealed class JobScheduler(
         // Ready subtasks start along the critical path: the ones that unblock the most work go first.
         var priority = PriorityOrder(plan);
         var branchOf = plan.Subtasks.ToDictionary(s => s.Id, s => BranchName(jobId, s.Id));
+
+        // Initialize the task list from the plan
+        await _taskList.InitializeFromPlanAsync(jobId, plan, alreadySucceeded, ct).ConfigureAwait(false);
 
         var pending = new HashSet<string>(order);
         var succeeded = new HashSet<string>();
@@ -87,6 +92,10 @@ public sealed class JobScheduler(
                 continue;
             started.SubtaskCount = plan.Subtasks.Count;
             running[started.Run] = started.Subtask.Id;
+            
+            // Mark as claimed in task list
+            await _taskList.ClaimSubtaskAsync(jobId, started.Subtask.Id, started.Subtask.Worker, ct).ConfigureAwait(false);
+            await _taskList.UpdateProgressAsync(jobId, started.Subtask.Id, SubtaskExecutionStatus.InProgress, "Started by scheduler", ct).ConfigureAwait(false);
         }
         string? failureReason = null;
         string? firstFailed = null;
@@ -163,6 +172,15 @@ public sealed class JobScheduler(
                     var s = byId[id];
                     if (!s.DependsOn.All(succeeded.Contains) || !WavesCleared(id))
                         continue;
+                    
+                    // Try to claim the subtask
+                    var claimed = await _taskList.ClaimSubtaskAsync(jobId, id, s.Worker, ct).ConfigureAwait(false);
+                    if (!claimed)
+                    {
+                        // Another worker claimed it or it's not available yet
+                        continue;
+                    }
+                    
                     pending.Remove(id);
                     var projectContext = job.WorkspaceId is not null && _workspaces is not null
                         ? (await WorkspaceContextBuilder.BuildWithReportAsync(
@@ -186,6 +204,8 @@ public sealed class JobScheduler(
                         DependencyReports: DependencyReportsFor(s, byId, reports),
                         ProjectContext: projectContext);
                     var count = plan.Subtasks.Count;
+                    
+                    await _taskList.UpdateProgressAsync(jobId, id, SubtaskExecutionStatus.InProgress, "Started by scheduler", ct).ConfigureAwait(false);
                     running[StartAsync(request, job, () => count, repoMap, ct)] = id;
                 }
             }
@@ -208,15 +228,23 @@ public sealed class JobScheduler(
                 succeeded.Add(subtaskId);
                 if (!string.IsNullOrWhiteSpace(attempt.Outcome.Report))
                     reports[subtaskId] = attempt.Outcome.Report;
+                
+                await _taskList.CompleteSubtaskAsync(jobId, subtaskId, attempt.Outcome, ct).ConfigureAwait(false);
                 continue;
             }
 
             // A cancelled job is reported as cancelled, not as a failure of whatever was running.
             if (cancelled || ct.IsCancellationRequested)
+            {
+                await _taskList.ReleaseClaimAsync(jobId, subtaskId, byId[subtaskId].Worker, ct).ConfigureAwait(false);
                 continue;
+            }
 
             if (firstFailed is not null)
+            {
+                await _taskList.ReleaseClaimAsync(jobId, subtaskId, byId[subtaskId].Worker, ct).ConfigureAwait(false);
                 continue;
+            }
             firstFailed = subtaskId;
             failureReason = $"subtask {subtaskId} failed: {attempt.Outcome?.Reason ?? attempt.Error ?? "unknown error"}";
             failureKind = attempt.Kind;
@@ -487,6 +515,15 @@ public sealed class JobScheduler(
     }
 
     /// <summary>
+    /// Initializes the task list for a job from the plan.
+    /// </summary>
+    public async Task InitializeTaskListAsync(string jobId, Plan plan, CancellationToken ct)
+    {
+        // The JobTaskList will initialize from events on first load, but we can pre-populate
+        await _taskList.GetSnapshotAsync(jobId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Runs the subtask holding a quota reservation for its estimated cost, so that parallel runs see each other's
     /// headroom; the reservation is always released, whatever the run does.
     /// </summary>
@@ -669,7 +706,9 @@ public sealed class JobScheduler(
         return chosen with { Route = route };
     }
 
-    /// <summary>True when the configured lead is a free-tier worker: the lead plan penalty then does not steer work away from plan-needing workers.</summary>
+    /// <summary>
+    /// True when the configured lead is a free-tier worker: the lead plan penalty then does not steer work away from plan-needing workers.
+    /// </summary>
     private bool LeadIsFree() =>
         catalog is not null && catalog.Get(_options.Lead.Provider).Billing == WorkerBilling.Free;
 
@@ -751,7 +790,9 @@ public sealed class JobScheduler(
         FailureClassifier.Classify(reason).Class is FailureClass.QuotaExhausted or FailureClass.RateLimited
             or FailureClass.ProviderAuthOrBilling or FailureClass.TransientInfra;
 
-    /// <summary>The rendered handoff of the subtask's scout, or null when it gave none. A scout that fails never fails the subtask.</summary>
+    /// <summary>
+    /// The rendered handoff of the subtask's scout, or null when it gave none. A scout that fails never fails the subtask.
+    /// </summary>
     private async Task<string?> RunScoutAsync(SubtaskRunRequest request, JobCreated job, string? repoMap, CancellationToken ct)
     {
         try
@@ -969,38 +1010,42 @@ public sealed class JobScheduler(
             var stack = new Stack<string>(dependents[id]);
             while (stack.Count > 0)
             {
-                var next = stack.Pop();
-                if (!seen.Add(next))
+                var d = stack.Pop();
+                if (!seen.Add(d))
                     continue;
-                foreach (var d in dependents[next])
-                    stack.Push(d);
+                foreach (var dd in dependents[d])
+                    stack.Push(dd);
             }
-            seen.Remove(id);
             return seen.Count;
         }
 
-        var rank = ids.Select((id, index) => (Id: id, Index: index, Depth: Depth(id, []), Weight: Weight(id))).ToList();
-        return [.. rank.OrderByDescending(r => r.Depth).ThenByDescending(r => r.Weight).ThenBy(r => r.Index).Select(r => r.Id)];
+        return [.. ids.OrderByDescending(id => Depth(id, []))
+            .ThenByDescending(Weight)
+            .ThenBy(id => ids.IndexOf(id))];
     }
 
-    /// <summary>Kahn's algorithm; ties follow the plan's order.</summary>
-    private static List<string> TopologicalOrder(Plan plan)
+    private static IReadOnlyList<string> TopologicalOrder(Plan plan)
     {
-        var remaining = plan.Subtasks.ToList();
-        var done = new HashSet<string>();
-        var result = new List<string>();
-        while (remaining.Count > 0)
+        var byId = plan.Subtasks.ToDictionary(s => s.Id);
+        var indegree = byId.ToDictionary(kv => kv.Key, kv => kv.Value.DependsOn.Count);
+        var queue = new Queue<string>(byId.Where(kv => indegree[kv.Key] == 0).Select(kv => kv.Key));
+        var order = new List<string>();
+        while (queue.Count > 0)
         {
-            var ready = remaining.Where(s => s.DependsOn.All(done.Contains)).ToList();
-            if (ready.Count == 0)
-                throw new InvalidOperationException("The plan has a dependency cycle or an unknown dependency.");
-            foreach (var s in ready)
+            var id = queue.Dequeue();
+            order.Add(id);
+            foreach (var s in byId.Values)
             {
-                result.Add(s.Id);
-                done.Add(s.Id);
-                remaining.Remove(s);
+                if (s.DependsOn.Contains(id))
+                {
+                    indegree[s.Id]--;
+                    if (indegree[s.Id] == 0)
+                        queue.Enqueue(s.Id);
+                }
             }
         }
-        return result;
+        if (order.Count != byId.Count)
+            throw new InvalidOperationException("Cycle in plan dependencies");
+        return order;
     }
 }

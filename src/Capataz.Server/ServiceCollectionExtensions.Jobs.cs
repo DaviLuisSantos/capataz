@@ -60,6 +60,7 @@ public static partial class ServiceCollectionExtensions
                 logger: sp.GetRequiredService<ILogger<TaskRunner>>(),
                 slots: sp.GetRequiredService<ProcessSlots>());
         });
+        services.AddSingleton<IWorkerTaskList, JobTaskList>();
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
         services.AddSingleton<IRepairEngine>(sp => new RepairEngine(
             workers: sp.GetRequiredService<WorkerRegistry>(),
@@ -104,7 +105,8 @@ public static partial class ServiceCollectionExtensions
             selector: sp.GetRequiredService<IRouteSelector>(),
             shadowSink: sp.GetRequiredService<IRouteShadowSink>(),
             workspaces: sp.GetRequiredService<IWorkspaceStore>(),
-            paths: sp.GetRequiredService<DataPaths>()));
+            paths: sp.GetRequiredService<DataPaths>(),
+            taskList: sp.GetRequiredService<IWorkerTaskList>()));
         // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));
         services.AddSingleton<IJobEscalator, JobEscalator>();

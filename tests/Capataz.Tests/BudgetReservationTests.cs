@@ -239,7 +239,7 @@ public class BudgetReservationTests
             return Ok(request);
         });
         var scheduler = Build.JobScheduler(runner, env.Store, new UnusedRepair(), guard, new StubPolicy(),
-            options: Options.Create(new CapatazOptions()), reservations: reservations);
+            options: Options.Create(new CapatazOptions()), reservations: reservations, paths: env.Paths);
 
         var result = await scheduler.RunAsync("j1", new Plan([S("A", "dsh"), S("B", "dsh")]), Job("dsh"), 60, CancellationToken.None)
             .WaitAsync(TimeSpan.FromSeconds(30));
@@ -265,7 +265,7 @@ public class BudgetReservationTests
             throw new InvalidOperationException("boom");
         });
         var scheduler = Build.JobScheduler(runner, env.Store, new UnusedRepair(), guard, new StubPolicy(),
-            options: Options.Create(new CapatazOptions()), reservations: reservations);
+            options: Options.Create(new CapatazOptions()), reservations: reservations, paths: env.Paths);
 
         var result = await scheduler.RunAsync("j1", new Plan([S("A", "dsh")]), Job("dsh"), 60, CancellationToken.None)
             .WaitAsync(TimeSpan.FromSeconds(30));
@@ -293,7 +293,7 @@ public class BudgetReservationTests
             return Ok(request);
         });
         var scheduler = Build.JobScheduler(runner, env.Store, new UnusedRepair(), guard, new StubPolicy(),
-            options: Options.Create(new CapatazOptions()), reservations: reservations);
+            options: Options.Create(new CapatazOptions()), reservations: reservations, paths: env.Paths);
 
         var run = scheduler.RunAsync("j1", new Plan([S("A", "dsh")]), Job("dsh"), 60, cts.Token);
         await running.Task.WaitAsync(TimeSpan.FromSeconds(30));

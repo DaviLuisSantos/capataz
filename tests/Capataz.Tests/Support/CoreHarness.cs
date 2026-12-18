@@ -83,7 +83,7 @@ public sealed class CoreHarness : IAsyncDisposable
         Policy = Build.ModelPolicy(Store, Microsoft.Extensions.Options.Options.Create(Options), Guard);
         var catalog = Build.WorkerCatalog(_registry, Microsoft.Extensions.Options.Options.Create(Options), null, Guard);
         Scheduler = Build.JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store, Repair, Guard, Policy, catalog,
-            worktrees: Worktrees, options: Microsoft.Extensions.Options.Options.Create(Options));
+            worktrees: Worktrees, options: Microsoft.Extensions.Options.Options.Create(Options), paths: Paths);
         Initializer = new CapatazInitializer(
             _services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Store, Queue, Worktrees, Paths, NullLogger<CapatazInitializer>.Instance);
     }

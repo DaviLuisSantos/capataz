@@ -43,7 +43,8 @@ internal static class Build
         IRouteSelector? selector = null,
         IRouteShadowSink? shadowSink = null,
         IWorkspaceStore? workspaces = null,
-        DataPaths? paths = null) =>
+        DataPaths? paths = null,
+        IWorkerTaskList? taskList = null) =>
         new(
             runner: runner,
             store: store,
@@ -62,7 +63,8 @@ internal static class Build
             selector: selector!,
             shadowSink: shadowSink!,
             workspaces: workspaces!,
-            paths: paths!);
+            paths: paths!,
+            taskList: taskList ?? new JobTaskList(paths!, store));
 
     public static JobRunner JobRunner(
         ILead lead,

@@ -46,6 +46,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         EventTypes.ChangesCommitted, EventTypes.VerifyStarted, EventTypes.VerifyFinished,
         JobEventTypes.IntegrationStarted, JobEventTypes.JobVerifyStarted,
         JobEventTypes.RepairStarted, JobEventTypes.CriticStarted,
+        JobEventTypes.SubtaskClaimed, JobEventTypes.SubtaskProgress, JobEventTypes.SubtaskCompleted, JobEventTypes.SubtaskFailed,
     };
 
     private readonly object _gate = new();
