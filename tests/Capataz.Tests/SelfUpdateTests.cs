@@ -128,6 +128,21 @@ public sealed class SelfUpdateTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_root, "install")));
     }
 
+    [Fact]
+    public async Task Rollback_without_a_previous_version_fails_before_stopping_anything()
+    {
+        var data = Directory.CreateDirectory(Path.Combine(_root, "data")).FullName;
+        var install = Directory.CreateDirectory(Path.Combine(_root, "install")).FullName;
+        var request = new UpdateRequest(install, data, "http://127.0.0.1:1", "stable", null, Rollback: true, false, null);
+
+        var code = await UpdateApplier.RunAsync(request, new ReleaseFeed(new HttpClient()), "1.0.0", CancellationToken.None);
+
+        Assert.Equal(UpdateApplier.Failed, code);
+        var status = File.ReadAllText(Updater.StatusPath(data));
+        Assert.Contains("nada foi alterado", status);
+        Assert.DoesNotContain("stopping", File.ReadAllText(Updater.LogPath(data)));
+    }
+
     private sealed class FakeFeedHandler(string releases, string manifest) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)

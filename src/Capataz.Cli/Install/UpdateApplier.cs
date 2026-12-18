@@ -75,6 +75,13 @@ public static class UpdateApplier
         string? downloadDir = null;
         try
         {
+            // Checked before anything is stopped: a rollback with nothing to go back to must leave the server running.
+            if (r.Rollback && !installer.HasPrevious)
+            {
+                status.Set("failed", "Não há versão anterior para voltar; nada foi alterado.");
+                return Failed;
+            }
+
             if (!r.Rollback && package is null)
             {
                 status.Set("downloading", $"Procurando a release (canal {r.Channel})");
@@ -148,27 +155,33 @@ public static class UpdateApplier
             }
 
             var from = health?.Version ?? currentVersion;
+            var wasRunning = health is not null || hadDesktop;
             InstallResult result;
-            if (r.Rollback)
+            try
             {
-                status.Set("installing", "Voltando a versão anterior");
-                result = installer.Rollback(r.DataDirectory);
+                if (r.Rollback)
+                {
+                    status.Set("installing", "Voltando a versão anterior");
+                    result = installer.Rollback(r.DataDirectory);
+                }
+                else
+                {
+                    status.Set("installing", $"Instalando {Path.GetFileName(package)} em {installDir}");
+                    result = installer.Install(package!, from, r.DataDirectory, newVersion);
+                }
             }
-            else
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                status.Set("installing", $"Instalando {Path.GetFileName(package)} em {installDir}");
-                result = installer.Install(package!, from, r.DataDirectory, newVersion);
+                // The installer undoes its own swap; bring back what was running before the update stopped it.
+                if (wasRunning)
+                    await StartAsync(http, url, installDir, hadDesktop, ct).ConfigureAwait(false);
+                status.Set("failed", $"Falhou ao instalar; a versão anterior continua: {ex.Message}");
+                return Failed;
             }
+            UserEnvironment.SetDisplayVersion(installDir, result.ToVersion);
 
-            var exe = Path.Combine(installDir, OperatingSystem.IsWindows() ? "capataz.exe" : "capataz");
-            var desktopPath = Path.Combine(installDir, DesktopName);
             status.Set("starting", hadDesktop ? "Abrindo o capataz-desktop (ele sobe o servidor)" : "Subindo capataz serve em segundo plano");
-            var started = await ServerBootstrap.EnsureAsync(
-                async c => await TryHealthAsync(http, url, c).ConfigureAwait(false) is not null,
-                _ => Task.FromResult(hadDesktop && File.Exists(desktopPath)
-                    ? ServerBootstrap.StartDetached(desktopPath, ["--tray"], installDir)
-                    : ServerBootstrap.StartDetached(exe, ["serve"], installDir)),
-                StartTimeout, PollInterval, ct).ConfigureAwait(false);
+            var started = await StartAsync(http, url, installDir, hadDesktop, ct).ConfigureAwait(false);
             if (started is ServerStartResult.LaunchFailed or ServerStartResult.TimedOut)
             {
                 status.Set("failed", $"O servidor não respondeu em {url}/health em {StartTimeout.TotalSeconds:0} s (instalado {result.ToVersion}; capataz update --rollback volta).");
@@ -187,7 +200,20 @@ public static class UpdateApplier
         }
     }
 
-    private static string DesktopName => OperatingSystem.IsWindows() ? "capataz-desktop.exe" : "capataz-desktop";
+    /// <summary>Starts the desktop (which starts the server) when it was open, else <c>capataz serve</c>, and waits for /health.</summary>
+    private static Task<ServerStartResult> StartAsync(HttpClient http, string url, string installDir, bool desktop, CancellationToken ct)
+    {
+        var exe = Path.Combine(installDir, OperatingSystem.IsWindows() ? "capataz.exe" : "capataz");
+        var desktopPath = Path.Combine(installDir, DesktopName);
+        return ServerBootstrap.EnsureAsync(
+            async c => await TryHealthAsync(http, url, c).ConfigureAwait(false) is not null,
+            _ => Task.FromResult(desktop && File.Exists(desktopPath)
+                ? ServerBootstrap.StartDetached(desktopPath, ["--tray"], installDir)
+                : ServerBootstrap.StartDetached(exe, ["serve"], installDir)),
+            StartTimeout, PollInterval, ct);
+    }
+
+    private static string DesktopName =>OperatingSystem.IsWindows() ? "capataz-desktop.exe" : "capataz-desktop";
 
     private static string CurrentRid() =>
         (OperatingSystem.IsWindows() ? "win-x64" : OperatingSystem.IsMacOS() ? "osx-" : "linux-")
@@ -234,7 +260,8 @@ public static class UpdateApplier
         }
     }
 
-    private static List<Process> DesktopProcesses(string installDir)
+    /// <summary>The capataz-desktop processes running from <paramref name="installDir"/> (the caller disposes them).</summary>
+    internal static List<Process> DesktopProcesses(string installDir)
     {
         var result = new List<Process>();
         foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(DesktopName)))

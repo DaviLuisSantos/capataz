@@ -40,6 +40,28 @@ public sealed class UserEnvironment : IUserEnvironment
 
     private static string Normalize(string p) => p.Trim().TrimEnd('\\', '/');
 
+    /// <summary>
+    /// Keeps the version shown in "Installed apps" in step with an update, when the Uninstall key that install.ps1 wrote
+    /// is there and points at <paramref name="installDir"/>. Best effort: false when nothing was changed.
+    /// </summary>
+    public static bool SetDisplayVersion(string installDir, string version)
+    {
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(version)) return false;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(UninstallKey, writable: true);
+            if (key?.GetValue("InstallLocation") is not string location
+                || !string.Equals(Normalize(location), Normalize(installDir), StringComparison.OrdinalIgnoreCase))
+                return false;
+            key.SetValue("DisplayVersion", version, RegistryValueKind.String);
+            return true;
+        }
+        catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
+    }
+
     public bool RemoveFromPath(string installDir)
     {
         if (!OperatingSystem.IsWindows()) return false;

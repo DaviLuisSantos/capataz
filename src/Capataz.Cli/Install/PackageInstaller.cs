@@ -19,11 +19,15 @@ public sealed class PackageInstaller(string installDir)
     public const string PreviousFolder = "previous";
     public const string OldMarker = ".old-";
     private const string VersionFile = "version.txt";
+    private const string CreatedFile = "created.txt"; // files the package added; rollback deletes them
     private const string StateFile = "update.json";
 
     private static string ExeName => OperatingSystem.IsWindows() ? "capataz.exe" : "capataz";
 
     public string InstallDir { get; } = installDir;
+
+    /// <summary>True when an earlier install left <c>previous\</c> to go back to.</summary>
+    public bool HasPrevious => File.Exists(Path.Combine(InstallDir, PreviousFolder, VersionFile));
 
     /// <summary>
     /// Installs the package. <paramref name="dataDirectory"/> (optional) receives <c>update.json</c>;
@@ -85,6 +89,7 @@ public sealed class PackageInstaller(string installDir)
                 throw;
             }
 
+            File.WriteAllLines(Path.Combine(previous, CreatedFile), created.Select(c => Path.GetRelativePath(InstallDir, c)));
             File.WriteAllText(Path.Combine(previous, VersionFile), currentVersion);
             if (!string.IsNullOrWhiteSpace(dataDirectory))
                 WriteState(dataDirectory, toVersion, currentVersion);
@@ -113,7 +118,7 @@ public sealed class PackageInstaller(string installDir)
             foreach (var source in Directory.EnumerateFiles(previous, "*", SearchOption.AllDirectories))
             {
                 var rel = Path.GetRelativePath(previous, source);
-                if (rel == VersionFile) continue;
+                if (rel is VersionFile or CreatedFile) continue;
                 var dest = Path.Combine(InstallDir, rel);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 if (File.Exists(dest))
@@ -134,6 +139,11 @@ public sealed class PackageInstaller(string installDir)
             }
             throw;
         }
+
+        var createdList = Path.Combine(previous, CreatedFile);
+        if (File.Exists(createdList))
+            foreach (var rel in File.ReadAllLines(createdList).Where(l => l.Length > 0 && !IsReserved(l)))
+                TryDelete(SafePath(InstallDir, rel));
 
         if (backup is not null)
         {

@@ -51,6 +51,7 @@ public class PackageInstallerTests : IDisposable
 
         Assert.Equal(new InstallResult("2.0.0", "1.0.0"), back);
         Assert.Equal("v1", File.ReadAllText(Path.Combine(install, Exe)));
+        Assert.False(File.Exists(Path.Combine(install, "extra.txt"))); // only the new version had it
         Assert.Equal("antigo", File.ReadAllText(Path.Combine(data, "capataz.db")));
         Assert.False(File.Exists(Path.Combine(data, "capataz.db-wal")));
     }

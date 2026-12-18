@@ -906,10 +906,11 @@ public sealed class CliRunner(
     {
         var name = OperatingSystem.IsWindows() ? "capataz-desktop.exe" : "capataz-desktop";
         var exe = Path.Combine(installDir, name);
-        var running = System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(name));
+        // Only the desktop of this installation: another copy (a checkout build, say) stays open.
+        var running = UpdateApplier.DesktopProcesses(installDir);
         try
         {
-            if (running.Length == 0 || !File.Exists(exe))
+            if (running.Count == 0 || !File.Exists(exe))
                 return;
             ServerBootstrap.StartDetached(exe, ["--quit"], installDir);
             foreach (var p in running)
