@@ -11,10 +11,10 @@ loop cannot hang the task.
 
 Plan, status and backlog (in Portuguese): [`docs/PLANO.md`](docs/PLANO.md).
 
-## Install (beta)
+## Install (0.1.0-beta.1)
 
-Packages are on the [releases page](https://github.com/DaviLuisSantos/capataz/releases), for x64 only. They need no
-.NET installed, only git and one provider (below). While the repository is private, downloading them needs a GitHub login.
+Packages for the **0.1.0-beta.1** beta release are on the [releases page](https://github.com/DaviLuisSantos/capataz/releases), for x64 only. They need no
+.NET installed, only git and one provider (below).
 
 | Platform | Package | What it has |
 |---|---|---|
@@ -104,6 +104,14 @@ passes (2200 passed, 9 skipped, 0 failed), and a real job (`capataz run ... --ch
 - The desktop app is Windows-only; everything else (CLI, server, Web UI) is the same.
 - Repository paths are compared case-insensitively on every OS (`ArmStatistics.RepoKey`), so on Linux two
   repositories whose paths differ only by case share history statistics.
+
+## Contributing & Security
+
+- [Contributing guide](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [Code of conduct](CODE_OF_CONDUCT.md)
+- [Changelog](CHANGELOG.md)
+- [GitHub Issues](https://github.com/DaviLuisSantos/capataz/issues)
 
 ## License
 
