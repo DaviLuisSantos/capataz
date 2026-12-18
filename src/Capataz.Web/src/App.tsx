@@ -12,7 +12,7 @@ import { Rail } from './Rail';
 import { toggleZen, zen } from './shell';
 import { Sidebar, sideOpen } from './Sidebar';
 import { SettingsScreen } from './settings/SettingsScreen';
-import { isSettingsHash, parseSettingsHash, settingsCategory, settingsHash } from './settings/route';
+import { applySettingsHash, currentSettingsHash, isSettingsHash } from './settings/route';
 import './settings/mode.css';
 import { Stats } from './Stats';
 import { TabBar } from './TabBar';
@@ -60,7 +60,7 @@ export function App() {
     else if (projectsOpen.value && workspaceHubId.value === null) history.replaceState(null, '', PROJECTS_HASH);
     else if (settingsOpen.value) {
       // Entering the screen or changing section adds a history entry; a bare or unknown address is normalized.
-      const h = settingsHash(settingsCategory.value);
+      const h = currentSettingsHash();
       if (location.hash === h) return;
       if (isSettingsHash(location.hash)) history.replaceState(null, '', h);
       else history.pushState(null, '', h);
@@ -75,7 +75,7 @@ export function App() {
     // Batched: the address effect must not see a half-applied route and rewrite the hash.
     const onHash = () => batch(() => {
       const hash = location.hash;
-      if (isSettingsHash(hash)) settingsCategory.value = parseSettingsHash(hash);
+      if (isSettingsHash(hash)) applySettingsHash(hash);
       statsOpen.value = hash === STATS_HASH;
       boardOpen.value = hash === BOARD_HASH;
       projectsOpen.value = hash === PROJECTS_HASH;

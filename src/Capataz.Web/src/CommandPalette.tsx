@@ -12,7 +12,20 @@ import { toggleZen, zen } from './shell';
 import { PRESETS } from './theme';
 import type { ThemeId } from './theme';
 import { SETTINGS_CATEGORIES } from './settings/meta';
-import { settingsHash } from './settings/route';
+import { basicHash, basicPage, settingsHash, settingsMode } from './settings/route';
+import type { BasicPageId } from './settings/types';
+
+const BASIC_PAGES: { id: BasicPageId; title: string; words: string }[] = [
+  { id: 'equipe', title: 'Equipe', words: 'planejar executar revisar reparar modelo esforço orçamento' },
+  { id: 'provedores', title: 'Provedores', words: 'claude codex gemini cota conta' },
+  { id: 'geral', title: 'Geral', words: 'aparência tema idioma' },
+];
+
+function openBasic(id: BasicPageId) {
+  openSettings();
+  basicPage.value = id;
+  settingsMode.value = 'basic';
+}
 import type { Tone } from './types';
 import { exportConversation } from './sidebar/SessionRow';
 import { Dot, Icon } from './ui';
@@ -88,9 +101,14 @@ function PaletteModal() {
       search: 'configuracoes config settings provedores orcamento maquina base',
       run: () => { close(); openSettings(); },
     },
+    ...BASIC_PAGES.map((b): PaletteItem => ({
+      id: 'act:settings:basico:' + b.id, group: 'Ações', label: `Configurações: ${b.title}`, meta: basicHash(b.id),
+      search: `configuracoes config settings basico ${b.id} ${b.title} ${b.words}`,
+      run: () => { close(); openBasic(b.id); },
+    })),
     ...SETTINGS_CATEGORIES.map((c): PaletteItem => ({
-      id: 'act:settings:' + c.id, group: 'Ações', label: `Configurações: ${c.title}`, meta: settingsHash(c.id),
-      search: `configuracoes config settings ${c.id} ${c.title} ${c.subtitle}`,
+      id: 'act:settings:' + c.id, group: 'Ações', label: `Configurações: ${c.title} (avançado)`, meta: settingsHash(c.id),
+      search: `configuracoes config settings avancado ${c.id} ${c.title} ${c.subtitle}`,
       run: () => { close(); openSettings(c.id); },
     })),
     {

@@ -15,15 +15,15 @@ import { META as roteamento } from './roteamento';
 import { META as sistema } from './sistema';
 
 export const SETTINGS_CATEGORIES: SettingsCategory[] = [
-  { id: 'geral', title: 'Geral', subtitle: 'Perfil, porta, resposta direta, git e retomada de jobs', icon: 'sun' },
-  { id: 'execucao', title: 'Execução', subtitle: 'Paralelismo, verificação e proteção de arquivos', icon: 'terminal' },
+  { id: 'orquestracao', title: 'Equipe', subtitle: 'Planejamento, crítico revisando diffs, scout, repro e corrida', icon: 'board' },
   { id: 'provedores', title: 'Provedores', subtitle: 'Gemini, OpenRouter, Ollama, OpenCode, Claude, Codex, Dsh, Copilot e Antigravity', icon: 'box' },
-  { id: 'orquestracao', title: 'Agentes', subtitle: 'Planejamento, crítico revisando diffs, scout, repro e corrida', icon: 'spark' },
   { id: 'roteamento', title: 'Roteamento', subtitle: 'Ordem de preferência, advisor, overrides e workers ACP', icon: 'gitMerge' },
   { id: 'orcamento', title: 'Limites e cotas', subtitle: 'Tetos de gasto, limites do Claude, ritmo de cota e fila diferida', icon: 'chart' },
   { id: 'reparo', title: 'Reparo', subtitle: 'Tentativas de reparo, sync de dependências, loop e circuit breaker', icon: 'wrench' },
+  { id: 'execucao', title: 'Execução', subtitle: 'Paralelismo, verificação e proteção de arquivos', icon: 'terminal' },
   { id: 'memoria', title: 'Memória e projetos', subtitle: 'Lições por repositório, instruções vivas e uploads de projeto', icon: 'messageSquare' },
   { id: 'integracoes', title: 'Integrações', subtitle: 'Servidores MCP, webhooks, acesso remoto e telemetria OpenTelemetry', icon: 'globe' },
+  { id: 'geral', title: 'Geral', subtitle: 'Perfil, porta, resposta direta, git e retomada de jobs', icon: 'sun' },
   { id: 'sistema', title: 'Sistema', subtitle: 'Capacidades desta máquina, caminhos de arquivo, atualização e debug', icon: 'flask' },
 ];
 

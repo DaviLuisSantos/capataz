@@ -1,0 +1,200 @@
+// Basic providers page: who is ready and where each one works in the team, plus how to connect the missing ones.
+import type { JSX } from 'preact';
+import { useEffect, useId, useState } from 'preact/hooks';
+import { refreshHeader, usage } from '../store';
+import { Icon } from '../ui';
+import { isLocked } from './logic';
+import {
+  PROVIDERS, keyInfo, liveFields, pendingAwareGet, providerInUse, providerStatus, quotaWindows,
+  type ProviderInfo, type ProviderStatus,
+} from './providers';
+import { QuotaMeters } from './QuotaMeters';
+import { State, setEnabled } from './ProvidersPage';
+import { openAdvanced } from './route';
+import { caps, fieldAt, load, pending, readOnly, readPath, view } from './state';
+import { rolesOf } from './team';
+import type { ProviderId } from './types';
+import './base.css';
+import './BasicProvidersPage.css';
+
+const CONNECTABLE: readonly ProviderId[] = ['gemini', 'openrouter', 'opencode', 'ollama'];
+
+const GAIN: Partial<Record<ProviderId, string>> = {
+  gemini: 'Liga a pesquisa na web antes de planejar.',
+  openrouter: 'Acrescenta outros modelos à equipe.',
+  opencode: 'Traz modelos gratuitos para tarefas simples. Usa a chave do OpenRouter.',
+  ollama: 'Roda modelos na sua máquina.',
+};
+
+const DEFAULT_VARIABLE: Partial<Record<ProviderId, string>> = {
+  gemini: 'GEMINI_API_KEY',
+  openrouter: 'OPENROUTER_API_KEY',
+  opencode: 'OPENROUTER_API_KEY',
+};
+
+const ACCOUNT: Partial<Record<ProviderId, string>> = {
+  gemini: 'Gemini',
+  openrouter: 'OpenRouter',
+  opencode: 'OpenRouter',
+};
+
+function modelList(value: unknown): string[] {
+  if (typeof value === 'string') return value.trim() ? [value.trim()] : [];
+  if (!Array.isArray(value)) return [];
+  return value.filter((m): m is string => typeof m === 'string' && m.trim() !== '');
+}
+
+/** What the provider would report if it were switched on, so the page can say what is missing before it is. */
+function statusIfOn(p: ProviderInfo): ProviderStatus {
+  const get = pendingAwareGet(readPath, pending.value);
+  const fields = liveFields(view.value?.fields ?? [], pending.value);
+  return providerStatus(p.id, (path) => (path === p.enabledPath ? true : get(path)), caps.value, fields);
+}
+
+function ProviderCard({ provider }: { provider: ProviderInfo }) {
+  const get = pendingAwareGet(readPath, pending.value);
+  const fields = liveFields(view.value?.fields ?? [], pending.value);
+  const status = providerStatus(provider.id, get, caps.value, fields);
+  const models = provider.modelPath ? modelList(get(provider.modelPath)) : [];
+  const hasQuota = quotaWindows(provider.usageId, usage.value ?? []).length > 0;
+  const roles = rolesOf({ fields: view.value?.fields ?? [], get, caps: caps.value }, provider.id);
+
+  return (
+    <section class="set-card" aria-label={provider.name}>
+      <div class="set-bprov-card-head">
+        <h3 class="set-card-title">
+          <span class="set-bprov-name">
+            {provider.name}
+            <span class="set-bprov-kind">{provider.kind}</span>
+            <State status={status} />
+          </span>
+        </h3>
+        <button type="button" class="icon-btn set-bprov-open" aria-label={`Opções de ${provider.name} no modo Avançado`}
+          title="Abrir no modo Avançado" onClick={() => openAdvanced('provedores')}>
+          <Icon name="chevron" size={14} />
+        </button>
+      </div>
+      {models.length > 0 && (
+        <div class="set-row">
+          <div class="set-row-text"><span>Modelos</span></div>
+          <div class="set-row-control">
+            <span class="set-bprov-models">{models.map((m) => <span key={m}>{m}</span>)}</span>
+          </div>
+        </div>
+      )}
+      {hasQuota && (
+        <div class="set-row">
+          <div class="set-row-text"><span>Cota</span></div>
+          <div class="set-row-control"><QuotaMeters provider={provider} /></div>
+        </div>
+      )}
+      <div class="set-row">
+        <div class="set-row-text"><span>Na equipe</span></div>
+        <div class="set-row-control">
+          <span>{roles.length > 0 ? roles.join(', ') : 'Fora da equipe'}</span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function steps(p: ProviderInfo): string[] {
+  if (p.id === 'ollama') {
+    return ['Instale o Ollama e deixe-o aberto.', 'Baixe ao menos um modelo.', 'Clique em Verificar de novo.'];
+  }
+  const get = pendingAwareGet(readPath, pending.value);
+  const key = keyInfo(p.id, get, liveFields(view.value?.fields ?? [], pending.value));
+  const variable = key?.variable || DEFAULT_VARIABLE[p.id] || 'a variável da chave';
+  const out = [
+    `Crie uma chave de API na conta do ${ACCOUNT[p.id] ?? p.name}.`,
+    `Defina a variável de ambiente ${variable}.`,
+    'Reinicie o Capataz.',
+  ];
+  if (p.id === 'opencode' && caps.value?.openCodeFound === false) out.unshift('Instale o OpenCode.');
+  return out;
+}
+
+function ConnectRow({ provider, open, onToggle }: { provider: ProviderInfo; open: boolean; onToggle: () => void }) {
+  const bodyId = useId();
+  const get = pendingAwareGet(readPath, pending.value);
+  const on = provider.enabledPath ? get(provider.enabledPath) === true : false;
+  const hypothetical = statusIfOn(provider);
+  const pendingIssue = hypothetical.tone === 'warn';
+  const f = provider.enabledPath ? fieldAt(provider.enabledPath) : undefined;
+  const locked = readOnly.value || (f !== undefined && isLocked(f));
+  const shown: ProviderStatus = pendingIssue ? hypothetical : { tone: 'off', text: on ? 'Ligado' : 'Desligado' };
+
+  return (
+    <div class="set-row set-bprov-connect">
+      <div class="set-row-text">
+        <span>{provider.name}</span>
+        {GAIN[provider.id] && <p>{GAIN[provider.id]}</p>}
+        {open && (
+          <ol id={bodyId} class="set-bprov-steps" aria-label={`Como conectar ${provider.name}`}>
+            {steps(provider).map((s) => <li key={s}>{s}</li>)}
+          </ol>
+        )}
+      </div>
+      <div class="set-row-control set-bprov-actions">
+        <State status={shown} />
+        {pendingIssue
+          ? (
+            <>
+              <button type="button" class="btn" aria-expanded={open} aria-controls={open ? bodyId : undefined}
+                aria-label={`Como conectar o ${provider.name}`} onClick={onToggle}>Como conectar</button>
+              <button type="button" class="btn" onClick={() => { void load(); }}>Verificar de novo</button>
+            </>
+          )
+          : provider.enabledPath && (
+            <button type="button" class="btn" disabled={locked} aria-label={`Ligar ${provider.name}`}
+              onClick={() => setEnabled(provider.enabledPath!, true)}>Ligar</button>
+          )}
+      </div>
+    </div>
+  );
+}
+
+export function BasicProvidersPage(): JSX.Element {
+  const [openIds, setOpenIds] = useState<ReadonlySet<ProviderId>>(new Set());
+  useEffect(() => { refreshHeader(); }, []);
+
+  const get = pendingAwareGet(readPath, pending.value);
+  const fields = liveFields(view.value?.fields ?? [], pending.value);
+  const ready = PROVIDERS.filter((p) =>
+    providerInUse(p.id, get, fields) && providerStatus(p.id, get, caps.value, fields).tone === 'ok');
+  const readyIds = new Set(ready.map((p) => p.id));
+  const connect = PROVIDERS.filter((p) => CONNECTABLE.includes(p.id) && !readyIds.has(p.id));
+  const others = PROVIDERS.filter((p) => !readyIds.has(p.id) && !CONNECTABLE.includes(p.id));
+
+  const toggle = (id: ProviderId) => setOpenIds((ids) => {
+    const next = new Set(ids);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+
+  return (
+    <div class="set-bprov-page">
+      <header class="set-head">
+        <h1>Provedores</h1>
+        <p>Quem está pronto e onde trabalha na equipe.</p>
+      </header>
+      {ready.map((p) => <ProviderCard key={p.id} provider={p} />)}
+      {connect.length > 0 && (
+        <section class="set-card" aria-label="Conectar mais">
+          <h3 class="set-card-title">Conectar mais</h3>
+          {connect.map((p) => (
+            <ConnectRow key={p.id} provider={p} open={openIds.has(p.id)} onToggle={() => toggle(p.id)} />
+          ))}
+        </section>
+      )}
+      {others.length > 0 && (
+        <p class="set-bprov-others">
+          Outros: {others.map((p) => p.name).join(', ')}.{' '}
+          <button type="button" class="set-bprov-link" onClick={() => openAdvanced('provedores')}>
+            Ver no modo Avançado
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}

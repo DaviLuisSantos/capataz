@@ -1,5 +1,5 @@
 import { batch, computed, effect, signal } from '@preact/signals';
-import { isSettingsHash, parseSettingsHash, settingsCategory } from './settings/route';
+import { applySettingsHash, isSettingsHash, openAdvanced, savedMode, settingsMode } from './settings/route';
 import type { SettingsCategoryId } from './settings/types';
 import { appearanceVars, readAppearance } from './theme';
 import type { Appearance } from './theme';
@@ -48,7 +48,7 @@ export const projectsOpen = signal(location.hash === PROJECTS_HASH);
 export const SETTINGS_HASH = '#/config';
 /** The settings screen is shown instead of the sessions. */
 export const settingsOpen = signal(isSettingsHash(location.hash));
-if (settingsOpen.value) settingsCategory.value = parseSettingsHash(location.hash);
+if (settingsOpen.value) applySettingsHash(location.hash);
 export { workspaceHubId, WORKSPACE_HASH_PREFIX } from './workspaces';
 export const paletteOpen = signal(false);
 export const activeDiff = signal<{ key: string; id: string; file?: string } | null>(null);
@@ -120,7 +120,8 @@ export function openBoard() {
 
 export function openSettings(category?: SettingsCategoryId) {
   batch(() => {
-    if (category) settingsCategory.value = category;
+    if (category) openAdvanced(category);
+    else settingsMode.value = savedMode();
     statsOpen.value = false;
     boardOpen.value = false;
     settingsOpen.value = true;

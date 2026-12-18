@@ -8,6 +8,9 @@ import {
 } from '../SettingsControls';
 import { closeSettings, refreshHeader } from '../store';
 import { AppearanceCard } from './AppearanceCard';
+import { BasicGeneralPage } from './BasicGeneralPage';
+import { BasicProvidersPage } from './BasicProvidersPage';
+import { TeamPage } from './TeamPage';
 import { Notices } from './Notices';
 import { ProvidersPage } from './ProvidersPage';
 import { SaveBar } from './SaveBar';
@@ -18,11 +21,11 @@ import { UsageIconsCard } from './UsageIconsCard';
 import { UsageMetersEditor } from './UsageMetersEditor';
 import { groupFields, isModified, searchFields } from './logic';
 import { SETTINGS_CATEGORIES, metaFor } from './meta';
-import { settingsCategory } from './route';
+import { basicPage, settingsCategory, settingsMode } from './route';
 import {
   editorContext, fieldAt, fieldErrors, filterMode, items, load, message, pending, query, readPath, view,
 } from './state';
-import type { FieldItem, SettingsCategoryId, StructuredEditorId } from './types';
+import type { BasicPageId, FieldItem, SettingsCategoryId, StructuredEditorId } from './types';
 import './base.css';
 
 interface StructuredCard {
@@ -105,6 +108,14 @@ function CategoryPage({ id }: { id: SettingsCategoryId }) {
         .map((card) => <EditorCard key={card.id} card={card} />)}
     </>
   );
+}
+
+function BasicPage({ id }: { id: BasicPageId }) {
+  switch (id) {
+    case 'equipe': return <TeamPage />;
+    case 'provedores': return <BasicProvidersPage />;
+    case 'geral': return <BasicGeneralPage />;
+  }
 }
 
 function results(): { rows: FieldItem[]; editors: StructuredCard[] } {
@@ -204,6 +215,8 @@ export function SettingsScreen(): JSX.Element {
   const seenErrors = useRef(fieldErrors.peek());
   const cancelReveal = useRef<(() => void) | null>(null);
   const category = settingsCategory.value;
+  const mode = settingsMode.value;
+  const page = basicPage.value;
   const browsing = query.value.trim() === '' && filterMode.value === 'all';
 
   useEffect(() => {
@@ -214,7 +227,7 @@ export function SettingsScreen(): JSX.Element {
 
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
-  }, [category, browsing]);
+  }, [category, mode, page, browsing]);
 
   // Only a new refusal moves the page: editing a refused field just removes its error.
   useSignalEffect(() => {
@@ -235,12 +248,14 @@ export function SettingsScreen(): JSX.Element {
   if (!view.value) {
     content = (
       <>
-        {browsing && category === 'geral' && <AppearanceCard />}
+        {browsing && mode === 'advanced' && category === 'geral' && <AppearanceCard />}
         {message.value?.tone !== 'error' && <p class="muted" role="status">Carregando…</p>}
       </>
     );
   } else if (!browsing) {
     content = <Results />;
+  } else if (mode === 'basic') {
+    content = <BasicPage id={page} />;
   } else {
     content = <CategoryPage key={category} id={category} />;
   }
@@ -249,7 +264,7 @@ export function SettingsScreen(): JSX.Element {
     <main class="set-shell" aria-label="Configurações">
       <SettingsNav onBack={closeSettings} />
       <div ref={scroller} class="set-main">
-        <div class="set-page">
+        <div class={`set-page${mode === 'basic' && browsing && page === 'equipe' ? ' wide' : ''}`}>
           <Notices />
           {content}
         </div>

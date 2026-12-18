@@ -3,6 +3,9 @@ import type { ConfigField } from '../types';
 export type SettingsCategoryId = 'geral' | 'execucao' | 'provedores' | 'orquestracao' | 'roteamento'
   | 'orcamento' | 'reparo' | 'memoria' | 'integracoes' | 'sistema';
 
+export type SettingsMode = 'basic' | 'advanced';
+export type BasicPageId = 'equipe' | 'provedores' | 'geral';
+
 export type SettingTier = 'essential' | 'advanced' | 'expert';
 
 export type ControlKind =

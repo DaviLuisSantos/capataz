@@ -17,7 +17,7 @@ import { META as provedores } from './meta/provedores';
 import { META as reparo } from './meta/reparo';
 import { META as roteamento } from './meta/roteamento';
 import { META as sistema } from './meta/sistema';
-import { settingsCategory, settingsHash } from './route';
+import { currentSettingsHash, openAdvanced } from './route';
 import type { ApplyPhase, FieldItem, FilterMode, PendingChange } from './types';
 
 const FORBIDDEN_TEXT = 'Escrita liberada só no computador onde o servidor roda (acesso remoto é somente leitura).';
@@ -166,7 +166,7 @@ function fail(e: unknown): void {
     fieldErrors.value = errors;
     const first = Object.keys(errors)[0];
     if (first !== undefined) {
-      settingsCategory.value = metaFor(fieldAt(first) ?? { path: first, type: 'string', origin: 'machine' }).category;
+      openAdvanced(metaFor(fieldAt(first) ?? { path: first, type: 'string', origin: 'machine' }).category);
       query.value = '';
     }
   }
@@ -287,7 +287,7 @@ export async function applyNow(force: boolean): Promise<void> {
     const port = view.value ? nextPort(view.value, running) : null;
     if (port !== null) {
       // The new server answers on another origin, so there is nothing to poll from this page.
-      const newUrl = `${location.protocol}//${location.hostname}:${port}/${settingsHash(settingsCategory.value)}`;
+      const newUrl = `${location.protocol}//${location.hostname}:${port}/${currentSettingsHash()}`;
       apply.value = { phase, runningJobs: r.runningJobs, newUrl };
       return;
     }

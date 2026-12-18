@@ -6,6 +6,9 @@
 }
 
 .set-nav-top { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.set-nav-mode { min-width: 0; }
+.set-nav-mode .cfg-seg { display: flex; width: 100%; }
+.set-nav-mode .cfg-seg-btn { flex: 1; }
 .set-nav-back {
   align-self: flex-start; padding: 6px 8px; border: none; border-radius: var(--r-sm);
   background: none; font-size: calc(var(--k, 1) * 13px); color: var(--i3);

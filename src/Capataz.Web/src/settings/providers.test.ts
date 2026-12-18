@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ConfigField, MachineCapabilities, UsageEntry } from '../types';
 import {
   PROVIDERS, keyInfo, listedProviders, liveFields, modelLabel, pendingAwareGet, providerEnabled, providerOfPath,
-  providerStatus, quotaUsed, usageEntriesFor,
+  providerStatus, quotaUsed, quotaWindows, usageEntriesFor,
 } from './providers';
 import type { PendingChange, ProviderId } from './types';
 
@@ -127,6 +127,21 @@ describe('providerStatus', () => {
     expect(status('opencode', on, caps({ openCodeFound: false }))).toEqual({ tone: 'warn', text: 'Não instalado' });
     expect(status('opencode', on)).toEqual({ tone: 'ok', text: 'Pronto' });
     expect(status('opencode', on, null)).toEqual({ tone: 'ok', text: 'Ligado' });
+  });
+
+  it('warns when OpenCode has no OpenRouter key and Claude/Codex are not installed', () => {
+    const on = { 'OpenCode.Enabled': true };
+    expect(status('opencode', on, caps({ openRouterKey: false })))
+      .toEqual({ tone: 'warn', text: 'Falta a chave OPENROUTER_API_KEY' });
+    expect(status('claude', {}, caps({ claudeFound: false }))).toEqual({ tone: 'warn', text: 'Não instalado' });
+    expect(status('codex', {}, caps({ codexFound: false }))).toEqual({ tone: 'warn', text: 'Não instalado' });
+    expect(status('claude', {}, caps({ claudeFound: true })).text).toBe('Pronto');
+  });
+
+  it('lists a bar per quota window', () => {
+    const entry = { id: 'claude', windows: [{ label: '5 h', usedPercent: 41.6 }, { label: '7 d', usedPercent: 130 }] } as UsageEntry;
+    expect(quotaWindows('claude', [entry])).toEqual([{ label: '5 h', percent: 42 }, { label: '7 d', percent: 100 }]);
+    expect(quotaWindows(null, [entry])).toEqual([]);
   });
 
   it('reports dsh by whether it was found', () => {

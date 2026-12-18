@@ -136,7 +136,14 @@ export function providerStatus(
       return caps.ollamaUp ? ready : { tone: 'warn', text: 'Não está respondendo' };
     case 'opencode':
       if (!caps) return on;
-      return caps.openCodeFound ? ready : notInstalled;
+      if (!caps.openCodeFound) return notInstalled;
+      return caps.openRouterKey === false ? { tone: 'warn', text: 'Falta a chave OPENROUTER_API_KEY' } : ready;
+    case 'claude':
+      if (caps?.claudeFound === false) return notInstalled;
+      return caps?.claudeFound ? ready : on;
+    case 'codex':
+      if (caps?.codexFound === false) return notInstalled;
+      return caps?.codexFound ? ready : on;
     case 'dsh':
       if (!caps) return on;
       if (!caps.dshPath) return notInstalled;
@@ -209,6 +216,14 @@ export function modelLabel(value: unknown): string {
 export function usageEntriesFor(usageId: string | null, entries: UsageEntry[]): UsageEntry[] {
   if (!usageId) return [];
   return entries.filter((e) => !e.statsOnly && (e.id === usageId || (usageId === 'agy' && e.id.startsWith('agy-'))));
+}
+
+/** One entry per quota window of the provider's meters, percent rounded and clamped to 0-100. */
+export function quotaWindows(usageId: string | null, entries: UsageEntry[]): { label: string; percent: number }[] {
+  return usageEntriesFor(usageId, entries)
+    .flatMap((e) => e.windows)
+    .filter((w) => Number.isFinite(w.usedPercent))
+    .map((w) => ({ label: w.label, percent: Math.min(100, Math.max(0, Math.round(w.usedPercent))) }));
 }
 
 /** Percent used of the tightest quota window of these entries, or null when there is nothing to show. */

@@ -1,0 +1,10 @@
+.set-quota-meters { display: flex; flex-direction: column; gap: 6px; }
+.set-quota-row {
+  display: grid; grid-template-columns: minmax(70px, auto) 1fr 40px; align-items: center; gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.set-quota-label { color: var(--i3); white-space: nowrap; }
+.set-quota-bar { display: block; height: 4px; overflow: hidden; border-radius: 999px; background: var(--ln); }
+.set-quota-bar > span { display: block; height: 100%; background: var(--run); }
+.set-quota-row.high .set-quota-bar > span { background: var(--vezt); }
+.set-quota-pct { text-align: right; }

@@ -18,7 +18,7 @@ import type { ProviderId } from './types';
 import './base.css';
 import './ProvidersPage.css';
 
-function setEnabled(path: string, next: boolean): void {
+export function setEnabled(path: string, next: boolean): void {
   // The workers catalog may have staged this worker as a whole entry: the switch edits that entry.
   const parent = path.slice(0, path.lastIndexOf('.'));
   const whole = pending.value[parent];
@@ -49,7 +49,7 @@ function ProviderSwitch({ provider, on }: { provider: ProviderInfo; on: boolean 
   );
 }
 
-function State({ status }: { status: ProviderStatus }) {
+export function State({ status }: { status: ProviderStatus }) {
   return (
     <span class={`set-prov-state ${status.tone}`}>
       <span class={`set-dot ${status.tone}`} aria-hidden="true" />

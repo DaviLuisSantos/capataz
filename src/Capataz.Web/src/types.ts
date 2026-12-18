@@ -542,6 +542,9 @@ export interface MachineCapabilities {
   openRouterKey: boolean;
   agyPath?: string | null;
   dshPath?: string | null;
+  claudeFound?: boolean;
+  codexFound?: boolean;
+  geminiKey?: boolean;
   notes: Record<string, string>;
 }
 
