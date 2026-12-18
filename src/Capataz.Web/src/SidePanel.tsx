@@ -34,11 +34,12 @@ export function SidePanel({ k, thread, workspaceId }: Props) {
   const state = panels.value[k];
   if (!state) return null;
   const jobId = state.jobId ?? thread?.jobs.at(-1)?.id;
+  const job = jobId ? jobData.value[jobId]?.j : undefined;
   const tabs = panelTabs({
     hasDiff: !!lastDelivered(thread),
     hasJob: !!thread?.jobs.length,
     hasWorkspace: !!workspaceId || !!sessionFolder(k),
-    subtasks: jobId ? jobData.value[jobId]?.j?.subtasks.length ?? 0 : 0,
+    subtasks: job ? Math.max(job.subtasks.length, job.plan?.subtasks.length ?? 0) : 0,
     hasDoc: !!docs.value[k],
   });
   if (!tabs.length) return null;

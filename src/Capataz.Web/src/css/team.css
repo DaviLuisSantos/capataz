@@ -1,0 +1,80 @@
+/* ---------- aba Equipe do painel lateral ---------- */
+.team-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.team-sec { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.team-sec > h3 { margin: 0; font-size: calc(var(--k, 1) * 13px); font-weight: 600; color: var(--ink); }
+.team-desc { margin: 0; font-size: calc(var(--k, 1) * 11.5px); color: var(--i3); line-height: 1.35; }
+
+/* ---------- resumo ---------- */
+.team-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.team-stat { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 8px 10px; background: var(--g1); border: 1px solid var(--ln); border-radius: var(--r-sm); }
+.team-stat-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.team-stat-label { font-size: calc(var(--k, 1) * 11px); color: var(--i3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-stat-val { font-size: calc(var(--k, 1) * 15px); font-weight: 600; color: var(--ink); line-height: 1.2; }
+.team-stat-sub { font-size: calc(var(--k, 1) * 11px); color: var(--i2); }
+
+.team-ring { flex: none; width: 34px; height: 34px; transform: rotate(-90deg); }
+.team-ring-bg { fill: none; stroke: var(--ln); stroke-width: 3.5; }
+.team-ring-fg { fill: none; stroke: var(--ok); stroke-width: 3.5; stroke-linecap: round; transition: stroke-dasharray .2s ease; }
+
+.team-seg { display: flex; gap: 2px; height: 6px; width: 100%; border-radius: var(--r-sm); overflow: hidden; }
+.team-seg > span { flex: 1; min-width: 2px; background: var(--fio); }
+.team-seg > span.s-done { background: var(--ok); }
+.team-seg > span.s-run { background: var(--run); }
+.team-seg > span.s-bad { background: var(--bad); }
+.team-seg > span.s-skip { background: var(--ln); }
+.team-seg > span.s-wait { background: var(--fio); }
+
+/* ---------- grafo de dependências ---------- */
+.team-graph-scroll { width: 100%; max-width: 100%; overflow-x: auto; overflow-y: hidden; border: 1px solid var(--ln); border-radius: var(--r-sm); background: var(--g1); }
+.team-graph-canvas { position: relative; }
+.team-graph-svg { position: absolute; inset: 0; pointer-events: none; }
+.team-edge { fill: none; stroke: var(--fio); stroke-width: 1.5; transition: opacity .15s, stroke .15s; }
+.team-edge.is-lit { stroke: var(--run); stroke-width: 2; }
+.team-edge.is-dim { opacity: .2; }
+
+.team-node { position: absolute; display: flex; flex-direction: column; justify-content: space-between; gap: 2px; padding: 6px 8px; text-align: left; background: var(--g0); border: 1px solid var(--ln); border-left: 3px solid var(--fio); border-radius: var(--r-sm); font-size: calc(var(--k, 1) * 11px); cursor: pointer; transition: opacity .15s, border-color .15s; overflow: hidden; }
+.team-node:hover { background: var(--g2); }
+.team-node.b-done { border-left-color: var(--ok); }
+.team-node.b-run { border-left-color: var(--run); }
+.team-node.b-bad { border-left-color: var(--bad); }
+.team-node.b-skip { border-left-color: var(--ln); opacity: .75; }
+.team-node.is-dim { opacity: .28; }
+.team-node.is-pinned { border-color: var(--run); box-shadow: 0 0 0 1px var(--run); }
+
+.team-node-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: calc(var(--k, 1) * 10px); color: var(--i3); }
+.team-node-title { font-weight: 600; color: var(--ink); line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.team-node-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: calc(var(--k, 1) * 10px); color: var(--i3); white-space: nowrap; overflow: hidden; }
+.team-node-foot > span { overflow: hidden; text-overflow: ellipsis; }
+
+.team-detail { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; background: var(--g1); border: 1px solid var(--ln); border-radius: var(--r-sm); font-size: calc(var(--k, 1) * 12px); }
+.team-detail-head { display: flex; align-items: baseline; gap: 6px; font-weight: 600; overflow-wrap: anywhere; }
+.team-detail-meta { font-size: calc(var(--k, 1) * 11px); color: var(--i2); }
+.team-detail-rel { display: flex; flex-direction: column; gap: 2px; font-size: calc(var(--k, 1) * 11.5px); color: var(--i2); }
+
+/* ---------- executores ---------- */
+.team-workers { display: flex; flex-direction: column; gap: 6px; }
+.team-worker { border: 1px solid var(--ln); border-radius: var(--r-sm); background: var(--g1); padding: 6px 8px; }
+.team-worker > summary { display: flex; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; font-size: calc(var(--k, 1) * 12px); list-style: none; }
+.team-worker > summary::-webkit-details-marker { display: none; }
+.team-worker-who { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
+.team-worker-model { font-weight: 400; color: var(--i3); font-size: calc(var(--k, 1) * 11px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-worker-meta { display: flex; align-items: center; gap: 6px; flex: none; font-size: calc(var(--k, 1) * 11px); color: var(--i2); }
+.team-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.team-chip { padding: 2px 7px; border-radius: var(--r-sm); border: 1px solid var(--ln); background: var(--g0); font-family: var(--fm); font-size: calc(var(--k, 1) * 11px); color: var(--ink); }
+.team-chip:hover { background: var(--g2); }
+.team-chip.s-done { border-color: var(--ok); color: var(--ok); }
+.team-chip.s-run { border-color: var(--run); color: var(--run); }
+.team-chip.s-bad { border-color: var(--bad); color: var(--bad); }
+.team-chip.s-skip { color: var(--i3); }
+
+/* ---------- progresso geral ---------- */
+.team-progress-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow-y: auto; border: 1px solid var(--ln); border-radius: var(--r-sm); background: var(--g1); padding: 4px; }
+.team-progress-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 6px; width: 100%; padding: 5px 6px; background: none; border: 0; border-radius: var(--r-sm); text-align: left; font-size: calc(var(--k, 1) * 12px); }
+.team-progress-row:hover { background: var(--g2); }
+.team-progress-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-progress-meta { display: flex; align-items: center; gap: 6px; flex: none; font-size: calc(var(--k, 1) * 11px); color: var(--i3); }
+
+/* ---------- revisão do plano ---------- */
+.team-plan { display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--g1); border: 1px solid var(--ln); border-radius: var(--r-sm); }
+.team-plan-steps { font-size: calc(var(--k, 1) * 11.5px); font-weight: 600; color: var(--run); }
+.team-plan-foot { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 2px; background: var(--g0); border-top: 1px solid var(--ln); }
