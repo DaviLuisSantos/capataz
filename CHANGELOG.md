@@ -4,6 +4,10 @@ All notable changes to Capataz will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Windows installer `capataz-<version>-win-x64-setup.exe` (Inno Setup, `scripts/Capataz.iss`), built by `Pack-Capataz.ps1`, attached to each release and listed in `SHA256SUMS`.
+
 ## [0.1.0-beta.3] - 2026-12-18
 
 ### Fixed

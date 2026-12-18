@@ -5,8 +5,10 @@
 .DESCRIPTION
     A versao vem de Directory.Build.props. Os pacotes saem em <ArtifactsDir>\package:
       capataz-<versao>-win-x64.zip      capataz.exe, capataz-desktop.exe (self-contained), Update-Capataz.ps1, LICENSE
+      capataz-<versao>-win-x64-setup.exe instalador (Inno Setup, scripts\Capataz.iss) com os mesmos arquivos do zip
       capataz-<versao>-linux-x64.tar.gz capataz, install.sh, LICENSE (capataz e install.sh com modo 0755; install.sh com LF)
     Publica com -p:CapatazPackage=true: o binario nao grava o caminho do repo e usa o base.json embutido.
+    O setup.exe precisa do Inno Setup 6 (ISCC.exe): sem ele o script avisa e segue, exceto com -Tag (release), que falha.
     Roda no Windows PowerShell 5.1 e no pwsh 7. Nao publica release, nao cria tag.
 
 .PARAMETER Tag
@@ -52,7 +54,8 @@ $license = Join-Path $Repo 'LICENSE'
 $updateScript = Join-Path $Repo 'scripts\Update-Capataz.ps1'
 $installSh = Join-Path $Repo 'scripts\install.sh'
 $installPs1 = Join-Path $Repo 'scripts\install.ps1'
-foreach ($f in $license, $updateScript, $installSh, $installPs1) {
+$issScript = Join-Path $Repo 'scripts\Capataz.iss'
+foreach ($f in $license, $updateScript, $installSh, $installPs1, $issScript) {
     if (-not (Test-Path -LiteralPath $f)) { throw "Arquivo obrigatorio ausente: $f" }
 }
 
@@ -81,6 +84,24 @@ try {
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $p, $n, 'Optimal')
     }
 } finally { $zip.Dispose() }
+
+# --- setup.exe (Inno Setup) -------------------------------------------------
+$setupPath = $null
+$iscc = @((Get-Command ISCC.exe -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }),
+    (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+    (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')) |
+    Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+if ($iscc) {
+    & $iscc '/Q' "/DAppVersion=$Version" "/DSourceDir=$winDir" "/DOutputDir=$Out" $issScript
+    if ($LASTEXITCODE -ne 0) { throw 'ISCC falhou ao gerar o setup.exe.' }
+    $setupPath = Join-Path $Out "capataz-$Version-win-x64-setup.exe"
+    if (-not (Test-Path -LiteralPath $setupPath)) { throw "O ISCC nao gerou $setupPath." }
+} elseif ($Tag) {
+    throw 'Inno Setup 6 (ISCC.exe) nao encontrado; o release precisa do setup.exe.'
+} else {
+    Write-Warning 'Inno Setup 6 (ISCC.exe) nao encontrado: o setup.exe nao foi gerado.'
+}
 
 # --- linux-x64 --------------------------------------------------------------
 $linDir = Join-Path $Stage 'linux-x64'
@@ -171,6 +192,11 @@ foreach ($a in $assetDefs) {
     $hash = (Get-FileHash -LiteralPath $a.Path -Algorithm SHA256).Hash.ToLowerInvariant()
     [void]$sums.Append("$hash  $name`n")
     $assets += [ordered]@{ name = $name; rid = $a.Rid; sha256 = $hash }
+}
+# O setup.exe entra no SHA256SUMS, mas nao no release.json: o updater so le o pacote .zip (rid win-x64).
+if ($setupPath) {
+    $setupHash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    [void]$sums.Append("$setupHash  $([System.IO.Path]::GetFileName($setupPath))`n")
 }
 [System.IO.File]::WriteAllText((Join-Path $Out 'SHA256SUMS'), $sums.ToString(), $utf8)
 
