@@ -4,6 +4,8 @@ All notable changes to Capataz will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.0-beta.2] - 2026-12-18
+
 ### Added
 
 - One-line install: `install.ps1` (Windows: `PATH`, Start menu shortcut, "Installed apps" entry) and `install.sh` (Linux), attached to each release with `SHA256SUMS` and `release.json`.

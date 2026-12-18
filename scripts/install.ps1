@@ -1,5 +1,5 @@
 # Instala o Capataz no Windows (primeira instalacao). Para atualizar depois: capataz update.
-#   irm https://github.com/DaviLuisSantos/capataz/releases/latest/download/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/DaviLuisSantos/capataz/main/scripts/install.ps1 | iex
 # Sem parametros (irm | iex), use as variaveis CAPATAZ_INSTALL_DIR, CAPATAZ_CHANNEL, CAPATAZ_VERSION,
 # CAPATAZ_ZIP_PATH, CAPATAZ_SHA256, CAPATAZ_NO_DESKTOP=1, CAPATAZ_REPO.
 # -NoIntegration: nao mexe em PATH, "Aplicativos instalados" nem atalho (uso em teste).
