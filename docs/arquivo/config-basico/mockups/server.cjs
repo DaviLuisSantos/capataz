@@ -1,6 +1,6 @@
 // Serves the built wwwroot with a simulated, in-memory configuration. Nothing is written to disk.
 const http = require('http'), fs = require('fs'), path = require('path');
-const root = path.resolve(__dirname, '../../src/Capataz.Server/wwwroot');
+const root = path.resolve(__dirname, '../../../../src/Capataz.Server/wwwroot');
 const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'fields.json'), 'utf8'));
 const fields = Array.isArray(raw) ? raw : raw.fields;
 const view = { fields, baseOrigin: 'repo', basePath: 'config/base.json', baseDirty: false, pendingRestart: false,

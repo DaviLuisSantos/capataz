@@ -1,5 +1,5 @@
 # Configurações: modo Básico + Avançado
-Status: concluído e arquivado (commits 546fda6, e737be6, 58d7cd7 e 87e4a36). Mockups em `mockups/`; para vê-los, `node mockups/server.cjs` (porta 5399).
+Status: concluído e arquivado (commits 546fda6, e737be6, 58d7cd7 e 87e4a36). Mockups em `mockups/`; para vê-los, `node docs/arquivo/config-basico/mockups/server.cjs` (porta 5399).
 
 ## Contexto
 - A tela de configurações mostra parâmetros demais. O desenho aprovado (C + A) abre num modo **Básico** (Equipe, Provedores, Geral) e mantém as seções atuais no **Avançado**.
