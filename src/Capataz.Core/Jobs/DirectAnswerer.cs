@@ -435,7 +435,11 @@ public sealed class DirectAnswerer(
         if (result.StepLimitHit)
             return $"{WorkerFailures.MaxSteps}: step limit reached";
         if (result.FailureReason is not null)
-            return $"{WorkerFailures.Denied}: {result.FailureReason}";
+        {
+            return WorkerFailures.IsPermissionDenial(result.FailureReason)
+                ? $"{WorkerFailures.Denied}: {result.FailureReason}"
+                : result.FailureReason;
+        }
         var answered = !string.IsNullOrWhiteSpace(answer);
         if (result.ExitCode != 0)
         {

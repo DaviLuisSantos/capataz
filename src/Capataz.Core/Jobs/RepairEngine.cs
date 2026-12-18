@@ -615,7 +615,10 @@ public sealed class RepairEngine(
             if (work.FailureReason is not null)
             {
                 health?.RecordFailure(workerName, work.FailureReason, route.Model);
-                return new AttemptResult(null, tokens, cost, quota, [], $"{WorkerFailures.Denied}: {work.FailureReason}");
+                var failureReason = WorkerFailures.IsPermissionDenial(work.FailureReason)
+                    ? $"{WorkerFailures.Denied}: {work.FailureReason}"
+                    : work.FailureReason;
+                return new AttemptResult(null, tokens, cost, quota, [], failureReason);
             }
             if (work.ExitCode == 0)
                 health?.RecordSuccess(workerName, route.Model);

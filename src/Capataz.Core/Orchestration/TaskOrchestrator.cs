@@ -323,7 +323,12 @@ public sealed class TaskOrchestrator(
         }
         // The CLI ended its session on a denied permission: whatever it changed is not a result, and silence is not success.
         if (result.FailureReason is not null)
-            return Failed($"{WorkerFailures.Denied}: {result.FailureReason}");
+        {
+            var failureReason = WorkerFailures.IsPermissionDenial(result.FailureReason)
+                ? $"{WorkerFailures.Denied}: {result.FailureReason}"
+                : result.FailureReason;
+            return Failed(failureReason);
+        }
         // Nothing to commit, sync or verify: whatever the worktree holds is discarded with it.
         if (WorkerPrompts.IsReadOnly(state.Prompt))
             return ReadOnlyOutcome(result);

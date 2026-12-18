@@ -606,7 +606,11 @@ public sealed class Scout(
         if (result.StepLimitHit)
             return $"{WorkerFailures.MaxSteps}: step limit reached";
         if (result.FailureReason is not null)
-            return $"{WorkerFailures.Denied}: {result.FailureReason}";
+        {
+            return WorkerFailures.IsPermissionDenial(result.FailureReason)
+                ? $"{WorkerFailures.Denied}: {result.FailureReason}"
+                : result.FailureReason;
+        }
         if (result.ExitCode != 0)
             return $"Worker exited with code {result.ExitCode}.";
         return string.IsNullOrWhiteSpace(result.FinalMessage) ? "Worker finished without an answer." : null;
