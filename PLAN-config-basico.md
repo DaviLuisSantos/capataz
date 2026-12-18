@@ -132,7 +132,7 @@ Páginas, sem props: `settings/TeamPage.tsx` `TeamPage`, `settings/BasicProvider
 ## Ondas
 | Onda | Tarefas | Verificação | Status |
 |---|---|---|---|
-| 1 | T1, T2 → T3, T4, T5 | ver abaixo | pendente |
+| 1 | T1, T2 → T3, T4, T5 | ver abaixo | concluída |
 
 **Verificação da onda 1 (final):**
 1. Em `src/Capataz.Web`: `npm test` e `npm run build` (inclui o typecheck; grava o `wwwroot`). `dotnet test` não é necessário: só a web mudou.
