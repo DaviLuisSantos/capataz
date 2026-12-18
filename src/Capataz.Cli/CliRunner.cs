@@ -937,7 +937,9 @@ public sealed class CliRunner(
             UpdateProgress? progress = null;
             try
             {
-                if (File.Exists(statusPath) && File.GetLastWriteTimeUtc(statusPath) >= requestedAt)
+                // File times are coarser than DateTime.UtcNow: a status written just after the request can carry an
+                // earlier time, so allow 2 s.
+                if (File.Exists(statusPath) && File.GetLastWriteTimeUtc(statusPath) >= requestedAt.AddSeconds(-2))
                     progress = Updater.ReadProgress(dataDirectory);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

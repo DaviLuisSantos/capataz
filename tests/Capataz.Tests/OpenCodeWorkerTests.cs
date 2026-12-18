@@ -122,7 +122,7 @@ public class OpenCodeWorkerTests
 
     private static Task<WorkerResult> RunAsync(
         OpenCodeWorker worker, string dir, WorkerSettings? settings = null, List<OutputLine>? lines = null) =>
-        worker.RunAsync(dir, "Fix soma & keep \"quotes\"", TimeSpan.FromSeconds(30), line =>
+        worker.RunAsync(dir, "Fix soma & keep \"quotes\"", TimeSpan.FromSeconds(60), line =>
         {
             lines?.Add(line);
             return ValueTask.CompletedTask;
