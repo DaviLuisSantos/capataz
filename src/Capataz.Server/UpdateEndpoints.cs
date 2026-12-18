@@ -56,7 +56,9 @@ public static class UpdateEndpoints
         var result = restart.RequestUpdate(whenIdle, () =>
         {
             var started = Updater.Launch(
-                target, paths.Root, out var launchError, serverUrl, requestedChannel, string.IsNullOrWhiteSpace(version) ? null : version, rollback, force);
+                target, paths.Root, out var launchError, serverUrl, requestedChannel, string.IsNullOrWhiteSpace(version) ? null : version, rollback,
+                // Not waiting for the jobs (--now) means interrupting them: without force the updater would cancel.
+                force || !whenIdle);
             if (!started)
                 logger.LogWarning("The update did not start: {Error}", launchError);
             return started;

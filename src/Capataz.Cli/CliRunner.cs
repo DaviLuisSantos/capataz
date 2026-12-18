@@ -953,8 +953,16 @@ public sealed class CliRunner(
                 stderr.WriteLine($"Update failed. See {progress.Log ?? Updater.LogPath(dataDirectory)}.");
                 return 1;
             }
+            if (progress?.Phase == "cancelled")
+            {
+                stderr.WriteLine("Update cancelled; nothing was changed.");
+                return 1;
+            }
 
             var health = await client.TryHealthAsync(ct).ConfigureAwait(false);
+            // "done" without a server answering: the version was already the newest and nothing was started.
+            if (health is null && progress?.Phase == "done")
+                return 0;
             if (health is not null && (downSeen || progress?.Phase == "done"))
             {
                 stdout.WriteLine($"Server updated and running: {health.Version} (pid {health.Pid}) at {client.BaseUri}.");

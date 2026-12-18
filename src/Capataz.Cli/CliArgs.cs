@@ -239,8 +239,8 @@ public sealed class CliArgs
                  [--status] [--repo <path>] [--install-dir <path>]
                                      Update the installed package (latest release of the channel, default beta; the
                                      files are checked against the release SHA-256) or, from a checkout, publish it
-                                     (Windows). By default it waits for the running jobs; --now does not wait,
-                                     --force interrupts them, --wait follows the update and the new /health,
+                                     (Windows). By default it waits for the running jobs; --now does not wait and
+                                     interrupts them (as --force does), --wait follows the update and the new /health,
                                      --status prints the last update, --check only compares the installed version
                                      with the newest release, --version installs that tag, --rollback goes back to
                                      the previous version (and database backup) kept in the install folder

@@ -76,7 +76,7 @@ capataz update --version 0.1.0-beta.1   # pin a version
 capataz update --status           # progress of an update in the background
 ```
 
-Other flags: `--now` (do not wait for the idle server), `--wait` (stay until it finishes), `--force`. The channel is also
+Other flags: `--now` (do not wait for the idle server: running jobs are interrupted and can be resumed), `--wait` (stay until it finishes), `--force`. The channel is also
 the `Update:Channel` setting, and the server checks for a new version every 12 h unless `Update:Check` is `false`
 ([docs/config.md](docs/config.md)); it only tells you (in `capataz status` and the Web UI), it never applies by itself.
 From a source checkout on Windows, `scripts/Update-Capataz.ps1 -FromRelease` just calls `capataz update --wait`.

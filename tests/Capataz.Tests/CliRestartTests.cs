@@ -1,5 +1,6 @@
 using System.Net;
 using Capataz.Cli;
+using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
 
@@ -146,5 +147,21 @@ public class CliRestartTests
 
         Assert.Equal(pending, _out.ToString().Contains(Pending));
         Assert.Equal(pending, _out.ToString().Contains("capataz restart"));
+    }
+
+    [Fact]
+    public async Task Update_wait_stops_when_the_updater_cancels()
+    {
+        using var data = new TempDir();
+        HealthSequence(() => Health(10));
+        _server.Routes["POST admin/update"] = _ =>
+        {
+            File.WriteAllText(Path.Combine(data.Path, "update-status.json"), """{"phase":"cancelled","message":"1 job(s) em andamento"}""");
+            return FakeCapatazHandler.Json(new { status = "updating", runningJobs = 0 });
+        };
+        var runner = new CliRunner(_out, _err, _server) { DataDirectory = data.Path };
+
+        Assert.Equal(1, await runner.RunAsync(["update", "--wait"], CancellationToken.None));
+        Assert.Contains("cancelled", _err.ToString());
     }
 }
