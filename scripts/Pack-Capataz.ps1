@@ -9,10 +9,17 @@
       capataz-<versao>-linux-x64.tar.gz capataz, install.sh, LICENSE (capataz e install.sh com modo 0755; install.sh com LF)
     Publica com -p:CapatazPackage=true: o binario nao grava o caminho do repo e usa o base.json embutido.
     O setup.exe precisa do Inno Setup 6 (ISCC.exe): sem ele o script avisa e segue, exceto com -Tag (release), que falha.
+    Em etapas (-Stage), para assinar os binarios entre elas: Publish (stage), Setup (setup.exe), Package (zip, tar.gz, hashes).
     Roda no Windows PowerShell 5.1 e no pwsh 7. Nao publica release, nao cria tag.
 
 .PARAMETER Tag
     Tag do release (ex.: v0.1.0-beta.1). Se informada, precisa ser igual a "v" + versao do Directory.Build.props.
+
+.PARAMETER Stage
+    All (padrao) = Publish, Setup e Package em ordem.
+    Publish: limpa package e stage; publica win-x64 e linux-x64 em stage\<rid>.
+    Setup: ISCC sobre stage\win-x64 -> package\capataz-<v>-win-x64-setup.exe.
+    Package: zip, tar.gz, install.ps1/install.sh, SHA256SUMS e release.json, sem limpar package (hashes por ultimo, sobre arquivos ja assinados).
 
 .PARAMETER ArtifactsDir
     Pasta de trabalho e de saida (bin/obj tambem ficam nela). Padrao: <repo>\artifacts (ignorada pelo git).
@@ -20,7 +27,9 @@
 [CmdletBinding()]
 param(
     [string]$Tag,
-    [string]$ArtifactsDir
+    [string]$ArtifactsDir,
+    [ValidateSet('All', 'Publish', 'Setup', 'Package')]
+    [string]$Stage = 'All'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,11 +51,20 @@ if ($Tag -and $Tag -ne "v$Version") {
 }
 
 $Out = Join-Path $ArtifactsDir 'package'
-$Stage = Join-Path $ArtifactsDir 'stage'
+$StageDir = Join-Path $ArtifactsDir 'stage'
 $Build = Join-Path $ArtifactsDir 'build'
-foreach ($d in $Out, $Stage) {
-    if (Test-Path $d) { Remove-Item -Recurse -Force $d }
-    New-Item -ItemType Directory -Force $d | Out-Null
+$doPublish = $Stage -in 'All', 'Publish'
+$doSetup = $Stage -in 'All', 'Setup'
+$doPackage = $Stage -in 'All', 'Package'
+$winDir = Join-Path $StageDir 'win-x64'
+$linDir = Join-Path $StageDir 'linux-x64'
+if ($doPublish) {
+    foreach ($d in $Out, $StageDir) {
+        if (Test-Path $d) { Remove-Item -Recurse -Force $d }
+        New-Item -ItemType Directory -Force $d | Out-Null
+    }
+} else {
+    New-Item -ItemType Directory -Force $Out | Out-Null
 }
 
 # Arquivos obrigatorios, checados antes de gastar tempo no publish.
@@ -55,7 +73,11 @@ $updateScript = Join-Path $Repo 'scripts\Update-Capataz.ps1'
 $installSh = Join-Path $Repo 'scripts\install.sh'
 $installPs1 = Join-Path $Repo 'scripts\install.ps1'
 $issScript = Join-Path $Repo 'scripts\Capataz.iss'
-foreach ($f in $license, $updateScript, $installSh, $installPs1, $issScript) {
+$required = @()
+if ($doPublish) { $required += $license, $updateScript }
+if ($doSetup) { $required += $issScript }
+if ($doPackage) { $required += $license, $installSh, $installPs1 }
+foreach ($f in $required) {
     if (-not (Test-Path -LiteralPath $f)) { throw "Arquivo obrigatorio ausente: $f" }
 }
 
@@ -67,15 +89,59 @@ function Invoke-Publish([string]$Project, [string]$Rid, [string]$Dest, [string[]
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish de $Project ($Rid) falhou." }
 }
 
-# --- win-x64 ----------------------------------------------------------------
-$winDir = Join-Path $Stage 'win-x64'
-Invoke-Publish 'Capataz.Server' 'win-x64' $winDir @()
-Invoke-Publish 'Capataz.Desktop' 'win-x64' $winDir @('-p:SelfContained=true')
-Copy-Item -LiteralPath $updateScript -Destination $winDir
-Copy-Item -LiteralPath $license -Destination $winDir
+# --- publish (win-x64 e linux-x64) --------------------------------------------
+if ($doPublish) {
+    Invoke-Publish 'Capataz.Server' 'win-x64' $winDir @()
+    Invoke-Publish 'Capataz.Desktop' 'win-x64' $winDir @('-p:SelfContained=true')
+    Copy-Item -LiteralPath $updateScript -Destination $winDir
+    Copy-Item -LiteralPath $license -Destination $winDir
+
+    Invoke-Publish 'Capataz.Server' 'linux-x64' $linDir @()
+    if (-not (Test-Path -LiteralPath (Join-Path $linDir 'capataz'))) { throw 'Faltou capataz no publish linux-x64.' }
+}
 
 $winFiles = 'capataz.exe', 'capataz-desktop.exe', 'Update-Capataz.ps1', 'LICENSE'
+if ($doSetup -or $doPackage) {
+    $missing = @($winFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $winDir $_)) })
+    if ($missing) { throw "Falta a etapa Publish: $($missing -join ', ') ausente em $winDir. Rode -Stage Publish antes." }
+}
+if ($doPackage -and -not (Test-Path -LiteralPath (Join-Path $linDir 'capataz'))) {
+    throw "Falta a etapa Publish: capataz ausente em $linDir. Rode -Stage Publish antes."
+}
+
+# --- setup.exe (Inno Setup) -------------------------------------------------
+$setupPath = Join-Path $Out "capataz-$Version-win-x64-setup.exe"
+if ($doSetup) {
+    $iscc = @((Get-Command ISCC.exe -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }),
+        (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+        (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')) |
+        Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    if ($iscc) {
+        & $iscc '/Q' "/DAppVersion=$Version" "/DSourceDir=$winDir" "/DOutputDir=$Out" $issScript
+        if ($LASTEXITCODE -ne 0) { throw 'ISCC falhou ao gerar o setup.exe.' }
+        if (-not (Test-Path -LiteralPath $setupPath)) { throw "O ISCC nao gerou $setupPath." }
+    } elseif ($Tag -or $Stage -eq 'Setup') {
+        throw 'Inno Setup 6 (ISCC.exe) nao encontrado; o setup.exe e necessario.'
+    } else {
+        Write-Warning 'Inno Setup 6 (ISCC.exe) nao encontrado: o setup.exe nao foi gerado.'
+    }
+}
+
+if (-not $doPackage) {
+    Write-Host "Etapa $Stage concluida. Versao: $Version"
+    return
+}
+
+if (-not (Test-Path -LiteralPath $setupPath)) {
+    if ($Tag) { throw "Falta o setup.exe ($setupPath): rode a etapa Setup antes de Package." }
+    Write-Warning 'setup.exe ausente: nao entra no SHA256SUMS.'
+    $setupPath = $null
+}
+
+# --- zip win-x64 ------------------------------------------------------------
 $zipPath = Join-Path $Out "capataz-$Version-win-x64.zip"
+if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 $zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create')
 try {
     foreach ($n in $winFiles) {
@@ -85,28 +151,7 @@ try {
     }
 } finally { $zip.Dispose() }
 
-# --- setup.exe (Inno Setup) -------------------------------------------------
-$setupPath = $null
-$iscc = @((Get-Command ISCC.exe -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }),
-    (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
-    (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
-    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')) |
-    Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-if ($iscc) {
-    & $iscc '/Q' "/DAppVersion=$Version" "/DSourceDir=$winDir" "/DOutputDir=$Out" $issScript
-    if ($LASTEXITCODE -ne 0) { throw 'ISCC falhou ao gerar o setup.exe.' }
-    $setupPath = Join-Path $Out "capataz-$Version-win-x64-setup.exe"
-    if (-not (Test-Path -LiteralPath $setupPath)) { throw "O ISCC nao gerou $setupPath." }
-} elseif ($Tag) {
-    throw 'Inno Setup 6 (ISCC.exe) nao encontrado; o release precisa do setup.exe.'
-} else {
-    Write-Warning 'Inno Setup 6 (ISCC.exe) nao encontrado: o setup.exe nao foi gerado.'
-}
-
-# --- linux-x64 --------------------------------------------------------------
-$linDir = Join-Path $Stage 'linux-x64'
-Invoke-Publish 'Capataz.Server' 'linux-x64' $linDir @()
-if (-not (Test-Path -LiteralPath (Join-Path $linDir 'capataz'))) { throw 'Faltou capataz no publish linux-x64.' }
+# --- tar.gz linux-x64 -----------------------------------------------------------
 
 # install.sh sempre com LF (um checkout com CRLF quebraria o shebang).
 $shText = [System.IO.File]::ReadAllText($installSh) -replace "`r`n", "`n" -replace "`r", "`n"

@@ -25,7 +25,17 @@ Packages for the **0.1.0-beta.3** beta release are on the [releases page](https:
 **Windows.** Run the `setup.exe`: it installs into `%LOCALAPPDATA%\Programs\Capataz` (no administrator needed) and sets up the
 `PATH`, the shortcut and the "Installed apps" entry, the same as the one-line install. `capataz update` and `capataz uninstall`
 work on it as usual. For a silent install: `capataz-<version>-win-x64-setup.exe /VERYSILENT /DIR=<folder>`.
-Or, without the installer, extract the zip into `%LOCALAPPDATA%\Programs\Capataz`, then in that folder:
+
+**winget.** From the first final (non-beta) release on, the setup.exe is also available through winget (not published yet):
+
+```powershell
+winget install DaviLuisSantos.Capataz
+```
+
+It installs the same way as the `setup.exe` (same registry key, same folder), so you can update with `winget upgrade` or with
+`capataz update`, whichever you prefer. Removing it with `winget uninstall` keeps your data (jobs, settings, logs).
+
+**Zip.** Without the installer, extract the zip into `%LOCALAPPDATA%\Programs\Capataz`, then in that folder:
 
 ```powershell
 .\capataz.exe doctor
@@ -145,6 +155,13 @@ passes (2200 passed, 9 skipped, 0 failed), and a real job (`capataz run ... --ch
 - The desktop app is Windows-only; everything else (CLI, server, Web UI) is the same.
 - Repository paths are compared case-insensitively on every OS (`ArmStatistics.RepoKey`), so on Linux two
   repositories whose paths differ only by case share history statistics.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+The Windows executables and the installer are meant to be signed this way once the SignPath Foundation approves the
+project; until then the releases are not signed and Windows SmartScreen may warn about an unknown publisher. See the
+[code signing policy](docs/code-signing.md) and the [privacy policy](docs/privacy.md).
 
 ## Contributing & Security
 

@@ -1,0 +1,9 @@
+Privacy
+
+Capataz sends no telemetry by default.
+
+- Version check: every 12 hours Capataz asks GitHub (api.github.com) whether there is a newer version. This happens automatically; to turn it off, set Update:Check=false in the settings.
+- Prompts and code: go only to the model providers (and the claude/codex CLIs) that you configure yourself.
+- OTLP telemetry: exists only if you set Telemetry:Otlp:Endpoint.
+
+Details: docs/privacy.md in the project repository.

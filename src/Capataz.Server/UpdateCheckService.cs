@@ -11,7 +11,7 @@ public sealed class UpdateStatusStore(string current)
     private readonly object _lock = new();
     private string? _latest;
     private DateTimeOffset? _checkedAt;
-    private string _channel = UpdateChannel.Beta;
+    private string _channel = UpdateOptions.DefaultChannelFor(current);
 
     public string Current { get; } = current;
 

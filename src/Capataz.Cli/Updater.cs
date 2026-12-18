@@ -138,10 +138,10 @@ public static class Updater
     /// </summary>
     public static bool Launch(
         UpdateTarget target, string dataDirectory, out string error,
-        string serverUrl = DefaultServerUrl, string channel = UpdateChannel.Beta, string? version = null, bool rollback = false, bool force = false)
+        string serverUrl = DefaultServerUrl, string? channel = null, string? version = null, bool rollback = false, bool force = false)
     {
         if (target.IsPackage)
-            return LaunchPackage(target, dataDirectory, serverUrl, channel, version, rollback, force, out error);
+            return LaunchPackage(target, dataDirectory, serverUrl, channel ?? UpdateOptions.DefaultChannelFor(CurrentVersion.Get()), version, rollback, force, out error);
 
         if (!OperatingSystem.IsWindows())
         {

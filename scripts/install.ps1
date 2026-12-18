@@ -154,9 +154,10 @@ function Set-UninstallEntry([string]$Dir, [string]$Ver) {
     try {
         $key.SetValue('DisplayName', 'Capataz')
         $key.SetValue('DisplayVersion', $Ver)
-        $key.SetValue('Publisher', 'Capataz')
+        $key.SetValue('Publisher', 'Davi Luis')
         $key.SetValue('InstallLocation', $Dir)
         $key.SetValue('UninstallString', "`"$(Join-Path $Dir 'capataz.exe')`" uninstall")
+        $key.SetValue('QuietUninstallString', "`"$(Join-Path $Dir 'capataz.exe')`" uninstall --yes --keep-data")
         $key.SetValue('NoModify', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
         $key.SetValue('NoRepair', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
     } finally { $key.Dispose() }
@@ -231,6 +232,7 @@ try {
         if (-not $NoDesktop) { New-StartMenuShortcut $InstallDir }
     }
 
+    Write-Host 'Privacidade: o Capataz consulta o GitHub a cada 12 h para saber de versoes novas (desligue com Update:Check=false); prompts e codigo so vao aos providers que voce configurar.'
     Write-Host "Capataz $installed instalado. Verificando o ambiente..."
     try { & $exe doctor } catch { Write-Warning "capataz doctor falhou: $($_.Exception.Message)" }
     if (-not $NoIntegration) { Write-Host 'Abra um novo terminal para usar o comando capataz (o PATH foi atualizado).' }

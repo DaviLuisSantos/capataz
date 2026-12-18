@@ -47,6 +47,16 @@ public class UpdateCheckServiceTests
         public IDisposable? OnChange(Action<CapatazOptions, string?> listener) => null;
     }
 
+    [Theory]
+    [InlineData("0.1.0", "stable")]
+    [InlineData("0.1.0-beta.3", "beta")]
+    public void Default_channel_follows_the_version(string version, string expected) =>
+        Assert.Equal(expected, UpdateOptions.DefaultChannelFor(version));
+
+    [Fact]
+    public void Explicit_channel_wins() =>
+        Assert.Equal("stable", new UpdateOptions { Channel = "stable" }.Channel);
+
     [Fact]
     public async Task Check_off_does_not_query_the_feed()
     {

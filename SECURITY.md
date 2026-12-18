@@ -6,8 +6,10 @@ During the public beta, security fixes are provided **only for the latest beta r
 
 | Version | Supported |
 |---|---|
-| `0.1.0-beta.1` (latest beta) | Yes |
+| Latest beta on the [releases page](https://github.com/DaviLuisSantos/capataz/releases) | Yes |
 | Older builds / commits | No |
+
+Release binaries for Windows follow the [code signing policy](docs/code-signing.md); see also the [privacy policy](docs/privacy.md).
 
 ## Reporting a Vulnerability
 

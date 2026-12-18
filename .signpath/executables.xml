@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SignPath artifact configuration "executables": zip with capataz.exe and capataz-desktop.exe at the root.
+     Pass the release version (Directory.Build.props Version) as the "version" parameter. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" />
+  </parameters>
+  <zip-file>
+    <pe-file path="capataz.exe" product-name="Capataz" product-version="${version}">
+      <authenticode-sign/>
+    </pe-file>
+    <pe-file path="capataz-desktop.exe" product-name="Capataz" product-version="${version}">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

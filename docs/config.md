@@ -70,7 +70,7 @@ without quota, with an open circuit or unhealthy are still excluded or demoted w
 
 | Key | Default | Meaning |
 |---|---|---|
-| `Update:Channel` | `beta` | `stable` takes only final releases; `beta` takes every release, pre-releases included. `capataz update --channel` overrides it for one run. |
+| `Update:Channel` | `beta` on a pre-release, `stable` on a final release | `stable` takes only final releases; `beta` takes every release, pre-releases included. `capataz update --channel` overrides it for one run. |
 | `Update:Check` | `true` | The server looks for a newer release at start (after 1 min) and every 12 h. It only reports it (`GET /admin/update/available`, `capataz status`, Web UI); it never applies. |
 
 ## Inspecting the effective configuration

@@ -7,6 +7,14 @@ All notable changes to Capataz will be documented in this file.
 ### Added
 
 - Windows installer `capataz-<version>-win-x64-setup.exe` (Inno Setup, `scripts/Capataz.iss`), built by `Pack-Capataz.ps1`, attached to each release and listed in `SHA256SUMS`.
+- Release workflow prepared to sign `capataz.exe`, `capataz-desktop.exe` and the setup.exe with SignPath (only when the SignPath variables are set), and to generate the winget manifest `DaviLuisSantos.Capataz`, submitted only for final versions. See `docs/code-signing.md` and `docs/privacy.md`.
+- `Pack-Capataz.ps1 -Stage All|Publish|Setup|Package` and `scripts/New-WingetManifest.ps1`.
+- The setup.exe shows a privacy notice and supports silent removal (`QuietUninstallString`, keeps the data).
+
+### Changed
+
+- Executables and installers identify the publisher as `Davi Luis` and the product as `Capataz`.
+- The default update channel follows the installed version: `beta` for a pre-release, `stable` for a final one. A configured `Update:Channel` is kept.
 
 ## [0.1.0-beta.3] - 2026-12-18
 

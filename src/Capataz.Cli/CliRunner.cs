@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Capataz.Client;
+using Capataz.Core;
 using Capataz.Cli.Install;
 using Capataz.Core.Budget;
 using Capataz.Core.Config;
@@ -779,7 +780,7 @@ public sealed class CliRunner(
                 return 2;
             }
             if (!Updater.Launch(
-                    target, dataDirectory, out var launchError, client.BaseUri.ToString().TrimEnd('/'), channel ?? UpdateChannel.Beta,
+                    target, dataDirectory, out var launchError, client.BaseUri.ToString().TrimEnd('/'), channel ?? UpdateOptions.DefaultChannelFor(CurrentVersion.Get()),
                     args.Get("version"), args.Has("rollback"), args.Has("force")))
             {
                 stderr.WriteLine($"Error: {launchError}");
@@ -818,7 +819,7 @@ public sealed class CliRunner(
         if (string.IsNullOrWhiteSpace(installDir) || string.IsNullOrWhiteSpace(dataDir))
             return Usage("update --apply-detached needs --install-dir and --data-dir.");
         var request = new UpdateRequest(
-            installDir, dataDir, args.Get("url") ?? Updater.DefaultServerUrl, args.Get("channel") ?? UpdateChannel.Beta,
+            installDir, dataDir, args.Get("url") ?? Updater.DefaultServerUrl, args.Get("channel") ?? UpdateOptions.DefaultChannelFor(CurrentVersion.Get()),
             args.Get("version"), args.Has("rollback"), args.Has("force"), args.Get("package-file"));
         return await UpdateApplier.RunAsync(request, ct).ConfigureAwait(false);
     }
@@ -827,7 +828,7 @@ public sealed class CliRunner(
     private async Task<int> CheckUpdateAsync(CliArgs args, CapatazClient client, string? channel, CancellationToken ct)
     {
         var current = CurrentVersion.Get();
-        channel ??= (await client.TryUpdateAvailableAsync(ct).ConfigureAwait(false))?.Channel ?? UpdateChannel.Beta;
+        channel ??= (await client.TryUpdateAvailableAsync(ct).ConfigureAwait(false))?.Channel ?? UpdateOptions.DefaultChannelFor(CurrentVersion.Get());
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Capataz-Update");
         var latest = args.Get("version") is { } fixedVersion

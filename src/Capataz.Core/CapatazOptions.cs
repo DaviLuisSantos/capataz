@@ -306,7 +306,19 @@ public sealed class UpdateOptions
     public string? InstallDirectory { get; set; }
 
     /// <summary>Release channel the update check follows: <c>stable</c> (no pre-releases) or <c>beta</c> (all).</summary>
-    public string Channel { get; set; } = "beta";
+    public string Channel { get; set; } = DefaultChannelFor(InstalledVersion());
+
+    /// <summary>The default channel for a version: <c>beta</c> when it is a pre-release (has a <c>-</c>), else <c>stable</c>.</summary>
+    public static string DefaultChannelFor(string version) =>
+        version.Split('+')[0].Contains('-') ? "beta" : "stable";
+
+    private static string InstalledVersion()
+    {
+        var asm = typeof(UpdateOptions).Assembly;
+        return asm.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                   .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion
+               ?? asm.GetName().Version?.ToString() ?? "0.0.0";
+    }
 
     /// <summary>Whether the server looks for a newer release (it never applies one by itself).</summary>
     public bool Check { get; set; } = true;
