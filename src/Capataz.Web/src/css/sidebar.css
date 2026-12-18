@@ -111,10 +111,11 @@
 .ptree-chev { background: none; border: 0; padding: 6px 4px; border-radius: var(--r-sm); display: inline-flex; flex: none; }
 .ptree-chev:hover { background: var(--g3); }
 .ptree-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: var(--py) 10px var(--py) 6px; border-radius: var(--r-sm); text-align: left; color: var(--ink); font-size: calc(var(--k) * 13px); }
-.ptree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ptree-name { flex: 1; min-width: 0; overflow: visible; text-overflow: unset; white-space: normal; font-weight: 600; max-width: 100%; }
 .ptree-pill { flex: none; font-size: calc(var(--k) * 11px); color: var(--i2); border: 1px solid var(--fio); border-radius: var(--r-sm); padding: 1px 6px; }
 .ptree-group-main { color: var(--i3); }
-.ptree-row .side-actions { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); z-index: 2; background: var(--g2); border-radius: var(--r-sm); opacity: 0; pointer-events: none; }
+.ptree-row { position: relative; }
+.ptree-row .side-actions { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); z-index: 2; display: inline-flex; gap: 2px; background: var(--g2); border-radius: var(--r-sm); padding: 2px; opacity: 0; pointer-events: none; transition: opacity .15s; }
 .ptree-row:hover .side-actions, .ptree-row:focus-within .side-actions { opacity: 1; pointer-events: auto; }
 .ptree-body { padding-left: 16px; }
 .ptree-group-body { padding-left: 8px; }

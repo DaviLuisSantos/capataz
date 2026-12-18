@@ -183,7 +183,7 @@ function WorkspaceItem({ ws, searching }: { ws: WorkspaceSummary; searching: boo
 function ProjectItem({ p, searching }: { p: ProjectEntry; searching: boolean }) {
   const savedCollapsed = collapsed.value[p.path];
   const active = activeProject.value === p.path;
-  const open = searching || !(savedCollapsed ?? !(p.threads.length > 0 || active));
+  const open = searching || !(savedCollapsed ?? (p.threads.length > 0 || active));
   const panel = projectPanel.value;
   const shown = panel?.path === p.path ? panel.kind : null;
   const flip = (kind: 'commands' | 'group') => toggleProjectPanel(p.path, kind);
