@@ -357,7 +357,7 @@ public static class ApiExtensions
     public static Task<List<SseFrame>> ReadEventsAsync(this HttpClient client, string id, int? lastEventId = null) =>
         client.ReadSseAsync($"/tasks/{id}/events", lastEventId);
 
-    private static async Task<List<SseFrame>> ReadSseAsync(this HttpClient client, string url, long? lastEventId)
+    private static async Task<List<SseFrame>> ReadSseAsync(this HttpClient client, string url, long? lastEventId, Action? onConnected = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (lastEventId is { } last)
@@ -366,6 +366,7 @@ public static class ApiExtensions
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         response.EnsureSuccessStatusCode();
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+        onConnected?.Invoke();
 
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cts.Token));
         var frames = new List<SseFrame>();
@@ -416,8 +417,8 @@ public static class ApiExtensions
         client.WaitForJobAsync(id, j => j.IsTerminal);
 
     /// <summary>Reads the job's SSE stream until the server closes it.</summary>
-    public static Task<List<SseFrame>> ReadJobEventsAsync(this HttpClient client, string id, long? lastEventId = null) =>
-        client.ReadSseAsync($"/jobs/{id}/events", lastEventId);
+    public static Task<List<SseFrame>> ReadJobEventsAsync(this HttpClient client, string id, long? lastEventId = null, Action? onConnected = null) =>
+        client.ReadSseAsync($"/jobs/{id}/events", lastEventId, onConnected);
 
     public static IEnumerable<string> DurableTypes(this IEnumerable<SseFrame> frames) =>
         // The route shadow comparison is a diagnostic record, not a step of the job.

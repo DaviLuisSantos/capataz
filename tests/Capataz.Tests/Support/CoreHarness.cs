@@ -55,7 +55,7 @@ public sealed class CoreHarness : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private Task _runnerTask = Task.CompletedTask;
 
-    private CoreHarness(IEnumerable<FakeWorkerOptions> workerOptions, int maxConcurrency)
+    private CoreHarness(IEnumerable<FakeWorkerOptions> workerOptions, int maxConcurrency, IEnumerable<IWorker>? customWorkers = null)
     {
         Paths = new DataPaths(_data.Path);
         TestDb.Seed(Paths.DatabasePath);
@@ -68,7 +68,7 @@ public sealed class CoreHarness : IAsyncDisposable
         Store = new SqliteEventStore(_services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Hub, time);
         var git = new GitClient();
         Worktrees = new WorktreeManager(git);
-        var registry = _registry = new WorkerRegistry(workerOptions.Select(o => (IWorker)new FakeWorker(o)));
+        var registry = _registry = new WorkerRegistry(workerOptions.Select(o => (IWorker)new FakeWorker(o)).Concat(customWorkers ?? []));
         Queue = new TaskQueue();
         Options = new CapatazOptions();
         Options.Critic.Enabled = false; // the product default is on; tests turn it on where they need it
@@ -130,9 +130,12 @@ public sealed class CoreHarness : IAsyncDisposable
             Options.Workers[worker] = new WorkerEntryOptions { ModelFamily = $"family-{worker}" };
     }
 
-    public static async Task<CoreHarness> CreateAsync(int maxConcurrency = 2, params FakeWorkerOptions[] extraWorkers)
+    public static Task<CoreHarness> CreateAsync(int maxConcurrency = 2, params FakeWorkerOptions[] extraWorkers) =>
+        CreateAsync(maxConcurrency, [], extraWorkers);
+
+    public static async Task<CoreHarness> CreateAsync(int maxConcurrency, IEnumerable<IWorker> customWorkers, params FakeWorkerOptions[] extraWorkers)
     {
-        var harness = new CoreHarness([.. DefaultWorkers(), .. extraWorkers], maxConcurrency);
+        var harness = new CoreHarness([.. DefaultWorkers(), .. extraWorkers], maxConcurrency, customWorkers);
         await harness.Initializer.InitializeAsync();
         harness._runnerTask = Task.Run(() => harness.Runner.RunAsync(harness._stop.Token));
         return harness;

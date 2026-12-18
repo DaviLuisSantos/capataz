@@ -2,6 +2,7 @@ using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
@@ -34,14 +35,38 @@ public class JobSchedulerTests
         return new WaveVerifier(new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, wrapped, h.Paths), h.Worktrees, h.Paths);
     }
 
+    private sealed class BarrierWorker(string name, string fileName, Func<CancellationToken, Task> onStarted) : IWorker
+    {
+        private readonly FakeWorker _inner = new(new FakeWorkerOptions { Name = name, FileName = fileName });
+
+        public string Name => _inner.Name;
+
+        public async Task<WorkerResult> RunAsync(
+            string workingDirectory, string prompt, TimeSpan timeLimit,
+            Func<OutputLine, ValueTask> onProgress, CancellationToken cancellationToken, WorkerSettings? settings = null)
+        {
+            await onStarted(cancellationToken).ConfigureAwait(false);
+            return await _inner.RunAsync(workingDirectory, prompt, timeLimit, onProgress, cancellationToken, settings).ConfigureAwait(false);
+        }
+    }
+
     [Fact]
     [Trait("Category", "Slow")]
     public async Task Dependencies_run_in_order_and_independent_subtasks_overlap()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync(2, new FakeWorkerOptions { Name = "fake-delay-a", FileName = "a.txt", Delay = TimeSpan.FromMilliseconds(400) },
-            new FakeWorkerOptions { Name = "fake-delay-b", FileName = "b.txt", Delay = TimeSpan.FromMilliseconds(400) },
-            new FakeWorkerOptions { Name = "fake-delay-c", FileName = "c.txt", Delay = TimeSpan.FromMilliseconds(400) });
+        var arrived = 0;
+        var bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task WaitForPeerAsync(CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref arrived) == 2)
+                bothStarted.TrySetResult();
+            await bothStarted.Task.WaitAsync(TestTimeout, ct);
+        }
+
+        await using var h = await CoreHarness.CreateAsync(2,
+            [new BarrierWorker("fake-delay-a", "a.txt", WaitForPeerAsync), new BarrierWorker("fake-delay-b", "b.txt", WaitForPeerAsync)],
+            new FakeWorkerOptions { Name = "fake-delay-c", FileName = "c.txt" });
         var (jobId, job) = await h.CreateJobAsync(repo);
 
         var plan = P(S("A", "fake-delay-a"), S("B", "fake-delay-b"), S("C", "fake-delay-c", "A", "B"));

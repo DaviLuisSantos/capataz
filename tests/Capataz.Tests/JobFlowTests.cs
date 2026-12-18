@@ -62,10 +62,12 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
     public async Task Job_with_three_subtasks_runs_to_completion_with_full_sse()
     {
         using var repo = await TempGitRepo.CreateAsync();
+        var sseSubscribed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Lead.BeforeReturn = ct => sseSubscribed.Task.WaitAsync(TestTimeouts.Flow, ct);
         Lead.Enqueue(P(S("A", "fake-a"), S("B", "fake-b"), S("C", "fake-c", "A", "B")));
 
         var created = await CreateJobAsync(repo.Path, ["fake-a", "fake-b", "fake-c"], PassingBuild);
-        var frames = await _client.ReadJobEventsAsync(created.Id);
+        var frames = await _client.ReadJobEventsAsync(created.Id, onConnected: () => sseSubscribed.TrySetResult());
 
         var durable = frames.Where(f => f.Id is not null).ToList();
         Assert.Equal(JobEventTypes.JobCompleted, durable[^1].Event);

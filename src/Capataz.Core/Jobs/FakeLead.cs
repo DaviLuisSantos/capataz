@@ -24,6 +24,9 @@ public sealed class FakeLead(string name = "fake-lead") : ILead
     /// <summary>Awaited after a streamed answer's lines were sent and before it returns; lets a test hold the lead open.</summary>
     public Func<CancellationToken, Task>? AfterStream { get; set; }
 
+    /// <summary>Awaited before any answer is returned; lets a test synchronize on an external event (e.g. SSE subscription).</summary>
+    public Func<CancellationToken, Task>? BeforeReturn { get; set; }
+
     public int Calls
     {
         get { lock (_gate) return _requests.Count; }
@@ -76,6 +79,7 @@ public sealed class FakeLead(string name = "fake-lead") : ILead
         }
         Delay = TimeSpan.Zero;
         AfterStream = null;
+        BeforeReturn = null;
     }
 
     public async Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
@@ -97,6 +101,8 @@ public sealed class FakeLead(string name = "fake-lead") : ILead
         }
         if (Delay > TimeSpan.Zero)
             await Task.Delay(Delay, ct).ConfigureAwait(false);
+        if (BeforeReturn is { } beforeReturn)
+            await beforeReturn(ct).ConfigureAwait(false);
         if (streamed is { } done)
             return done.Result;
         lock (_gate)
