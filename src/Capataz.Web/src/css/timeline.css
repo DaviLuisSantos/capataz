@@ -84,15 +84,3 @@
 .panel-activity .tl-row > .tl-time { display: none; }
 .panel-activity .tl-check-last { padding-left: 8px; }
 
-/* Team tab: subtasks side by side when the panel is wide enough. */
-.team-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
-.team-list > li { display: flex; min-width: 0; }
-.team-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; min-width: 0; padding: 8px 10px; text-align: left; background: var(--g1); border: 1px solid var(--ln); border-left: 3px solid var(--fio); border-radius: var(--r-sm); font-size: calc(var(--k, 1) * 12px); cursor: pointer; }
-.team-card:hover { background: var(--g0); }
-.team-card.b-run { border-left-color: var(--run); } .team-card.b-ok { border-left-color: var(--ok); } .team-card.b-bad { border-left-color: var(--bad); }
-.team-card[aria-current='true'] { border-color: var(--run); }
-.team-title { font-weight: 600; overflow-wrap: anywhere; }
-.team-who { color: var(--i3); }
-.team-last { max-width: 100%; color: var(--i2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.team-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: calc(var(--k, 1) * 11px); color: var(--i3); }
-
