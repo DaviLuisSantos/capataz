@@ -29,7 +29,7 @@ public sealed class ThreadTitleGenerator(
         // Try LLM providers in order
         foreach (var provider in options.Value.Memory.EffectiveProviders)
         {
-            if (!Writers.Contains(provider) || completions.Find(provider) is not { IsAvailable: true } completion)
+            if (!(Writers.Contains(provider) || options.Value.CompatibleProvider(provider) is not null) || completions.Find(provider) is not { IsAvailable: true } completion)
                 continue;
 
             try
@@ -55,6 +55,7 @@ public sealed class ThreadTitleGenerator(
 
         var timeout = TimeSpan.FromSeconds(Math.Max(5,
             completion.Name == "openrouter" ? options.Value.OpenRouter.TimeoutSeconds :
+            options.Value.CompatibleProvider(completion.Name) is { } compatible ? compatible.TimeoutSeconds :
             options.Value.Ollama.TimeoutSeconds));
 
         var sb = new System.Text.StringBuilder();

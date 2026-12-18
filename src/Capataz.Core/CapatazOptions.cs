@@ -181,6 +181,30 @@ public sealed class CapatazOptions
 
     public OpenRouterOptions OpenRouter { get; set; } = new();
 
+    /// <summary>Providers with the OpenAI chat API by name; the presets are off until <c>Enabled</c> is set.</summary>
+    public Dictionary<string, OpenAiCompatibleOptions> OpenAiCompatible { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["cerebras"] = new()
+        {
+            BaseUrl = "https://api.cerebras.ai/v1",
+            ApiKeyVariable = "CEREBRAS_API_KEY",
+            Models = ["gpt-oss-120b"],
+            MaxRequestsPerMinute = 30,
+            MaxContextTokens = 8192,
+        },
+        ["groq"] = new()
+        {
+            BaseUrl = "https://api.groq.com/openai/v1",
+            ApiKeyVariable = "GROQ_API_KEY",
+            Models = ["openai/gpt-oss-20b"],
+            MaxRequestsPerMinute = 10,
+        },
+    };
+
+    /// <summary>The options of a provider named in <see cref="OpenAiCompatible"/>, only when it is enabled.</summary>
+    public OpenAiCompatibleOptions? CompatibleProvider(string? name) =>
+        !string.IsNullOrWhiteSpace(name) && OpenAiCompatible.TryGetValue(name.Trim(), out var o) && o.Enabled ? o : null;
+
     public OpenCodeOptions OpenCode { get; set; } = new();
 
     public Dictionary<string, AcpWorkerOptions> AcpWorkers { get; set; } = new(StringComparer.OrdinalIgnoreCase);

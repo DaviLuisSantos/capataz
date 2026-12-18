@@ -118,7 +118,7 @@ public sealed class WorkspaceInstructionsSynthesizer(
         // Try each provider in order
         foreach (var provider in options.Value.Memory.EffectiveProviders)
         {
-            if (!Synthesizers.Contains(provider) || completions.Find(provider) is not { IsAvailable: true } completion)
+            if (!(Synthesizers.Contains(provider) || options.Value.CompatibleProvider(provider) is not null) || completions.Find(provider) is not { IsAvailable: true } completion)
                 continue;
 
             var synthesized = await TrySynthesizeAsync(
@@ -205,6 +205,7 @@ public sealed class WorkspaceInstructionsSynthesizer(
             var timeout = TimeSpan.FromSeconds(Math.Max(5,
                 completion.Name == "openrouter" ? options.Value.OpenRouter.TimeoutSeconds :
                 completion.Name == "gemini" ? options.Value.Gemini.TimeoutSeconds :
+                options.Value.CompatibleProvider(completion.Name) is { } compatible ? compatible.TimeoutSeconds :
                 options.Value.Ollama.TimeoutSeconds));
 
             var result = await completion.CompleteAsync(

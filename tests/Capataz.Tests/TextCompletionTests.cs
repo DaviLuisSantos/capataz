@@ -25,7 +25,7 @@ public class TextCompletionTests
 
         var registry = provider.GetRequiredService<TextCompletionRegistry>();
 
-        Assert.All(["claude", "codex", "dsh", "ollama", "gemini", "openrouter", "my-agent"],
+        Assert.All(["claude", "codex", "dsh", "ollama", "gemini", "openrouter", "cerebras", "groq", "my-agent"],
             name => Assert.Equal(name, registry.Find(name.ToUpperInvariant())?.Name));
         Assert.Null(registry.Find("unknown"));
     }

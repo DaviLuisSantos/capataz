@@ -40,7 +40,7 @@ public sealed record ConfigPatch(Dictionary<string, JsonNode?> Set, List<string>
 public static class ConfigSchema
 {
     /// <summary>The provider names a provider list accepts.</summary>
-    public static readonly IReadOnlyList<string> ProviderChoices = ["claude", "codex", "dsh", "ollama", "gemini", "openrouter", "opencode", "copilot", "antigravity", "custom"];
+    public static readonly IReadOnlyList<string> ProviderChoices = ["claude", "codex", "dsh", "ollama", "gemini", "openrouter", "cerebras", "groq", "opencode", "copilot", "antigravity", "custom"];
 
     /// <summary>Paths of the lists whose items must be one of <see cref="ProviderChoices"/>.</summary>
     public static readonly IReadOnlyList<string> ProviderListPaths = ["Router.Providers", "Memory.Providers"];

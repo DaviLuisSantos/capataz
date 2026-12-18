@@ -98,6 +98,41 @@ free pool when subscriptions approach their reserve. Free workers are tracked in
 | `Capataz:OpenRouter:DailyFreeLimit` | int | Daily free-request allowance for the OpenRouter account (1,000 RPD on a free account). |
 | `Capataz:OpenRouter:SyncKeyEndpoint` | bool | Sync used/remaining quota from the OpenRouter `/key` endpoint. |
 
+## Providers OpenAI-compatíveis
+
+Providers que falam a API `chat/completions` da OpenAI (Cerebras, Groq e outros) são declarados por nome em
+`Capataz:OpenAiCompatible:<nome>`. Servem às chamadas de texto (roteador, títulos, memória e instruções do workspace),
+não a workers de código, lead ou crítico. `cerebras` e `groq` vêm de fábrica, desligados; só falta a chave na variável.
+
+| Campo | Padrão | Significado |
+| --- | --- | --- |
+| `Enabled` | `false` | Liga o provider. Sem a chave em `ApiKeyVariable`, ele fica indisponível. |
+| `BaseUrl` | do preset | Base da API; o pedido vai a `{BaseUrl}/chat/completions`. |
+| `ApiKeyVariable` | do preset | Variável de ambiente com a chave (`Authorization: Bearer`). |
+| `Models` | do preset | Tentados em ordem: 404, 429 e 5xx passam ao próximo. |
+| `RouterModel` | primeiro de `Models` | Modelo pedido pelo roteador. |
+| `MaxRequestsPerMinute` | `30` | Limite local de pedidos por minuto (janela de 1 min). |
+| `TimeoutSeconds` | `30` | Tempo de cada tentativa; também o prazo das chamadas de título e memória. |
+| `MaxContextTokens` | do preset | Prompt estimado (caracteres / 4) acima disso não é enviado. Vazio = sem limite. |
+| `SchemaMode` | `json_schema` | `json_object` põe o schema no prompt, para modelos sem `json_schema`. |
+
+Presets: `cerebras` (`https://api.cerebras.ai/v1`, `CEREBRAS_API_KEY`, `gpt-oss-120b`, 30 por minuto, contexto de 8192) e
+`groq` (`https://api.groq.com/openai/v1`, `GROQ_API_KEY`, `openai/gpt-oss-20b`, 10 por minuto). Os campos do preset são
+sobrepostos pela configuração. Um provider novo é uma entrada nova com `BaseUrl`, `ApiKeyVariable` e `Models`.
+
+Exemplo: Cerebras na frente do roteador, com o Gemini de reserva (a variável `CEREBRAS_API_KEY` definida):
+
+```json
+{
+  "Capataz": {
+    "OpenAiCompatible": { "cerebras": { "Enabled": true } },
+    "Router": { "Providers": ["cerebras", "gemini"] }
+  }
+}
+```
+
+A resposta é gratuita para o custo registrado (0). Os mesmos nomes valem em `Memory:Providers`.
+
 ## Usage meters
 
 A usage meter shows the usage or balance of any other provider as an icon in the sidebar and a row in the statistics

@@ -253,18 +253,23 @@ public static class ConfigEndpoints
             return errors;
 
         var merged = ConfigLayers.Merge(ConfigLayers.Merge(baseLayer, detected), machine);
+        // Besides the known names, the ones of OpenAiCompatible: the presets and those the user added.
+        var compatible = new CapatazOptions().OpenAiCompatible.Keys.ToList();
+        if (Find(merged, [CapatazOptions.Section, nameof(CapatazOptions.OpenAiCompatible)]) is JsonObject named)
+            compatible.AddRange(named.Select(entry => entry.Key));
         foreach (var path in ConfigSchema.ProviderListPaths)
         {
             if (Find(merged, [CapatazOptions.Section, .. path.Split('.')]) is not JsonArray list)
                 continue;
             var unknown = list
                 .Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : n?.ToJsonString() ?? "null")
-                .Where(name => !ConfigSchema.ProviderChoices.Contains(name, StringComparer.OrdinalIgnoreCase))
+                .Where(name => !ConfigSchema.ProviderChoices.Contains(name, StringComparer.OrdinalIgnoreCase)
+                    && !compatible.Contains(name, StringComparer.OrdinalIgnoreCase))
                 .ToList();
             if (unknown.Count > 0)
                 errors[path] =
                 [
-                    $"Provedor desconhecido: {string.Join(", ", unknown.Select(u => $"'{u}'"))}. Opções: {string.Join(", ", ConfigSchema.ProviderChoices)}.",
+                    $"Provedor desconhecido: {string.Join(", ", unknown.Select(u => $"'{u}'"))}. Opções: {string.Join(", ", ConfigSchema.ProviderChoices.Concat(compatible).Distinct(StringComparer.OrdinalIgnoreCase))}.",
                 ];
         }
         if (errors.Count > 0)

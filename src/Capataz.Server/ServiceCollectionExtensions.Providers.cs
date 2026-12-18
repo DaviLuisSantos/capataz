@@ -140,11 +140,18 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton(sp =>
         {
             var workers = sp.GetRequiredService<WorkerRegistry>();
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            var time = sp.GetRequiredService<TimeProvider>();
+            // One per entry, enabled or not: IsAvailable decides. Each has its own client, without the HttpClient timeout.
+            var compatible = o.OpenAiCompatible.Select(entry => new OpenAiCompatibleCompletion(new OpenAiCompatibleClient(
+                entry.Key, entry.Value, time, Environment.GetEnvironmentVariable,
+                new HttpClient { Timeout = Timeout.InfiniteTimeSpan })));
             // The ACP agents come from the configuration; first, so a built-in provider keeps its name.
             return new TextCompletionRegistry(
             [
                 .. workers.Names.Select(workers.Find).OfType<AcpWorker>().Select(w => new AcpCompletion(w)),
                 .. sp.GetServices<ITextCompletion>(),
+                .. compatible,
             ]);
         });
     }

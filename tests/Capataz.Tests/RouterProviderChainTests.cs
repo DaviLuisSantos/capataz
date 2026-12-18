@@ -94,6 +94,35 @@ public sealed class RouterProviderChainTests
         Assert.Equal(1, openRouter.Calls);
     }
 
+    private sealed class FakeCompletion(string name) : Capataz.Core.Completions.ITextCompletion
+    {
+        public string Name => name;
+        public bool IsAvailable => true;
+        public string? Model { get; private set; }
+
+        public Task<Capataz.Core.Completions.TextCompletionResult> CompleteAsync(
+            Capataz.Core.Completions.TextCompletionRequest request, CancellationToken ct)
+        {
+            Model = request.Model;
+            return Task.FromResult(new Capataz.Core.Completions.TextCompletionResult(true, Valid, null, 0m, null));
+        }
+    }
+
+    [Fact]
+    public async Task A_provider_named_in_the_configuration_can_route()
+    {
+        var cerebras = new FakeCompletion("cerebras");
+        var capataz = new CapatazOptions { OpenAiCompatible = { ["cerebras"] = { Enabled = true, RouterModel = "gpt-oss-120b" } } };
+        var router = Build.ClaudeRouter(
+            new RouterOptions { Providers = ["cerebras"] }, Catalog(), extra: [cerebras], capataz: capataz);
+
+        var d = await Decide(router);
+
+        Assert.Equal("cerebras", d.Source);
+        Assert.Equal("codex", d.Worker);
+        Assert.Equal("gpt-oss-120b", cerebras.Model);
+    }
+
     [Fact]
     public async Task A_provider_after_the_winner_is_never_called()
     {

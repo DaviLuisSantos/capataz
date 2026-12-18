@@ -178,7 +178,9 @@ internal static class Build
         IOllamaClient? ollama = null,
         IGeminiClient? gemini = null,
         string? openRouterModel = null,
-        IOpenRouterClient? openRouter = null) =>
+        IOpenRouterClient? openRouter = null,
+        IEnumerable<ITextCompletion>? extra = null,
+        CapatazOptions? capataz = null) =>
         new(
             options: options,
             catalog: catalog,
@@ -186,8 +188,9 @@ internal static class Build
             signals: signals!,
             policy: policy ?? ModelPolicy(budget: budget!, catalog: catalog),
             gemini: gemini!,
-            completions: Completions(new CapatazOptions(), dshPrice: dshPrice, ollama: ollama, gemini: gemini, openRouter: openRouter),
-            openRouterModel: openRouterModel);
+            completions: Completions(new CapatazOptions(), dshPrice: dshPrice, ollama: ollama, gemini: gemini, openRouter: openRouter, extra: extra),
+            openRouterModel: openRouterModel,
+            compatible: capataz is null ? null : capataz.CompatibleProvider);
 
     /// <summary>The completion providers of a test: the CLIs by their configured executables, the clients that were given.</summary>
     public static TextCompletionRegistry Completions(
@@ -198,7 +201,8 @@ internal static class Build
         IOllamaClient? ollama = null,
         IGeminiClient? gemini = null,
         IOpenRouterClient? openRouter = null,
-        WorkerRegistry? workers = null)
+        WorkerRegistry? workers = null,
+        IEnumerable<ITextCompletion>? extra = null)
     {
         time ??= TimeProvider.System;
         List<ITextCompletion> providers =
@@ -212,6 +216,7 @@ internal static class Build
         if (openRouter is not null) providers.Add(new OpenRouterCompletion(openRouter));
         if (workers is not null)
             providers.AddRange(workers.Names.Select(workers.Find).OfType<AcpWorker>().Select(w => new AcpCompletion(w)));
+        if (extra is not null) providers.AddRange(extra);
         return new TextCompletionRegistry(providers);
     }
 

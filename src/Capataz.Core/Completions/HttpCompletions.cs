@@ -53,3 +53,21 @@ public sealed class OpenRouterCompletion(IOpenRouterClient client) : ITextComple
             answer.Content, answer.Error, answer.Tokens, 0m, answer.Model ?? request.Model ?? client.Model, answer.DurationMs);
     }
 }
+
+/// <summary>A provider with the OpenAI chat API by name (cerebras, groq...), see <see cref="CapatazOptions.OpenAiCompatible"/>.</summary>
+public sealed class OpenAiCompatibleCompletion(OpenAiCompatibleClient client) : ITextCompletion
+{
+    public string Name => client.Name;
+
+    public bool IsAvailable => client.IsAvailable;
+
+    public async Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct)
+    {
+        if (!client.IsAvailable)
+            return TextCompletionResult.Skipped($"{client.Name} is not available");
+        var answer = await client.ChatAsync(
+            request.Prompt, request.JsonSchema, request.Timeout, ct, request.Model).ConfigureAwait(false);
+        return TextCompletionResult.FromAnswer(
+            answer.Content, answer.Error, answer.Tokens, 0m, answer.Model ?? request.Model, answer.DurationMs);
+    }
+}

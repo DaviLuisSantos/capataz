@@ -120,7 +120,7 @@ public sealed class RepoMemoryConsolidator(
 
         foreach (var provider in options.Value.Memory.EffectiveProviders)
         {
-            if (!Synthesizers.Contains(provider) || completions.Find(provider) is not { IsAvailable: true } completion)
+            if (!(Synthesizers.Contains(provider) || options.Value.CompatibleProvider(provider) is not null) || completions.Find(provider) is not { IsAvailable: true } completion)
                 continue;
 
             var synthesized = await TrySynthesizeAsync(
@@ -172,7 +172,9 @@ public sealed class RepoMemoryConsolidator(
                 sb.AppendLine($"Correção observada: {fallbackPositive}");
 
             var timeout = TimeSpan.FromSeconds(Math.Max(5,
-                completion.Name == "openrouter" ? options.Value.OpenRouter.TimeoutSeconds : options.Value.Ollama.TimeoutSeconds));
+                completion.Name == "openrouter" ? options.Value.OpenRouter.TimeoutSeconds
+                : options.Value.CompatibleProvider(completion.Name) is { } compatible ? compatible.TimeoutSeconds
+                : options.Value.Ollama.TimeoutSeconds));
             var result = await completion.CompleteAsync(
                 new TextCompletionRequest(sb.ToString(), MemorySchema, timeout, Think: false), ct).ConfigureAwait(false);
             if (!result.Success || string.IsNullOrWhiteSpace(result.Json))

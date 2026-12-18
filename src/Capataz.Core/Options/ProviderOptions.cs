@@ -168,6 +168,29 @@ public sealed class OpenRouterOptions
     public bool SyncKeyEndpoint { get; set; } = false;
 }
 
+/// <summary>A provider with the OpenAI <c>chat/completions</c> API, named in <see cref="CapatazOptions.OpenAiCompatible"/>.</summary>
+public sealed class OpenAiCompatibleOptions
+{
+    public bool Enabled { get; set; }
+    public string BaseUrl { get; set; } = "";
+    public string ApiKeyVariable { get; set; } = "";
+
+    /// <summary>Tried in order: the next one is used when a model is rate limited or unavailable.</summary>
+    public List<string> Models { get; set; } = [];
+
+    /// <summary>Null = the first of <see cref="Models"/>.</summary>
+    public string? RouterModel { get; set; }
+
+    public int MaxRequestsPerMinute { get; set; } = 30;
+    public int TimeoutSeconds { get; set; } = 30;
+
+    /// <summary>An estimated prompt (chars / 4) above this is not sent; null = no limit.</summary>
+    public int? MaxContextTokens { get; set; }
+
+    /// <summary><c>json_schema</c> (strict) or <c>json_object</c> (the schema goes in the prompt).</summary>
+    public string SchemaMode { get; set; } = "json_schema";
+}
+
 /// <summary>The OpenCode CLI worker.</summary>
 public sealed class OpenCodeOptions
 {

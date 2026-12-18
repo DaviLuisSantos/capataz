@@ -21,7 +21,8 @@ public sealed class ClaudeRouter(
     IRouteSignals signals,
     IGeminiClient gemini,
     TextCompletionRegistry completions,
-    string? openRouterModel = null) : IRouter
+    string? openRouterModel = null,
+    Func<string, OpenAiCompatibleOptions?>? compatible = null) : IRouter
 {
     public const string Source = "haiku";
     public const string OllamaSource = "ollama";
@@ -121,9 +122,10 @@ public sealed class ClaudeRouter(
         string provider, int position, RouteRequest request, string prompt, IReadOnlyList<WorkerEntry> candidates,
         CancellationToken ct)
     {
-        if (!Supported.Contains(provider))
+        var named = compatible?.Invoke(provider);
+        if (!Supported.Contains(provider) && named is null)
             return (null, null,
-                $"{(position > 0 ? "fallback" : "provider")} '{provider}' is not supported (use codex, dsh, ollama, gemini, openrouter or claude)");
+                $"{(position > 0 ? "fallback" : "provider")} '{provider}' is not supported (use codex, dsh, ollama, gemini, openrouter, claude or an enabled OpenAiCompatible provider)");
 
         var cli = provider is "claude" or "codex" or "dsh";
         if (provider == "claude")
@@ -151,7 +153,7 @@ public sealed class ClaudeRouter(
             new TextCompletionRequest(
                 prompt, Schema(candidates),
                 TimeSpan.FromSeconds(cli ? options.TimeoutSeconds : Math.Max(1, options.TimeoutSeconds)),
-                Model: ModelOf(provider), WorkingDirectory: request.RepoPath, Executable: exeName,
+                Model: ModelOf(provider, named), WorkingDirectory: request.RepoPath, Executable: exeName,
                 Effort: provider == GeminiSource ? gemini?.RouterEffort : null, Think: false, OwnProcess: true),
             ct).ConfigureAwait(false);
         if (cli)
@@ -169,12 +171,12 @@ public sealed class ClaudeRouter(
     }
 
     /// <summary>The model asked for on a call; codex, dsh and ollama take their own default.</summary>
-    private string? ModelOf(string provider) => provider switch
+    private string? ModelOf(string provider, OpenAiCompatibleOptions? named) => provider switch
     {
         "claude" => options.Model,
         GeminiSource => gemini?.RouterModel,
         OpenRouterSource => openRouterModel,
-        _ => null,
+        _ => named?.RouterModel,
     };
 
     private async Task<RouteDecision> FinalizeAsync(RouteDecision decision, RouteRequest request, LeadUsage? usage, CancellationToken ct)

@@ -215,7 +215,8 @@ public static partial class ServiceCollectionExtensions
             policy: sp.GetRequiredService<IModelPolicy>(), budget: sp.GetRequiredService<IBudgetGuard>(), signals: sp.GetRequiredService<IRouteSignals>(),
             gemini: sp.GetRequiredService<IGeminiClient>(),
             completions: sp.GetRequiredService<Capataz.Core.Completions.TextCompletionRegistry>(),
-            openRouterModel: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.OpenRouter.RouterModel));
+            openRouterModel: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.OpenRouter.RouterModel,
+            compatible: name => sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CompatibleProvider(name)));
         services.AddSingleton<JobService>(sp => new JobService(
             store: sp.GetRequiredService<IEventStore>(),
             worktrees: sp.GetRequiredService<WorktreeManager>(),
