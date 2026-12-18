@@ -39,6 +39,8 @@
   .modal { max-width: 100%; max-height: calc(100dvh - 16px); overflow-y: auto; }
   .composer-row { align-items: flex-end; }
   .composer .pill { max-width: 100%; }
+  .composer-controls { overflow-x: auto; flex-wrap: nowrap; }
+  .send { margin-left: auto; }
   .board-inner, .stats-inner { padding: 12px; }
   .board-filters .field { min-width: 0; flex: 1 1 140px; }
   .hub-search, .hub-knowledge-form .field, .hub-knowledge-form .field:nth-of-type(2) { min-width: 0; }

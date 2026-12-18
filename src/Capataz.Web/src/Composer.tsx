@@ -329,11 +329,11 @@ export function Composer({
           onInput={(e) => { setSlashOff(false); setIdx(0); onValue(e.currentTarget.value); }} />
         <div class="composer-row">
           <div class="composer-controls">
-          <button type="button" class="pill select attach-add" title="Anexar arquivos de texto (ou cole, ou arraste para a caixa)"
-            aria-label="Anexar arquivos" onClick={() => fileInput.current?.click()}>
-            <Icon name="plus" size={14} />
-          </button>
-          <input ref={fileInput} type="file" multiple hidden accept={ATTACH_EXT.join(',')}
+            <button type="button" class="pill select attach-add" title="Anexar arquivos de texto (ou cole, ou arraste para a caixa)"
+              aria-label="Anexar arquivos" onClick={() => fileInput.current?.click()}>
+              <Icon name="plus" size={14} />
+            </button>
+            <input ref={fileInput} type="file" multiple hidden accept={ATTACH_EXT.join(',')}
             onChange={(e) => {
               const files = Array.from(e.currentTarget.files ?? []);
               // Cleared so that picking the same file again fires the change.
@@ -439,11 +439,14 @@ export function Composer({
           ))}
           {!isChat && info && !info.isRepo && <span class="pill bad">não é um repositório git</span>}
           {!isChat && onOptions && (
-            <button type="button" class={`pill select${optionsOn ? ' on' : ''}`} aria-expanded={moreOpen}
+            <MenuPill label="Opções" value={String(moreOpen)}
+              className={optionsOn ? 'on' : undefined}
               title="Corrida entre famílias de modelo, teste de reprodução, modelo e esforço"
-              onClick={() => setMoreOpen(!moreOpen)}>
-              Opções{optionsOn ? ' •' : ''}
-            </button>
+              options={[
+                { value: 'true', label: 'Abrir opções avançadas', hint: 'Corrida, teste de reprodução, modelo fixo, esforço' },
+                { value: 'false', label: 'Fechar opções avançadas' },
+              ]}
+              onChange={(v) => setMoreOpen(v === 'true')} />
           )}
           </div>
           <button type="button" class={`send${willQueue ? ' queue' : ''}`}
@@ -467,14 +470,31 @@ export function Composer({
                 { value: '3', label: 'corrida de 3', hint: 'Três famílias de modelo em paralelo; fica a melhor' },
               ]}
               onChange={(v) => onOptions({ race: Number(v) })} />
-            <button type="button" class={`pill select${options.reproTest ? ' on' : ''}`} aria-pressed={!!options.reproTest} disabled={mode === 'read'}
+            <MenuPill label="Teste de reprodução" disabled={mode === 'read'}
+              className={options.reproTest ? 'on' : undefined}
               title="Primeiro escreve um teste que reproduz o problema e confere que ele falha antes da correção"
-              onClick={() => onOptions({ reproTest: !options.reproTest })}>
-              teste de reprodução{options.reproTest ? ' ✓' : ''}
-            </button>
-            <input class={`pill select${options.model?.trim() ? ' on' : ''}`} aria-label="Modelo" placeholder="modelo: auto" spellcheck={false}
-              size={14} value={options.model ?? ''} title="Força um modelo (vazio: o Capataz escolhe)"
-              onInput={(e) => onOptions({ model: e.currentTarget.value })} />
+              value={String(options.reproTest)}
+              options={[
+                { value: 'false', label: 'teste de reprodução: não' },
+                { value: 'true', label: 'teste de reprodução: sim', hint: 'Escreve um teste que falha antes da correção' },
+              ]}
+              onChange={(v) => onOptions({ reproTest: v === 'true' })} />
+            <MenuPill label="Modelo" value={options.model?.trim() ?? ''}
+              className={options.model?.trim() ? 'on' : undefined}
+              title="Força um modelo (vazio: o Capataz escolhe)"
+              options={[
+                { value: '', label: 'modelo: auto' },
+                ...modelSuggestionList.map((name) => ({ value: name, label: name })),
+                { value: '__custom', label: 'outro modelo…' },
+              ]}
+              onChange={(v) => {
+                if (v === '__custom') {
+                  // For advanced options, just set empty to indicate custom
+                  onOptions({ model: '' });
+                  return;
+                }
+                onOptions({ model: v || undefined });
+              }} />
             <Choice<string> label="Esforço" value={options.effort || 'auto'} onChange={(v) => onOptions({ effort: v === 'auto' ? undefined : v })}
               title="Esforço de raciocínio do modelo"
               options={[['auto', 'esforço: auto'], ['low', 'baixo'], ['medium', 'médio'], ['high', 'alto'], ['xhigh', 'muito alto']]} />
