@@ -77,7 +77,8 @@ function Invoke-Download([string]$Url, [string]$File) {
 
 function Get-Release([string]$Repo, [string]$Chan, [string]$Pin) {
     $api = "https://api.github.com/repos/$Repo/releases?per_page=30"
-    $list = @(Invoke-RestMethod -Uri $api -UseBasicParsing -Headers @{ 'User-Agent' = 'Capataz-Install'; Accept = 'application/vnd.github+json' })
+    # PS 5.1 entrega o array JSON como um objeto so: o ForEach-Object desenrola.
+    $list = @(Invoke-RestMethod -Uri $api -UseBasicParsing -Headers @{ 'User-Agent' = 'Capataz-Install'; Accept = 'application/vnd.github+json' } | ForEach-Object { $_ })
     $list = @($list | Where-Object { -not $_.draft })
     if ($Pin) {
         $want = $Pin.TrimStart('v', 'V')
