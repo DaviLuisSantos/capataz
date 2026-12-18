@@ -24,6 +24,12 @@ jobs:
           $v = ($p.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ } | Select-Object -First 1).Trim()
           if ($env:GITHUB_REF_NAME -ne "v$v") { throw "A tag $env:GITHUB_REF_NAME nao bate com a versao $v do Directory.Build.props." }
 
+      # Os testes criam repositórios e fazem commit; o runner não traz identidade.
+      - name: Identidade do git
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@localhost
+
       - name: Testes
         run: dotnet test tests/Capataz.Tests -c Release --nologo -p:AllTests=true
 
