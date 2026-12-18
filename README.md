@@ -1,10 +1,25 @@
 # Capataz
 
 Capataz is a local orchestrator for coding agents. You write a request in plain language; a router decides whether
-it only reads the repository or changes it, which worker runs it and whether it needs a plan. Workers (DeepSeek
-`dsh`, Codex, Claude) work in isolated git worktrees, the backend verifies changes by running the tests in a
-**separate clean worktree**, and the result (an answer, or an integration branch and its diff) is returned through an
-HTTP API, a CLI and a Web UI.
+it only reads the repository or changes it, which worker runs it and whether it needs a plan. Workers run in isolated
+git worktrees, the backend verifies changes by running the tests in a **separate clean worktree**, and the result (an
+answer, or an integration branch and its diff) is returned through an HTTP API, a CLI, a Web UI and a Windows desktop app.
+
+Use the agents you already have, alone or together:
+
+| Worker | Runs through |
+|---|---|
+| Claude | Claude Code CLI (`claude`) |
+| Codex | Codex CLI (`codex`) |
+| DeepSeek | `dsh` CLI |
+| Gemini | Gemini API |
+| GitHub Copilot | Copilot CLI (`copilot`) |
+| OpenCode | `opencode` CLI, with OpenRouter models |
+| Antigravity | `agy` CLI, one worker per configured profile |
+| Your own | Any agent that speaks the Agent Client Protocol (ACP), or any command, added in the settings |
+
+Some workers are off until you enable them ([docs/config.md](docs/config.md)). OpenRouter can also plan the jobs, and Ollama
+can handle small supporting steps such as routing. Other AI clients can drive Capataz through its MCP server (`capataz mcp`).
 
 The worker only edits. The backend runs the tests, with a timeout, so a worker stuck in its own test
 loop cannot hang the task.
