@@ -77,6 +77,7 @@ export function stageTone(stage: TeamStage): Tone {
 /**
  * Computes topological column levels (0-based) for each item.
  * Non-existent prerequisite IDs are ignored, and cycles break cleanly without infinite loops.
+ * Returns keys in the same order as the input items array.
  */
 export function levels(items: TeamItem[]): Record<string, number> {
   const byId = new Map(items.map((it) => [it.id, it]));
@@ -103,7 +104,9 @@ export function levels(items: TeamItem[]): Record<string, number> {
   };
 
   for (const it of items) visit(it.id);
-  return memo;
+  const result: Record<string, number> = {};
+  for (const it of items) result[it.id] = memo[it.id];
+  return result;
 }
 
 /** Returns transitive ancestors (`up`) and descendants (`down`) of `id`, excluding `id` itself. */
