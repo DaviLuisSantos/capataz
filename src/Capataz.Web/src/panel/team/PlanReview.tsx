@@ -2,15 +2,31 @@ import { useState } from 'preact/hooks';
 import { announce, dialog, discardJob, executePlan, planWorkers } from '../../store';
 import type { JobState } from '../../types';
 
-export function PlanReview({ job, k }: { job: JobState; k: string }) {
-  const [busy, setBusy] = useState(false);
-
+export function PlanReview({ job }: { job: JobState }) {
   if (job.status !== 'planned') return null;
-
   const subtasks = job.plan?.subtasks ?? [];
   const swaps = planWorkers.value[job.id] ?? {};
   const workerCount = new Set(subtasks.map((s) => swaps[s.id] || s.worker)).size;
   const taskCount = subtasks.length;
+  return (
+    <section class="team-sec" aria-label="Revisão do plano">
+      <h3>Revisão do plano</h3>
+      <p class="team-desc">Confira a equipe e aprove para iniciar a execução</p>
+      <div class="team-plan">
+        <div class="team-plan-steps">1 Revisar plano → 2 Executar</div>
+        <p class="team-desc">
+          Os executores só começam depois da aprovação. Aprovar cria {workerCount} {workerCount === 1 ? 'executor' : 'executores'} e agenda {taskCount} {taskCount === 1 ? 'tarefa' : 'tarefas'}.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+/** Last child of the panel so `position: sticky` keeps it at the bottom while the long panel scrolls. */
+export function PlanActions({ job, k }: { job: JobState; k: string }) {
+  const [busy, setBusy] = useState(false);
+
+  if (job.status !== 'planned') return null;
 
   const approve = async () => {
     if (busy) return;
@@ -47,18 +63,7 @@ export function PlanReview({ job, k }: { job: JobState; k: string }) {
   };
 
   return (
-    <section class="team-sec" aria-label="Revisão do plano">
-      <h3>Revisão do plano</h3>
-      <p class="team-desc">Confira a equipe e aprove para iniciar a execução</p>
-
-      <div class="team-plan">
-        <div class="team-plan-steps">1 Revisar plano → 2 Executar</div>
-        <p class="team-desc">
-          Os executores só começam depois da aprovação. Aprovar cria {workerCount} executores e agenda {taskCount} tarefas.
-        </p>
-      </div>
-
-      <div class="team-plan-foot">
+    <div class="team-plan-foot">
         <button type="button" class="btn btn-primary btn-sm" disabled={busy} onClick={() => void approve()}>
           Aprovar e executar
         </button>
@@ -68,7 +73,6 @@ export function PlanReview({ job, k }: { job: JobState; k: string }) {
         <button type="button" class="btn btn-danger btn-sm" disabled={busy} onClick={discard}>
           Descartar plano
         </button>
-      </div>
-    </section>
+    </div>
   );
 }

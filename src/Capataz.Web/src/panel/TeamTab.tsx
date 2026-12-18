@@ -3,7 +3,7 @@ import { openPanel, type PanelState } from '../panel';
 import { ensureJob, jobData, loadHistory } from '../store';
 import type { Thread } from '../types';
 import { setActivityFilter } from './ActivityTab';
-import { PlanReview } from './team/PlanReview';
+import { PlanActions, PlanReview } from './team/PlanReview';
 import { TeamGraph } from './team/TeamGraph';
 import { TeamMembers, TeamProgress } from './team/TeamMembers';
 import { TeamSummary } from './team/TeamSummary';
@@ -39,11 +39,12 @@ export function TeamTab({ k, thread, state }: { k: string; thread: Thread | null
 
   return (
     <div class="team-panel">
-      <PlanReview job={job} k={k} />
+      <PlanReview job={job} />
       <TeamSummary items={items} />
       <TeamGraph job={job} items={items} onOpen={onOpen} />
       <TeamMembers job={job} items={items} onOpen={onOpen} />
       <TeamProgress items={items} onOpen={onOpen} />
+      <PlanActions job={job} k={k} />
     </div>
   );
 }
