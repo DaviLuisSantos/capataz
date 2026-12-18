@@ -48,6 +48,13 @@ describe('team', () => {
     expect(r.reserve).toBe('Claude');
     expect(chooseModel(c, 'run', 'gemini')).toEqual([]);
     expect(chooseModel(c, 'run', 'codex')).toEqual([{ path: 'Router.Order.default', value: ['codex', 'gemini', 'claude'] }]);
+
+    const two = ctx({
+      'Router.Order.default': ['codex', 'gemini', 'claude'], 'Router.Order.simple': ['opencode'], 'Gemini.Enabled': true,
+    });
+    expect(row(two, 'run').choices.map((x) => x.value)).toEqual(['codex', 'gemini']);
+    expect(chooseModel(two, 'run', 'gemini')).toEqual([{ path: 'Router.Order.default', value: ['gemini', 'codex', 'claude'] }]);
+    expect(two.get('Router.Order.simple')).toEqual(['opencode']);
   });
 
   it('repair switches between the normal and the Claude-only profile', () => {
