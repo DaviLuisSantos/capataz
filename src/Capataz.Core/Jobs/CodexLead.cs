@@ -45,14 +45,8 @@ public sealed class CodexLead(CodexLeadOptions options) : ILead
             await File.WriteAllTextAsync(schemaPath, PlanSchema.ForStrict(request.AllowedWorkers), ct).ConfigureAwait(false);
 
             var repo = RealPath.Resolve(request.RepoPath);
-            var args = new List<string>
-            {
-                "exec", "--json", "-s", "read-only", "--skip-git-repo-check", "--ephemeral",
-                "--output-schema", schemaPath, "-o", outputPath, "-C", repo,
-            };
             var model = !string.IsNullOrWhiteSpace(request.Model) ? request.Model : options.Model;
-            if (!string.IsNullOrWhiteSpace(model)) { args.Add("-m"); args.Add(model); }
-            args.Add("-");
+            var args = CodexCompletion.Arguments(schemaPath, outputPath, repo, model);
 
             var spec = new ProcessSpec
             {

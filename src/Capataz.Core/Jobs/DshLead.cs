@@ -48,11 +48,7 @@ public sealed class DshLead(DshLeadOptions options, TimeProvider? time = null) :
             var spec = new ProcessSpec
             {
                 FileName = exe,
-                Arguments =
-                [
-                    "--profile", "headless", "--patch", patchPath, "--json",
-                    "--permission-mode", "read-only", "--approval-policy", "never", "-",
-                ],
+                Arguments = DshCompletion.Arguments(patchPath),
                 WorkingDirectory = repo,
                 StandardInput = BuildPrompt(request),
             };

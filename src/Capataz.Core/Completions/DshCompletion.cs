@@ -10,8 +10,14 @@ public sealed class DshCompletion(string executable, ModelPrice? price, TimeProv
 
     public bool IsAvailable => ExecutableResolver.Resolve(executable) is not null;
 
-    public static IReadOnlyList<string> Arguments { get; } =
-        ["--profile", "headless", "--json", "--permission-mode", "read-only", "--approval-policy", "never", "-"];
+    /// <summary>The read-only call; <paramref name="patchPath"/> is a `--patch` overlay (the model of the lead).</summary>
+    public static IReadOnlyList<string> Arguments(string? patchPath = null)
+    {
+        List<string> args = ["--profile", "headless"];
+        if (!string.IsNullOrWhiteSpace(patchPath)) args.AddRange(["--patch", patchPath]);
+        args.AddRange(["--json", "--permission-mode", "read-only", "--approval-policy", "never", "-"]);
+        return args;
+    }
 
     public async Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct)
     {
@@ -21,7 +27,7 @@ public sealed class DshCompletion(string executable, ModelPrice? price, TimeProv
 
         var acc = new DshRunAccumulator(price);
         var run = await CliCompletion.RunAsync(
-            exe, Arguments, CliCompletion.Folder(request), JsonText.WithSchema(request.Prompt, request.JsonSchema),
+            exe, Arguments(), CliCompletion.Folder(request), JsonText.WithSchema(request.Prompt, request.JsonSchema),
             line => acc.Add(line, time.GetUtcNow()), request.Timeout, ct).ConfigureAwait(false);
 
         // An answer already given counts even if dsh then exits with an error.

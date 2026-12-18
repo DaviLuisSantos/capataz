@@ -41,7 +41,10 @@ public class TextCompletionTests
             CodexCompletion.Arguments("s.json", "o.json", "repo", null));
         Assert.Equal(
             ["--profile", "headless", "--json", "--permission-mode", "read-only", "--approval-policy", "never", "-"],
-            DshCompletion.Arguments);
+            DshCompletion.Arguments());
+        Assert.Equal(
+            ["--profile", "headless", "--patch", "p.yml", "--json", "--permission-mode", "read-only", "--approval-policy", "never", "-"],
+            DshCompletion.Arguments("p.yml"));
     }
 
     [Theory]
