@@ -4,6 +4,16 @@ All notable changes to Capataz will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.0-beta.3] - 2026-12-18
+
+### Fixed
+
+- `install.sh` finds the releases again: the GitHub API returns the JSON on one line.
+- `install.ps1` finds the releases on Windows PowerShell 5.1.
+- Linux: `capataz update` run inside a clone of Capataz updates the installed package instead of refusing.
+- `capataz update --wait` no longer waits 10 minutes when the update is cancelled right away.
+
+
 ## [0.1.0-beta.2] - 2026-12-18
 
 ### Added

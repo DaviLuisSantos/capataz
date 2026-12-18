@@ -11,9 +11,9 @@ loop cannot hang the task.
 
 Plan, status and backlog (in Portuguese): [`docs/PLANO.md`](docs/PLANO.md).
 
-## Install (0.1.0-beta.2)
+## Install (0.1.0-beta.3)
 
-Packages for the **0.1.0-beta.2** beta release are on the [releases page](https://github.com/DaviLuisSantos/capataz/releases), for x64 only. They need no
+Packages for the **0.1.0-beta.3** beta release are on the [releases page](https://github.com/DaviLuisSantos/capataz/releases), for x64 only. They need no
 .NET installed, only git and one provider (below).
 
 | Platform | Package | What it has |
@@ -69,7 +69,7 @@ restarts the server. The previous version is kept in `previous\` and the databas
 capataz update --check            # only say whether there is a newer version
 capataz update                    # update (waits for running jobs unless --force)
 capataz update --channel stable   # channel for this run: stable (final releases) or beta (all, the default)
-capataz update --version 0.1.0-beta.2   # pin a version
+capataz update --version 0.1.0-beta.3   # pin a version
 capataz update --status           # progress of an update in the background
 ```
 
