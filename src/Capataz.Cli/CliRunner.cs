@@ -766,7 +766,8 @@ public sealed class CliRunner(
         // A status file left by an earlier run must not count as this update finishing.
         var requestedAt = DateTime.UtcNow;
 
-        var repo = args.Get("repo") ?? Updater.FindCheckout(WorkingDirectory);
+        // Off Windows only the installed package updates: a clone in the current folder is not the target.
+        var repo = args.Get("repo") ?? (OperatingSystem.IsWindows() ? Updater.FindCheckout(WorkingDirectory) : null);
 
         if (await client.TryHealthAsync(ct).ConfigureAwait(false) is null)
         {

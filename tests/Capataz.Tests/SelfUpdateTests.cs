@@ -26,7 +26,7 @@ public sealed class SelfUpdateTests : IDisposable
         var repo = Checkout("repo");
         var inside = Directory.CreateDirectory(Path.Combine(repo, "src")).FullName;
 
-        Assert.True(Updater.TryResolve(inside, Path.Combine(_root, "install"), null, _root, out var target, out _));
+        Assert.True(Updater.TryResolve(inside, Path.Combine(_root, "install"), null, _root, out var target, out _, windows: true));
 
         Assert.Equal(repo, target.Repo);
         Assert.Equal(Path.Combine(_root, "install"), target.InstallDir);
@@ -35,7 +35,7 @@ public sealed class SelfUpdateTests : IDisposable
     [Fact]
     public void A_folder_without_the_script_is_not_a_target()
     {
-        Assert.False(Updater.TryResolve(_root, Path.Combine(_root, "nowhere"), null, _root, out _, out var error));
+        Assert.False(Updater.TryResolve(_root, Path.Combine(_root, "nowhere"), null, _root, out _, out var error, windows: true));
 
         Assert.Contains("--repo", error);
     }
@@ -71,6 +71,18 @@ public sealed class SelfUpdateTests : IDisposable
 
         Assert.False(target.IsPackage);
         Assert.Equal(repo, target.Repo);
+        Assert.Equal(install, target.InstallDir);
+    }
+
+    [Fact]
+    public void Off_windows_a_checkout_does_not_take_over_the_installed_package()
+    {
+        var repo = Checkout("repo-linux");
+        var install = Package("pkg-linux", windows: false);
+
+        Assert.True(Updater.TryResolve(repo, null, repo, _root, out var target, out _, binaryDirectory: install, windows: false));
+
+        Assert.True(target.IsPackage);
         Assert.Equal(install, target.InstallDir);
     }
 

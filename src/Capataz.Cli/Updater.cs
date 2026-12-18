@@ -48,15 +48,18 @@ public static class Updater
     {
         target = null!;
         var data = string.IsNullOrWhiteSpace(dataDirectory) ? DataPaths.DefaultRoot() : dataDirectory;
+        var onWindows = windows ?? OperatingSystem.IsWindows();
 
-        repo = FirstNonEmpty(repo, ReadStateString(data, "repo"), buildRepoRoot);
+        // The checkout path runs a PowerShell script: off Windows only the installed package can update, even when
+        // the command runs inside a clone.
+        repo = onWindows ? FirstNonEmpty(repo, ReadStateString(data, "repo"), buildRepoRoot) : null;
         if (!string.IsNullOrWhiteSpace(repo))
             repo = FindCheckout(repo) ?? Normalize(repo);
 
         var script = string.IsNullOrWhiteSpace(repo) ? null : Path.Combine(repo, ScriptRelativePath);
         if (script is null || !File.Exists(script))
         {
-            if (TryResolvePackage(installDir, binaryDirectory, ReadStateString(data, "installDir"), windows ?? OperatingSystem.IsWindows(), out target))
+            if (TryResolvePackage(installDir, binaryDirectory, ReadStateString(data, "installDir"), onWindows, out target))
             {
                 error = "";
                 return true;

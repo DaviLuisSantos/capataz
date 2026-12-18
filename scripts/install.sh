@@ -176,7 +176,8 @@ sha256_of() {
 # Le a lista de releases (JSON do GitHub) e imprime a tag da maior versao SemVer permitida pelo canal.
 # Ignora draft; no canal stable ignora prerelease. Os campos tag_name, draft e prerelease vem nessa ordem.
 pick_tag() { # arquivo canal
-    awk -v channel="$2" '
+    # A API devolve o JSON numa linha so: um campo por linha antes do awk.
+    tr ',' '\n' < "$1" | awk -v channel="$2" '
     function parse(v, p,   i, core, pre, n) {
         sub(/^v/, "", v); sub(/\+.*/, "", v)
         i = index(v, "-")
@@ -205,7 +206,7 @@ pick_tag() { # arquivo canal
         if (na != nb) return na > nb ? 1 : -1
         return 0
     }
-    /"tag_name" *:/ { t = $0; sub(/.*"tag_name" *: *"/, "", t); sub(/".*/, "", t); tag = t; draft = ""; next }
+    /^[[{ ]*"tag_name" *:/ { t = $0; sub(/.*"tag_name" *: *"/, "", t); sub(/".*/, "", t); tag = t; draft = ""; next }
     /^ *"draft" *:/ && tag != "" { draft = ($0 ~ /true/) ? "1" : "0"; next }
     /^ *"prerelease" *:/ && tag != "" {
         pre = ($0 ~ /true/)
@@ -215,7 +216,7 @@ pick_tag() { # arquivo canal
         tag = ""; next
     }
     END { if (best != "") print best }
-    ' "$1"
+    '
 }
 
 # --- origem do pacote ---------------------------------------------------------------------------------------
