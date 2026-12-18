@@ -80,3 +80,11 @@ public sealed record KeySpendDto(
     decimal? LimitUsd,
     decimal? LimitRemainingUsd,
     decimal LocalSpentUsd);
+
+/// <summary><c>GET /admin/update/available</c>: the running version against the newest release of the channel.</summary>
+public sealed record UpdateAvailability(
+    string Current,
+    string? Latest,
+    string Channel,
+    bool Available,
+    DateTimeOffset? CheckedAt);

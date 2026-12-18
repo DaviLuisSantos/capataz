@@ -51,7 +51,8 @@ foreach ($d in $Out, $Stage) {
 $license = Join-Path $Repo 'LICENSE'
 $updateScript = Join-Path $Repo 'scripts\Update-Capataz.ps1'
 $installSh = Join-Path $Repo 'scripts\install.sh'
-foreach ($f in $license, $updateScript, $installSh) {
+$installPs1 = Join-Path $Repo 'scripts\install.ps1'
+foreach ($f in $license, $updateScript, $installSh, $installPs1) {
     if (-not (Test-Path -LiteralPath $f)) { throw "Arquivo obrigatorio ausente: $f" }
 }
 
@@ -148,6 +149,35 @@ try {
         $gz.Write((New-Object byte[] 1024), 0, 1024)   # fim do tar
     } finally { $gz.Dispose() }
 } finally { $fs.Dispose() }
+
+# --- install.ps1, install.sh, SHA256SUMS, release.json ------------------------
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+function ConvertTo-LfBytes([string]$Path) {
+    $t = [System.IO.File]::ReadAllText($Path) -replace "`r`n", "`n" -replace "`r", "`n"
+    $t = $t.TrimStart([char]0xFEFF)
+    return $utf8.GetBytes($t)
+}
+[System.IO.File]::WriteAllBytes((Join-Path $Out 'install.ps1'), (ConvertTo-LfBytes $installPs1))
+[System.IO.File]::WriteAllBytes((Join-Path $Out 'install.sh'), $shBytes)
+
+$assetDefs = @(
+    @{ Path = $zipPath; Rid = 'win-x64' },
+    @{ Path = $tgzPath; Rid = 'linux-x64' }
+)
+$sums = New-Object System.Text.StringBuilder
+$assets = @()
+foreach ($a in $assetDefs) {
+    $name = [System.IO.Path]::GetFileName($a.Path)
+    $hash = (Get-FileHash -LiteralPath $a.Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    [void]$sums.Append("$hash  $name`n")
+    $assets += [ordered]@{ name = $name; rid = $a.Rid; sha256 = $hash }
+}
+[System.IO.File]::WriteAllText((Join-Path $Out 'SHA256SUMS'), $sums.ToString(), $utf8)
+
+$channel = if ($Version.Contains('-')) { 'beta' } else { 'stable' }
+$manifest = [ordered]@{ version = $Version; channel = $channel; assets = $assets }
+$json = ($manifest | ConvertTo-Json -Depth 5) -replace "`r`n", "`n"
+[System.IO.File]::WriteAllText((Join-Path $Out 'release.json'), $json + "`n", $utf8)
 
 Write-Host "Versao: $Version"
 Get-ChildItem -LiteralPath $Out | ForEach-Object { Write-Host ("{0}  {1:N1} MB" -f $_.FullName, ($_.Length / 1MB)) }

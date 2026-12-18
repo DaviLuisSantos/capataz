@@ -280,6 +280,12 @@ public sealed class UpdateOptions
 
     /// <summary>Installed folder; null/empty = <c>%LOCALAPPDATA%\Programs\Capataz</c>.</summary>
     public string? InstallDirectory { get; set; }
+
+    /// <summary>Release channel the update check follows: <c>stable</c> (no pre-releases) or <c>beta</c> (all).</summary>
+    public string Channel { get; set; } = "beta";
+
+    /// <summary>Whether the server looks for a newer release (it never applies one by itself).</summary>
+    public bool Check { get; set; } = true;
 }
 
 public sealed class TelemetryOptions

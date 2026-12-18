@@ -1,8 +1,10 @@
 using System.Net;
 using Capataz.Cli;
+using Capataz.Cli.Install;
 using Capataz.Core;
 using Capataz.Core.Config;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Server;
 
@@ -17,12 +19,15 @@ public static class UpdateEndpoints
     public static IEndpointRouteBuilder MapUpdateEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/admin/update", Update);
+        app.MapGet("/admin/update/available", (UpdateStatusStore store, IOptionsMonitor<CapatazOptions> options) =>
+            store.Snapshot(options.CurrentValue.Update.Channel));
         return app;
     }
 
     private static IResult Update(
         HttpContext context, ServerRestart restart, LayerSnapshot layers, IConfiguration configuration,
-        DataPaths paths, ILoggerFactory loggers, bool whenIdle = true, string? repo = null, string? installDir = null)
+        DataPaths paths, ILoggerFactory loggers, IOptionsMonitor<CapatazOptions> options, bool whenIdle = true, string? repo = null,
+        string? installDir = null, string? channel = null, string? version = null, bool rollback = false, bool force = false)
     {
         if (!IsLocal(context))
             return Forbidden();
@@ -44,9 +49,14 @@ public static class UpdateEndpoints
                     + "Capataz:Update:Repository or Capataz:Update:InstallDirectory, or run the script of the other checkout.");
 
         var logger = loggers.CreateLogger("Capataz.Update");
+        var requestedChannel = string.IsNullOrWhiteSpace(channel) ? options.CurrentValue.Update.Channel : channel.Trim().ToLowerInvariant();
+        if (requestedChannel is not (UpdateChannel.Stable or UpdateChannel.Beta))
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Unknown update channel.", detail: "Use stable or beta.");
+        var serverUrl = $"http://127.0.0.1:{context.Connection.LocalPort}";
         var result = restart.RequestUpdate(whenIdle, () =>
         {
-            var started = Updater.Launch(target, paths.Root, out var launchError);
+            var started = Updater.Launch(
+                target, paths.Root, out var launchError, serverUrl, requestedChannel, string.IsNullOrWhiteSpace(version) ? null : version, rollback, force);
             if (!started)
                 logger.LogWarning("The update did not start: {Error}", launchError);
             return started;

@@ -31,9 +31,14 @@ internal sealed class OfflineBanner : Panel
         UseVisualStyleBackColor = false,
     };
 
+    private const string OfflineText = "Servidor fora do ar — reconectando…";
+
     private bool _busy;
 
     public event EventHandler? RestartClicked;
+
+    /// <summary>Message of the strip; null goes back to the "server down" text.</summary>
+    public void SetMessage(string? text) => _message.Text = text ?? OfflineText;
 
     /// <summary>While true the button is disabled and reads "Reiniciando…".</summary>
     [Browsable(false)]

@@ -37,8 +37,11 @@ jobs:
         shell: pwsh
         run: ./scripts/Pack-Capataz.ps1 -Tag $env:GITHUB_REF_NAME
 
-      - name: Publicar como pre-release
+      - name: Publicar release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME artifacts/package/* --prerelease --title $env:GITHUB_REF_NAME --generate-notes
+        run: |
+          $flags = @()
+          if ($env:GITHUB_REF_NAME.Contains('-')) { $flags += '--prerelease' }
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem artifacts/package -File).FullName @flags --title $env:GITHUB_REF_NAME --generate-notes

@@ -113,6 +113,16 @@ $ServerExe = Join-Path $InstallDir 'capataz.exe'
 $DesktopExe = Join-Path $InstallDir 'capataz-desktop.exe'
 $script:transcript = $false
 
+# -FromRelease agora e so um atalho para `capataz.exe update --wait` (o updater em C# faz download, checksum, troca
+# e reinicio). -ZipPath (zip local, offline) e -RestartOnly seguem pelo caminho antigo abaixo.
+if ($FromRelease -and -not $FromCopy -and -not $RestartOnly -and -not $ZipPath -and (Test-Path -LiteralPath $ServerExe)) {
+    $updateArgs = @('update', '--wait', '--install-dir', $InstallDir)
+    if ($Version) { $updateArgs += @('--version', $Version) }
+    if ($Force) { $updateArgs += '--force' }
+    & $ServerExe @updateArgs
+    exit $LASTEXITCODE
+}
+
 function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
 
 function Set-Status([string]$Phase, [string]$Message) {

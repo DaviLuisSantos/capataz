@@ -21,7 +21,7 @@ import {
   workspaces,
 } from './workspaces';
 import type {
-  AnswerDelta, AttentionKind, BudgetStatus, FolderMemory, HealthInfo, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
+  AnswerDelta, AttentionKind, BudgetStatus, FolderMemory, HealthInfo, UpdateAvailability, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
   RemoteBehind, ProjectGroup, RequestOptions, ToolCall, UsageEntry,
 } from './types';
 
@@ -375,6 +375,14 @@ async function refreshUsage() {
 
 export async function refreshHealth() {
   try { health.value = await getJson<HealthInfo>('/health'); } catch { health.value = 'down'; }
+  void refreshUpdateAvailable();
+}
+
+/** Newer release the server found (it never applies one by itself); null while unknown or when the call fails. */
+export const updateAvailable = signal<UpdateAvailability | null>(null);
+
+export async function refreshUpdateAvailable() {
+  try { updateAvailable.value = await getJson<UpdateAvailability>('/admin/update/available'); } catch { /* keep the last value */ }
 }
 
 export async function refreshHeader() {

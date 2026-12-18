@@ -406,12 +406,31 @@ public sealed class CapatazClient : IDisposable
     /// POST /admin/update: starts the detached updater. With <paramref name="whenIdle"/> it starts only when no job is
     /// running (otherwise the server answers "waiting" and starts it later). Returns status and runningJobs.
     /// </summary>
-    public Task<JsonElement> TriggerUpdateAsync(bool whenIdle, string? repo, string? installDir, CancellationToken ct)
+    public Task<JsonElement> TriggerUpdateAsync(
+        bool whenIdle, string? repo, string? installDir, CancellationToken ct,
+        string? channel = null, string? version = null, bool rollback = false, bool force = false)
     {
         var query = new List<string> { $"whenIdle={(whenIdle ? "true" : "false")}" };
         if (!string.IsNullOrWhiteSpace(repo)) query.Add("repo=" + Uri.EscapeDataString(repo));
         if (!string.IsNullOrWhiteSpace(installDir)) query.Add("installDir=" + Uri.EscapeDataString(installDir));
+        if (!string.IsNullOrWhiteSpace(channel)) query.Add("channel=" + Uri.EscapeDataString(channel));
+        if (!string.IsNullOrWhiteSpace(version)) query.Add("version=" + Uri.EscapeDataString(version));
+        if (rollback) query.Add("rollback=true");
+        if (force) query.Add("force=true");
         return SendAsync<JsonElement>(HttpMethod.Post, "admin/update?" + string.Join('&', query), null, ct);
+    }
+
+    /// <summary>GET /admin/update/available: the running version against the newest release of the channel; null when the server lacks it.</summary>
+    public async Task<UpdateAvailability?> TryUpdateAvailableAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await SendAsync<UpdateAvailability>(HttpMethod.Get, "admin/update/available", null, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is ApiException or HttpRequestException or JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Follows an SSE endpoint until the server ends the stream. Frames without a name are skipped.</summary>

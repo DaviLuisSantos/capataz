@@ -45,8 +45,48 @@ key in `GEMINI_API_KEY` or `OPENROUTER_API_KEY`. Ollama alone is not enough, sin
 the one this machine has (see [docs/config.md](docs/config.md)); with none, the server still starts, and `capataz doctor`
 and the startup log say what to install.
 
-**Update.** `capataz update` downloads the newest release, pre-releases included, replaces the files and restarts the
-server. By hand it is `Update-Capataz.ps1 -FromRelease` on Windows and `install.sh`, in the installed folder, on Linux.
+### One-line install
+
+```powershell
+# Windows (PowerShell)
+irm https://github.com/DaviLuisSantos/capataz/releases/latest/download/install.ps1 | iex
+```
+
+```sh
+# Linux
+curl -fsSL https://github.com/DaviLuisSantos/capataz/releases/latest/download/install.sh | sh
+```
+
+GitHub's `/releases/latest/` ignores pre-releases. While every release is a pre-release (as the beta is now), that URL
+does not exist and the command fails with 404. Then download `install.ps1` or `install.sh` from the
+[releases page](https://github.com/DaviLuisSantos/capataz/releases), from the release you want, and run it; or use the
+direct link with the tag: `https://github.com/DaviLuisSantos/capataz/releases/download/v0.1.0-beta.1/install.ps1`
+(`install.sh` likewise). The installer picks the newest release of the `beta` channel, checks the SHA-256 of the
+package and installs it. On Windows it also adds the folder to the user `PATH`, a Start menu shortcut and an entry in
+"Installed apps".
+
+**Update.** `capataz update` downloads the newest release of your channel, checks its SHA-256, replaces the files and
+restarts the server. The previous version is kept in `previous\` and the database is backed up before any migration.
+
+```sh
+capataz update --check            # only say whether there is a newer version
+capataz update                    # update (waits for running jobs unless --force)
+capataz update --channel stable   # channel for this run: stable (final releases) or beta (all, the default)
+capataz update --version 0.1.0-beta.1   # pin a version
+capataz update --status           # progress of an update in the background
+```
+
+Other flags: `--now` (do not wait for the idle server), `--wait` (stay until it finishes), `--force`. The channel is also
+the `Update:Channel` setting, and the server checks for a new version every 12 h unless `Update:Check` is `false`
+([docs/config.md](docs/config.md)); it only tells you (in `capataz status` and the Web UI), it never applies by itself.
+From a source checkout on Windows, `scripts/Update-Capataz.ps1 -FromRelease` just calls `capataz update --wait`.
+
+**Rollback.** `capataz update --rollback` puts back the version in `previous\` and restores the database backup made
+before the update.
+
+**Uninstall.** `capataz uninstall` removes the files, the `PATH` entry, the shortcut, the autostart entry and the
+"Installed apps" entry. Your data (jobs, settings, logs) is kept with `--keep-data`; add `--yes` to skip the question.
+Without `--keep-data` the data directory is deleted too.
 
 ## Run from source
 

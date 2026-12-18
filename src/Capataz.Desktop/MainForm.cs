@@ -87,6 +87,11 @@ internal sealed class MainForm : Form
     private string? _pendingJob;
     private bool _pendingNewTask;
     private bool _pendingFocusNeeds;
+    private const string UpdateBalloon = "\0update";
+    private static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromMinutes(10);
+    private bool _versionMismatch;
+    private DateTime _lastUpdateCheck = DateTime.MinValue;
+    private string? _announcedUpdate;
     private string? _balloonJobId;
     private RegisteredWaitHandle? _showWait;
 
@@ -126,7 +131,11 @@ internal sealed class MainForm : Form
         _status.OpenLogClicked += (_, _) => OpenLog();
         _status.ChooseExeClicked += async (_, _) => await ChooseExeAsync();
         _status.OpenBrowserClicked += (_, _) => OpenExternal(_options.BaseUri.ToString());
-        _banner.RestartClicked += async (_, _) => await RestartServerAsync();
+        _banner.RestartClicked += async (_, _) =>
+        {
+            if (_versionMismatch) await RequestConfigRestartAsync();
+            else await RestartServerAsync();
+        };
         ApplyTheme(_theme);
 
         BuildMenu();
@@ -143,7 +152,11 @@ internal sealed class MainForm : Form
         {
             if (e.Button == MouseButtons.Left) ShowWindow(_monitor.Current().FocusJobId);
         };
-        _tray.BalloonTipClicked += (_, _) => ShowWindow(_balloonJobId);
+        _tray.BalloonTipClicked += async (_, _) =>
+        {
+            if (_balloonJobId == UpdateBalloon) await RequestUpdateAsync();
+            else ShowWindow(_balloonJobId);
+        };
 
         _poll.Tick += async (_, _) => await PollAsync();
         Activated += (_, _) =>
@@ -618,12 +631,15 @@ internal sealed class MainForm : Form
             if (jobs is null)
             {
                 _configPending = false;
+                _versionMismatch = false;
+                _banner.SetMessage(null);
                 ApplyTray(DesktopMonitor.Offline());
                 // Before the UI loads, the status panel already says what is wrong.
                 _banner.Visible = _uiLoaded;
                 return;
             }
-            _banner.Visible = false;
+            await CheckVersionsAsync();
+            if (_disposed) return;
 
             // The server came up after us (or came back): load the UI now.
             if (_webReady && !_uiLoaded && !_navigating)
@@ -647,6 +663,39 @@ internal sealed class MainForm : Form
         {
             _polling = false;
         }
+    }
+
+    private static string AppVersion()
+    {
+        var v = typeof(MainForm).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion
+            ?? typeof(MainForm).Assembly.GetName().Version?.ToString() ?? "";
+        var plus = v.IndexOf('+');
+        return plus >= 0 ? v[..plus] : v;
+    }
+
+    /// <summary>
+    /// Server up: shows the strip when the server runs another version than this app, and announces (once per
+    /// version) that a newer release exists. Hides the strip otherwise.
+    /// </summary>
+    private async Task CheckVersionsAsync()
+    {
+        var server = await _client.TryGetHealthVersionAsync(_cts.Token);
+        if (_disposed) return;
+        var app = AppVersion();
+        var mismatch = server is not null && app.Length > 0 && !string.Equals(server, app, StringComparison.OrdinalIgnoreCase);
+        _banner.SetMessage(mismatch ? $"Versões diferentes: servidor {server}, app {app}" : null);
+        _banner.Visible = mismatch && _uiLoaded;
+        _versionMismatch = mismatch;
+
+        if (DateTime.UtcNow - _lastUpdateCheck < UpdateCheckInterval) return;
+        _lastUpdateCheck = DateTime.UtcNow;
+        var latest = await _client.TryGetUpdateAvailableAsync(_cts.Token);
+        if (_disposed || latest is null || latest == _announcedUpdate) return;
+        _announcedUpdate = latest;
+        _balloonJobId = UpdateBalloon;
+        _tray.ShowBalloonTip(10_000, "Capataz", $"Versão {latest} disponível. Clique para atualizar e reiniciar.", ToolTipIcon.Info);
     }
 
     private void ApplyTray(TrayState state)

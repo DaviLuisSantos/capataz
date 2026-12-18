@@ -69,6 +69,13 @@ public static partial class ServiceCollectionExtensions
 
         // Hosted services start in order, and before the server accepts requests; they stop in reverse order,
         // so running jobs are interrupted (and their tasks cancelled) while the task runner is still alive.
+        services.AddSingleton(_ => new UpdateStatusStore(Capataz.Cli.Install.CurrentVersion.Get()));
+        services.AddSingleton(_ =>
+        {
+            var http = new HttpClient();
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("Capataz-Update");
+            return new Capataz.Cli.Install.ReleaseFeed(http);
+        });
         services.AddHostedService<InitializerHostedService>();
         services.AddHostedService<UsageWarmUpHostedService>();
         services.AddHostedService<TaskRunnerHostedService>();
@@ -79,6 +86,7 @@ public static partial class ServiceCollectionExtensions
         services.AddHostedService<RepoMemoryService>();
         services.AddHostedService<WorkspaceInstructionsService>();
         services.AddHostedService<ThreadTitleService>();
+        services.AddHostedService<UpdateCheckService>();
         return services;
     }
 

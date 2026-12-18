@@ -1,12 +1,13 @@
 // Bottom of the session list: quotas, the screens as icons and the "Sistema" dot.
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { ApiError, sendJson } from '../api';
 import { QuotaRings } from '../Quotas';
 import { listDetails, setListDetails } from '../shell';
 import { sideOpen } from '../Sidebar';
 import {
   BOARD_HASH, PROJECTS_HASH, SETTINGS_HASH, STATS_HASH, attentionThreads, boardOpen, health, notifyEnabled, projectsOpen,
   settingsOpen, statsOpen,
-  themeIsLight, toggleLightDark, toggleNotify,
+  themeIsLight, toggleLightDark, toggleNotify, updateAvailable,
 } from '../store';
 import type { HealthInfo } from '../types';
 import { Icon } from '../ui';
@@ -56,6 +57,37 @@ function Switch({ label, on, onClick }: { label: string; on: boolean; onClick: (
       <span class="sys-switch-label">{label}</span>
       <span class="sys-switch-state">{on ? 'ligado' : 'desligado'}</span>
     </button>
+  );
+}
+
+/** Message for a failed POST /admin/update; the server only accepts it from the machine it runs on. */
+export function updateErrorText(e: unknown): string {
+  if (e instanceof ApiError && e.status === 403) return 'Só dá para atualizar a partir da própria máquina do servidor.';
+  return e instanceof Error ? e.message : 'Não foi possível atualizar.';
+}
+
+function UpdateNotice() {
+  const u = updateAvailable.value;
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  if (!u?.available || !u.latest) return null;
+  const update = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await sendJson('POST', '/admin/update');
+      setMsg('Atualização iniciada; o servidor reinicia quando ficar ocioso.');
+    } catch (e) {
+      setMsg(updateErrorText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <div class="side-update" role="status">
+      <span>Versão {u.latest} disponível</span>
+      <button type="button" class="side-update-btn" disabled={busy} onClick={update}>Atualizar</button>
+      {msg && <p class="side-update-msg">{msg}</p>}
+    </div>
   );
 }
 
@@ -137,6 +169,7 @@ export function SidebarFooter() {
   ] as const;
   return (
     <div class="side-foot">
+      <UpdateNotice />
       <QuotaRings />
       <div class="side-screens">
         {links.map((l) => {

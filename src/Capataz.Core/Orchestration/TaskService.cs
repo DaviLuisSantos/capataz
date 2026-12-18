@@ -187,6 +187,7 @@ public sealed class CapatazInitializer(
         _deferredJobIds.Clear();
         await using (var db = await dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
         {
+            await DatabaseBackup.BackupIfPendingAsync(db, paths.DatabasePath, paths.Root, DatabaseBackup.CurrentVersion(), ct).ConfigureAwait(false);
             await db.Database.MigrateAsync(ct).ConfigureAwait(false);
             await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct).ConfigureAwait(false);
         }

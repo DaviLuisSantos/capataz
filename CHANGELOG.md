@@ -2,6 +2,20 @@
 
 All notable changes to Capataz will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- One-line install: `install.ps1` (Windows: `PATH`, Start menu shortcut, "Installed apps" entry) and `install.sh` (Linux), attached to each release with `SHA256SUMS` and `release.json`.
+- `capataz update` rewritten in C#: release channels (`Update:Channel`, `stable` or `beta`), `--version`, `--check`, `--rollback`, `--status`, SHA-256 check of the package, previous version kept in `previous\`.
+- Database backup before pending migrations (the 3 newest are kept), restored by `capataz update --rollback`.
+- `capataz uninstall [--keep-data] [--yes]`.
+- New-version notice in `capataz status`, the Web UI and the desktop app (`Update:Check`, `GET /admin/update/available`).
+
+### Changed
+
+- `Update-Capataz.ps1 -FromRelease` now calls `capataz.exe update --wait`.
+
 ## [0.1.0-beta.1] - Public Beta
 
 Initial public beta release of Capataz, a local orchestrator for coding agents.

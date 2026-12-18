@@ -32,6 +32,8 @@
   {"path":"Remote.Listen","type":"string","description":"Extra address to listen on, e.g. 0.0.0.0:5317, [::]:5317 or 100.64.0.5:5317. Null/empty = off.","nullable":true,"secret":false},
   {"path":"Update.Repository","type":"string","description":"Checkout with scripts/Update-Capataz.ps1; null/empty = see UpdateOptions.","nullable":true,"secret":false},
   {"path":"Update.InstallDirectory","type":"string","description":"Installed folder; null/empty = %LOCALAPPDATA%\\Programs\\Capataz.","nullable":true,"secret":false},
+  {"path":"Update.Channel","type":"string","description":"Release channel the update check follows: stable (no pre-releases) or beta (all).","nullable":false,"secret":false},
+  {"path":"Update.Check","type":"bool","description":"Whether the server looks for a newer release (it never applies one by itself).","nullable":false,"secret":false},
   {"path":"CodexExecutable","type":"string","nullable":false,"secret":false},
   {"path":"CodexUseAppServer","type":"bool","description":"Runs Codex workers and the quota reading through one warm `codex app-server` process.","nullable":false,"secret":false},
   {"path":"CodexAppServerIdleSeconds","type":"int","description":"Seconds the Codex app-server process stays alive without use.","nullable":false,"secret":false},

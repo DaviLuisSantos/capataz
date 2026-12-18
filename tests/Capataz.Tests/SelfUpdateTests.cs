@@ -1,4 +1,5 @@
 using Capataz.Cli;
+using Capataz.Cli.Install;
 using Capataz.Server;
 using Capataz.Tests.Support;
 using Microsoft.Extensions.Hosting;
@@ -42,14 +43,13 @@ public sealed class SelfUpdateTests : IDisposable
     private string Package(string name, bool windows, bool withBinary = true)
     {
         var dir = Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
-        File.WriteAllText(Path.Combine(dir, windows ? "Update-Capataz.ps1" : "install.sh"), "");
         if (withBinary)
             File.WriteAllText(Path.Combine(dir, windows ? "capataz.exe" : "capataz"), "");
         return dir;
     }
 
     [Fact]
-    public void Without_a_checkout_the_installed_windows_package_updates_itself()
+    public void Without_a_checkout_the_installed_package_updates_itself()
     {
         var install = Package("pkg-win", windows: true);
 
@@ -57,19 +57,8 @@ public sealed class SelfUpdateTests : IDisposable
 
         Assert.True(target.IsPackage);
         Assert.Equal(install, target.InstallDir);
-        Assert.Equal(Path.Combine(install, "Update-Capataz.ps1"), target.PackageScript);
+        Assert.Equal(Path.Combine(install, "capataz.exe"), target.PackageExe);
         Assert.Equal("", target.Repo);
-    }
-
-    [Fact]
-    public void Without_a_checkout_the_installed_linux_package_uses_install_sh()
-    {
-        var install = Package("pkg-linux", windows: false);
-
-        Assert.True(Updater.TryResolve(null, install, null, _root, out var target, out _, windows: false));
-
-        Assert.True(target.IsPackage);
-        Assert.Equal(Path.Combine(install, "install.sh"), target.PackageScript);
     }
 
     [Fact]
@@ -98,31 +87,54 @@ public sealed class SelfUpdateTests : IDisposable
     }
 
     [Fact]
-    public void A_named_install_folder_without_the_script_or_binary_is_not_replaced_by_another()
+    public void A_named_install_folder_without_the_binary_is_not_replaced_by_another()
     {
         var running = Package("pkg-ok", windows: true);
-        var scriptOnly = Package("pkg-no-exe", windows: true, withBinary: false);
+        var empty = Package("pkg-no-exe", windows: true, withBinary: false);
 
-        Assert.False(Updater.TryResolve(null, scriptOnly, null, _root, out _, out var error, binaryDirectory: running, windows: true));
+        Assert.False(Updater.TryResolve(null, empty, null, _root, out _, out var error, binaryDirectory: running, windows: true));
 
         Assert.Contains("--repo", error);
     }
 
     [Fact]
-    public void The_package_script_runs_detached_with_the_release_flags()
+    public void The_copied_executable_applies_the_update_detached()
     {
-        var win = new UpdateTarget("", @"C:\Capataz", @"C:\Capataz\Update-Capataz.ps1");
-        var linux = new UpdateTarget("", "/opt/capataz", "/opt/capataz/install.sh");
+        var request = new UpdateRequest(@"C:\Capataz", @"C:\data", "http://127.0.0.1:5317", "stable", "1.2.0", Rollback: false, Force: true, PackageFile: null);
 
-        var winArgs = Updater.PackageArguments(win, @"C:\data", windows: true);
-        var linuxArgs = Updater.PackageArguments(linux, "/data", windows: false);
+        var args = UpdateApplier.Arguments(request);
 
-        Assert.Contains("-Detached", winArgs);
-        Assert.Contains("-FromRelease", winArgs);
-        Assert.Equal(@"C:\Capataz", winArgs[winArgs.ToList().IndexOf("-InstallDir") + 1]);
-        Assert.Equal("/opt/capataz/install.sh", linuxArgs[0]);
-        Assert.Contains("--detached", linuxArgs);
-        Assert.Equal("/opt/capataz", linuxArgs[linuxArgs.ToList().IndexOf("--install-dir") + 1]);
+        Assert.Equal(["update", "--apply-detached"], args.Take(2));
+        Assert.Equal(@"C:\Capataz", args[args.ToList().IndexOf("--install-dir") + 1]);
+        Assert.Equal("stable", args[args.ToList().IndexOf("--channel") + 1]);
+        Assert.Equal("1.2.0", args[args.ToList().IndexOf("--version") + 1]);
+        Assert.Contains("--force", args);
+        Assert.DoesNotContain("--rollback", args);
+    }
+
+    [Fact]
+    public async Task Already_on_the_newest_release_stops_nothing()
+    {
+        const string json = """[{"tag_name":"v1.0.0","draft":false,"prerelease":false,"assets":[{"name":"release.json","browser_download_url":"https://x/release.json"}]}]""";
+        const string manifest = """{"version":"1.0.0","channel":"stable","assets":[{"name":"capataz-1.0.0-win-x64.zip","rid":"win-x64","sha256":"aa"}]}""";
+        using var http = new HttpClient(new FakeFeedHandler(json, manifest));
+        var data = Directory.CreateDirectory(Path.Combine(_root, "data")).FullName;
+        var request = new UpdateRequest(Path.Combine(_root, "install"), data, "http://127.0.0.1:1", "stable", null, false, false, null);
+
+        var code = await UpdateApplier.RunAsync(request, new ReleaseFeed(http), "1.0.0", CancellationToken.None);
+
+        Assert.Equal(UpdateApplier.Done, code);
+        Assert.Contains("\"phase\":\"done\"", File.ReadAllText(Updater.StatusPath(data)));
+        Assert.False(Directory.Exists(Path.Combine(_root, "install")));
+    }
+
+    private sealed class FakeFeedHandler(string releases, string manifest) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = request.RequestUri!.AbsolutePath.EndsWith("release.json", StringComparison.Ordinal) ? manifest : releases;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) });
+        }
     }
 
     [Fact]

@@ -400,6 +400,22 @@ public class DesktopClientTests
     }
 
     [Fact]
+    public async Task Status_client_reads_the_server_version_and_the_available_update()
+    {
+        using var handler = new StubHandler(req => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(req.RequestUri!.AbsolutePath == "/health"
+                ? """{"status":"ok","version":"0.1.0-beta.1"}"""
+                : """{"current":"0.1.0-beta.1","latest":"0.1.0-beta.2","channel":"beta","available":true,"checkedAt":null}"""),
+        });
+        using var client = new StatusClient(new Uri("http://127.0.0.1:5317/"), handler);
+
+        Assert.Equal("0.1.0-beta.1", await client.TryGetHealthVersionAsync(CancellationToken.None));
+        Assert.Equal("0.1.0-beta.2", await client.TryGetUpdateAvailableAsync(CancellationToken.None));
+        Assert.Equal("/admin/update/available", handler.LastPathAndQuery);
+    }
+
+    [Fact]
     public async Task Status_client_asks_for_a_restart_and_returns_the_reason_of_a_refusal()
     {
         var status = HttpStatusCode.OK;

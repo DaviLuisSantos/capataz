@@ -66,6 +66,13 @@ after), then the older criteria (simple, idle subscription, effective cost, mone
 default, it never concatenates. `{"default": []}` turns the list off and restores the automatic ranking. Workers
 without quota, with an open circuit or unhealthy are still excluded or demoted whatever the list says.
 
+## Updates (`Update`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Update:Channel` | `beta` | `stable` takes only final releases; `beta` takes every release, pre-releases included. `capataz update --channel` overrides it for one run. |
+| `Update:Check` | `true` | The server looks for a newer release at start (after 1 min) and every 12 h. It only reports it (`GET /admin/update/available`, `capataz status`, Web UI); it never applies. |
+
 ## Inspecting the effective configuration
 
 ```

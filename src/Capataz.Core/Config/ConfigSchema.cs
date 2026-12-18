@@ -57,6 +57,7 @@ public static class ConfigSchema
     private static readonly string[] QuotaWeightsChoices = ["off", "fitted"];
     private static readonly string[] ReproModeChoices = ["auto", "off"];
     private static readonly string[] OtlpProtocolChoices = ["grpc", "http"];
+    private static readonly string[] UpdateChannelChoices = ["stable", "beta"];
     private static readonly string[] McpTypeChoices = ["http", "sse", "stdio"];
     private static readonly NullabilityInfoContext Nullability = new();
     private const int MaxDepth = 10;
@@ -591,6 +592,8 @@ public static class ConfigSchema
                 return [.. QuotaWeightsChoices];
             if (string.Equals(path, "Repro.Mode", StringComparison.OrdinalIgnoreCase))
                 return [.. ReproModeChoices];
+            if (string.Equals(path, "Update.Channel", StringComparison.OrdinalIgnoreCase))
+                return [.. UpdateChannelChoices];
             if (string.Equals(path, "Telemetry.Otlp.Protocol", StringComparison.OrdinalIgnoreCase))
                 return [.. OtlpProtocolChoices];
             if (segments.Count == 3

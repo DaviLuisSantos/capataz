@@ -294,4 +294,23 @@ public class CliArgsTests
             repo.Dispose();
         }
     }
+
+    [Fact]
+    public void Update_accepts_channel_version_rollback_check_and_force()
+    {
+        var a = CliArgs.Parse(["update", "--channel", "stable", "--version=0.2.0", "--rollback", "--check", "--force"]);
+        Assert.Null(a.Error);
+        Assert.Equal("stable", a.Get("channel"));
+        Assert.Equal("0.2.0", a.Get("version"));
+        Assert.True(a.Has("rollback") && a.Has("check") && a.Has("force"));
+    }
+
+    [Fact]
+    public void Uninstall_accepts_keep_data_and_yes_and_rejects_update_options()
+    {
+        var a = CliArgs.Parse(["uninstall", "--keep-data", "--yes"]);
+        Assert.Null(a.Error);
+        Assert.True(a.Has("keep-data") && a.Has("yes"));
+        Assert.NotNull(CliArgs.Parse(["uninstall", "--channel", "beta"]).Error);
+    }
 }

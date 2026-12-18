@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Capataz.Client;
+using Capataz.Cli.Install;
 using Capataz.Core.Budget;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
@@ -95,6 +96,9 @@ public sealed class CliRunner(
         if (parsed.Command == "desktop")
             return LaunchDesktop(parsed);
 
+        if (parsed.Command == "update" && parsed.Has("apply-detached"))
+            return await ApplyDetachedAsync(parsed, ct).ConfigureAwait(false);
+
         using var client = new CapatazClient(CapatazClient.ResolveBaseUri(), handler, CapatazClient.ResolveToken());
         try
         {
@@ -105,6 +109,7 @@ public sealed class CliRunner(
                 "stop" => await StopAsync(client, ct).ConfigureAwait(false),
                 "restart" => await RestartAsync(parsed, client, ct).ConfigureAwait(false),
                 "update" => await UpdateAsync(parsed, client, ct).ConfigureAwait(false),
+                "uninstall" => await UninstallAsync(parsed, client, ct).ConfigureAwait(false),
                 "list" => await ListAsync(client, ct).ConfigureAwait(false),
                 "status" => await StatusAsync(parsed, client, ct).ConfigureAwait(false),
                 "diff" => await DiffAsync(parsed, client, ct).ConfigureAwait(false),
@@ -749,6 +754,15 @@ public sealed class CliRunner(
             return recorded.Phase == "failed" ? 1 : 0;
         }
 
+        var channel = args.Get("channel")?.Trim().ToLowerInvariant();
+        if (channel is not null && channel is not (UpdateChannel.Stable or UpdateChannel.Beta))
+            return Usage("--channel must be stable or beta.");
+        if (args.Has("rollback") && (args.Get("version") is not null || args.Has("check")))
+            return Usage("--rollback does not go with --version or --check.");
+
+        if (args.Has("check"))
+            return await CheckUpdateAsync(args, client, channel, ct).ConfigureAwait(false);
+
         // A status file left by an earlier run must not count as this update finishing.
         var requestedAt = DateTime.UtcNow;
 
@@ -763,7 +777,9 @@ public sealed class CliRunner(
                 stderr.WriteLine($"Error: {error}");
                 return 2;
             }
-            if (!Updater.Launch(target, dataDirectory, out var launchError))
+            if (!Updater.Launch(
+                    target, dataDirectory, out var launchError, client.BaseUri.ToString().TrimEnd('/'), channel ?? UpdateChannel.Beta,
+                    args.Get("version"), args.Has("rollback"), args.Has("force")))
             {
                 stderr.WriteLine($"Error: {launchError}");
                 return 2;
@@ -773,7 +789,8 @@ public sealed class CliRunner(
             return args.Has("wait") ? await WaitForUpdateAsync(client, dataDirectory, requestedAt, ct).ConfigureAwait(false) : 0;
         }
 
-        var result = await client.TriggerUpdateAsync(!args.Has("now"), repo, args.Get("install-dir"), ct).ConfigureAwait(false);
+        var result = await client.TriggerUpdateAsync(
+            !args.Has("now"), repo, args.Get("install-dir"), ct, channel, args.Get("version"), args.Has("rollback"), args.Has("force")).ConfigureAwait(false);
         var status = Prop(result, "status");
         var running = result.TryGetProperty("runningJobs", out var count) && count.TryGetInt32(out var n) ? n : 0;
         switch (status)
@@ -790,6 +807,121 @@ public sealed class CliRunner(
         }
         stdout.WriteLine($"  log: {Updater.LogPath(dataDirectory)}");
         return args.Has("wait") ? await WaitForUpdateAsync(client, dataDirectory, requestedAt, ct).ConfigureAwait(false) : 0;
+    }
+
+    /// <summary>Internal <c>update --apply-detached</c>: the copied executable applies the package update.</summary>
+    private async Task<int> ApplyDetachedAsync(CliArgs args, CancellationToken ct)
+    {
+        var installDir = args.Get("install-dir");
+        var dataDir = args.Get("data-dir");
+        if (string.IsNullOrWhiteSpace(installDir) || string.IsNullOrWhiteSpace(dataDir))
+            return Usage("update --apply-detached needs --install-dir and --data-dir.");
+        var request = new UpdateRequest(
+            installDir, dataDir, args.Get("url") ?? Updater.DefaultServerUrl, args.Get("channel") ?? UpdateChannel.Beta,
+            args.Get("version"), args.Has("rollback"), args.Has("force"), args.Get("package-file"));
+        return await UpdateApplier.RunAsync(request, ct).ConfigureAwait(false);
+    }
+
+    /// <summary><c>capataz update --check</c>: prints the installed version and the newest release of the channel.</summary>
+    private async Task<int> CheckUpdateAsync(CliArgs args, CapatazClient client, string? channel, CancellationToken ct)
+    {
+        var current = CurrentVersion.Get();
+        channel ??= (await client.TryUpdateAvailableAsync(ct).ConfigureAwait(false))?.Channel ?? UpdateChannel.Beta;
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Capataz-Update");
+        var latest = args.Get("version") is { } fixedVersion
+            ? await new ReleaseFeed(http).ByVersionAsync(fixedVersion, ct).ConfigureAwait(false)
+            : await new ReleaseFeed(http).LatestAsync(channel, ct).ConfigureAwait(false);
+        stdout.WriteLine($"Installed: {current}");
+        if (latest is null)
+        {
+            stdout.WriteLine($"Latest ({channel}): none found");
+            return 0;
+        }
+        stdout.WriteLine($"Latest ({channel}): {latest.Version}");
+        stdout.WriteLine(SemVersion.Compare(latest.Version, current) > 0
+            ? "A newer version is available: run 'capataz update'."
+            : "Already up to date.");
+        return 0;
+    }
+
+    /// <summary>
+    /// <c>capataz uninstall [--keep-data] [--yes]</c>: confirms, stops the server and the desktop, then removes the
+    /// installation (<see cref="Uninstaller"/>).
+    /// </summary>
+    private async Task<int> UninstallAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        var processPath = Environment.ProcessPath;
+        var installDir = processPath is null ? null : Path.GetDirectoryName(processPath);
+        if (string.IsNullOrEmpty(installDir) || string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            stderr.WriteLine("Error: uninstall only works from the installed capataz executable.");
+            return 2;
+        }
+        var dataDirectory = DataDirectory
+                            ?? Environment.GetEnvironmentVariable("Capataz__DataDirectory")
+                            ?? Capataz.Core.DataPaths.DefaultRoot();
+        var keepData = args.Has("keep-data");
+
+        if (!args.Has("yes"))
+        {
+            stdout.WriteLine($"This removes Capataz from {installDir}" + (keepData ? $" (data kept in {dataDirectory})." : $" and its data in {dataDirectory}."));
+            stdout.Write("Continue? [s/N] ");
+            var answer = (Input ?? Console.In).ReadLine()?.Trim().ToLowerInvariant();
+            if (answer is not ("s" or "sim" or "y" or "yes"))
+            {
+                stdout.WriteLine("Cancelled.");
+                return 1;
+            }
+        }
+
+        if (await client.TryHealthAsync(ct).ConfigureAwait(false) is not null)
+        {
+            stdout.WriteLine("Stopping the server.");
+            try { await client.StopAsync(ct).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is ApiException or HttpRequestException) { }
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (await client.TryHealthAsync(ct).ConfigureAwait(false) is not null)
+            {
+                if (DateTime.UtcNow >= deadline)
+                {
+                    stderr.WriteLine("The server did not stop; nothing was removed.");
+                    return 1;
+                }
+                await Task.Delay(ReconnectDelay, ct).ConfigureAwait(false);
+            }
+        }
+        StopDesktop(installDir);
+
+        var plan = new Uninstaller(new Capataz.Cli.Install.UserEnvironment()).Run(installDir, dataDirectory, keepData);
+        stdout.WriteLine(plan.Removed.Count > 0 ? "Removed: " + string.Join(", ", plan.Removed) + "." : "Nothing registered for the user was found.");
+        if (plan.InstallDirScheduled)
+            stdout.WriteLine($"The folder {installDir} is removed when this command exits" + (plan.DataRemoved ? " (data included)." : "."));
+        if (plan.Note is not null)
+            stdout.WriteLine(plan.Note);
+        return 0;
+    }
+
+    private static void StopDesktop(string installDir)
+    {
+        var name = OperatingSystem.IsWindows() ? "capataz-desktop.exe" : "capataz-desktop";
+        var exe = Path.Combine(installDir, name);
+        var running = System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(name));
+        try
+        {
+            if (running.Length == 0 || !File.Exists(exe))
+                return;
+            ServerBootstrap.StartDetached(exe, ["--quit"], installDir);
+            foreach (var p in running)
+            {
+                try { p.WaitForExit(10_000); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            }
+        }
+        finally
+        {
+            foreach (var p in running) p.Dispose();
+        }
     }
 
     /// <summary>Follows the status file and the new <c>/health</c> until the server that comes back answers.</summary>
@@ -854,6 +986,8 @@ public sealed class CliRunner(
                 return 2;
             }
             Reports.WriteHealth(stdout, health);
+            if (await client.TryUpdateAvailableAsync(ct).ConfigureAwait(false) is { Available: true, Latest: { } latest })
+                stdout.WriteLine($"Versão {latest} disponível (capataz update)");
             return 0;
         }
         Reports.WriteJobDetail(stdout, await client.GetJobAsync(args.Positionals[0], ct).ConfigureAwait(false));

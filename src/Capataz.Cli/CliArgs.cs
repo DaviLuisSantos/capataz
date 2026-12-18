@@ -28,6 +28,11 @@ public sealed class CliArgs
         ["window"] = ["stats"],
         ["repo"] = ["update"],
         ["install-dir"] = ["update"],
+        ["channel"] = ["update"],
+        ["version"] = ["update"],
+        ["url"] = ["update"],
+        ["data-dir"] = ["update"],
+        ["package-file"] = ["update"],
         ["workspace"] = ["run"],
         ["description"] = ["workspaces"],
         ["icon"] = ["workspaces"],
@@ -75,11 +80,16 @@ public sealed class CliArgs
         ["again"] = ["paired"],
         ["wait"] = ["update", "restart"],
         ["status"] = ["update"],
+        ["rollback"] = ["update"],
+        ["check"] = ["update"],
+        ["apply-detached"] = ["update"],
+        ["yes"] = ["uninstall"],
+        ["keep-data"] = ["uninstall"],
         ["rotate"] = ["remote"],
         ["tray"] = ["desktop"],
         ["origin"] = ["config"],
         ["json"] = ["config"],
-        ["force"] = ["golden"],
+        ["force"] = ["golden", "update"],
         ["help"] = ["*"],
         ["pinned"] = ["workspaces"],
         ["force-apply"] = ["workspaces"],
@@ -87,7 +97,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "restart", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "help", "version", "workspaces"];
+        ["serve", "stop", "restart", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "uninstall", "help", "version", "workspaces"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -225,11 +235,19 @@ public sealed class CliArgs
           stop                       Stop the running server
           restart [--wait|--now]     Restart the server so it reads the edited config, and follow it until the new one
                                      answers; --wait (default) waits for the running jobs, --now does not
-          update [--repo <path>] [--install-dir <path>] [--now] [--wait] [--status]
-                                     Publish this checkout into the installed folder and restart it (Windows).
-                                     By default it waits for the running jobs, then the server publishes and
-                                     restarts itself; --now does not wait, --wait follows the update and the new
-                                     /health, --status prints the last update (log and phase)
+          update [--channel stable|beta] [--version <X>] [--rollback] [--check] [--force] [--now] [--wait]
+                 [--status] [--repo <path>] [--install-dir <path>]
+                                     Update the installed package (latest release of the channel, default beta; the
+                                     files are checked against the release SHA-256) or, from a checkout, publish it
+                                     (Windows). By default it waits for the running jobs; --now does not wait,
+                                     --force interrupts them, --wait follows the update and the new /health,
+                                     --status prints the last update, --check only compares the installed version
+                                     with the newest release, --version installs that tag, --rollback goes back to
+                                     the previous version (and database backup) kept in the install folder
+          uninstall [--keep-data] [--yes]
+                                     Stop the server and the desktop and remove the installation (PATH entry,
+                                     shortcut, start with Windows, installed apps entry and the folder); the data
+                                     directory too unless --keep-data; asks y/N unless --yes
           run "<request>"            Plan and run a job in the current repository
           chat                       Interactive session in the current repository (also: capataz with no arguments
                                      in a terminal): each request is a job, the next one continues from it;

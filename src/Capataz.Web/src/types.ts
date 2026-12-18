@@ -403,6 +403,15 @@ export interface WorkerMemoryInfo {
   bytes: number;
 }
 
+/** GET /admin/update/available. */
+export interface UpdateAvailability {
+  current: string;
+  latest: string | null;
+  channel: string;
+  available: boolean;
+  checkedAt: string | null;
+}
+
 export interface HealthInfo {
   status: string;
   workingSetBytes: number;

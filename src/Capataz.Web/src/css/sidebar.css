@@ -162,3 +162,7 @@
   .srow:hover .srow-reason, .srow:focus-within .srow-reason, .srow:hover .srow-fold, .srow:focus-within .srow-fold { visibility: visible; }
   .ptree-row .side-actions { position: static; transform: none; opacity: 1; pointer-events: auto; background: none; }
 }
+.side-update { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 10px; font-size: calc(var(--k) * 12px); color: var(--ink); }
+.side-update-btn { padding: 2px 8px; border: 1px solid var(--fio); border-radius: var(--r-md); background: var(--g2); color: var(--ink); font: inherit; cursor: pointer; }
+.side-update-btn:disabled { opacity: .6; cursor: default; }
+.side-update-msg { flex-basis: 100%; margin: 0; color: var(--i3); }

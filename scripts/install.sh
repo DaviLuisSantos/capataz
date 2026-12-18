@@ -2,7 +2,7 @@
 # Instala ou atualiza o Capataz (linux-x64) a partir do pacote de release.
 #
 #   sh install.sh                      # no pacote extraido: instala os arquivos desta pasta
-#   sh install.sh                      # ja instalado: baixa a release mais recente (pre-release inclusive) e troca
+#   sh install.sh                      # ja instalado: delega a "capataz update --wait"
 #   sh install.sh --version v0.1.0-beta.1
 #   sh install.sh --tarball capataz-0.1.0-beta.1-linux-x64.tar.gz     # instala de um arquivo local
 #
@@ -11,6 +11,7 @@
 #   --bin-dir DIR       onde criar o link "capataz" (padrao: ~/.local/bin); --no-link nao cria
 #   --data-dir DIR      dados do Capataz (padrao: $Capataz__DataDirectory ou ${XDG_DATA_HOME:-~/.local/share}/capataz)
 #   --url URL           servidor a parar e subir de novo (padrao: $CAPATAZ_URL ou http://127.0.0.1:5317)
+#   --channel CANAL     stable (so releases finais) ou beta (inclui pre-releases; padrao: $CAPATAZ_CHANNEL ou beta)
 #   --version TAG       release a instalar (v0.1.0-beta.1 ou 0.1.0-beta.1); implica baixar
 #   --tarball FILE      instala deste .tar.gz local em vez de baixar
 #   --github-repo O/R   repositorio no GitHub (padrao: DaviLuisSantos/capataz)
@@ -18,7 +19,8 @@
 #   --force             reinicia mesmo com job em andamento (o job fica "interrupted"; capataz resume <id>)
 #   --detached          grava o log em <data>/logs/update.log e o progresso em <data>/update-status.json
 #
-# Baixa so por HTTPS do GitHub e confere que o pacote traz o binario "capataz" antes de parar o servidor.
+# Baixa so por HTTPS do GitHub, confere o sha256 (SHA256SUMS da release) e que o pacote traz o binario "capataz"
+# antes de parar o servidor.
 # POSIX sh; precisa de curl ou wget e de tar.
 
 set -eu
@@ -29,6 +31,7 @@ BIN_DIR="${HOME:-}/.local/bin"
 DATA_DIR="${Capataz__DataDirectory:-}"
 URL="${CAPATAZ_URL:-http://127.0.0.1:5317}"
 VERSION=""
+CHANNEL="${CAPATAZ_CHANNEL:-beta}"
 TARBALL=""
 LINK=1
 RESTART=1
@@ -38,7 +41,7 @@ WORK=""
 STARTED_AT=""
 
 usage() {
-    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -48,6 +51,7 @@ while [ $# -gt 0 ]; do
         --data-dir) DATA_DIR="${2:?--data-dir precisa de um valor}"; shift 2 ;;
         --url) URL="${2:?--url precisa de um valor}"; shift 2 ;;
         --version) VERSION="${2:?--version precisa de um valor}"; shift 2 ;;
+        --channel) CHANNEL="${2:?--channel precisa de um valor}"; shift 2 ;;
         --tarball) TARBALL="${2:?--tarball precisa de um valor}"; shift 2 ;;
         --github-repo) GITHUB_REPO="${2:?--github-repo precisa de um valor}"; shift 2 ;;
         --no-link) LINK=0; shift ;;
@@ -63,6 +67,7 @@ done
 [ -n "$INSTALL_DIR" ] || INSTALL_DIR="$HOME/.local/opt/capataz"
 [ -n "$DATA_DIR" ] || DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/capataz"
 URL="${URL%/}"
+case "$CHANNEL" in stable|beta) ;; *) echo "--channel deve ser stable ou beta." >&2; exit 2 ;; esac
 
 STATUS_PATH="$DATA_DIR/update-status.json"
 STATE_PATH="$DATA_DIR/update.json"
@@ -157,6 +162,62 @@ running_jobs() {
     fi
 }
 
+# sha256 de um arquivo (sha256sum ou shasum -a 256).
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    else
+        return 1
+    fi
+}
+
+# Le a lista de releases (JSON do GitHub) e imprime a tag da maior versao SemVer permitida pelo canal.
+# Ignora draft; no canal stable ignora prerelease. Os campos tag_name, draft e prerelease vem nessa ordem.
+pick_tag() { # arquivo canal
+    awk -v channel="$2" '
+    function parse(v, p,   i, core, pre, n) {
+        sub(/^v/, "", v); sub(/\+.*/, "", v)
+        i = index(v, "-")
+        if (i > 0) { core = substr(v, 1, i - 1); pre = substr(v, i + 1) } else { core = v; pre = "" }
+        n = split(core, p, ".")
+        p["n"] = n; p["pre"] = pre
+    }
+    function cmp(a, b,   pa, pb, i, na, nb, x, y, ia, ib, xn, yn) {
+        parse(a, pa); parse(b, pb)
+        na = pa["n"]; nb = pb["n"]
+        for (i = 1; i <= (na > nb ? na : nb); i++) {
+            x = (i <= na) ? pa[i] + 0 : 0; y = (i <= nb) ? pb[i] + 0 : 0
+            if (x != y) return x > y ? 1 : -1
+        }
+        if (pa["pre"] == "" && pb["pre"] == "") return 0
+        if (pa["pre"] == "") return 1
+        if (pb["pre"] == "") return -1
+        na = split(pa["pre"], ia, "."); nb = split(pb["pre"], ib, ".")
+        for (i = 1; i <= (na < nb ? na : nb); i++) {
+            xn = (ia[i] ~ /^[0-9]+$/); yn = (ib[i] ~ /^[0-9]+$/)
+            if (xn && yn) { if (ia[i] + 0 != ib[i] + 0) return (ia[i] + 0 > ib[i] + 0) ? 1 : -1 }
+            else if (xn) return -1
+            else if (yn) return 1
+            else if (ia[i] != ib[i]) return ia[i] > ib[i] ? 1 : -1
+        }
+        if (na != nb) return na > nb ? 1 : -1
+        return 0
+    }
+    /"tag_name" *:/ { t = $0; sub(/.*"tag_name" *: *"/, "", t); sub(/".*/, "", t); tag = t; draft = ""; next }
+    /^ *"draft" *:/ && tag != "" { draft = ($0 ~ /true/) ? "1" : "0"; next }
+    /^ *"prerelease" *:/ && tag != "" {
+        pre = ($0 ~ /true/)
+        if (draft != "1" && (channel == "beta" || !pre)) {
+            if (best == "" || cmp(tag, best) > 0) best = tag
+        }
+        tag = ""; next
+    }
+    END { if (best != "") print best }
+    ' "$1"
+}
+
 # --- origem do pacote ---------------------------------------------------------------------------------------
 
 SCRIPT_DIR=""
@@ -176,17 +237,25 @@ if [ -z "$TARBALL" ] && [ -z "$VERSION" ] && [ -n "$SCRIPT_DIR" ] && [ -f "$SCRI
     SOURCE_DIR="$SCRIPT_DIR"
     status installing "Usando o pacote em $SOURCE_DIR"
 else
+    # Ja instalado e sem pedido de versao/arquivo: quem atualiza e o proprio "capataz update".
+    if [ -z "$TARBALL" ] && [ -z "$VERSION" ] && [ "$DETACHED" -eq 0 ] && [ -x "$INSTALL_ABS/capataz" ]; then
+        cleanup
+        if [ "$FORCE" -eq 1 ]; then
+            exec "$INSTALL_ABS/capataz" update --wait --channel "$CHANNEL" --force
+        fi
+        exec "$INSTALL_ABS/capataz" update --wait --channel "$CHANNEL"
+    fi
     if [ -z "$TARBALL" ]; then
         status downloading "Procurando a release em github.com/$GITHUB_REPO"
         RELEASES="$WORK/releases.json"
         fetch "https://api.github.com/repos/$GITHUB_REPO/releases?per_page=30" "$RELEASES" || fail "Nao consegui listar as releases de $GITHUB_REPO."
-        # /releases/latest ignora pre-releases; a lista vem da mais nova para a mais antiga: vale a primeira.
+        # /releases/latest ignora pre-releases: escolhe a maior versao SemVer do canal (stable = so finais).
         if [ -n "$VERSION" ]; then
             case "$VERSION" in v*) TAG="$VERSION" ;; *) TAG="v$VERSION" ;; esac
         else
-            TAG="$(grep -o '"tag_name" *: *"[^"]*"' "$RELEASES" | head -n 1 | sed 's/.*: *"\(.*\)"/\1/')"
+            TAG="$(pick_tag "$RELEASES" "$CHANNEL")"
         fi
-        [ -n "$TAG" ] || fail "Nenhuma release publicada em $GITHUB_REPO."
+        [ -n "$TAG" ] || fail "Nenhuma release do canal $CHANNEL publicada em $GITHUB_REPO."
         TAG_RE="$(printf '%s' "$TAG" | sed 's/[.[\*^$/]/\\&/g')"
         ASSET_URL="$(grep -o "\"browser_download_url\" *: *\"https://github.com/[^\"]*/releases/download/$TAG_RE/[^\"/]*linux-x64\.tar\.gz\"" "$RELEASES" \
             | head -n 1 | sed 's/.*: *"\(.*\)"/\1/')"
@@ -194,6 +263,19 @@ else
         status downloading "Baixando $ASSET_URL"
         TARBALL="$WORK/capataz-linux-x64.tar.gz"
         fetch "$ASSET_URL" "$TARBALL" || fail "O download falhou."
+
+        SUMS_URL="$(grep -o "\"browser_download_url\" *: *\"https://github.com/[^\"]*/releases/download/$TAG_RE/SHA256SUMS\"" "$RELEASES" \
+            | head -n 1 | sed 's/.*: *"\(.*\)"/\1/')"
+        [ -n "$SUMS_URL" ] || fail "A release $TAG nao tem o arquivo SHA256SUMS; nao da para conferir o pacote."
+        fetch "$SUMS_URL" "$WORK/SHA256SUMS" || fail "Nao consegui baixar o SHA256SUMS."
+        ASSET_NAME="${ASSET_URL##*/}"
+        EXPECTED="$(awk -v n="$ASSET_NAME" '{f=$2; sub(/^\*/, "", f)} f == n {print tolower($1); exit}' "$WORK/SHA256SUMS")"
+        [ -n "$EXPECTED" ] || fail "O SHA256SUMS nao lista $ASSET_NAME."
+        ACTUAL="$(sha256_of "$TARBALL")" || fail "Preciso de sha256sum ou shasum para conferir o pacote."
+        if [ "$ACTUAL" != "$EXPECTED" ]; then
+            rm -f "$TARBALL"
+            fail "O sha256 de $ASSET_NAME nao confere (esperado $EXPECTED, obtido $ACTUAL); nada foi alterado."
+        fi
     else
         [ -f "$TARBALL" ] || fail "--tarball nao existe: $TARBALL"
     fi
@@ -236,6 +318,10 @@ if [ "$LINK" -eq 1 ]; then
     else
         ln -sf "$INSTALL_ABS/capataz" "$BIN_DIR/capataz"
     fi
+    case ":${PATH:-}:" in
+        *":$BIN_DIR:"*) ;;
+        *) echo "Aviso: $BIN_DIR nao esta no PATH. Acrescente ao ~/.profile: export PATH=\"$BIN_DIR:\$PATH\"" ;;
+    esac
 fi
 
 # O proximo "capataz update" acha esta pasta; nao ha checkout (repo vazio).
