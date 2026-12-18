@@ -12,23 +12,51 @@ import './BasicGeneralPage.css';
 
 const WORK = ['AutoResumeInterrupted', 'Memory.Enabled', 'Workspaces.AutoTitleEnabled'];
 
+const BASIC_META: Record<string, { label: string; description?: string }> = {
+  autoresumeinterrupted: {
+    label: 'Retomar jobs interrompidos',
+    description: 'Continua de onde parou quando o Capataz reabre.',
+  },
+  'memory.enabled': {
+    label: 'Lembrar lições de cada repositório',
+    description: 'Usa o que aprendeu nos próximos jobs.',
+  },
+  'workspaces.autotitleenabled': {
+    label: 'Dar título aos jobs automaticamente',
+  },
+  'update.check': {
+    label: 'Avisar de versão nova',
+    description: 'Nunca atualiza sozinho.',
+  },
+  'update.channel': {
+    label: 'Canal de versões',
+  },
+};
+
+function withBasicMeta(it: FieldItem): FieldItem {
+  const over = BASIC_META[it.f.path.toLowerCase()];
+  if (!over) return it;
+  return { f: it.f, meta: { ...it.meta, label: over.label, description: over.description } };
+}
+
 function itemOf(path: string): FieldItem | undefined {
   const low = path.toLowerCase();
   return items.value.find((it) => it.f.path.toLowerCase() === low);
 }
 
 function Rows({ paths }: { paths: string[] }) {
-  return <>{paths.map((p) => { const it = itemOf(p); return it && <SettingRow key={p} item={it} />; })}</>;
+  return <>{paths.map((p) => { const it = itemOf(p); return it && <SettingRow key={p} item={withBasicMeta(it)} />; })}</>;
 }
 
 function ChannelRow() {
   const it = itemOf('Update.Channel');
   if (!it) return null;
   const f = it.f.choices && it.f.choices.length > 0 ? it.f : { ...it.f, choices: ['stable', 'beta'] };
+  const base = withBasicMeta(it);
   return (
     <SettingRow item={{
       f,
-      meta: { ...it.meta, control: 'segmented', choiceLabels: { stable: 'Estável', beta: 'Beta' } },
+      meta: { ...base.meta, control: 'segmented', choiceLabels: { stable: 'Estável', beta: 'Beta' } },
     }} />
   );
 }

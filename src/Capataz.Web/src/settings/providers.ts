@@ -203,11 +203,22 @@ export function liveFields(fields: ConfigField[], pending: Record<string, Pendin
   return added.length ? [...kept, ...added] : kept;
 }
 
+const CLAUDE_MODEL_LABELS: Record<string, string> = {
+  sonnet: 'Sonnet',
+  opus: 'Opus',
+  haiku: 'Haiku',
+};
+
+function formatModelName(name: string): string {
+  const trimmed = name.trim();
+  return CLAUDE_MODEL_LABELS[trimmed.toLowerCase()] ?? trimmed;
+}
+
 /** The model shown in the list: the value itself, or the first of an ordered list and how many follow. */
 export function modelLabel(value: unknown): string {
-  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'string') return formatModelName(value);
   if (!Array.isArray(value)) return '';
-  const models = value.filter((m): m is string => typeof m === 'string' && m.trim() !== '');
+  const models = value.filter((m): m is string => typeof m === 'string' && m.trim() !== '').map(formatModelName);
   if (models.length === 0) return '';
   return models.length === 1 ? models[0] : `${models[0]} e mais ${models.length - 1}`;
 }

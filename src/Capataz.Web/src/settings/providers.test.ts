@@ -273,6 +273,10 @@ describe('pending edits', () => {
 describe('list labels', () => {
   it('shows a model or the head of a model list', () => {
     expect(modelLabel('modelo-a')).toBe('modelo-a');
+    expect(modelLabel('sonnet')).toBe('Sonnet');
+    expect(modelLabel('opus')).toBe('Opus');
+    expect(modelLabel('haiku')).toBe('Haiku');
+    expect(modelLabel('gpt-6-luna')).toBe('gpt-6-luna');
     expect(modelLabel(['a'])).toBe('a');
     expect(modelLabel(['a', 'b', 'c'])).toBe('a e mais 2');
     expect(modelLabel([])).toBe('');

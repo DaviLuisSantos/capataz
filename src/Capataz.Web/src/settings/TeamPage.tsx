@@ -90,6 +90,12 @@ function QuotaCard() {
   );
 }
 
+const RULE_LABELS: Record<string, string> = {
+  'budget.monthlymoneyusd': 'Teto mensal pago',
+  'maxconcurrency': 'Tarefas ao mesmo tempo',
+  'critic.autorepairblocking': 'Corrigir achados graves sozinho',
+};
+
 function RulesCard() {
   const rules = TEAM_RULES
     .map((path) => items.value.find((it) => it.f.path.toLowerCase() === path.toLowerCase()))
@@ -97,7 +103,19 @@ function RulesCard() {
   return (
     <section class="set-card" aria-labelledby="team-rules">
       <h2 id="team-rules" class="set-card-title">Regras</h2>
-      {rules.map((it) => <SettingRow key={it.f.path} item={{ ...it, meta: { ...it.meta, description: undefined } }} />)}
+      {rules.map((it) => (
+        <SettingRow
+          key={it.f.path}
+          item={{
+            ...it,
+            meta: {
+              ...it.meta,
+              label: RULE_LABELS[it.f.path.toLowerCase()] ?? it.meta.label,
+              description: undefined,
+            },
+          }}
+        />
+      ))}
     </section>
   );
 }

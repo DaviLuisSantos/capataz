@@ -21,6 +21,9 @@
 .team-muted { color: var(--i3); }
 .team-open { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; }
 .team-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+@media (min-width: 761px) {
+  .team-cols .set-field-md > .set-row-control { width: calc(var(--k, 1) * 128px); }
+}
 .team-quota-row { flex-wrap: wrap; }
 .team-empty { margin: 0; padding: 10px 0; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
 .team-diff {

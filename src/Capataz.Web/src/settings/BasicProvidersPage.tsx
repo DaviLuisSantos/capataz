@@ -13,6 +13,7 @@ import { State, setEnabled } from './ProvidersPage';
 import { openAdvanced } from './route';
 import { caps, fieldAt, load, pending, readOnly, readPath, view } from './state';
 import { rolesOf } from './team';
+import type { MachineCapabilities } from '../types';
 import type { ProviderId } from './types';
 import './base.css';
 import './BasicProvidersPage.css';
@@ -114,6 +115,23 @@ function steps(p: ProviderInfo): string[] {
   return out;
 }
 
+function isInstalled(p: ProviderInfo, c: MachineCapabilities | null): boolean {
+  if (!c) return true;
+  switch (p.id) {
+    case 'claude': return c.claudeFound !== false;
+    case 'codex': return c.codexFound !== false;
+    case 'antigravity': return !!c.agyPath;
+    case 'dsh': return !!c.dshPath;
+    case 'copilot': return false;
+    default: return true;
+  }
+}
+
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`;
+}
+
 function ConnectRow({ provider, open, onToggle }: { provider: ProviderInfo; open: boolean; onToggle: () => void }) {
   const bodyId = useId();
   const get = pendingAwareGet(readPath, pending.value);
@@ -123,6 +141,7 @@ function ConnectRow({ provider, open, onToggle }: { provider: ProviderInfo; open
   const f = provider.enabledPath ? fieldAt(provider.enabledPath) : undefined;
   const locked = readOnly.value || (f !== undefined && isLocked(f));
   const shown: ProviderStatus = pendingIssue ? hypothetical : { tone: 'off', text: on ? 'Ligado' : 'Desligado' };
+  const isOllama = provider.id === 'ollama';
 
   return (
     <div class="set-row set-bprov-connect">
@@ -140,9 +159,13 @@ function ConnectRow({ provider, open, onToggle }: { provider: ProviderInfo; open
         {pendingIssue
           ? (
             <>
-              <button type="button" class="btn" aria-expanded={open} aria-controls={open ? bodyId : undefined}
-                aria-label={`Como conectar o ${provider.name}`} onClick={onToggle}>Como conectar</button>
-              <button type="button" class="btn" onClick={() => { void load(); }}>Verificar de novo</button>
+              {!isOllama && (
+                <button type="button" class="btn" aria-expanded={open} aria-controls={open ? bodyId : undefined}
+                  aria-label={`Como conectar o ${provider.name}`} onClick={onToggle}>Como conectar</button>
+              )}
+              <button type="button" class="btn" onClick={() => { void load(); }}>
+                {isOllama ? 'Testar de novo' : 'Verificar de novo'}
+              </button>
             </>
           )
           : provider.enabledPath && (
@@ -188,12 +211,20 @@ export function BasicProvidersPage(): JSX.Element {
         </section>
       )}
       {others.length > 0 && (
-        <p class="set-bprov-others">
-          Outros: {others.map((p) => p.name).join(', ')}.{' '}
-          <button type="button" class="set-bprov-link" onClick={() => openAdvanced('provedores')}>
-            Ver no modo Avançado
-          </button>
-        </p>
+        others.some((p) => isInstalled(p, caps.value))
+          ? (
+            <p class="set-bprov-others">
+              Outros: {others.map((p) => p.name).join(', ')}.{' '}
+              <button type="button" class="set-bprov-link" onClick={() => openAdvanced('provedores')}>
+                Ver no modo Avançado
+              </button>
+            </p>
+          )
+          : (
+            <p class="set-bprov-others">
+              Não instalados: {joinNames(others.map((p) => p.name))}.
+            </p>
+          )
       )}
     </div>
   );

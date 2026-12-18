@@ -64,7 +64,7 @@ describe('team', () => {
     const only = ctx({ Profile: 'claude-only', 'Repair.ClaudeRung1Model': 'sonnet', 'Repair.ClaudeRung2Model': 'opus' });
     const r = row(only, 'repair');
     expect(r.choices.map((x) => x.value)).toEqual(['sonnet', 'opus']);
-    expect(r.reserve).toBe('Claude · opus');
+    expect(r.reserve).toBe('Claude · Opus');
     expect(chooseModel(only, 'repair', 'opus')).toEqual([{ path: 'Repair.ClaudeRung1Model', value: 'opus' }]);
   });
 });

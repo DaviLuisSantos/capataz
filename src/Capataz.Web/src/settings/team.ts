@@ -67,7 +67,7 @@ function modelOf(ctx: TeamContext, id: ProviderId | null): string {
 
 function withModel(ctx: TeamContext, name: string, model?: string): string {
   const id = providerOfName(name);
-  const m = model !== undefined ? model : modelOf(ctx, id);
+  const m = model !== undefined ? modelLabel(model) : modelOf(ctx, id);
   return m ? `${nameLabel(name)} · ${m}` : nameLabel(name);
 }
 
@@ -122,8 +122,8 @@ function planRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; res
   const model = tierState(ctx, 'Model');
   const choices: TeamChoice[] = [
     { value: 'claude:auto', label: 'Claude · Automático' },
-    { value: 'claude:sonnet', label: 'Claude · sonnet' },
-    { value: 'claude:opus', label: 'Claude · opus' },
+    { value: 'claude:sonnet', label: 'Claude · Sonnet' },
+    { value: 'claude:opus', label: 'Claude · Opus' },
   ];
   let choice: string;
   if (!isClaude) {
@@ -133,7 +133,7 @@ function planRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; res
     choices.push({ value: 'claude:custom', label: 'Claude · Personalizado' });
   } else {
     choice = `claude:${model.value}`;
-    if (!choices.some((c) => c.value === choice)) choices.push({ value: choice, label: `Claude · ${model.value}` });
+    if (!choices.some((c) => c.value === choice)) choices.push({ value: choice, label: `Claude · ${modelLabel(model.value)}` });
   }
   for (const n of providerNames(ctx, 'Lead.Provider', isClaude ? '' : provider)) {
     if (lower(n) === 'claude') continue;
@@ -288,9 +288,9 @@ function repairRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; r
     const efforts = [...REPAIR_EFFORTS];
     if (effort && !efforts.includes(effort)) efforts.push(effort);
     return {
-      ...base, choice: model, choices: models.map((m) => ({ value: m, label: `Claude · ${m}` })),
+      ...base, choice: model, choices: models.map((m) => ({ value: m, label: `Claude · ${modelLabel(m)}` })),
       effort, efforts: choiceLabels(efforts, EFFORT_LABELS),
-      reserve: `Claude · ${text(read(ctx, 'Repair.ClaudeRung2Model'))}`, locked: lockedAny(ctx, REPAIR_PATHS), paths: REPAIR_PATHS,
+      reserve: `Claude · ${modelLabel(read(ctx, 'Repair.ClaudeRung2Model'))}`, locked: lockedAny(ctx, REPAIR_PATHS), paths: REPAIR_PATHS,
       choiceId: 'claude', reserveId: 'claude',
     };
   }
@@ -306,7 +306,7 @@ function repairRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; r
   const choice = none ? 'none' : worker || 'same';
   return {
     ...base, choice, choices, effort: null, efforts: [],
-    reserve: hasReserve ? `Claude · ${text(read(ctx, 'ClaudeWorker.Model'))}` : null,
+    reserve: hasReserve ? `Claude · ${modelLabel(read(ctx, 'ClaudeWorker.Model'))}` : null,
     locked: lockedAny(ctx, REPAIR_PATHS), paths: REPAIR_PATHS,
     choiceId: choice === 'same' || choice === 'none' ? null : providerOfName(choice), reserveId: hasReserve ? 'claude' : null,
   };
