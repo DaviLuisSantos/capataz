@@ -1,5 +1,5 @@
 # Configurações: modo Básico + Avançado
-Status: aprovado; implementado (commits 546fda6 e e737be6). Reescrito em passos fechados (P1 a P13) para rodar no dsh com modelo barato ou gratuito.
+Status: concluído e arquivado (commits 546fda6, e737be6, 58d7cd7 e 87e4a36). Mockups em `mockups/`; para vê-los, `node mockups/server.cjs` (porta 5399).
 
 ## Contexto
 - A tela de configurações mostra parâmetros demais. O desenho aprovado (C + A) abre num modo **Básico** (Equipe, Provedores, Geral) e mantém as seções atuais no **Avançado**.
@@ -61,7 +61,7 @@ Execução no `dsh` (`allowedWorkers=["dsh"]`), modelo fraco ou barato. Cada pas
 - Leia só os arquivos citados no passo. Não explore a base, não refatore, não toque em arquivo fora da lista. Se faltar algo, pare e diga o que faltou.
 - Não duplique o que já existe: antes de criar um helper, procure em `settings/logic.ts`, `settings/providers.ts` e `SettingRow.tsx`.
 - Textos da UI em pt-BR; comentários em inglês; arquivos em LF; nenhuma dependência nova.
-- Desenho em `D:/Projetos/capataz/artifacts/config-ui/` (`Equipe.html`, `Provedores.html`, `Geral.html`). Copie a disposição e os textos; use as classes e variáveis de tema do projeto (`settings/base.css`, `SettingRow.css`), nunca o `kit.css` nem cor fixa. Os valores vêm do servidor, não do desenho.
+- Desenho em `docs/arquivo/config-basico/mockups/` (`Equipe.html`, `Provedores.html`, `Geral.html`). Copie a disposição e os textos; use as classes e variáveis de tema do projeto (`settings/base.css`, `SettingRow.css`), nunca o `kit.css` nem cor fixa. Os valores vêm do servidor, não do desenho.
 - Comandos em `src/Capataz.Web`: `npm run typecheck` e `npx vitest run <arquivo>`. Não rode `npm run build` nem `npm test`: são da verificação da onda.
 - Todo controle tem rótulo acessível e respeita `readOnly` e campos travados (`isLocked`).
 - Cada passo termina com o comando de "Pronto quando" passando. Falhou: corrija só aquele arquivo; duas falhas seguidas, pare e relate a saída.
@@ -181,7 +181,7 @@ Para P4 e P5. Implementar reusando `providers.ts` (`PROVIDERS`, `providerStatus`
 **Verificação final (depois da onda C):**
 1. Em `src/Capataz.Web`: `npm test` e `npm run build` (inclui o typecheck; grava o `wwwroot`). `dotnet test` não é necessário: só a web mudou.
 2. `git status --short`: só arquivos das listas, o `wwwroot` e o plano. `git ls-files --eol src/Capataz.Server/wwwroot`: html, js e css em `w/lf`.
-3. No navegador, pelo coordenador: `node D:/Projetos/capataz/artifacts/config-ui/server.cjs` (`http://127.0.0.1:5399`, configuração simulada). Parar só esse processo no fim. Conferir a 1280 e 390px, nos temas Prumo e Cal:
+3. No navegador, pelo coordenador: `node docs/arquivo/config-basico/mockups/server.cjs` (`http://127.0.0.1:5399`, configuração simulada). Parar só esse processo no fim. Conferir a 1280 e 390px, nos temas Prumo e Cal:
    - `#/config` abre Básico › Equipe; `#/config/roteamento` abre o Avançado; trocar de modo mantém o assunto; recarregar mantém o modo.
    - Planejar Automático → Opus → Automático zera as pendências; escolher o executor muda o 1º da ordem em Roteamento.
    - Restaurar, descartar e salvar funcionam; `MaxConcurrency` 999 volta como erro 400 e leva ao campo no Avançado.
