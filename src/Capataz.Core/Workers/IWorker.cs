@@ -127,6 +127,11 @@ public static class WorkerFailures
     /// <summary>Whether a failure reason (which carries the worker's stderr tail) says the provider account is empty.</summary>
     public static bool SaysOutOfCredit(string? reason) =>
         reason is not null && OutOfCreditPattern.IsMatch(reason) && !SaysShortLimit(reason);
+
+    /// <summary>Whether the failure reason is a permission denial (as opposed to a provider error).</summary>
+    public static bool IsPermissionDenial(string? reason) =>
+        reason is not null && (reason.StartsWith("ACP worker ", StringComparison.OrdinalIgnoreCase)
+            || reason.StartsWith("permission check failed", StringComparison.OrdinalIgnoreCase));
 }
 
 public static class WorkerPrompts
