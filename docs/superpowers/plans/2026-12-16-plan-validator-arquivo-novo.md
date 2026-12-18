@@ -8,7 +8,7 @@
 
 **Tech Stack:** C# / .NET 10, xUnit.
 
-**Spec:** não há; o caso real está em `.claude/plans/2026-12-16-interface-prumo-2.md`, "Terceira passada".
+**Spec:** não há; caso real originado da terceira passada da interface Prumo 2.
 
 ## Causa
 

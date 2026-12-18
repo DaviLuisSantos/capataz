@@ -1,7 +1,6 @@
 # Plano de Implementação: Log de Atividade (`ActivityLog`)
 
-> **Substituído** por `PLAN.md` (linha do tempo de atividade, branch `feat/timeline-atividade`) e pelo relatório
-> `reports/UI e UX de logs no chat - pesquisa própria e plano revisado.md`. Este plano nunca foi executado; dele foram
+> **Substituído** por `PLAN.md` (linha do tempo de atividade, branch `feat/timeline-atividade`). Este plano nunca foi executado; dele foram
 > aproveitados a releitura do log bruto, os filtros e o botão "↓ Ao vivo". Mantido só como histórico.
 
 ## Visão Geral e Arquivos-Chave Identificados

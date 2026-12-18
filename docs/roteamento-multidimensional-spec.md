@@ -2,7 +2,7 @@
 
 Data: 11/12/2026  
 Base de código analisada: `src/Capataz.Core` (`HEAD`)  
-Pesquisa de origem: [Roteamento de IA por provider, modelo, esforço, ação e cota atual](../reports/Roteamento%20de%20IA%20por%20provider,%20modelo,%20esforço,%20ação%20e%20cota.md)
+Pesquisa de origem: Roteamento de IA por provider, modelo, esforço, ação e cota atual
 
 ---
 
