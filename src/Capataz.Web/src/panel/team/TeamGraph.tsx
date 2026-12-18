@@ -120,10 +120,7 @@ export function TeamGraph({ job, items, onOpen }: Props) {
                 onMouseLeave={() => setHoveredId((cur) => (cur === it.id ? null : cur))}
                 onFocus={() => setHoveredId(it.id)}
                 onBlur={() => setHoveredId((cur) => (cur === it.id ? null : cur))}
-                onClick={() => {
-                  setPinnedId((cur) => (cur === it.id ? null : it.id));
-                  onOpen(it.id);
-                }}
+                onClick={() => setPinnedId((cur) => (cur === it.id ? null : it.id))}
               >
                 <span class="team-node-top">
                   <span class="mono">{it.id}</span>
@@ -146,6 +143,9 @@ export function TeamGraph({ job, items, onOpen }: Props) {
             <span>{selectedItem.title}</span>
           </div>
           <div class="team-detail-meta">{selectedWho}</div>
+          {selectedItem.status !== 'planned' && (
+            <button type="button" class="btn btn-sm" onClick={() => onOpen(selectedItem.id)}>Ver atividade</button>
+          )}
           <div class="team-detail-rel">
             <div>
               <strong>Espera por:</strong>{' '}
