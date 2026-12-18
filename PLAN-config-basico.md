@@ -1,5 +1,5 @@
 # Configurações: modo Básico + Avançado
-Status: aprovado
+Status: aprovado; implementado (commits 546fda6 e e737be6). Reescrito em passos fechados (P1 a P13) para rodar no dsh com modelo barato ou gratuito.
 
 ## Contexto
 - A tela de configurações mostra parâmetros demais. O desenho aprovado (C + A) abre num modo **Básico** (Equipe, Provedores, Geral) e mantém as seções atuais no **Avançado**.
@@ -57,84 +57,128 @@ export function rolesOf(ctx: TeamContext, id: ProviderId): string[]; // ['Planej
 Páginas, sem props: `settings/TeamPage.tsx` `TeamPage`, `settings/BasicProvidersPage.tsx` `BasicProvidersPage`, `settings/BasicGeneralPage.tsx` `BasicGeneralPage`.
 
 ## Regras do executor
+Execução no `dsh` (`allowedWorkers=["dsh"]`), modelo fraco ou barato. Cada passo abaixo é fechado: um arquivo (ou par arquivo+teste), sem decisão de desenho.
+- Leia só os arquivos citados no passo. Não explore a base, não refatore, não toque em arquivo fora da lista. Se faltar algo, pare e diga o que faltou.
+- Não duplique o que já existe: antes de criar um helper, procure em `settings/logic.ts`, `settings/providers.ts` e `SettingRow.tsx`.
 - Textos da UI em pt-BR; comentários em inglês; arquivos em LF; nenhuma dependência nova.
-- Desenho em `D:/Projetos/capataz/artifacts/config-ui/` (`Equipe.html`, `Provedores.html`, `Geral.html`, `kit.css`). Copie a disposição e os textos; use as classes e variáveis de tema do projeto (`settings/base.css`, `SettingRow.css`), nunca o `kit.css`. Os valores vêm do servidor, não do desenho.
-- Comandos em `src/Capataz.Web`: `npm run typecheck` e `npx vitest run <arquivo>`. Não rode `npm run build`: é da verificação da onda.
+- Desenho em `D:/Projetos/capataz/artifacts/config-ui/` (`Equipe.html`, `Provedores.html`, `Geral.html`). Copie a disposição e os textos; use as classes e variáveis de tema do projeto (`settings/base.css`, `SettingRow.css`), nunca o `kit.css` nem cor fixa. Os valores vêm do servidor, não do desenho.
+- Comandos em `src/Capataz.Web`: `npm run typecheck` e `npx vitest run <arquivo>`. Não rode `npm run build` nem `npm test`: são da verificação da onda.
 - Todo controle tem rótulo acessível e respeita `readOnly` e campos travados (`isLocked`).
+- Cada passo termina com o comando de "Pronto quando" passando. Falhou: corrija só aquele arquivo; duas falhas seguidas, pare e relate a saída.
+- Passos com a mesma onda e sem "Depende de" entre si rodam em paralelo; não edite o arquivo de outro passo.
 
-## T1: modo, rotas, estado e provedores
-- Arquivos: `settings/types.ts`, `settings/route.ts`, `settings/route.test.ts`, `settings/meta/index.ts`, `settings/state.ts`, `settings/providers.ts`, `settings/providers.test.ts`, `settings/QuotaMeters.tsx`, `settings/QuotaMeters.css`, `types.ts`; provisórios: `settings/TeamPage.tsx`, `settings/BasicProvidersPage.tsx`, `settings/BasicGeneralPage.tsx`
-- Fazer:
-  - Primeiro, as três páginas provisórias (só o `<h1>` em `set-head`) e os contratos de `types.ts` e `route.ts`.
-  - `meta/index.ts`: `orquestracao` vira título "Equipe", ícone `board`. Ordem: orquestracao, provedores, roteamento, orcamento, reparo, execucao, memoria, integracoes, geral, sistema. Ids não mudam.
-  - `state.ts`: `fail()` em erro 400 usa `openAdvanced(categoria)`; `newUrl` em `applyNow` usa `currentSettingsHash()`.
-  - `providerStatus`: OpenCode instalado com `caps.openRouterKey === false` → warn "Falta a chave OPENROUTER_API_KEY". Claude/Codex com `claudeFound`/`codexFound === false` → "Não instalado"; nunca "Pronto" para os dois.
-  - `quotaWindows` e `QuotaMeters`: uma barra por janela (rótulo, barra, %), `usage` de `../store`, `role="img"` com `aria-label`, cor `--vezt` a partir de 85%.
-- Pronto quando: `npx vitest run src/settings/route.test.ts src/settings/state.test.ts src/settings/providers.test.ts src/settings/logic.test.ts src/settings/meta` passa, com testes novos para: ida e volta das rotas do Básico; link de categoria abre o Avançado sem trocar a preferência salva; `switchMode` mantém o par; OpenCode sem chave.
-- Depende de: - | modelo: sonnet | esforço: medium
+## Passos
+Cada passo: `Arquivos` (únicos que pode editar) | `Fazer` | `Pronto quando` | `Depende de`. Modelo de todos: dsh, esforço baixo.
 
-## T2: lógica da Equipe
+### Onda A (sem dependências)
+**P1: tipos e rotas**
+- Arquivos: `settings/types.ts`, `settings/route.ts`, `settings/route.test.ts`, `types.ts`
+- Fazer: acrescentar os tipos e as funções de "Contratos" para `types.ts` e `route.ts`; em `types.ts` (raiz), `claudeFound?`, `codexFound?`, `geminiKey?` em `MachineCapabilities`. Testes (1 por item): ida e volta de `#/config/basico/<page>`; `openAdvanced` não troca a preferência salva; `switchMode` mantém o par equipe↔orquestracao, provedores, geral.
+- Pronto quando: `npx vitest run src/settings/route.test.ts` passa.
+- Depende de: -
+
+**P2: menu de categorias**
+- Arquivos: `settings/meta/index.ts`
+- Fazer: `orquestracao` vira título "Equipe", ícone `board`. Ordem: orquestracao, provedores, roteamento, orcamento, reparo, execucao, memoria, integracoes, geral, sistema. Ids não mudam.
+- Pronto quando: `npx vitest run src/settings/meta` passa.
+- Depende de: -
+
+**P3: estado do provedor e cota**
+- Arquivos: `settings/providers.ts`, `settings/providers.test.ts`
+- Fazer: em `providerStatus`: OpenCode instalado com `caps.openRouterKey === false` → warn "Falta a chave OPENROUTER_API_KEY"; Claude/Codex com `claudeFound`/`codexFound === false` → "Não instalado", nunca "Pronto". Nova `quotaWindows(usageId: string | null, entries: UsageEntry[]): { label: string; percent: number }[]`. Teste: OpenCode sem chave; Claude não instalado; `quotaWindows` com e sem dados.
+- Pronto quando: `npx vitest run src/settings/providers.test.ts` passa.
+- Depende de: -
+
+**P4: lógica da Equipe, parte 1 (base, planejar, executar)**
 - Arquivos: `settings/team.ts`, `settings/team.test.ts`
-- Fazer: implementar o contrato reusando `providers.ts` (`PROVIDERS`, `providerStatus`, `providerEnabled`, `modelLabel`) e `logic.ts` (`fallbackOf`, `isLocked`, `isSameValue`). Caminhos sem diferenciar maiúsculas.
-  - **Disponível** = `providerStatus` em tom `ok`. `agy*` e `antigravity` → provedor `antigravity`; nome fora da lista aparece cru e conta como disponível. O valor atual sempre entra nas opções; se indisponível, com "(indisponível)".
-  - **Só-Claude** (espelha `src/Capataz.Core/Profiles.cs`): `Profile` = `claude-only`; ou `auto` com codex, dsh, gemini, opencode, copilot e antigravity desligados e nenhum `AcpWorkers.*` ligado. OpenRouter e Ollama não contam: não são workers.
-  - **plan** → `orquestracao`, "Divide o pedido em tarefas."
-    - Opções: `claude:auto` "Claude · Automático", `claude:sonnet`, `claude:opus`, `claude:custom` "Claude · Personalizado" (só como estado atual); mais as de `Lead.Provider` disponíveis, com o modelo no rótulo (`Lead.CodexModel`, `Lead.GeminiModel`, `Lead.DshModel`, 1º de `OpenRouter.Models`).
-    - Estado pelos 4 `Lead.ByComplexity.{trivial,simple,moderate,complex}.Model`: todos iguais a `fallbackOf` = auto; todos com o mesmo valor = fixo; senão custom.
-    - Fixo grava os 4 + `Lead.Model`; auto reverte os 5. Esforço: mesma regra com `.Effort` e `Lead.Effort` (auto, low, medium, high, xhigh, max; custom só como estado). Lead que não é Claude: esforço null.
-    - Reserva: `Lead.Fallback`. Se o novo planejador for a reserva atual, ela recebe o planejador anterior.
-  - **run** → `roteamento`, "Faz cada tarefa numa worktree. As simples têm ordem própria."
-    - Usa `Router.Order.default`: disponíveis na ordem, com agente `Direct` por último. O Claude é direct, salvo `Workers.claude.Direct` = false ou só-Claude.
-    - Escolha = 1º, reserva = 2º. Opções = disponíveis não direct; se não houver, o Claude. Escolher move o agente para a frente de `default` e preserva `simple`. Esforço null.
-  - **review** → `orquestracao`, "Confere o diff antes de integrar."
-    - Opções: `off` "Não revisar" (`Critic.Enabled` false, reserva null) e as de `Critic.Provider` disponíveis. Modelo no rótulo: Claude = `Critic.Model` ?? `Lead.Model`; Gemini/OpenRouter = o `CriticModel` deles; outros = `Critic.Model`.
-    - Escolher grava `Critic.Enabled` true e `Critic.Provider`; limpa `Critic.Model` (null) se o provedor mudou e havia valor; troca com `Critic.FallbackProvider` se coincidir. Esforço null.
-  - **repair** → `reparo`, "Corrige o que a verificação reprovou."
-    - Normal: `same` "Quem executou" (`Repair.Rung1Worker` null) e as de `Repair.Rung1Worker` disponíveis, sem o Claude. Com `Repair.Rung1Attempts` 0, estado `none` "Direto na reserva"; escolher outra reverte `Rung1Attempts`, ou grava 1 se `fallbackOf` também for 0. Reserva "Claude · <ClaudeWorker.Model>", null com `Repair.Rung2Attempts` 0. Esforço null.
-    - Só-Claude: modelo `Repair.ClaudeRung1Model` (sonnet, opus), esforço `Repair.ClaudeRung1Effort`, reserva "Claude · <Repair.ClaudeRung2Model>".
-  - `teamChanges`: compara `get(path)` com `fallbackOf`; devolve reverts só dos campos não travados.
-- Pronto quando: `npx vitest run src/settings/team.test.ts` passa com 3 testes: Claude automático ↔ fixo grava e reverte os 5 campos; escolher o executor preserva `simple` e ignora indisponível e Claude; reparo muda entre perfil normal e só-Claude.
-- Depende de: - | modelo: sonnet | esforço: medium
+- Fazer: tipos de "Contratos", `TEAM_RULES`, `teamRows`/`chooseModel`/`chooseEffort` só para `plan` e `run`, seguindo a seção "Regras da Equipe". Os papéis `review` e `repair` ficam como `throw new Error('todo')` até P5.
+- Pronto quando: `npx vitest run src/settings/team.test.ts -t "Claude automático"` e `-t "executor"` passam (2 testes: Claude automático ↔ fixo grava e reverte os 5 campos; escolher o executor preserva `simple` e ignora indisponível e Claude).
+- Depende de: -
 
-## T3: casca, menu e entradas
-- Arquivos: `settings/SettingsScreen.tsx`, `settings/SettingsNav.tsx`, `settings/SettingsNav.css`, `settings/base.css`, `App.tsx`, `store.ts`, `CommandPalette.tsx`
-- Fazer:
-  - `SettingsNav`: `SegmentedControl` (de `../SettingsControls`) Básico/Avançado no topo → `switchMode`, limpando busca e filtro. Básico: Equipe (`board`), Provedores (`box`), Geral (`gear`) por `basicHash`. Avançado como hoje. Filtros Alteradas/Pendentes só no Avançado; busca nos dois.
-  - `SettingsScreen`: no Básico, sem busca nem filtro, renderiza a página de `basicPage`; a Equipe usa `.set-page.wide` (max-width 1000px). A rolagem volta ao topo também ao trocar modo ou página. Enquanto carrega, `AppearanceCard` só no Geral do Avançado.
-  - `App.tsx` e `store.ts`: trocar o par atual por `currentSettingsHash()` e `applySettingsHash()`. `openSettings(categoria)` → `openAdvanced`; sem categoria → `settingsMode.value = savedMode()`. `Rail.tsx` não muda.
-  - `CommandPalette.tsx`: entradas das três páginas do Básico; as de categoria ganham "(avançado)".
-- Pronto quando: `npm run typecheck` sem erro nestes arquivos e `npx vitest run src/store.test.ts src/store.send.test.ts src/settings/route.test.ts` passa.
-- Depende de: T1 | modelo: sonnet | esforço: medium
+### Onda B
+**P5: lógica da Equipe, parte 2 (revisar, reparar, resumo)**
+- Arquivos: `settings/team.ts`, `settings/team.test.ts`
+- Fazer: `review` e `repair` (normal e só-Claude), `teamChanges` e `rolesOf`, segundo as "Regras da Equipe".
+- Pronto quando: `npx vitest run src/settings/team.test.ts` passa (3 testes; o novo: reparo muda entre perfil normal e só-Claude).
+- Depende de: P4
 
-## T4: página Equipe
+**P6: medidor de cota**
+- Arquivos: `settings/QuotaMeters.tsx`, `settings/QuotaMeters.css`
+- Fazer: `QuotaMeters(p: { provider: ProviderInfo })`: uma barra por janela (rótulo, barra, %) com `quotaWindows` e `usage` de `../store`; `role="img"` com `aria-label`; cor `--vezt` a partir de 85%; `null` sem dados.
+- Pronto quando: `npm run typecheck` sem erro nestes arquivos.
+- Depende de: P3
+
+**P7: estado e erros**
+- Arquivos: `settings/state.ts`
+- Fazer: `fail()` em erro 400 usa `openAdvanced(categoria)`; `newUrl` em `applyNow` usa `currentSettingsHash()`.
+- Pronto quando: `npx vitest run src/settings/state.test.ts src/settings/logic.test.ts` passa.
+- Depende de: P1
+
+**P8: menu lateral**
+- Arquivos: `settings/SettingsNav.tsx`, `settings/SettingsNav.css`
+- Fazer: `SegmentedControl` (de `../SettingsControls`) Básico/Avançado no topo → `switchMode`, limpando busca e filtro. Básico: Equipe (`board`), Provedores (`box`), Geral (`gear`) por `basicHash`. Avançado como hoje. Filtros Alteradas/Pendentes só no Avançado; busca nos dois.
+- Pronto quando: `npm run typecheck` sem erro nestes arquivos.
+- Depende de: P1, P2
+
+**P9: casca da tela, páginas provisórias**
+- Arquivos: `settings/SettingsScreen.tsx`, `settings/base.css`, `settings/TeamPage.tsx`, `settings/BasicProvidersPage.tsx`, `settings/BasicGeneralPage.tsx`
+- Fazer: criar as três páginas só com `<h1>` em `set-head` (sem props). `SettingsScreen`: no Básico, sem busca nem filtro, renderiza a página de `basicPage`; Equipe usa `.set-page.wide` (max-width 1000px); rolagem volta ao topo ao trocar modo ou página; `AppearanceCard` só no Geral do Avançado.
+- Pronto quando: `npm run typecheck` sem erro nestes arquivos.
+- Depende de: P1
+
+**P10: entradas do app**
+- Arquivos: `App.tsx`, `store.ts`, `CommandPalette.tsx`
+- Fazer: trocar o par atual por `currentSettingsHash()` e `applySettingsHash()`. `openSettings(categoria)` → `openAdvanced`; sem categoria → `settingsMode.value = savedMode()`. Paleta: entradas das três páginas do Básico; as de categoria ganham "(avançado)".
+- Pronto quando: `npm run typecheck` sem erro e `npx vitest run src/store.test.ts src/store.send.test.ts` passam.
+- Depende de: P1
+
+### Onda C
+**P11: página Equipe**
 - Arquivos: `settings/TeamPage.tsx`, `settings/TeamPage.css`
-- Fazer:
-  - Cartão "Quem faz o quê" (nº, etapa + frase, Modelo, Esforço, Reserva, seta → `openAdvanced(row.advanced)`); "Cota agora" (`QuotaMeters` de Claude e Codex; sem dados, "Sem leitura de cota ainda."); "Regras" (`SettingRow` dos `TEAM_RULES`, sem descrição).
-  - Linha "N ajustes seus diferem do recomendado" + botão "Restaurar o recomendado"; some com 0.
-  - Contexto: `view`, `caps`, `pending` e `pendingAwareGet(readPath, …)`. Aplicar edições em `batch` com `setPath`/`revert` de `state.ts`. Mostrar `fieldErrors` de `row.paths`.
-  - Abaixo de 860px: sem cabeçalho de colunas, reserva com rótulo "Reserva:".
+- Fazer: cartão "Quem faz o quê" (nº, etapa + frase, Modelo, Esforço, Reserva, seta → `openAdvanced(row.advanced)`); "Cota agora" (`QuotaMeters` de Claude e Codex; sem dados, "Sem leitura de cota ainda."); "Regras" (`SettingRow` dos `TEAM_RULES`, sem descrição). Linha "N ajustes seus diferem do recomendado" + botão "Restaurar o recomendado"; some com 0. Contexto: `view`, `caps`, `pending`, `pendingAwareGet(readPath, …)`. Aplicar edições em `batch` com `setPath`/`revert` de `state.ts`. Mostrar `fieldErrors` de `row.paths`. Abaixo de 860px: sem cabeçalho de colunas, reserva com rótulo "Reserva:".
 - Pronto quando: `npm run typecheck` sem erro nestes arquivos.
-- Depende de: T1, T2 | modelo: sonnet | esforço: medium
+- Depende de: P5, P6, P7, P9
 
-## T5: Provedores e Geral do Básico
-- Arquivos: `settings/BasicProvidersPage.tsx`, `settings/BasicProvidersPage.css`, `settings/BasicGeneralPage.tsx`, `settings/BasicGeneralPage.css`, `settings/ProvidersPage.tsx` (só exportar `setEnabled` e `State`)
-- Fazer, Provedores:
-  - Um cartão por provedor ligado em tom `ok`: tipo, estado, Modelos (se houver), Cota, "Na equipe" (`rolesOf`, ou "Fora da equipe"), seta → `openAdvanced('provedores')`.
-  - "Conectar mais": os que faltam entre gemini, openrouter, opencode e ollama, com o ganho, o estado e "Como conectar" (expansível: criar a chave, definir a variável de `keyInfo`, reiniciar o Capataz). Desligado sem pendência: botão "Ligar" (`setEnabled`). "Verificar de novo" = `load()`. Nunca pedir a chave na tela.
-  - Copilot, Antigravity e dsh fora de uso: linha "Outros: …" com link ao Avançado.
-- Fazer, Geral:
-  - `SettingRow` de `AutoResumeInterrupted`, `Memory.Enabled`, `Workspaces.AutoTitleEnabled`, `Update.Check` e `Update.Channel` (meta sobreposto na página: `segmented`, Estável/Beta).
-  - Tema: select com `PRESETS` de `theme.ts` + o tema próprio, se houver, por `setAppearance` de `store.ts`.
-  - Acesso remoto: `SwitchControl`; ligar = `setPath('Remote.Listen', '0.0.0.0:' + Port)`, desligar = null. Ligado, mostra a `SettingRow` do endereço e "Aberto para toda a rede; quem acessa de fora precisa do token."
+**P12: Provedores do Básico**
+- Arquivos: `settings/BasicProvidersPage.tsx`, `settings/BasicProvidersPage.css`, `settings/ProvidersPage.tsx` (só exportar `setEnabled` e `State`)
+- Fazer: um cartão por provedor ligado em tom `ok`: tipo, estado, Modelos (se houver), Cota, "Na equipe" (`rolesOf`, ou "Fora da equipe"), seta → `openAdvanced('provedores')`. "Conectar mais": os que faltam entre gemini, openrouter, opencode e ollama, com o ganho, o estado e "Como conectar" (expansível: criar a chave, definir a variável de `keyInfo`, reiniciar o Capataz). Desligado sem pendência: botão "Ligar" (`setEnabled`). "Verificar de novo" = `load()`. Nunca pedir a chave na tela. Copilot, Antigravity e dsh fora de uso: linha "Outros: …" com link ao Avançado.
 - Pronto quando: `npm run typecheck` sem erro nestes arquivos.
-- Depende de: T1, T2 | modelo: sonnet | esforço: medium
+- Depende de: P5, P6, P9
+
+**P13: Geral do Básico**
+- Arquivos: `settings/BasicGeneralPage.tsx`, `settings/BasicGeneralPage.css`
+- Fazer: `SettingRow` de `AutoResumeInterrupted`, `Memory.Enabled`, `Workspaces.AutoTitleEnabled`, `Update.Check` e `Update.Channel` (meta sobreposto na página: `segmented`, Estável/Beta). Tema: select com `PRESETS` de `theme.ts` + o tema próprio, se houver, por `setAppearance` de `store.ts`. Acesso remoto: `SwitchControl`; ligar = `setPath('Remote.Listen', '0.0.0.0:' + Port)`, desligar = null. Ligado, mostra a `SettingRow` do endereço e "Aberto para toda a rede; quem acessa de fora precisa do token."
+- Pronto quando: `npm run typecheck` sem erro nestes arquivos.
+- Depende de: P9
+
+## Regras da Equipe
+Para P4 e P5. Implementar reusando `providers.ts` (`PROVIDERS`, `providerStatus`, `providerEnabled`, `modelLabel`) e `logic.ts` (`fallbackOf`, `isLocked`, `isSameValue`). Caminhos sem diferenciar maiúsculas.
+- **Disponível** = `providerStatus` em tom `ok`. `agy*` e `antigravity` → provedor `antigravity`; nome fora da lista aparece cru e conta como disponível. O valor atual sempre entra nas opções; se indisponível, com "(indisponível)".
+- **Só-Claude** (espelha `src/Capataz.Core/Profiles.cs`): `Profile` = `claude-only`; ou `auto` com codex, dsh, gemini, opencode, copilot e antigravity desligados e nenhum `AcpWorkers.*` ligado. OpenRouter e Ollama não contam: não são workers.
+- **plan** → `orquestracao`, "Divide o pedido em tarefas."
+  - Opções: `claude:auto` "Claude · Automático", `claude:sonnet`, `claude:opus`, `claude:custom` "Claude · Personalizado" (só como estado atual); mais as de `Lead.Provider` disponíveis, com o modelo no rótulo (`Lead.CodexModel`, `Lead.GeminiModel`, `Lead.DshModel`, 1º de `OpenRouter.Models`).
+  - Estado pelos 4 `Lead.ByComplexity.{trivial,simple,moderate,complex}.Model`: todos iguais a `fallbackOf` = auto; todos com o mesmo valor = fixo; senão custom.
+  - Fixo grava os 4 + `Lead.Model`; auto reverte os 5. Esforço: mesma regra com `.Effort` e `Lead.Effort` (auto, low, medium, high, xhigh, max; custom só como estado). Lead que não é Claude: esforço null.
+  - Reserva: `Lead.Fallback`. Se o novo planejador for a reserva atual, ela recebe o planejador anterior.
+- **run** → `roteamento`, "Faz cada tarefa numa worktree. As simples têm ordem própria."
+  - Usa `Router.Order.default`: disponíveis na ordem, com agente `Direct` por último. O Claude é direct, salvo `Workers.claude.Direct` = false ou só-Claude.
+  - Escolha = 1º, reserva = 2º. Opções = disponíveis não direct; se não houver, o Claude. Escolher move o agente para a frente de `default` e preserva `simple`. Esforço null.
+- **review** → `orquestracao`, "Confere o diff antes de integrar."
+  - Opções: `off` "Não revisar" (`Critic.Enabled` false, reserva null) e as de `Critic.Provider` disponíveis. Modelo no rótulo: Claude = `Critic.Model` ?? `Lead.Model`; Gemini/OpenRouter = o `CriticModel` deles; outros = `Critic.Model`.
+  - Escolher grava `Critic.Enabled` true e `Critic.Provider`; limpa `Critic.Model` (null) se o provedor mudou e havia valor; troca com `Critic.FallbackProvider` se coincidir. Esforço null.
+- **repair** → `reparo`, "Corrige o que a verificação reprovou."
+  - Normal: `same` "Quem executou" (`Repair.Rung1Worker` null) e as de `Repair.Rung1Worker` disponíveis, sem o Claude. Com `Repair.Rung1Attempts` 0, estado `none` "Direto na reserva"; escolher outra reverte `Rung1Attempts`, ou grava 1 se `fallbackOf` também for 0. Reserva "Claude · <ClaudeWorker.Model>", null com `Repair.Rung2Attempts` 0. Esforço null.
+  - Só-Claude: modelo `Repair.ClaudeRung1Model` (sonnet, opus), esforço `Repair.ClaudeRung1Effort`, reserva "Claude · <Repair.ClaudeRung2Model>".
+- `teamChanges`: compara `get(path)` com `fallbackOf`; devolve reverts só dos campos não travados.
 
 ## Ondas
 | Onda | Tarefas | Verificação | Status |
 |---|---|---|---|
-| 1 | T1, T2 → T3, T4, T5 | ver abaixo | concluída |
+| A | P1, P2, P3, P4 | `npx vitest run` dos arquivos de cada passo | concluída |
+| B | P5, P6, P7, P8, P9, P10 | idem | concluída |
+| C | P11, P12, P13 | `npm run typecheck` | concluída |
 
-**Verificação da onda 1 (final):**
+**Verificação final (depois da onda C):**
 1. Em `src/Capataz.Web`: `npm test` e `npm run build` (inclui o typecheck; grava o `wwwroot`). `dotnet test` não é necessário: só a web mudou.
 2. `git status --short`: só arquivos das listas, o `wwwroot` e o plano. `git ls-files --eol src/Capataz.Server/wwwroot`: html, js e css em `w/lf`.
 3. No navegador, pelo coordenador: `node D:/Projetos/capataz/artifacts/config-ui/server.cjs` (`http://127.0.0.1:5399`, configuração simulada). Parar só esse processo no fim. Conferir a 1280 e 390px, nos temas Prumo e Cal:
