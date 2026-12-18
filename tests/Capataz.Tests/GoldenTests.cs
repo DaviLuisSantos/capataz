@@ -250,7 +250,8 @@ public sealed class GoldenTests : IDisposable
         factory.Settings["Capataz:Repair:Rung2Attempts"] = "0";
         factory.Settings["Capataz:Repair:MaxClaudeCalls"] = "0";
         factory.CreateClient();
-        const string test = "exit 0";
+        // Must be a real command rather than "exit 0", which terminates the shell before "&& CheckCommand" runs.
+        const string test = "git cat-file -e HEAD:README.md";
         await SeedJobAsync(factory.Services.GetRequiredService<IEventStore>(), "hist-1",
             new JobCreated(repoDir, "Build the thing", test, null, ["fake"], "HEAD", commit, false));
         var stdout = new StringWriter();
