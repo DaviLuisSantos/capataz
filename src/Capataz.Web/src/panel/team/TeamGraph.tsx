@@ -143,7 +143,7 @@ export function TeamGraph({ job, items, onOpen }: Props) {
             <span>{selectedItem.title}</span>
           </div>
           <div class="team-detail-meta">{selectedWho}</div>
-          {selectedItem.status !== 'planned' && (
+          {stageOf(selectedItem.status) !== 'wait' && (
             <button type="button" class="btn btn-sm" onClick={() => onOpen(selectedItem.id)}>Ver atividade</button>
           )}
           <div class="team-detail-rel">
