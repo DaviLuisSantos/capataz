@@ -481,3 +481,17 @@ $RECYCLE.BIN/
 # Vim temporary swap files
 *.swp
 /.claude/worktrees
+
+# Internal agent/tooling state, local config, and private research/plans
+.claude/plans/
+.claude/memory/
+.agent-teams/
+.codex/
+.memsearch/
+.capataz.json
+reports/
+research_notes/
+docs/M4-parte1/
+scripts/benchmark-gemini.ps1
+FAST_VERIFICATION_PLAN.md
+SETTINGS_PROVIDERS_IMPROVEMENT_PLAN.md

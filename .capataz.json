@@ -1,5 +1,0 @@
-{
-  "buildCommand": "dotnet build Capataz.sln",
-  "testCommand": "dotnet test tests/Capataz.Tests/Capataz.Tests.csproj",
-  "copyDirectories": ["src/Capataz.Web/node_modules"]
-}
