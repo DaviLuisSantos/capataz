@@ -318,7 +318,7 @@ public sealed class WorkerCatalog(
             && (UsedOf(read.Quotas, entry.Name) ?? UsedOf(read.Quotas, spent)) >= 100 - router.MinRemainingPercent)
             return WorkerExclusions.QuotaExhausted;
 
-        if (health is not null && !health.IsAvailable(entry.Name))
+        if (health is not null && !health.TryAcquire(entry.Name))
             return WorkerExclusions.CircuitOpen;
 
         if (entry.QuotaSource is { } source
