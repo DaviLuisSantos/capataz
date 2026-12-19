@@ -121,6 +121,24 @@ const EN = {
   "re.6": "Hold the spending",
   "re.6d": "A monthly cap in dollars and limits on Claude calls.",
   "nu.tab": "Comparison by task",
+  "ce.h": "You talk to one. It calls the crew.",
+  "ce.p": "Pick a request and follow who gets to work. These are examples, and you can pause and go back.",
+  "ce.voce": "You",
+  "ce.ex": "Example requests",
+  "im.h": "Something broke? Work goes on.",
+  "im.1": "Out of quota",
+  "im.1p": "An agent out of quota or credit leaves the roster, and another one takes over the subtask.",
+  "im.2": "The test failed",
+  "im.2p": "The error climbs one step at a time, and the test runs again after each repair.",
+  "im.2a": "Whoever did it tries again",
+  "im.2b": "Claude takes over the repair",
+  "im.2c": "It comes back to you, with the error",
+  "im.3": "Everyone edits at once",
+  "im.3p": "Each agent has its own copy and its own branch. Capataz joins them on an integration branch, and yours goes straight on until you merge.",
+  "im.sua": "your branch",
+  "im.int": "integration",
+  "im.svg": "Three agent branches leave yours, join on the integration branch and only come back on merge",
+  "nav.ver": "See it work",
   pe: 'Capataz, open source under the MIT license.', 'pe.doc': 'Documentation', 'pe.priv': 'Privacy', 'pe.prob': 'Report a problem',
 };
 const $ = (s) => [...document.querySelectorAll(s)];
@@ -167,6 +185,7 @@ function falar(lang) {
   idioma.lang = en ? 'pt-BR' : 'en';
   idioma.setAttribute('aria-label', en ? 'Português: ler esta página em português' : 'English: read this page in English');
   medir();
+  document.dispatchEvent(new Event('idioma'));
 }
 idioma.addEventListener('click', () => {
   const lang = textos === EN ? 'pt' : 'en';

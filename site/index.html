@@ -17,6 +17,7 @@
 <header class="topo">
   <a class="marca" href="#">Capataz</a>
   <nav>
+    <a class="some" href="#central" data-t="nav.ver">Ver em ação</a>
     <a class="some" href="#usar" data-t="nav.usar">Como usar</a>
     <a class="some" href="#numeros" data-t="nav.numeros">Números</a>
     <a class="some" href="#instalar" data-t="nav.instalar">Instalar</a>
@@ -71,6 +72,25 @@ npm test
   </section>
   <div class="fio" aria-hidden="true"><div class="corda"><svg class="peso" viewBox="55 362 110 187"><path d="M 81 394 C 81 376,93 364,110 364 C 127 364,140 376,140 394 Z"/><path d="M 84 402.9 C 70.2 404.9,55 416.1,55 424.1 C 55 425.6,66.2 452,80 482.6 C 93.7 513.3,106.1 540.9,107.4 543.8 C 108.7 546.7,110 548.7,110.3 548.2 C 110.6 547.7,114.7 538.5,119.3 527.9 C 130.8 501.5,142.7 474.8,154.8 448.5 C 160.4 436.5,165 425.7,165 424.7 C 165 419.2,156.3 410.4,146.1 405.6 L 139.5 402.5 114.5 402.3 C 100.7 402.2,87 402.5,84 402.9"/></svg></div></div>
 </div>
+
+<section class="central" id="central" hidden>
+  <h2 data-t="ce.h">Você fala com um. Ele chama a equipe.</h2>
+  <p class="intro" data-t="ce.p">Escolha um pedido e acompanhe quem entra em serviço. São exemplos, e dá para pausar e voltar.</p>
+  <div class="palco" id="palco">
+    <div class="escolha" role="group" aria-label="Pedidos de exemplo" data-t-label="ce.ex"></div>
+    <p class="resumo"></p>
+    <div class="cena" aria-hidden="true">
+      <svg class="fios"></svg>
+      <div class="lado">
+        <div class="entrada"><small data-t="ce.voce">Você</small><p><span class="digitado"></span></p></div>
+        <div class="saida"><b></b><p></p><code></code></div>
+      </div>
+      <div class="mestre"><div class="emblema"><img src="img/icone.svg" alt=""></div><p class="mestre-nome">Capataz</p><p class="mestre-fala"></p></div>
+      <ul class="turma"></ul>
+    </div>
+    <div class="controle"><button type="button" class="tocar"></button><div class="linha-tempo"><div class="fases"></div><input class="tempo" type="range" min="0" max="5" step="0.01" value="0"></div></div>
+  </div>
+</section>
 
 <section class="usar" id="usar">
   <h2 data-t="us.h">Três jeitos de chamar o Capataz</h2>
@@ -146,7 +166,7 @@ verificando a integração: dotnet test
   </div>
 </section>
 
-<svg class="olhar" viewBox="150 150 468 118" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><path fill-rule="evenodd" d="M 355 155.5 C 261.2 159.3,209.9 164.7,148.8 177 C 86.1 189.7,28.3 219.7,12.2 248.1 C 3.8 263,3.6 281,12.7 293.7 C 21.6 305.6,36.1 313.7,58.2 319.4 C 76.2 324,77.8 323.8,64.9 318.6 C 32.8 305.6,17.3 289.1,23.4 274.5 C 37 242,160.2 210.2,343.5 192 C 445 181.9,556.3 192.4,608.6 216.9 C 613.4 219.1,617.4 221,617.6 221 C 617.8 221,618 215.3,618 208.4 L 618 195.9 611.2 191.6 C 580.7 171.9,537.9 162.6,454.5 157.5 C 429.9 156,371.7 154.9,355 155.5 M 351 203.5 C 344.1 205,325.7 211,326.3 211.6 C 326.5 211.8,331.3 211.2,337 210.4 C 345.6 209.1,352.1 208.9,373.5 209.5 C 400.6 210.2,401.8 209.9,392 206.1 C 380.5 201.7,364.2 200.7,351 203.5 M 354.2 214.6 C 352.4 215,352 215.8,352 218.8 C 352 225.3,347.6 229.9,341.3 229.9 C 336.6 230,332.5 227.3,331.5 223.5 C 331.2 222.1,330.5 221,330 221 C 328.7 221,321.7 228.3,319.7 231.8 L 317.9 234.8 323.7 236.1 C 331.4 237.8,346 237.6,353.7 235.6 C 365.5 232.6,383.3 220.9,379.4 218.7 C 374.8 216.1,359.2 213.6,354.2 214.6 M 407 217.7 C 406.1 218,400.7 221.4,395 225.3 C 382.1 233.9,371.1 239.2,350.5 246.5 C 341.7 249.6,328.9 254.6,322 257.7 C 303.4 266,301 265.9,273.1 255.8 C 253.9 248.9,253.2 249,245.9 260 C 243.5 263.5,238.7 270.2,235.3 274.8 C 225.4 287.7,225.9 290,241.1 305.5 L 250 314.5 237.3 320.9 C 227.7 325.7,223.2 328.5,218.7 333 L 212.7 338.8 213.4 347.1 C 213.8 351.7,215.6 362.5,217.5 371.2 C 220.1 382.9,224.9 408.4,224.9 410.6 C 225 412,228.9 414,231.6 414 C 236.9 414,241.8 411.4,248 405.5 C 254.4 399.4,257.4 398.5,272.1 398.5 C 280.5 398.5,280.9 398.6,284.6 401.7 C 291.1 407.3,294.3 408.3,304.5 407.7 C 326.1 406.4,339.4 396.2,340.7 379.7 C 341.5 369.9,339.1 363.2,333 357.7 C 324 349.6,312.7 347.5,281.5 348.2 C 243.7 349.1,232.2 352.7,226.4 365.3 L 224.1 370.2 222.3 367.3 C 220.9 365.2,220.5 362.6,220.5 355.9 C 220.5 342,225.4 335.8,242.3 328.8 C 246.7 327,252.1 323.8,254.3 321.8 C 259.8 317,266.8 315.8,272.6 318.8 C 277.6 321.3,285.3 322.6,300 323.4 C 313.5 324.2,323.2 326,328.8 328.9 C 337.7 333.4,347.1 346.2,351.5 360 C 352.4 363,353.3 365.6,353.5 365.8 C 353.6 365.9,357.7 364.9,362.6 363.5 C 367.5 362.1,378.4 359.4,387 357.4 C 405.1 353.3,411.4 350.5,416.9 344.3 C 424.8 335.3,428.5 317.4,423.7 311.5 L 421.2 308.6 424.5 296 C 426.3 289,428.4 281.1,429.3 278.3 L 430.8 273.1 425.4 275.6 C 419.9 278.1,408.1 281,406.6 280.2 C 406.2 280,406.4 279,407.1 278 C 407.9 277,410.1 274,412.2 271.3 C 416.6 265.5,424.3 250.5,426.4 243.5 L 427.9 238.5 422.4 231.5 C 415.1 222.1,410.4 216.9,409.3 217 C 408.9 217.1,407.8 217.4,407 217.7"/></svg>
+<svg class="olhar" viewBox="150 150 468 118" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><defs><clipPath id="palpebra"><path d="M 354.2 214.6 C 345 216,331 220,319.7 231.8 L 317.9 234.8 323.7 236.1 C 331.4 237.8,346 237.6,353.7 235.6 C 365.5 232.6,383.3 220.9,379.4 218.7 C 374.8 216.1,359.2 213.6,354.2 214.6 Z"/></clipPath></defs><path fill-rule="evenodd" d="M 355 155.5 C 261.2 159.3,209.9 164.7,148.8 177 C 86.1 189.7,28.3 219.7,12.2 248.1 C 3.8 263,3.6 281,12.7 293.7 C 21.6 305.6,36.1 313.7,58.2 319.4 C 76.2 324,77.8 323.8,64.9 318.6 C 32.8 305.6,17.3 289.1,23.4 274.5 C 37 242,160.2 210.2,343.5 192 C 445 181.9,556.3 192.4,608.6 216.9 C 613.4 219.1,617.4 221,617.6 221 C 617.8 221,618 215.3,618 208.4 L 618 195.9 611.2 191.6 C 580.7 171.9,537.9 162.6,454.5 157.5 C 429.9 156,371.7 154.9,355 155.5 M 351 203.5 C 344.1 205,325.7 211,326.3 211.6 C 326.5 211.8,331.3 211.2,337 210.4 C 345.6 209.1,352.1 208.9,373.5 209.5 C 400.6 210.2,401.8 209.9,392 206.1 C 380.5 201.7,364.2 200.7,351 203.5 M 407 217.7 C 406.1 218,400.7 221.4,395 225.3 C 382.1 233.9,371.1 239.2,350.5 246.5 C 341.7 249.6,328.9 254.6,322 257.7 C 303.4 266,301 265.9,273.1 255.8 C 253.9 248.9,253.2 249,245.9 260 C 243.5 263.5,238.7 270.2,235.3 274.8 C 225.4 287.7,225.9 290,241.1 305.5 L 250 314.5 237.3 320.9 C 227.7 325.7,223.2 328.5,218.7 333 L 212.7 338.8 213.4 347.1 C 213.8 351.7,215.6 362.5,217.5 371.2 C 220.1 382.9,224.9 408.4,224.9 410.6 C 225 412,228.9 414,231.6 414 C 236.9 414,241.8 411.4,248 405.5 C 254.4 399.4,257.4 398.5,272.1 398.5 C 280.5 398.5,280.9 398.6,284.6 401.7 C 291.1 407.3,294.3 408.3,304.5 407.7 C 326.1 406.4,339.4 396.2,340.7 379.7 C 341.5 369.9,339.1 363.2,333 357.7 C 324 349.6,312.7 347.5,281.5 348.2 C 243.7 349.1,232.2 352.7,226.4 365.3 L 224.1 370.2 222.3 367.3 C 220.9 365.2,220.5 362.6,220.5 355.9 C 220.5 342,225.4 335.8,242.3 328.8 C 246.7 327,252.1 323.8,254.3 321.8 C 259.8 317,266.8 315.8,272.6 318.8 C 277.6 321.3,285.3 322.6,300 323.4 C 313.5 324.2,323.2 326,328.8 328.9 C 337.7 333.4,347.1 346.2,351.5 360 C 352.4 363,353.3 365.6,353.5 365.8 C 353.6 365.9,357.7 364.9,362.6 363.5 C 367.5 362.1,378.4 359.4,387 357.4 C 405.1 353.3,411.4 350.5,416.9 344.3 C 424.8 335.3,428.5 317.4,423.7 311.5 L 421.2 308.6 424.5 296 C 426.3 289,428.4 281.1,429.3 278.3 L 430.8 273.1 425.4 275.6 C 419.9 278.1,408.1 281,406.6 280.2 C 406.2 280,406.4 279,407.1 278 C 407.9 277,410.1 274,412.2 271.3 C 416.6 265.5,424.3 250.5,426.4 243.5 L 427.9 238.5 422.4 231.5 C 415.1 222.1,410.4 216.9,409.3 217 C 408.9 217.1,407.8 217.4,407 217.7"/><path d="M 354.2 214.6 C 345 216,331 220,319.7 231.8 L 317.9 234.8 323.7 236.1 C 331.4 237.8,346 237.6,353.7 235.6 C 365.5 232.6,383.3 220.9,379.4 218.7 C 374.8 216.1,359.2 213.6,354.2 214.6 Z"/><g clip-path="url(#palpebra)"><circle class="pupila" cx="341.5" cy="219.5" r="10.4"/></g></svg>
 
 <section class="ambar">
   <h2 data-t="reg.h">As regras da obra</h2>
@@ -156,6 +176,31 @@ verificando a integração: dotnet test
     <li><h3 data-t="r3.h">Sem teste, ele avisa</h3><p data-t="r3.p">Se o pedido não tem comando de teste, termina marcado como “sem verificação”, e não como aprovado.</p></li>
     <li><h3 data-t="r4.h">O que é seu fica na sua máquina</h3><p data-t="r4.p">Pedidos, registros e configurações são locais, e não há telemetria por padrão. Código só vai para os provedores que você ativar.</p></li>
   </ul>
+</section>
+
+<section class="imprevistos">
+  <h2 data-t="im.h">Deu problema? A obra continua.</h2>
+  <div class="casos">
+    <article class="caso cota">
+      <h3 data-t="im.1">Acabou a cota</h3>
+      <p data-t="im.1p">Quem fica sem cota ou crédito sai da escala, e outro agente assume a subtarefa.</p>
+      <div class="tanques" aria-hidden="true"><div class="tanque seca"><span><i></i></span><b>Claude</b></div><em></em><div class="tanque cheio"><span><i></i></span><b>Codex</b></div></div>
+    </article>
+    <article class="caso falha">
+      <h3 data-t="im.2">O teste falhou</h3>
+      <p data-t="im.2p">O erro sobe um degrau por vez, e o teste roda de novo a cada reparo.</p>
+      <ol class="degraus"><li data-t="im.2a">Quem fez tenta de novo</li><li data-t="im.2b">O Claude assume o reparo</li><li data-t="im.2c">Volta para você, com o erro</li></ol>
+    </article>
+    <article class="caso ramos">
+      <div><h3 data-t="im.3">Todo mundo mexe ao mesmo tempo</h3>
+      <p data-t="im.3p">Cada agente tem a própria cópia e a própria branch. O Capataz junta tudo numa branch de integração, e a sua segue reta até você fazer o merge.</p></div>
+      <svg viewBox="0 0 900 290" role="img" aria-label="Três branches de agentes saem da sua, juntam-se na de integração e só voltam no merge" data-t-label="im.svg">
+        <path class="sua" d="M20 150 L880 150"/><path class="r r1" pathLength="100" d="M120 150 C 190 150, 190 40, 270 40 L 560 40 C 640 40, 640 210, 710 210"/><path class="r r2" pathLength="100" d="M120 150 C 190 150, 190 95, 270 95 L 560 95 C 640 95, 640 210, 710 210"/><path class="r r3" pathLength="100" d="M120 150 C 190 150, 190 210, 270 210 L 560 210 C 640 210, 640 210, 710 210"/><path class="r r4" pathLength="100" d="M710 210 C 770 210, 770 150, 820 150"/>
+        <circle cx="120" cy="150" r="8"/><circle cx="710" cy="210" r="8"/><circle class="junta" cx="820" cy="150" r="11"/>
+        <text x="20" y="180" data-t="im.sua">sua branch</text><text x="290" y="28">Codex</text><text x="290" y="83">Claude</text><text x="290" y="238">DeepSeek</text><text x="650" y="246" data-t="im.int">integração</text><text x="796" y="128">merge</text>
+      </svg>
+    </article>
+  </div>
 </section>
 
 <section class="numeros" id="numeros">
@@ -272,5 +317,7 @@ verificando a integração: dotnet test
   <a href="https://github.com/DaviLuisSantos/capataz/issues" data-t="pe.prob">Relatar um problema</a>
 </footer>
 <script src="site.js"></script>
+<script src="palco.js"></script>
+<script src="fundo.js"></script>
 </body>
 </html>
