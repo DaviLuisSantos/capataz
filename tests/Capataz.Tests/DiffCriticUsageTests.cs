@@ -2,6 +2,7 @@ using Capataz.Core;
 using Capataz.Core.Jobs;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
@@ -33,14 +34,15 @@ public class DiffCriticUsageTests
         return exe;
     }
 
-    private static DiffCritic Critic(string provider, string exe, CodexAppServerClient? appServer = null)
+    private static DiffCritic Critic(
+        string provider, string exe, CodexAppServerClient? appServer = null, ILogger<DiffCritic>? logger = null)
     {
         var o = new CapatazOptions();
         o.Critic.Provider = provider;
         o.Critic.FallbackProvider = "";
         o.Critic.Executable = exe;
         o.Critic.TimeoutSeconds = 30;
-        return Build.DiffCritic(Options.Create(o), appServer: appServer);
+        return Build.DiffCritic(Options.Create(o), logger: logger, appServer: appServer);
     }
 
     private static CriticRequest Request(string repo) => new(repo, "change x to y", Diff, "dsh");
@@ -95,6 +97,8 @@ public class DiffCriticUsageTests
         import path from 'node:path';
         import { fileURLToPath } from 'node:url';
         const dir = path.dirname(fileURLToPath(import.meta.url));
+        const trace = (text) => fs.appendFileSync(path.join(dir, 'trace.txt'), text + '\n');
+        trace('node started');
         const lines = fs.readFileSync(path.join(dir, 'fixture.jsonl'), 'utf8').split('\n').filter(l => l.trim());
         const out = (text) => process.stdout.write(text + '\n');
         const withId = (i, id) => JSON.stringify({ ...JSON.parse(lines[i]), id });
@@ -102,6 +106,7 @@ public class DiffCriticUsageTests
         rl.on('line', (line) => {
           if (!line.trim()) return;
           const msg = JSON.parse(line);
+          trace('received ' + msg.method);
           switch (msg.method) {
             case 'initialize': out(withId(0, msg.id)); break;
             case 'thread/start':
@@ -110,9 +115,11 @@ public class DiffCriticUsageTests
             case 'turn/start':
               out(withId(3, msg.id));
               for (let i = 4; i <= 52; i++) out(lines[i]);
+              trace('turn answered');
               break;
           }
         });
+        rl.on('close', () => trace('stdin closed'));
         """;
 
     [Fact]
@@ -128,7 +135,8 @@ public class DiffCriticUsageTests
         if (OperatingSystem.IsWindows())
         {
             exe = Path.Combine(dir.Path, "fake-codex.cmd");
-            await File.WriteAllTextAsync(exe, "@echo off\r\nnode \"%~dp0appserver.mjs\"\r\n");
+            await File.WriteAllTextAsync(exe,
+                "@echo off\r\necho cmd started>> \"%~dp0trace.txt\"\r\nnode \"%~dp0appserver.mjs\"\r\n");
         }
         else
         {
@@ -137,16 +145,42 @@ public class DiffCriticUsageTests
             File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        var log = new RecordingLogger();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5), log);
         // The critic executable does not exist: only the app-server can have answered.
-        var review = await Critic("codex", "does-not-exist-codex", client).ReviewAsync(Request(dir.Path), CancellationToken.None);
+        var review = await Critic("codex", "does-not-exist-codex", client, log)
+            .ReviewAsync(Request(dir.Path), CancellationToken.None);
 
-        Assert.NotNull(review);
+        // This test fails now and then on the Windows CI runner only, after the whole 30 s limit. The message says how
+        // far the fake got (cmd, node, each request) and what the critic and the client logged.
+        if (review is null)
+        {
+            var tracePath = Path.Combine(dir.Path, "trace.txt");
+            var trace = File.Exists(tracePath) ? await File.ReadAllTextAsync(tracePath) : "(no trace file: the .cmd never ran)";
+            Assert.Fail($"No review after {clock.Elapsed.TotalSeconds:F1} s.\nFake trace:\n{trace}\nLog:\n{log.Text}");
+        }
+
         Assert.True(review.Approved);
         Assert.Equal("codex", review.Provider);
         Assert.NotNull(review.Tokens);
         Assert.Equal(37502, review.Tokens.InputTokens);
         var threads = await File.ReadAllTextAsync(Path.Combine(dir.Path, "threads.txt"));
         Assert.Contains("read-only", threads);
+    }
+
+    private sealed class RecordingLogger : ILogger<DiffCritic>
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _lines = new();
+
+        public string Text => _lines.IsEmpty ? "(nothing logged)" : string.Join("\n", _lines);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            _lines.Enqueue($"{logLevel}: {formatter(state, exception)}{(exception is null ? "" : " | " + exception.Message)}");
     }
 }
