@@ -35,7 +35,7 @@
 .table-wrap thead th { white-space: normal; }
 .table-wrap tbody tr:last-child > * { border-bottom: 0; }
 .table-wrap th:first-child, .table-wrap td:first-child { text-align: left; }
-.table-wrap tbody th { color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
+.table-wrap tbody th { color: var(--ink); white-space: normal; overflow-wrap: break-word; }
 .table-wrap td { font-family: var(--fm); color: var(--i2); }
 .table-wrap td.bar-cell { min-width: 72px; }
 .table-wrap .cell-sub { color: var(--i3); font-size: calc(var(--k, 1) * 11px); }

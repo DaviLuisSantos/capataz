@@ -1,3 +1,5 @@
+import { fixOemDeep } from './fixOem';
+
 export class ApiError extends Error {
   constructor(message: string, public status: number, public body: string = '') {
     super(message);
@@ -28,7 +30,10 @@ export async function api(path: string, init?: RequestInit): Promise<Response> {
 }
 
 export async function getJson<T>(path: string): Promise<T> {
-  return (await api(path)).json() as Promise<T>;
+  const text = await (await api(path)).text();
+  const value = JSON.parse(text) as T;
+  // The marks of fixOem, as text or as the escapes the server writes.
+  return /[├Γ]|\\u251[Cc]|\\u0393/.test(text) ? fixOemDeep(value) : value;
 }
 
 export function sendJson(method: string, path: string, body?: unknown): Promise<Response> {
