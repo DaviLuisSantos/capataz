@@ -6,6 +6,16 @@
 <title>Capataz, o capataz dos seus agentes de código</title>
 <meta name="description" content="Você pede, seus agentes de código fazem, e o Capataz roda os testes antes de entregar. Local, de código aberto, para Windows e Linux.">
 <link rel="canonical" href="https://capataz.daviluis.dev/">
+<link rel="alternate" hreflang="pt-BR" href="https://capataz.daviluis.dev/">
+<link rel="alternate" hreflang="en" href="https://capataz.daviluis.dev/en/">
+<link rel="alternate" hreflang="x-default" href="https://capataz.daviluis.dev/">
+<script>
+// Quem não lê português vai para /en/. O link "Português" traz ?lang=pt, que vale mais que o navegador.
+(() => {
+  const l = new URLSearchParams(location.search).get('lang') ?? (/bot|crawl|spider/i.test(navigator.userAgent) ? 'pt' : navigator.language);
+  if (!l.startsWith('pt')) location.replace('en/' + location.hash);
+})();
+</script>
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Capataz">
 <meta property="og:locale" content="pt_BR">
@@ -53,7 +63,7 @@
     <a class="some" href="#numeros" data-t="nav.numeros">Números</a>
     <a class="some" href="#instalar" data-t="nav.instalar">Instalar</a>
     <a href="https://github.com/DaviLuisSantos/capataz">GitHub</a>
-    <button class="idioma" type="button" lang="en">English</button>
+    <a class="idioma" href="en/" lang="en" hreflang="en" aria-label="English: read this page in English">English</a>
   </nav>
 </header>
 <main>

@@ -142,7 +142,6 @@
   el.fases.addEventListener('click', (e) => { const i = [...el.fases.children].indexOf(e.target); if (i >= 0) { mexeu = true; t = cena.fases[i] + .01; tocar(!parado.matches); } });
   el.botao.addEventListener('click', () => { mexeu = true; if (!tocando && t >= cena.T) t = 0; tocar(!tocando); });
   el.tempo.addEventListener('input', () => { mexeu = true; t = instante(+el.tempo.value); tocar(false); });
-  document.addEventListener('idioma', rotulos);
   new ResizeObserver(() => { ligar(); desenhar(); }).observe(el.cena);
   new IntersectionObserver(([e]) => {
     visivel = e.isIntersecting;

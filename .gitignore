@@ -495,3 +495,6 @@ docs/M4-parte1/
 scripts/benchmark-gemini.ps1
 FAST_VERIFICATION_PLAN.md
 SETTINGS_PROVIDERS_IMPROVEMENT_PLAN.md
+
+# Gerada por scripts/site-en.mjs
+site/en/

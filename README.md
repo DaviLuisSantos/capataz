@@ -7,7 +7,7 @@
 <p align="center"><b>The foreman for your coding agents.</b><br>
 You say what you want done. It hands out the work, keeps an eye on the crew and checks what comes back.</p>
 
-<p align="center"><a href="https://capataz.daviluis.dev/?lang=en"><b>See it work</b></a> | <a href="README.pt-BR.md">Português (Brasil)</a></p>
+<p align="center"><a href="https://capataz.daviluis.dev/en/"><b>See it work</b></a> | <a href="README.pt-BR.md">Português (Brasil)</a></p>
 
 *Capataz* is Portuguese for foreman, and that is the job: it runs on your machine, between you and the agents you already
 use, and gives you back a change on a branch of its own, ready to review and merge.

@@ -1,10 +1,10 @@
 name: pages
 
-# Publica a pasta site/ no GitHub Pages.
+# Gera a página em inglês e publica a pasta site/ no GitHub Pages.
 on:
   push:
     branches: [main]
-    paths: ['site/**', '.github/workflows/pages.yml']
+    paths: ['site/**', 'scripts/site-en.mjs', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -25,6 +25,7 @@ jobs:
       url: ${{ steps.pagina.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - run: node scripts/site-en.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
