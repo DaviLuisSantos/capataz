@@ -194,9 +194,13 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 As comparações do M4 e do M5 usaram lead do Claude; a configuração atual (leads Gemini e grátis) não foi comparada.
 
 - [ ] Teste pareado da configuração atual contra o Claude Code sozinho, com 6 a 8 tarefas reais (issue #89).
+  19/12: não feito.
 - [ ] Tarefa com várias issues: defeitos de segurança e de integração passam pela verificação (issue #90).
+  🔄 19/12: revisor lê o diff grande em partes, sem corte. A repetição das três issues não entregou (`docs/B2-medicao/relatorio.md`).
 - [ ] Plano raso quando o lead não é o Claude: medir os leads atuais e corrigir (issue #91).
+  🔄 19/12: medidos; planos bons, falhava a cobertura. Regras novas no lead; ainda faltou 1 tela de 8 (`docs/B2-medicao/relatorio.md`).
 - [ ] Pedido de testes entrega cobertura pequena: 16 testes contra 59 na T4 do M4 (issue #92).
+  🔄 19/12: 16 testes pegam 7 de 20 quebras, os 59 do Claude pegam 13. A repetição trouxe mais testes, mas com 61 falhando (`docs/B2-medicao/relatorio.md`).
 
 ### C. Interface
 
@@ -219,6 +223,7 @@ As comparações do M4 e do M5 usaram lead do Claude; a configuração atual (le
 - [ ] Guarda de orçamento com worker de verdade (só testada com workers falsos).
 - [ ] `--include-uncommitted` e o `serve` em segundo plano no Windows.
 - [ ] Rodar no Linux (compila, nunca foi executado).
+  🔄 19/12: o CI publica e sobe o servidor no Ubuntu; falta a primeira execução, no próximo push.
 - [x] Testes de fluxo sensíveis à carga da máquina (é a T3 do M4). ✅ 08/12 (#7): prazo único de 5 min nas esperas
   (`TestTimeouts.Flow`), limite do `RemoteChecker` folgado nos testes e o teste do índice temporário deixa de contar
   arquivos de outras execuções. Três suítes em paralelo passam.
@@ -283,7 +288,7 @@ As comparações do M4 e do M5 usaram lead do Claude; a configuração atual (le
   onda (`WaveReview`), brief completo (`decisions`, arquivos fechados, regras de esforço) e sobreposição de pastas no
   validador de plano. Contagem de testes: 1673 (1666 passam, 7 ignorados).
 - [ ] Enviar tarefa de uma máquina para outra; cliente desktop.
-- [ ] Conferir se o nome Capataz está livre no NuGet antes de publicar como `dotnet tool`.
+- [x] Conferir se o nome Capataz está livre no NuGet antes de publicar como `dotnet tool`. ✅ 19/12: livre.
 
 ### F. Decisor autônomo (M6, implementado em 26/11/2026)
 
