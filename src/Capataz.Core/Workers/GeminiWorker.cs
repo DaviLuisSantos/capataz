@@ -22,6 +22,8 @@ public sealed class GeminiWorker(
     private const int MaxCommandOutputChars = 12_000;
     private const int MaxFileReadChars = 24_000;
     public const int MaxListedFiles = 200;
+    /// <summary>How long a streamed call may take to start answering when another model can be tried instead.</summary>
+    internal static readonly TimeSpan FirstAnswerLimit = TimeSpan.FromSeconds(45);
 
     private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -82,6 +84,10 @@ public sealed class GeminiWorker(
         var effectiveLimit = timeLimit > TimeSpan.Zero ? timeLimit : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         var callLimit = TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         var rootDir = Path.GetFullPath(workingDirectory);
+        // A chat only reads: it gets the tools that change nothing and is told to answer, not to work on the folder.
+        var chat = settings?.ChatMode == true;
+        var stream = settings?.StreamText == true;
+        var tools = chat ? ReadOnlyToolDeclarations : ToolDeclarations;
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(effectiveLimit);
@@ -96,10 +102,15 @@ public sealed class GeminiWorker(
                 {
                     new
                     {
-                        text = $"Working directory: {rootDir}\n" +
-                               "Use the provided tools to inspect, edit, or create files and run commands as needed. " +
-                               "When finished, reply with a concise summary of what you did.\n\n" +
-                               prompt
+                        text = chat
+                            ? $"Working directory: {rootDir}\n" +
+                              "Answer the message directly. Use the tools only when the answer depends on a file of the " +
+                              "working directory; you cannot change files or run commands.\n\n" +
+                              prompt
+                            : $"Working directory: {rootDir}\n" +
+                              "Use the provided tools to inspect, edit, or create files and run commands as needed. " +
+                              "When finished, reply with a concise summary of what you did.\n\n" +
+                              prompt
                     }
                 }
             }
@@ -135,12 +146,13 @@ public sealed class GeminiWorker(
                 var payload = new Dictionary<string, object?>
                 {
                     ["contents"] = contents,
-                    ["tools"] = new[] { new { functionDeclarations = ToolDeclarations } }
+                    ["tools"] = new[] { new { functionDeclarations = tools } }
                 };
                 if (thinkingLevel is not null)
                     payload["generationConfig"] = new { thinkingConfig = new { thinkingLevel } };
 
-                var url = $"{baseUrl}/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+                var method = stream ? "streamGenerateContent?alt=sse&key=" : "generateContent?key=";
+                var url = $"{baseUrl}/models/{Uri.EscapeDataString(model)}:{method}{Uri.EscapeDataString(apiKey)}";
                 using var req = new HttpRequestMessage(HttpMethod.Post, url)
                 {
                     Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
@@ -152,16 +164,26 @@ public sealed class GeminiWorker(
                 string? unreachable = null;
                 using (var callCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
-                    callCts.CancelAfter(callLimit);
+                    // A streamed call answers as soon as the model starts: with another model to try, a slow start is not waited out.
+                    var canFallBack = o.FreeTierOnly && modelIndex + 1 < modelCandidates.Count;
+                    var firstLimit = stream && canFallBack && FirstAnswerLimit < callLimit ? FirstAnswerLimit : callLimit;
+                    var waited = firstLimit;
+                    callCts.CancelAfter(firstLimit);
                     try
                     {
-                        answer = await _http.SendAsync(req, callCts.Token).ConfigureAwait(false);
-                        body = await answer.Content.ReadAsStringAsync(callCts.Token).ConfigureAwait(false);
+                        answer = await _http.SendAsync(req,
+                            stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
+                            callCts.Token).ConfigureAwait(false);
+                        waited = callLimit;
+                        callCts.CancelAfter(callLimit);
+                        body = stream && answer.IsSuccessStatusCode
+                            ? await ReadStreamAsync(answer, onProgress, callCts.Token).ConfigureAwait(false)
+                            : await answer.Content.ReadAsStringAsync(callCts.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
                         body = "";
-                        unreachable = $"Gemini API timed out after {callLimit.TotalSeconds:F0}s ({model})";
+                        unreachable = $"Gemini API timed out after {waited.TotalSeconds:F0}s ({model})";
                     }
                     catch (HttpRequestException ex)
                     {
@@ -292,7 +314,9 @@ public sealed class GeminiWorker(
                 {
                     var callId = $"g{turn}-{callIndex++}";
                     await onProgress(new OutputLine(OutputStream.StdOut, ProgressLine(fnName, fnArgs, callId))).ConfigureAwait(false);
-                    var result = await ExecuteToolAsync(rootDir, fnName, fnArgs, ct).ConfigureAwait(false);
+                    var result = chat && fnName is not ("read_file" or "list_files")
+                        ? "error: this conversation is read-only; files cannot be changed and commands cannot be run"
+                        : await ExecuteToolAsync(rootDir, fnName, fnArgs, ct).ConfigureAwait(false);
                     await onProgress(new OutputLine(OutputStream.StdOut, EndLine(callId, result))).ConfigureAwait(false);
                     responseParts.Add(new
                     {
@@ -327,6 +351,53 @@ public sealed class GeminiWorker(
             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                 ErrorTail: err, FailureReason: err);
         }
+    }
+
+    /// <summary>
+    /// Reads a <c>streamGenerateContent</c> answer (SSE), reporting each piece of text as it arrives, and returns it in the
+    /// shape of a <c>generateContent</c> body: all parts in one candidate, with the last usage.
+    /// </summary>
+    public static async Task<string> ReadStreamAsync(
+        HttpResponseMessage response, Func<OutputLine, ValueTask> onProgress, CancellationToken ct)
+    {
+        var parts = new List<JsonElement>();
+        JsonElement? usage = null;
+        using var streamBody = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var reader = new StreamReader(streamBody, Encoding.UTF8);
+        while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+        {
+            if (!line.StartsWith("data:", StringComparison.Ordinal))
+                continue;
+            var json = line.AsSpan(5).Trim().ToString();
+            if (json.Length == 0 || json[0] != '{')
+                continue;
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("error", out _))
+                return json;
+            if (root.TryGetProperty("usageMetadata", out var u))
+                usage = u.Clone();
+            if (!root.TryGetProperty("candidates", out var candidates) || candidates.ValueKind != JsonValueKind.Array
+                || candidates.GetArrayLength() == 0
+                || !candidates[0].TryGetProperty("content", out var content)
+                || !content.TryGetProperty("parts", out var chunkParts) || chunkParts.ValueKind != JsonValueKind.Array)
+                continue;
+            foreach (var part in chunkParts.EnumerateArray())
+            {
+                parts.Add(part.Clone());
+                var isThought = part.TryGetProperty("thought", out var th) && th.ValueKind == JsonValueKind.True;
+                if (!isThought && part.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String
+                    && txt.GetString() is { Length: > 0 } text)
+                    await onProgress(new OutputLine(OutputStream.StdOut,
+                        JsonSerializer.Serialize(new { type = "text", text }))).ConfigureAwait(false);
+            }
+        }
+
+        var body = new Dictionary<string, object?>();
+        if (usage is not null) body["usageMetadata"] = usage;
+        if (parts.Count > 0)
+            body["candidates"] = new[] { new { content = new { role = "model", parts } } };
+        return JsonSerializer.Serialize(body);
     }
 
     private static List<string> BuildCandidates(string primary, GeminiOptions o)
@@ -595,6 +666,8 @@ public sealed class GeminiWorker(
 
     private static string Truncate(string s, int max) =>
         s.Length <= max ? s : s[..max] + "...";
+
+    private static object[] ReadOnlyToolDeclarations => [ToolDeclarations[0], ToolDeclarations[3]];
 
     private static readonly object[] ToolDeclarations =
     [
