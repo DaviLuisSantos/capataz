@@ -222,8 +222,8 @@ As comparações do M4 e do M5 usaram lead do Claude; a configuração atual (le
 
 - [ ] Guarda de orçamento com worker de verdade (só testada com workers falsos).
 - [ ] `--include-uncommitted` e o `serve` em segundo plano no Windows.
-- [ ] Rodar no Linux (compila, nunca foi executado).
-  🔄 19/12: o CI publica e sobe o servidor no Ubuntu; falta a primeira execução, no próximo push.
+- [x] Rodar no Linux (compila, nunca foi executado).
+  ✅ 19/12: o CI publica e sobe o servidor no Ubuntu; passou. Job com worker no Linux segue sem teste.
 - [x] Testes de fluxo sensíveis à carga da máquina (é a T3 do M4). ✅ 08/12 (#7): prazo único de 5 min nas esperas
   (`TestTimeouts.Flow`), limite do `RemoteChecker` folgado nos testes e o teste do índice temporário deixa de contar
   arquivos de outras execuções. Três suítes em paralelo passam.
