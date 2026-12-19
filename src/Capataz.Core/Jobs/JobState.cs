@@ -29,8 +29,6 @@ public sealed record SubtaskState
     public bool NoChanges { get; init; }
     public string? Partial { get; init; }
     public FailureCategory? FailureCategory { get; init; }
-    public string? SessionId { get; init; }
-    public string? ResumedFrom { get; init; }
 }
 
 /// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2).</summary>
@@ -78,6 +76,9 @@ public sealed record JobState
     /// it failed) or of a job that changed nothing.
     /// </summary>
     public string? Answer { get; init; }
+    /// <summary>Session the direct answer left, and the one it resumed (null: it started a new one).</summary>
+    public string? AnswerSessionId { get; init; }
+    public string? AnswerResumedFrom { get; init; }
 
     /// <summary>First subtask warning of a completed job.</summary>
     public string? Warning => Status == JobStatus.Completed
@@ -229,6 +230,7 @@ public static class JobProjection
         var directTokens = ZeroTokens;
         var directCost = 0m;
         string? directPartial = null;
+        string? answerSession = null, answerResumedFrom = null;
         JobAutoMerged? autoMerge = null;
         RaceFinished? race = null;
         int? raceSize = created.Race;
@@ -357,6 +359,8 @@ public static class JobProjection
                     var run = e.GetPayload<WorkerFinished>();
                     directCost += run.EstimatedCostUsd ?? 0m;
                     if (run.Tokens is not null) directTokens = directTokens.Add(run.Tokens);
+                    // The last run wins: a retry after a session that could not be resumed starts a new one.
+                    (answerSession, answerResumedFrom) = (run.SessionId, run.ResumedFrom);
                 }
                 else if (e.Type == EventTypes.TaskCompleted)
                 {
@@ -605,6 +609,8 @@ public static class JobProjection
             AddedDependencies = added,
             PlanAttempts = attempts,
             Subtasks = subtasks,
+            AnswerSessionId = answerSession,
+            AnswerResumedFrom = answerResumedFrom,
             Tokens = tokens,
             LeadCostUsd = leadCost,
             WorkerCostUsd = workerCost,
@@ -653,7 +659,6 @@ public static class JobProjection
                 update(subtaskId, s => s with
                 {
                     Tokens = wf.Tokens, CostUsd = wf.EstimatedCostUsd, DurationMs = wf.DurationMs,
-                    SessionId = wf.SessionId, ResumedFrom = wf.ResumedFrom,
                 });
                 break;
 

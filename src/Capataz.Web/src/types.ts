@@ -154,8 +154,6 @@ export interface SubtaskState {
   files: string[];
   warning?: string | null;
   partial?: string | null;
-  sessionId?: string | null;
-  resumedFrom?: string | null;
 }
 
 export interface PlanSubtask {
@@ -223,6 +221,8 @@ export interface JobState extends JobSummary {
   merged?: boolean;
   autoMerge?: AutoMergeResult | null;
   answer?: string | null;
+  answerSessionId?: string | null;
+  answerResumedFrom?: string | null;
   testCommand?: string | null;
   buildCommand?: string | null;
   plan?: { subtasks: PlanSubtask[]; summary?: string | null; atomic?: boolean } | null;

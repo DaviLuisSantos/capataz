@@ -165,9 +165,8 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
     const chat = job.chat === true;
     const limited = done && stepLimited(job.warning);
     const { workers, hadSwap, answerModel, assistantName } = answerHeadInfo(job);
-    const answerSub = job.subtasks.find((s) => s.id === 'answer');
-    const sessionLine = answerSub?.resumedFrom ? t('job.decision.sessionResumed')
-      : answerSub?.sessionId ? t('job.decision.sessionNew') : null;
+    const sessionLine = job.answerResumedFrom ? t('job.decision.sessionResumed')
+      : job.answerSessionId ? t('job.decision.sessionNew') : null;
     const hasProcessDetails = rows.length > 0 || job.lastEventId > 0 || events.length > 0 || !!sessionLine;
     const pill = !done ? null
       : job.partial

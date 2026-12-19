@@ -63,10 +63,14 @@ public class ChatSessionTests : IClassFixture<ChatSessionTests.Host>
     public async Task The_second_turn_resumes_the_session_of_the_first()
     {
         var first = await SendAsync("First message");
-        await SendAsync("Second message", first.Id);
+        var second = await SendAsync("Second message", first.Id);
 
         var calls = _worker.Calls.ToArray();
         Assert.Equal(2, calls.Length);
+        // The job state tells the web whether the turn resumed a session.
+        Assert.Equal(calls[0].SessionId, first.AnswerSessionId);
+        Assert.Null(first.AnswerResumedFrom);
+        Assert.Equal(calls[0].SessionId, second.AnswerResumedFrom);
         Assert.True(calls[0].Settings!.KeepSession);
         Assert.Null(calls[0].Settings!.ResumeSession);
         Assert.Equal(calls[0].SessionId, calls[1].Settings!.ResumeSession);
