@@ -5,17 +5,38 @@ using Capataz.Client;
 namespace Capataz.Desktop;
 
 /// <summary>
-/// Icons drawn in code (no image assets): a "C" on a disc whose color tells the tray state, with an optional badge
-/// counting what needs you. Every icon is cached and shared, so callers must not dispose it. UI thread only.
+/// Icons drawn in code (no image assets): the brand icon in the theme's colors, plus a status dot in the bottom-right
+/// corner for the tray state, or a badge counting what needs you. Icons are cached per color pair and shared, so callers
+/// must not dispose them; when the theme colors change, the generation before the previous one is disposed (the caller
+/// has assigned the new icons by then). UI thread only.
 /// </summary>
 internal static class TrayIcons
 {
     /// <summary>Badge value drawn as "9+".</summary>
     private const int BadgeOverflow = 10;
 
+    /// <summary>Sizes from this one up use the full art; below it, the small art made for 16 to 32 px.</summary>
+    private const int FullArtFrom = 48;
+
     private static readonly int[] WindowSizes = [16, 20, 24, 32, 48, 256];
-    private static readonly Dictionary<(TrayStatus Status, int Badge, int Size), Icon> TrayCache = [];
-    private static readonly Dictionary<TrayStatus, Icon> WindowCache = [];
+
+    /// <summary>Icons of one pair of theme colors.</summary>
+    private sealed class Generation(Color ground, Color figure)
+    {
+        public readonly Color Ground = ground;
+        public readonly Color Figure = figure;
+        public readonly Dictionary<(TrayStatus Status, int Badge, int Size), Icon> Tray = [];
+        public Icon? Window;
+
+        public void Dispose()
+        {
+            foreach (var icon in Tray.Values) icon.Dispose();
+            Window?.Dispose();
+        }
+    }
+
+    private static Generation? _current;
+    private static Generation? _previous;
 
     /// <summary>5x7 pixel glyphs of the badge digits 1-9, one string per row.</summary>
     private static readonly string[][] Digits =
@@ -34,21 +55,29 @@ internal static class TrayIcons
     private static readonly string[] Plus = ["...", "...", ".#.", "###", ".#.", "...", "..."];
 
     /// <summary>The tray icon at the current small icon size; a badge (1-9, "9+") when <paramref name="needsYou"/> &gt; 0.</summary>
-    public static Icon For(TrayStatus status, int needsYou = 0)
+    public static Icon For(TrayStatus status, int needsYou, DesktopTheme theme)
     {
+        var generation = GenerationFor(theme);
         var size = Math.Max(16, SystemInformation.SmallIconSize.Width);
         var key = (status, Math.Clamp(needsYou, 0, BadgeOverflow), size);
-        if (!TrayCache.TryGetValue(key, out var icon))
-            TrayCache[key] = icon = Build([size], status, key.Item2, size);
+        if (!generation.Tray.TryGetValue(key, out var icon))
+            generation.Tray[key] = icon = Build([size], generation, status, key.Item2, size);
         return icon;
     }
 
-    /// <summary>The window icon: one image per size, so title bar, taskbar and Alt+Tab each get a sharp one.</summary>
-    public static Icon Window(TrayStatus status)
+    /// <summary>The window icon (no status dot): one image per size, so title bar, taskbar and Alt+Tab each get a sharp one.</summary>
+    public static Icon Window(DesktopTheme theme)
     {
-        if (!WindowCache.TryGetValue(status, out var icon))
-            WindowCache[status] = icon = Build(WindowSizes, status, 0, SystemInformation.IconSize.Width);
-        return icon;
+        var generation = GenerationFor(theme);
+        return generation.Window ??= Build(WindowSizes, generation, TrayStatus.Idle, 0, SystemInformation.IconSize.Width, dot: false);
+    }
+
+    private static Generation GenerationFor(DesktopTheme theme)
+    {
+        if (_current is { } c && c.Ground == theme.IconGround && c.Figure == theme.IconFigure) return c;
+        _previous?.Dispose();
+        _previous = _current;
+        return _current = new Generation(theme.IconGround, theme.IconFigure);
     }
 
     private static Color ColorFor(TrayStatus status) => status switch
@@ -61,11 +90,11 @@ internal static class TrayIcons
     };
 
     /// <summary>Builds an .ico in memory. The returned icon owns its data and handle.</summary>
-    private static Icon Build(int[] sizes, TrayStatus status, int badge, int preferredSize)
+    private static Icon Build(int[] sizes, Generation colors, TrayStatus status, int badge, int preferredSize, bool dot = true)
     {
         var images = sizes.Select(size =>
         {
-            using var bmp = Draw(ColorFor(status), size, badge);
+            using var bmp = Draw(colors, size, dot ? status : TrayStatus.Idle, badge);
             return size >= 256 ? ToPng(bmp) : ToDib(bmp);
         }).ToArray();
 
@@ -95,24 +124,31 @@ internal static class TrayIcons
         return new Icon(stream, preferredSize, preferredSize);
     }
 
-    private static Bitmap Draw(Color color, int size, int badge)
+    private static Bitmap Draw(Generation colors, int size, TrayStatus status, int badge)
     {
         var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Color.Transparent);
 
-        using (var brush = new SolidBrush(color))
-            g.FillEllipse(brush, 0.5f, 0.5f, size - 1f, size - 1f);
-        // A light rim keeps the disc apart from a dark taskbar; the color itself stands out on a light one.
-        using (var rim = new Pen(Color.FromArgb(110, Color.White), Math.Max(1f, size / 24f)))
-            g.DrawEllipse(rim, 1f, 1f, size - 2f, size - 2f);
-        // The "C" is an arc rather than text, so its stroke stays thick at 16 px.
-        using (var stroke = new Pen(Color.White, Math.Max(2f, size * 0.14f)))
-            g.DrawArc(stroke, size * 0.27f, size * 0.27f, size * 0.46f, size * 0.46f, 45, 270);
+        BrandMark.Draw(g, new RectangleF(0, 0, size, size), size < FullArtFrom, colors.Ground, colors.Figure);
 
         if (badge > 0) DrawBadge(g, size, badge);
+        else if (status != TrayStatus.Idle) DrawStatusDot(g, size, ColorFor(status));
         return bmp;
+    }
+
+    /// <summary>A filled dot in the bottom-right corner, about 35% of the icon, with a thin light ring that separates it from the icon.</summary>
+    private static void DrawStatusDot(Graphics g, int size, Color color)
+    {
+        var ring = Math.Max(1f, size / 16f);
+        var diameter = size * 0.35f;
+        var outer = diameter + 2 * ring;
+        var x = size - outer;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.FillEllipse(Brushes.White, x, x, outer, outer);
+        using var brush = new SolidBrush(color);
+        g.FillEllipse(brush, x + ring, x + ring, diameter, diameter);
     }
 
     /// <summary>A red box in the bottom-right corner with the count in whole pixels (no font smoothing).</summary>
@@ -127,7 +163,7 @@ internal static class TrayIcons
         var top = size - height;
 
         g.SmoothingMode = SmoothingMode.None;
-        // White edge around the red box: it separates the badge from the amber disc and from either taskbar theme.
+        // White edge around the red box: it separates the badge from the icon and from either taskbar theme.
         g.FillRectangle(Brushes.White, left - 1, top - 1, width + 1, height + 1);
         using (var red = new SolidBrush(Color.FromArgb(200, 25, 35)))
             g.FillRectangle(red, left, top, width, height);
