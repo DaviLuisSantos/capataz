@@ -111,7 +111,7 @@
   if (campo) raiz.classList.add('vivo'); else document.querySelector('.campo').remove();
   if (!heroi) document.querySelector('.retrato').remove();
 
-  const CENAS = { pedido: [0, 0, 0, 1], central: [.9, 0, 0, 1], usar: [1, 0, 0, .5], imprevistos: [.5, 0, .5, .6], olhar: [1.15, 0, 0, 1], numeros: [0, 0, .8, .4], recursos: [0, 1, 0, 0], equipe: [.85, 0, 0, .6], instalar: [0, 1, 0, 0], duvidas: [.3, 0, 0, 1] };
+  const CENAS = { problema: [.8, 0, 0, 1], motivos: [0, 0, .55, .7], camadas: [1, 0, 0, .6], porque: [.5, 0, 0, 1], pedido: [0, 0, 0, 1], central: [.9, 0, 0, 1], usar: [1, 0, 0, .5], imprevistos: [.5, 0, .5, .6], olhar: [1.15, 0, 0, 1], numeros: [0, 0, .8, .4], recursos: [0, 1, 0, 0], equipe: [.85, 0, 0, .6], instalar: [0, 1, 0, 0], duvidas: [.3, 0, 0, 1] };
   const secoes = Object.keys(CENAS).map((n) => [document.querySelector('.' + n), CENAS[n]]);
   const cena = [0, 0, 0, 1];
   let rato = null, ultimo = 0, inicio = 0, pronto = false, agendado = false;
@@ -127,7 +127,7 @@
     pupila.style.transform = `translate(${Math.max(-9, Math.min(20, dx * 34))}px, ${Math.max(-3, Math.min(7, dy * 12))}px)`;
   }
 
-  const textos = [...document.querySelectorAll('.fala, .topo, .pedido > h2, .pedido > p, .passo .diz, .central > h2, .central > .intro, .usar > h2, .usar > .intro, .texto, .imprevistos > h2, .numeros > h2, .numeros > .intro, .rolagem, .limites, .recursos dl, .equipe > h2, .equipe > p, .nomes, .duvidas > *, footer')];
+  const textos = [...document.querySelectorAll('.fala, .topo, .pedido > h2, .pedido > p, .problema > h2, .problema > p, .partilha h3, .passo .diz, .motivos > h2, .motivos > .intro, .razao, .camadas > h2, .camadas > .intro, .justo, .carta, .central > h2, .central > .intro, .usar > h2, .usar > .intro, .texto, .imprevistos > h2, .numeros > h2, .numeros > .intro, .rolagem, .limites, .recursos dl, .equipe > h2, .equipe > p, .nomes, .duvidas > *, footer')];
   function caixas(topo) {
     const z = new Float32Array(32).fill(-9999);
     let n = 0;
@@ -215,6 +215,6 @@
   // O que conta uma sequência toca uma vez, quando entra na tela.
   if (!parado.matches) {
     const ver = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.querySelector('.toca').classList.add('tocou'); ver.unobserve(e.target); } }), { threshold: .3 });
-    document.querySelectorAll('.terminal, .conversa, .numeros table').forEach((el) => { el.classList.add('toca'); ver.observe(el.parentElement); });
+    document.querySelectorAll('.terminal, .conversa, .numeros table, .painel').forEach((el) => { el.classList.add('toca'); ver.observe(el.parentElement); });
   }
 })();

@@ -39,6 +39,32 @@ if (leitura) {
   document.fonts.ready.then(() => scrollTo({ top: leitura * document.documentElement.scrollHeight, behavior: 'instant' }));
 }
 
+// As tarefas passam de você para o Capataz quando o prumo alcança a lista. Os botões valem mais que a rolagem.
+const partilha = document.querySelector('.partilha'), chave = document.querySelector('.chave'), calmo = matchMedia('(prefers-reduced-motion: reduce)');
+function repartir(com) {
+  const suas = [...partilha.querySelectorAll('.suas li:not(.fica)')], dele = [...partilha.querySelectorAll('.dele li')];
+  partilha.classList.toggle('com', com);
+  partilha.querySelector('.conta').textContent = com ? 2 : 10;
+  [...chave.children].forEach((b, i) => b.setAttribute('aria-pressed', (i === 1) === com));
+  if (calmo.matches) return;
+  suas.forEach((li, i) => {
+    const de = com ? li : dele[i], para = com ? dele[i] : li, a = de.getBoundingClientRect(), b = para.getBoundingClientRect();
+    if (!b.width || !a.width) return;
+    para.firstElementChild.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)` }, { transform: 'none' }], { duration: 650, delay: i * 70, easing: 'cubic-bezier(.2, .8, .2, 1)', fill: 'backwards' });
+  });
+}
+chave.hidden = false;
+let repartida = calmo.matches;
+if (!repartida) repartir(false);
+function repartirNoPrumo() {
+  const r = partilha.getBoundingClientRect();
+  if (repartida || peso.getBoundingClientRect().bottom < r.top + r.height * .12) return;
+  repartida = true;
+  repartir(true);
+}
+addEventListener('scroll', () => requestAnimationFrame(repartirNoPrumo), { passive: true });
+chave.addEventListener('click', (e) => { const i = [...chave.children].indexOf(e.target); if (i >= 0) { repartida = true; repartir(i === 1); } });
+
 function mostrar(aba) {
   const img = document.querySelector('.janela img');
   img.src = `${base}img/${aba.dataset.img}-${lingua}.png`;

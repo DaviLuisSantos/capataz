@@ -58,6 +58,7 @@
 <header class="topo">
   <a class="marca" href="#">Capataz</a>
   <nav>
+    <a class="some folga" href="#problema" data-t="nav.pq">Por quê</a>
     <a class="some" href="#central" data-t="nav.ver">Ver em ação</a>
     <a class="some" href="#usar" data-t="nav.usar">Como usar</a>
     <a class="some" href="#numeros" data-t="nav.numeros">Números</a>
@@ -78,6 +79,38 @@
         <a class="botao" href="https://github.com/DaviLuisSantos/capataz" data-t="cta.codigo">Ver o código</a>
       </div>
       <p class="nota" data-t="nota">Versão beta para Windows e Linux. Código aberto, licença MIT.</p>
+    </div>
+  </section>
+
+  <section class="problema" id="problema">
+    <h2 data-t="pr.h">Você virou o capataz dos seus agentes</h2>
+    <p data-t="pr.p">Eles escrevem o código. Escolher quem faz, dividir, conferir e mandar refazer sobrou para você. Cada agente novo é mais um para cuidar.</p>
+    <div class="chave" role="group" aria-label="Comparar" data-t-label="pr.comparar" hidden><button type="button" aria-pressed="false" data-t="pr.sem">Sem o Capataz</button><button type="button" aria-pressed="true" data-t="pr.com">Com o Capataz</button></div>
+    <div class="partilha com">
+      <div><h3><span data-t="pr.voce">Sobra para você:</span> <b class="conta">2</b></h3>
+      <ul class="monte suas">
+        <li class="fica"><span data-t="pr.pedir">Dizer o que você quer</span></li>
+        <li><span data-t="pr.t1">Escolher o agente e o modelo</span></li>
+        <li><span data-t="pr.t2">Ver quem ainda tem cota</span></li>
+        <li><span data-t="pr.t3">Dividir o trabalho</span></li>
+        <li><span data-t="pr.t4">Separar as cópias do repositório</span></li>
+        <li><span data-t="pr.t5">Acompanhar cada janela</span></li>
+        <li><span data-t="pr.t6">Juntar as branches</span></li>
+        <li><span data-t="pr.t7">Rodar os testes</span></li>
+        <li><span data-t="pr.t8">Mandar consertar o que falhou</span></li>
+        <li class="fica"><span data-t="pr.decidir">Decidir se entra</span></li>
+      </ul><p class="legenda" data-t="pr.leg">Em âmbar, o que o Capataz cuida.</p></div>
+      <div class="lado-dele"><h3 data-t="pr.dele">O Capataz cuida</h3>
+      <ul class="monte dele">
+        <li><span data-t="pr.t1">Escolher o agente e o modelo</span></li>
+        <li><span data-t="pr.t2">Ver quem ainda tem cota</span></li>
+        <li><span data-t="pr.t3">Dividir o trabalho</span></li>
+        <li><span data-t="pr.t4">Separar as cópias do repositório</span></li>
+        <li><span data-t="pr.t5">Acompanhar cada janela</span></li>
+        <li><span data-t="pr.t6">Juntar as branches</span></li>
+        <li><span data-t="pr.t7">Rodar os testes</span></li>
+        <li><span data-t="pr.t8">Mandar consertar o que falhou</span></li>
+      </ul></div>
     </div>
   </section>
 
@@ -131,6 +164,43 @@ npm test
     </div>
     <div class="controle"><button type="button" class="tocar"></button><div class="linha-tempo"><div class="fases"></div><input class="tempo" type="range" min="0" max="5" step="0.01" value="0"></div></div>
   </div>
+</section>
+
+<section class="motivos" id="motivos">
+  <h2 data-t="mo.h">Por que mais de um modelo?</h2>
+  <p class="intro" data-t="mo.p">Não é para ter mais janelas abertas. São três motivos, e os três apareceram usando.</p>
+  <article class="motivo">
+    <div class="razao"><h3 data-t="mo.1">Pensar é caro.<br>Digitar é barato.</h3><p data-t="mo.1p">Entender o pedido e planejar exige um modelo forte. Escrever o que já está bem planejado, não. Nesta tarefa grande, o Claude dividiu o serviço em 16 partes e o DeepSeek escreveu todas.</p></div>
+    <div class="painel"><div class="custo">
+      <div><b><span data-t="mo.com">Com o Capataz</span><span data-t="mo.v1">US$ 1,27</span></b><div class="tira"><i style="width:32%"></i><i class="esc" style="width:4%"></i></div><p class="leg"><span data-t="mo.pensa">planejar, Claude: US$ 1,13</span><span class="e" data-t="mo.digita">escrever, DeepSeek: US$ 0,14</span></p></div>
+      <div><b><span data-t="mo.so">Claude Code sozinho</span><span data-t="mo.v2">US$ 3,53</span></b><div class="tira"><i class="so" style="width:100%"></i></div></div>
+    </div><small data-t="mo.1n">Mesmo pedido, uma execução de cada lado. O Capataz levou 14 minutos, e o Claude Code, 10. O custo do Claude é o equivalente em preço de API. <a href="https://github.com/DaviLuisSantos/capataz/blob/main/docs/M5-dsh/relatorio.md">Ver o relatório</a></small></div>
+  </article>
+  <article class="motivo">
+    <div class="razao"><h3 data-t="mo.2">Quem escreveu<br>não é bom juiz.</h3><p data-t="mo.2p">Passar nos testes não garante que o pedido foi atendido. Por isso um segundo modelo compara a alteração com o que você pediu. <a href="https://arxiv.org/abs/2603.04582">Pesquisadores mediram o mesmo problema</a>: um modelo deixa passar mais erros quando avalia o que ele mesmo acabou de fazer.</p></div>
+    <div class="painel"><div class="quinze" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="m"></i><i class="m"></i><i class="m"></i><i class="m"></i><i class="x"></i></div>
+      <div class="placar"><span data-t="mo.certas"><b>10</b>certas</span><span data-t="mo.meias"><b>4</b>incompletas</span><span data-t="mo.errada"><b>1</b>errada</span></div>
+      <small data-t="mo.2n">15 entregas do Capataz que passaram nos testes, revisadas à mão. Depois disso, a revisão por um segundo modelo passou a vir ligada. <a href="https://github.com/DaviLuisSantos/capataz/issues/21">Ver a amostra</a></small></div>
+  </article>
+  <article class="motivo">
+    <div class="razao"><h3 data-t="mo.3">Uma cota acaba.<br>O serviço, não.</h3><p data-t="mo.3p">Com um modelo só, quando o limite acaba você espera ele voltar. Com vários, o Capataz vê quem ainda tem cota e passa o serviço adiante. Assinatura perto do limite sai da escolha até renovar.</p></div>
+    <div class="painel"><div class="semana"><strong class="vazio"></strong><span data-t="mo.d1">seg</span><span data-t="mo.d2">ter</span><span data-t="mo.d3">qua</span><span data-t="mo.d4">qui</span><span data-t="mo.d5">sex</span><span data-t="mo.d6">sáb</span><span data-t="mo.d7">dom</span>
+      <strong data-t="mo.um">Um só</strong><i>Claude</i><i>Claude</i><i>Claude</i><i class="nada" data-t="mo.espera">espera</i><i class="nada" data-t="mo.espera">espera</i><i class="nada" data-t="mo.espera">espera</i><i class="nada" data-t="mo.espera">espera</i>
+      <strong data-t="mo.equipe">A equipe</strong><i class="a">Claude</i><i class="b">Codex</i><i class="b">Gemini</i><i class="a">Claude</i><i class="b">Codex</i><i class="b">DeepSeek</i><i class="a">Claude</i></div>
+      <small data-t="mo.3n">Exemplo de uma semana, não uma medição.</small></div>
+  </article>
+</section>
+
+<section class="camadas" id="camadas">
+  <h2 data-t="ca.h">Modelo, agente, painel, capataz</h2>
+  <p class="intro" data-t="ca.p">Todo mundo fala em orquestrar, e cada um quer dizer uma coisa. São camadas diferentes, e você pode usar mais de uma.</p>
+  <ol class="pilha">
+    <li class="nos"><h3 data-t="ca.c">Capataz</h3><div><p data-t="ca.cp">Recebe o pedido, escolhe quem faz, confere e entrega.</p><small data-t="ca.cq">É aqui que o Capataz fica.</small></div><p class="diga"><span data-t="ca.diz">Você diz</span> <b data-t="ca.cd">o que quer pronto</b></p></li>
+    <li><h3 data-t="ca.w">Painel</h3><div><p data-t="ca.wp">Abre vários agentes lado a lado e organiza as sessões.</p><small data-t="ca.wq">Orca, Alethe</small></div><p class="diga"><span data-t="ca.diz">Você diz</span> <b data-t="ca.wd">quem abre e o que cada um faz</b></p></li>
+    <li><h3 data-t="ca.a">Agente</h3><div><p data-t="ca.ap">Dá mãos ao modelo: lê arquivos, edita e roda comandos. Também chamam de harness.</p><small data-t="ca.aq">Claude Code, Codex, DeepSeek Harness</small></div><p class="diga"><span data-t="ca.diz">Você diz</span> <b data-t="ca.ad">a tarefa, e acompanha</b></p></li>
+    <li><h3 data-t="ca.m">Modelo</h3><div><p data-t="ca.mp">Lê e escreve texto. Sozinho, não mexe em arquivo nenhum.</p><small data-t="ca.mq">Claude, GPT, Gemini, DeepSeek</small></div><p class="diga"><span data-t="ca.diz">Você diz</span> <b data-t="ca.md">uma pergunta por vez</b></p></li>
+  </ol>
+  <p class="justo" data-t="ca.j">Orca e Alethe também têm orquestração: um dos agentes vira o líder e chama os outros. No Capataz isso não é um modo para ligar. Todo pedido passa por ele, e quem roda os testes é o programa, não um agente.</p>
 </section>
 
 <section class="usar" id="usar">
@@ -316,6 +386,18 @@ verificando a integração: dotnet test
     <li><b>Antigravity</b><span data-t="eq.agy">CLI agy</span></li>
     <li><b data-t="eq.seu">E o seu</b><span data-t="eq.acp">qualquer agente ACP ou comando</span></li>
   </ul>
+</section>
+
+<section class="porque" id="porque">
+  <div class="carta"><h2 data-t="pq.h">Por que eu fiz</h2>
+    <p data-t="pq.1">Eu pagava US$ 100 por mês no Claude, e a cota acabava toda semana. Fui atrás dos orquestradores e fiquei confuso. Falavam em usar vários modelos, mas não diziam por quê. E eu não conseguia fazer eles orquestrarem nada.</p>
+    <p data-t="pq.2">Eu não queria mais janelas para cuidar. Queria pedir uma coisa e receber pronta e testada, sem escolher modelo.</p>
+    <p data-t="pq.3">Na obra, quem faz isso é o capataz. Ele não assenta tijolo: distribui o serviço, confere no prumo e responde pelo resultado.</p>
+    <p class="assina" data-t="pq.a">Davi Luis, autor do Capataz</p></div>
+  <div class="naovale"><h3 data-t="pq.n">Quando não vale a pena</h3><ul>
+    <li data-t="pq.n1"><b>Mudança de poucas linhas</b>Peça direto ao seu agente. Escrever o pedido e revisar dá mais trabalho que a mudança.</li>
+    <li data-t="pq.n2"><b>Você está com pressa</b>Nas quatro tarefas que medimos, ele custou metade e levou o dobro do tempo.</li>
+    <li data-t="pq.n3"><b>O projeto não tem testes</b>Ele entrega e avisa que não conferiu. A conferência volta a ser sua.</li></ul></div>
 </section>
 
 <section class="instalar" id="instalar">
