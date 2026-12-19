@@ -1,3 +1,4 @@
+import { BrandIcon } from './BrandIcon';
 import { yourTurn } from './attention';
 import { t, tn } from './i18n';
 import { yourTurnText } from './labels';
@@ -19,15 +20,6 @@ export function SpinIcon({ size = 16 }: { size?: number }) {
   );
 }
 
-function Logo() {
-  return (
-    <svg aria-hidden="true" width={26} height={32} viewBox="0 0 26 32" fill="currentColor">
-      <rect x="12" y="1" width="2" height="10" rx="1" />
-      <path d="M6 11h14v8l-7 12-7-12z" />
-    </svg>
-  );
-}
-
 const openStateList = () => {
   setListMode('state');
   if (sidebarCollapsed.value) toggleSidebar();
@@ -45,7 +37,7 @@ export function Rail() {
   return (
     <nav class="rail" aria-label={t('shell.rail.label')}>
       <button type="button" class="rail-btn rail-logo" title={t('shell.rail.showListKey')} aria-label={t('shell.rail.showList')}
-        onClick={toggleSidebar}><Logo /></button>
+        onClick={toggleSidebar}><BrandIcon /></button>
       <button type="button" class="rail-btn" title={t('shell.shared.newSessionKey')} aria-label={t('shell.shared.newSession')} onClick={() => newSession()}>
         <Icon name="plus" size={18} />
       </button>

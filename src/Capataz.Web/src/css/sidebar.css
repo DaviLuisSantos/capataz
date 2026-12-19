@@ -1,7 +1,7 @@
 /* ---------- sidebar: session list ---------- */
 .side { position: relative; background: var(--g0); border-right: 1px solid var(--ln); display: flex; flex-direction: column; padding: 10px 0 0; min-height: 0; overflow: hidden; color: var(--ink); font-family: var(--fi); }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 10px 20px; }
-.brand-logo { color: var(--vez); flex: none; }
+.brand-logo { flex: none; }
 .brand-name { flex: 1; min-width: 0; font: 600 calc(var(--k) * 24px)/1.2 var(--ft); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .new-btn { display: flex; align-items: center; gap: 8px; margin: 0 10px; padding: calc(var(--py) + 1px) 12px; border-radius: var(--r-sm); background: var(--g3); border: 1px solid transparent; font-weight: 600; font-size: calc(var(--k) * 13px); color: var(--ink); }
 .new-btn:hover { border-color: var(--fio); }

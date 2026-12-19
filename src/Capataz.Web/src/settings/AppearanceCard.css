@@ -51,6 +51,7 @@
   padding: calc(var(--py) + 7px) 0; border-top: 1px solid var(--ln); min-width: 0;
 }
 .ap-row-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: calc(var(--k, 1) * 13px); color: var(--ink); }
+.ap-icon-control { display: flex; align-items: center; gap: 12px; flex: none; }
 .ap-sample { font-size: calc(var(--k, 1) * 15px); color: var(--i2); overflow-wrap: anywhere; }
 .ap-note { font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
 .ap-select {

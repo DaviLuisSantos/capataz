@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_APPEARANCE, PRESETS, appearanceVars, contrast, deriveTheme, parseThemeJson, readAppearance } from './theme';
+import { DEFAULT_APPEARANCE, PRESETS, appearanceVars, contrast, deriveTheme, iconColors, parseThemeJson, readAppearance } from './theme';
 
 const bad = { fundo: '#777777', texto: '#7a7a7a', vez: '#8a8a8a', rodando: '#767676', passou: '#797979', falhou: '#757575' };
 const themes = [...PRESETS.map((p) => [p.id, p.colors] as const), ['ruim', bad] as const];
@@ -65,5 +65,19 @@ describe('readAppearance', () => {
     const saved = { ...DEFAULT_APPEARANCE, theme: 'slate' as const, size: 16 };
     expect(readAppearance(JSON.stringify(saved), 'light')).toEqual(saved);
     expect(readAppearance('{broken', 'light').theme).toBe('cal');
+  });
+});
+
+describe('iconColors', () => {
+  const A = DEFAULT_APPEARANCE;
+  it('uses vez on fundo, falls back to texto when low contrast, and to the brand colors when off', () => {
+    expect(iconColors(A)).toEqual({ ground: '#15181b', figure: '#f5b83d' });
+    expect(iconColors({ ...A, theme: 'cal' })).toEqual({ ground: '#14181b', figure: '#f5b83d' });
+    expect(iconColors({ ...A, theme: 'slate' })).toEqual({ ground: '#16181d', figure: '#9b87f5' });
+    expect(iconColors({ ...A, theme: 'cal', iconFollowsTheme: false })).toEqual({ ground: '#15181b', figure: '#f5b83d' });
+  });
+  it('defaults to following the theme for saved settings that predate it', () => {
+    expect(readAppearance(JSON.stringify({ theme: 'planta' }), null).iconFollowsTheme).toBe(true);
+    expect(readAppearance(JSON.stringify({ theme: 'planta', iconFollowsTheme: false }), null).iconFollowsTheme).toBe(false);
   });
 });
