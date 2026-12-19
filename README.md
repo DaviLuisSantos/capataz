@@ -28,6 +28,41 @@ capataz doctor                                                                  
 capataz run "add a --version flag"                                                            # run your first request
 ```
 
+## Why Capataz
+
+Agents write the code. Choosing which one does it, checking who still has quota, splitting the work, keeping the copies
+apart, joining the branches, running the tests and sending back what failed was left to you. **You became the foreman of your
+agents**, and each new one is one more to look after. Capataz takes that job: you say what you want and decide if it goes in.
+
+**Why more than one model?** Three reasons, and all three came from using it:
+
+- **Thinking is expensive, typing is cheap.** Planning takes a strong model; writing what is already well planned does not.
+  In one large task Claude planned (US$ 1.13) and DeepSeek wrote all 16 parts (US$ 0.14): US$ 1.27, against US$ 3.53 for
+  Claude Code alone. It was one run on each side, and Capataz took 14 minutes against 10
+  ([report, in Portuguese](docs/M5-dsh/relatorio.md)).
+- **The author is a poor judge.** Of 15 deliveries that passed the tests, a review by hand found 10 right, 4 incomplete and
+  1 wrong ([sample](https://github.com/DaviLuisSantos/capataz/issues/21)). So a second model compares the change with the
+  request, on by default. [Researchers measured the same bias](https://arxiv.org/abs/2603.04582) in models that judge their
+  own work.
+- **A quota runs out, the work does not.** A subscription close to its limit is left out until it renews, and the work goes
+  to a worker that still has quota.
+
+**Where it fits.** "Orchestration" means different things in different tools. These are layers, and you can use more than one:
+
+| Layer | What it does | You say |
+|---|---|---|
+| **Capataz** | Takes the request, chooses who does it, checks and delivers | what you want done |
+| Workspace (Orca, Alethe) | Opens several agents side by side and organizes the sessions | who to open and what each one does |
+| Agent, or harness (Claude Code, Codex, DeepSeek Harness) | Gives the model hands: reads files, edits, runs commands | the task, and you follow along |
+| Model (Claude, GPT, Gemini, DeepSeek) | Reads and writes text | one question at a time |
+
+Orca and Alethe can also orchestrate, with one agent leading the others. In Capataz that is not a mode to turn on: every
+request goes through it, and the program runs the tests, not an agent.
+
+**When it is not worth it.** For a change of a few lines, ask your agent directly. If you are in a hurry, know that in the
+four tasks we measured it cost half as much and took twice as long. And without tests it delivers, but the checking is yours
+again.
+
 ## The crew
 
 Use the agents you already have, alone or together:

@@ -28,6 +28,41 @@ capataz doctor                                                                  
 capataz run "add a --version flag"                                                            # roda o primeiro pedido
 ```
 
+## Por que o Capataz
+
+Os agentes escrevem o código. Escolher quem faz, ver quem ainda tem cota, dividir o trabalho, separar as cópias, juntar as
+branches, rodar os testes e mandar consertar o que falhou sobrou para você. **Você virou o capataz dos seus agentes**, e cada
+agente novo é mais um para cuidar. O Capataz assume esse serviço: você diz o que quer e decide se entra.
+
+**Por que mais de um modelo?** São três motivos, e os três apareceram usando:
+
+- **Pensar é caro, digitar é barato.** Planejar exige um modelo forte; escrever o que já está bem planejado, não. Em uma
+  tarefa grande, o Claude planejou (US$ 1,13) e o DeepSeek escreveu as 16 partes (US$ 0,14): US$ 1,27, contra US$ 3,53 do
+  Claude Code sozinho. Foi uma execução de cada lado, e o Capataz levou 14 minutos contra 10
+  ([relatório](docs/M5-dsh/relatorio.md)).
+- **Quem escreveu não é bom juiz.** De 15 entregas que passaram nos testes, a revisão à mão achou 10 certas, 4 incompletas e
+  1 errada ([amostra](https://github.com/DaviLuisSantos/capataz/issues/21)). Por isso um segundo modelo compara a alteração
+  com o pedido, e isso já vem ligado. [Pesquisadores mediram o mesmo viés](https://arxiv.org/abs/2603.04582) em modelos que
+  avaliam o próprio trabalho.
+- **Uma cota acaba, o serviço não.** Assinatura perto do limite sai da escolha até renovar, e o serviço vai para um executor
+  que ainda tem cota.
+
+**Onde ele se encaixa.** "Orquestrar" quer dizer uma coisa em cada ferramenta. São camadas, e você pode usar mais de uma:
+
+| Camada | O que faz | Você diz |
+|---|---|---|
+| **Capataz** | Recebe o pedido, escolhe quem faz, confere e entrega | o que quer pronto |
+| Painel (Orca, Alethe) | Abre vários agentes lado a lado e organiza as sessões | quem abre e o que cada um faz |
+| Agente, ou harness (Claude Code, Codex, DeepSeek Harness) | Dá mãos ao modelo: lê arquivos, edita, roda comandos | a tarefa, e acompanha |
+| Modelo (Claude, GPT, Gemini, DeepSeek) | Lê e escreve texto | uma pergunta por vez |
+
+Orca e Alethe também orquestram, com um agente liderando os outros. No Capataz isso não é um modo para ligar: todo pedido
+passa por ele, e quem roda os testes é o programa, não um agente.
+
+**Quando não vale a pena.** Para uma mudança de poucas linhas, peça direto ao seu agente. Se está com pressa, saiba que nas
+quatro tarefas que medimos ele custou metade e levou o dobro do tempo. E sem testes ele entrega, mas a conferência volta a
+ser sua.
+
 ## A equipe
 
 Use os agentes que você já tem, sozinhos ou juntos:
