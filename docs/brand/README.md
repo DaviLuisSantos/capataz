@@ -16,3 +16,5 @@ O `capataz.ico` tem 9 imagens: 16, 20, 24, 32 e 40 px vêm do SVG pequeno; 48, 6
 npm i @resvg/resvg-js
 node <repo>/scripts/make-brand-ico.mjs <repo> <repo>/src/Capataz.Desktop/capataz.ico
 ```
+
+A página de apresentação fica em `site/` (HTML, CSS e JS puros, sem build). Para ver, abra `site/index.html`. O português está no HTML e o inglês em `site/site.js`. Se o ícone mudar, troque também o desenho dentro do `index.html`: lá o fio de prumo é separado da figura, porque desce com a rolagem.
