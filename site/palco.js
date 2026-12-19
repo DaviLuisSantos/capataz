@@ -7,14 +7,15 @@
   const CENAS = [
     {
       pedido: L('Adicione exportação em CSV aos relatórios, com testes', 'Add CSV export to the reports, with tests'), T: 18, fases: [0, 2.6, 4.8, 9.6, 15],
-      resumo: L('O Capataz divide o pedido entre Codex, Claude e DeepSeek, junta as branches e roda os testes. Um teste falha, o Codex repara, e a branch é entregue.', 'Capataz splits the request among Codex, Claude and DeepSeek, joins the branches and runs the tests. One test fails, Codex repairs it, and the branch is delivered.'),
-      mestre: [[0, L('Lendo o pedido', 'Reading the request')], [2.6, L('É uma alteração. Divido em três.', 'It is a change. Splitting it in three.')], [4.8, L('Cada um na sua cópia do repositório', 'Each one in its own copy of the repository')], [9.6, L('Juntei as branches. Rodando npm test.', 'Branches joined. Running npm test.')], [11.2, L('1 teste falhou. Volta para o Codex.', '1 test failed. Back to Codex.'), 'ruim'], [13.6, L('Rodando npm test de novo', 'Running npm test again')], [15, L('62 testes passaram', '62 tests passed'), 'bom']],
+      resumo: L('O Capataz divide o pedido entre Codex, Claude, DeepSeek e OpenRouter, junta as branches e roda os testes. Um teste falha, o Codex repara, e a branch é entregue.', 'Capataz splits the request among Codex, Claude, DeepSeek and OpenRouter, joins the branches and runs the tests. One test fails, Codex repairs it, and the branch is delivered.'),
+      mestre: [[0, L('Lendo o pedido', 'Reading the request')], [2.6, L('É uma alteração. Divido em quatro.', 'It is a change. Splitting it in four.')], [4.8, L('Cada um na sua cópia do repositório', 'Each one in its own copy of the repository')], [9.6, L('Juntei as branches. Rodando npm test.', 'Branches joined. Running npm test.')], [11.2, L('1 teste falhou. Volta para o Codex.', '1 test failed. Back to Codex.'), 'ruim'], [13.6, L('Rodando npm test de novo', 'Running npm test again')], [15, L('62 testes passaram', '62 tests passed'), 'bom']],
       turma: {
         codex: [[5, 8.4, L('Gerar o arquivo CSV', 'Generate the CSV file'), L('editando ExportadorCsv.cs', 'editing CsvExporter.cs')], [11.5, 13.5, L('Reparo: vírgula dentro do campo', 'Repair: comma inside a field'), L('editando ExportadorCsv.cs', 'editing CsvExporter.cs')]],
         claude: [[5.3, 9, L('Botão Exportar na tela', 'Export button on the screen'), L('editando Relatorios.tsx', 'editing Reports.tsx')]],
         deepseek: [[5.6, 7.8, L('Testes da exportação', 'Export tests'), L('criando ExportadorCsvTests.cs', 'creating CsvExporterTests.cs')]],
+        openrouter: [[5.9, 8.8, L('Documentar a exportação', 'Document the export'), L('OpenCode: editando README.md', 'OpenCode: editing README.md')]],
       },
-      saida: [L('Entregue', 'Delivered'), L('6 arquivos, de 3 agentes. Sua branch não foi tocada.', '6 files, from 3 agents. Your branch was not touched.'), 'capataz/job-7f21c0de/integration'],
+      saida: [L('Entregue', 'Delivered'), L('7 arquivos, de 4 agentes. Sua branch não foi tocada.', '7 files, from 4 agents. Your branch was not touched.'), 'capataz/job-7f21c0de/integration'],
     },
     {
       pedido: L('Onde o desconto do carrinho é calculado?', 'Where is the cart discount calculated?'), T: 11, fases: [0, 2.2, 3.6, 7.6, 8.6],
@@ -36,7 +37,7 @@
       saida: [L('Entregue', 'Delivered'), L('A correção do Codex, com 14 linhas. As outras duas foram descartadas.', 'The fix from Codex, with 14 lines. The other two were discarded.'), 'capataz/job-3b90aa14/integration'],
     },
   ];
-  const AGENTES = [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini'], ['deepseek', 'DeepSeek'], ['copilot', 'Copilot']];
+  const AGENTES = [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini'], ['deepseek', 'DeepSeek'], ['openrouter', 'OpenRouter'], ['copilot', 'Copilot']];
   const FASES = [L('Pedir', 'Ask'), L('Planejar', 'Plan'), L('Executar', 'Work'), L('Conferir', 'Check'), L('Entregar', 'Deliver')];
   const PRONTO = L('entregou', 'done'), LIVRE = L('livre', 'free'), PAUSAR = L('Pausar', 'Pause'), TOCAR = L('Continuar', 'Play'), DENOVO = L('Ver de novo', 'Play again');
 
