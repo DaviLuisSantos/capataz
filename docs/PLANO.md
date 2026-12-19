@@ -75,7 +75,7 @@ Detalhes de API e eventos: `README.md`.
 | M3 CLI, Web UI, estatísticas, orçamento, binário | ✅ 24/11 (CLI provada em uso real) | `docs/M3-acceptance.md`, `docs/M3-ui-acceptance.md` |
 | M4 Comparação com o Claude Code e medição do Pro | ✅ Parte 1 (24/11) · ❓ Parte 2 sem registro de cota até 08/12 | Seção 6 |
 | M5 Só DSH como worker, velocidade e custo do lead | ✅ 25–26/11 | `docs/M5-dsh/` |
-| Decisão do downgrade Max → Pro | ❓ até 09/12/2026 | Seção 6 |
+| Decisão do downgrade Max → Pro | ✅ 19/12/2026: fica no Max (saiu e voltou); a semana de uso não foi medida | Seção 6 |
 | M6 Decisor autônomo (camadas da arquitetura de 23/11) | ✅ itens 1, 2, 4 e 5 (26/11) · 🔄 item 3 em sombra | Seção 7F |
 
 **Entregue depois de 26/11** (pelos commits): lead DeepSeek via DSH, telemetria completada e tela Estatísticas,
@@ -187,7 +187,8 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 
 - [x] Repetir T2 e T3 no Capataz depois de B1 e B2. ✅ 24/11: as duas entregaram (US$ 0,54 no total).
 - [x] Rodar T3 no Claude Code e a T4 nos dois braços. ✅ 24/11, US$ 4,58; o Capataz falhou na T4 (B5).
-- [ ] Preencher a Parte 2 e aplicar a regra de decisão. ❓ Prazo: 09/12 (cobrança em 10/12) (issue #1).
+- [x] Preencher a Parte 2 e aplicar a regra de decisão (issue #1).
+  ❌ 19/12: encerrado sem a medição. O plano voltou a ser o Max; a tabela não foi preenchida e a regra não foi aplicada.
 
 ### B2. Provar que o Capataz se paga (18/12/2026)
 
