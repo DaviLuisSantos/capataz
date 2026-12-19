@@ -7,7 +7,7 @@
 <p align="center"><b>O capataz dos seus agentes de código.</b><br>
 Você diz o que quer pronto. Ele distribui o serviço, fica de olho na equipe e confere o que volta.</p>
 
-<p align="center"><a href="README.md">English</a></p>
+<p align="center"><a href="https://daviluissantos.github.io/capataz/?lang=pt"><b>Ver em ação</b></a> | <a href="README.md">English</a></p>
 
 O nome diz a função: o Capataz roda na sua máquina, entre você e os agentes que você já usa, e devolve uma alteração em uma
 branch própria, pronta para revisar e fazer merge.
