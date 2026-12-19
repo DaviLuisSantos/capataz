@@ -7,7 +7,19 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
 
+/// <summary>
+/// Tests whose fake CLI must answer within a product time limit run alone. Among the parallel tests, node on the Windows
+/// CI runner took up to 25 s to reach the first line of its script (under 0.1 s on the idle machine), too close to the
+/// 30 s handshake of <see cref="CodexAppServerClient"/>.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class FakeCliTimeLimitCollection
+{
+    public const string Name = "FakeCliTimeLimit";
+}
+
 /// <summary>Usage and cost of the reviewer, for codex (exec and app-server) and claude, against fake CLIs.</summary>
+[Collection(FakeCliTimeLimitCollection.Name)]
 public class DiffCriticUsageTests
 {
     private const string ReviewJson = "{\"approved\":true,\"summary\":\"ok\",\"findings\":[]}";
@@ -152,8 +164,7 @@ public class DiffCriticUsageTests
         var review = await Critic("codex", "does-not-exist-codex", client, log)
             .ReviewAsync(Request(dir.Path), CancellationToken.None);
 
-        // This test fails now and then on the Windows CI runner only, after the whole 30 s limit. The message says how
-        // far the fake got (cmd, node, each request) and what the critic and the client logged.
+        // The message says how far the fake got (cmd, node, each request) and what the critic and the client logged.
         if (review is null)
         {
             var tracePath = Path.Combine(dir.Path, "trace.txt");
