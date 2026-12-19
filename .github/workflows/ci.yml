@@ -43,6 +43,30 @@ jobs:
       - name: Testes rápidos
         run: dotnet test tests/Capataz.Tests --no-build --nologo
 
+  # O pacote do Linux é publicado no Windows; aqui o binário roda de verdade.
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publicar
+        run: dotnet publish src/Capataz.Server -c Release -r linux-x64 -o out --nologo
+
+      - name: Servidor sobe e responde
+        run: |
+          ./out/capataz version
+          ./out/capataz serve > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:5317/health > health.json && break; sleep 1; done
+          cat health.json || { cat server.log; exit 1; }
+          curl -sf http://127.0.0.1:5317/ | grep -q '<title>Capataz</title>'
+          ./out/capataz list
+          ./out/capataz stop
+
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 10
