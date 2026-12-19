@@ -56,6 +56,27 @@ public class AnswerDeltaTests
     }
 
     [Fact]
+    public void Claude_chunks_give_the_text_once_and_the_whole_message_is_dropped()
+    {
+        static string Chunk(string ev) => "{\"type\":\"stream_event\",\"event\":" + ev + ",\"parent_tool_use_id\":null}";
+        var parser = new AnswerDeltaParser();
+        var lines = new[]
+        {
+            Chunk("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}"),
+            Chunk("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}"),
+            Chunk("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}"),
+            Chunk("{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}"),
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Hello\"}]}}",
+            Chunk("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}"),
+            Chunk("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Done.\"}}"),
+        };
+
+        var text = string.Concat(lines.Select(parser.Feed));
+
+        Assert.Equal("Hello\n\nDone.", text);
+    }
+
+    [Fact]
     public void Antigravity_text_deltas_give_the_answer_in_order()
     {
         var deltas = Deltas("agy-plan-question.ndjson");

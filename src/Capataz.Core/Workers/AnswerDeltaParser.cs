@@ -10,6 +10,9 @@ namespace Capataz.Core.Workers;
 public sealed class AnswerDeltaParser
 {
     private readonly HashSet<string> _streamedItems = [];
+    // Claude with --include-partial-messages: the text comes in chunks and again in the whole message.
+    private bool _claudeChunks;
+    private bool _claudeBlockOpen;
 
     /// <summary>The text this line adds to the answer, or null when it carries none.</summary>
     public string? Feed(string line)
@@ -38,7 +41,8 @@ public sealed class AnswerDeltaParser
                 // codex exec
                 "item.completed" => FromCodexExec(root),
                 // claude stream-json
-                "assistant" => FromClaude(root),
+                "assistant" => _claudeChunks ? null : FromClaude(root),
+                "stream_event" => FromClaudeChunk(root),
                 // dsh and the synthetic line of the ACP worker
                 "text" or "agent_message_chunk" => NonEmpty(Str(root, "text")),
                 _ => null,
@@ -92,6 +96,31 @@ public sealed class AnswerDeltaParser
                 (sb ??= new()).Append(text);
         }
         return sb?.ToString();
+    }
+
+    private string? FromClaudeChunk(JsonElement root)
+    {
+        // A chunk of a subagent is not part of the answer.
+        if (root.TryGetProperty("parent_tool_use_id", out var parent) && parent.ValueKind == JsonValueKind.String)
+            return null;
+        if (!root.TryGetProperty("event", out var ev) || ev.ValueKind != JsonValueKind.Object)
+            return null;
+        var type = Str(ev, "type");
+        if (type == "content_block_start")
+        {
+            if (!ev.TryGetProperty("content_block", out var block) || block.ValueKind != JsonValueKind.Object
+                || Str(block, "type") != "text")
+                return null;
+            // A second text block starts on its own paragraph, as it reads once the answer is whole.
+            var separator = _claudeBlockOpen ? "\n\n" : null;
+            _claudeChunks = _claudeBlockOpen = true;
+            return separator;
+        }
+        if (type != "content_block_delta" || !ev.TryGetProperty("delta", out var delta)
+            || delta.ValueKind != JsonValueKind.Object || Str(delta, "type") != "text_delta")
+            return null;
+        _claudeChunks = _claudeBlockOpen = true;
+        return NonEmpty(Str(delta, "text"));
     }
 
     private static string? FromAgy(JsonElement root) =>

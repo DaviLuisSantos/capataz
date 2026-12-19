@@ -126,7 +126,8 @@ public static partial class ServiceCollectionExtensions
             slots: sp.GetRequiredService<ProcessSlots>(),
             workspaces: sp.GetRequiredService<IWorkspaceStore>(),
             recorder: sp.GetRequiredService<ToolCallRecorder>(),
-            approvals: sp.GetRequiredService<McpApprovalBroker>()));
+            approvals: sp.GetRequiredService<McpApprovalBroker>(),
+            memory: sp.GetRequiredService<IRepoMemoryStore>()));
         services.AddSingleton<GitSyncer>();
         services.AddSingleton(sp => new DiffCritic(
             options: sp.GetRequiredService<IOptions<CapatazOptions>>(),

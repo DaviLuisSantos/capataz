@@ -50,7 +50,8 @@ public sealed record WorkerSettings(string? Model = null, string? Effort = null,
     WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false,
     McpApprovalEndpoint? McpApproval = null,
     string? ResumeSession = null,   // id da sessão a retomar (fork); null = sessão nova
-    bool KeepSession = false);      // a execução deve guardar a sessão e devolver o id
+    bool KeepSession = false,       // a execução deve guardar a sessão e devolver o id
+    bool StreamText = false);       // o texto da resposta deve sair em pedaços, enquanto é escrito
 
 /// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
 public sealed record ResolvedMcpServer(

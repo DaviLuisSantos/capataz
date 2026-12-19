@@ -50,6 +50,8 @@ public sealed class ClaudeWorker(
             "--output-format", "stream-json",
             "--verbose",
         };
+        // The answer is shown while it is written: the text also comes in chunks (stream_event lines).
+        if (settings?.StreamText == true) args.Add("--include-partial-messages");
         if (settings?.ChatMode == true) readOnly = true;
         if (!readOnly) args.AddRange(["--permission-mode", "acceptEdits"]);
         args.AddRange(

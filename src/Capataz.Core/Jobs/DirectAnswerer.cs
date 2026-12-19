@@ -2,9 +2,11 @@ using Capataz.Core.Approvals;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
+using Capataz.Core.Stats;
 using Capataz.Core.Streaming;
 using Capataz.Core.Workers;
 using Capataz.Core.Workspaces;
@@ -37,7 +39,8 @@ public sealed class DirectAnswerer(
     ProcessSlots slots,
     IWorkspaceStore workspaces,
     ToolCallRecorder recorder,
-    McpApprovalBroker approvals)
+    McpApprovalBroker approvals,
+    IRepoMemoryStore memory)
 {
     /// <summary>The subtask id of the run in the job's events.</summary>
     public const string SubtaskId = "answer";
@@ -193,7 +196,8 @@ public sealed class DirectAnswerer(
             Question: job.Chat ? false : true,
             RepoMap: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await repoMap().ConfigureAwait(false),
             Context: context, ProjectContext: projectContext,
-            Chat: job.Chat));
+            Chat: job.Chat,
+            Memory: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await MemoryAsync(job, ct).ConfigureAwait(false)));
 
         // A resumed session already holds the context and the earlier turns: it gets only the new message.
         var prompt = resume is null
@@ -411,6 +415,25 @@ public sealed class DirectAnswerer(
         return new Snapshot(head.Trim(), status);
     }
 
+    /// <summary>What earlier jobs learned about the repository that bears on the question; null when off, empty or failing.</summary>
+    private async Task<string?> MemoryAsync(JobCreated job, CancellationToken ct)
+    {
+        var o = options.Value.Memory;
+        if (!o.Enabled)
+            return null;
+        try
+        {
+            var items = await memory.RelevantAsync(
+                ArmStatistics.RepoKey(job.RepoPath), job.Prompt, [], o.MaxItems, time.GetUtcNow(), ct).ConfigureAwait(false);
+            return RepoMemoryFormat.Render(items);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not read the repository memory of {Repo}", job.RepoPath);
+            return null;
+        }
+    }
+
     private async Task<WorkerResult> RunWorkerAsync(
         string jobId, string taskId, IWorker worker, string repo, string prompt, int timeoutSeconds,
         RouteResolution route, CancellationToken ct,
@@ -437,6 +460,13 @@ public sealed class DirectAnswerer(
                 TimeSpan.FromSeconds(timeoutSeconds),
                 async line =>
                 {
+                    // Chunks of a message that also arrives whole: only the text of the answer is taken from them.
+                    if (line.Stream == OutputStream.StdOut && line.Text.StartsWith("{\"type\":\"stream_event\"", StringComparison.Ordinal))
+                    {
+                        if (deltas.Feed(line.Text) is { } chunk)
+                            Publish(EventTypes.AnswerDelta, new AnswerDelta(chunk));
+                        return;
+                    }
                     await log.WriteAsync(line).ConfigureAwait(false);
                     if (line.Stream == OutputStream.StdOut)
                         calls?.Feed(line.Text);
@@ -454,10 +484,8 @@ public sealed class DirectAnswerer(
                         Publish(EventTypes.AnswerDelta, new AnswerDelta(delta));
                 },
                 ct,
-                route.Model is null && route.Effort is null && mcpServers is null && !chat && sessionKey is null
-                    ? null
-                    : new WorkerSettings(route.Model, route.Effort, McpServers: mcpServers, ChatMode: chat, McpApproval: approval,
-                        ResumeSession: resumeSession, KeepSession: sessionKey is not null)).ConfigureAwait(false);
+                new WorkerSettings(route.Model, route.Effort, McpServers: mcpServers, ChatMode: chat, McpApproval: approval,
+                    ResumeSession: resumeSession, KeepSession: sessionKey is not null, StreamText: true)).ConfigureAwait(false);
         }
 
         await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(
