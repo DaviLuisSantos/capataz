@@ -1,23 +1,34 @@
-# Capataz
+<p align="center">
+  <img src="docs/brand/capataz-icone.svg" width="128" alt="Ícone do Capataz: um capataz de chapéu de aba larga, com um olho no serviço">
+</p>
 
-[English](README.md)
+<h1 align="center">Capataz</h1>
 
-O Capataz é um orquestrador local de agentes de código. Você escreve um pedido em linguagem comum; um roteador decide se
-ele só lê o repositório ou se o altera, qual executor o roda e se precisa de plano. Os executores rodam em worktrees git
-isoladas, o backend verifica as alterações rodando os testes em uma **worktree limpa separada**, e o resultado (uma
-resposta, ou uma branch de integração com o diff) volta por uma API HTTP, uma CLI, uma interface web e um app desktop para
-Windows.
+<p align="center"><b>O capataz dos seus agentes de código.</b><br>
+Você diz o que quer pronto. Ele distribui o serviço, fica de olho na equipe e confere o que volta.</p>
 
-É para quem já usa agentes de código e quer entregar um pedido e receber de volta uma alteração verificada, em uma branch
-própria, pronta para revisar e fazer merge.
+<p align="center"><a href="README.md">English</a></p>
 
-![Uma sessão do Capataz na interface web](docs/ui/prumo/Conversa.png)
+O nome diz a função: o Capataz roda na sua máquina, entre você e os agentes que você já usa, e devolve uma alteração em uma
+branch própria, pronta para revisar e fazer merge.
+
+1. **Você pede** em linguagem comum. Um roteador decide se o pedido só lê o repositório ou se o altera, qual executor o roda
+   e se precisa de plano.
+2. **A equipe trabalha separada.** Cada executor edita em uma worktree git isolada; a sua cópia de trabalho não é tocada.
+3. **O capataz confere.** Os executores só editam. Quem roda os testes é o Capataz, em uma **worktree limpa separada** e com
+   tempo limite, e o que falha volta para reparo. Sem comando de teste, o job avisa que não foi verificado.
+4. **Você decide.** Volta uma resposta, ou uma branch de integração com o diff, na interface web, na CLI, no app desktop para
+   Windows ou na API HTTP.
+
+![Um pedido entregue na interface web: plano, subtarefas, junção das branches, testes e a branch pronta para merge](docs/ui/sessao-pt.png)
 
 ```powershell
 irm https://raw.githubusercontent.com/DaviLuisSantos/capataz/main/scripts/install.ps1 | iex   # instala (Linux: ver Instalação)
 capataz doctor                                                                                # confere provedores e git
 capataz run "add a --version flag"                                                            # roda o primeiro pedido
 ```
+
+## A equipe
 
 Use os agentes que você já tem, sozinhos ou juntos:
 
@@ -35,9 +46,6 @@ Use os agentes que você já tem, sozinhos ou juntos:
 Alguns executores ficam desligados até você ativá-los ([docs/config.md](docs/config.md)). O OpenRouter também pode planejar
 os jobs, e o Ollama pode cuidar de pequenas etapas de apoio, como o roteamento. Outros clientes de IA podem conduzir o
 Capataz pelo servidor MCP dele (`capataz mcp`).
-
-O executor só edita. Quem roda os testes é o backend, com um tempo limite, para que um executor preso no próprio laço de
-testes não trave a tarefa.
 
 Plano, situação e backlog: [`docs/PLANO.md`](docs/PLANO.md).
 
@@ -168,6 +176,7 @@ O restante deste documento foi para `docs/`, por assunto (em sua maior parte em 
 - [Arquitetura](docs/architecture.md)
 - [Glossário](docs/glossario.md) ([in English](docs/glossary.md))
 - [Idiomas da interface](docs/i18n.md)
+- [Marca: ícone e cores](docs/brand/README.md). No app, o ícone segue o tema ou fica nas cores da marca, como você preferir
 
 
 ## Linux

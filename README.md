@@ -1,22 +1,34 @@
-# Capataz
+<p align="center">
+  <img src="docs/brand/capataz-icone.svg" width="128" alt="Capataz icon: a foreman in a wide-brimmed hat, one eye on the job">
+</p>
 
-[Português (Brasil)](README.pt-BR.md)
+<h1 align="center">Capataz</h1>
 
-Capataz is a local orchestrator for coding agents. You write a request in plain language; a router decides whether
-it only reads the repository or changes it, which worker runs it and whether it needs a plan. Workers run in isolated
-git worktrees, the backend verifies changes by running the tests in a **separate clean worktree**, and the result (an
-answer, or an integration branch and its diff) is returned through an HTTP API, a CLI, a Web UI and a Windows desktop app.
+<p align="center"><b>The foreman for your coding agents.</b><br>
+You say what you want done. It hands out the work, keeps an eye on the crew and checks what comes back.</p>
 
-It is for developers who already use coding agents and want to hand off a request and get back a verified change, on a
-branch of its own, ready to review and merge.
+<p align="center"><a href="README.pt-BR.md">Português (Brasil)</a></p>
 
-![A Capataz session in the Web UI](docs/ui/prumo/Conversa.png)
+*Capataz* is Portuguese for foreman, and that is the job: it runs on your machine, between you and the agents you already
+use, and gives you back a change on a branch of its own, ready to review and merge.
+
+1. **You ask** in plain language. A router decides whether the request only reads the repository or changes it, which worker
+   runs it and whether it needs a plan.
+2. **The crew works apart.** Each worker edits in an isolated git worktree; your checkout is not touched.
+3. **The foreman checks.** Workers only edit. Capataz runs your tests itself, in a **separate clean worktree** and with a
+   timeout, and sends what fails back for repair. Without a test command, the job says it was not verified.
+4. **You decide.** You get an answer, or an integration branch and its diff, in the Web UI, the CLI, the Windows desktop app
+   or the HTTP API.
+
+![A delivered request in the Web UI: plan, subtasks, merge of the branches, tests and the branch ready to merge](docs/ui/sessao-en.png)
 
 ```powershell
 irm https://raw.githubusercontent.com/DaviLuisSantos/capataz/main/scripts/install.ps1 | iex   # install (Linux: see Install)
 capataz doctor                                                                                # check providers and git
 capataz run "add a --version flag"                                                            # run your first request
 ```
+
+## The crew
 
 Use the agents you already have, alone or together:
 
@@ -33,9 +45,6 @@ Use the agents you already have, alone or together:
 
 Some workers are off until you enable them ([docs/config.md](docs/config.md)). OpenRouter can also plan the jobs, and Ollama
 can handle small supporting steps such as routing. Other AI clients can drive Capataz through its MCP server (`capataz mcp`).
-
-The worker only edits. The backend runs the tests, with a timeout, so a worker stuck in its own test
-loop cannot hang the task.
 
 Plan, status and backlog (in Portuguese): [`docs/PLANO.md`](docs/PLANO.md).
 
@@ -161,6 +170,7 @@ The rest of this document moved to `docs/`, by subject:
 - [Architecture](docs/architecture.md)
 - [Glossary](docs/glossary.md) ([em português](docs/glossario.md))
 - [Interface languages](docs/i18n.md)
+- [Brand: icon and colours](docs/brand/README.md) (in Portuguese). In the app the icon follows the theme, or stays in the brand colours if you prefer
 
 
 ## Linux
