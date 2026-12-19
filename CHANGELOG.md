@@ -9,6 +9,9 @@ All notable changes to Capataz will be documented in this file.
 - Windows installer `capataz-<version>-win-x64-setup.exe` (Inno Setup, `scripts/Capataz.iss`), built by `Pack-Capataz.ps1`, attached to each release and listed in `SHA256SUMS`.
 - Release workflow prepared to sign `capataz.exe`, `capataz-desktop.exe` and the setup.exe with SignPath (only when the SignPath variables are set), and to generate the winget manifest `DaviLuisSantos.Capataz`, submitted only for final versions. See `docs/code-signing.md` and `docs/privacy.md`.
 - `Pack-Capataz.ps1 -Stage All|Publish|Setup|Package` and `scripts/New-WingetManifest.ps1`.
+- Portuguese and English in the Web UI, the CLI and the desktop app (`--lang`, `CAPATAZ_LANG` or the system language).
+- New icon, a foreman in a wide-brimmed hat. In the app it follows the theme, or stays in the brand colours.
+- Presentation page at https://capataz.daviluis.dev/, in Portuguese and English.
 - The setup.exe shows a privacy notice and supports silent removal (`QuietUninstallString`, keeps the data).
 
 ### Changed
@@ -18,6 +21,8 @@ All notable changes to Capataz will be documented in this file.
 - A request with `question: false` that the router took for a question now gets the plan a cheap worker needs, as any routed change.
 - Executables and installers identify the publisher as `Davi Luis` and the product as `Capataz`.
 - The default update channel follows the installed version: `beta` for a pre-release, `stable` for a final one. A configured `Update:Channel` is kept.
+- The diff critic reviews a large diff in up to 8 parts instead of cutting it, and names the files that did not fit.
+- The lead's plan covers every occurrence, null values, security and tests.
 
 ### Fixed
 
