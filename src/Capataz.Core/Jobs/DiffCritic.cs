@@ -93,7 +93,25 @@ public sealed class DiffCritic(
         provider = available;
 
         var completion = completions.Find(provider);
-        var prompt = BuildPrompt(request, critic.MaxDiffChars);
+        var prompts = BuildPrompts(request, critic.MaxDiffChars, out var unreviewed);
+        var started = _time.GetTimestamp();
+        var parts = new List<CriticReview>();
+        for (var i = 0; i < prompts.Count; i++)
+        {
+            if (await ReviewPartAsync(request, provider, completion, prompts[i].Prompt, critic, ct).ConfigureAwait(false) is { } part)
+                parts.Add(part);
+            else if (parts.Count == 0)
+                return null; // nothing reviewed so far: the provider is out, and the others would fail the same way
+            else
+                unreviewed = [.. unreviewed, .. prompts[i].Files];
+        }
+        return Merge(parts, unreviewed, provider, (long)_time.GetElapsedTime(started).TotalMilliseconds);
+    }
+
+    /// <summary>One call to the provider with one part of the diff; null when it did not run, failed or answered nonsense.</summary>
+    private async Task<CriticReview?> ReviewPartAsync(
+        CriticRequest request, string provider, ITextCompletion? completion, string prompt, CriticOptions critic, CancellationToken ct)
+    {
         var started = _time.GetTimestamp();
         try
         {
@@ -397,19 +415,38 @@ public sealed class DiffCritic(
         return i >= 0 ? header[(i + marker.Length)..].Trim() : header.Replace("diff --git ", "").Trim();
     }
 
-    public static string BuildPrompt(CriticRequest request, int maxDiffChars)
-    {
-        var filtered = FilterDiff(request.Diff, out var omitted);
-        var diff = filtered.Length > maxDiffChars && maxDiffChars > 0
-            ? filtered[..maxDiffChars] + "\n...[diff truncated]..."
-            : filtered;
-        if (omitted.Count > 0)
-            diff = $"[Not shown (lockfiles/generated files): {string.Join(", ", omitted)}]\n" + diff;
+    /// <summary>Calls to the critic per review, at most; files past them are named in a warning, never dropped in silence.</summary>
+    private const int MaxParts = 8;
 
+    /// <summary>The prompt of the first part of the review (the only one when the diff fits in <paramref name="maxDiffChars"/>).</summary>
+    public static string BuildPrompt(CriticRequest request, int maxDiffChars) =>
+        BuildPrompts(request, maxDiffChars, out _)[0].Prompt;
+
+    /// <summary>
+    /// One prompt per part of the diff, each with whole files up to <paramref name="maxDiffChars"/>. A large delivery used to
+    /// be cut at that size and approved with most of its files unseen.
+    /// </summary>
+    /// <param name="unreviewed">Files that did not fit in <see cref="MaxParts"/> parts.</param>
+    public static IReadOnlyList<(string Prompt, IReadOnlyList<string> Files)> BuildPrompts(
+        CriticRequest request, int maxDiffChars, out IReadOnlyList<string> unreviewed)
+    {
+        var parts = SplitDiff(FilterDiff(request.Diff, out var omitted), maxDiffChars);
+        var shown = parts.Take(MaxParts).ToList();
+        var seen = shown.SelectMany(p => p.Files).ToHashSet(StringComparer.Ordinal);
+        unreviewed = parts.Skip(MaxParts).SelectMany(p => p.Files).Where(f => !seen.Contains(f)).Distinct().ToList();
+        var all = parts.SelectMany(p => p.Files).Distinct().ToList();
+        return shown.Select((p, i) => (PartPrompt(request, p, i + 1, shown.Count, all, omitted), p.Files)).ToList();
+    }
+
+    private static string PartPrompt(
+        CriticRequest request, DiffPart part, int number, int total, IReadOnlyList<string> allFiles, IReadOnlyList<string> omitted)
+    {
         var sb = new StringBuilder();
         sb.AppendLine("You are an independent senior code reviewer examining the git diff produced by a coding agent.");
         sb.AppendLine("Identify only real bugs, regressions, security issues, missing edge cases, or violated requirements.");
         sb.AppendLine("Set approved=false only if there is at least one 'blocking' finding.");
+        sb.AppendLine("Go through the original request one requirement at a time, with its exact conditions (\"never\", \"every\", \"before X\", limits). A requirement the diff breaks or does only in part is a 'blocking' finding.");
+        sb.AppendLine("Passing tests prove nothing here: the agent wrote them. Check first what they tend to miss: secrets and personal data in logs, events and error messages (under every field name and format they arrive in), checks that run after the data was already used, and how the changed parts connect (the new code is really called on every path, the same rule is applied in every place, configuration reaches where it is read).");
         sb.AppendLine();
         sb.AppendLine("## Original request");
         sb.AppendLine(request.Prompt.Trim());
@@ -423,11 +460,109 @@ public sealed class DiffCritic(
             sb.AppendLine("Report this as a 'blocking' finding unless the original request justifies changing those tests.");
             sb.AppendLine();
         }
+        if (total > 1)
+        {
+            sb.AppendLine($"## Part {number} of {total}");
+            sb.AppendLine("The diff is reviewed in parts and you see one of them. Do not report a requirement as missing when another file of the change may hold it. Files of the whole change:");
+            foreach (var file in allFiles)
+                sb.AppendLine($"- {file}");
+            sb.AppendLine();
+        }
         sb.AppendLine("## Diff");
         sb.AppendLine("```diff");
-        sb.AppendLine(diff);
+        if (omitted.Count > 0)
+            sb.AppendLine($"[Not shown (lockfiles/generated files): {string.Join(", ", omitted)}]");
+        sb.AppendLine(part.Text);
         sb.AppendLine("```");
         return sb.ToString();
+    }
+
+    private sealed record DiffPart(string Text, IReadOnlyList<string> Files);
+
+    /// <summary>Packs the files of the diff, in order, in parts of up to <paramref name="max"/> characters; a larger file is cut between lines.</summary>
+    private static List<DiffPart> SplitDiff(string diff, int max)
+    {
+        if (max <= 0 || diff.Length <= max)
+            return [new DiffPart(diff, FilesOf(diff))];
+
+        var parts = new List<DiffPart>();
+        var text = new StringBuilder();
+        var files = new List<string>();
+        void Close()
+        {
+            if (text.Length > 0)
+                parts.Add(new DiffPart(text.ToString().TrimEnd('\n'), [.. files]));
+            text.Clear();
+            files.Clear();
+        }
+
+        foreach (var section in Sections(diff))
+        {
+            var header = section[..section.IndexOf('\n')];
+            var path = header.StartsWith("diff --git ", StringComparison.Ordinal) ? PathOf(header) : null;
+            if (text.Length > 0 && text.Length + section.Length > max)
+                Close();
+            if (path is not null)
+                files.Add(path);
+            foreach (var line in section.TrimEnd('\n').Split('\n'))
+            {
+                if (text.Length > 0 && text.Length + line.Length + 1 > max)
+                {
+                    Close();
+                    if (path is not null)
+                    {
+                        files.Add(path);
+                        text.Append(header).Append(" (continued)\n");
+                    }
+                }
+                text.Append(line).Append('\n');
+            }
+        }
+        Close();
+        return parts;
+    }
+
+    private static List<string> FilesOf(string diff) =>
+        Sections(diff).Select(s => s[..s.IndexOf('\n')])
+            .Where(h => h.StartsWith("diff --git ", StringComparison.Ordinal)).Select(PathOf).ToList();
+
+    /// <summary>The diff cut at each "diff --git" header; every section ends with a line break.</summary>
+    private static List<string> Sections(string diff)
+    {
+        var sections = new List<string>();
+        var current = new StringBuilder();
+        foreach (var line in diff.Replace("\r\n", "\n").Split('\n'))
+        {
+            if (line.StartsWith("diff --git ", StringComparison.Ordinal) && current.Length > 0)
+            {
+                sections.Add(current.ToString());
+                current.Clear();
+            }
+            current.Append(line).Append('\n');
+        }
+        sections.Add(current.ToString());
+        return sections;
+    }
+
+    /// <summary>One review out of the reviews of the parts: approved only when all are, with what was left unseen as a warning.</summary>
+    private static CriticReview Merge(
+        IReadOnlyList<CriticReview> parts, IReadOnlyList<string> unreviewed, string provider, long durationMs)
+    {
+        if (parts is [var only] && unreviewed.Count == 0)
+            return only;
+
+        var findings = parts.SelectMany(p => p.Findings).Distinct().ToList();
+        if (unreviewed.Count > 0)
+            findings.Add(new CriticFinding("warning", "", $"Arquivos fora da revisão (diff grande ou falha do revisor): {string.Join(", ", unreviewed.Distinct())}"));
+        var tokens = parts.Select(p => p.Tokens).OfType<TokenUsage>().ToList();
+        return new CriticReview(
+            parts.All(p => p.Approved),
+            string.Join("\n", parts.Select(p => p.Summary).Where(s => s.Length > 0)),
+            findings,
+            provider,
+            durationMs,
+            tokens.Count > 0 ? tokens.Aggregate((x, y) => x.Add(y)) : null,
+            parts.Any(p => p.CostUsd is not null) ? parts.Sum(p => p.CostUsd ?? 0m) : null);
     }
 
     public static CriticReview? ParseReview(string raw, string provider, long durationMs)

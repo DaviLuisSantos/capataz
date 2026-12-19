@@ -58,7 +58,7 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Critic.FallbackProvider': { group: CRITIC, label: 'Backup reviewer', description: 'Alternative provider for the Critic, for when the main one cannot serve.' },
   'Critic.AutoRepairBlocking': { group: CRITIC, label: 'Fix serious findings automatically', description: 'When the Critic points out a blocking problem, automatic repair tries to fix it.' },
   'Critic.Model': { group: CRITIC, label: 'Critic model', description: 'Model used to review the diff.' },
-  'Critic.MaxDiffChars': { group: CRITIC, label: 'Maximum size of the reviewed diff', description: 'How many characters of the diff are sent to the Critic.' },
+  'Critic.MaxDiffChars': { group: CRITIC, label: 'Size of each reviewed part', description: 'How many characters of the diff go in each call to the Critic. A larger diff is reviewed in up to 8 parts.' },
   'Critic.Executable': { group: CRITIC, label: 'Critic executable', description: "Command used to call the Critic's provider." },
   'WaveReview.Enabled': { group: CRITIC, label: 'Review between subtask waves', description: 'Does an intermediate review for each wave of subtasks, without waiting for the whole job to finish.' },
   'WaveReview.MinSubtasks': { group: CRITIC, label: 'Minimum subtasks to review', description: 'The review between waves only runs on jobs with at least this number of subtasks.' },
