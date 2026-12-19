@@ -138,11 +138,11 @@ internal static class TrayIcons
         return bmp;
     }
 
-    /// <summary>A filled dot in the bottom-right corner, about 45% of the icon, with a thin light ring that separates it from the icon.</summary>
+    /// <summary>A filled dot in the bottom-right corner, about 35% of the icon, with a thin light ring that separates it from the icon.</summary>
     private static void DrawStatusDot(Graphics g, int size, Color color)
     {
         var ring = Math.Max(1f, size / 16f);
-        var diameter = size * 0.45f;
+        var diameter = size * 0.35f;
         var outer = diameter + 2 * ring;
         var x = size - outer;
         g.SmoothingMode = SmoothingMode.AntiAlias;
