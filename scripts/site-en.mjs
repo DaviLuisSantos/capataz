@@ -254,7 +254,7 @@ const meta = {
   'property="og:title"': EN.title,
   'property="og:description"': 'You ask, your coding agents do the work, and Capataz runs the tests before delivering.',
   'property="og:image"': `${URL_SITE}img/previa-en.png`,
-  'property="og:image:alt"': 'You ask. The crew builds. Capataz checks. Beside it, a foreman in a wide-brimmed hat, in amber and graphite.',
+  'property="og:image:alt"': 'The foreman for your coding agents. Beside it, a foreman in a wide-brimmed hat, in amber and graphite.',
 };
 for (const [nome, valor] of Object.entries(meta)) {
   const antes = html;
