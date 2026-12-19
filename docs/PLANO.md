@@ -189,6 +189,15 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 - [x] Rodar T3 no Claude Code e a T4 nos dois braços. ✅ 24/11, US$ 4,58; o Capataz falhou na T4 (B5).
 - [ ] Preencher a Parte 2 e aplicar a regra de decisão. ❓ Prazo: 09/12 (cobrança em 10/12) (issue #1).
 
+### B2. Provar que o Capataz se paga (18/12/2026)
+
+As comparações do M4 e do M5 usaram lead do Claude; a configuração atual (leads Gemini e grátis) não foi comparada.
+
+- [ ] Teste pareado da configuração atual contra o Claude Code sozinho, com 6 a 8 tarefas reais (issue #89).
+- [ ] Tarefa com várias issues: defeitos de segurança e de integração passam pela verificação (issue #90).
+- [ ] Plano raso quando o lead não é o Claude: medir os leads atuais e corrigir (issue #91).
+- [ ] Pedido de testes entrega cobertura pequena: 16 testes contra 59 na T4 do M4 (issue #92).
+
 ### C. Interface
 
 - [x] **Área de envio da Web UI sem campos de comando.** ✅ 24/11. Detecção (.NET, Node, Python, Rust, Go) com
