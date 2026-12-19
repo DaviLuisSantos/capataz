@@ -10,6 +10,7 @@ Visão geral e instalação em `README.md`; assuntos em `docs/` (`architecture.m
   `Capataz.Core`), `Config`, `Events`, `Budget`, `Contracts`.
 - `src/Capataz.Server`: host e registro no container (`ServiceCollectionExtensions*.cs`, `LeadRegistry.cs`).
 - `src/Capataz.Cli`, `src/Capataz.Client`, `src/Capataz.Desktop`: CLI, cliente e app desktop.
+- `site/`: página de apresentação (capataz.daviluis.dev), publicada no push; como editar em `docs/brand/README.md`.
 - `src/Capataz.Web`: interface web (`npm test`). `tests/Capataz.Tests`: testes .NET.
 
 ## Comandos
