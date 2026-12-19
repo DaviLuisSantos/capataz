@@ -19,6 +19,10 @@ All notable changes to Capataz will be documented in this file.
 - Executables and installers identify the publisher as `Davi Luis` and the product as `Capataz`.
 - The default update channel follows the installed version: `beta` for a pre-release, `stable` for a final one. A configured `Update:Channel` is kept.
 
+### Fixed
+
+- The answer to a question cites the files in the repository, not in the temporary worktree it was answered from.
+
 ## [0.1.0-beta.3] - 2026-12-18
 
 ### Fixed

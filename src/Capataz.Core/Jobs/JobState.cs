@@ -219,6 +219,8 @@ public static class JobProjection
         var repairTokens = ZeroTokens;
         string? escalatedTo = null;
         string? answer = null;
+        // Where the workers ran, when it was not the repository itself.
+        var worktrees = new List<string>();
         CriticReview? reviewResult = null;
         var routes = new List<JobRoute>();
         // A direct answer has no plan, so its run is not one of the subtasks.
@@ -338,7 +340,11 @@ public static class JobProjection
                 continue;
             }
 
-            // No continue: the subtask fold below also needs this event.
+            // No continue: the subtask fold below also needs these events.
+            if (e.Type == EventTypes.WorktreeCreated)
+                worktrees.Add(e.GetPayload<WorktreeCreated>().Path);
+            else if (e.Type == EventTypes.TaskCreated && e.GetPayload<TaskCreated>().RepoPath is { } ranIn && ranIn != created.RepoPath)
+                worktrees.Add(ranIn);
             if (e.Type == EventTypes.WorkerFinished)
                 answer = WorkerStatus.Parse(e.GetPayload<WorkerFinished>().FinalMessage).Message ?? answer;
 
@@ -574,7 +580,7 @@ public static class JobProjection
             PendingApprovals = terminal ? [] : approvals,
             GitSync = created.GitSync,
             Origin = created.Origin,
-            Answer = created.Question || noChanges ? answer : null,
+            Answer = created.Question || noChanges ? AnswerPaths.InRepo(answer, worktrees, created.RepoPath) : null,
             Decision = created.Decision,
             Advice = created.Advice,
             NoChanges = noChanges,
