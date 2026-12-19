@@ -46,7 +46,11 @@ public static class WorkerValues
 /// <param name="McpServers">MCP servers resolved for this run (from the workspace's allowlist); null/empty = none.</param>
 /// <param name="ChatMode">True for a chat run: read-only local tools, no edit-only instruction.</param>
 /// <param name="McpApproval">Where the run asks the user about an MCP tool; null = what is not pre-approved is refused.</param>
-public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null, WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false, McpApprovalEndpoint? McpApproval = null);
+public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null,
+    WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false,
+    McpApprovalEndpoint? McpApproval = null,
+    string? ResumeSession = null,   // id da sessão a retomar (fork); null = sessão nova
+    bool KeepSession = false);      // a execução deve guardar a sessão e devolver o id
 
 /// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
 public sealed record ResolvedMcpServer(
@@ -74,7 +78,13 @@ public sealed record WorkerResult(
     bool StepLimitHit = false,
     string? ErrorTail = null,
     string? FailureReason = null,
-    QuotaDelta? Quota = null);
+    QuotaDelta? Quota = null,
+    string? SessionId = null,        // id da sessão desta execução
+    bool SessionCompacted = false,   // o CLI compactou a sessão durante a execução
+    bool SessionUnusable = false);   // a retomada falhou antes de o agente começar (sessão inexistente ou de outra conta)
+
+/// <summary>Worker que guarda a sessão de uma execução e sabe retomá-la.</summary>
+public interface ISessionWorker { bool ResumesSessions { get; } }
 
 /// <summary>Failure reasons that other components match on.</summary>
 public static class WorkerFailures

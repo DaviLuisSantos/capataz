@@ -41,6 +41,11 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Stable prompt prefix',
     description: "Keeps the start of the prompt identical between runs so the provider's cache is reused.",
   },
+  'ClaudeWorker.ResumeSessions': {
+    group: 'Performance',
+    label: 'Resume session from previous turn',
+    description: 'When enabled (default), the chat resumes the agent session from the previous turn instead of starting from scratch.',
+  },
   // OpenAI Codex CLI
   'CodexExecutable': {
     group: 'Access',

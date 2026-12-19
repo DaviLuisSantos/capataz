@@ -283,6 +283,45 @@ public class ClaudeWorkerTests
         Assert.False(plain.StepLimitHit);
     }
 
+    [Fact]
+    public void Session_is_kept_and_forked_only_when_asked_and_enabled()
+    {
+        var resume = new WorkerSettings(ResumeSession: "abc", KeepSession: true);
+        var args = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", resume);
+        Assert.DoesNotContain("--no-session-persistence", args);
+        Assert.Equal("abc", ValueAfter(args, "--resume"));
+        Assert.Contains("--fork-session", args);
+
+        var fresh = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", new WorkerSettings(KeepSession: true));
+        Assert.DoesNotContain("--no-session-persistence", fresh);
+        Assert.DoesNotContain("--resume", fresh);
+        Assert.DoesNotContain("--fork-session", fresh);
+
+        var plain = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w");
+        Assert.Equal(plain, ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", new WorkerSettings(ResumeSession: "abc")));
+        Assert.Equal(plain, ClaudeWorker.BuildArguments(new ClaudeWorkerOptions { ResumeSessions = false }, "/w", resume));
+        Assert.Contains("--no-session-persistence", plain);
+    }
+
+    [Fact]
+    public void Parse_reads_the_session_id()
+    {
+        Assert.Equal("s-1", ClaudeWorker.Parse("""{"type":"result","is_error":false,"result":"ok","session_id":"s-1"}""").SessionId);
+        Assert.Null(ClaudeWorker.Parse("""{"type":"result","is_error":false,"result":"ok"}""").SessionId);
+    }
+
+    [Fact]
+    public void Detects_compaction_and_an_unusable_session()
+    {
+        Assert.True(ClaudeWorker.IsSessionCompacted("{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\r\n"));
+        Assert.False(ClaudeWorker.IsSessionCompacted("""{"type":"assistant","text":"compact_boundary"}"""));
+
+        Assert.True(ClaudeWorker.IsSessionUnusable("", "No conversation found with session ID: abc"));
+        Assert.True(ClaudeWorker.IsSessionUnusable("""{"type":"result","is_error":true,"result":"This session was started with another account"}"""));
+        Assert.False(ClaudeWorker.IsSessionUnusable("""{"type":"result","is_error":true,"result":"boom"}""", ""));
+        Assert.False(ClaudeWorker.IsSessionUnusable("""{"type":"user","message":{"content":[{"type":"tool_result","content":"session not found"}]}}"""));
+    }
+
     private static string RateLimitLine(double five, double seven) =>
         "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"allowed\",\"unifiedWindows\":{\"five_hour\":{\"utilization\":"
         + five.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"resetsAt\":1796789400},\"seven_day\":{\"utilization\":"

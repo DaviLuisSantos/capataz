@@ -26,6 +26,8 @@ export default {
   'job.decision.advisor': 'assessor de regras: {exit} · {worker} ({rule}{confidence})',
   'job.decision.confidence': ', confiança {value}',
   'job.decision.resendWithPlan': 'Reenviar com plano (Lead)',
+  'job.decision.sessionResumed': 'Sessão: retomada do turno anterior',
+  'job.decision.sessionNew': 'Sessão: nova',
   'job.final.runningLabel': 'Pedido em andamento',
   'job.final.waitingQuota': 'aguardando cota ociosa',
   'job.final.preparing': 'preparando o repositório',

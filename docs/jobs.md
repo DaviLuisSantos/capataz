@@ -213,6 +213,7 @@ worker, but the lead only gets it when you list it in `allowedWorkers`.
 | `Capataz:Router:Bandit:KnnPrior` / `KnnK` / `KnnMaxWeight` / `KnnMinSimilarity` | `false` / `10` / `3` / `0.2` | Contextual prior of the bandit from the most similar past tasks (see "Bandit kNN prior") |
 | `Capataz:ClaudeWorker:Executable` / `Model` / `Lean` / `TimeoutSeconds` | `claude` / `sonnet` / `true` / `600` | The `claude` worker (direct jobs and escalation) |
 | `Capataz:ClaudeWorker:MaxBudgetUsd` | unset | `--max-budget-usd` for each `claude` worker run; a run stopped by it ends like a step limit (partial work kept, verification decides; `StuckOrMaxSteps`, no health penalty), never as a billing failure |
+| `Capataz:ClaudeWorker:ResumeSessions` | `true` | Keeps the `claude` worker's session so a follow-up message can resume it; `false` starts a new session on every run |
 
 **Acceptance (2026-11-24, [docs/M2b-acceptance.md](M2b-acceptance.md)).** 144 tests pass (3 real-CLI tests
 skipped without `CAPATAZ_REAL=1`). Real runs: happy path with real lead and DSH completed in 57 s for US$ 0.245;

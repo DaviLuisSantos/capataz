@@ -107,7 +107,9 @@ public sealed record WorkerFinished(
     // How the run moved the subscription windows (Claude only, null when its stream had no rate_limit_event).
     QuotaDelta? Quota = null,
     // Trajectory signals of the run (tool calls, file changes, errors) and the early-escalation rule's verdict.
-    TrajectorySummary? Trajectory = null);
+    TrajectorySummary? Trajectory = null,
+    string? SessionId = null, string? SessionDir = null, string? SessionKey = null, string? ResumedFrom = null,
+    bool SessionCompacted = false);
 
 public sealed record TrajectoryEscalated(string Reason, TrajectorySummary Trajectory);
 

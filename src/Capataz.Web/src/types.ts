@@ -154,6 +154,8 @@ export interface SubtaskState {
   files: string[];
   warning?: string | null;
   partial?: string | null;
+  sessionId?: string | null;
+  resumedFrom?: string | null;
 }
 
 export interface PlanSubtask {

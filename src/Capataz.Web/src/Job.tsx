@@ -165,7 +165,10 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
     const chat = job.chat === true;
     const limited = done && stepLimited(job.warning);
     const { workers, hadSwap, answerModel, assistantName } = answerHeadInfo(job);
-    const hasProcessDetails = rows.length > 0 || job.lastEventId > 0 || events.length > 0;
+    const answerSub = job.subtasks.find((s) => s.id === 'answer');
+    const sessionLine = answerSub?.resumedFrom ? t('job.decision.sessionResumed')
+      : answerSub?.sessionId ? t('job.decision.sessionNew') : null;
+    const hasProcessDetails = rows.length > 0 || job.lastEventId > 0 || events.length > 0 || !!sessionLine;
     const pill = !done ? null
       : job.partial
         ? { text: t('session.job.partial'), cls: 'warn' }
@@ -244,7 +247,10 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
           </>
         )}
         {detailsOpen && hasProcessDetails && (
-          <div class="process-drawer">{thread(job, drawerRows, { chat })}</div>
+          <div class="process-drawer">
+            {sessionLine && <div class="decision-meta mono">{sessionLine}</div>}
+            {thread(job, drawerRows, { chat })}
+          </div>
         )}
       </div>
     );

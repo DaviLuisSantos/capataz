@@ -11,7 +11,8 @@ public sealed record ClaudeWorkerOutput(
     string? Message,
     TokenUsage? Tokens,
     decimal? CostUsd,
-    bool BudgetHit = false);
+    bool BudgetHit = false,
+    string? SessionId = null);
 
 /// <summary>
 /// Worker that runs `claude -p` inside the worktree, editing only (or just reading, for a question). It is the escalation
@@ -20,8 +21,10 @@ public sealed record ClaudeWorkerOutput(
 /// </summary>
 public sealed class ClaudeWorker(
     ClaudeWorkerOptions options,
-    RateLimitTelemetry telemetry) : IWorker, IExecutableWorker, IWorkerDefaults
+    RateLimitTelemetry telemetry) : IWorker, IExecutableWorker, IWorkerDefaults, ISessionWorker
 {
+    public bool ResumesSessions => options.ResumeSessions;
+
     public string? DefaultModel => options.Model;
     public string? DefaultEffort => null;
 
@@ -55,8 +58,11 @@ public sealed class ClaudeWorker(
             "--tools", readOnly ? ReadOnlyTools : AllowedTools,
             "--disallowedTools", DeniedTools,
             "--add-dir", workingDirectory,
-            "--no-session-persistence",
         ]);
+        if (!options.ResumeSessions || settings?.KeepSession != true)
+            args.Add("--no-session-persistence");
+        else if (!string.IsNullOrWhiteSpace(settings.ResumeSession))
+            args.AddRange(["--resume", settings.ResumeSession, "--fork-session"]);
         var hasMcp = !string.IsNullOrWhiteSpace(mcpConfigPath);
         // --safe-mode also switches off the servers of --mcp-config, so a run with MCP goes without it.
         if (options.Lean && !hasMcp) args.Add("--safe-mode");
@@ -179,9 +185,14 @@ public sealed class ClaudeWorker(
             var parsed = Parse(stdout.ToString(), stderr.ToString());
             var exitCode = result.ExitCode;
             if (parsed.IsError && exitCode == 0) exitCode = 1;
+            var keep = options.ResumeSessions && settings?.KeepSession == true;
+            var resumed = keep && !string.IsNullOrWhiteSpace(settings?.ResumeSession);
             // The per-run cost cap ends the run like a step limit: what it changed is kept and verification decides.
             return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, result.Duration, parsed.CostUsd,
-                StepLimitHit: parsed.BudgetHit, Quota: call?.Delta);
+                StepLimitHit: parsed.BudgetHit, Quota: call?.Delta,
+                SessionId: keep ? parsed.SessionId : null,
+                SessionCompacted: IsSessionCompacted(stdout.ToString()),
+                SessionUnusable: resumed && exitCode != 0 && IsSessionUnusable(stdout.ToString(), stderr.ToString()));
         }
         finally
         {
@@ -243,7 +254,48 @@ public sealed class ClaudeWorker(
             if (root.TryGetProperty("total_cost_usd", out var c) && c.ValueKind == JsonValueKind.Number)
                 cost = c.GetDecimal();
 
-            return new ClaudeWorkerOutput(isError, message, tokens, cost, budgetHit);
+            var sessionId = root.TryGetProperty("session_id", out var sid) && sid.ValueKind == JsonValueKind.String
+                ? WorkerValues.Clean(sid.GetString())
+                : null;
+
+            return new ClaudeWorkerOutput(isError, message, tokens, cost, budgetHit, sessionId);
+        }
+    }
+
+    /// <summary>Whether the CLI compacted the session during the run (a <c>system/compact_boundary</c> line).</summary>
+    public static bool IsSessionCompacted(string stdout) =>
+        stdout.Split('\n').Any(line => line.Contains("compact_boundary", StringComparison.Ordinal)
+            && IsLine(line, "system", "compact_boundary"));
+
+    /// <summary>
+    /// Whether a failed resumed run says the session cannot be used (gone, or from another account). A run with a tool
+    /// result had already started, so the same words there come from what the agent read.
+    /// </summary>
+    public static bool IsSessionUnusable(string stdout, string? stderr = null)
+    {
+        if (stdout.Split('\n').Any(line => line.Contains("tool_result", StringComparison.Ordinal) && IsLine(line, "user")))
+            return false;
+        var output = stdout + "\n" + stderr;
+        return UnusableSessionMarkers.Any(marker => output.Contains(marker, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static readonly string[] UnusableSessionMarkers =
+        ["No conversation found", "session not found", "No session found", "This session was started with"];
+
+    private static bool IsLine(string line, string type, string? subtype = null)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() == type
+                && (subtype is null || root.TryGetProperty("subtype", out var s) && s.ValueKind == JsonValueKind.String
+                    && s.GetString() == subtype);
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 

@@ -187,4 +187,17 @@ public static class SubtaskPrompt
         sb.AppendLine(WorkerStatus.Instruction);
         return sb.ToString();
     }
+
+    /// <summary>Prompt for a resumed session, which already holds the context and the earlier turns: only the new message.</summary>
+    public static string BuildResumed(string message, bool question)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine(question ? "## Question" : "## Message");
+        sb.AppendLine(message.Trim());
+        sb.AppendLine();
+        sb.AppendLine(WorkerStatus.Instruction);
+        if (question)
+            sb.Append(WorkerPrompts.ReadOnly);
+        return sb.ToString();
+    }
 }

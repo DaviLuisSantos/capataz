@@ -29,6 +29,8 @@ public sealed record SubtaskState
     public bool NoChanges { get; init; }
     public string? Partial { get; init; }
     public FailureCategory? FailureCategory { get; init; }
+    public string? SessionId { get; init; }
+    public string? ResumedFrom { get; init; }
 }
 
 /// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2).</summary>
@@ -651,6 +653,7 @@ public static class JobProjection
                 update(subtaskId, s => s with
                 {
                     Tokens = wf.Tokens, CostUsd = wf.EstimatedCostUsd, DurationMs = wf.DurationMs,
+                    SessionId = wf.SessionId, ResumedFrom = wf.ResumedFrom,
                 });
                 break;
 

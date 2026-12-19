@@ -280,6 +280,9 @@ public sealed class ClaudeWorkerOptions
 
     /// <summary>Keeps the start of the prompt stable between runs so the provider cache is reused.</summary>
     public bool StablePrefix { get; set; } = true;
+
+    /// <summary>Lets a run keep its session so a follow-up message can resume it instead of starting over.</summary>
+    public bool ResumeSessions { get; set; } = true;
 }
 
 public sealed class DshOptions

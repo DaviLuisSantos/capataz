@@ -45,6 +45,11 @@ export const META: Record<string, PartialMeta> = {
     label: 'Prefixo estável do prompt',
     description: 'Mantém o início do prompt igual entre execuções para reaproveitar o cache do provedor.',
   },
+  'ClaudeWorker.ResumeSessions': {
+    group: 'Desempenho', tier: 'advanced', control: 'switch',
+    label: 'Retomar sessão do turno anterior',
+    description: 'Quando ativado (padrão), o chat retoma a sessão do agente do turno anterior em vez de começar do zero.',
+  },
   // OpenAI Codex CLI
   'CodexExecutable': {
     group: 'Acesso', tier: 'advanced', control: 'text',

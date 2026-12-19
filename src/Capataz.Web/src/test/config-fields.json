@@ -157,6 +157,7 @@
   {"path":"ClaudeWorker.MaxTurns","type":"int","nullable":true,"secret":false},
   {"path":"ClaudeWorker.MaxBudgetUsd","type":"number","description":"Per-run cost cap passed as --max-budget-usd; null = no cap. A run that reaches it ends like a step limit (partial work delivered, verification decides), not as an account billing failure.","nullable":true,"secret":false},
   {"path":"ClaudeWorker.StablePrefix","type":"bool","description":"Keeps the start of the prompt stable between runs so the provider cache is reused.","nullable":false,"secret":false},
+  {"path":"ClaudeWorker.ResumeSessions","type":"bool","description":"Lets a run keep its session so a follow-up message can resume it instead of starting over.","nullable":false,"secret":false},
   {"path":"Budget.MonthlyMoneyUsd","type":"number","nullable":true,"secret":false},
   {"path":"Budget.ClaudeCallsPerDay","type":"int","nullable":true,"secret":false},
   {"path":"Budget.ClaudeCallsPerWeek","type":"int","nullable":true,"secret":false},

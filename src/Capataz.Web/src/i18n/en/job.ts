@@ -28,6 +28,8 @@ export default {
   'job.decision.advisor': 'rules advisor: {exit} · {worker} ({rule}{confidence})',
   'job.decision.confidence': ', confidence {value}',
   'job.decision.resendWithPlan': 'Resend with a plan (Lead)',
+  'job.decision.sessionResumed': 'Session: resumed from previous turn',
+  'job.decision.sessionNew': 'Session: new',
   'job.final.runningLabel': 'Request in progress',
   'job.final.waitingQuota': 'waiting for idle quota',
   'job.final.preparing': 'preparing the repository',
