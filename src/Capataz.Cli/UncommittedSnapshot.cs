@@ -1,3 +1,4 @@
+using Capataz.Client.I18n;
 using Capataz.Core.Git;
 
 namespace Capataz.Cli;
@@ -14,7 +15,7 @@ public static class UncommittedSnapshot
         // --no-optional-locks: status must not refresh (rewrite) the real index.
         var r = await Proc.GitAsync(repoDir, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], null, ct);
         if (!r.Success)
-            throw new InvalidOperationException($"git status failed in '{repoDir}': {Trim(r.StdErr)}");
+            throw new InvalidOperationException(Texts.T("cli-reports.uncommittedSnapshot.statusFailed", ("repo", repoDir), ("error", Trim(r.StdErr))));
         return r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
@@ -56,7 +57,7 @@ public static class UncommittedSnapshot
     {
         var r = await Proc.GitAsync(repoDir, args, env, ct);
         if (!r.Success)
-            throw new InvalidOperationException($"git {string.Join(' ', args)} failed ({r.ExitCode}): {Trim(r.StdErr)}");
+            throw new InvalidOperationException(Texts.T("cli-reports.uncommittedSnapshot.commandFailed", ("command", string.Join(' ', args)), ("code", r.ExitCode), ("error", Trim(r.StdErr))));
         return r.StdOut;
     }
 

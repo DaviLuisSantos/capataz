@@ -1,15 +1,16 @@
 // The single mode selector of the composer, mapped onto the stored mode + plan pair.
+import { t } from './i18n';
 import type { ModeChoice, PlanChoice } from './types';
 
 export type TurnMode = 'auto' | 'talk' | 'change' | 'plan-only' | 'plan' | 'direct';
 
 export const TURN_MODES: readonly { id: TurnMode; label: string; hint: string }[] = [
-  { id: 'auto', label: 'Auto', hint: 'O Capataz decide se responde ou altera, e se planeja antes' },
-  { id: 'talk', label: 'Só conversar', hint: 'Responde sem alterar arquivos' },
-  { id: 'change', label: 'Alterar', hint: 'Trata o pedido como alteração no código' },
-  { id: 'plan-only', label: 'Só planejar', hint: 'Escreve o plano e para antes de executar' },
-  { id: 'plan', label: 'Planejar e executar', hint: 'Escreve o plano e executa em seguida' },
-  { id: 'direct', label: 'Sem plano', hint: 'Executa direto; planeja só se falhar' },
+  { id: 'auto', label: t('session.modes.autoLabel'), hint: t('session.modes.autoHint') },
+  { id: 'talk', label: t('session.modes.talkLabel'), hint: t('session.modes.talkHint') },
+  { id: 'change', label: t('session.modes.changeLabel'), hint: t('session.modes.changeHint') },
+  { id: 'plan-only', label: t('session.modes.planOnlyLabel'), hint: t('session.modes.planOnlyHint') },
+  { id: 'plan', label: t('session.modes.planLabel'), hint: t('session.modes.planHint') },
+  { id: 'direct', label: t('session.modes.directLabel'), hint: t('session.modes.directHint') },
 ];
 
 export function toTurnMode(mode: ModeChoice, plan: PlanChoice): TurnMode {
@@ -18,12 +19,12 @@ export function toTurnMode(mode: ModeChoice, plan: PlanChoice): TurnMode {
   return mode === 'change' ? 'change' : 'auto';
 }
 
-export function fromTurnMode(t: TurnMode): { mode: ModeChoice; plan: PlanChoice } {
-  switch (t) {
+export function fromTurnMode(turn: TurnMode): { mode: ModeChoice; plan: PlanChoice } {
+  switch (turn) {
     case 'talk': return { mode: 'read', plan: 'auto' };
     case 'change': return { mode: 'change', plan: 'auto' };
     case 'auto': return { mode: 'auto', plan: 'auto' };
-    default: return { mode: 'auto', plan: t };
+    default: return { mode: 'auto', plan: turn };
   }
 }
 

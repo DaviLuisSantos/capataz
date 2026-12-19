@@ -39,7 +39,7 @@ public class ErrorsCommandTests
 
         Assert.Equal(0, code);
         var text = stdout.ToString();
-        Assert.Contains("5 falhas nos ultimos 7 dias", text);
+        Assert.Contains("5 failures in the last 7 days", text);
         Assert.Contains("permission  3", text);
         Assert.Contains("  abc  worker_denied: ...", text);
         Assert.Contains(server.Requests, r => r.Path == "stats/errors");
@@ -53,6 +53,6 @@ public class ErrorsCommandTests
         var code = await runner.RunAsync(["errors", "--since", "7d"], CancellationToken.None);
 
         Assert.Equal(0, code);
-        Assert.Contains("Nenhuma falha nos ultimos 7 dias", stdout.ToString());
+        Assert.Contains("No failures in the last 7 days", stdout.ToString());
     }
 }

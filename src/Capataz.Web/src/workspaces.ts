@@ -1,5 +1,6 @@
 import { signal } from '@preact/signals';
 import { api, ApiError, getJson, postJson, sendJson } from './api';
+import { t as tr } from './i18n';
 import { statsOpen, boardOpen, settingsOpen } from './store';
 import type {
   Thread,
@@ -51,7 +52,7 @@ function threadWorkspaceId(t: Thread): string | null {
 function threadDisplayTitle(t: Thread): string {
   const meta = threadMetaMap.value[t.rootId];
   if (meta?.title) return meta.title;
-  return t.jobs[0]?.prompt ?? '(sem título)';
+  return t.jobs[0]?.prompt ?? tr('boards.workspaces.untitled');
 }
 
 /** Pure filter: keeps workspaces whose name/description match any word, or filters their sessions by threadDisplayTitle and job prompts. */
@@ -266,7 +267,7 @@ export async function saveWorkspaceFile(
     if (e instanceof ApiError) {
       try { error = String((JSON.parse(e.body) as { error?: string }).error ?? error); } catch { /* not JSON */ }
     }
-    return { ok: false, conflict: status === 409, error: error || 'Não consegui salvar o arquivo.' };
+    return { ok: false, conflict: status === 409, error: error || tr('boards.workspaces.saveFailed') };
   }
 }
 

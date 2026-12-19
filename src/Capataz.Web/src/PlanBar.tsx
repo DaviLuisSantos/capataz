@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { callText } from './activity';
 import { pipeline, type StepState } from './derive';
-import { plural } from './fmt';
+import { t, tn } from './i18n';
 import { jobData } from './store';
 import type { JobState, SubtaskStatus, Tone } from './types';
 import { Dot, Icon } from './ui';
@@ -18,22 +18,22 @@ const SUB_TONE: Record<SubtaskStatus, Tone> = {
 };
 
 const SUB_LABEL: Record<SubtaskStatus, string> = {
-  succeeded: 'aprovada',
-  running: 'rodando',
-  verifying: 'verificando',
-  failed: 'falhou',
-  pending: 'aguardando',
-  queued: 'na fila',
-  skipped: 'ignorada',
-  cancelled: 'cancelada',
+  succeeded: t('shell.planBar.sub.succeeded'),
+  running: t('shell.planBar.sub.running'),
+  verifying: t('shell.planBar.sub.verifying'),
+  failed: t('shell.planBar.sub.failed'),
+  pending: t('shell.planBar.sub.pending'),
+  queued: t('shell.planBar.sub.queued'),
+  skipped: t('shell.planBar.sub.skipped'),
+  cancelled: t('shell.planBar.sub.cancelled'),
 };
 
 const STEP_LABEL: Record<StepState, string> = {
-  done: 'concluída',
-  run: 'em andamento',
-  bad: 'falhou',
-  wait: 'aguardando',
-  skip: 'não se aplica',
+  done: t('shell.planBar.step.done'),
+  run: t('shell.planBar.step.run'),
+  bad: t('shell.planBar.step.bad'),
+  wait: t('shell.planBar.step.wait'),
+  skip: t('shell.planBar.step.skip'),
 };
 
 interface PlanItem {
@@ -72,7 +72,7 @@ export function PlanBar({ job, onSelectSubtask }: {
 
   const firstRunning = items.find((s) => s.status === 'running');
   const headerLive = firstRunning ? liveActivity(job.id, firstRunning.id) : null;
-  const headerLiveText = headerLive ? `${headerLive.text} · ${plural(headerLive.count, 'ação', 'ações')}` : '';
+  const headerLiveText = headerLive ? `${headerLive.text} · ${tn('shell.planBar.actions', headerLive.count)}` : '';
 
   const expanded = items.length > 0 && openFor === job.id;
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -94,10 +94,10 @@ export function PlanBar({ job, onSelectSubtask }: {
   );
 
   return (
-    <section class="plan-bar" aria-label="Etapas do pedido">
+    <section class="plan-bar" aria-label={t('shell.planBar.label')}>
       {items.length > 0 ? (
         <button type="button" class="plan-bar-header" aria-expanded={expanded}
-          title={expanded ? 'Recolher as subtarefas' : 'Ver as subtarefas'}
+          title={expanded ? t('shell.planBar.collapse') : t('shell.planBar.expand')}
           onClick={() => setOpenFor(expanded ? null : job.id)}>
           {strip}
           <span class="plan-bar-chevron"><Icon name={expanded ? 'chevronDown' : 'chevron'} size={12} /></span>
@@ -110,7 +110,7 @@ export function PlanBar({ job, onSelectSubtask }: {
           {items.map((s) => {
             const tone = SUB_TONE[s.status];
             const act = s.status === 'running' ? liveActivity(job.id, s.id) : null;
-            const actText = act ? `${act.text} · ${plural(act.count, 'ação', 'ações')}` : '';
+            const actText = act ? `${act.text} · ${tn('shell.planBar.actions', act.count)}` : '';
             return (
               <li key={s.id}>
                 <button type="button" class="plan-bar-item" title={`${s.id} — ${s.title}: ${SUB_LABEL[s.status]}${actText ? ` (${actText})` : ''}`}

@@ -312,11 +312,11 @@ public class QuotaWeightsTests
 
         Assert.Equal(0, code);
         var text = stdout.ToString();
-        Assert.Contains("janela 7d", text);
+        Assert.Contains("window 7d", text);
         Assert.Contains("n = 31, R² = 0.912", text);
-        Assert.Contains("saída        20.0000", text);
+        Assert.Contains("output       20.0000", text);
         Assert.Contains("cache read   0.1000", text);
-        Assert.Contains("6 com chamada concorrente", text);
+        Assert.Contains("6 with a concurrent call", text);
     }
 
     [Fact]
@@ -325,7 +325,7 @@ public class QuotaWeightsTests
         var (runner, _, stdout) = Cli(new QuotaWeightsFit("5h", 4, 20, 4, 0, 0, null, null, "4 amostras utilizáveis; são precisas pelo menos 20"));
 
         Assert.Equal(1, await runner.RunAsync(["stats", "--quota-weights"], default));
-        Assert.Contains("sem ajuste: 4 amostras", stdout.ToString());
+        Assert.Contains("no fit: 4 amostras", stdout.ToString());
 
         Assert.Equal(2, await runner.RunAsync(["stats", "--quota-weights", "--window", "1d"], default));
     }

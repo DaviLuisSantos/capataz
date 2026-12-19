@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Capataz.Client.I18n;
 
 namespace Capataz.Cli;
 
@@ -34,12 +35,7 @@ public static class ConfigShow
 
     private static string Label(string origin) => origin switch
     {
-        "code" => "código",
-        "base" => "base",
-        "detected" => "detectada",
-        "machine" => "máquina",
-        "env" => "env",
-        "cli" => "cli",
+        "code" or "base" or "detected" or "machine" or "env" or "cli" => Texts.T($"cli-reports.configShow.{origin}"),
         _ => origin,
     };
 

@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import { t, tn } from '../../i18n';
 import { announce, dialog, discardJob, executePlan, planWorkers } from '../../store';
 import type { JobState } from '../../types';
 
@@ -9,13 +10,13 @@ export function PlanReview({ job }: { job: JobState }) {
   const workerCount = new Set(subtasks.map((s) => swaps[s.id] || s.worker)).size;
   const taskCount = subtasks.length;
   return (
-    <section class="team-sec" aria-label="Revisão do plano">
-      <h3>Revisão do plano</h3>
-      <p class="team-desc">Confira a equipe e aprove para iniciar a execução</p>
+    <section class="team-sec" aria-label={t('job.planReview.title')}>
+      <h3>{t('job.planReview.title')}</h3>
+      <p class="team-desc">{t('job.planReview.desc')}</p>
       <div class="team-plan">
-        <div class="team-plan-steps">1 Revisar plano → 2 Executar</div>
+        <div class="team-plan-steps">{t('job.planReview.steps')}</div>
         <p class="team-desc">
-          Os executores só começam depois da aprovação. Aprovar cria {workerCount} {workerCount === 1 ? 'executor' : 'executores'} e agenda {taskCount} {taskCount === 1 ? 'tarefa' : 'tarefas'}.
+          {t('job.planReview.notice', { executors: tn('job.planReview.executors', workerCount), tasks: tn('job.planReview.tasks', taskCount) })}
         </p>
       </div>
     </section>
@@ -46,13 +47,13 @@ export function PlanActions({ job, k }: { job: JobState; k: string }) {
 
   const discard = () => {
     dialog.value = {
-      text: 'Descartar este plano?',
-      okLabel: 'Descartar',
+      text: t('job.planReview.discardAsk'),
+      okLabel: t('job.planReview.discardOk'),
       danger: true,
       onOk: () => {
         dialog.value = {
-          text: 'Isso apaga as branches deste pedido. Não mexe na sua branch. Confirmar?',
-          okLabel: 'Confirmar',
+          text: t('job.planReview.discardConfirm'),
+          okLabel: t('job.planReview.confirm'),
           danger: true,
           onOk: () => {
             void discardJob(job.id).catch((err) => announce(err instanceof Error ? err.message : String(err)));
@@ -65,13 +66,13 @@ export function PlanActions({ job, k }: { job: JobState; k: string }) {
   return (
     <div class="team-plan-foot">
         <button type="button" class="btn btn-primary btn-sm" disabled={busy} onClick={() => void approve()}>
-          Aprovar e executar
+          {t('job.planReview.approve')}
         </button>
         <button type="button" class="btn btn-sm" disabled={busy} onClick={backToChat}>
-          Voltar ao chat para revisar
+          {t('job.planReview.back')}
         </button>
         <button type="button" class="btn btn-danger btn-sm" disabled={busy} onClick={discard}>
-          Descartar plano
+          {t('job.planReview.discardPlan')}
         </button>
     </div>
   );

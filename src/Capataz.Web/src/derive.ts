@@ -1,4 +1,5 @@
-import { clip, dur, plural, stepLimited, workerShort } from './fmt';
+import { clip, dur, stepLimited, workerShort } from './fmt';
+import { t, tn } from './i18n';
 import type { AttentionKind, DiffFile, DiffLine, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
 
 /** A thread is a root job plus its continuations (continuesFrom) and its replanned jobs (escalatedTo). */
@@ -50,9 +51,9 @@ export const summaryOf = (j: JobState): JobSummary => ({
 });
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {
-  if (kind === 'needs_human') return 'sua vez';
-  if (kind === 'budget_exceeded') return 'orçamento';
-  if (kind === 'worker_out_of_credit') return 'sem saldo';
+  if (kind === 'needs_human') return t('session.derive.reasonNeedsHuman');
+  if (kind === 'budget_exceeded') return t('session.derive.reasonBudget');
+  if (kind === 'worker_out_of_credit') return t('session.derive.reasonNoBalance');
   return clip(reason || kind || '', 48);
 }
 
@@ -81,24 +82,24 @@ export function attentionOf(
 export function statusOf(j: JobSummary, replanned = false): StatusInfo {
   switch (j.status) {
     case 'completed':
-      if (j.partial) return { text: 'entregue parcialmente', tone: 'warn' };
-      if (stepLimited(j.warning)) return { text: 'entregue com aviso', tone: 'warn' };
-      if (j.question || j.noChanges) return { text: 'respondido', tone: 'ok' };
-      return j.unverified ? { text: 'sem verificação', tone: 'warn' } : { text: 'aprovado', tone: 'ok' };
+      if (j.partial) return { text: t('session.derive.statusPartial'), tone: 'warn' };
+      if (stepLimited(j.warning)) return { text: t('session.derive.statusWarning'), tone: 'warn' };
+      if (j.question || j.noChanges) return { text: t('session.derive.statusAnswered'), tone: 'ok' };
+      return j.unverified ? { text: t('session.derive.statusUnverified'), tone: 'warn' } : { text: t('session.derive.statusApproved'), tone: 'ok' };
     case 'failed':
-      if (j.escalatedTo) return { text: 'replanejado', tone: 'info' };
-      if (/^interrupted/.test(j.reason || '')) return { text: 'interrompido', tone: 'warn' };
-      return { text: 'falhou · ' + reasonShort(j.failureKind, j.reason), tone: 'bad' };
+      if (j.escalatedTo) return { text: t('session.derive.statusReplanned'), tone: 'info' };
+      if (/^interrupted/.test(j.reason || '')) return { text: t('session.derive.statusInterrupted'), tone: 'warn' };
+      return { text: t('session.derive.statusFailed', { reason: reasonShort(j.failureKind, j.reason) }), tone: 'bad' };
     case 'cancelled':
-      return { text: 'cancelado', tone: 'muted' };
+      return { text: t('session.derive.statusCancelled'), tone: 'muted' };
     case 'planned':
-      return { text: 'plano pronto', tone: 'info' };
+      return { text: t('session.derive.statusPlanReady'), tone: 'info' };
     case 'preparing':
-      return { text: 'preparando', tone: 'run' };
+      return { text: t('session.derive.statusPreparing'), tone: 'run' };
     case 'planning':
-      return { text: replanned ? 'replanejando' : 'planejando', tone: 'run' };
+      return { text: replanned ? t('session.derive.statusReplanning') : t('session.derive.statusPlanning'), tone: 'run' };
     default:
-      return { text: 'rodando', tone: 'run' };
+      return { text: t('session.derive.statusRunning'), tone: 'run' };
   }
 }
 
@@ -113,18 +114,21 @@ export function integrationInfo(j: JobState, evs: JobEvent[]): { text: string; l
   if (!res && !j.integrationBranch) return null;
   const n = started?.payload.branches ? (started.payload.branches as string[]).length : j.completedSubtasks.length;
   if ((res && res.type === 'integration.merged') || (!res && j.integrationBranch))
-    return { line: plural(n, 'branch unida', 'branches unidas'), text: 'sem conflito', tone: 'ok' };
-  if (res?.type === 'integration.conflict') return { line: plural(n, 'branch', 'branches'), text: 'conflito', tone: 'bad' };
-  return { line: plural(n, 'branch', 'branches'), text: j.isTerminal ? 'interrompido' : 'rodando', tone: j.isTerminal ? 'muted' : 'run' };
+    return { line: tn('session.derive.branchesMerged', n), text: t('session.derive.noConflict'), tone: 'ok' };
+  if (res?.type === 'integration.conflict') return { line: tn('session.derive.branches', n), text: t('session.derive.conflict'), tone: 'bad' };
+  return {
+    line: tn('session.derive.branches', n),
+    text: j.isTerminal ? t('session.derive.statusInterrupted') : t('session.derive.statusRunning'), tone: j.isTerminal ? 'muted' : 'run',
+  };
 }
 
 export function testInfo(j: JobState, evs: JobEvent[]): { text: string; line: string; tone: Tone } | null {
   const lv = lastOf(evs, ['job.verify.started', 'job.verify.finished']);
   const cmd = j.testCommand || '';
   if (lv && lv.type === 'job.verify.finished')
-    return { line: cmd, text: lv.payload.passed ? 'passaram' : 'falharam', tone: lv.payload.passed ? 'ok' : 'bad' };
-  if (lv) return { line: cmd, text: j.isTerminal ? 'interrompido' : 'rodando', tone: j.isTerminal ? 'muted' : 'run' };
-  if (j.status === 'completed' && j.testCommand) return { line: cmd, text: 'passaram', tone: 'ok' };
+    return { line: cmd, text: lv.payload.passed ? t('session.derive.testsPassed') : t('session.derive.testsFailed'), tone: lv.payload.passed ? 'ok' : 'bad' };
+  if (lv) return { line: cmd, text: j.isTerminal ? t('session.derive.statusInterrupted') : t('session.derive.statusRunning'), tone: j.isTerminal ? 'muted' : 'run' };
+  if (j.status === 'completed' && j.testCommand) return { line: cmd, text: t('session.derive.testsPassed'), tone: 'ok' };
   return null;
 }
 
@@ -139,37 +143,37 @@ export interface Step {
 export function pipeline(j: JobState, evs: JobEvent[]): Step[] {
   const term = j.isTerminal;
   if (j.question)
-    return [{ label: 'resposta', state: j.status === 'completed' ? 'done' : term ? 'bad' : 'run' }];
+    return [{ label: t('session.derive.stepAnswer'), state: j.status === 'completed' ? 'done' : term ? 'bad' : 'run' }];
   const plan: Step = j.skipPlan
-    ? { label: 'sem plano', state: 'skip' }
+    ? { label: t('session.derive.stepNoPlan'), state: 'skip' }
     : j.plan
-      ? { label: 'plano', state: 'done' }
-      : { label: 'plano', state: j.status === 'failed' || j.status === 'cancelled' ? 'bad' : 'run' };
+      ? { label: t('session.derive.stepPlan'), state: 'done' }
+      : { label: t('session.derive.stepPlan'), state: j.status === 'failed' || j.status === 'cancelled' ? 'bad' : 'run' };
   const total = j.subtasks.length;
   const ok = j.subtasks.filter((s) => s.status === 'succeeded').length;
   const anyBad = j.subtasks.some((s) => s.status === 'failed');
   const subs: Step = {
-    label: total ? `subtarefas ${ok}/${total}` : 'subtarefas',
+    label: total ? t('session.derive.stepSubtasksCount', { ok, total }) : t('session.derive.stepSubtasks'),
     state: !total || j.status === 'planned' ? 'wait' : ok === total ? 'done' : anyBad ? 'bad' : term ? 'bad' : 'run',
   };
-  if (j.noChanges) return [plan, subs, { label: 'resposta', state: 'done' }];
+  if (j.noChanges) return [plan, subs, { label: t('session.derive.stepAnswer'), state: 'done' }];
   const ig = integrationInfo(j, evs);
   const integ: Step = {
-    label: 'integração',
+    label: t('session.derive.stepIntegration'),
     state: !ig ? 'wait' : ig.tone === 'ok' ? 'done' : ig.tone === 'bad' ? 'bad' : ig.tone === 'run' ? 'run' : 'wait',
   };
   const ts = testInfo(j, evs);
   const ver: Step = {
-    label: 'verificação',
+    label: t('session.derive.stepVerification'),
     state: !ts ? (j.status === 'completed' ? 'skip' : 'wait') : ts.tone === 'ok' ? 'done' : ts.tone === 'bad' ? 'bad' : ts.tone === 'run' ? 'run' : 'wait',
   };
   const steps: Step[] = [plan, subs, integ, ver];
   const revStart = evs.some((e) => e.type === 'critic.started');
   if (j.reviewSkipped) {
-    steps.push({ label: 'revisão ignorada', state: 'skip' });
+    steps.push({ label: t('session.derive.stepReviewSkipped'), state: 'skip' });
   } else if (j.review || revStart || j.reviewResult) {
     steps.push({
-      label: 'revisão',
+      label: t('session.derive.stepReview'),
       state: j.reviewResult ? (j.reviewResult.approved ? 'done' : 'bad') : revStart ? 'run' : 'wait',
     });
   }
@@ -180,21 +184,21 @@ export function mergeText(res: MergeResponse): { ok: boolean; text: string } {
   const br = res.branch ? ` (${res.branch})` : '';
   switch (res.status) {
     case 'merged':
-      return { ok: true, text: 'Merge feito na sua branch' + (res.commit ? ' · ' + String(res.commit).slice(0, 8) : '') + '.' };
+      return { ok: true, text: t('session.derive.mergeDone') + (res.commit ? ' · ' + String(res.commit).slice(0, 8) : '') + '.' };
     case 'dirty':
-      return { ok: false, text: 'Sua árvore de trabalho tem alterações não commitadas. Faça commit ou stash e tente de novo. Nada foi alterado.' };
+      return { ok: false, text: t('session.derive.mergeDirty') };
     case 'detached':
-      return { ok: false, text: 'O repositório está com HEAD solto (sem branch). Entre numa branch e tente de novo.' };
+      return { ok: false, text: t('session.derive.mergeDetached') };
     case 'conflict':
-      return { ok: false, text: `Conflito ao juntar${br}. O merge foi abortado e o repositório ficou como estava.` };
+      return { ok: false, text: t('session.derive.mergeConflict', { branch: br }) };
     case 'no_integration':
-      return { ok: false, text: 'Este pedido não tem branch de integração.' };
+      return { ok: false, text: t('session.derive.mergeNoIntegration') };
     case 'not_finished':
-      return { ok: false, text: 'O pedido ainda está rodando.' };
+      return { ok: false, text: t('session.derive.mergeNotFinished') };
     case 'not_found':
-      return { ok: false, text: 'Pedido não encontrado no servidor.' };
+      return { ok: false, text: t('session.derive.mergeNotFound') };
     default:
-      return { ok: false, text: res.message || 'Não foi possível fazer o merge.' };
+      return { ok: false, text: res.message || t('session.derive.mergeFailed') };
   }
 }
 
@@ -297,61 +301,72 @@ export function describeEvent(e: JobEvent): LogLine | null {
   });
   const sub = e.subtaskId ? ' ' + e.subtaskId : '';
   switch (e.type) {
-    case 'job.accepted': return mk('pedido', 'info', 'pedido aceito, preparando o repositório');
-    case 'job.created': return mk('pedido', 'info', 'pedido criado');
-    case 'job.resumed': return mk('retomada', 'info', `retomado, ${plural((p.reusedSubtasks || []).length, 'subtarefa mantida', 'subtarefas mantidas')}`);
-    case 'plan.requested': return mk('plano', 'run', `planejamento em andamento (tentativa ${p.attempt ?? 1})`);
-    case 'plan.created': return mk('plano', 'ok', `${plural(p.plan?.subtasks?.length ?? 0, 'subtarefa', 'subtarefas')}${p.plan?.summary ? ' · ' + clip(p.plan.summary, 90) : ''}`);
-    case 'plan.rejected': return mk('plano', 'bad', 'rejeitado: ' + clip(p.reason, 120));
-    case 'plan.approved': return mk('plano', 'ok', 'plano aprovado — iniciando execução');
-    case 'subtask.scheduled': return mk('fila', 'info', `${sub} em ${workerShort(p.worker)}`.trim());
-    case 'subtask.skipped': return mk('ignorada', 'muted', `${sub}: ${p.reason}`.trim());
-    case 'approval.requested': return mk('aprovação', 'warn', `sua vez: aprovar ${p.tool} em ${p.server}`);
-    case 'approval.decided': return mk('aprovação', p.allowed ? 'ok' : 'bad', `${p.allowed ? 'aprovada' : 'recusada'}: ${p.tool} em ${p.server}`);
-    case 'mcp.skipped': return mk('mcp', 'warn',
-      `${workerShort(p.worker)} não sabe pedir aprovação e ficou sem: ${(p.servers || []).join(', ')}`);
+    case 'job.accepted': return mk(t('session.tag.request'), 'info', t('session.event.accepted'));
+    case 'job.created': return mk(t('session.tag.request'), 'info', t('session.event.created'));
+    case 'job.resumed': return mk(t('session.tag.resume'), 'info', tn('session.event.resumed', (p.reusedSubtasks || []).length));
+    case 'plan.requested': return mk(t('session.tag.plan'), 'run', t('session.event.planRequested', { attempt: p.attempt ?? 1 }));
+    case 'plan.created': return mk(t('session.tag.plan'), 'ok', `${tn('session.event.subtasks', p.plan?.subtasks?.length ?? 0)}${p.plan?.summary ? ' · ' + clip(p.plan.summary, 90) : ''}`);
+    case 'plan.rejected': return mk(t('session.tag.plan'), 'bad', t('session.event.planRejected', { why: clip(p.reason, 120) }));
+    case 'plan.approved': return mk(t('session.tag.plan'), 'ok', t('session.event.planApproved'));
+    case 'subtask.scheduled': return mk(t('session.tag.queue'), 'info', t('session.event.scheduled', { sub, worker: workerShort(p.worker) }).trim());
+    case 'subtask.skipped': return mk(t('session.tag.skipped'), 'muted', `${sub}: ${p.reason}`.trim());
+    case 'approval.requested': return mk(t('session.tag.approval'), 'warn', t('session.event.approvalRequested', { tool: p.tool, server: p.server }));
+    case 'approval.decided': return mk(t('session.tag.approval'), p.allowed ? 'ok' : 'bad',
+      t(p.allowed ? 'session.event.allowed' : 'session.event.denied', { tool: p.tool, server: p.server }));
+    case 'mcp.skipped': return mk(t('session.tag.mcp'), 'warn',
+      t('session.event.mcpSkipped', { worker: workerShort(p.worker), servers: (p.servers || []).join(', ') }));
     case 'subtask.steered': {
-      const how = p.method === 'restart' ? 'executor reiniciado' : p.method === 'turn_interrupt' ? 'turno interrompido'
-        : p.method === 'session_cancel' ? 'prompt cancelado' : String(p.method || '');
-      return mk('correção', 'warn', `${sub}${how ? ' (' + how + ')' : ''}: ${clip(p.text, 120)}`.trim());
+      const how = p.method === 'restart' ? t('session.event.restarted') : p.method === 'turn_interrupt' ? t('session.event.turnInterrupted')
+        : p.method === 'session_cancel' ? t('session.event.promptCancelled') : String(p.method || '');
+      return mk(t('session.tag.steer'), 'warn', `${sub}${how ? ' (' + how + ')' : ''}: ${clip(p.text, 120)}`.trim());
     }
-    case 'worker.started': return mk('executor', 'run', `${sub} ${workerShort(p.worker)} começou`.trim());
-    case 'worker.finished': return mk('executor', p.timedOut ? 'bad' : 'ok', `${sub} terminou em ${dur(p.durationMs)}${p.timedOut ? ' (estourou o tempo)' : ''}`.trim());
-    case 'changes.committed': return mk('commit', 'ok', `${sub} ${plural((p.files || []).length, 'arquivo alterado', 'arquivos alterados')}`.trim());
-    case 'verify.started': return mk('build', 'run', `${sub} verificando`.trim());
-    case 'verify.finished': return mk('build', p.passed ? 'ok' : 'bad', `${sub} ${p.passed ? 'passou' : 'falhou'}`.trim());
-    case 'task.completed': return mk('subtarefa', p.approved ? 'ok' : 'bad', `${sub} ${p.approved ? 'aprovada' : 'rejeitada'}`.trim());
-    case 'task.failed': return mk('subtarefa', 'bad', `${sub}: ${clip(p.reason, 120)}`.trim());
-    case 'task.cancelled': return mk('subtarefa', 'muted', `${sub} cancelada`.trim());
-    case 'integration.started': return mk('integração', 'run', `unindo ${plural((p.branches || []).length, 'branch', 'branches')}`);
-    case 'integration.merged': return mk('integração', 'ok', 'sem conflito');
-    case 'integration.conflict': return mk('integração', 'bad', 'conflito em ' + (p.conflictFiles || []).join(', '));
-    case 'job.verify.started': return mk('testes', 'run', clip(p.command, 100));
-    case 'job.verify.finished': return mk('testes', p.passed ? 'ok' : 'bad', p.passed ? 'passaram' : 'falharam');
-    case 'job.sync.started': return mk('sync', 'run', 'atualizando a base');
-    case 'job.synced': return mk('sync', 'ok', p.repaired ? 'sincronizado com reparo' : 'sincronizado com HEAD');
-    case 'job.merged': return mk('merge', 'ok', `branch juntada${p.commit ? ' · ' + String(p.commit).slice(0, 8) : ''}${p.source ? ' (' + p.source + ')' : ''}`);
-    case 'job.discarded': return mk('descarte', 'muted', plural((p.deleted || []).length, 'branch apagada', 'branches apagadas'));
-    case 'job.escalated': return mk('escalonado', 'warn', 'novo pedido com planejamento: ' + clip(p.reason, 100));
-    case 'race.started': return mk('corrida', 'run', (p.contestants || []).map((c: any) => workerShort(c.worker)).join(' × '));
-    case 'race.finished': return mk('corrida', p.winner ? 'ok' : 'bad', p.winner ? `vencedor: ${workerShort(p.winner)}` : clip(p.reason, 100));
-    case 'job.repro': return mk('reprodução', p.outcome === 'reproduced' ? 'ok' : 'warn', clip(p.message, 120));
-    case 'worktree.setup': return mk('preparo', p.succeeded ? 'ok' : 'warn', `${sub} ${p.succeeded ? 'ambiente pronto' : 'preparo falhou: ' + clip(p.error, 80)}`.trim());
-    case 'dependencies.synced': return mk('dependências', p.succeeded ? 'ok' : 'warn', `${sub} ${p.succeeded ? 'instaladas' : 'falhou'}: ${clip(p.command, 60)}`.trim());
-    case 'critic.started': return mk('revisão', 'run', `revisando com ${workerShort(p.provider || '')}`);
+    case 'worker.started': return mk(t('session.tag.worker'), 'run', t('session.event.workerStarted', { sub, worker: workerShort(p.worker) }).trim());
+    case 'worker.finished': return mk(t('session.tag.worker'), p.timedOut ? 'bad' : 'ok',
+      `${t('session.event.workerFinished', { sub, time: dur(p.durationMs) })}${p.timedOut ? ' ' + t('session.event.timedOut') : ''}`.trim());
+    case 'changes.committed': return mk(t('session.tag.commit'), 'ok', tn('session.event.filesChanged', (p.files || []).length, { sub }).trim());
+    case 'verify.started': return mk(t('session.tag.build'), 'run', t('session.event.verifying', { sub }).trim());
+    case 'verify.finished': return mk(t('session.tag.build'), p.passed ? 'ok' : 'bad',
+      t(p.passed ? 'session.event.passed' : 'session.event.failed', { sub }).trim());
+    case 'task.completed': return mk(t('session.tag.subtask'), p.approved ? 'ok' : 'bad',
+      t(p.approved ? 'session.event.subtaskApproved' : 'session.event.subtaskRejected', { sub }).trim());
+    case 'task.failed': return mk(t('session.tag.subtask'), 'bad', `${sub}: ${clip(p.reason, 120)}`.trim());
+    case 'task.cancelled': return mk(t('session.tag.subtask'), 'muted', t('session.event.subtaskCancelled', { sub }).trim());
+    case 'integration.started': return mk(t('session.tag.integration'), 'run', tn('session.event.merging', (p.branches || []).length));
+    case 'integration.merged': return mk(t('session.tag.integration'), 'ok', t('session.derive.noConflict'));
+    case 'integration.conflict': return mk(t('session.tag.integration'), 'bad', t('session.event.conflictIn', { files: (p.conflictFiles || []).join(', ') }));
+    case 'job.verify.started': return mk(t('session.tag.tests'), 'run', clip(p.command, 100));
+    case 'job.verify.finished': return mk(t('session.tag.tests'), p.passed ? 'ok' : 'bad',
+      p.passed ? t('session.derive.testsPassed') : t('session.derive.testsFailed'));
+    case 'job.sync.started': return mk(t('session.tag.sync'), 'run', t('session.event.syncStarted'));
+    case 'job.synced': return mk(t('session.tag.sync'), 'ok', p.repaired ? t('session.event.syncRepaired') : t('session.event.synced'));
+    case 'job.merged': return mk(t('session.tag.merge'), 'ok',
+      `${t('session.event.branchMerged')}${p.commit ? ' · ' + String(p.commit).slice(0, 8) : ''}${p.source ? ' (' + p.source + ')' : ''}`);
+    case 'job.discarded': return mk(t('session.tag.discard'), 'muted', tn('session.event.branchesDeleted', (p.deleted || []).length));
+    case 'job.escalated': return mk(t('session.tag.escalated'), 'warn', t('session.event.escalatedJob', { why: clip(p.reason, 100) }));
+    case 'race.started': return mk(t('session.tag.race'), 'run', (p.contestants || []).map((c: any) => workerShort(c.worker)).join(' × '));
+    case 'race.finished': return mk(t('session.tag.race'), p.winner ? 'ok' : 'bad',
+      p.winner ? t('session.event.winner', { worker: workerShort(p.winner) }) : clip(p.reason, 100));
+    case 'job.repro': return mk(t('session.tag.repro'), p.outcome === 'reproduced' ? 'ok' : 'warn', clip(p.message, 120));
+    case 'worktree.setup': return mk(t('session.tag.setup'), p.succeeded ? 'ok' : 'warn',
+      (p.succeeded ? t('session.event.setupReady', { sub }) : t('session.event.setupFailed', { sub, why: clip(p.error, 80) })).trim());
+    case 'dependencies.synced': return mk(t('session.tag.dependencies'), p.succeeded ? 'ok' : 'warn',
+      t(p.succeeded ? 'session.event.dependenciesInstalled' : 'session.event.dependenciesFailed', { sub, command: clip(p.command, 60) }).trim());
+    case 'critic.started': return mk(t('session.tag.review'), 'run', t('session.event.reviewing', { worker: workerShort(p.provider || '') }));
     case 'critic.finished': {
-      if (p.skipped) return mk('revisão', 'muted', 'ignorada: ' + clip(p.skipped, 100));
+      if (p.skipped) return mk(t('session.tag.review'), 'muted', t('session.event.reviewSkipped', { why: clip(p.skipped, 100) }));
       const r = p.review || {};
-      return mk('revisão', r.approved ? 'ok' : 'warn', r.approved ? 'aprovado' : `${(r.findings || []).length} achado(s)`);
+      return mk(t('session.tag.review'), r.approved ? 'ok' : 'warn',
+        r.approved ? t('session.event.reviewApproved') : t('session.event.reviewFindings', { n: (r.findings || []).length }));
     }
-    case 'repair.started': return mk('reparo', 'warn', `${clip(String(p.target || '').replace('subtask:', ''), 40)} com ${workerShort(p.worker)}`);
-    case 'repair.finished': return mk('reparo', p.succeeded ? 'ok' : 'bad', p.succeeded ? 'reparado' : 'não resolveu');
-    case 'escalation.started': return mk('escalonado', 'warn', `para ${workerShort(p.worker)}`);
-    case 'budget.warning': return mk('orçamento', 'warn', `aviso (${p.kind})`);
-    case 'budget.blocked': return mk('orçamento', 'bad', `${p.action} (${p.kind})`);
-    case 'job.completed': return mk('pedido', 'ok', p.planOnly ? 'plano pronto' : 'concluído');
-    case 'job.failed': return mk('pedido', 'bad', clip(p.reason, 140));
-    case 'job.cancelled': return mk('pedido', 'muted', 'cancelado');
+    case 'repair.started': return mk(t('session.tag.repair'), 'warn',
+      t('session.event.repairStarted', { target: clip(String(p.target || '').replace('subtask:', ''), 40), worker: workerShort(p.worker) }));
+    case 'repair.finished': return mk(t('session.tag.repair'), p.succeeded ? 'ok' : 'bad', p.succeeded ? t('session.event.repaired') : t('session.event.notFixed'));
+    case 'escalation.started': return mk(t('session.tag.escalated'), 'warn', t('session.event.escalateTo', { worker: workerShort(p.worker) }));
+    case 'budget.warning': return mk(t('session.tag.budget'), 'warn', t('session.event.budgetWarning', { kind: p.kind }));
+    case 'budget.blocked': return mk(t('session.tag.budget'), 'bad', `${p.action} (${p.kind})`);
+    case 'job.completed': return mk(t('session.tag.request'), 'ok', p.planOnly ? t('session.event.planReady') : t('session.event.completed'));
+    case 'job.failed': return mk(t('session.tag.request'), 'bad', clip(p.reason, 140));
+    case 'job.cancelled': return mk(t('session.tag.request'), 'muted', t('session.event.cancelled'));
     default: return null;
   }
 }

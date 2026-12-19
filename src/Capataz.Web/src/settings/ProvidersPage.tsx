@@ -1,6 +1,7 @@
 // Providers: a list of the ones in use, each expanding in place into its settings, and a menu to add the others.
 import type { JSX } from 'preact';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { t } from '../i18n';
 import { AntigravityProfilesEditor, SwitchControl } from '../SettingsControls';
 import { refreshHeader, usage } from '../store';
 import { Icon } from '../ui';
@@ -43,7 +44,7 @@ function ProviderSwitch({ provider, on }: { provider: ProviderInfo; on: boolean 
   if (!path) return null;
   const f = fieldAt(path);
   return (
-    <SwitchControl id={`set-prov-switch-${provider.id}`} label={`Ativar ${provider.name}`}
+    <SwitchControl id={`set-prov-switch-${provider.id}`} label={t('settings.common.enableItem', { name: provider.name })}
       value={on} disabled={readOnly.value || (f !== undefined && isLocked(f))}
       onChange={(v) => setEnabled(path, v)} />
   );
@@ -64,34 +65,34 @@ function Quota({ usageId }: { usageId: string | null }) {
   return (
     <span class={`set-prov-quota${used >= 85 ? ' high' : ''}`}>
       <span class="set-prov-meter" aria-hidden="true"><span style={{ width: `${used}%` }} /></span>
-      {used}% da cota usada
+      {t('settings.providersPage.quotaUsed', { percent: used })}
     </span>
   );
 }
 
 function keyText(key: KeyInfo): string {
-  if (key.state === 'defined') return 'Definida nesta máquina.';
-  if (key.state === 'missing') return 'Não está definida. Defina a variável no sistema e reinicie o Capataz.';
-  if (!key.variable) return 'Nenhuma variável configurada.';
-  return 'Ainda não verificada. O estado aparece depois de aplicar.';
+  if (key.state === 'defined') return t('settings.providersPage.keyDefined');
+  if (key.state === 'missing') return t('settings.providersPage.keyMissing');
+  if (!key.variable) return t('settings.providersPage.noVariable');
+  return t('settings.providersPage.notChecked');
 }
 
 function KeyCard({ info }: { info: KeyInfo }) {
   return (
-    <section class="set-card" aria-label="Chave da API">
-      <h3 class="set-card-title">Chave da API</h3>
+    <section class="set-card" aria-label={t('settings.providersPage.apiKey')}>
+      <h3 class="set-card-title">{t('settings.providersPage.apiKey')}</h3>
       <div class="set-row set-prov-key">
         <div class="set-row-text">
           {info.variable
-            ? <span>Lida da variável de ambiente <code>{info.variable}</code></span>
-            : <span>Lida de uma variável de ambiente</span>}
+            ? <span>{t('settings.providersPage.readFrom')} <code>{info.variable}</code></span>
+            : <span>{t('settings.providersPage.readFromSome')}</span>}
           <p>{keyText(info)}</p>
         </div>
         {info.state !== 'unknown' && (
           <div class="set-row-control">
             <State status={info.state === 'defined'
-              ? { tone: 'ok', text: 'Definida' }
-              : { tone: 'warn', text: 'Ausente' }} />
+              ? { tone: 'ok', text: t('settings.providersPage.defined') }
+              : { tone: 'warn', text: t('settings.providersPage.missing') }} />
           </div>
         )}
       </div>
@@ -114,8 +115,8 @@ function ProviderBody({ provider }: { provider: ProviderInfo }) {
     <>
       {key && <KeyCard info={key} />}
       {provider.id === 'antigravity' && (
-        <section class="set-card set-prov-profiles" aria-label="Perfis do Antigravity">
-          <h3 class="set-card-title">Perfis</h3>
+        <section class="set-card set-prov-profiles" aria-label={t('settings.providersPage.antigravityProfiles')}>
+          <h3 class="set-card-title">{t('settings.providersPage.profiles')}</h3>
           <AntigravityProfilesEditor ctx={editorContext()} />
         </section>
       )}
@@ -143,7 +144,7 @@ function ProviderItem({ provider, open, onToggle }: { provider: ProviderInfo; op
               <span class="set-prov-kind">{provider.kind}</span>
             </span>
             <span class="set-prov-meta">
-              <State status={on ? status : { tone: 'off', text: 'Desligado, sai da lista ao salvar' }} />
+              <State status={on ? status : { tone: 'off', text: t('settings.providersPage.offOnSave') }} />
               {model && <span class="set-prov-model" title={model}>{model}</span>}
               <Quota usageId={provider.usageId} />
             </span>
@@ -157,7 +158,7 @@ function ProviderItem({ provider, open, onToggle }: { provider: ProviderInfo; op
         </span>
       </div>
       {open && (
-        <div id={bodyId} class="set-prov-body" role="region" aria-label={`Opções de ${provider.name}`}>
+        <div id={bodyId} class="set-prov-body" role="region" aria-label={t('settings.providersPage.optionsOf', { name: provider.name })}>
           <ProviderBody provider={provider} />
         </div>
       )}
@@ -168,7 +169,7 @@ function ProviderItem({ provider, open, onToggle }: { provider: ProviderInfo; op
 /** What would be missing if the provider were on, so the menu warns before it is added. */
 function addHint(p: ProviderInfo): string | null {
   const f = p.enabledPath ? fieldAt(p.enabledPath) : undefined;
-  if (f && isLocked(f)) return 'Desligado por variável de ambiente ou linha de comando';
+  if (f && isLocked(f)) return t('settings.providersPage.locked');
   const get = pendingAwareGet(readPath, pending.value);
   const fields = liveFields(view.value?.fields ?? [], pending.value);
   const status = providerStatus(p.id, (path) => (path === p.enabledPath ? true : get(path)), caps.value, fields);
@@ -210,12 +211,12 @@ function AddProvider({ available, onAdd }: { available: ProviderInfo[]; onAdd: (
         if (next && !root.current?.contains(next)) setOpen(false);
       }}>
       <button ref={trigger} type="button" class="btn set-prov-add-btn" disabled={disabled}
-        title={available.length === 0 ? 'Todos os provedores já estão na lista' : undefined}
+        title={available.length === 0 ? t('settings.providersPage.allListed') : undefined}
         aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
-        <Icon name="plus" size={13} /> Adicionar provedor
+        <Icon name="plus" size={13} /> {t('settings.providersPage.add')}
       </button>
       {open && !disabled && (
-        <ul id={id} class="set-prov-add-panel" aria-label="Provedores disponíveis">
+        <ul id={id} class="set-prov-add-panel" aria-label={t('settings.providersPage.available')}>
           {available.map((p) => {
             const f = p.enabledPath ? fieldAt(p.enabledPath) : undefined;
             const hint = addHint(p);
@@ -313,9 +314,9 @@ export function ProvidersPage(): JSX.Element {
         <AddProvider available={available} onAdd={add} />
       </header>
       {shown.length === 0
-        ? <div class="set-empty"><p>Nenhum provedor na lista.</p></div>
+        ? <div class="set-empty"><p>{t('settings.providersPage.empty')}</p></div>
         : (
-          <section class="set-card set-prov-list" aria-label="Provedores">
+          <section class="set-card set-prov-list" aria-label={t('settings.common.providers')}>
             {shown.map((p) => (
               <ProviderItem key={p.id} provider={p} open={openIds.has(p.id)} onToggle={() => toggle(p.id)} />
             ))}

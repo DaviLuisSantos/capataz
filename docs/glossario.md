@@ -1,5 +1,7 @@
 # Glossário
 
+[English](glossary.md)
+
 **Sessão**
 O fio de trabalho que aparece na lista lateral, nas abas e no Quadro.
 Reúne um ou mais pedidos sobre o mesmo assunto, com o histórico deles.

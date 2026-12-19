@@ -1,6 +1,7 @@
 // Basic providers page: who is ready and where each one works in the team, plus how to connect the missing ones.
 import type { JSX } from 'preact';
 import { useEffect, useId, useState } from 'preact/hooks';
+import { t } from '../i18n';
 import { refreshHeader, usage } from '../store';
 import { Icon } from '../ui';
 import { isLocked } from './logic';
@@ -21,10 +22,10 @@ import './BasicProvidersPage.css';
 const CONNECTABLE: readonly ProviderId[] = ['gemini', 'openrouter', 'opencode', 'ollama'];
 
 const GAIN: Partial<Record<ProviderId, string>> = {
-  gemini: 'Liga a pesquisa na web antes de planejar.',
-  openrouter: 'Acrescenta outros modelos à equipe.',
-  opencode: 'Traz modelos gratuitos para tarefas simples. Usa a chave do OpenRouter.',
-  ollama: 'Roda modelos na sua máquina.',
+  gemini: t('settings.basicProviders.gainGemini'),
+  openrouter: t('settings.basicProviders.gainOpenRouter'),
+  opencode: t('settings.basicProviders.gainOpenCode'),
+  ollama: t('settings.basicProviders.gainOllama'),
 };
 
 const DEFAULT_VARIABLE: Partial<Record<ProviderId, string>> = {
@@ -70,14 +71,14 @@ function ProviderCard({ provider }: { provider: ProviderInfo }) {
             <State status={status} />
           </span>
         </h3>
-        <button type="button" class="icon-btn set-bprov-open" aria-label={`Opções de ${provider.name} no modo Avançado`}
-          title="Abrir no modo Avançado" onClick={() => openAdvanced('provedores')}>
+        <button type="button" class="icon-btn set-bprov-open" aria-label={t('settings.basicProviders.openAdvanced', { name: provider.name })}
+          title={t('settings.basicProviders.openAdvancedTitle')} onClick={() => openAdvanced('provedores')}>
           <Icon name="chevron" size={14} />
         </button>
       </div>
       {models.length > 0 && (
         <div class="set-row">
-          <div class="set-row-text"><span>Modelos</span></div>
+          <div class="set-row-text"><span>{t('settings.common.models')}</span></div>
           <div class="set-row-control">
             <span class="set-bprov-models">{models.map((m) => <span key={m}>{m}</span>)}</span>
           </div>
@@ -85,14 +86,14 @@ function ProviderCard({ provider }: { provider: ProviderInfo }) {
       )}
       {hasQuota && (
         <div class="set-row">
-          <div class="set-row-text"><span>Cota</span></div>
+          <div class="set-row-text"><span>{t('settings.basicProviders.quota')}</span></div>
           <div class="set-row-control"><QuotaMeters provider={provider} /></div>
         </div>
       )}
       <div class="set-row">
-        <div class="set-row-text"><span>Na equipe</span></div>
+        <div class="set-row-text"><span>{t('settings.basicProviders.inTeam')}</span></div>
         <div class="set-row-control">
-          <span>{roles.length > 0 ? roles.join(', ') : 'Fora da equipe'}</span>
+          <span>{roles.length > 0 ? roles.join(', ') : t('settings.basicProviders.outOfTeam')}</span>
         </div>
       </div>
     </section>
@@ -101,17 +102,17 @@ function ProviderCard({ provider }: { provider: ProviderInfo }) {
 
 function steps(p: ProviderInfo): string[] {
   if (p.id === 'ollama') {
-    return ['Instale o Ollama e deixe-o aberto.', 'Baixe ao menos um modelo.', 'Clique em Verificar de novo.'];
+    return [t('settings.basicProviders.installOllama'), t('settings.basicProviders.pullModel'), t('settings.basicProviders.clickCheck')];
   }
   const get = pendingAwareGet(readPath, pending.value);
   const key = keyInfo(p.id, get, liveFields(view.value?.fields ?? [], pending.value));
-  const variable = key?.variable || DEFAULT_VARIABLE[p.id] || 'a variável da chave';
+  const variable = key?.variable || DEFAULT_VARIABLE[p.id] || t('settings.basicProviders.keyVariable');
   const out = [
-    `Crie uma chave de API na conta do ${ACCOUNT[p.id] ?? p.name}.`,
-    `Defina a variável de ambiente ${variable}.`,
-    'Reinicie o Capataz.',
+    t('settings.basicProviders.createKey', { account: ACCOUNT[p.id] ?? p.name }),
+    t('settings.basicProviders.setVariable', { variable }),
+    t('settings.basicProviders.restart'),
   ];
-  if (p.id === 'opencode' && caps.value?.openCodeFound === false) out.unshift('Instale o OpenCode.');
+  if (p.id === 'opencode' && caps.value?.openCodeFound === false) out.unshift(t('settings.basicProviders.installOpenCode'));
   return out;
 }
 
@@ -129,7 +130,7 @@ function isInstalled(p: ProviderInfo, c: MachineCapabilities | null): boolean {
 
 function joinNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? '';
-  return `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`;
+  return t('settings.basicProviders.and', { list: names.slice(0, -1).join(', '), last: names[names.length - 1] });
 }
 
 function ConnectRow({ provider, open, onToggle }: { provider: ProviderInfo; open: boolean; onToggle: () => void }) {
@@ -140,7 +141,7 @@ function ConnectRow({ provider, open, onToggle }: { provider: ProviderInfo; open
   const pendingIssue = hypothetical.tone === 'warn';
   const f = provider.enabledPath ? fieldAt(provider.enabledPath) : undefined;
   const locked = readOnly.value || (f !== undefined && isLocked(f));
-  const shown: ProviderStatus = pendingIssue ? hypothetical : { tone: 'off', text: on ? 'Ligado' : 'Desligado' };
+  const shown: ProviderStatus = pendingIssue ? hypothetical : { tone: 'off', text: on ? t('settings.common.on') : t('settings.common.off') };
   const isOllama = provider.id === 'ollama';
 
   return (
@@ -149,7 +150,7 @@ function ConnectRow({ provider, open, onToggle }: { provider: ProviderInfo; open
         <span>{provider.name}</span>
         {GAIN[provider.id] && <p>{GAIN[provider.id]}</p>}
         {open && (
-          <ol id={bodyId} class="set-bprov-steps" aria-label={`Como conectar ${provider.name}`}>
+          <ol id={bodyId} class="set-bprov-steps" aria-label={t('settings.basicProviders.howToSteps', { name: provider.name })}>
             {steps(provider).map((s) => <li key={s}>{s}</li>)}
           </ol>
         )}
@@ -161,16 +162,16 @@ function ConnectRow({ provider, open, onToggle }: { provider: ProviderInfo; open
             <>
               {!isOllama && (
                 <button type="button" class="btn" aria-expanded={open} aria-controls={open ? bodyId : undefined}
-                  aria-label={`Como conectar o ${provider.name}`} onClick={onToggle}>Como conectar</button>
+                  aria-label={t('settings.basicProviders.howToOf', { name: provider.name })} onClick={onToggle}>{t('settings.basicProviders.howTo')}</button>
               )}
               <button type="button" class="btn" onClick={() => { void load(); }}>
-                {isOllama ? 'Testar de novo' : 'Verificar de novo'}
+                {isOllama ? t('settings.basicProviders.testAgain') : t('settings.basicProviders.checkAgain')}
               </button>
             </>
           )
           : provider.enabledPath && (
-            <button type="button" class="btn" disabled={locked} aria-label={`Ligar ${provider.name}`}
-              onClick={() => setEnabled(provider.enabledPath!, true)}>Ligar</button>
+            <button type="button" class="btn" disabled={locked} aria-label={t('settings.basicProviders.turnOnOf', { name: provider.name })}
+              onClick={() => setEnabled(provider.enabledPath!, true)}>{t('settings.basicProviders.turnOn')}</button>
           )}
       </div>
     </div>
@@ -198,13 +199,13 @@ export function BasicProvidersPage(): JSX.Element {
   return (
     <div class="set-bprov-page">
       <header class="set-head">
-        <h1>Provedores</h1>
-        <p>Quem está pronto e onde trabalha na equipe.</p>
+        <h1>{t('settings.common.providers')}</h1>
+        <p>{t('settings.basicProviders.subtitle')}</p>
       </header>
       {ready.map((p) => <ProviderCard key={p.id} provider={p} />)}
       {connect.length > 0 && (
-        <section class="set-card" aria-label="Conectar mais">
-          <h3 class="set-card-title">Conectar mais</h3>
+        <section class="set-card" aria-label={t('settings.basicProviders.connectMore')}>
+          <h3 class="set-card-title">{t('settings.basicProviders.connectMore')}</h3>
           {connect.map((p) => (
             <ConnectRow key={p.id} provider={p} open={openIds.has(p.id)} onToggle={() => toggle(p.id)} />
           ))}
@@ -214,15 +215,15 @@ export function BasicProvidersPage(): JSX.Element {
         others.some((p) => isInstalled(p, caps.value))
           ? (
             <p class="set-bprov-others">
-              Outros: {others.map((p) => p.name).join(', ')}.{' '}
+              {t('settings.basicProviders.others', { names: others.map((p) => p.name).join(', ') })}{' '}
               <button type="button" class="set-bprov-link" onClick={() => openAdvanced('provedores')}>
-                Ver no modo Avançado
+                {t('settings.basicProviders.seeAdvanced')}
               </button>
             </p>
           )
           : (
             <p class="set-bprov-others">
-              Não instalados: {joinNames(others.map((p) => p.name))}.
+              {t('settings.basicProviders.notInstalled', { names: joinNames(others.map((p) => p.name)) })}
             </p>
           )
       )}

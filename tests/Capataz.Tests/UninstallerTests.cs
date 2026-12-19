@@ -29,7 +29,7 @@ public class UninstallerTests
             var plan = new Uninstaller(env, (e, a) => { started.Add((e, a)); return true; }, waitForPid: 1234)
                 .Run(install, data, keepData: true);
 
-            Assert.Equal(["PATH", "Aplicativos instalados", "atalho"], plan.Removed);
+            Assert.Equal(["PATH", "Installed apps", "shortcut"], plan.Removed);
             Assert.True(plan.InstallDirScheduled);
             Assert.False(plan.DataRemoved);
             var single = Assert.Single(started);

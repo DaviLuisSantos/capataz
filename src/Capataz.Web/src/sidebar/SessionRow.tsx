@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { getJson } from '../api';
 import { statusOf } from '../derive';
 import { baseName, whenShort, workerShort } from '../fmt';
+import { t as tr } from '../i18n';
 import { REASON_LABEL, SUB_STATE_LABEL } from '../labels';
 import { exportThread } from '../messageDocs';
 import { sessionReason } from '../sessionList';
@@ -44,6 +45,18 @@ export const threadDropTarget = (workspaceId: string) => ({
     void patchThreadMeta(id, workspaceId ? { workspaceId } : { clearWorkspace: true });
   },
 });
+
+/** What the chip shows for each reason of sessionReason (the reason itself stays as the code). */
+const REASON_WORD: Record<string, string> = {
+  aprovar: tr('shell.sessionRow.reason.approve'),
+  espera: tr('shell.sessionRow.reason.waiting'),
+  plano: tr('shell.sessionRow.reason.plan'),
+  parou: tr('shell.sessionRow.reason.stopped'),
+  falhou: tr('shell.sessionRow.reason.failed'),
+  parcial: tr('shell.sessionRow.reason.partial'),
+  aviso: tr('shell.sessionRow.reason.warning'),
+  merge: tr('shell.sessionRow.reason.merge'),
+};
 
 function Spinner() {
   return (
@@ -152,13 +165,13 @@ export async function exportConversation(t: Thread): Promise<void> {
     const url = URL.createObjectURL(new Blob([exportThread({ title, project, turns })], { type: 'text/markdown;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 60) || 'sessao'}.md`;
+    a.download = `${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 60) || tr('shell.sessionRow.fileName')}.md`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (e) {
-    announce(`Não foi possível exportar a sessão: ${(e as Error).message}`);
+    announce(tr('shell.sessionRow.exportFailed', { error: (e as Error).message }));
   }
 }
 
@@ -254,30 +267,30 @@ function SessionMenu({ anchor, t, onClose }: { anchor: HTMLElement; t: Thread; o
 
   const canAdd = !panes.value.includes(t.rootId) && panes.value.length < MAX_PANES;
   const items: MenuItem[] = [
-    ...(canAdd ? [{ key: 'side', label: 'Abrir ao lado', run: () => { addToGrid(t.rootId); sideOpen.value = false; } }] : []),
-    { key: 'rename', label: 'Renomear', keepOpen: true, run: () => { setValue(meta?.title ?? ''); setRenaming(true); } },
-    { key: 'pin', label: meta?.pinned ? 'Desafixar' : 'Fixar', run: () => { void patchThreadMeta(t.rootId, { pinned: !meta?.pinned }); } },
-    { key: 'loose', label: 'Mover para Sessões soltas', run: () => { void patchThreadMeta(t.rootId, { clearWorkspace: true }); } },
+    ...(canAdd ? [{ key: 'side', label: tr('shell.sessionRow.openBeside'), run: () => { addToGrid(t.rootId); sideOpen.value = false; } }] : []),
+    { key: 'rename', label: tr('shell.sessionRow.rename'), keepOpen: true, run: () => { setValue(meta?.title ?? ''); setRenaming(true); } },
+    { key: 'pin', label: meta?.pinned ? tr('shell.sessionRow.unpin') : tr('shell.sessionRow.pin'), run: () => { void patchThreadMeta(t.rootId, { pinned: !meta?.pinned }); } },
+    { key: 'loose', label: tr('shell.sessionRow.moveLoose'), run: () => { void patchThreadMeta(t.rootId, { clearWorkspace: true }); } },
     ...workspaces.value.map((ws) => ({
       key: 'ws:' + ws.workspace.id,
-      label: `Mover para: ${ws.workspace.name}`,
+      label: tr('shell.sessionRow.moveTo', { name: ws.workspace.name }),
       run: () => { void patchThreadMeta(t.rootId, { workspaceId: ws.workspace.id }); },
     })),
-    { key: 'remove', label: 'Remover do projeto', run: () => { void patchThreadMeta(t.rootId, { clearWorkspace: true }); } },
-    { key: 'split', label: 'Separar sessão', run: () => { void split(); } },
-    { key: 'export', label: 'Exportar sessão (.md)', run: () => { void exportConversation(t); } },
-    { key: 'archive', label: meta?.archived ? 'Desarquivar' : 'Arquivar', run: () => { void patchThreadMeta(t.rootId, { archived: !meta?.archived }); } },
+    { key: 'remove', label: tr('shell.sessionRow.removeFromProject'), run: () => { void patchThreadMeta(t.rootId, { clearWorkspace: true }); } },
+    { key: 'split', label: tr('shell.sessionRow.split'), run: () => { void split(); } },
+    { key: 'export', label: tr('shell.shared.exportSession'), run: () => { void exportConversation(t); } },
+    { key: 'archive', label: meta?.archived ? tr('shell.sessionRow.unarchive') : tr('shell.sessionRow.archive'), run: () => { void patchThreadMeta(t.rootId, { archived: !meta?.archived }); } },
   ];
 
   return (
-    <div ref={ref} class="srow-menu" role={renaming ? 'dialog' : 'menu'} aria-label="Ações da sessão" onKeyDown={onKeyDown}
+    <div ref={ref} class="srow-menu" role={renaming ? 'dialog' : 'menu'} aria-label={tr('shell.sessionRow.actions')} onKeyDown={onKeyDown}
       style={{ top: `${pos?.top ?? 0}px`, left: `${pos?.left ?? 0}px`, visibility: pos ? 'visible' : 'hidden' }}>
       {renaming ? (
         <form class="name-form" onSubmit={(e) => { e.preventDefault(); void rename(); }}>
-          <input class="field" value={value} placeholder="Título da sessão" aria-label="Título da sessão" maxLength={120} autoFocus
+          <input class="field" value={value} placeholder={tr('shell.sessionRow.title')} aria-label={tr('shell.sessionRow.title')} maxLength={120} autoFocus
             onInput={(e) => setValue(e.currentTarget.value)} />
-          <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
-          <button type="button" class="btn btn-sm" onClick={() => setRenaming(false)}>Cancelar</button>
+          <button type="submit" class="btn btn-primary btn-sm">{tr('shell.shared.save')}</button>
+          <button type="button" class="btn btn-sm" onClick={() => setRenaming(false)}>{tr('shell.shared.cancel')}</button>
         </form>
       ) : items.map((it) => (
         <button type="button" role="menuitem" tabIndex={-1} key={it.key}
@@ -314,10 +327,10 @@ export function SessionRow({ t }: { t: Thread }) {
   const movedFrom = meta?.movedFromWorkspaceId;
   const detail = [
     st.text,
-    isMerged(last.id) ? 'merge feito' : null,
+    isMerged(last.id) ? tr('shell.sessionRow.merged') : null,
     last.repoPath ? baseName(last.repoPath) : null,
     whenShort(t.last.createdAt),
-    movedFrom ? `movida de ${movedFrom.slice(0, 8)}` : null,
+    movedFrom ? tr('shell.sessionRow.movedFrom', { id: movedFrom.slice(0, 8) }) : null,
   ].filter(Boolean).join(' · ');
 
   const subtasks = useSubtasks(last.id, running);
@@ -345,9 +358,9 @@ export function SessionRow({ t }: { t: Thread }) {
           <span class="srow-body">
             <span class="srow-line">
               <span class="srow-title">{title}</span>
-              {isUnread && <span class="srow-unread" title="Não lida"><span aria-hidden="true">●</span><span class="sr-only">não lida</span></span>}
-              {meta?.pinned && <span class="srow-pin" title="Fixada"><Icon name="star" size={11} /><span class="sr-only">fixada</span></span>}
-              {reason && <span class="srow-reason" title={REASON_LABEL[reason] ?? reason}>{reason}</span>}
+              {isUnread && <span class="srow-unread" title={tr('shell.sessionRow.unread')}><span aria-hidden="true">●</span><span class="sr-only">{tr('shell.sessionRow.unreadText')}</span></span>}
+              {meta?.pinned && <span class="srow-pin" title={tr('shell.sessionRow.pinned')}><Icon name="star" size={11} /><span class="sr-only">{tr('shell.sessionRow.pinnedText')}</span></span>}
+              {reason && <span class="srow-reason" title={REASON_LABEL[reason] ?? reason}>{REASON_WORD[reason] ?? reason}</span>}
             </span>
             <span class="srow-detail">{detail}</span>
             {!reason && <span class="sr-only">, {st.text}</span>}
@@ -355,20 +368,20 @@ export function SessionRow({ t }: { t: Thread }) {
         </button>
         {subtasks.length > 0 && (
           <button type="button" class="icon-btn srow-fold" aria-expanded={subOpen}
-            title={subOpen ? 'Recolher subtarefas' : 'Mostrar subtarefas'}
-            aria-label={`${subOpen ? 'Recolher' : 'Mostrar'} as subtarefas de ${title}`}
+            title={subOpen ? tr('shell.sessionRow.collapseSubtasks') : tr('shell.sessionRow.showSubtasks')}
+            aria-label={tr(subOpen ? 'shell.sessionRow.collapseSubtasksOf' : 'shell.sessionRow.showSubtasksOf', { title })}
             onClick={() => toggleGroup(foldId)}>
             <span class={`chev${subOpen ? ' open' : ''}`}><Icon name="chevron" size={13} /></span>
           </button>
         )}
         <span class="srow-actions">
           {canAdd && (
-            <button type="button" class="icon-btn" title="Abrir ao lado" aria-label={`Abrir ${title} ao lado`}
+            <button type="button" class="icon-btn" title={tr('shell.sessionRow.openBeside')} aria-label={tr('shell.sessionRow.openNamedBeside', { title })}
               onClick={() => { addToGrid(t.rootId); sideOpen.value = false; }}>
               <Icon name="layoutGrid" size={13} />
             </button>
           )}
-          <button type="button" ref={trigger} class="icon-btn" title="Ações da sessão" aria-label={`Ações de ${title}`}
+          <button type="button" ref={trigger} class="icon-btn" title={tr('shell.sessionRow.actions')} aria-label={tr('shell.sessionRow.actionsOf', { title })}
             aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
               <circle cx="5" cy="12" r="1.800" /><circle cx="12" cy="12" r="1.800" /><circle cx="19" cy="12" r="1.800" />
@@ -378,7 +391,7 @@ export function SessionRow({ t }: { t: Thread }) {
         {menuOpen && trigger.current && <SessionMenu anchor={trigger.current} t={t} onClose={closeMenu} />}
       </div>
       {subOpen && subtasks.length > 0 && (
-        <ul class="srow-subs" aria-label={`Subtarefas de ${title}`}>
+        <ul class="srow-subs" aria-label={tr('shell.sessionRow.subtasksOf', { title })}>
           {subtasks.map((s) => {
             const text = SUB_STATE_LABEL[s.status] ?? SUB_STATE_LABEL.pending;
             const tone = SUB_CLASS[s.status] ?? SUB_CLASS.pending;

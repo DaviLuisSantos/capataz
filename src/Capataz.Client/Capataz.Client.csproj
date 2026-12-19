@@ -11,4 +11,13 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- WithCulture=false: without it MSBuild reads the ".pt."/".en." in the name as a culture and moves the file to a satellite assembly. -->
+    <EmbeddedResource Include="I18n\*.json" WithCulture="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Capataz.Tests" />
+  </ItemGroup>
+
 </Project>

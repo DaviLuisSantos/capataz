@@ -1,5 +1,6 @@
 import { signal, useSignalEffect } from '@preact/signals';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { t } from './i18n';
 import { listDetails, listMode, setListMode } from './shell';
 import { ProjectTree } from './sidebar/ProjectTree';
 import { SessionList } from './sidebar/SessionList';
@@ -55,30 +56,30 @@ export function Sidebar() {
   };
 
   return (
-    <aside class={`side${sideOpen.value ? ' open' : ''}${listDetails.value ? ' details' : ''}`} aria-label="Projetos e sessões">
+    <aside class={`side${sideOpen.value ? ' open' : ''}${listDetails.value ? ' details' : ''}`} aria-label={t('shell.sidebar.label')}>
       <div class="brand">
         <Logo />
         <span class="brand-name">Capataz</span>
-        <button type="button" class="icon-btn" title="Buscar e comandos (Ctrl K)" aria-label="Buscar e comandos (Ctrl K)"
+        <button type="button" class="icon-btn" title={t('shell.sidebar.search')} aria-label={t('shell.sidebar.search')}
           onClick={() => { sideOpen.value = false; paletteOpen.value = true; }}>
           <Icon name="search" />
         </button>
-        <button type="button" class="icon-btn" title="Recolher a lista" aria-label="Recolher a lista" onClick={collapse}>
+        <button type="button" class="icon-btn" title={t('shell.sidebar.collapse')} aria-label={t('shell.sidebar.collapse')} onClick={collapse}>
           <Icon name="panelLeft" />
         </button>
       </div>
 
-      <button type="button" class="new-btn" title="Nova sessão (Alt+N)" onClick={() => { newSession(); sideOpen.value = false; }}>
-        <Icon name="plus" /> <span>Nova sessão</span> <kbd aria-hidden="true">Alt+N</kbd>
+      <button type="button" class="new-btn" title={t('shell.shared.newSessionKey')} onClick={() => { newSession(); sideOpen.value = false; }}>
+        <Icon name="plus" /> <span>{t('shell.shared.newSession')}</span> <kbd aria-hidden="true">Alt+N</kbd>
       </button>
 
       <div class="side-modes">
-        <div class="side-modes-switch" role="group" aria-label="Organizar a lista">
-          <button type="button" aria-pressed={mode === 'state'} onClick={() => setListMode('state')}>Por estado</button>
-          <button type="button" aria-pressed={mode === 'project'} onClick={() => setListMode('project')}>Por projeto</button>
+        <div class="side-modes-switch" role="group" aria-label={t('shell.sidebar.organize')}>
+          <button type="button" aria-pressed={mode === 'state'} onClick={() => setListMode('state')}>{t('shell.sidebar.byState')}</button>
+          <button type="button" aria-pressed={mode === 'project'} onClick={() => setListMode('project')}>{t('shell.sidebar.byProject')}</button>
         </div>
         <button type="button" ref={filterBtn} class={`icon-btn${filtering ? ' on' : ''}`}
-          title="Filtrar projetos e sessões" aria-label="Filtrar projetos e sessões" aria-expanded={filtering}
+          title={t('shell.sidebar.filter')} aria-label={t('shell.sidebar.filter')} aria-expanded={filtering}
           onClick={() => (filtering ? closeFilter() : setFiltering(true))}>
           <FilterIcon />
         </button>
@@ -87,10 +88,10 @@ export function Sidebar() {
       {filtering && (
         <div class="side-filter">
           <Icon name="search" size={13} />
-          <input ref={input} class="field" value={query} placeholder="Filtrar projetos e sessões…" aria-label="Filtrar projetos e sessões"
+          <input ref={input} class="field" value={query} placeholder={t('shell.sidebar.filterPlaceholder')} aria-label={t('shell.sidebar.filter')}
             onInput={(e) => setQuery(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFilter(); } }} />
-          <button type="button" class="icon-btn" title="Fechar o filtro" aria-label="Fechar o filtro" onClick={closeFilter}>
+          <button type="button" class="icon-btn" title={t('shell.sidebar.closeFilter')} aria-label={t('shell.sidebar.closeFilter')} onClick={closeFilter}>
             <Icon name="close" size={13} />
           </button>
         </div>

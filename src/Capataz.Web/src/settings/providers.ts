@@ -1,13 +1,14 @@
 // The nine providers of the settings screen and what can be said about each one from the configuration and the machine probe.
+import { t, tn } from '../i18n';
 import type { ConfigField, MachineCapabilities, UsageEntry } from '../types';
 import { metaFor } from './meta';
 import type { PendingChange, ProviderId } from './types';
 
-export type ProviderKind = 'API' | 'Assinatura' | 'Local';
 export interface ProviderInfo {
   id: ProviderId;
   name: string;
-  kind: ProviderKind;
+  /** How it is paid or run, in the interface language. */
+  kind: string;
   /** Null when the provider has no switch of its own (Antigravity is switched per profile). */
   enabledPath: string | null;
   modelPath: string | null;
@@ -15,16 +16,20 @@ export interface ProviderInfo {
   usageId: string | null;
 }
 
+const API = t('settings.providers.kindApi');
+const SUBSCRIPTION = t('settings.providers.kindSubscription');
+const LOCAL = t('settings.providers.kindLocal');
+
 export const PROVIDERS: readonly ProviderInfo[] = [
-  { id: 'claude', name: 'Claude', kind: 'Assinatura', enabledPath: 'Workers.claude.Enabled', modelPath: 'ClaudeWorker.Model', usageId: 'claude' },
-  { id: 'codex', name: 'Codex', kind: 'Assinatura', enabledPath: 'Workers.codex.Enabled', modelPath: 'Workers.codex.Models', usageId: 'codex' },
-  { id: 'gemini', name: 'Gemini', kind: 'API', enabledPath: 'Gemini.Enabled', modelPath: 'Gemini.Model', usageId: 'gemini' },
-  { id: 'antigravity', name: 'Antigravity', kind: 'Assinatura', enabledPath: null, modelPath: null, usageId: 'agy' },
-  { id: 'openrouter', name: 'OpenRouter', kind: 'API', enabledPath: 'OpenRouter.Enabled', modelPath: 'OpenRouter.Models', usageId: 'openrouter' },
-  { id: 'ollama', name: 'Ollama', kind: 'Local', enabledPath: 'Ollama.Enabled', modelPath: 'Ollama.Model', usageId: null },
-  { id: 'opencode', name: 'OpenCode', kind: 'API', enabledPath: 'OpenCode.Enabled', modelPath: 'OpenCode.Models', usageId: null },
-  { id: 'copilot', name: 'GitHub Copilot', kind: 'Assinatura', enabledPath: 'Copilot.Enabled', modelPath: 'Copilot.Model', usageId: null },
-  { id: 'dsh', name: 'DeepSeek', kind: 'API', enabledPath: 'Workers.dsh.Enabled', modelPath: 'Dsh.Model', usageId: 'deepseek' },
+  { id: 'claude', name: 'Claude', kind: SUBSCRIPTION, enabledPath: 'Workers.claude.Enabled', modelPath: 'ClaudeWorker.Model', usageId: 'claude' },
+  { id: 'codex', name: 'Codex', kind: SUBSCRIPTION, enabledPath: 'Workers.codex.Enabled', modelPath: 'Workers.codex.Models', usageId: 'codex' },
+  { id: 'gemini', name: 'Gemini', kind: API, enabledPath: 'Gemini.Enabled', modelPath: 'Gemini.Model', usageId: 'gemini' },
+  { id: 'antigravity', name: 'Antigravity', kind: SUBSCRIPTION, enabledPath: null, modelPath: null, usageId: 'agy' },
+  { id: 'openrouter', name: 'OpenRouter', kind: API, enabledPath: 'OpenRouter.Enabled', modelPath: 'OpenRouter.Models', usageId: 'openrouter' },
+  { id: 'ollama', name: 'Ollama', kind: LOCAL, enabledPath: 'Ollama.Enabled', modelPath: 'Ollama.Model', usageId: null },
+  { id: 'opencode', name: 'OpenCode', kind: API, enabledPath: 'OpenCode.Enabled', modelPath: 'OpenCode.Models', usageId: null },
+  { id: 'copilot', name: 'GitHub Copilot', kind: SUBSCRIPTION, enabledPath: 'Copilot.Enabled', modelPath: 'Copilot.Model', usageId: null },
+  { id: 'dsh', name: 'DeepSeek', kind: API, enabledPath: 'Workers.dsh.Enabled', modelPath: 'Dsh.Model', usageId: 'deepseek' },
 ];
 
 const KEY_VARIABLE_PATHS: Partial<Record<ProviderId, string>> = {
@@ -69,7 +74,7 @@ export function providerOfPath(path: string): ProviderId | undefined {
 
 /**
  * The providers in the list: those in use now or in the saved configuration, and those with unsaved edits.
- * So one that was just switched off stays in sight until the save; the others are offered by "Adicionar provedor".
+ * So one that was just switched off stays in sight until the save; the others are offered by the add-provider menu.
  */
 export function listedProviders(
   now: { get: Get; fields: ConfigField[] },
@@ -117,27 +122,27 @@ function profileNames(fields: ConfigField[]): string[] {
   return [...names.values()];
 }
 
-const notInstalled: ProviderStatus = { tone: 'warn', text: 'Não instalado' };
+const notInstalled: ProviderStatus = { tone: 'warn', text: t('settings.providers.notInstalled') };
 
 export function providerStatus(
   id: ProviderId, get: Get, caps: MachineCapabilities | null, fields: ConfigField[],
 ): ProviderStatus {
-  if (!providerEnabled(id, get)) return { tone: 'off', text: 'Desligado' };
+  if (!providerEnabled(id, get)) return { tone: 'off', text: t('settings.common.off') };
 
   const key = keyInfo(id, get, fields);
-  if (key?.state === 'missing') return { tone: 'warn', text: `Falta a chave ${key.variable}` };
+  if (key?.state === 'missing') return { tone: 'warn', text: t('settings.providers.missingKey', { name: key.variable }) };
 
   // Without the probe nothing can be asserted about what is installed or answering.
-  const on: ProviderStatus = { tone: 'ok', text: 'Ligado' };
-  const ready: ProviderStatus = { tone: 'ok', text: 'Pronto' };
+  const on: ProviderStatus = { tone: 'ok', text: t('settings.common.on') };
+  const ready: ProviderStatus = { tone: 'ok', text: t('settings.providers.ready') };
   switch (id) {
     case 'ollama':
       if (!caps) return on;
-      return caps.ollamaUp ? ready : { tone: 'warn', text: 'Não está respondendo' };
+      return caps.ollamaUp ? ready : { tone: 'warn', text: t('settings.providers.notResponding') };
     case 'opencode':
       if (!caps) return on;
       if (!caps.openCodeFound) return notInstalled;
-      return caps.openRouterKey === false ? { tone: 'warn', text: 'Falta a chave OPENROUTER_API_KEY' } : ready;
+      return caps.openRouterKey === false ? { tone: 'warn', text: t('settings.providers.missingKey', { name: 'OPENROUTER_API_KEY' }) } : ready;
     case 'claude':
       if (caps?.claudeFound === false) return notInstalled;
       return caps?.claudeFound ? ready : on;
@@ -152,8 +157,8 @@ export function providerStatus(
       if (caps && !caps.agyPath) return notInstalled;
       const names = profileNames(fields);
       const active = names.filter((n) => get(`Antigravity.Profiles.${n}.Enabled`) !== false).length;
-      const noun = names.length === 1 ? 'perfil ativo' : 'perfis ativos';
-      return { tone: active > 0 ? 'ok' : 'off', text: `${active} de ${names.length} ${noun}` };
+      const text = tn('settings.providers.activeProfiles', names.length, { active });
+      return { tone: active > 0 ? 'ok' : 'off', text };
     }
     case 'gemini':
     case 'openrouter':
@@ -220,7 +225,7 @@ export function modelLabel(value: unknown): string {
   if (!Array.isArray(value)) return '';
   const models = value.filter((m): m is string => typeof m === 'string' && m.trim() !== '').map(formatModelName);
   if (models.length === 0) return '';
-  return models.length === 1 ? models[0] : `${models[0]} e mais ${models.length - 1}`;
+  return models.length === 1 ? models[0] : t('settings.providers.andMore', { model: models[0], n: models.length - 1 });
 }
 
 /** The entries of `GET /usage` that belong to a provider's `usageId`. */

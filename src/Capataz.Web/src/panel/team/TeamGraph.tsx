@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { providerModelLabel, routeFor, workerShort } from '../../fmt';
+import { t } from '../../i18n';
 import type { JobState } from '../../types';
 import { blockers, chain, layout, stageOf, statusLabel, type TeamItem } from '../teamGraph';
 
@@ -77,10 +78,10 @@ export function TeamGraph({ job, items, onOpen }: Props) {
     : [];
 
   return (
-    <section ref={wrapRef} class="team-sec" aria-label="Grafo de dependências">
-      <h3>Grafo de dependências</h3>
+    <section ref={wrapRef} class="team-sec" aria-label={t('job.teamGraphView.title')}>
+      <h3>{t('job.teamGraphView.title')}</h3>
       <p class="team-desc">
-        Da esquerda para a direita: o que vem antes libera o que vem depois. Passe o mouse para ver a cadeia de cada tarefa.
+        {t('job.teamGraphView.desc')}
       </p>
 
       <div class="team-graph-scroll">
@@ -144,13 +145,13 @@ export function TeamGraph({ job, items, onOpen }: Props) {
           </div>
           <div class="team-detail-meta">{selectedWho}</div>
           {stageOf(selectedItem.status) !== 'wait' && (
-            <button type="button" class="btn btn-sm" onClick={() => onOpen(selectedItem.id)}>Ver atividade</button>
+            <button type="button" class="btn btn-sm" onClick={() => onOpen(selectedItem.id)}>{t('job.teamGraphView.viewActivity')}</button>
           )}
           <div class="team-detail-rel">
             <div>
-              <strong>Espera por:</strong>{' '}
+              <strong>{t('job.teamGraphView.waitsFor')}</strong>{' '}
               {selectedBlockers.length === 0 ? (
-                'nada'
+                t('job.teamGraphView.nothing')
               ) : (
                 selectedBlockers.map((bid, idx) => {
                   const dep = byId.get(bid);
@@ -159,16 +160,16 @@ export function TeamGraph({ job, items, onOpen }: Props) {
                     <span key={bid} class={failed ? 't-bad' : undefined}>
                       {idx > 0 ? ', ' : ''}
                       <span class="mono">{bid}</span>
-                      {failed ? ' (falhou)' : ''}
+                      {failed ? ` (${t('job.teamGraphView.failed')})` : ''}
                     </span>
                   );
                 })
               )}
             </div>
             <div>
-              <strong>Libera:</strong>{' '}
+              <strong>{t('job.teamGraphView.unblocks')}</strong>{' '}
               {selectedReleases.length === 0 ? (
-                'nenhuma tarefa'
+                t('job.teamGraphView.noTask')
               ) : (
                 selectedReleases.map((rid, idx) => (
                   <span key={rid}>

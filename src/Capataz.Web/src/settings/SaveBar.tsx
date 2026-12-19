@@ -1,6 +1,7 @@
 // Bar at the bottom of the settings screen: pending edits and the progress of applying them.
 import type { JSX } from 'preact';
 import { useEffect, useId, useState } from 'preact/hooks';
+import { t, tn } from '../i18n';
 import { formatValue } from '../SettingsControls';
 import { dialog } from '../store';
 import type { ConfigField } from '../types';
@@ -13,7 +14,7 @@ import {
 import type { PendingChange } from './types';
 import './SaveBar.css';
 
-const FAILED_TEXT = 'Não foi possível aplicar. As alterações salvas continuam guardadas.';
+const FAILED_TEXT = t('settings.saveBar.failed');
 
 /** True while the bar is the one showing `message`, so Notices does not repeat it. */
 export function saveBarShowsMessage(): boolean {
@@ -26,16 +27,14 @@ function addressOf(url: string): string {
 }
 
 function jobsText(n: number): string {
-  if (n === 1) return 'Será aplicado quando 1 job terminar';
-  if (n > 1) return `Será aplicado quando ${n} jobs terminarem`;
-  return 'Será aplicado quando os jobs em execução terminarem';
+  return n > 0 ? tn('settings.saveBar.whenJobs', n) : t('settings.saveBar.whenRunningJobs');
 }
 
 function confirmApplyNow(n: number): void {
-  const stops = n === 1 ? '1 job em execução vai parar' : n > 1 ? `${n} jobs em execução vão parar` : 'Os jobs em execução vão parar';
+  const stops = n > 0 ? tn('settings.saveBar.stops', n) : t('settings.saveBar.stopsRunning');
   dialog.value = {
-    text: `Aplicar agora reinicia o servidor. ${stops}. Continuar?`,
-    okLabel: 'Aplicar agora',
+    text: t('settings.saveBar.confirm', { stops }),
+    okLabel: t('settings.saveBar.applyNow'),
     danger: true,
     onOk: () => { void applyNow(true); },
   };
@@ -57,9 +56,10 @@ function reviewRow(path: string, p: PendingChange) {
   const from = f ? currentOf(f, view.value?.pendingRestart === true) : null;
   let to: string;
   if (p.kind === 'remove') {
-    to = !f ? 'removido' : secret ? 'volta pra base' : `${show(fallbackOf(f))} (volta pra base)`;
+    to = !f ? t('settings.saveBar.removed') : secret ? t('settings.saveBar.backToBase')
+      : t('settings.saveBar.backToBaseValue', { value: show(fallbackOf(f)) });
   } else {
-    to = secret ? 'oculto' : show(p.value);
+    to = secret ? t('settings.saveBar.hidden') : show(p.value);
   }
   return (
     <tr key={path}>
@@ -67,7 +67,7 @@ function reviewRow(path: string, p: PendingChange) {
         {meta.label}
         {!f && <small>{path}</small>}
       </th>
-      <td>{secret ? 'oculto' : show(from)}</td>
+      <td>{secret ? t('settings.saveBar.hidden') : show(from)}</td>
       <td>{to}</td>
     </tr>
   );
@@ -85,15 +85,15 @@ export function SaveBar(): JSX.Element | null {
   if (count === 0 && phase === 'idle') return null;
 
   const locked = readOnly.value;
-  const link = newUrl ? <a href={newUrl}>Abrir em {addressOf(newUrl)}</a> : null;
+  const link = newUrl ? <a href={newUrl}>{t('settings.saveBar.openIn', { address: addressOf(newUrl) })}</a> : null;
   const error = saveBarShowsMessage() ? message.value?.text : undefined;
 
   let status: JSX.Element | null = null;
   if (phase === 'saving') {
     status = (
       <div class="set-savebar-status">
-        <span role="status">Salvando as alterações…</span>
-        <button type="button" class="btn btn-primary" disabled>Salvando…</button>
+        <span role="status">{t('settings.saveBar.savingChanges')}</span>
+        <button type="button" class="btn btn-primary" disabled>{t('settings.saveBar.saving')}</button>
       </div>
     );
   } else if (phase === 'restarting') {
@@ -101,9 +101,9 @@ export function SaveBar(): JSX.Element | null {
       <div class="set-savebar-status">
         <span class="set-savebar-busy" aria-hidden="true" />
         <span role="status">
-          {newUrl ? 'Reiniciando o servidor… Ele vai voltar em outra porta.' : 'Reiniciando o servidor…'}
+          {newUrl ? t('settings.saveBar.restartingNewPort') : t('settings.saveBar.restarting')}
         </span>
-        {link ?? <button type="button" class="btn btn-primary" disabled>Aplicando…</button>}
+        {link ?? <button type="button" class="btn btn-primary" disabled>{t('settings.saveBar.applying')}</button>}
       </div>
     );
   } else if (phase === 'waiting') {
@@ -111,11 +111,11 @@ export function SaveBar(): JSX.Element | null {
       <div class="set-savebar-status">
         <span role="status">
           {jobsText(runningJobs)}
-          {newUrl ? '. Depois do reinício, o servidor atende em outra porta.' : ''}
+          {newUrl ? t('settings.saveBar.newPortAfterRestart') : ''}
         </span>
         {link}
         <button type="button" class="btn" disabled={forbidden.value || locked}
-          onClick={() => confirmApplyNow(runningJobs)}>Aplicar agora</button>
+          onClick={() => confirmApplyNow(runningJobs)}>{t('settings.saveBar.applyNow')}</button>
       </div>
     );
   } else if (phase === 'failed') {
@@ -125,9 +125,9 @@ export function SaveBar(): JSX.Element | null {
         <button type="button" class="btn" onClick={() => {
           apply.value = { phase: 'idle', runningJobs: 0 };
           if (message.value?.tone === 'error') message.value = null;
-        }}>Fechar</button>
+        }}>{t('settings.common.close')}</button>
         <button type="button" class="btn btn-primary" disabled={locked}
-          onClick={() => { void (pendingCount.value > 0 ? saveAndApply() : applyNow(false)); }}>Tentar de novo</button>
+          onClick={() => { void (pendingCount.value > 0 ? saveAndApply() : applyNow(false)); }}>{t('settings.common.retry')}</button>
       </div>
     );
   } else if (error) {
@@ -139,7 +139,7 @@ export function SaveBar(): JSX.Element | null {
   }
 
   return (
-    <div class="set-savebar" role="region" aria-label="Alterações das configurações"
+    <div class="set-savebar" role="region" aria-label={t('settings.saveBar.region')}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || !reviewing) return;
         e.preventDefault();
@@ -148,9 +148,9 @@ export function SaveBar(): JSX.Element | null {
       }}>
       {reviewing && count > 0 && (
         <div class="set-savebar-review" id={reviewId} tabIndex={0}>
-          <table aria-label="Resumo das alterações">
+          <table aria-label={t('settings.saveBar.summary')}>
             <thead>
-              <tr><th scope="col">Opção</th><th scope="col">De</th><th scope="col">Para</th></tr>
+              <tr><th scope="col">{t('settings.saveBar.option')}</th><th scope="col">{t('settings.saveBar.from')}</th><th scope="col">{t('settings.saveBar.to')}</th></tr>
             </thead>
             <tbody>
               {Object.entries(pending.value).map(([path, p]) => reviewRow(path, p))}
@@ -162,19 +162,19 @@ export function SaveBar(): JSX.Element | null {
       {count > 0 && phase !== 'failed' && (
         <div class="set-savebar-row">
           <span class="set-savebar-count">
-            {count === 1 ? '1 alteração pendente' : `${count} alterações pendentes`}
+            {tn('settings.common.pendingChanges', count)}
           </span>
           <button type="button" class="btn" disabled={phase === 'saving'}
-            onClick={() => { discard(); setReviewing(false); }}>Descartar</button>
+            onClick={() => { discard(); setReviewing(false); }}>{t('settings.saveBar.discard')}</button>
           <button type="button" class="btn" aria-expanded={reviewing}
             aria-controls={reviewing ? reviewId : undefined}
-            onClick={() => setReviewing(!reviewing)}>{reviewing ? 'Ocultar alterações' : 'Ver alterações'}</button>
+            onClick={() => setReviewing(!reviewing)}>{reviewing ? t('settings.saveBar.hideChanges') : t('settings.saveBar.showChanges')}</button>
           {phase !== 'saving' && phase !== 'restarting' && (
             <>
               <button type="button" class="btn" disabled={locked}
-                onClick={() => { void saveOnly(); }}>Só salvar</button>
+                onClick={() => { void saveOnly(); }}>{t('settings.saveBar.saveOnly')}</button>
               <button type="button" class="btn btn-primary" disabled={locked}
-                onClick={() => { void saveAndApply(); }}>Salvar e aplicar</button>
+                onClick={() => { void saveAndApply(); }}>{t('settings.saveBar.saveAndApply')}</button>
             </>
           )}
         </div>
@@ -182,14 +182,14 @@ export function SaveBar(): JSX.Element | null {
       {count > 0 && phase === 'failed' && (
         <div class="set-savebar-row">
           <span class="set-savebar-count">
-            {count === 1 ? '1 alteração pendente' : `${count} alterações pendentes`}
+            {tn('settings.common.pendingChanges', count)}
           </span>
-          <button type="button" class="btn" onClick={() => { discard(); setReviewing(false); }}>Descartar</button>
+          <button type="button" class="btn" onClick={() => { discard(); setReviewing(false); }}>{t('settings.saveBar.discard')}</button>
           <button type="button" class="btn" aria-expanded={reviewing}
             aria-controls={reviewing ? reviewId : undefined}
-            onClick={() => setReviewing(!reviewing)}>{reviewing ? 'Ocultar alterações' : 'Ver alterações'}</button>
+            onClick={() => setReviewing(!reviewing)}>{reviewing ? t('settings.saveBar.hideChanges') : t('settings.saveBar.showChanges')}</button>
           <button type="button" class="btn" disabled={locked}
-            onClick={() => { void saveOnly(); }}>Só salvar</button>
+            onClick={() => { void saveOnly(); }}>{t('settings.saveBar.saveOnly')}</button>
         </div>
       )}
     </div>

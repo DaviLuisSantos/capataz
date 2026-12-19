@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { byWorker, counts, stageOf, type TeamItem } from '../teamGraph';
 
 const RING_R = 14;
@@ -11,14 +12,14 @@ export function TeamSummary({ items }: { items: TeamItem[] }) {
   const dash = `${(pct * RING_C).toFixed(2)} ${RING_C.toFixed(2)}`;
 
   return (
-    <section class="team-sec" aria-label="Resumo">
-      <h3>Resumo</h3>
-      <p class="team-desc">Quantas tarefas o plano tem e como estão andando</p>
+    <section class="team-sec" aria-label={t('job.teamSummary.title')}>
+      <h3>{t('job.teamSummary.title')}</h3>
+      <p class="team-desc">{t('job.teamSummary.desc')}</p>
 
       <div class="team-grid">
         <div class="team-stat">
           <div class="team-stat-body">
-            <span class="team-stat-label">Progresso</span>
+            <span class="team-stat-label">{t('job.teamSummary.progress')}</span>
             <span class="team-stat-val mono">{c.done}/{c.total}</span>
           </div>
           <svg class="team-ring" viewBox="0 0 36 36" aria-hidden="true">
@@ -29,29 +30,29 @@ export function TeamSummary({ items }: { items: TeamItem[] }) {
 
         <div class="team-stat">
           <div class="team-stat-body">
-            <span class="team-stat-label">Executores</span>
+            <span class="team-stat-label">{t('job.teamSummary.executors')}</span>
             <span class="team-stat-val mono">{activeWorkers}/{workers.length}</span>
-            <span class="team-stat-sub">{activeWorkers} rodando</span>
+            <span class="team-stat-sub">{t('job.teamSummary.running', { n: activeWorkers })}</span>
           </div>
         </div>
 
         <div class="team-stat">
           <div class="team-stat-body">
-            <span class="team-stat-label">Em andamento · aguardando</span>
+            <span class="team-stat-label">{t('job.teamSummary.runningWaiting')}</span>
             <span class="team-stat-val mono">{c.running} · {c.waiting}</span>
           </div>
         </div>
 
         <div class="team-stat">
           <div class="team-stat-body">
-            <span class="team-stat-label">Entregues</span>
+            <span class="team-stat-label">{t('job.teamSummary.delivered')}</span>
             <span class="team-stat-val mono">{c.done}</span>
-            {c.bad > 0 && <span class="team-stat-sub t-bad">{c.bad} falhou</span>}
+            {c.bad > 0 && <span class="team-stat-sub t-bad">{t('job.teamSummary.bad', { n: c.bad })}</span>}
           </div>
         </div>
       </div>
 
-      <div class="team-seg" role="img" aria-label={`Distribuição das ${c.total} tarefas`}>
+      <div class="team-seg" role="img" aria-label={t('job.teamSummary.distribution', { n: c.total })}>
         {items.map((it) => {
           const st = stageOf(it.status);
           return <span key={it.id} class={`s-${st}`} title={`${it.id}: ${it.title}`} />;

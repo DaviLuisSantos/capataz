@@ -11,7 +11,9 @@ import {
 import type { ActivityDetail, ActivityView, HistoryState, Pending } from './activity';
 import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
+import { locale, t as tr } from './i18n';
 import { fromTurnMode, turnBody, type TurnMode } from './modes';
+import { usageEntry } from './serverText';
 import { ATTACH_LIMIT, canAttach, withAttachments, type Attachment } from './messageDocs';
 import {
   loadWorkspaces,
@@ -148,10 +150,10 @@ export const folders = signal<FolderMemory>({ last: null, recent: [] });
 export const projectInfos = signal<Record<string, ProjectInfo>>({});
 
 const DEFAULT_WORKERS: WorkerInfo[] = [
-  { name: 'dsh', description: 'DeepSeek (pago por uso)', billing: 'money', costRank: 10, direct: false, needsPlan: true, answersInPlace: false },
-  { name: 'opencode', description: 'OpenCode (modelos free do OpenRouter)', billing: 'subscription', costRank: 15, direct: false, needsPlan: true, answersInPlace: false },
-  { name: 'codex', description: 'Codex CLI (assinatura)', billing: 'subscription', costRank: 20, direct: false, needsPlan: false, answersInPlace: true },
-  { name: 'claude', description: 'Claude (assinatura)', billing: 'subscription', costRank: 90, direct: true, needsPlan: false, answersInPlace: false },
+  { name: 'dsh', description: tr('shell.store.worker.dsh'), billing: 'money', costRank: 10, direct: false, needsPlan: true, answersInPlace: false },
+  { name: 'opencode', description: tr('shell.store.worker.opencode'), billing: 'subscription', costRank: 15, direct: false, needsPlan: true, answersInPlace: false },
+  { name: 'codex', description: tr('shell.store.worker.codex'), billing: 'subscription', costRank: 20, direct: false, needsPlan: false, answersInPlace: true },
+  { name: 'claude', description: tr('shell.store.worker.claude'), billing: 'subscription', costRank: 90, direct: true, needsPlan: false, answersInPlace: false },
 ];
 export const workers = signal<WorkerInfo[]>(DEFAULT_WORKERS);
 export async function loadWorkers() {
@@ -232,12 +234,12 @@ export async function toggleNotify() {
   if (!notifyEnabled.value && typeof Notification !== 'undefined' && Notification.permission === 'default') {
     try {
       const res = await Notification.requestPermission();
-      if (res !== 'granted') { announce('Permissão de notificação negada.'); return; }
+      if (res !== 'granted') { announce(tr('shell.store.notifyDenied')); return; }
     } catch { return; }
   }
   notifyEnabled.value = !notifyEnabled.value;
   lsSet('capataz.notify', notifyEnabled.value ? '1' : '0');
-  announce(notifyEnabled.value ? 'Notificações do navegador ligadas' : 'Notificações do navegador desligadas');
+  announce(notifyEnabled.value ? tr('shell.store.notifyOn') : tr('shell.store.notifyOff'));
 }
 
 export const unread = signal<Record<string, 'ok' | 'warn' | 'bad'>>({});
@@ -267,10 +269,10 @@ function noteTransition(j: JobSummary) {
     unread.value = { ...unread.value, [rootId]: tone };
   }
   if (hidden && notifyEnabled.value && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-    const title = j.status === 'failed' ? 'Capataz · pedido falhou'
-      : j.status === 'planned' ? 'Capataz · plano pronto para revisão'
-      : j.question ? 'Capataz · pergunta respondida'
-        : 'Capataz · pedido concluído';
+    const title = j.status === 'failed' ? tr('shell.store.notification.failed')
+      : j.status === 'planned' ? tr('shell.store.notification.planned')
+      : j.question ? tr('shell.store.notification.answered')
+        : tr('shell.store.notification.done');
     try {
       const n = new Notification(title, { body: clip(j.prompt, 90) });
       n.onclick = () => { window.focus(); openSession(rootId); n.close(); };
@@ -304,7 +306,7 @@ async function flushQueued(rootId: string, fallback?: JobSummary): Promise<void>
   if (!((j.status === 'completed' || j.status === 'planned') && canContinue(j))) {
     clearQueuedPrompts(rootId);
     returnToDraft(rootId, queued);
-    announce('As mensagens na fila voltaram para o rascunho porque o pedido anterior não foi concluído.');
+    announce(tr('shell.store.queueReturned'));
     return;
   }
   const [first] = queued;
@@ -361,7 +363,7 @@ async function refreshUsage() {
   try {
     const list = await getJson<UsageEntry[]>('/usage');
     if (req !== usageReq) return;
-    if (Array.isArray(list)) usage.value = list;
+    if (Array.isArray(list)) usage.value = list.map(usageEntry);
   } catch {
     /* keep the last value */
     if (req !== usageReq) return;
@@ -497,7 +499,7 @@ const histories = new Map<string, Promise<void>>();
 /** Reads the durable events of a request over SSE, once. The server closes the stream after the last one. */
 function readEvents(id: string, lastId: number): Promise<JobEvent[]> {
   return new Promise((resolve, reject) => {
-    if (typeof EventSource === 'undefined') { reject(new Error('EventSource indisponível')); return; }
+    if (typeof EventSource === 'undefined') { reject(new Error(tr('shell.store.noEventSource'))); return; }
     const events: JobEvent[] = [];
     const es = new EventSource('/jobs/' + encodeURIComponent(id) + '/events');
     let done = false;
@@ -508,7 +510,7 @@ function readEvents(id: string, lastId: number): Promise<JobEvent[]> {
       clearTimeout(timer);
       if (err && !events.length) reject(err); else resolve(events);
     };
-    const timer = window.setTimeout(() => finish(new Error('Tempo esgotado lendo o histórico')), 20000);
+    const timer = window.setTimeout(() => finish(new Error(tr('shell.store.historyTimeout'))), 20000);
     TYPES.forEach((t) => es.addEventListener(t, (e) => {
       let f: any;
       try { f = JSON.parse((e as MessageEvent).data); } catch { return; }
@@ -517,7 +519,7 @@ function readEvents(id: string, lastId: number): Promise<JobEvent[]> {
       // A terminal event in the middle of a resumed request's history is not the end: only the last id is.
       if (lastId > 0 && f.id >= lastId) finish();
     }));
-    es.onerror = () => finish(new Error('Não consegui ler o histórico'));
+    es.onerror = () => finish(new Error(tr('shell.store.historyFailed')));
   });
 }
 
@@ -563,11 +565,11 @@ export async function refreshJob(id: string) {
       }
     }
     if (j.status === 'completed' && was && was.status !== 'completed') announce(
-      j.partial ? 'Pedido entregue parcialmente'
-        : stepLimited(j.warning) ? 'Pedido entregue com aviso'
-        : j.question ? 'Pergunta respondida'
-          : j.noChanges ? 'Pedido respondido sem alterar arquivos'
-          : j.unverified ? 'Pedido concluído sem verificação' : 'Pedido entregue');
+      j.partial ? tr('shell.store.delivered.partial')
+        : stepLimited(j.warning) ? tr('shell.store.delivered.warning')
+        : j.question ? tr('shell.store.delivered.answered')
+          : j.noChanges ? tr('shell.store.delivered.noChanges')
+          : j.unverified ? tr('shell.store.delivered.unverified') : tr('shell.store.delivered.done'));
   } catch { /* ignore */ }
 }
 
@@ -613,7 +615,7 @@ function onFrame(id: string, type: string, e: MessageEvent) {
       (pending.live[k] ??= []).push(raw);
     } else {
       if (raw) {
-        pending.raw.push({ key: 'r' + Math.random().toString(36).slice(2), at, subtaskId: f.subtaskId || null, tag: 'saída', tone: 'muted', text: raw.length > 2000 ? raw.slice(0, 1999) + '…' : raw });
+        pending.raw.push({ key: 'r' + Math.random().toString(36).slice(2), at, subtaskId: f.subtaskId || null, tag: tr('shell.store.outputTag'), tone: 'muted', text: raw.length > 2000 ? raw.slice(0, 1999) + '…' : raw });
       }
     }
     scheduleFrames(id);
@@ -728,7 +730,7 @@ async function saveGroups(next: ProjectGroup[]) {
     groups.value = (await (await sendJson('PUT', '/ui/groups', { groups: next })).json()) as ProjectGroup[];
   } catch (e) {
     groups.value = before;
-    announce('Não consegui salvar os grupos');
+    announce(tr('shell.store.groupsSaveFailed'));
     throw e;
   }
 }
@@ -753,18 +755,18 @@ export async function moveToGroup(path: string, name: string | null) {
 }
 
 export async function createGroup(name: string) {
-  if (!groups.value) throw new Error('Os grupos ainda não foram carregados.');
+  if (!groups.value) throw new Error(tr('shell.store.groupsNotLoaded'));
   const wanted = name.trim();
-  if (!wanted) throw new Error('Dê um nome ao grupo.');
-  if (groups.value.some((g) => sameName(g.name, wanted))) throw new Error('Já existe um grupo com esse nome.');
+  if (!wanted) throw new Error(tr('shell.shared.nameGroup'));
+  if (groups.value.some((g) => sameName(g.name, wanted))) throw new Error(tr('shell.store.groupExists'));
   await saveGroups([...groups.value, { name: wanted, projects: [] }]);
 }
 
 export async function renameGroup(from: string, to: string) {
   if (!groups.value) return;
   const wanted = to.trim();
-  if (!wanted) throw new Error('Dê um nome ao grupo.');
-  if (groups.value.some((g) => g.name !== from && sameName(g.name, wanted))) throw new Error('Já existe um grupo com esse nome.');
+  if (!wanted) throw new Error(tr('shell.shared.nameGroup'));
+  if (groups.value.some((g) => g.name !== from && sameName(g.name, wanted))) throw new Error(tr('shell.store.groupExists'));
   await saveGroups(groups.value.map((g) => (g.name === from ? { ...g, name: wanted } : g)));
 }
 
@@ -858,7 +860,7 @@ export async function setProjectAutoMerge(path: string, autoMerge: boolean): Pro
     autoMerge,
   })).json()) as ProjectInfo;
   projectInfos.value = { ...projectInfos.value, [norm(info.path)]: info };
-  announce(autoMerge ? 'Merge automático ativado para este projeto' : 'Merge automático desativado para este projeto');
+  announce(autoMerge ? tr('shell.store.autoMergeOn') : tr('shell.store.autoMergeOff'));
   return info;
 }
 
@@ -1103,8 +1105,8 @@ export function setSessionFolder(k: string, path: string | null) {
   if (path) ensureProject(path);
 }
 
-export const FOLDER_LOCKED = 'Esta sessão tem uma entrega que ainda não foi integrada. Faça o merge ou descarte antes de trocar a pasta.';
-export const NEEDS_FOLDER = 'Este modo altera arquivos e a sessão não tem pasta. Escolha uma pasta, ou use Auto ou Só conversar.';
+export const FOLDER_LOCKED: string = tr('shell.store.folderLocked');
+export const NEEDS_FOLDER: string = tr('shell.store.needsFolder');
 
 /**
  * The delivery the next message of a thread would carry and that is not merged nor discarded yet: the last request
@@ -1388,27 +1390,27 @@ export const markAttachmentSaved = (k: string, item: Attachment) =>
 export function attachmentsProblem(list: readonly Attachment[]): string | null {
   const total = list.reduce((n, a) => n + a.text.length, 0);
   if (total <= ATTACH_LIMIT) return null;
-  return `Os anexos somam ${total.toLocaleString('pt-BR')} caracteres e o limite é ${ATTACH_LIMIT.toLocaleString('pt-BR')}. Remova algum antes de enviar.`;
+  return tr('shell.store.attachmentsTotal', { total: total.toLocaleString(locale()), limit: ATTACH_LIMIT.toLocaleString(locale()) });
 }
 
 /** Reads files into the attachments of a session. Returns why each refused file was left out. */
 export async function addAttachments(k: string, files: readonly { name: string; size: number; text(): Promise<string> }[]): Promise<string[]> {
   const refused: string[] = [];
-  const limit = ATTACH_LIMIT.toLocaleString('pt-BR');
+  const limit = ATTACH_LIMIT.toLocaleString(locale());
   for (const file of files) {
     // The type is checked before the file is read; a UTF-8 character takes up to 4 bytes.
     const wrongType = canAttach(file.name, 'x');
     if (wrongType) { refused.push(wrongType); continue; }
-    if (file.size > ATTACH_LIMIT * 4) { refused.push(`O arquivo passa do limite de ${limit} caracteres: ${file.name}`); continue; }
+    if (file.size > ATTACH_LIMIT * 4) { refused.push(tr('shell.store.fileTooBig', { limit, name: file.name })); continue; }
     let text: string;
-    try { text = await file.text(); } catch { refused.push(`Não consegui ler o arquivo: ${file.name}`); continue; }
+    try { text = await file.text(); } catch { refused.push(tr('shell.store.fileUnreadable', { name: file.name })); continue; }
     const why = canAttach(file.name, text);
     if (why) { refused.push(why); continue; }
     // Read again after the await: other files may have come in meanwhile.
     const list = getAttachments(k);
     const item = { name: file.name, text };
     if (list.some((a) => sameAttachment(a, item))) continue;
-    if (attachmentsProblem([...list, item])) { refused.push(`Com ${file.name} os anexos passariam do limite de ${limit} caracteres.`); continue; }
+    if (attachmentsProblem([...list, item])) { refused.push(tr('shell.store.wouldExceed', { name: file.name, limit })); continue; }
     setAttachments(k, [...list, item]);
   }
   return refused;
@@ -1478,20 +1480,20 @@ export function setPaneError(k: string, text: string) {
 }
 
 export const CMDS = [
-  { name: 'planejar', desc: 'Montar plano com o Claude e aguardar aprovação antes de executar (ou /planejar texto)', arg: true },
-  { name: 'executar', desc: 'Executar o plano pronto do último pedido' },
-  { name: 'sem-plano', desc: 'Execução direta, sem plano (ou /sem-plano texto)', arg: true },
-  { name: 'pergunta', desc: 'Só conversar até você soltar (ou /pergunta texto: só esta mensagem, envia já)', arg: true },
-  { name: 'revisar', desc: 'Ativar revisão cross-model no pedido (/revisar texto)', arg: true },
-  { name: 'diff', desc: 'Ver as alterações do último pedido' },
-  { name: 'sincronizar', desc: 'Atualizar a branch de integração com o HEAD atual (sync-base)' },
-  { name: 'merge', desc: 'Juntar o último pedido na sua branch' },
-  { name: 'descartar', desc: 'Apagar as branches do último pedido' },
-  { name: 'retomar', desc: 'Retomar o pedido que o servidor interrompeu' },
-  { name: 'corrigir', desc: 'Corrigir o rumo do worker em andamento sem cancelar (/corrigir texto ou /corrigir @T2 texto)', arg: true },
-  { name: 'cancelar', desc: 'Cancelar o pedido em andamento' },
-  { name: 'separar', desc: 'Separar a sessão atual criando uma nova com o resumo do contexto (/separar)', arg: false },
-  { name: 'novo', desc: 'Nova sessão (Alt+N)' },
+  { name: 'planejar', desc: tr('shell.store.cmd.planejar'), arg: true },
+  { name: 'executar', desc: tr('shell.store.cmd.executar') },
+  { name: 'sem-plano', desc: tr('shell.store.cmd.semPlano'), arg: true },
+  { name: 'pergunta', desc: tr('shell.store.cmd.pergunta'), arg: true },
+  { name: 'revisar', desc: tr('shell.store.cmd.revisar'), arg: true },
+  { name: 'diff', desc: tr('shell.store.cmd.diff') },
+  { name: 'sincronizar', desc: tr('shell.store.cmd.sincronizar') },
+  { name: 'merge', desc: tr('shell.store.cmd.merge') },
+  { name: 'descartar', desc: tr('shell.store.cmd.descartar') },
+  { name: 'retomar', desc: tr('shell.store.cmd.retomar') },
+  { name: 'corrigir', desc: tr('shell.store.cmd.corrigir'), arg: true },
+  { name: 'cancelar', desc: tr('shell.store.cmd.cancelar') },
+  { name: 'separar', desc: tr('shell.store.cmd.separar'), arg: false },
+  { name: 'novo', desc: tr('shell.store.cmd.novo') },
 ] as const;
 
 // ---------------------------------------------------------------- actions on jobs
@@ -1515,7 +1517,7 @@ export async function sendPrompt(
   const draftAtStart = getDraftText(key);
   const thread = threadOfKey(key);
   const last = thread ? liveSummary(thread.last) : null;
-  if (last && !last.isTerminal) throw new Error('Há um pedido rodando nesta sessão. Use /cancelar para interromper.');
+  if (last && !last.isTerminal) throw new Error(tr('shell.store.requestRunning'));
 
   // Only explicit choices go in the body; whatever is missing the server decides.
   const opts = options ?? getPaneOptions(key);
@@ -1544,8 +1546,8 @@ export async function sendPrompt(
   /** The folder of a request: it must be a repository; the commands go along unless the message only talks. */
   const useFolder = async (path: string) => {
     const info = (await ensureProject(path)) ?? null;
-    if (!info) throw new Error('Não consegui ler o projeto.');
-    if (!info.isRepo) throw new Error('Esta pasta não é um repositório git.');
+    if (!info) throw new Error(tr('shell.store.projectUnreadable'));
+    if (!info.isRepo) throw new Error(tr('shell.shared.notRepo'));
     body.repoPath = info.path;
     if (!read && info.testCommand) body.testCommand = info.testCommand;
     if (!read && info.buildCommand) body.buildCommand = info.buildCommand;
@@ -1704,15 +1706,15 @@ export async function syncJobBase(id: string): Promise<JobBaseSyncResult> {
   let body: any = null;
   try { body = JSON.parse(text); } catch { /* plain text */ }
   const status: string | undefined = typeof body?.status === 'string' ? body.status.toLowerCase().replace(/[-\s]/g, '_') : undefined;
-  if (r.status === 404 || status === 'not_found') return { status: 'not_found', repaired: false, reason: 'Pedido não encontrado no servidor.' };
-  if (status === 'running') return { status: 'failed', repaired: false, reason: 'O pedido ainda está rodando.' };
+  if (r.status === 404 || status === 'not_found') return { status: 'not_found', repaired: false, reason: tr('shell.shared.requestNotFound') };
+  if (status === 'running') return { status: 'failed', repaired: false, reason: tr('shell.store.stillRunning') };
   if (!r.ok && status !== 'already_syncing') {
     return { status: 'failed', repaired: false, reason: body?.detail || body?.title || text || `HTTP ${r.status}` };
   }
   await refreshJob(id);
   await watchSync(id, before);
   const sync = jobData.value[id]?.j?.lastSync;
-  if (!sync) return { status: 'failed', repaired: false, reason: 'A sincronização terminou sem resultado.' };
+  if (!sync) return { status: 'failed', repaired: false, reason: tr('shell.store.syncNoResult') };
   return {
     status: sync.reason && !sync.verified ? 'failed' : 'ok',
     baseCommit: sync.baseCommit, integrationCommit: sync.integrationCommit, repaired: sync.repaired, reason: sync.reason,

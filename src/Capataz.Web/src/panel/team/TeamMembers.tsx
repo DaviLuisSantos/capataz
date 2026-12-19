@@ -1,4 +1,5 @@
 import { modelEffortLabel, routeFor, secs, usd4, workerShort } from '../../fmt';
+import { t } from '../../i18n';
 import type { JobState } from '../../types';
 import { Dot } from '../../ui';
 import { byWorker, stageOf, stageTone, statusLabel, type TeamItem } from '../teamGraph';
@@ -7,9 +8,9 @@ export function TeamMembers({ job, items, onOpen }: { job: JobState; items: Team
   const groups = byWorker(items);
 
   return (
-    <section class="team-sec" aria-label="Executores">
-      <h3>Executores</h3>
-      <p class="team-desc">Quem está trabalhando em cada parte e suas tarefas</p>
+    <section class="team-sec" aria-label={t('job.teamMembers.title')}>
+      <h3>{t('job.teamMembers.title')}</h3>
+      <p class="team-desc">{t('job.teamMembers.desc')}</p>
 
       <div class="team-workers">
         {groups.map((g) => {
@@ -28,7 +29,7 @@ export function TeamMembers({ job, items, onOpen }: { job: JobState; items: Team
                   {model && <span class="team-worker-model">{model}</span>}
                 </span>
                 <span class="team-worker-meta mono">
-                  <span>{running ? 'rodando' : 'parado'}</span>
+                  <span>{running ? t('job.teamMembers.running') : t('job.teamMembers.stopped')}</span>
                   <span>{g.done}/{g.items.length}</span>
                 </span>
               </summary>
@@ -58,9 +59,9 @@ export function TeamMembers({ job, items, onOpen }: { job: JobState; items: Team
 
 export function TeamProgress({ items, onOpen }: { items: TeamItem[]; onOpen: (id: string) => void }) {
   return (
-    <section class="team-sec" aria-label="Progresso geral">
-      <h3>Progresso geral</h3>
-      <p class="team-desc">Lista completa das tarefas em ordem do plano</p>
+    <section class="team-sec" aria-label={t('job.teamMembers.progress')}>
+      <h3>{t('job.teamMembers.progress')}</h3>
+      <p class="team-desc">{t('job.teamMembers.progressDesc')}</p>
 
       <ul class="team-progress-list">
         {items.map((it) => {

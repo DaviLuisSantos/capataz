@@ -1,5 +1,7 @@
 # Capataz
 
+[Português (Brasil)](README.pt-BR.md)
+
 Capataz is a local orchestrator for coding agents. You write a request in plain language; a router decides whether
 it only reads the repository or changes it, which worker runs it and whether it needs a plan. Workers run in isolated
 git worktrees, the backend verifies changes by running the tests in a **separate clean worktree**, and the result (an
@@ -157,7 +159,8 @@ The rest of this document moved to `docs/`, by subject:
 - [Orchestration details: cited issues, guard, desktop app, layout, race, isolation, duel](docs/orchestration.md)
 - [Antigravity, pools, provider order and OpenRouter / OpenCode](docs/orchestration-additions.md)
 - [Architecture](docs/architecture.md)
-- [Glossary (in Portuguese)](docs/glossario.md)
+- [Glossary](docs/glossary.md) ([em português](docs/glossario.md))
+- [Interface languages](docs/i18n.md)
 
 
 ## Linux

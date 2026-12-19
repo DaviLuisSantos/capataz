@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { JobState, SubtaskStatus, Tone } from '../types';
 
 export type TeamStage = 'wait' | 'run' | 'done' | 'bad' | 'skip';
@@ -19,18 +20,18 @@ const ROW_GAP = 12;
 const MARGIN = 8;
 
 const STATUS_LABELS: Record<SubtaskStatus | 'planned', string> = {
-  pending: 'Aguardando',
-  queued: 'Aguardando',
-  running: 'Em andamento',
-  verifying: 'Em andamento',
-  succeeded: 'Entregue',
-  failed: 'Falhou',
-  skipped: 'Ignorada',
-  cancelled: 'Cancelada',
-  planned: 'Plano em revisão',
+  pending: t('job.teamGraph.waiting'),
+  queued: t('job.teamGraph.waiting'),
+  running: t('job.teamGraph.running'),
+  verifying: t('job.teamGraph.running'),
+  succeeded: t('job.teamGraph.delivered'),
+  failed: t('job.teamGraph.failed'),
+  skipped: t('job.teamGraph.skipped'),
+  cancelled: t('job.teamGraph.cancelled'),
+  planned: t('job.teamGraph.planned'),
 };
 
-/** Portuguese label for a subtask or planned item status. */
+/** Label, in the interface language, for a subtask or planned item status. */
 export function statusLabel(status: SubtaskStatus | 'planned'): string {
   return STATUS_LABELS[status] ?? status;
 }

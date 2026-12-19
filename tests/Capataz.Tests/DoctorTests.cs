@@ -15,7 +15,7 @@ public class DoctorTests
         var text = Doctor.NoProviderMessage(Caps());
 
         Assert.NotNull(text);
-        Assert.Contains("nenhum provider", text);
+        Assert.Contains("no provider available", text);
         Assert.Contains("claude", text);
         Assert.Contains("GEMINI_API_KEY", text);
     }
@@ -53,7 +53,7 @@ public class DoctorTests
             var text = writer.ToString();
             Assert.Contains("base:", text);
             Assert.Contains("(embedded)", text);
-            Assert.Contains("exceções: 2 chaves em config.json", text);
+            Assert.Contains("keys set in config.json: 2", text);
         }
         finally
         {
@@ -85,9 +85,9 @@ public class DoctorTests
             Doctor.DescribeLayers(writer, configPath, buildRepoRoot: null);
 
             var text = writer.ToString();
-            Assert.Contains("aviso: Router.Provider no config.json é ignorado; a base define Router.Providers", text);
-            Assert.Contains("aviso: Router.Fallback no config.json é ignorado; a base define Router.Providers", text);
-            Assert.Contains("aviso: Memory.UseOllama no config.json é ignorado; a base define Memory.Providers", text);
+            Assert.Contains("warning: Router.Provider in config.json is ignored; the base defines Router.Providers", text);
+            Assert.Contains("warning: Router.Fallback in config.json is ignored; the base defines Router.Providers", text);
+            Assert.Contains("warning: Memory.UseOllama in config.json is ignored; the base defines Memory.Providers", text);
             Assert.DoesNotContain("Memory.UseOpenRouter", text);
         }
         finally
@@ -114,7 +114,7 @@ public class DoctorTests
 
             Doctor.DescribeLayers(writer, configPath, buildRepoRoot: null);
 
-            Assert.DoesNotContain("aviso:", writer.ToString());
+            Assert.DoesNotContain("warning:", writer.ToString());
         }
         finally
         {

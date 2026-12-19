@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Capataz.Cli.Install;
 using Capataz.Client;
+using Capataz.Client.I18n;
 using Capataz.Core;
 using Capataz.Core.Processes;
 
@@ -64,8 +65,7 @@ public static class Updater
                 error = "";
                 return true;
             }
-            error = "The Capataz checkout was not found. Pass --repo <path-to-the-checkout> (it must contain scripts/Update-Capataz.ps1), "
-                + "or run it from the installed package (capataz in the install folder).";
+            error = Texts.T("cli-reports.updater.checkoutNotFound");
             return false;
         }
 
@@ -80,7 +80,7 @@ public static class Updater
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            error = $"The install folder is not a valid path: {install}.";
+            error = Texts.T("cli-reports.updater.invalidInstall", ("path", install));
             return false;
         }
 
@@ -145,21 +145,21 @@ public static class Updater
 
         if (!OperatingSystem.IsWindows())
         {
-            error = "The updater publishes win-x64 with a PowerShell script; it is Windows only.";
+            error = Texts.T("cli-reports.updater.windowsOnly");
             return false;
         }
 
         var script = Path.Combine(target.Repo, ScriptRelativePath);
         if (!File.Exists(script))
         {
-            error = $"The updater script was not found at {script}.";
+            error = Texts.T("cli-reports.updater.scriptNotFound", ("path", script));
             return false;
         }
 
         var shell = ExecutableResolver.Resolve("pwsh") ?? ExecutableResolver.Resolve("powershell") ?? SystemPowerShell();
         if (shell is null)
         {
-            error = "PowerShell (pwsh or powershell.exe) was not found.";
+            error = Texts.T("cli-reports.updater.noPowerShell");
             return false;
         }
 
@@ -174,7 +174,7 @@ public static class Updater
             return true;
         }
 
-        error = $"Could not start {shell}.";
+        error = Texts.T("cli-reports.updater.startFailed", ("program", shell));
         return false;
     }
 
@@ -191,7 +191,7 @@ public static class Updater
             source = target.PackageExe;
         if (source is null || !File.Exists(source))
         {
-            error = "The capataz executable to run the update was not found.";
+            error = Texts.T("cli-reports.updater.noExecutable");
             return false;
         }
 
@@ -212,7 +212,7 @@ public static class Updater
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            error = $"Could not prepare the updater: {ex.Message}";
+            error = Texts.T("cli-reports.updater.prepareFailed", ("error", ex.Message));
             return false;
         }
 
@@ -223,7 +223,7 @@ public static class Updater
             return true;
         }
 
-        error = $"Could not start {copy}.";
+        error = Texts.T("cli-reports.updater.startFailed", ("program", copy));
         return false;
     }
 

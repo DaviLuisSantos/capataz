@@ -1,0 +1,447 @@
+// English layer over ../provedores.ts, keyed by the same option paths.
+export const EN: Record<string, { label?: string; description?: string; group?: string }> = {
+  // Claude Code CLI
+  'ClaudeWorker.Model': {
+    group: 'Models',
+    label: 'Default model',
+    description: 'Model used by the Claude Code workers.',
+  },
+  'ClaudeWorker.FallbackModel': {
+    group: 'Models',
+    label: 'Fallback model',
+    description: 'Alternative model passed to Claude Code for when the default model cannot serve the request.',
+  },
+  'ClaudeWorker.Executable': {
+    group: 'Access',
+    label: 'Claude Code executable',
+    description: 'Command or path of the program used to start Claude Code.',
+  },
+  'ClaudeWorker.MaxBudgetUsd': {
+    group: 'Limits',
+    label: 'Spending cap per run',
+    description: 'When the cap is reached, the run ends and hands over the partial work for verification; empty = no cap.',
+  },
+  'ClaudeWorker.MaxTurns': {
+    group: 'Limits',
+    label: 'Maximum turns per run',
+    description: 'Maximum number of Claude Code turns in one run; empty = no limit set here.',
+  },
+  'ClaudeWorker.TimeoutSeconds': {
+    group: 'Limits',
+    label: 'Time limit per run',
+    description: 'Maximum time for one Claude Code run.',
+  },
+  'ClaudeWorker.Lean': {
+    group: 'Performance',
+    label: 'Lean mode',
+    description: 'Starts Claude Code with the lean configuration, with less additional context.',
+  },
+  'ClaudeWorker.StablePrefix': {
+    group: 'Performance',
+    label: 'Stable prompt prefix',
+    description: "Keeps the start of the prompt identical between runs so the provider's cache is reused.",
+  },
+  // OpenAI Codex CLI
+  'CodexExecutable': {
+    group: 'Access',
+    label: 'Codex executable',
+    description: 'Command or path of the program used to start Codex.',
+  },
+  'CodexUseAppServer': {
+    group: 'Performance',
+    label: 'Use persistent process',
+    description: 'Runs the Codex workers and quota reading in a single process that is kept warm.',
+  },
+  'CodexAppServerReuseThreads': {
+    group: 'Performance',
+    label: 'Reuse conversations within a job',
+    description: 'Consecutive runs of the same job, worktree and model continue the same conversation and benefit from the cache.',
+  },
+  'CodexAppServerIdleSeconds': {
+    group: 'Performance',
+    label: 'Persistent process idle time',
+    description: 'How long the Codex process stays alive while unused.',
+  },
+  'CodexPrice.InputPerMillion': {
+    group: 'Prices',
+    label: 'Input price (1M tokens)',
+    description: 'Price in dollars per million input tokens, used to estimate the equivalent cost of the Codex workers.',
+  },
+  'CodexPrice.CachedInputPerMillion': {
+    group: 'Prices',
+    label: 'Cached input price (1M tokens)',
+    description: 'Price in dollars per million input tokens read from the cache, used to estimate the equivalent cost of the Codex workers.',
+  },
+  'CodexPrice.OutputPerMillion': {
+    group: 'Prices',
+    label: 'Output price (1M tokens)',
+    description: 'Price in dollars per million output tokens, used to estimate the equivalent cost of the Codex workers.',
+  },
+  'CodexPrice.PeakMultiplier': {
+    group: 'Prices',
+    label: 'Peak-hour multiplier',
+    description: 'Factor applied to the prices within the peak windows and peak days.',
+  },
+  'CodexPrice.PeakWindowsUtc': {
+    group: 'Prices',
+    label: 'Peak windows (UTC)',
+    description: 'Time ranges in UTC, in HH:mm-HH:mm format, during which the peak multiplier applies.',
+  },
+  'CodexPrice.PeakDays': {
+    group: 'Prices',
+    label: 'Peak days',
+    description: 'Days of the week on which the peak windows apply.',
+  },
+  // Google Gemini (REST API)
+  'Gemini.Enabled': {
+    group: 'Access',
+    label: 'Enable Google Gemini',
+    description: 'Allows the Google Gemini API to be used.',
+  },
+  'Gemini.ApiKeyVariable': {
+    group: 'Access',
+    label: 'Key environment variable',
+    description: 'Name of the environment variable the Gemini API key is read from.',
+  },
+  'Gemini.BaseUrl': {
+    group: 'Access',
+    label: 'API address',
+    description: 'Base URL for calls to the Gemini API.',
+  },
+  'Gemini.Model': {
+    group: 'Models',
+    label: 'Main model',
+    description: 'Gemini model used by default.',
+  },
+  'Gemini.RouterModel': {
+    group: 'Models',
+    label: 'Router model',
+    description: 'Gemini model used for routing calls.',
+  },
+  'Gemini.CriticModel': {
+    group: 'Models',
+    label: 'Critic model',
+    description: "Gemini model used for the critic's reviews.",
+  },
+  'Gemini.ResearchModel': {
+    group: 'Models',
+    label: 'Web research model',
+    description: 'Gemini model used for research with Google Search.',
+  },
+  'Gemini.RouterEffort': {
+    group: 'Models',
+    label: 'Router reasoning',
+    description: "Reasoning level for routing calls; empty = the model's default.",
+  },
+  'Gemini.CriticEffort': {
+    group: 'Models',
+    label: 'Critic reasoning',
+    description: "Reasoning level for critic calls; empty = the model's default.",
+  },
+  'Gemini.FreeTierOnly': {
+    group: 'Limits',
+    label: 'Free models only',
+    description: 'Only sends the models on the free list to the API, to avoid accidental charges in AI Studio.',
+  },
+  'Gemini.FreeModels': {
+    group: 'Limits',
+    label: 'Models allowed in free mode',
+    description: 'Models served by the free tier, matched by the start of the name, ignoring case.',
+  },
+  'Gemini.FreeLimits.gemini-4-hydrogen.RequestsPerMinute': {
+    group: 'Limits',
+    label: 'Gemini 4 Hydrogen: requests per minute',
+    description: 'Requests-per-minute limit of this model on the free tier.',
+  },
+  'Gemini.FreeLimits.gemini-4-hydrogen.TokensPerMinute': {
+    group: 'Limits',
+    label: 'Gemini 4 Hydrogen: tokens per minute',
+    description: 'Tokens-per-minute limit of this model on the free tier.',
+  },
+  'Gemini.FreeLimits.gemini-4-hydrogen.RequestsPerDay': {
+    group: 'Limits',
+    label: 'Gemini 4 Hydrogen: requests per day',
+    description: 'Requests-per-day limit of this model on the free tier.',
+  },
+  'Gemini.TimeoutSeconds': {
+    group: 'Limits',
+    label: 'Time limit per call',
+    description: 'Maximum time to wait for a call to Gemini.',
+  },
+  'Gemini.Price.InputPerMillion': {
+    group: 'Prices',
+    label: 'Input price (1M tokens)',
+    description: 'Price in dollars per million input tokens, used to estimate the cost of Gemini.',
+  },
+  'Gemini.Price.CachedInputPerMillion': {
+    group: 'Prices',
+    label: 'Cached input price (1M tokens)',
+    description: 'Price in dollars per million input tokens read from the cache, used to estimate the cost of Gemini.',
+  },
+  'Gemini.Price.OutputPerMillion': {
+    group: 'Prices',
+    label: 'Output price (1M tokens)',
+    description: 'Price in dollars per million output tokens, used to estimate the cost of Gemini.',
+  },
+  'Gemini.Price.PeakMultiplier': {
+    group: 'Prices',
+    label: 'Peak-hour multiplier',
+    description: 'Factor applied to the prices within the peak windows and peak days.',
+  },
+  'Gemini.Price.PeakWindowsUtc': {
+    group: 'Prices',
+    label: 'Peak windows (UTC)',
+    description: 'Time ranges in UTC, in HH:mm-HH:mm format, during which the peak multiplier applies.',
+  },
+  'Gemini.Price.PeakDays': {
+    group: 'Prices',
+    label: 'Peak days',
+    description: 'Days of the week on which the peak windows apply.',
+  },
+  // OpenRouter
+  'OpenRouter.Enabled': {
+    group: 'Access',
+    label: 'Enable OpenRouter',
+    description: 'Allows the OpenRouter API to be used.',
+  },
+  'OpenRouter.ApiKeyVariable': {
+    group: 'Access',
+    label: 'Key environment variable',
+    description: 'Name of the environment variable the OpenRouter key is read from.',
+  },
+  'OpenRouter.BaseUrl': {
+    group: 'Access',
+    label: 'API address',
+    description: 'Base URL for calls to the OpenRouter API.',
+  },
+  'OpenRouter.Models': {
+    group: 'Models',
+    label: 'Model queue',
+    description: 'Models tried in order; the next one takes over when one is unavailable or rate limited.',
+  },
+  'OpenRouter.RouterModel': {
+    group: 'Models',
+    label: 'Router model',
+    description: 'OpenRouter model used for routing calls.',
+  },
+  'OpenRouter.CriticModel': {
+    group: 'Models',
+    label: 'Critic model',
+    description: "OpenRouter model used for the critic's reviews.",
+  },
+  'OpenRouter.DailyFreeLimit': {
+    group: 'Limits',
+    label: 'Daily free limit',
+    description: 'Number of free requests per day considered available on the account.',
+  },
+  'OpenRouter.MaxRequestsPerMinute': {
+    group: 'Limits',
+    label: 'Per-minute limit',
+    description: 'Maximum number of requests per minute sent to OpenRouter.',
+  },
+  'OpenRouter.SyncKeyEndpoint': {
+    group: 'Limits',
+    label: 'Read the quota from the account',
+    description: "Syncs the used and remaining quota with the key's data on OpenRouter.",
+  },
+  'OpenRouter.TimeoutSeconds': {
+    group: 'Limits',
+    label: 'Time limit per call',
+    description: 'Maximum time to wait for a call to OpenRouter.',
+  },
+  // Ollama
+  'Ollama.Enabled': {
+    group: 'Access',
+    label: 'Enable local Ollama',
+    description: 'Allows an Ollama server to be used for short, low-cost tasks.',
+  },
+  'Ollama.BaseUrl': {
+    group: 'Access',
+    label: 'Ollama server address',
+    description: 'URL where the Ollama server responds.',
+  },
+  'Ollama.Model': {
+    group: 'Models',
+    label: 'Default model',
+    description: 'Ollama model used for the calls.',
+  },
+  'Ollama.Think': {
+    group: 'Models',
+    label: 'Reasoning mode',
+    description: 'Turns on reasoning mode (think) in calls to Ollama.',
+  },
+  'Ollama.TimeoutSeconds': {
+    group: 'Limits',
+    label: 'Time limit per call',
+    description: 'Maximum time to wait for a response from Ollama.',
+  },
+  'Ollama.KeepAlive': {
+    group: 'Performance',
+    label: 'Time the model stays in memory',
+    description: 'How long Ollama keeps the model loaded after a call.',
+  },
+  'Ollama.NumCtx': {
+    group: 'Performance',
+    label: 'Context window',
+    description: 'Context window size requested from Ollama.',
+  },
+  // OpenCode CLI
+  'OpenCode.Enabled': {
+    group: 'Access',
+    label: 'Enable OpenCode',
+    description: 'Enables the worker that runs through the OpenCode CLI.',
+  },
+  'OpenCode.Executable': {
+    group: 'Access',
+    label: 'OpenCode executable',
+    description: 'Command or path of the program used to start OpenCode.',
+  },
+  'OpenCode.Arguments': {
+    group: 'Access',
+    label: 'Extra arguments',
+    description: 'Additional arguments passed to OpenCode.',
+  },
+  'OpenCode.Models': {
+    group: 'Models',
+    label: 'Models in order of preference',
+    description: 'Models used by OpenCode, tried in list order.',
+  },
+  'OpenCode.TimeoutSeconds': {
+    group: 'Limits',
+    label: 'Time limit per run',
+    description: 'Maximum time for one OpenCode run.',
+  },
+  'OpenCode.IdleTimeoutSeconds': {
+    group: 'Limits',
+    label: 'Maximum time without a response',
+    description: 'If a model goes this long without producing output, the next one on the list takes over; 0 = off.',
+  },
+  'OpenCode.MaxContextTokens': {
+    group: 'Limits',
+    label: 'Maximum context',
+    description: 'Context size, in tokens, assumed for the OpenCode models.',
+  },
+  // DeepSeek
+  'Dsh.Model': {
+    group: 'Models',
+    label: 'Default model',
+    description: 'Model used by the DeepSeek workers.',
+  },
+  'Dsh.Executable': {
+    group: 'Access',
+    label: 'DeepSeek executable',
+    description: 'Command or path of the program used to start the DeepSeek worker.',
+  },
+  'Dsh.ApiKeyVariable': {
+    group: 'Access',
+    label: 'Key environment variable',
+    description: 'Name of the environment variable holding the DeepSeek key; without it the balance is not read.',
+  },
+  'Dsh.BalanceUrl': {
+    group: 'Access',
+    label: 'Balance lookup address',
+    description: 'URL queried to read the DeepSeek account balance.',
+  },
+  'Dsh.CheckBalance': {
+    group: 'Limits',
+    label: 'Check balance before running',
+    description: 'Reads the balance before offering or starting DeepSeek; an account without balance is left out.',
+  },
+  'Dsh.MinBalance': {
+    group: 'Limits',
+    label: 'Minimum balance',
+    description: 'With a total balance equal to or below this value, the account is considered empty.',
+  },
+  'Dsh.BalanceCacheSeconds': {
+    group: 'Limits',
+    label: 'Balance reading lifetime',
+    description: 'How long a balance reading is reused before querying again.',
+  },
+  'Dsh.MaxSteps': {
+    group: 'Limits',
+    label: 'Maximum steps',
+    description: 'Maximum number of steps in one DeepSeek run.',
+  },
+  'Dsh.Price.InputPerMillion': {
+    group: 'Prices',
+    label: 'Input price (1M tokens)',
+    description: 'Price in dollars per million input tokens, used to estimate the cost of the DeepSeek workers.',
+  },
+  'Dsh.Price.CachedInputPerMillion': {
+    group: 'Prices',
+    label: 'Cached input price (1M tokens)',
+    description: 'Price in dollars per million input tokens read from the cache, used to estimate the cost of the DeepSeek workers.',
+  },
+  'Dsh.Price.OutputPerMillion': {
+    group: 'Prices',
+    label: 'Output price (1M tokens)',
+    description: 'Price in dollars per million output tokens, used to estimate the cost of the DeepSeek workers.',
+  },
+  'Dsh.Price.PeakMultiplier': {
+    group: 'Prices',
+    label: 'Peak-hour multiplier',
+    description: 'Factor applied to the prices within the peak windows and peak days.',
+  },
+  'Dsh.Price.PeakWindowsUtc': {
+    group: 'Prices',
+    label: 'Peak windows (UTC)',
+    description: 'Time ranges in UTC, in HH:mm-HH:mm format, during which the peak multiplier applies.',
+  },
+  'Dsh.Price.PeakDays': {
+    group: 'Prices',
+    label: 'Peak days',
+    description: 'Days of the week on which the peak windows apply.',
+  },
+  // GitHub Copilot CLI
+  'Copilot.Enabled': {
+    group: 'Access',
+    label: 'Enable GitHub Copilot',
+    description: 'Enables the worker that runs through the GitHub Copilot CLI.',
+  },
+  'Copilot.Executable': {
+    group: 'Access',
+    label: 'Copilot executable',
+    description: 'Command or path of the program used to start Copilot.',
+  },
+  'Copilot.Arguments': {
+    group: 'Access',
+    label: 'Extra arguments',
+    description: 'Additional arguments passed to Copilot when starting it.',
+  },
+  'Copilot.Model': {
+    group: 'Models',
+    label: 'Model',
+    description: 'Model requested from Copilot; empty leaves the choice to Copilot itself.',
+  },
+  'Copilot.MaxAiCredits': {
+    group: 'Limits',
+    label: 'AI credits per run',
+    description: 'Cap on AI credits per run (minimum 30); empty = no cap.',
+  },
+  'Copilot.TimeoutSeconds': {
+    group: 'Limits',
+    label: 'Time limit per run',
+    description: 'Maximum time for one Copilot run.',
+  },
+  // Antigravity
+  'Antigravity.Executable': {
+    group: 'Access',
+    label: 'Antigravity executable',
+    description: 'Command or path of the program used to start Antigravity.',
+  },
+  'Antigravity.TimeoutSeconds': {
+    group: 'Limits',
+    label: 'Time limit per run',
+    description: 'Maximum time for one Antigravity run.',
+  },
+  'Antigravity.Pooled': {
+    group: 'Performance',
+    label: 'Keep processes warm',
+    description: 'Keeps one process open per profile between runs, so the response starts sooner.',
+  },
+  'Antigravity.IdleSeconds': {
+    group: 'Performance',
+    label: 'Process idle time',
+    description: 'How long a warm process stays alive while unused.',
+  },
+};

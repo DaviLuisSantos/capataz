@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import { getJson } from './api';
 import { yourTurn } from './attention';
-import { baseName, plural, whenLong } from './fmt';
+import { baseName, whenLong } from './fmt';
+import { t, tn } from './i18n';
 import { yourTurnText } from './labels';
 import { SpinIcon } from './Rail';
 import { groupSessions } from './sessionList';
@@ -17,8 +18,8 @@ const DAYS = 14;
 function perDay(list: Thread[]): number[] {
   const today = new Date().setHours(0, 0, 0, 0);
   const days = new Array<number>(DAYS).fill(0);
-  for (const t of list) {
-    for (const j of t.jobs) {
+  for (const thread of list) {
+    for (const j of thread.jobs) {
       const ago = Math.round((today - new Date(j.createdAt).setHours(0, 0, 0, 0)) / 86_400_000);
       if (ago >= 0 && ago < DAYS) days[DAYS - 1 - ago]++;
     }
@@ -34,13 +35,13 @@ function Row({ name, path, list, onOpen }: { name: string; path: string | null |
   const rest = count('pinned') + count('recent');
   const state = [
     turn > 0 ? yourTurnText(turn) : '',
-    running > 0 ? `${running} rodando` : '',
-    turn + running === 0 ? (rest > 0 ? plural(rest, 'sessão parada', 'sessões paradas') : 'sem sessões') : '',
+    running > 0 ? t('boards.projects.running', { n: running }) : '',
+    turn + running === 0 ? (rest > 0 ? tn('boards.projects.idle', rest) : t('boards.projects.noSessions')) : '',
   ].filter(Boolean).join(', ');
-  const last = list.reduce((max, t) => (t.last.createdAt > max ? t.last.createdAt : max), '');
+  const last = list.reduce((max, thread) => (thread.last.createdAt > max ? thread.last.createdAt : max), '');
   const days = perDay(list);
   const max = Math.max(1, ...days);
-  const total = list.reduce((n, t) => n + t.jobs.length, 0);
+  const total = list.reduce((n, thread) => n + thread.jobs.length, 0);
 
   return (
     <li>
@@ -48,7 +49,7 @@ function Row({ name, path, list, onOpen }: { name: string; path: string | null |
         <span class="projects-mark" aria-hidden="true">{name.slice(0, 2).toUpperCase()}</span>
         <span class="projects-cell">
           <span class="projects-name">{name}</span>
-          <span class="projects-path">{path || 'sem repositório'}</span>
+          <span class="projects-path">{path || t('boards.projects.noRepo')}</span>
         </span>
         <span class="projects-cell">
           <span class="projects-state">
@@ -56,13 +57,15 @@ function Row({ name, path, list, onOpen }: { name: string; path: string | null |
             {turn === 0 && running > 0 && <SpinIcon size={13} />}
             {state}
           </span>
-          {last && <span class="projects-sub">Último pedido: {whenLong(last)}</span>}
+          {last && <span class="projects-sub">{t('boards.projects.lastRequest', { when: whenLong(last) })}</span>}
         </span>
         <span class="projects-cell">
           <span class="projects-bars" aria-hidden="true">
             {days.map((n, i) => <i key={i} style={{ height: `${(n / max) * 100}%` }} />)}
           </span>
-          <span class="projects-sub">{plural(total, 'pedido', 'pedidos')} em {plural(list.length, 'sessão', 'sessões')}</span>
+          <span class="projects-sub">
+            {t('boards.projects.totals', { requests: tn('boards.projects.requests', total), sessions: tn('boards.projects.sessions', list.length) })}
+          </span>
         </span>
       </button>
     </li>
@@ -82,9 +85,9 @@ export function ProjectsPage() {
     return () => { alive = false; };
   }, [active]);
 
-  const ofWorkspace = (id: string) => threads.value.filter((t) => threadWorkspaceId(t) === id);
+  const ofWorkspace = (id: string) => threads.value.filter((thread) => threadWorkspaceId(thread) === id);
   const loose = projectList.value
-    .map((p) => ({ ...p, threads: p.threads.filter((t) => !threadWorkspaceId(t)) }))
+    .map((p) => ({ ...p, threads: p.threads.filter((thread) => !threadWorkspaceId(thread)) }))
     .filter((p) => p.threads.length > 0);
   const open = (id: string) => {
     projectsOpen.value = false;
@@ -99,23 +102,23 @@ export function ProjectsPage() {
     <div class="projects">
       <div class="projects-inner">
         <header class="projects-head">
-          <h1>Projetos</h1>
+          <h1>{t('boards.projects.title')}</h1>
           <div class="projects-actions">
-            <button type="button" class="btn" onClick={() => openPicker(newSession)}>Adicionar pasta</button>
-            <button type="button" class="btn" onClick={openCreateWorkspaceModal}>Novo projeto</button>
+            <button type="button" class="btn" onClick={() => openPicker(newSession)}>{t('boards.projects.addFolder')}</button>
+            <button type="button" class="btn" onClick={openCreateWorkspaceModal}>{t('boards.projects.newProject')}</button>
           </div>
         </header>
         <section>
-          <h2>Projetos</h2>
-          <p>Um nome para um trabalho, com instruções, arquivos e memória próprios.</p>
+          <h2>{t('boards.projects.title')}</h2>
+          <p>{t('boards.projects.intro')}</p>
           {current.length > 0
             ? <ul class="projects-list">{current.map(row)}</ul>
-            : <p class="projects-note">Nenhum projeto ainda.</p>}
+            : <p class="projects-note">{t('boards.projects.none')}</p>}
         </section>
         {loose.length > 0 && (
           <section>
-            <h2>Sessões soltas</h2>
-            <p>Pastas com sessões, sem projeto em volta.</p>
+            <h2>{t('boards.projects.loose')}</h2>
+            <p>{t('boards.projects.looseIntro')}</p>
             <ul class="projects-list">
               {loose.map((p) => (
                 <Row key={p.path} name={baseName(p.path)} path={p.path} list={p.threads} onOpen={() => newSession(p.path)} />
@@ -125,11 +128,11 @@ export function ProjectsPage() {
         )}
         {archived.length > 0 && (
           <details>
-            <summary>Arquivados ({archived.length})</summary>
+            <summary>{t('boards.projects.archived', { n: archived.length })}</summary>
             <ul class="projects-list">{archived.map(row)}</ul>
           </details>
         )}
-        <p class="projects-note">As barras mostram os pedidos por dia nas últimas duas semanas.</p>
+        <p class="projects-note">{t('boards.projects.barsNote')}</p>
       </div>
     </div>
   );

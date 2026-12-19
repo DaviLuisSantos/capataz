@@ -1,4 +1,5 @@
 // Pure logic of the "Equipe" page: what each role of the team is set to and which edits a choice makes.
+import { t } from '../i18n';
 import type { ConfigField, MachineCapabilities } from '../types';
 import { fallbackOf, isLocked, isSameValue } from './logic';
 import { PROVIDERS, modelLabel, providerInUse, providerStatus } from './providers';
@@ -20,13 +21,16 @@ export interface TeamRow {
 export const TEAM_RULES = ['Budget.MonthlyMoneyUsd', 'MaxConcurrency', 'Critic.AutoRepairBlocking'] as const;
 
 const TIERS = ['trivial', 'simple', 'moderate', 'complex'] as const;
-const TITLES: Record<TeamRole, string> = { plan: 'Planejar', run: 'Executar', review: 'Revisar', repair: 'Reparar' };
+const TITLES: Record<TeamRole, string> = {
+  plan: t('settings.team.plan'), run: t('settings.team.run'), review: t('settings.team.review'), repair: t('settings.team.repair'),
+};
 const EFFORT_LABELS: Record<string, string> = {
-  auto: 'Automático', low: 'Baixo', medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo', custom: 'Personalizado',
+  auto: t('settings.team.effortAuto'), low: t('settings.team.effortLow'), medium: t('settings.team.effortMedium'),
+  high: t('settings.team.effortHigh'), xhigh: t('settings.team.effortXhigh'), max: t('settings.team.effortMax'),
+  custom: t('settings.team.effortCustom'),
 };
 const PLAN_EFFORTS = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
 const REPAIR_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const UNAVAILABLE = ' (indisponível)';
 
 const lower = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -64,6 +68,8 @@ function modelOf(ctx: TeamContext, id: ProviderId | null): string {
   const info = PROVIDERS.find((p) => p.id === id);
   return info?.modelPath ? modelLabel(read(ctx, info.modelPath)) : '';
 }
+
+const orUnavailable = (label: string, ok: boolean) => (ok ? label : t('settings.team.unavailable', { label }));
 
 function withModel(ctx: TeamContext, name: string, model?: string): string {
   const id = providerOfName(name);
@@ -111,7 +117,10 @@ function leadModelLabel(ctx: TeamContext, provider: string): string {
     case 'codex': return text(read(ctx, 'Lead.CodexModel'));
     case 'gemini': return text(read(ctx, 'Lead.GeminiModel'));
     case 'dsh': return text(read(ctx, 'Lead.DshModel'));
-    case 'openrouter': return modelLabel(read(ctx, 'OpenRouter.Models')).split(' e mais ')[0];
+    case 'openrouter': {
+      const models = read(ctx, 'OpenRouter.Models');
+      return modelLabel(Array.isArray(models) ? models.filter((m) => text(m)).slice(0, 1) : models);
+    }
     default: return '';
   }
 }
@@ -121,7 +130,7 @@ function planRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; res
   const isClaude = lower(provider) === 'claude';
   const model = tierState(ctx, 'Model');
   const choices: TeamChoice[] = [
-    { value: 'claude:auto', label: 'Claude · Automático' },
+    { value: 'claude:auto', label: `Claude · ${EFFORT_LABELS.auto}` },
     { value: 'claude:sonnet', label: 'Claude · Sonnet' },
     { value: 'claude:opus', label: 'Claude · Opus' },
   ];
@@ -130,15 +139,14 @@ function planRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; res
     choice = provider;
   } else if (model.state === 'custom') {
     choice = 'claude:custom';
-    choices.push({ value: 'claude:custom', label: 'Claude · Personalizado' });
+    choices.push({ value: 'claude:custom', label: `Claude · ${EFFORT_LABELS.custom}` });
   } else {
     choice = `claude:${model.value}`;
     if (!choices.some((c) => c.value === choice)) choices.push({ value: choice, label: `Claude · ${modelLabel(model.value)}` });
   }
   for (const n of providerNames(ctx, 'Lead.Provider', isClaude ? '' : provider)) {
     if (lower(n) === 'claude') continue;
-    const ok = available(ctx, n);
-    choices.push({ value: n, label: withModel(ctx, n, leadModelLabel(ctx, n)) + (ok ? '' : UNAVAILABLE) });
+    choices.push({ value: n, label: orUnavailable(withModel(ctx, n, leadModelLabel(ctx, n)), available(ctx, n)) });
   }
 
   let effort: string | null = null;
@@ -152,7 +160,7 @@ function planRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; res
   }
   const fb = text(read(ctx, 'Lead.Fallback'));
   return {
-    role: 'plan', title: TITLES.plan, description: 'Divide o pedido em tarefas.', advanced: 'orquestracao',
+    role: 'plan', title: TITLES.plan, description: t('settings.team.planDescription'), advanced: 'orquestracao',
     choice, choices, effort, efforts, reserve: fb ? withModel(ctx, fb, leadModelLabel(ctx, fb)) : null,
     locked: lockedAny(ctx, PLAN_PATHS), paths: PLAN_PATHS,
     choiceId: providerOfName(provider), reserveId: fb ? providerOfName(fb) : null,
@@ -220,7 +228,7 @@ function runRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; rese
   if (!choices.some((c) => lower(c.value) === lower(choice))) choices.push({ value: choice, label: withModel(ctx, choice) });
   const second = names[1];
   return {
-    role: 'run', title: TITLES.run, description: 'Faz cada tarefa numa worktree. As simples têm ordem própria.',
+    role: 'run', title: TITLES.run, description: t('settings.team.runDescription'),
     advanced: 'roteamento', choice, choices, effort: null, efforts: [],
     reserve: second ? withModel(ctx, second) : null, locked: lockedAny(ctx, RUN_PATHS), paths: RUN_PATHS,
     choiceId: providerOfName(choice), reserveId: second ? providerOfName(second) : null,
@@ -249,14 +257,14 @@ function criticModel(ctx: TeamContext, provider: string): string {
 function reviewRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; reserveId: ProviderId | null } {
   const enabled = read(ctx, 'Critic.Enabled') !== false;
   const provider = text(read(ctx, 'Critic.Provider'));
-  const choices: TeamChoice[] = [{ value: 'off', label: 'Não revisar' }];
+  const choices: TeamChoice[] = [{ value: 'off', label: t('settings.team.noReview') }];
   for (const n of providerNames(ctx, 'Critic.Provider', enabled ? provider : '')) {
-    choices.push({ value: n, label: withModel(ctx, n, criticModel(ctx, n)) + (available(ctx, n) ? '' : UNAVAILABLE) });
+    choices.push({ value: n, label: orUnavailable(withModel(ctx, n, criticModel(ctx, n)), available(ctx, n)) });
   }
   const fb = text(read(ctx, 'Critic.FallbackProvider'));
   const reserve = enabled && fb ? withModel(ctx, fb, criticModel(ctx, fb)) : null;
   return {
-    role: 'review', title: TITLES.review, description: 'Confere o diff antes de integrar.', advanced: 'orquestracao',
+    role: 'review', title: TITLES.review, description: t('settings.team.reviewDescription'), advanced: 'orquestracao',
     choice: enabled ? provider : 'off', choices, effort: null, efforts: [], reserve,
     locked: lockedAny(ctx, REVIEW_PATHS), paths: REVIEW_PATHS,
     choiceId: enabled ? providerOfName(provider) : null, reserveId: reserve && fb ? providerOfName(fb) : null,
@@ -279,7 +287,7 @@ const REPAIR_PATHS = [
 ];
 
 function repairRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; reserveId: ProviderId | null } {
-  const base = { role: 'repair' as const, title: TITLES.repair, description: 'Corrige o que a verificação reprovou.', advanced: 'reparo' as const };
+  const base = { role: 'repair' as const, title: TITLES.repair, description: t('settings.team.repairDescription'), advanced: 'reparo' as const };
   if (claudeOnly(ctx)) {
     const model = text(read(ctx, 'Repair.ClaudeRung1Model'));
     const effort = text(read(ctx, 'Repair.ClaudeRung1Effort'));
@@ -296,11 +304,11 @@ function repairRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; r
   }
   const worker = text(read(ctx, 'Repair.Rung1Worker'));
   const none = read(ctx, 'Repair.Rung1Attempts') === 0;
-  const choices: TeamChoice[] = [{ value: 'same', label: 'Quem executou' }];
-  if (none) choices.push({ value: 'none', label: 'Direto na reserva' });
+  const choices: TeamChoice[] = [{ value: 'same', label: t('settings.team.sameWorker') }];
+  if (none) choices.push({ value: 'none', label: t('settings.team.straightToReserve') });
   for (const n of providerNames(ctx, 'Repair.Rung1Worker', worker)) {
     if (lower(n) === 'claude') continue;
-    choices.push({ value: n, label: withModel(ctx, n) + (available(ctx, n) ? '' : UNAVAILABLE) });
+    choices.push({ value: n, label: orUnavailable(withModel(ctx, n), available(ctx, n)) });
   }
   const hasReserve = read(ctx, 'Repair.Rung2Attempts') !== 0;
   const choice = none ? 'none' : worker || 'same';
@@ -365,12 +373,12 @@ export function teamChanges(ctx: TeamContext): { count: number; edits: TeamEdit[
   return { count, edits };
 }
 
-/** What a provider does in the team: ['Planejar', 'reserva de Revisar']. */
+/** What a provider does in the team, in the interface language: ['Plan', 'backup for Review']. */
 export function rolesOf(ctx: TeamContext, id: ProviderId): string[] {
   const out: string[] = [];
   for (const r of internalRows(ctx)) {
     if (r.choiceId === id) out.push(r.title);
-    if (r.reserveId === id) out.push(`reserva de ${r.title}`);
+    if (r.reserveId === id) out.push(t('settings.team.reserveOf', { role: r.title }));
   }
   return out;
 }

@@ -41,8 +41,18 @@ Lead (quem planeja o job):
 Worker (quem executa o prompt na worktree): classe `IWorker` em `src/Capataz.Core/Workers/` e registro
 `AddSingleton<IWorker>` em `src/Capataz.Server/ServiceCollectionExtensions.Providers.cs`.
 
+## Como adicionar um texto ou um idioma
+
+1. Texto da web: chave `<área>.<arquivo>.<nome>` em `src/Capataz.Web/src/i18n/{pt,en}/<área>.ts`, lida com `t()` ou `tn()`.
+2. Texto da CLI ou do desktop: chave em `src/Capataz.Client/I18n/<área>.{pt,en}.json`, lida com `Texts.T` ou `Texts.Plural`.
+3. Variáveis são `{nome}`; plural são duas chaves, `.one` e `.other`; data e número na web usam `locale()`.
+4. Rótulo de configuração: português em `settings/meta/<arquivo>.ts`, inglês em `settings/meta/en/<arquivo>.ts`.
+5. Idioma novo na web: pasta `i18n/<id>/` e registro em `i18n/index.ts`.
+6. Idioma novo no .NET: `<área>.<id>.json` e o id em `Texts.Languages`. Passo a passo em `docs/i18n.md`.
+
 ## Armadilhas
 
+- Texto visível vai no catálogo, nos dois idiomas; nunca direto no código.
 - `src/Capataz.Server/wwwroot/*.{html,js,css}` e `src/Capataz.Web/index.html` usam LF (`.gitattributes`): não converta para CRLF.
 - Testes com data/hora: use UTC fixo (`UsageEnv.Utc(...)`), nunca o fuso da máquina.
 - Serviço registrado no container é parâmetro obrigatório de construtor (`ConstructorDependencyTests`); os testes constroem

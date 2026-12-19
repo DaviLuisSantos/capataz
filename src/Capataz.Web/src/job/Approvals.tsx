@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import { t } from '../i18n';
 import { announce, decideApproval } from '../store';
 import type { ApprovalRequested } from '../types';
 
@@ -12,7 +13,7 @@ function ApprovalCard({ jobId, ask }: { jobId: string; ask: ApprovalRequested })
     setErr('');
     try {
       await decideApproval(jobId, ask.approvalId, allow);
-      announce(allow ? 'Ação aprovada.' : 'Ação recusada.');
+      announce(allow ? t('job.approvals.approved') : t('job.approvals.denied'));
     } catch (e) {
       setErr((e as Error).message);
       setBusy(false);
@@ -20,16 +21,16 @@ function ApprovalCard({ jobId, ask }: { jobId: string; ask: ApprovalRequested })
   };
 
   return (
-    <div class="approval-card" role="group" aria-label={`Aprovar ${ask.tool} em ${ask.server}`}>
+    <div class="approval-card" role="group" aria-label={t('job.approvals.label', { tool: ask.tool, server: ask.server })}>
       <div class="approval-title">
-        O assistente quer usar <b class="mono">{ask.tool}</b>{ask.server && <> em <b class="mono">{ask.server}</b></>}
+        {t('job.approvals.wants')} <b class="mono">{ask.tool}</b>{ask.server && <> {t('job.approvals.on')} <b class="mono">{ask.server}</b></>}
       </div>
       <pre class="approval-input mono" tabIndex={0}>{ask.input}</pre>
       {err && <div class="warn-band" role="alert">{err}</div>}
       <div class="approval-actions">
-        <button type="button" class="btn btn-green btn-sm" disabled={busy} onClick={() => answer(true)}>Aprovar</button>
-        <button type="button" class="btn btn-danger btn-sm" disabled={busy} onClick={() => answer(false)}>Recusar</button>
-        <span class="muted">Vale só para esta ação. Sem resposta em 10 minutos, ela é recusada.</span>
+        <button type="button" class="btn btn-green btn-sm" disabled={busy} onClick={() => answer(true)}>{t('job.approvals.approve')}</button>
+        <button type="button" class="btn btn-danger btn-sm" disabled={busy} onClick={() => answer(false)}>{t('job.approvals.deny')}</button>
+        <span class="muted">{t('job.approvals.hint')}</span>
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using Capataz.Client.I18n;
 
 namespace Capataz.Desktop;
 
@@ -35,10 +36,10 @@ internal sealed class StatusPanel : Panel
         Visible = false,
     };
 
-    private readonly Button _retry = NewButton("Tentar agora");
-    private readonly Button _openLog = NewButton("Abrir server.log");
-    private readonly Button _chooseExe = NewButton("Escolher capataz.exe…");
-    private readonly Button _openBrowser = NewButton("Abrir no navegador");
+    private readonly Button _retry = NewButton(Texts.T("desktop.status.retry"));
+    private readonly Button _openLog = NewButton(Texts.T("desktop.status.openLog"));
+    private readonly Button _chooseExe = NewButton(Texts.T("desktop.status.chooseExe"));
+    private readonly Button _openBrowser = NewButton(Texts.T("desktop.status.openBrowser"));
 
     public event EventHandler? RetryClicked;
     public event EventHandler? OpenLogClicked;

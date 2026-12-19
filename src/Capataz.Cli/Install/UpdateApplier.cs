@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Capataz.Client;
+using Capataz.Client.I18n;
 
 namespace Capataz.Cli.Install;
 
@@ -58,7 +59,7 @@ public static class UpdateApplier
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            status.Set("failed", $"Falhou: {ex.Message}");
+            status.Set("failed", Texts.T("cli-reports.updateApplier.failed", ("error", ex.Message)));
             return Failed;
         }
     }
@@ -78,19 +79,19 @@ public static class UpdateApplier
             // Checked before anything is stopped: a rollback with nothing to go back to must leave the server running.
             if (r.Rollback && !installer.HasPrevious)
             {
-                status.Set("failed", "Não há versão anterior para voltar; nada foi alterado.");
+                status.Set("failed", Texts.T("cli-reports.updateApplier.noPrevious"));
                 return Failed;
             }
 
             if (!r.Rollback && package is null)
             {
-                status.Set("downloading", $"Procurando a release (canal {r.Channel})");
+                status.Set("downloading", Texts.T("cli-reports.updateApplier.searching", ("channel", r.Channel)));
                 var release = string.IsNullOrWhiteSpace(r.Version)
                     ? await feed.LatestAsync(r.Channel, ct).ConfigureAwait(false)
                     : await feed.ByVersionAsync(r.Version, ct).ConfigureAwait(false);
                 if (release is null)
                 {
-                    status.Set("failed", "Nenhuma release encontrada.");
+                    status.Set("failed", Texts.T("cli-reports.updateApplier.noRelease"));
                     return Failed;
                 }
                 var already = string.IsNullOrWhiteSpace(r.Version)
@@ -98,7 +99,7 @@ public static class UpdateApplier
                     : SemVersion.Compare(release.Version, currentVersion) == 0;
                 if (already && !r.Force)
                 {
-                    status.Set("done", $"Já atualizado: Capataz {currentVersion} (mais nova: {release.Version}).");
+                    status.Set("done", Texts.T("cli-reports.updateApplier.upToDate", ("current", currentVersion), ("latest", release.Version)));
                     return Done;
                 }
 
@@ -106,13 +107,13 @@ public static class UpdateApplier
                 var asset = release.Assets.FirstOrDefault(a => string.Equals(a.Rid, rid, StringComparison.OrdinalIgnoreCase));
                 if (asset is null)
                 {
-                    status.Set("failed", $"A release {release.Version} não traz pacote para {rid}.");
+                    status.Set("failed", Texts.T("cli-reports.updateApplier.noPackage", ("version", release.Version), ("rid", rid)));
                     return Failed;
                 }
                 downloadDir = Path.Combine(Path.GetTempPath(), "capataz-download-" + DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture));
                 Directory.CreateDirectory(downloadDir);
                 package = Path.Combine(downloadDir, asset.Name);
-                status.Set("downloading", $"Baixando {asset.Name}");
+                status.Set("downloading", Texts.T("cli-reports.updateApplier.downloading", ("name", asset.Name)));
                 await feed.DownloadAsync(asset, package, ct).ConfigureAwait(false);
                 newVersion = release.Version;
             }
@@ -124,7 +125,7 @@ public static class UpdateApplier
                 if (running > 0)
                 {
                     status.Set("cancelled",
-                        $"{running} job(s) em andamento; nada foi alterado. Rode de novo com --force para interromper (dá para retomar com capataz resume).");
+                        Texts.T("cli-reports.updateApplier.runningJobs", ("count", running)));
                     return Cancelled;
                 }
             }
@@ -133,7 +134,7 @@ public static class UpdateApplier
             var hadDesktop = desktops.Count > 0;
             if (hadDesktop)
             {
-                status.Set("stopping", "Fechando o capataz-desktop");
+                status.Set("stopping", Texts.T("cli-reports.updateApplier.closingDesktop"));
                 var desktopExe = Path.Combine(installDir, DesktopName);
                 if (File.Exists(desktopExe))
                     ServerBootstrap.StartDetached(desktopExe, ["--quit"], installDir);
@@ -141,7 +142,7 @@ public static class UpdateApplier
             }
             if (health is not null)
             {
-                status.Set("stopping", $"Parando o servidor (pid {health.Pid})");
+                status.Set("stopping", Texts.T("cli-reports.updateApplier.stoppingServer", ("pid", health.Pid)));
                 try { using var _ = await http.PostAsync(url + "/admin/stop", null, ct).ConfigureAwait(false); }
                 catch (HttpRequestException) { }
                 catch (TaskCanceledException) when (!ct.IsCancellationRequested) { }
@@ -149,7 +150,7 @@ public static class UpdateApplier
                     await WaitExitAsync(ProcessesById(pid), StopTimeout, ct).ConfigureAwait(false);
                 if (await TryHealthAsync(http, url, ct).ConfigureAwait(false) is not null)
                 {
-                    status.Set("failed", "O servidor não parou; nada foi alterado.");
+                    status.Set("failed", Texts.T("cli-reports.updateApplier.serverDidNotStop"));
                     return Failed;
                 }
             }
@@ -161,12 +162,12 @@ public static class UpdateApplier
             {
                 if (r.Rollback)
                 {
-                    status.Set("installing", "Voltando a versão anterior");
+                    status.Set("installing", Texts.T("cli-reports.updateApplier.rollingBack"));
                     result = installer.Rollback(r.DataDirectory);
                 }
                 else
                 {
-                    status.Set("installing", $"Instalando {Path.GetFileName(package)} em {installDir}");
+                    status.Set("installing", Texts.T("cli-reports.updateApplier.installing", ("package", Path.GetFileName(package)), ("dir", installDir)));
                     result = installer.Install(package!, from, r.DataDirectory, newVersion);
                 }
             }
@@ -175,22 +176,22 @@ public static class UpdateApplier
                 // The installer undoes its own swap; bring back what was running before the update stopped it.
                 if (wasRunning)
                     await StartAsync(http, url, installDir, hadDesktop, ct).ConfigureAwait(false);
-                status.Set("failed", $"Falhou ao instalar; a versão anterior continua: {ex.Message}");
+                status.Set("failed", Texts.T("cli-reports.updateApplier.installFailed", ("error", ex.Message)));
                 return Failed;
             }
             UserEnvironment.SetDisplayVersion(installDir, result.ToVersion);
 
-            status.Set("starting", hadDesktop ? "Abrindo o capataz-desktop (ele sobe o servidor)" : "Subindo capataz serve em segundo plano");
+            status.Set("starting", Texts.T(hadDesktop ? "cli-reports.updateApplier.openingDesktop" : "cli-reports.updateApplier.startingServer"));
             var started = await StartAsync(http, url, installDir, hadDesktop, ct).ConfigureAwait(false);
             if (started is ServerStartResult.LaunchFailed or ServerStartResult.TimedOut)
             {
-                status.Set("failed", $"O servidor não respondeu em {url}/health em {StartTimeout.TotalSeconds:0} s (instalado {result.ToVersion}; capataz update --rollback volta).");
+                status.Set("failed", Texts.T("cli-reports.updateApplier.noAnswer", ("url", url), ("seconds", $"{StartTimeout.TotalSeconds:0}"), ("version", result.ToVersion)));
                 return Failed;
             }
 
             installer.CleanupOld();
             var now = await TryHealthAsync(http, url, ct).ConfigureAwait(false);
-            status.Set("done", $"Capataz {now?.Version ?? result.ToVersion} rodando (pid {now?.Pid}) em {url}");
+            status.Set("done", Texts.T("cli-reports.updateApplier.running", ("version", now?.Version ?? result.ToVersion), ("pid", now?.Pid), ("url", url)));
             return Done;
         }
         finally

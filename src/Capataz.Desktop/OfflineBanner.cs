@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Capataz.Client.I18n;
 
 namespace Capataz.Desktop;
 
@@ -8,11 +9,11 @@ namespace Capataz.Desktop;
 /// </summary>
 internal sealed class OfflineBanner : Panel
 {
-    private const string RestartText = "Reiniciar servidor";
+    private static string RestartText => Texts.T("desktop.banner.restart");
 
     private readonly Label _message = new()
     {
-        Text = "Servidor fora do ar — reconectando…",
+        Text = OfflineText,
         Dock = DockStyle.Fill,
         TextAlign = ContentAlignment.MiddleLeft,
         Font = new Font("Segoe UI", 10f),
@@ -31,7 +32,7 @@ internal sealed class OfflineBanner : Panel
         UseVisualStyleBackColor = false,
     };
 
-    private const string OfflineText = "Servidor fora do ar — reconectando…";
+    private static string OfflineText => Texts.T("desktop.banner.offline");
 
     private bool _busy;
 
@@ -40,7 +41,7 @@ internal sealed class OfflineBanner : Panel
     /// <summary>Message of the strip; null goes back to the "server down" text.</summary>
     public void SetMessage(string? text) => _message.Text = text ?? OfflineText;
 
-    /// <summary>While true the button is disabled and reads "Reiniciando…".</summary>
+    /// <summary>While true the button is disabled and reads that it is restarting.</summary>
     [Browsable(false)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Busy
@@ -50,7 +51,7 @@ internal sealed class OfflineBanner : Panel
         {
             _busy = value;
             _restart.Enabled = !value;
-            _restart.Text = value ? "Reiniciando…" : RestartText;
+            _restart.Text = value ? Texts.T("desktop.banner.restarting") : RestartText;
         }
     }
 

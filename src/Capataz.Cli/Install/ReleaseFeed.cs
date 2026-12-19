@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Capataz.Client.I18n;
 
 namespace Capataz.Cli.Install;
 
@@ -31,7 +32,7 @@ public sealed class ReleaseFeed(HttpClient http, string gitHubRepo = ReleaseFeed
     public async Task DownloadAsync(ReleaseAsset asset, string destinationFile, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(asset.DownloadUrl))
-            throw new InvalidOperationException($"O asset {asset.Name} não tem URL de download.");
+            throw new InvalidOperationException(Texts.T("cli-reports.releaseFeed.noUrl", ("name", asset.Name)));
         string actual;
         using (var resp = await http.GetAsync(asset.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct))
         {
@@ -48,7 +49,7 @@ public sealed class ReleaseFeed(HttpClient http, string gitHubRepo = ReleaseFeed
         {
             try { File.Delete(destinationFile); } catch (IOException) { }
             throw new InvalidDataException(
-                $"sha256 de {asset.Name} não confere (esperado {asset.Sha256}, obtido {actual}); arquivo apagado.");
+                Texts.T("cli-reports.releaseFeed.hashMismatch", ("name", asset.Name), ("expected", asset.Sha256), ("actual", actual)));
         }
     }
 
@@ -76,7 +77,7 @@ public sealed class ReleaseFeed(HttpClient http, string gitHubRepo = ReleaseFeed
     {
         if (!c.Urls.TryGetValue("release.json", out var manifestUrl))
             throw new InvalidOperationException(
-                $"A release {c.Tag} não tem release.json (sem o hash não é seguro instalar). Use uma release mais nova.");
+                Texts.T("cli-reports.releaseFeed.noManifest", ("tag", c.Tag)));
         using var resp = await http.GetAsync(manifestUrl, ct);
         resp.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));

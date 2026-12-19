@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Capataz.Client.I18n;
 using Capataz.Core.Persistence;
 
 namespace Capataz.Cli.Install;
@@ -42,7 +43,7 @@ public sealed class PackageInstaller(string installDir)
         {
             Extract(packageFile, staging);
             var root = FindPackageRoot(staging)
-                ?? throw new InvalidDataException($"O pacote não contém {ExeName}: {Path.GetFileName(packageFile)}");
+                ?? throw new InvalidDataException(Texts.T("cli-reports.packageInstaller.noExecutable", ("exe", ExeName), ("file", Path.GetFileName(packageFile))));
             var toVersion = !string.IsNullOrWhiteSpace(newVersion) ? newVersion : VersionFromName(packageFile) ?? "unknown";
 
             Directory.CreateDirectory(InstallDir);
@@ -107,7 +108,7 @@ public sealed class PackageInstaller(string installDir)
         var previous = Path.Combine(InstallDir, PreviousFolder);
         var versionPath = Path.Combine(previous, VersionFile);
         if (!File.Exists(versionPath))
-            throw new InvalidOperationException("Não há versão anterior para voltar.");
+            throw new InvalidOperationException(Texts.T("cli-reports.packageInstaller.noPrevious"));
         var toVersion = File.ReadAllText(versionPath).Trim();
         var fromVersion = ReadStateVersion(dataDirectory) ?? "unknown";
 
@@ -200,7 +201,7 @@ public sealed class PackageInstaller(string installDir)
         var full = Path.GetFullPath(Path.Combine(staging, entryName));
         var prefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(staging)) + Path.DirectorySeparatorChar;
         if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException($"Caminho fora do pacote: {entryName}");
+            throw new InvalidDataException(Texts.T("cli-reports.packageInstaller.outsidePackage", ("entry", entryName)));
         return full;
     }
 
@@ -239,7 +240,7 @@ public sealed class PackageInstaller(string installDir)
             }
             else if (entry.EntryType is not (TarEntryType.ExtendedAttributes or TarEntryType.GlobalExtendedAttributes))
             {
-                throw new InvalidDataException($"Entrada não suportada no pacote: {entry.Name}");
+                throw new InvalidDataException(Texts.T("cli-reports.packageInstaller.unsupportedEntry", ("entry", entry.Name)));
             }
         }
     }

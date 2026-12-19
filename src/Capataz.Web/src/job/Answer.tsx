@@ -1,6 +1,7 @@
 import { createContext, type ComponentChildren } from 'preact';
 import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { docName, docs, isDirty, openDoc } from '../docState';
+import { t } from '../i18n';
 import { enhanceMarkdown, markdownHtml } from '../markdown';
 import { isDocument, suggestTitle } from '../messageDocs';
 import { openPanel } from '../panel';
@@ -26,13 +27,13 @@ export function MarkdownBody({ text }: { text: string }) {
 
   useEffect(() => {
     if (!ref.current) return;
-    enhanceMarkdown(ref.current, () => announce('Código copiado'));
+    enhanceMarkdown(ref.current, () => announce(t('job.shared.codeCopied')));
     ref.current.querySelectorAll<HTMLElement>('code').forEach((code) => {
       if (code.closest('pre, a') || !fileRefPath(code.textContent ?? '')) return;
       code.classList.add('file-ref');
       code.setAttribute('role', 'button');
       code.tabIndex = 0;
-      code.title = 'Abrir no diff ou copiar o caminho';
+      code.title = t('job.answer.fileRefTitle');
     });
   }, [html]);
 
@@ -47,19 +48,19 @@ export function MarkdownBody({ text }: { text: string }) {
       await navigator.clipboard.writeText(path);
       code.classList.add('copied');
       setTimeout(() => code.classList.remove('copied'), 1600);
-      announce('Caminho copiado');
+      announce(t('job.answer.pathCopied'));
     } catch {
-      announce('Não consegui copiar o caminho');
+      announce(t('job.answer.pathCopyFailed'));
     }
   };
 
   return (
-    <div ref={ref} class="answer md" tabIndex={0} aria-label="Resposta" dangerouslySetInnerHTML={{ __html: html }}
+    <div ref={ref} class="answer md" tabIndex={0} aria-label={t('job.answer.label')} dangerouslySetInnerHTML={{ __html: html }}
       onClick={follow} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') void follow(e); }} />
   );
 }
 
-export function CopyButton({ text, label = 'Copiar', spoken = 'Resposta copiada' }: { text: string; label?: string; spoken?: string }) {
+export function CopyButton({ text, label = t('job.answer.copy'), spoken = t('job.answer.copiedSpoken') }: { text: string; label?: string; spoken?: string }) {
   const [copied, setCopied] = useState<'ok' | 'bad' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -81,9 +82,9 @@ export function CopyButton({ text, label = 'Copiar', spoken = 'Resposta copiada'
     <>
       <button type="button" class={`act-btn${copied === 'ok' ? ' copied' : ''}`} onClick={copy}>
         <Icon name={copied === 'ok' ? 'check' : 'copy'} size={13} />
-        <span>{copied === 'ok' ? 'Copiado' : label}</span>
+        <span>{copied === 'ok' ? t('job.answer.copied') : label}</span>
       </button>
-      {copied === 'bad' && <span class="msg-res t-bad" role="alert">Não consegui copiar; selecione o texto.</span>}
+      {copied === 'bad' && <span class="msg-res t-bad" role="alert">{t('job.answer.copyFailed')}</span>}
     </>
   );
 }
@@ -101,7 +102,7 @@ function paneKeyOf(el: Element): string | null {
 function OpenDocButton({ text }: { text: string }) {
   const open = (e: Event) => {
     const k = paneKeyOf(e.currentTarget as Element);
-    if (!k) { announce('Não encontrei a sessão desta resposta.'); return; }
+    if (!k) { announce(t('job.answer.noSession')); return; }
     const cur = docs.value[k];
     const go = () => {
       // The same answer already open keeps what was done to it.
@@ -109,12 +110,12 @@ function OpenDocButton({ text }: { text: string }) {
       openPanel(k, { tab: 'doc' });
     };
     if (isDirty(cur) && cur?.base !== text) {
-      dialog.value = { text: `Trocar o documento aberto? As edições não salvas de ${cur?.name} se perdem.`, okLabel: 'Trocar', danger: true, onOk: go };
+      dialog.value = { text: t('job.answer.replaceDoc', { name: String(cur?.name) }), okLabel: t('job.answer.replace'), danger: true, onOk: go };
     } else go();
   };
   return (
-    <button type="button" class="act-btn" onClick={open} title="Ler e editar esta resposta ao lado da conversa">
-      <Icon name="eye" size={13} /> <span>Abrir documento</span>
+    <button type="button" class="act-btn" onClick={open} title={t('job.answer.openDocTitle')}>
+      <Icon name="eye" size={13} /> <span>{t('job.answer.openDoc')}</span>
     </button>
   );
 }

@@ -175,7 +175,7 @@ public sealed class GoldenTests : IDisposable
         Assert.Equal(paired[0].GetProperty("set").GetString(), paired[1].GetProperty("set").GetString());
         Assert.Equal(["g01", "g02"], paired.Select(p => p.GetProperty("task").GetString()));
         Assert.All(paired, p => Assert.Equal(GoldenService.Arm, p.GetProperty("arm").GetString()));
-        Assert.Contains("2 jobs criados", stdout.ToString());
+        Assert.Contains("2 jobs created", stdout.ToString());
     }
 
     [Fact]
@@ -206,9 +206,9 @@ public sealed class GoldenTests : IDisposable
         server.Routes["GET golden/report"] = _ => FakeCapatazHandler.Json(report);
 
         Assert.Equal(1, await runner.RunAsync(["golden", "report"], default));
-        Assert.Contains("ALERTA", stderr.ToString());
-        Assert.Contains("caiu 50 pts", stdout.ToString());
-        Assert.Contains("g2: ok -> falha (regressed)", stdout.ToString());
+        Assert.Contains("ALERT:", stderr.ToString());
+        Assert.Contains("fell 50 pts", stdout.ToString());
+        Assert.Contains("g2: ok -> fail (regressed)", stdout.ToString());
 
         server.Routes["GET golden/report"] = _ => FakeCapatazHandler.Json(GoldenService.Build(
             [C("golden-a", "g1", true), C("golden-b", "g1", true)], 10));
@@ -298,6 +298,6 @@ public sealed class GoldenTests : IDisposable
         Assert.Equal("regressed", Assert.Single(second.Tasks).Change);
 
         Assert.Equal(1, await runner.RunAsync(["golden", "report"], default));
-        Assert.Contains("ALERTA", stderr.ToString());
+        Assert.Contains("ALERT:", stderr.ToString());
     }
 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Capataz.Client.I18n;
 using Capataz.Core.Events;
 
 namespace Capataz.Cli;
@@ -49,185 +50,200 @@ public sealed class EventRenderer(TextWriter output)
         switch (type)
         {
             case EventTypes.TaskCreated:
-                return $"task created on {Str(p, "worker")}"
+                return Event("taskCreated", ("worker", Str(p, "worker")))
                     + (Str(p, "title") is { Length: > 0 } taskTitle ? $": {taskTitle.ReplaceLineEndings(" ")}" : "");
             case EventTypes.WorktreeCreated:
-                return $"worktree ready on {Str(p, "branch")}"
-                    + (Count(p, "mergedBranches") > 0 ? $" (merged {string.Join(", ", Strings(p, "mergedBranches"))})" : "");
+                return Event("worktreeReady", ("branch", Str(p, "branch")))
+                    + (Count(p, "mergedBranches") > 0 ? " " + Event("mergedBranches", ("branches", string.Join(", ", Strings(p, "mergedBranches")))) : "");
             case EventTypes.WorktreeSetup:
                 return Bool(p, "succeeded")
-                    ? $"worktree setup done ({Count(p, "copiedFiles")} file(s) copied{(Count(p, "directories") > 0 ? $", {Count(p, "directories")} dir(s) cloned/copied" : "")}, {Duration(Long(p, "durationMs"))})"
-                    : $"worktree setup failed: {Str(p, "error").ReplaceLineEndings(" ")}";
+                    ? Event("setupDone", ("files", Count(p, "copiedFiles")),
+                        ("directories", Count(p, "directories") > 0 ? Event("setupDirectories", ("dirs", Count(p, "directories"))) : ""),
+                        ("duration", Duration(Long(p, "durationMs"))))
+                    : Event("setupFailed", ("error", Str(p, "error").ReplaceLineEndings(" ")));
             case EventTypes.DependenciesSynced:
                 return Bool(p, "succeeded")
-                    ? $"dependencies synced in {Str(p, "directory")} ({Str(p, "command")})"
-                    : $"dependency sync failed in {Str(p, "directory")} (exit {Int(p, "exitCode")}{(Bool(p, "timedOut") ? ", timed out" : "")})";
+                    ? Event("dependenciesSynced", ("directory", Str(p, "directory")), ("command", Str(p, "command")))
+                    : Event("dependenciesFailed", ("directory", Str(p, "directory")), ("code", Int(p, "exitCode")), ("timedOut", TimedOut(p)));
             case EventTypes.TestsGuarded:
                 return Count(p, "findings") > 0
-                    ? $"test guard: {string.Join("; ", Strings(p, "findings"))}"
-                    : $"test guard: restored {string.Join(", ", Strings(p, "restored"))}";
+                    ? Event("testGuard", ("findings", string.Join("; ", Strings(p, "findings"))))
+                    : Event("testGuardRestored", ("files", string.Join(", ", Strings(p, "restored"))));
             case JobEventTypes.JobCreated:
-                return $"job created (base {Str(p, "baseRef")})"
+                return Event("jobCreated", ("base", Str(p, "baseRef")))
                     + (Decision(p) is { } decision ? $"\n{decision}" : "");
             case JobEventTypes.PlanRequested:
-                return $"lead: planning (attempt {Int(p, "attempt")})";
+                return Event("planRequested", ("attempt", Int(p, "attempt")));
             case JobEventTypes.PlanCreated:
                 return DescribePlan(p);
             case JobEventTypes.PlanRejected:
-                return $"plan rejected: {Str(p, "reason")}";
+                return Event("planRejected", ("reason", Str(p, "reason")));
             case JobEventTypes.PlanEarlyDispatched:
-                return $"started {(p.ValueKind == JsonValueKind.Object && p.TryGetProperty("subtask", out var early) ? Str(early, "id") : "")} early, {Long(p, "elapsedMs")} ms into the plan";
+                return Event("planEarlyDispatched",
+                    ("id", p.ValueKind == JsonValueKind.Object && p.TryGetProperty("subtask", out var early) ? Str(early, "id") : ""),
+                    ("ms", Long(p, "elapsedMs")));
             case JobEventTypes.PlanEarlyDiscarded:
-                return $"discarded early subtask {Str(p, "subtaskId")} ({Str(p, "reason")})";
+                return Event("planEarlyDiscarded", ("id", Str(p, "subtaskId")), ("reason", Str(p, "reason")));
             case JobEventTypes.PlanReplan:
-                return $"lead ran out of turns (attempt {Int(p, "attempt")}); asking for the plan without more exploration";
+                return Event("planReplan", ("attempt", Int(p, "attempt")));
             case JobEventTypes.SubtaskScheduled:
-                return $"scheduled on {Str(p, "worker")}";
+                return Event("scheduled", ("worker", Str(p, "worker")));
             case JobEventTypes.SubtaskSkipped:
-                return $"skipped: {Str(p, "reason")}";
+                return Event("skipped", ("reason", Str(p, "reason")));
             case EventTypes.WorkerStarted:
-                return $"{Str(p, "worker")} started";
+                return Event("workerStarted", ("worker", Str(p, "worker")));
             case EventTypes.WorkerFinished:
-                return $"worker finished (exit {Int(p, "exitCode")}{Cost(p, "estimatedCostUsd")}, {Duration(Long(p, "durationMs"))}"
-                    + (Bool(p, "timedOut") ? ", timed out" : "")
-                    + (Bool(p, "stepLimitHit") ? ", step limit" : "")
-                    + QuotaMove(p) + ")";
+                return Event("workerFinished", ("code", Int(p, "exitCode")), ("cost", Cost(p, "estimatedCostUsd")),
+                    ("duration", Duration(Long(p, "durationMs"))),
+                    ("extra", TimedOut(p) + (Bool(p, "stepLimitHit") ? Event("stepLimit") : "") + QuotaMove(p)));
             case EventTypes.ChangesCommitted:
-                return $"{Count(p, "files")} file(s) changed";
+                return Event("filesChanged", ("n", Count(p, "files")));
             case EventTypes.VerifyStarted:
-                return "verifying";
+                return Event("verifying");
             case EventTypes.VerifyFinished:
-                return Bool(p, "passed") ? "tests passed" : $"tests failed (exit {Int(p, "exitCode")}{(Bool(p, "timedOut") ? ", timed out" : "")})";
+                return Bool(p, "passed") ? Event("testsPassed") : Event("testsFailed", ("code", Int(p, "exitCode")), ("timedOut", TimedOut(p)));
             case EventTypes.TaskCompleted:
-                return (Bool(p, "approved") ? "done: approved" : "done: rejected")
-                    + (Str(p, "partial") is { Length: > 0 } left ? $" (partial: {left.ReplaceLineEndings(" ")})" : "");
+                return Event(Bool(p, "approved") ? "doneApproved" : "doneRejected")
+                    + (Str(p, "partial") is { Length: > 0 } left ? " " + Event("partial", ("left", left.ReplaceLineEndings(" "))) : "");
             case EventTypes.TaskFailed:
-                return $"failed: {Str(p, "reason")}";
+                return Event("failed", ("reason", Str(p, "reason")));
             case EventTypes.TaskCancelled:
-                return $"cancelled: {Str(p, "reason")}";
+                return Event("cancelled", ("reason", Str(p, "reason")));
             case EventTypes.TrajectoryEscalated:
-                return $"escalating early: {Str(p, "reason")}";
+                return Event("escalatingEarly", ("reason", Str(p, "reason")));
             case JobEventTypes.IntegrationStarted:
-                return $"integrating {Count(p, "branches")} branch(es) into {Str(p, "branch")}";
+                return Event("integrationStarted", ("n", Count(p, "branches")), ("branch", Str(p, "branch")));
             case JobEventTypes.IntegrationMerged:
-                return $"integration merged ({Short(Str(p, "commit"))})";
+                return Event("integrationMerged", ("commit", Short(Str(p, "commit"))));
             case JobEventTypes.IntegrationConflict:
-                return $"integration conflict in: {string.Join(", ", Strings(p, "conflictFiles"))}";
+                return Event("integrationConflict", ("files", string.Join(", ", Strings(p, "conflictFiles"))));
             case JobEventTypes.JobVerifyStarted:
-                return $"verifying integration: {Str(p, "command")}";
+                return Event("jobVerifyStarted", ("command", Str(p, "command")));
             case JobEventTypes.JobVerifyFinished:
-                return Bool(p, "passed") ? "integration tests passed" : $"integration tests failed (exit {Int(p, "exitCode")})";
+                return Bool(p, "passed") ? Event("integrationTestsPassed") : Event("integrationTestsFailed", ("code", Int(p, "exitCode")));
             case JobEventTypes.RepairStarted:
-                return $"repair rung {Int(p, "rung")} attempt {Int(p, "attempt")} on {Str(p, "target")} with {Str(p, "worker")} ({Str(p, "trigger")})";
+                return Event("repairStarted", ("rung", Int(p, "rung")), ("attempt", Int(p, "attempt")), ("target", Str(p, "target")),
+                    ("worker", Str(p, "worker")), ("trigger", Str(p, "trigger")));
             case JobEventTypes.RepairFinished:
-                return $"repair rung {Int(p, "rung")} {(Bool(p, "succeeded") ? "succeeded" : "failed")}{Cost(p, "costUsd")}"
+                return Event(Bool(p, "succeeded") ? "repairSucceeded" : "repairFailed", ("rung", Int(p, "rung")), ("cost", Cost(p, "costUsd")))
                     + (!Bool(p, "succeeded") && Str(p, "reason") is { Length: > 0 } repairWhy ? $": {Clip(repairWhy)}" : "");
             case JobEventTypes.EscalationStarted:
-                return $"escalating {Str(p, "target")} from rung {Int(p, "fromRung")} to rung {Int(p, "toRung")} ({Str(p, "worker")})";
+                return Event("escalationStarted", ("target", Str(p, "target")), ("from", Int(p, "fromRung")), ("to", Int(p, "toRung")),
+                    ("worker", Str(p, "worker")));
             case JobEventTypes.BudgetWarning:
-                return $"budget warning ({Str(p, "kind")}): {Dec(p, "used")} of {Dec(p, "limit")} ({Frac(p)}%)";
+                return Event("budgetWarning", ("kind", Str(p, "kind")), ("used", Dec(p, "used")), ("limit", Dec(p, "limit")), ("percent", Frac(p)));
             case JobEventTypes.BudgetBlocked:
-                return $"budget blocked ({Str(p, "kind")}): {Str(p, "action")}"
+                return Event("budgetBlocked", ("kind", Str(p, "kind")), ("action", Str(p, "action")))
                     + (Str(p, "fromWorker") is { Length: > 0 } source ? $" {source} -> {Str(p, "toWorker")}" : "");
             case JobEventTypes.RaceStarted:
-                return $"race started: {string.Join(", ", Items(p, "contestants").Select(c => $"{Str(c, "worker")} ({Str(c, "family")})"))}";
+                return Event("raceStarted",
+                    ("contestants", string.Join(", ", Items(p, "contestants").Select(c => $"{Str(c, "worker")} ({Str(c, "family")})"))));
             case JobEventTypes.DuelRecorded:
-                return $"duel: {Str(p, "winner")} beat {Str(p, "loser")}";
+                return Event("duel", ("winner", Str(p, "winner")), ("loser", Str(p, "loser")));
             case JobEventTypes.RaceFinished:
                 return (Str(p, "winner") is { Length: > 0 } winner
-                    ? $"race finished: winner {winner}"
-                    : "race finished: no winner")
+                    ? Event("raceWinner", ("winner", winner))
+                    : Event("raceNoWinner"))
                     + (Str(p, "reason") is { Length: > 0 } why ? $" ({why})" : "")
-                    + (Str(p, "layer") is { Length: > 0 } layer ? $" [layer: {layer}]" : "");
+                    + (Str(p, "layer") is { Length: > 0 } layer ? " " + Event("raceLayer", ("layer", layer)) : "");
             case JobEventTypes.ScoutFinished:
-                var scoutRole = Str(p, "subtaskId") == Capataz.Core.Jobs.Scout.ExplorerSubtaskId ? "explorer" : "scout";
+                var scoutRole = Event(Str(p, "subtaskId") == Capataz.Core.Jobs.Scout.ExplorerSubtaskId ? "explorerRole" : "scoutRole");
                 return Bool(p, "ok")
-                    ? $"{scoutRole} {Str(p, "worker")}: {Int(p, "files")} file(s){Cost(p, "costUsd")}, {Duration(Long(p, "durationMs"))}"
-                    : $"{scoutRole} {Str(p, "worker")} failed{(Str(p, "reason") is { Length: > 0 } scoutWhy ? $": {scoutWhy.ReplaceLineEndings(" ")}" : "")}";
+                    ? Event("scoutDone", ("role", scoutRole), ("worker", Str(p, "worker")), ("files", Int(p, "files")),
+                        ("cost", Cost(p, "costUsd")), ("duration", Duration(Long(p, "durationMs"))))
+                    : Event("scoutFailed", ("role", scoutRole), ("worker", Str(p, "worker")))
+                        + (Str(p, "reason") is { Length: > 0 } scoutWhy ? $": {scoutWhy.ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.WaveReviewed:
-                return $"wave review{(Str(p, "critic") is { Length: > 0 } waveCritic ? $" ({waveCritic})" : "")}: {Int(p, "blocking")} blocking"
-                    + (Bool(p, "repaired") ? ", repaired" : "")
+                return Event("waveReview", ("critic", Str(p, "critic") is { Length: > 0 } waveCritic ? $" ({waveCritic})" : ""),
+                        ("blocking", Int(p, "blocking")))
+                    + (Bool(p, "repaired") ? Event("repaired") : "")
                     + (Str(p, "reason") is { Length: > 0 } waveWhy ? $" - {waveWhy.ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.WaveVerified:
-                return $"wave {Int(p, "wave")} check [{string.Join(", ", Strings(p, "subtasks"))}]: "
-                    + (Str(p, "skipped") is { Length: > 0 } waveSkipped
-                        ? $"skipped ({waveSkipped.ReplaceLineEndings(" ")})"
-                        : Bool(p, "passed") ? "passed" : Bool(p, "timedOut") ? "timed out" : $"failed (exit {Int(p, "exitCode")})");
+                return Event("waveCheck", ("wave", Int(p, "wave")), ("subtasks", string.Join(", ", Strings(p, "subtasks"))),
+                    ("result", Str(p, "skipped") is { Length: > 0 } waveSkipped
+                        ? Event("waveSkipped", ("reason", waveSkipped.ReplaceLineEndings(" ")))
+                        : Bool(p, "passed") ? Event("wavePassed")
+                        : Bool(p, "timedOut") ? Event("waveTimedOut")
+                        : Event("waveFailed", ("code", Int(p, "exitCode")))));
             case JobEventTypes.JobRepro:
-                return $"repro check: {Str(p, "outcome")}"
+                return Event("repro", ("outcome", Str(p, "outcome")))
                     + (Str(p, "message") is { Length: > 0 } msg ? $" - {msg.ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.JobAccepted:
-                return "job accepted: preparing";
+                return Event("jobAccepted");
             case JobEventTypes.JobDeferred:
                 return Str(p, "reason") switch
                 {
-                    "busy" => "job deferred: waiting for the running work to finish",
-                    "no_idle_quota" => "job deferred: waiting for idle quota",
-                    var other => $"job deferred ({other})",
+                    "busy" => Event("deferredBusy"),
+                    "no_idle_quota" => Event("deferredQuota"),
+                    var other => Event("deferredOther", ("reason", other)),
                 };
             case JobEventTypes.JobAdmitted:
-                return $"job admitted after {Duration(Long(p, "waitedSeconds") * 1000)} ({Str(p, "reason")})";
+                return Event("jobAdmitted", ("duration", Duration(Long(p, "waitedSeconds") * 1000)), ("reason", Str(p, "reason")));
             case JobEventTypes.JobEscalated:
-                return $"job escalated to {Str(p, "newJobId")}: {Str(p, "reason")}";
+                return Event("jobEscalated", ("id", Str(p, "newJobId")), ("reason", Str(p, "reason")));
             case JobEventTypes.JobResumed:
-                return $"job resumed (kept {Count(p, "reusedSubtasks")} subtask(s))";
+                return Event("jobResumed", ("n", Count(p, "reusedSubtasks")));
             case JobEventTypes.JobSyncStarted:
-                return "syncing with the base";
+                return Event("syncStarted");
             case JobEventTypes.JobSynced:
-                return $"synced with {Str(p, "baseRef")} ({Short(Str(p, "integrationCommit"))})"
-                    + (Bool(p, "repaired") ? ", repaired" : "")
-                    + (Bool(p, "verified") ? ", verified" : "")
+                return Event("synced", ("base", Str(p, "baseRef")), ("commit", Short(Str(p, "integrationCommit"))))
+                    + (Bool(p, "repaired") ? Event("repaired") : "")
+                    + (Bool(p, "verified") ? Event("verified") : "")
                     + (Str(p, "reason") is { Length: > 0 } syncReason ? $" - {syncReason.ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.JobAutoMerge:
-                return $"auto merge: {Str(p, "status")}"
+                return Event("autoMerge", ("status", Str(p, "status")))
                     + (Str(p, "branch") is { Length: > 0 } mergeBranch ? $" ({mergeBranch})" : "")
                     + (Str(p, "message") is { Length: > 0 } mergeMsg ? $" - {mergeMsg.ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.JobMerged:
-                return $"merged{(Str(p, "commit") is { Length: > 0 } mergedCommit ? $" ({Short(mergedCommit)})" : "")}"
-                    + (Str(p, "source") is { Length: > 0 } mergedBy ? $" via {mergedBy}" : "");
+                return Event("merged")
+                    + (Str(p, "commit") is { Length: > 0 } mergedCommit ? $" ({Short(mergedCommit)})" : "")
+                    + (Str(p, "source") is { Length: > 0 } mergedBy ? " " + Event("mergedVia", ("source", mergedBy)) : "");
             case JobEventTypes.JobDiscarded:
                 return Count(p, "deleted") == 0
-                    ? "discarded: nothing to delete"
-                    : $"discarded: {string.Join(", ", Strings(p, "deleted"))}";
+                    ? Event("discardedNothing")
+                    : Event("discarded", ("branches", string.Join(", ", Strings(p, "deleted"))));
             case JobEventTypes.JobReviewed:
-                return $"reviewed: {Str(p, "verdict")}{(Str(p, "note") is { Length: > 0 } reviewNote ? $" - {reviewNote.ReplaceLineEndings(" ")}" : "")}";
+                return Event("reviewed", ("verdict", Str(p, "verdict")))
+                    + (Str(p, "note") is { Length: > 0 } reviewNote ? $" - {reviewNote.ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.AdvisorAnswered:
-                return $"advisor asked by {Str(p, "subtaskId")}: " + (Str(p, "answer") is { Length: > 0 } ? "answered" : $"no answer - {Str(p, "error")}");
+                return Str(p, "answer") is { Length: > 0 }
+                    ? Event("advisorAnswered", ("id", Str(p, "subtaskId")))
+                    : Event("advisorNoAnswer", ("id", Str(p, "subtaskId")), ("error", Str(p, "error")));
             case JobEventTypes.ApprovalRequested:
-                return $"waiting for your approval in the Web UI: {Str(p, "server")} / {Str(p, "tool")}";
+                return Event("approvalRequested", ("server", Str(p, "server")), ("tool", Str(p, "tool")));
             case JobEventTypes.ApprovalDecided:
-                return $"{(Bool(p, "allowed") ? "approved" : "refused")}: {Str(p, "server")} / {Str(p, "tool")}";
+                return Event(Bool(p, "allowed") ? "approved" : "refused", ("server", Str(p, "server")), ("tool", Str(p, "tool")));
             case JobEventTypes.McpSkipped:
-                return $"MCP servers not given to {Str(p, "worker")}: {string.Join(", ", Strings(p, "servers"))}";
+                return Event("mcpSkipped", ("worker", Str(p, "worker")), ("servers", string.Join(", ", Strings(p, "servers"))));
             case JobEventTypes.SubtaskSteered:
-                return $"correction sent to {Str(p, "subtaskId")}" + (Str(p, "method") switch
+                return Event("steered", ("id", Str(p, "subtaskId"))) + (Str(p, "method") switch
                 {
-                    "turn_interrupt" => " (turn interrupted)",
-                    "session_cancel" => " (prompt cancelled)",
-                    "restart" => " (worker restarted)",
+                    "turn_interrupt" => " " + Event("turnInterrupted"),
+                    "session_cancel" => " " + Event("promptCancelled"),
+                    "restart" => " " + Event("workerRestarted"),
                     { Length: > 0 } other => $" ({other})",
                     _ => "",
                 }) + (Str(p, "text") is { Length: > 0 } steerText ? $": {Clip(steerText.ReplaceLineEndings(" "))}" : "");
             case JobEventTypes.SubtaskClaimed:
-                return $"subtask claimed by {Str(p, "worker")}";
+                return Event("subtaskClaimed", ("worker", Str(p, "worker")));
             case JobEventTypes.SubtaskProgress:
-                return $"subtask progress: {Str(p, "message")}";
+                return Event("subtaskProgress", ("message", Str(p, "message")));
             case JobEventTypes.SubtaskCompleted:
-                return $"subtask completed: {Str(p, "summary")}";
+                return Event("subtaskCompleted", ("summary", Str(p, "summary")));
             case JobEventTypes.SubtaskFailed:
-                return $"subtask failed: {Str(p, "reason")}";
+                return Event("subtaskFailed", ("reason", Str(p, "reason")));
             case JobEventTypes.PlanApproved:
                 return DescribeApproval(p);
             case JobEventTypes.CriticStarted:
-                return $"critic reviewing with {Str(p, "provider")}{(Str(p, "model") is { Length: > 0 } cm ? $" ({cm})" : "")}";
+                return Event("criticStarted", ("provider", Str(p, "provider"))) + (Str(p, "model") is { Length: > 0 } cm ? $" ({cm})" : "");
             case JobEventTypes.CriticFinished:
                 return DescribeCritic(p);
             case JobEventTypes.JobCompleted:
-                return Bool(p, "planOnly") ? "plan ready" : "job completed";
+                return Event(Bool(p, "planOnly") ? "planReady" : "jobCompleted");
             case JobEventTypes.JobFailed:
-                return $"job failed: {Str(p, "reason")}";
+                return Event("jobFailed", ("reason", Str(p, "reason")));
             case JobEventTypes.JobCancelled:
-                return $"job cancelled: {Str(p, "reason")}";
+                return Event("jobCancelled", ("reason", Str(p, "reason")));
             default:
                 return type;
         }
@@ -244,23 +260,23 @@ public sealed class EventRenderer(TextWriter output)
         var lines = new List<string>();
         if (!p.TryGetProperty("plan", out var plan) || !plan.TryGetProperty("subtasks", out var subtasks)
             || subtasks.ValueKind != JsonValueKind.Array)
-            return "plan created";
+            return Event("planCreated");
         var reused = p.TryGetProperty("reusedFrom", out var from) && from.ValueKind == JsonValueKind.String
-            ? $" (reused from job {from.GetString()}, no lead call)"
+            ? " " + Event("planReused", ("id", from.GetString()))
             : "";
-        lines.Add($"plan created: {subtasks.GetArrayLength()} subtask(s){reused}");
+        lines.Add(Event("planSubtasks", ("n", subtasks.GetArrayLength()), ("reused", reused)));
         foreach (var s in subtasks.EnumerateArray())
         {
             var deps = Strings(s, "dependsOn");
             lines.Add($"  {Str(s, "id")} [{Str(s, "worker")}] {Str(s, "title")}"
-                + (deps.Count > 0 ? $" (after {string.Join(", ", deps)})" : ""));
+                + (deps.Count > 0 ? " " + Event("after", ("dependencies", string.Join(", ", deps))) : ""));
         }
         return string.Join('\n', lines);
     }
 
     private static string DescribeApproval(JsonElement p)
     {
-        var line = "plan approved";
+        var line = Event("planApproved");
         if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("workers", out var workers) && workers.ValueKind == JsonValueKind.Object)
         {
             var swaps = workers.EnumerateObject()
@@ -275,13 +291,13 @@ public sealed class EventRenderer(TextWriter output)
     private static string DescribeCritic(JsonElement p)
     {
         if (Str(p, "skipped") is { Length: > 0 } skipped)
-            return $"critic skipped: {skipped.ReplaceLineEndings(" ")}";
+            return Event("criticSkipped", ("reason", skipped.ReplaceLineEndings(" ")));
         if (!p.TryGetProperty("review", out var review) || review.ValueKind != JsonValueKind.Object)
-            return "critic finished";
+            return Event("criticFinished");
         var findings = Items(review, "findings");
-        var line = Bool(review, "approved") ? "critic approved" : "critic requested changes";
+        var line = Event(Bool(review, "approved") ? "criticApproved" : "criticRequestedChanges");
         if (findings.Count > 0)
-            line += $" ({findings.Count} finding(s))";
+            line += " " + Event("findings", ("n", findings.Count));
         if (Str(review, "summary") is { Length: > 0 } summary)
             line += $": {summary.ReplaceLineEndings(" ")}";
         foreach (var f in findings)
@@ -326,6 +342,11 @@ public sealed class EventRenderer(TextWriter output)
     private static string Cost(JsonElement p, string name) =>
         p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDecimal(out var d)
             ? $", {Usd(d)}" : "";
+
+    private static string Event(string name, params (string Name, object? Value)[] args) =>
+        Texts.T("cli-events.event." + name, args);
+
+    private static string TimedOut(JsonElement p) => Bool(p, "timedOut") ? Event("timedOut") : "";
 
     private static string Str(JsonElement p, string name) =>
         p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String

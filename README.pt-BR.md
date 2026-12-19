@@ -1,0 +1,226 @@
+# Capataz
+
+[English](README.md)
+
+O Capataz é um orquestrador local de agentes de código. Você escreve um pedido em linguagem comum; um roteador decide se
+ele só lê o repositório ou se o altera, qual executor o roda e se precisa de plano. Os executores rodam em worktrees git
+isoladas, o backend verifica as alterações rodando os testes em uma **worktree limpa separada**, e o resultado (uma
+resposta, ou uma branch de integração com o diff) volta por uma API HTTP, uma CLI, uma interface web e um app desktop para
+Windows.
+
+É para quem já usa agentes de código e quer entregar um pedido e receber de volta uma alteração verificada, em uma branch
+própria, pronta para revisar e fazer merge.
+
+![Uma sessão do Capataz na interface web](docs/ui/prumo/Conversa.png)
+
+```powershell
+irm https://raw.githubusercontent.com/DaviLuisSantos/capataz/main/scripts/install.ps1 | iex   # instala (Linux: ver Instalação)
+capataz doctor                                                                                # confere provedores e git
+capataz run "add a --version flag"                                                            # roda o primeiro pedido
+```
+
+Use os agentes que você já tem, sozinhos ou juntos:
+
+| Executor | Roda por |
+|---|---|
+| Claude | Claude Code CLI (`claude`) |
+| Codex | Codex CLI (`codex`) |
+| DeepSeek | CLI `dsh` |
+| Gemini | API do Gemini |
+| GitHub Copilot | Copilot CLI (`copilot`) |
+| OpenCode | CLI `opencode`, com modelos do OpenRouter |
+| Antigravity | CLI `agy`, um executor por perfil configurado |
+| O seu | Qualquer agente que fale o Agent Client Protocol (ACP), ou qualquer comando, adicionado nas configurações |
+
+Alguns executores ficam desligados até você ativá-los ([docs/config.md](docs/config.md)). O OpenRouter também pode planejar
+os jobs, e o Ollama pode cuidar de pequenas etapas de apoio, como o roteamento. Outros clientes de IA podem conduzir o
+Capataz pelo servidor MCP dele (`capataz mcp`).
+
+O executor só edita. Quem roda os testes é o backend, com um tempo limite, para que um executor preso no próprio laço de
+testes não trave a tarefa.
+
+Plano, situação e backlog: [`docs/PLANO.md`](docs/PLANO.md).
+
+## Instalação (0.1.0-beta.3)
+
+Os pacotes da versão beta **0.1.0-beta.3** estão na [página de releases](https://github.com/DaviLuisSantos/capataz/releases),
+só para x64. Eles não precisam do .NET instalado, apenas do git e de um provedor (abaixo).
+
+| Plataforma | Pacote | O que traz |
+|---|---|---|
+| Windows | `capataz-<version>-win-x64-setup.exe` | Instalador com os mesmos arquivos do zip, mais `PATH`, atalho no menu Iniciar e entrada em "Aplicativos instalados" |
+| Windows | `capataz-<version>-win-x64.zip` | CLI, servidor e interface web (`capataz.exe`), app desktop (`capataz-desktop.exe`), atualizador |
+| Linux | `capataz-<version>-linux-x64.tar.gz` | CLI, servidor e interface web (`capataz`), `install.sh`. Sem app desktop |
+
+**Windows.** Rode o `setup.exe`: ele instala em `%LOCALAPPDATA%\Programs\Capataz` (sem precisar de administrador) e
+configura o `PATH`, o atalho e a entrada em "Aplicativos instalados", como a instalação em uma linha. `capataz update` e
+`capataz uninstall` funcionam normalmente nele. Para instalar em silêncio:
+`capataz-<version>-win-x64-setup.exe /VERYSILENT /DIR=<pasta>`.
+
+**winget.** A partir da primeira versão final (não beta), o setup.exe também estará disponível pelo winget (ainda não
+publicado):
+
+```powershell
+winget install DaviLuisSantos.Capataz
+```
+
+Ele instala do mesmo jeito que o `setup.exe` (mesma chave de registro, mesma pasta), então você pode atualizar com
+`winget upgrade` ou com `capataz update`, como preferir. Remover com `winget uninstall` mantém os seus dados (jobs,
+configurações, logs).
+
+**Zip.** Sem o instalador, extraia o zip em `%LOCALAPPDATA%\Programs\Capataz` e, nessa pasta:
+
+```powershell
+.\capataz.exe doctor
+.\capataz.exe serve
+```
+
+**Linux.** Extraia o pacote em uma pasta só dele e rode o instalador ali. Ele copia os arquivos para
+`~/.local/opt/capataz` e cria o link `~/.local/bin/capataz` (`sh install.sh --help` lista as opções):
+
+```sh
+mkdir capataz-pkg && tar -xzf capataz-*-linux-x64.tar.gz -C capataz-pkg
+sh capataz-pkg/install.sh
+capataz doctor
+capataz serve
+```
+
+Depois abra `http://127.0.0.1:5317`.
+
+**É preciso um provedor** para planejar e alterar código: a CLI `claude` ou `codex` no `PATH` e com login feito, ou uma
+chave de API em `GEMINI_API_KEY` ou `OPENROUTER_API_KEY`. Só o Ollama não basta, porque ele não pode planejar os jobs. O
+Capataz escolhe o que esta máquina tem (veja [docs/config.md](docs/config.md)); sem nenhum, o servidor sobe mesmo assim, e
+o `capataz doctor` e o log de inicialização dizem o que instalar.
+
+### Instalação em uma linha
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/DaviLuisSantos/capataz/main/scripts/install.ps1 | iex
+```
+
+```sh
+# Linux
+curl -fsSL https://raw.githubusercontent.com/DaviLuisSantos/capataz/main/scripts/install.sh | sh
+```
+
+O instalador pega a release mais nova do canal `beta` (defina `CAPATAZ_CHANNEL=stable` para só versões finais), confere o
+SHA-256 do pacote e o instala. No Windows ele também adiciona a pasta ao `PATH` do usuário, um atalho no menu Iniciar e uma
+entrada em "Aplicativos instalados". Precisa de uma release a partir da 0.1.0-beta.2, a primeira publicada com
+`release.json`.
+
+**Atualização.** `capataz update` baixa a release mais nova do seu canal, confere o SHA-256, troca os arquivos e reinicia o
+servidor. A versão anterior fica em `previous\` e o banco de dados é copiado antes de qualquer migração.
+
+```sh
+capataz update --check            # só diz se há versão mais nova
+capataz update                    # atualiza (espera os jobs em execução, a não ser com --force)
+capataz update --channel stable   # canal desta execução: stable (versões finais) ou beta (todas, o padrão)
+capataz update --version 0.1.0-beta.3   # fixa uma versão
+capataz update --status           # andamento de uma atualização em segundo plano
+```
+
+Outras flags: `--now` (não espera o servidor ficar ocioso: os jobs em execução são interrompidos e podem ser retomados),
+`--wait` (fica até terminar), `--force`. O canal também é a configuração `Update:Channel`, e o servidor procura versão nova
+a cada 12 h, a menos que `Update:Check` seja `false` ([docs/config.md](docs/config.md)); ele só avisa (no `capataz status`
+e na interface web), nunca aplica sozinho. Em um checkout do código no Windows, `scripts/Update-Capataz.ps1 -FromRelease`
+apenas chama `capataz update --wait`.
+
+**Voltar de versão.** `capataz update --rollback` recoloca a versão de `previous\` e restaura a cópia do banco feita antes
+da atualização.
+
+**Desinstalação.** `capataz uninstall` remove os arquivos, a entrada no `PATH`, o atalho, a entrada de inicialização
+automática e a entrada em "Aplicativos instalados". Os seus dados (jobs, configurações, logs) são mantidos com
+`--keep-data`; acrescente `--yes` para pular a pergunta. Sem `--keep-data`, o diretório de dados também é apagado.
+
+## Rodar a partir do código
+
+Requisitos: SDK do .NET 10, git e, no `PATH`, as CLIs que você usa: `dsh` (com a chave de API dela), `codex` e `claude`
+(com login feito).
+
+```powershell
+dotnet test
+dotnet run --project src/Capataz.Server -c Release -- serve
+```
+
+`dotnet test` roda os testes rápidos (cerca de um minuto). As variações de ponta a ponta são marcadas com
+`[Trait("Category", "Slow")]` e ficam de fora; a release roda tudo com
+`dotnet test tests/Capataz.Tests -p:AllTests=true`. Um `--filter` explícito inclui os lentos que casarem com ele.
+
+O projeto do servidor é o mesmo binário da CLI, então rodá-lo a partir do código exige o argumento `serve`: sem argumentos,
+em um terminal, ele abre a sessão interativa da CLI (veja "Conversation UI" em [docs/cli-ui-budget.md](docs/cli-ui-budget.md)).
+
+As configurações, a organização do diretório de dados e o restante da referência estão em [docs/settings.md](docs/settings.md).
+
+## Documentação
+
+O restante deste documento foi para `docs/`, por assunto (em sua maior parte em inglês):
+
+- [Camadas de configuração e detecção de provedores](docs/config.md)
+- [Tabela de configurações e diretório de dados](docs/settings.md)
+- [Acesso remoto, API HTTP, SSE e modelo de eventos](docs/api.md)
+- [Jobs: planejamento, subtarefas, integração, verificação e reparo (M2a, M2b)](docs/jobs.md)
+- [CLI, interface web, orçamento, workspaces, roteador e modo pergunta (M3)](docs/cli-ui-budget.md)
+- [Catálogo de executores, rotas, consultor e resposta direta (M6)](docs/workers-routes-advisor.md)
+- [Telemetria](docs/telemetry.md)
+- [Detalhes da orquestração: issues citadas, guarda, app desktop, layout, corrida, isolamento, duelo](docs/orchestration.md)
+- [Antigravity, pools, ordem de provedores e OpenRouter / OpenCode](docs/orchestration-additions.md)
+- [Arquitetura](docs/architecture.md)
+- [Glossário](docs/glossario.md) ([in English](docs/glossary.md))
+- [Idiomas da interface](docs/i18n.md)
+
+
+## Linux
+
+Conferido em 10/12/2026 no Ubuntu 26.04 (WSL2), SDK do .NET 10.0.405, Node.js 26.15.0: `dotnet test tests/Capataz.Tests`
+passa (2200 passaram, 9 pulados, 0 falharam), e um job real (`capataz run ... --change --skip-plan --workers codex --test
+"python3 test_calc.py"`, CLI do codex para Linux) terminou aprovado com a integração verificada (US$ 0.05, 14 s).
+
+- Build: `dotnet publish src/Capataz.Server -c Release -r linux-x64` gera um único binário `capataz` (~106 MiB).
+- Sem a biblioteca ICU (imagens mínimas, Ubuntu do WSL sem `libicu`) o .NET para na inicialização; instale `libicu` ou
+  defina `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` (o Capataz não usa formatação específica de cultura). Um console sem
+  locale UTF-8 também quebra a CLI `dotnet`: defina `LANG=C.UTF-8`.
+- A porta vem de `Capataz:Port` (`Capataz__Port=5318`); `serve --urls` é ignorado. A CLI acha o servidor por `CAPATAZ_URL`.
+- A suíte de testes precisa do `node` no `PATH`: os agentes ACP falsos, o Copilot, o app-server do Codex e os testes de
+  interrupção são scripts Node. As CLIs falsas são scripts `sh`, tornados executáveis pelos testes.
+- Os executores são os builds Linux das CLIs deles (`npm i -g @openai/codex` etc.), cada um com o próprio login. No WSL, um
+  login do Windows pode ser reaproveitado sem cópia, com um link: `ln -s /mnt/c/Users/<you>/.codex/auth.json
+  ~/.codex/auth.json`.
+- No WSL, rode o Capataz e os repositórios no sistema de arquivos do Linux (`~`), não em `/mnt/c`: worktrees e builds ali
+  são muito mais lentos, e o git do Windows e o do Linux dividiriam o mesmo índice.
+- O app desktop é só para Windows; todo o resto (CLI, servidor, interface web) é igual.
+- Caminhos de repositório são comparados sem diferenciar maiúsculas em todos os sistemas (`ArmStatistics.RepoKey`), então
+  no Linux dois repositórios cujos caminhos só diferem nisso compartilham as estatísticas de histórico.
+
+## Política de assinatura de código
+
+Assinatura de código gratuita fornecida pela [SignPath.io](https://signpath.io), certificado da
+[SignPath Foundation](https://signpath.org). Os executáveis e o instalador do Windows devem ser assinados dessa forma quando
+a SignPath Foundation aprovar o projeto; até lá, as releases não são assinadas e o SmartScreen do Windows pode avisar sobre
+um editor desconhecido. Veja a [política de assinatura de código](docs/code-signing.md) e a
+[política de privacidade](docs/privacy.md).
+
+## Contribuição e segurança
+
+- [Guia de contribuição](CONTRIBUTING.md)
+- [Política de segurança](SECURITY.md)
+- [Código de conduta](CODE_OF_CONDUCT.md)
+- [Histórico de mudanças](CHANGELOG.md)
+- [Issues no GitHub](https://github.com/DaviLuisSantos/capataz/issues)
+
+## Licença
+
+[MIT](LICENSE).
+
+## Limitações conhecidas
+
+- Os caminhos entregues aos executores são resolvidos para o local real (`RealPath`, por `GetFinalPathNameByHandle` no
+  Windows). Isso importa quando o servidor roda dentro de um app empacotado como MSIX (por exemplo, aberto pelo app desktop
+  do Claude): o Windows redireciona `%LOCALAPPDATA%` em silêncio para o `LocalCache` do pacote, e o sandbox do Codex recusa
+  o caminho redirecionado (`CreateProcessWithLogonW failed: 267`). Junctions e links simbólicos são resolvidos do mesmo
+  jeito. No Linux os caminhos apenas viram absolutos.
+- A fila fica em memória. Tarefas `queued` criadas por `/tasks` sobrevivem a um reinício (são enfileiradas de novo a partir
+  do log de eventos), mas uma tarefa que estava rodando ainda vira `task.failed` (`interrupted`). Um job interrompido,
+  incluindo as subtarefas na fila, não reinicia sozinho: retome com `POST /jobs/{id}/resume`.
+- "O executor só edita" é garantido pelo prompt e pelo fato de o Capataz rodar os testes ele mesmo; o sandbox
+  `workspace-write` do Codex (usado em alterações) ainda pode executar comandos.

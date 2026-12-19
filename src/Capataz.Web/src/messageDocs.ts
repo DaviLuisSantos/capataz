@@ -1,4 +1,5 @@
 // Pure helpers for attachments, conversation export and document-like answers.
+import { locale, t } from './i18n';
 
 export interface Attachment { name: string; text: string }
 
@@ -20,12 +21,12 @@ function extension(name: string): string {
 
 /** Returns why the file is refused, or null when it can be attached. */
 export function canAttach(name: string, text: string): string | null {
-  if (!ATTACH_EXT.includes(extension(name))) return `Tipo de arquivo não aceito: ${name}`;
-  if (!text.trim()) return `O arquivo está vazio: ${name}`;
+  if (!ATTACH_EXT.includes(extension(name))) return t('session.docs.refusedType', { name });
+  if (!text.trim()) return t('session.docs.empty', { name });
   // NUL, other control characters or replacement characters mean it was not text.
-  if (/[\u0000-\u0008\u000E-\u001A\u001C-\u001F�]/.test(text)) return `O arquivo não é de texto: ${name}`;
+  if (/[\u0000-\u0008\u000E-\u001A\u001C-\u001F�]/.test(text)) return t('session.docs.notText', { name });
   if (text.length > ATTACH_LIMIT) {
-    return `O arquivo passa do limite de ${ATTACH_LIMIT.toLocaleString('pt-BR')} caracteres: ${name}`;
+    return t('session.docs.tooBig', { limit: ATTACH_LIMIT.toLocaleString(locale()), name });
   }
   return null;
 }
@@ -37,7 +38,7 @@ export function withAttachments(prompt: string, list: Attachment[]): string {
     const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
     const fence = '`'.repeat(Math.max(3, longest + 1));
     const body = text.endsWith('\n') ? text : `${text}\n`;
-    return `Anexo: ${name}\n\n${fence}${extension(name).slice(1)}\n${body}${fence}`;
+    return `${t('session.docs.attachment', { name })}\n\n${fence}${extension(name).slice(1)}\n${body}${fence}`;
   });
   return [prompt, ...blocks].filter(Boolean).join('\n\n');
 }
@@ -68,20 +69,20 @@ function closed(markdown: string): string {
 
 function formatDate(at: string): string {
   const date = new Date(at);
-  return Number.isNaN(date.getTime()) ? at : date.toLocaleString('pt-BR');
+  return Number.isNaN(date.getTime()) ? at : date.toLocaleString(locale());
 }
 
-export function exportThread(t: {
+export function exportThread(thread: {
   title: string;
   project?: string;
   turns: { prompt: string; answer: string; at: string }[];
 }): string {
-  const parts = [`# ${t.title}`];
-  if (t.project) parts.push(`Projeto: ${t.project}`);
-  t.turns.forEach((turn, i) => {
+  const parts = [`# ${thread.title}`];
+  if (thread.project) parts.push(t('session.docs.project', { name: thread.project }));
+  thread.turns.forEach((turn, i) => {
     if (i > 0) parts.push('---');
-    parts.push(`**Pedido** (${formatDate(turn.at)})`, closed(turn.prompt));
-    if (turn.answer.trim()) parts.push('**Resposta**', closed(turn.answer));
+    parts.push(`**${t('session.docs.request')}** (${formatDate(turn.at)})`, closed(turn.prompt));
+    if (turn.answer.trim()) parts.push(`**${t('session.docs.answer')}**`, closed(turn.answer));
   });
   return `${parts.join('\n\n')}\n`;
 }
@@ -97,7 +98,7 @@ export function suggestTitle(answer: string): string {
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/[*`~]+|__/g, '')
     .trim();
-  if (!title) return 'Documento';
+  if (!title) return t('session.docs.document');
   return title.length > TITLE_LIMIT ? `${title.slice(0, TITLE_LIMIT - 1).trimEnd()}…` : title;
 }
 

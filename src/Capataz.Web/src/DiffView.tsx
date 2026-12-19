@@ -5,8 +5,9 @@ import { buildSideBySide, mergeText, parseDiff } from './derive';
 import {
   appendToDraft, clearNotes, diffNotes, followUpText, noteSpot, sameSpot, setNote, type NoteSpot,
 } from './diffNotes';
-import { clip, plural } from './fmt';
+import { clip } from './fmt';
 import { fileExt, highlightLine } from './highlight';
+import { t, tn } from './i18n';
 import {
   activeDiff, announce, closeDiff, dialog, diffSidebarWidth, discardJob, fetchDiff, getDraftText, isDiscarded, isMerged,
   jobData, liveSummary, mergeJob, openDiff, openSession, setDiffSidebarWidth, setDraftText, syncJobBase, threadOfJob,
@@ -50,7 +51,7 @@ export function DiffView() {
   if (!req) return null;
   return (
     <div class="modal-back diff-back" onMouseDown={(e) => { if (e.target === e.currentTarget && !dialog.value) closeDiff(); }}>
-      <div class="modal diffmodal" role="dialog" aria-modal="true" aria-label="Alterações do pedido">
+      <div class="modal diffmodal" role="dialog" aria-modal="true" aria-label={t('session.diff.dialog')}>
         <DiffContent key={`${req.key}:${req.id}`} paneKey={req.key} id={req.id} file={req.file} full />
       </div>
     </div>
@@ -65,8 +66,8 @@ function NoteEditor({ initial, onText, onSave, onCancel }: {
   useEffect(() => { ref.current?.focus(); }, []);
   return (
     <div class="diff-note diff-note-edit">
-      <textarea class="field" ref={ref} rows={3} defaultValue={initial} aria-label="Comentário da linha"
-        placeholder="O que ajustar nesta linha?"
+      <textarea class="field" ref={ref} rows={3} defaultValue={initial} aria-label={t('session.diff.commentLabel')}
+        placeholder={t('session.diff.commentPlaceholder')}
         onInput={(e) => onText(e.currentTarget.value)}
         onKeyDown={(e) => {
           if (e.isComposing) return;
@@ -74,8 +75,8 @@ function NoteEditor({ initial, onText, onSave, onCancel }: {
           else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onSave(); }
         }} />
       <div class="diff-note-actions">
-        <button type="button" class="btn btn-sm btn-primary" onClick={onSave}>Salvar comentário</button>
-        <button type="button" class="btn btn-sm" onClick={onCancel}>Cancelar</button>
+        <button type="button" class="btn btn-sm btn-primary" onClick={onSave}>{t('session.diff.saveComment')}</button>
+        <button type="button" class="btn btn-sm" onClick={onCancel}>{t('session.shared.cancel')}</button>
       </div>
     </div>
   );
@@ -198,7 +199,7 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
     try {
       await navigator.clipboard.writeText(load.raw);
       setCopied(true);
-      announce('Diff copiado');
+      announce(t('session.diff.copiedAnnounce'));
       setTimeout(() => setCopied(false), 1800);
     } catch { /* ignore */ }
   };
@@ -229,15 +230,15 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
       setDraftText(paneKey, appendToDraft(getDraftText(paneKey), request));
       clearNotes(id);
     } else if (targetFile && !getDraftText(paneKey).trim()) {
-      setDraftText(paneKey, `Sobre ${targetFile}: `);
+      setDraftText(paneKey, t('session.diff.about', { file: targetFile }));
     }
     setTimeout(() => document.getElementById(`ta-${paneKey}`)?.focus(), 30);
   };
 
   const askMerge = () => {
     dialog.value = {
-      text: `Juntar ${liveJob?.integrationBranch ?? 'a branch de integração'} na branch atual do seu repositório com git merge --no-ff?`,
-      okLabel: 'Fazer merge',
+      text: t('session.shared.mergeConfirm', { branch: liveJob?.integrationBranch ?? t('session.shared.integrationBranch') }),
+      okLabel: t('session.shared.mergeOk'),
       onOk: async () => { const res = await mergeJob(id); announce(mergeText(res).text); },
     };
   };
@@ -260,8 +261,8 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
 
   const askDiscard = () => {
     dialog.value = {
-      text: 'Apagar as branches deste pedido? Isso não mexe na sua branch.',
-      okLabel: 'Apagar',
+      text: t('session.shared.discardConfirm'),
+      okLabel: t('session.shared.delete'),
       danger: true,
       onOk: () => { discardJob(id).then(() => closeDiff()).catch(() => {}); },
     };
@@ -272,7 +273,7 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
 
   const lineNumber = (spot: NoteSpot | null, value: number | null | undefined) =>
     canComment && spot && value != null ? (
-      <button type="button" class="ln" aria-label={`Comentar a linha ${value}`}>{value}</button>
+      <button type="button" class="ln" aria-label={t('session.diff.commentOn', { line: value })}>{value}</button>
     ) : <span class="ln">{value ?? ''}</span>;
 
   const lineClick = (spot: NoteSpot | null) => {
@@ -286,7 +287,7 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
     const key = `${spot.line}${spot.removed ? 'r' : ''}`;
     if (editing && sameSpot(editing, spot)) {
       return (
-        <NoteEditor key={`edit-${key}`} initial={editText.current} onText={(t) => { editText.current = t; }}
+        <NoteEditor key={`edit-${key}`} initial={editText.current} onText={(text) => { editText.current = text; }}
           onSave={saveEditing} onCancel={() => setEditing(null)} />
       );
     }
@@ -297,8 +298,8 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
         <div class="diff-note-text"><Icon name="diff" /> {note.text}</div>
         {canComment && (
           <div class="diff-note-actions">
-            <button type="button" class="btn btn-sm" onClick={() => editNote(spot)}>Editar</button>
-            <button type="button" class="btn btn-sm" onClick={() => setNote(id, { ...spot, text: '' })}>Remover</button>
+            <button type="button" class="btn btn-sm" onClick={() => editNote(spot)}>{t('session.shared.edit')}</button>
+            <button type="button" class="btn btn-sm" onClick={() => setNote(id, { ...spot, text: '' })}>{t('session.diff.remove')}</button>
           </div>
         )}
       </div>
@@ -306,17 +307,17 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
   };
 
   let body;
-  if (isDiscarded(id)) body = <div class="panel-msg">As branches foram descartadas; as alterações não estão mais disponíveis.</div>;
-  else if (load.state === 'loading') body = <div class="panel-msg">Carregando as alterações…</div>;
-  else if (load.state === 'error') body = <div class="panel-msg t-bad">Não foi possível carregar as alterações: {load.msg}</div>;
-  else if (!files.length) body = <div class="panel-msg">Nenhuma alteração.</div>;
+  if (isDiscarded(id)) body = <div class="panel-msg">{t('session.diff.discarded')}</div>;
+  else if (load.state === 'loading') body = <div class="panel-msg">{t('session.diff.loading')}</div>;
+  else if (load.state === 'error') body = <div class="panel-msg t-bad">{t('session.diff.loadFailed', { why: load.msg })}</div>;
+  else if (!files.length) body = <div class="panel-msg">{t('session.diff.empty')}</div>;
   else {
     // Group visible files by directory while preserving selection index.
     const groups: { dir: string; items: { file: DiffFile; idx: number; base: string }[] }[] = [];
     const byDir = new Map<string, { file: DiffFile; idx: number; base: string }[]>();
     visible.forEach((f, idx) => {
       const { dir, base } = splitPathParts(f.name);
-      const key = dir || '(raiz)';
+      const key = dir || t('session.diff.root');
       let arr = byDir.get(key);
       if (!arr) { arr = []; byDir.set(key, arr); groups.push({ dir: key, items: arr }); }
       arr.push({ file: f, idx, base });
@@ -327,22 +328,22 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
 
     body = (
       <>
-        <aside class="diff-sidebar" aria-label="Arquivos alterados"
+        <aside class="diff-sidebar" aria-label={t('session.diff.changedFiles')}
           style={narrow ? undefined : { width: `${diffSidebarWidth.value}px` }}>
           <div class="diff-filter">
-            <input class="field" value={filter} placeholder="Filtrar arquivos…" aria-label="Filtrar arquivos no diff"
+            <input class="field" value={filter} placeholder={t('session.diff.filterPlaceholder')} aria-label={t('session.diff.filterLabel')}
               onInput={(e) => { setFilter(e.currentTarget.value); setSel(0); }} />
           </div>
           <div class="diff-select-bar">
-            <select class="field mono" aria-label="Selecionar arquivo" value={String(safeSel)}
+            <select class="field mono" aria-label={t('session.diff.selectFile')} value={String(safeSel)}
               onChange={(e) => setSel(Number(e.currentTarget.value))}>
               {visible.map((x, i) => (
                 <option key={x.name} value={String(i)}>{`${x.name} (+${x.add} -${x.del})`}</option>
               ))}
             </select>
           </div>
-          <div class="diff-files" role="listbox" aria-label={`Arquivos alterados: ${plural(visible.length, 'arquivo', 'arquivos')}`}>
-            {visible.length === 0 && <p class="side-empty">Nenhum arquivo corresponde.</p>}
+          <div class="diff-files" role="listbox" aria-label={tn('session.diff.fileList', visible.length)}>
+            {visible.length === 0 && <p class="side-empty">{t('session.diff.noMatch')}</p>}
             {groups.map((g) => (
               <div class="diff-dir-group" key={g.dir}>
                 <div class="diff-dir mono" title={g.dir}>{g.dir}</div>
@@ -363,14 +364,14 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
 
         {!narrow && (
           <div class="diff-resizer" role="separator" aria-orientation="vertical"
-            aria-label="Redimensionar lista de arquivos" title="Arraste para redimensionar; duplo-clique restaura 268px"
+            aria-label={t('session.diff.resizeList')} title={t('session.diff.resizeListTitle')}
             style={{ width: '5px', flex: 'none', cursor: 'col-resize', touchAction: 'none' }}
             onPointerDown={startDiffResize} />
         )}
 
-        <div class="diff-main" tabIndex={0} aria-label={curFile ? `Alterações de ${curFile.name}` : 'Alterações'}>
+        <div class="diff-main" tabIndex={0} aria-label={curFile ? t('session.diff.changesOf', { name: curFile.name }) : t('session.diff.changes')}>
           {!curFile ? (
-            <div class="panel-msg">Nenhum arquivo selecionado.</div>
+            <div class="panel-msg">{t('session.diff.noSelection')}</div>
           ) : (
             <>
               <div class="diff-file-bar mono">
@@ -442,18 +443,18 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
   }
 
   const totals = files.length > 0 && (
-    <span class="chip">{plural(files.length, 'arquivo', 'arquivos')} · +{totalAdd} -{totalDel}</span>
+    <span class="chip">{tn('session.diff.files', files.length)} · +{totalAdd} -{totalDel}</span>
   );
   const modeSwitch = (
-    <div class="layout-switch" role="group" aria-label="Modo de visualização do diff">
+    <div class="layout-switch" role="group" aria-label={t('session.diff.viewMode')}>
       <button type="button" class={`btn btn-sm${mode === 'unified' ? ' btn-primary' : ''}`}
-        aria-pressed={mode === 'unified'} onClick={() => setViewMode('unified')}>Unificado</button>
+        aria-pressed={mode === 'unified'} onClick={() => setViewMode('unified')}>{t('session.diff.unified')}</button>
       <button type="button" class={`btn btn-sm${mode === 'split' ? ' btn-primary' : ''}`}
-        aria-pressed={mode === 'split'} onClick={() => setViewMode('split')}>Lado a lado</button>
+        aria-pressed={mode === 'split'} onClick={() => setViewMode('split')}>{t('session.diff.split')}</button>
     </div>
   );
   const copyButton = load.state === 'ready' && (
-    <button type="button" class="btn btn-sm" onClick={copyRaw}>{copied ? 'Copiado' : 'Copiar diff'}</button>
+    <button type="button" class="btn btn-sm" onClick={copyRaw}>{copied ? t('session.diff.copied') : t('session.diff.copy')}</button>
   );
 
   const content = (
@@ -462,11 +463,11 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
         {full ? (
           <>
             <Icon name="diff" />
-            <span class="diff-title" title={prompt}>Alterações · {clip(prompt, 70)}</span>
+            <span class="diff-title" title={prompt}>{t('session.diff.title', { prompt: clip(prompt, 70) })}</span>
             {totals}
             {modeSwitch}
             {copyButton}
-            <button type="button" class="icon-btn" ref={closeRef} title="Fechar (Esc)" aria-label="Fechar as alterações" onClick={closeDiff}>
+            <button type="button" class="icon-btn" ref={closeRef} title={t('session.diff.closeTitle')} aria-label={t('session.diff.closeLabel')} onClick={closeDiff}>
               <Icon name="close" />
             </button>
           </>
@@ -475,7 +476,7 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
             {modeSwitch}
             {totals}
             {copyButton}
-            <button type="button" class="btn btn-sm" onClick={() => openDiff(paneKey, id, curFile?.name ?? file)}>Tela cheia</button>
+            <button type="button" class="btn btn-sm" onClick={() => openDiff(paneKey, id, curFile?.name ?? file)}>{t('session.diff.fullScreen')}</button>
           </>
         )}
       </div>
@@ -484,19 +485,19 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
         <div class="diff-foot">
           <span class="diff-hint" role="status">
             {notes.length
-              ? `${plural(notes.length, 'comentário', 'comentários')}: "Pedir ajuste" leva para a caixa de texto, sem enviar.`
-              : 'Clique numa linha para comentar nela.'}
+              ? tn('session.diff.comments', notes.length)
+              : t('session.diff.clickToComment')}
           </span>
-          <button type="button" class="btn btn-sm" onClick={askFollowUp}>Pedir ajuste</button>
+          <button type="button" class="btn btn-sm" onClick={askFollowUp}>{t('session.diff.followUp')}</button>
           {!merged && (
             <>
-              <button type="button" class="btn btn-sm" disabled={syncBusy} onClick={askSync} title={syncNote || 'Sincronizar com HEAD atual'}>
-                {syncBusy ? 'Sincronizando…' : 'Atualizar base'}
+              <button type="button" class="btn btn-sm" disabled={syncBusy} onClick={askSync} title={syncNote || t('session.diff.syncTitle')}>
+                {syncBusy ? t('session.diff.syncing') : t('session.diff.updateBase')}
               </button>
-              <button type="button" class="btn btn-green btn-sm" onClick={askMerge}>Merge</button>
+              <button type="button" class="btn btn-green btn-sm" onClick={askMerge}>{t('session.diff.merge')}</button>
             </>
           )}
-          <button type="button" class="btn btn-sm" onClick={askDiscard}>Descartar</button>
+          <button type="button" class="btn btn-sm" onClick={askDiscard}>{t('session.diff.discard')}</button>
         </div>
       )}
     </>

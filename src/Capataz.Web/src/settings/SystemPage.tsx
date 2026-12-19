@@ -1,6 +1,7 @@
 // Machine diagnostics, configuration paths and maintenance actions.
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
+import { t } from '../i18n';
 import { amountText } from '../Quotas';
 import { refreshHeader, usage } from '../store';
 import type { ConfigField, UsageEntry } from '../types';
@@ -10,12 +11,23 @@ import { caps, load, prune, readOnly, view } from './state';
 const KEY_OWNERS: Record<string, string> = { gemini: 'Gemini', dsh: 'DSH' };
 
 function usageOf(e: UsageEntry): string {
-  const parts = e.windows.map((w) => `${w.label}: ${Math.round(w.usedPercent)}% usado`);
+  const parts = e.windows.map((w) => `${w.label}: ${t('settings.system.used', { percent: Math.round(w.usedPercent) })}`);
   if (e.balance) parts.push(`${e.balance.label}: ${amountText(e.balance)}`);
   if (parts.length > 0) return parts.join(' · ');
-  if (e.error) return 'indisponível';
-  if (e.checking) return 'verificando';
-  return e.note || (e.active ? 'sem janelas' : 'desligado');
+  if (e.error) return t('settings.system.unavailable');
+  if (e.checking) return t('settings.system.checking');
+  return e.note || (e.active ? t('settings.system.noWindows') : t('settings.system.off'));
+}
+
+// The machine probe writes its notes in Portuguese (MachineCapabilities); unknown ones are shown as they came.
+function noteText(note: string | undefined): string | undefined {
+  if (!note) return note;
+  const silent = /^sem resposta em (.+) em ([\d.]+)s$/.exec(note);
+  if (silent) return t('settings.system.noteNoAnswer', { url: silent[1], seconds: silent[2] });
+  const exe = /^executável '(.*)' não encontrado$/.exec(note);
+  if (exe) return t('settings.system.noteNoExecutable', { name: exe[1] });
+  const variable = /^variável (.+) vazia$/.exec(note);
+  return variable ? t('settings.system.noteEmptyVariable', { name: variable[1] }) : note;
 }
 
 function Row({ label, detail, children }: { label: string; detail?: ComponentChildren; children?: ComponentChildren }) {
@@ -30,7 +42,7 @@ function Row({ label, detail, children }: { label: string; detail?: ComponentChi
   );
 }
 
-function Status({ ok, yes = 'Encontrado', no = 'Não encontrado' }: { ok: boolean; yes?: string; no?: string }) {
+function Status({ ok, yes = t('settings.system.found'), no = t('settings.system.notFound') }: { ok: boolean; yes?: string; no?: string }) {
   return <><span class={`set-dot ${ok ? 'ok' : 'warn'}`} aria-hidden="true" /><span>{ok ? yes : no}</span></>;
 }
 
@@ -44,19 +56,19 @@ function CopyButton({ text, what }: { text: string; what: string }) {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
-      setResult('Copiado');
+      setResult(t('settings.common.copied'));
     } catch {
-      setResult('Não foi possível copiar');
+      setResult(t('settings.system.copyFailed'));
     }
   };
   return (
-    <button type="button" class="btn btn-sm" aria-label={`Copiar ${what}`} onClick={copy}>
-      <span aria-live="polite">{result ?? 'Copiar'}</span>
+    <button type="button" class="btn btn-sm" aria-label={t('settings.system.copyWhat', { what })} onClick={copy}>
+      <span aria-live="polite">{result ?? t('settings.common.copy')}</span>
     </button>
   );
 }
 
-function PathRow({ label, path, empty = 'Não informado' }: { label: string; path?: string | null; empty?: string }) {
+function PathRow({ label, path, empty = t('settings.system.notInformed') }: { label: string; path?: string | null; empty?: string }) {
   return (
     <Row label={label} detail={path || empty}>
       {path && <CopyButton text={path} what={label.toLowerCase()} />}
@@ -79,73 +91,72 @@ export function SystemPage() {
 
   return (
     <>
-      <section class="set-card" aria-label="Capacidades desta máquina">
-        <h3 class="set-card-title">Capacidades desta máquina</h3>
+      <section class="set-card" aria-label={t('settings.system.capabilities')}>
+        <h3 class="set-card-title">{t('settings.system.capabilities')}</h3>
         <div>
           {c ? (
             <>
-              <Row label="Ollama" detail={c.notes?.Ollama}>
-                <Status ok={c.ollamaUp} yes="Respondendo" no="Sem resposta" />
+              <Row label="Ollama" detail={noteText(c.notes?.Ollama)}>
+                <Status ok={c.ollamaUp} yes={t('settings.system.responding')} no={t('settings.system.noAnswer')} />
               </Row>
-              <Row label="OpenCode" detail={c.notes?.OpenCode}>
+              <Row label="OpenCode" detail={noteText(c.notes?.OpenCode)}>
                 <Status ok={c.openCodeFound} />
               </Row>
-              <Row label="Antigravity (agy)" detail={c.agyPath || c.notes?.Antigravity}>
+              <Row label="Antigravity (agy)" detail={c.agyPath || noteText(c.notes?.Antigravity)}>
                 <Status ok={!!c.agyPath} />
-                {c.agyPath && <CopyButton text={c.agyPath} what="caminho do Antigravity" />}
+                {c.agyPath && <CopyButton text={c.agyPath} what={t('settings.system.agyPath')} />}
               </Row>
-              <Row label="DSH" detail={c.dshPath || c.notes?.Dsh}>
+              <Row label="DSH" detail={c.dshPath || noteText(c.notes?.Dsh)}>
                 <Status ok={!!c.dshPath} />
-                {c.dshPath && <CopyButton text={c.dshPath} what="caminho do DSH" />}
+                {c.dshPath && <CopyButton text={c.dshPath} what={t('settings.system.dshPath')} />}
               </Row>
-              <Row label="Chave de API do OpenRouter" detail={c.notes?.OpenRouter}>
-                <Status ok={c.openRouterKey} yes="Configurada" no="Ausente" />
+              <Row label={t('settings.system.openRouterKey')} detail={noteText(c.notes?.OpenRouter)}>
+                <Status ok={c.openRouterKey} yes={t('settings.system.configured')} no={t('settings.system.missing')} />
               </Row>
               {Object.entries(c.notes ?? {})
                 .filter(([k]) => !['Ollama', 'OpenCode', 'Antigravity', 'Dsh', 'OpenRouter'].includes(k))
-                .map(([k, note]) => <Row key={k} label={k} detail={note} />)}
+                .map(([k, note]) => <Row key={k} label={k} detail={noteText(note)} />)}
             </>
-          ) : <Row label="Detecção indisponível no momento" />}
+          ) : <Row label={t('settings.system.noDetection')} />}
           {keys.map((f) => (
-            <Row key={f.path} label={`Chave de API do ${ownerOf(f)}`}>
-              <Status ok={keyPresent(f)} yes="Configurada" no="Ausente" />
+            <Row key={f.path} label={t('settings.system.keyOf', { owner: ownerOf(f) })}>
+              <Status ok={keyPresent(f)} yes={t('settings.system.configured')} no={t('settings.system.missing')} />
             </Row>
           ))}
         </div>
       </section>
 
-      <section class="set-card" aria-label="Cota dos agentes">
-        <h3 class="set-card-title">Cota dos agentes</h3>
+      <section class="set-card" aria-label={t('settings.system.quota')}>
+        <h3 class="set-card-title">{t('settings.system.quota')}</h3>
         <div>
           {usage.value
             ? usage.value.filter((e) => !e.statsOnly).map((e) => <Row key={e.id} label={e.name} detail={usageOf(e)} />)
-            : <Row label="Leitura indisponível no momento" />}
+            : <Row label={t('settings.system.noReading')} />}
         </div>
       </section>
 
-      <section class="set-card" aria-label="Arquivos de configuração">
-        <h3 class="set-card-title">Arquivos de configuração</h3>
+      <section class="set-card" aria-label={t('settings.system.files')}>
+        <h3 class="set-card-title">{t('settings.system.files')}</h3>
         <div>
-          <PathRow label="Pasta de dados" path={v?.dataDirectory} />
-          <PathRow label="Configuração desta máquina" path={v?.machinePath} />
-          <PathRow label="Configuração base" path={v?.basePath}
-            empty={v?.baseOrigin === 'embedded' ? 'Embutida no programa' : 'Não informado'} />
-          <Row label="O que não se edita aqui"
-            detail="Comandos de build e teste de cada repositório ficam no projeto. Infraestrutura (appsettings.json) e opções de linha de comando são definidas na inicialização." />
+          <PathRow label={t('settings.system.dataFolder')} path={v?.dataDirectory} />
+          <PathRow label={t('settings.system.machineConfig')} path={v?.machinePath} />
+          <PathRow label={t('settings.system.baseConfig')} path={v?.basePath}
+            empty={v?.baseOrigin === 'embedded' ? t('settings.system.embedded') : t('settings.system.notInformed')} />
+          <Row label={t('settings.system.notEditable')} detail={t('settings.system.notEditableDetail')} />
         </div>
       </section>
 
-      <section class="set-card" aria-label="Manutenção">
-        <h3 class="set-card-title">Manutenção</h3>
+      <section class="set-card" aria-label={t('settings.system.maintenance')}>
+        <h3 class="set-card-title">{t('settings.system.maintenance')}</h3>
         <div>
-          <Row label="Exceções repetidas" detail="Tira desta máquina o que já é igual ao que a base e a detecção dão.">
+          <Row label={t('settings.system.redundant')} detail={t('settings.system.redundantDetail')}>
             <button type="button" class="btn btn-sm" disabled={readOnly.value || !v} onClick={() => prune()}>
-              Remover exceções repetidas
+              {t('settings.system.prune')}
             </button>
           </Row>
-          <Row label="Configuração e diagnóstico" detail="Lê de novo a configuração e o que foi detectado nesta máquina.">
+          <Row label={t('settings.system.diagnostics')} detail={t('settings.system.diagnosticsDetail')}>
             <button type="button" class="btn btn-sm" onClick={() => { load(); refreshHeader(); }}>
-              Recarregar
+              {t('settings.system.reload')}
             </button>
           </Row>
         </div>

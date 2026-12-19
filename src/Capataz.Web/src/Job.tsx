@@ -2,7 +2,8 @@ import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { callText, mcpCallInfo } from './activity';
 import { mergeText, parseDiff } from './derive';
-import { clip, dur, modelEffortLabel, plural, routeFor, stepLimited, upstreamLabel, usd4, whenLong, workerChain, workerShort } from './fmt';
+import { clip, dur, modelEffortLabel, routeFor, stepLimited, upstreamLabel, usd4, whenLong, workerChain, workerShort } from './fmt';
+import { t, tn } from './i18n';
 import {
   announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, fetchDiff, isDiscarded, jobData, mergeJob, resumeJob, syncJobBase,
   threadOfJob,
@@ -74,7 +75,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
       const res = await syncJobBase(sum.id);
       // A good result shows as the job's `lastSync`; only a failure needs a message of its own.
       setSync(res.status === 'ok' ? null : { res });
-      announce(res.reason || (res.status === 'ok' ? 'Base atualizada.' : 'Não consegui atualizar a base.'));
+      announce(res.reason || (res.status === 'ok' ? t('session.job.baseUpdated') : t('session.job.baseFailed')));
     } catch (e) { setSync({ res: { status: 'failed', repaired: false, reason: (e as Error).message } }); }
   };
 
@@ -167,44 +168,45 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
     const hasProcessDetails = rows.length > 0 || job.lastEventId > 0 || events.length > 0;
     const pill = !done ? null
       : job.partial
-        ? { text: 'Parcial', cls: 'warn' }
+        ? { text: t('session.job.partial'), cls: 'warn' }
         : limited
-          ? { text: 'Com aviso', cls: 'warn' }
+          ? { text: t('session.job.withWarning'), cls: 'warn' }
           : job.noChanges && !job.question
-            ? { text: 'Sem alterações', cls: 'muted' }
+            ? { text: t('session.job.noChanges'), cls: 'muted' }
             : null;
     const calls = !done && d ? Object.values(d.calls).flatMap((list) => list) : [];
     const active = [...calls].reverse().find((c) => c.state === 'running') ?? null;
     const mcp = active ? mcpCallInfo(active.tool) : null;
     const toolText = active
-      ? (mcp ? `Usando [${mcp.server}] ${mcp.tool}` : callText(active))
-      : calls.length ? plural(calls.length, 'ação executada', 'ações executadas') : '';
+      ? (mcp ? t('session.job.usingTool', { server: mcp.server, tool: mcp.tool }) : callText(active))
+      : calls.length ? tn('session.job.actionsRun', calls.length) : '';
     const text = job.answer || (done ? '' : d?.draft ?? '');
     const decisionRows = chat ? [] : rows.filter((r) => r.kind === 'decision');
     const drawerRows = chat ? rows : rows.filter((r) => r.kind !== 'decision');
 
     const detailsButton = hasProcessDetails ? (
       <button type="button" class="act-btn" aria-expanded={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)}>
-        <span>Detalhes</span>
+        <span>{t('session.job.details')}</span>
         <span class={`chev${detailsOpen ? ' open' : ''}`}><Icon name="chevron" size={12} /></span>
       </button>
     ) : null;
 
     return (
       <div class="assistant-turn" role="group"
-        aria-label={!done ? 'Resposta em andamento'
-          : job.partial ? (job.noChanges ? 'Nada foi implementado' : 'Entregue parcialmente') : job.question ? 'Pergunta respondida' : 'Respondido sem alterar arquivos'}>
+        aria-label={!done ? t('session.job.answering')
+          : job.partial ? (job.noChanges ? t('session.job.nothingDone') : t('session.job.partialDelivery'))
+            : job.question ? t('session.job.questionAnswered') : t('session.job.answeredNoFiles')}>
         <div class="assistant-head">
           <span class="assistant-badge" aria-hidden="true"><Icon name="spark" size={12} /></span>
           <span class="assistant-name">{assistantName}</span>
           {answerModel && (
-            <span class="assistant-pill model mono" title="Modelo e esforço escolhidos para esta resposta">
+            <span class="assistant-pill model mono" title={t('session.job.modelTitle')}>
               {answerModel}
             </span>
           )}
           {done && hadSwap && workers.length > 1 && (
-            <span class="assistant-pill warn" title="O executor inicial falhou e houve troca automática">
-              failover de {workerShort(workers[0])}
+            <span class="assistant-pill warn" title={t('session.job.swapTitle')}>
+              {t('session.job.failover', { worker: workerShort(workers[0]) })}
             </span>
           )}
           {pill && <span class={`assistant-pill ${pill.cls}`}>{pill.text}</span>}
@@ -213,13 +215,13 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
           {done
             ? <span class="assistant-meta mono">{dur(job.durationMs)} · {usd4(job.estimatedCostUsd)}</span>
             : <span class="assistant-meta mono"><Elapsed since={job.createdAt} /></span>}
-          {!done && <button type="button" class="btn btn-danger btn-sm" onClick={() => cancelJob(job.id).catch(fail)}>Parar</button>}
+          {!done && <button type="button" class="btn btn-danger btn-sm" onClick={() => cancelJob(job.id).catch(fail)}>{t('session.job.stop')}</button>}
         </div>
         {decisionRows.length > 0 && thread(job, decisionRows, { activity: false })}
-        {job.behind && <div class="warn-band">Quando este pedido foi criado, o repositório estava atrás de {upstreamLabel(job.behind)}.</div>}
-        {job.contextCut && <div class="warn-band">A conversa anterior era grande demais: o trecho mais antigo foi cortado.</div>}
-        {done && job.partial && <div class="warn-band">O executor informou que não terminou. Falta: {job.partial}</div>}
-        {limited && <div class="warn-band">O executor atingiu o limite de passos; a resposta pode estar incompleta.</div>}
+        {job.behind && <div class="warn-band">{t('session.shared.behind', { upstream: upstreamLabel(job.behind) })}</div>}
+        {job.contextCut && <div class="warn-band">{t('session.job.contextCut')}</div>}
+        {done && job.partial && <div class="warn-band">{t('session.job.unfinished', { what: job.partial })}</div>}
+        {limited && <div class="warn-band">{t('session.job.stepLimit')}</div>}
         {toolText && (
           <div class="activity-wrap">
             <div class="activity-bar">
@@ -237,7 +239,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
           <Answer text={text} live={!done} footerExtra={<>{actions(job)}{detailsButton}</>} />
         ) : (
           <>
-            <div class="card-meta">{done ? 'O executor não deixou uma resposta final.' : 'Pensando…'}</div>
+            <div class="card-meta">{done ? t('session.job.noFinalAnswer') : t('session.job.thinking')}</div>
             {(done || detailsButton) && <div class="answer-actions">{actions(job, true)}{detailsButton}</div>}
           </>
         )}
@@ -250,16 +252,16 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
 
   return (
     <FileRefContext.Provider value={openRef}>
-    <section class="msg" id={`job-${sum.id}`} aria-label={`Pedido: ${clip(sum.prompt, 60)}`}>
+    <section class="msg" id={`job-${sum.id}`} aria-label={t('session.job.label', { prompt: clip(sum.prompt, 60) })}>
       {replanned ? (
-        <div class="sys-note">Replanejado pelo planejamento depois da falha</div>
+        <div class="sys-note">{t('session.job.replanned')}</div>
       ) : (
         <div class="bubble-row">
           <div class="bubble">{sum.prompt}</div>
-          <div class="bubble-meta">{whenLong(sum.createdAt)}{sum.continuesFrom ? ' · continuação' : ''}</div>
+          <div class="bubble-meta">{whenLong(sum.createdAt)}{sum.continuesFrom ? ` · ${t('session.job.continuation')}` : ''}</div>
         </div>
       )}
-      {!j ? <div class="sys-note">carregando…</div>
+      {!j ? <div class="sys-note">{t('session.job.loading')}</div>
         : isAnswerTurn ? renderAnswerTurn(j)
           : (
             <>
@@ -272,11 +274,11 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
                     onExecutePlan={doExecute}
                     onAdjustPlan={onAdjustPlan}
                     onMerge={() => dialog.value = {
-                      text: `Juntar ${j.integrationBranch ?? 'a branch de integração'} na branch atual do seu repositório com git merge --no-ff? É a única ação do Capataz que altera a sua branch.`,
-                      okLabel: 'Fazer merge', onOk: doMerge,
+                      text: t('session.shared.mergeConfirmOnly', { branch: j.integrationBranch ?? t('session.shared.integrationBranch') }),
+                      okLabel: t('session.shared.mergeOk'), onOk: doMerge,
                     }}
                     onDiscard={() => dialog.value = {
-                      text: 'Apagar as branches deste pedido? Isso não mexe na sua branch.', okLabel: 'Apagar', danger: true,
+                      text: t('session.shared.discardConfirm'), okLabel: t('session.shared.delete'), danger: true,
                       onOk: async () => { setDiscardErr(''); try { await discardJob(j.id); } catch (e) { setDiscardErr((e as Error).message); } },
                     }}
                     onCancel={() => cancelJob(j.id).catch(fail)}

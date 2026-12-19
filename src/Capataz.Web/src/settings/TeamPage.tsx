@@ -1,5 +1,6 @@
 // "Equipe": who plans, runs, reviews and repairs, with which model, plus the quota and the few rules that matter.
 import { batch } from '@preact/signals';
+import { t, tn } from '../i18n';
 import { usage } from '../store';
 import { Icon } from '../ui';
 import { SettingRow } from './SettingRow';
@@ -41,32 +42,32 @@ function Pick(p: { label: string; value: string; choices: { value: string; label
 
 function Row({ row, index, ctx }: { row: TeamRow; index: number; ctx: TeamContext }) {
   const off = readOnly.value || row.locked;
-  const errors = row.paths.map((path) => fieldErrors.value[fieldAt(path)?.path ?? path]).filter((t): t is string => !!t);
+  const errors = row.paths.map((path) => fieldErrors.value[fieldAt(path)?.path ?? path]).filter((text): text is string => !!text);
   return (
     <div class="team-row" data-role={row.role}>
       <span class="team-num" aria-hidden="true">{index + 1}</span>
       <div class="team-text">
         <b>{row.title}</b>
         <p>{row.description}</p>
-        {row.locked && <p class="team-note">Definido por variável de ambiente ou linha de comando</p>}
-        {errors.map((t) => <p key={t} class="team-error" role="alert">{t}</p>)}
+        {row.locked && <p class="team-note">{t('settings.team.locked')}</p>}
+        {errors.map((text) => <p key={text} class="team-error" role="alert">{text}</p>)}
       </div>
       <div class="team-model">
-        <Pick label={`Modelo de ${row.title}`} value={row.choice} choices={row.choices} disabled={off}
+        <Pick label={t('settings.team.modelOf', { role: row.title })} value={row.choice} choices={row.choices} disabled={off}
           onPick={(v) => applyEdits(chooseModel(ctx, row.role, v))} />
       </div>
       <div class="team-effort">
         {row.effort === null
-          ? <span class="team-muted" aria-label={`Esforço de ${row.title}: não se aplica`}>—</span>
-          : <Pick label={`Esforço de ${row.title}`} value={row.effort} choices={row.efforts} disabled={off}
+          ? <span class="team-muted" aria-label={t('settings.team.effortNotApplicable', { role: row.title })}>—</span>
+          : <Pick label={t('settings.team.effortOf', { role: row.title })} value={row.effort} choices={row.efforts} disabled={off}
             onPick={(v) => applyEdits(chooseEffort(ctx, row.role, v))} />}
       </div>
       <div class="team-reserve">
-        <span class="team-reserve-label">Reserva:</span>
+        <span class="team-reserve-label">{t('settings.team.reserveLabel')}</span>
         {row.reserve ?? <span class="team-muted">—</span>}
       </div>
       <button type="button" class="icon-btn team-open" onClick={() => openAdvanced(row.advanced)}
-        aria-label={`Abrir ajustes de ${row.title} no Avançado`} title="Abrir no Avançado">
+        aria-label={t('settings.team.openAdvancedOf', { role: row.title })} title={t('settings.team.openAdvanced')}>
         <Icon name="chevron" size={14} />
       </button>
     </div>
@@ -78,8 +79,8 @@ function QuotaCard() {
     .filter((p) => quotaWindows(p.usageId, usage.value ?? []).length > 0);
   return (
     <section class="set-card" aria-labelledby="team-quota">
-      <h2 id="team-quota" class="set-card-title">Cota agora</h2>
-      {shown.length === 0 && <p class="team-empty">Sem leitura de cota ainda.</p>}
+      <h2 id="team-quota" class="set-card-title">{t('settings.team.quotaNow')}</h2>
+      {shown.length === 0 && <p class="team-empty">{t('settings.team.noQuota')}</p>}
       {shown.map((p) => (
         <div key={p.id} class="set-row team-quota-row">
           <b>{p.name}</b>
@@ -91,9 +92,9 @@ function QuotaCard() {
 }
 
 const RULE_LABELS: Record<string, string> = {
-  'budget.monthlymoneyusd': 'Teto mensal pago',
-  'maxconcurrency': 'Tarefas ao mesmo tempo',
-  'critic.autorepairblocking': 'Corrigir achados graves sozinho',
+  'budget.monthlymoneyusd': t('settings.team.monthlyCap'),
+  'maxconcurrency': t('settings.team.concurrency'),
+  'critic.autorepairblocking': t('settings.team.autoRepair'),
 };
 
 function RulesCard() {
@@ -102,7 +103,7 @@ function RulesCard() {
     .filter((it) => it !== undefined);
   return (
     <section class="set-card" aria-labelledby="team-rules">
-      <h2 id="team-rules" class="set-card-title">Regras</h2>
+      <h2 id="team-rules" class="set-card-title">{t('settings.team.rules')}</h2>
       {rules.map((it) => (
         <SettingRow
           key={it.f.path}
@@ -127,13 +128,13 @@ export function TeamPage() {
   return (
     <>
       <header class="set-head">
-        <h1>Equipe</h1>
-        <p>Quem faz cada etapa e com qual modelo.</p>
+        <h1>{t('settings.common.team')}</h1>
+        <p>{t('settings.team.subtitle')}</p>
       </header>
       <section class="set-card" aria-labelledby="team-who">
-        <h2 id="team-who" class="set-card-title">Quem faz o quê</h2>
+        <h2 id="team-who" class="set-card-title">{t('settings.team.whoDoes')}</h2>
         <div class="team-row team-head" aria-hidden="true">
-          <span /><span>Etapa</span><span>Modelo</span><span>Esforço</span><span>Reserva</span><span />
+          <span /><span>{t('settings.team.step')}</span><span>{t('settings.common.model')}</span><span>{t('settings.common.effort')}</span><span>{t('settings.team.reserve')}</span><span />
         </div>
         {rows.map((row, i) => <Row key={row.role} row={row} index={i} ctx={ctx} />)}
       </section>
@@ -143,11 +144,9 @@ export function TeamPage() {
       </div>
       {changes.count > 0 && (
         <div class="team-diff">
-          <span>
-            {changes.count === 1 ? '1 ajuste seu difere' : `${changes.count} ajustes seus diferem`} do recomendado.
-          </span>
+          <span>{tn('settings.team.differs', changes.count)}</span>
           <button type="button" class="btn" disabled={readOnly.value} onClick={() => applyEdits(changes.edits)}>
-            Restaurar o recomendado
+            {t('settings.team.restore')}
           </button>
         </div>
       )}

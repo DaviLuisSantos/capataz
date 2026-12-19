@@ -1,4 +1,5 @@
 import { useEffect } from 'preact/hooks';
+import { t } from '../i18n';
 import { openPanel, type PanelState } from '../panel';
 import { ensureJob, jobData, loadHistory } from '../store';
 import type { Thread } from '../types';
@@ -22,14 +23,14 @@ export function TeamTab({ k, thread, state }: { k: string; thread: Thread | null
 
   if (!id || !job) {
     const summary = id ? thread?.jobs.find((j) => j.id === id) : undefined;
-    if (summary?.status === 'planning') return <p class="muted">O lead ainda está planejando.</p>;
-    return <p class="muted">Nenhuma subtarefa neste pedido.</p>;
+    if (summary?.status === 'planning') return <p class="muted">{t('job.teamTab.planning')}</p>;
+    return <p class="muted">{t('job.teamTab.empty')}</p>;
   }
 
   const items = teamItems(job);
   if (items.length === 0) {
-    if (job.status === 'planning') return <p class="muted">O lead ainda está planejando.</p>;
-    return <p class="muted">Nenhuma subtarefa neste pedido.</p>;
+    if (job.status === 'planning') return <p class="muted">{t('job.teamTab.planning')}</p>;
+    return <p class="muted">{t('job.teamTab.empty')}</p>;
   }
 
   const onOpen = (sub: string) => {

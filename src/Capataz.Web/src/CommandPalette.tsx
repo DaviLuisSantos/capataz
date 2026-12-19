@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { statusOf } from './derive';
 import { ATTENTION_LABEL } from './labels';
 import { baseName, norm } from './fmt';
+import { t as tr } from './i18n';
 import {
   addToGrid, appearance, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, focused, isDiscarded, isMerged,
   layoutMode, liveSummary, mergeJob, newSession, notifyEnabled, openBoard, openDiff, openPicker, openProjects, openSession, openSettings, openStats,
@@ -17,9 +18,9 @@ import { basicHash, basicPage, settingsHash, settingsMode } from './settings/rou
 import type { BasicPageId } from './settings/types';
 
 const BASIC_PAGES: { id: BasicPageId; title: string; words: string }[] = [
-  { id: 'equipe', title: 'Equipe', words: 'planejar executar revisar reparar modelo esforço orçamento' },
-  { id: 'provedores', title: 'Provedores', words: 'claude codex gemini cota conta' },
-  { id: 'geral', title: 'Geral', words: 'aparência tema idioma' },
+  { id: 'equipe', title: tr('shell.palette.basic.team'), words: tr('shell.palette.basic.teamWords') },
+  { id: 'provedores', title: tr('shell.palette.basic.providers'), words: tr('shell.palette.basic.providersWords') },
+  { id: 'geral', title: tr('shell.palette.basic.general'), words: tr('shell.palette.basic.generalWords') },
 ];
 
 function openBasic(id: BasicPageId) {
@@ -71,87 +72,94 @@ function PaletteModal() {
   const curLive = !!curLast && !curLast.isTerminal;
   const curInterrupted = !!curLast && curLast.status === 'failed' && /^interrupted/.test(curLast.reason || '');
 
+  const actionsGroup = tr('shell.palette.actions');
+  const projectsGroup = tr('shell.shared.projects');
+  const focusedGroup = tr('shell.palette.focused');
+  const themeGroup = tr('shell.shared.theme');
+  const layoutGroup = tr('shell.palette.layout');
+  const active = tr('shell.palette.active');
+
   const actions: PaletteItem[] = [
     {
-      id: 'act:new', group: 'Ações', label: 'Nova sessão', meta: 'Alt+N',
-      search: 'nova sessao new session criar',
+      id: 'act:new', group: actionsGroup, label: tr('shell.shared.newSession'), meta: 'Alt+N',
+      search: tr('shell.palette.newWords'),
       run: () => { close(); newSession(); },
     },
     {
-      id: 'act:add-proj', group: 'Ações', label: 'Adicionar projeto…',
-      search: 'adicionar projeto pasta repositorio folder',
+      id: 'act:add-proj', group: actionsGroup, label: tr('shell.palette.addProject'),
+      search: tr('shell.palette.addProjectWords'),
       run: () => { close(); openPicker(newSession); },
     },
     {
-      id: 'act:projects', group: 'Ações', label: 'Abrir Projetos', meta: '#/projetos',
-      search: 'projetos todos pastas arquivados workspaces',
+      id: 'act:projects', group: actionsGroup, label: tr('shell.palette.openProjects'), meta: '#/projetos',
+      search: tr('shell.palette.projectsWords'),
       run: () => { close(); openProjects(); },
     },
     {
-      id: 'act:board', group: 'Ações', label: 'Abrir Quadro de sessões', meta: '#/quadro',
-      search: 'quadro board kanban sessoes',
+      id: 'act:board', group: actionsGroup, label: tr('shell.palette.openBoard'), meta: '#/quadro',
+      search: tr('shell.palette.boardWords'),
       run: () => { close(); openBoard(); },
     },
     {
-      id: 'act:stats', group: 'Ações', label: 'Abrir Estatísticas', meta: '#/estatisticas',
-      search: 'estatisticas stats custos cotas',
+      id: 'act:stats', group: actionsGroup, label: tr('shell.palette.openStats'), meta: '#/estatisticas',
+      search: tr('shell.palette.statsWords'),
       run: () => { close(); openStats(); },
     },
     {
-      id: 'act:settings', group: 'Ações', label: 'Configurações', meta: '#/config',
-      search: 'configuracoes config settings provedores orcamento maquina base',
+      id: 'act:settings', group: actionsGroup, label: tr('shell.shared.settings'), meta: '#/config',
+      search: tr('shell.palette.settingsWords'),
       run: () => { close(); openSettings(); },
     },
     ...BASIC_PAGES.map((b): PaletteItem => ({
-      id: 'act:settings:basico:' + b.id, group: 'Ações', label: `Configurações: ${b.title}`, meta: basicHash(b.id),
-      search: `configuracoes config settings basico ${b.id} ${b.title} ${b.words}`,
+      id: 'act:settings:basico:' + b.id, group: actionsGroup, label: tr('shell.palette.settingsPage', { title: b.title }), meta: basicHash(b.id),
+      search: `${tr('shell.palette.basicWords')} ${b.id} ${b.title} ${b.words}`,
       run: () => { close(); openBasic(b.id); },
     })),
     ...SETTINGS_CATEGORIES.map((c): PaletteItem => ({
-      id: 'act:settings:' + c.id, group: 'Ações', label: `Configurações: ${c.title} (avançado)`, meta: settingsHash(c.id),
-      search: `configuracoes config settings avancado ${c.id} ${c.title} ${c.subtitle}`,
+      id: 'act:settings:' + c.id, group: actionsGroup, label: tr('shell.palette.settingsAdvanced', { title: c.title }), meta: settingsHash(c.id),
+      search: `${tr('shell.palette.advancedWords')} ${c.id} ${c.title} ${c.subtitle}`,
       run: () => { close(); openSettings(c.id); },
     })),
     {
-      id: 'act:sidebar', group: 'Ações',
-      label: sidebarCollapsed.value ? 'Mostrar barra lateral' : 'Recolher barra lateral', meta: 'Ctrl+B',
-      search: 'sidebar barra lateral recolher mostrar',
+      id: 'act:sidebar', group: actionsGroup,
+      label: sidebarCollapsed.value ? tr('shell.shared.showSidebar') : tr('shell.shared.collapseSidebar'), meta: 'Ctrl+B',
+      search: tr('shell.palette.sidebarWords'),
       run: () => { close(); toggleSidebar(); },
     },
     {
-      id: 'act:zen', group: 'Ações',
-      label: zen.value ? 'Mostrar tudo' : 'Só a sessão', meta: 'Ctrl+.',
-      search: 'so a conversa zen foco esconder lista abas mostrar tudo',
+      id: 'act:zen', group: actionsGroup,
+      label: zen.value ? tr('shell.shared.showAll') : tr('shell.palette.onlySession'), meta: 'Ctrl+.',
+      search: tr('shell.palette.zenWords'),
       run: () => { close(); toggleZen(); },
     },
     {
-      id: 'act:notify', group: 'Ações',
-      label: notifyEnabled.value ? 'Desativar notificações do navegador' : 'Ativar notificações do navegador',
-      search: 'notificacoes alertas sino desktop',
+      id: 'act:notify', group: actionsGroup,
+      label: notifyEnabled.value ? tr('shell.palette.notifyOff') : tr('shell.palette.notifyOn'),
+      search: tr('shell.palette.notifyWords'),
       run: () => { close(); toggleNotify(); },
     },
     {
-      id: 'lay:single', group: 'Layout', label: 'Layout: Foco (1 painel)',
-      meta: layoutMode.value === 'single' ? 'ativo' : undefined,
-      search: 'layout foco single um painel',
+      id: 'lay:single', group: layoutGroup, label: tr('shell.palette.layoutSingle'),
+      meta: layoutMode.value === 'single' ? active : undefined,
+      search: tr('shell.palette.layoutSingleWords'),
       run: () => { close(); setLayoutMode('single'); },
     },
     {
-      id: 'lay:split', group: 'Layout', label: 'Layout: Split (2 painéis)',
-      meta: layoutMode.value === 'split' ? 'ativo' : undefined,
-      search: 'layout split dois paineis lado a lado',
+      id: 'lay:split', group: layoutGroup, label: tr('shell.palette.layoutSplit'),
+      meta: layoutMode.value === 'split' ? active : undefined,
+      search: tr('shell.palette.layoutSplitWords'),
       run: () => { close(); setLayoutMode('split'); },
     },
     {
-      id: 'lay:spotlight', group: 'Layout', label: 'Layout: Spotlight',
-      meta: layoutMode.value === 'spotlight' ? 'ativo' : undefined,
-      search: 'layout spotlight destaque principal',
+      id: 'lay:spotlight', group: layoutGroup, label: tr('shell.palette.layoutSpotlight'),
+      meta: layoutMode.value === 'spotlight' ? active : undefined,
+      search: tr('shell.palette.layoutSpotlightWords'),
       run: () => { close(); setLayoutMode('spotlight'); },
     },
     {
-      id: 'lay:grid', group: 'Layout', label: 'Layout: Grid (até 6 painéis)',
-      meta: layoutMode.value === 'grid' ? 'ativo' : undefined,
-      search: 'layout grid grade multiplos chats',
+      id: 'lay:grid', group: layoutGroup, label: tr('shell.palette.layoutGrid'),
+      meta: layoutMode.value === 'grid' ? active : undefined,
+      search: tr('shell.palette.layoutGridWords'),
       run: () => { close(); setLayoutMode('grid'); },
     },
     ...[
@@ -159,24 +167,24 @@ function PaletteModal() {
       ...(appearance.value.custom ? [{ id: 'meu' as ThemeId, label: appearance.value.custom.nome }] : []),
     ].map((t): PaletteItem => ({
       id: 'thm:' + t.id,
-      group: 'Tema',
-      label: `Tema: ${t.label}`,
-      meta: appearance.value.theme === t.id ? 'ativo' : undefined,
-      search: `tema theme aparencia ${t.label} ${t.id}`,
+      group: themeGroup,
+      label: tr('shell.palette.themeItem', { label: t.label }),
+      meta: appearance.value.theme === t.id ? active : undefined,
+      search: `${tr('shell.palette.themeWords')} ${t.label} ${t.id}`,
       run: () => { close(); setAppearance({ theme: t.id }); },
     })),
     // Workspace (Project) actions
     {
-      id: 'ws:new', group: 'Projetos', label: 'Novo projeto…',
-      search: 'novo projeto workspace criar',
+      id: 'ws:new', group: projectsGroup, label: tr('shell.palette.newProject'),
+      search: tr('shell.palette.newProjectWords'),
       run: () => { close(); openCreateWorkspaceModal(); },
     },
     ...workspaces.value.map((ws): PaletteItem => ({
       id: 'ws:open:' + ws.workspace.id,
-      group: 'Projetos',
-      label: `Abrir projeto: ${ws.workspace.name}`,
-      meta: ws.workspace.repoPath ?? 'sem repositório',
-      search: `projeto abrir projeto ${ws.workspace.name} ${ws.workspace.repoPath ?? ''}`,
+      group: projectsGroup,
+      label: tr('shell.palette.openProject', { name: ws.workspace.name }),
+      meta: ws.workspace.repoPath ?? tr('shell.palette.noRepo'),
+      search: `${tr('shell.palette.openProjectWords')} ${ws.workspace.name} ${ws.workspace.repoPath ?? ''}`,
       run: () => { close(); openWorkspaceHub(ws.workspace.id); },
     })),
   ];
@@ -184,22 +192,22 @@ function PaletteModal() {
   if (curThread && curLast) {
     if (curLive) {
       actions.unshift({
-        id: 'cur:cancel', group: 'Sessão focada', label: 'Cancelar pedido em andamento', tone: 'bad',
-        search: 'cancelar parar interromper sessao',
+        id: 'cur:cancel', group: focusedGroup, label: tr('shell.palette.cancelRequest'), tone: 'bad',
+        search: tr('shell.palette.cancelWords'),
         run: () => { close(); cancelJob(curLast.id).catch(() => {}); },
       });
     }
     if (curInterrupted) {
       actions.unshift({
-        id: 'cur:resume', group: 'Sessão focada', label: 'Retomar pedido interrompido', tone: 'warn',
-        search: 'retomar continuar interrompido',
+        id: 'cur:resume', group: focusedGroup, label: tr('shell.palette.resume'), tone: 'warn',
+        search: tr('shell.palette.resumeWords'),
         run: () => { close(); resumeJob(curLast.id).catch(() => {}); },
       });
     }
     if (curDelivered) {
       actions.unshift({
-        id: 'cur:diff', group: 'Sessão focada', label: 'Ver alterações (diff) da sessão focada', tone: 'info',
-        search: 'diff alteracoes mudancas codigo',
+        id: 'cur:diff', group: focusedGroup, label: tr('shell.palette.diff'), tone: 'info',
+        search: tr('shell.palette.diffWords'),
         run: () => {
           close();
           openDiff(curThread.rootId, curLast.id);
@@ -207,14 +215,14 @@ function PaletteModal() {
       });
       if (!isMerged(curLast.id)) {
         actions.unshift({
-          id: 'cur:merge', group: 'Sessão focada', label: 'Fazer merge da sessão focada', tone: 'ok',
-          search: 'merge juntar branch',
+          id: 'cur:merge', group: focusedGroup, label: tr('shell.palette.merge'), tone: 'ok',
+          search: tr('shell.palette.mergeWords'),
           run: () => {
             const id = curLast.id;
             close();
             dialog.value = {
-              text: `Juntar ${curLast.integrationBranch ?? 'a branch de integração'} na branch atual do seu repositório com git merge --no-ff?`,
-              okLabel: 'Fazer merge',
+              text: tr('shell.palette.mergeConfirm', { branch: curLast.integrationBranch ?? tr('shell.palette.integrationBranch') }),
+              okLabel: tr('shell.palette.mergeOk'),
               onOk: async () => { const res = await mergeJob(id); announce(mergeText(res).text); },
             };
           },
@@ -222,14 +230,14 @@ function PaletteModal() {
       }
       // Move session to project
       actions.unshift({
-        id: 'cur:move', group: 'Sessão focada', label: 'Mover sessão para projeto…',
-        search: 'mover sessao projeto workspace',
+        id: 'cur:move', group: focusedGroup, label: tr('shell.palette.move'),
+        search: tr('shell.palette.moveWords'),
         run: () => { close(); openWorkspaceHub(null); paletteOpen.value = true; },
       });
       // Split session
       actions.unshift({
-        id: 'cur:split', group: 'Sessão focada', label: 'Separar sessão (nova sessão com contexto)', tone: 'info',
-        search: 'separar bifurcar sessao contexto',
+        id: 'cur:split', group: focusedGroup, label: tr('shell.palette.split'), tone: 'info',
+        search: tr('shell.palette.splitWords'),
         run: async () => {
           close();
           const seed = await splitThread(curThread.rootId);
@@ -243,14 +251,14 @@ function PaletteModal() {
         },
       });
       actions.unshift({
-        id: 'cur:discard', group: 'Sessão focada', label: 'Descartar branches da sessão focada', tone: 'bad',
-        search: 'descartar apagar branches',
+        id: 'cur:discard', group: focusedGroup, label: tr('shell.palette.discard'), tone: 'bad',
+        search: tr('shell.palette.discardWords'),
         run: () => {
           const id = curLast.id;
           close();
           dialog.value = {
-            text: 'Apagar as branches deste pedido? Isso não mexe na sua branch.',
-            okLabel: 'Apagar', danger: true,
+            text: tr('shell.palette.discardConfirm'),
+            okLabel: tr('shell.palette.discardOk'), danger: true,
             onOk: () => discardJob(id).catch(() => {}),
           };
         },
@@ -260,10 +268,10 @@ function PaletteModal() {
 
   if (curThread) {
     // Kept next to the other actions of the focused session, ahead of the general ones.
-    const at = actions.findIndex((a) => a.group !== 'Sessão focada');
+    const at = actions.findIndex((a) => a.group !== focusedGroup);
     actions.splice(at < 0 ? actions.length : at, 0, {
-      id: 'cur:export', group: 'Sessão focada', label: 'Exportar sessão (.md)',
-      search: 'exportar sessão sessao conversa baixar markdown md',
+      id: 'cur:export', group: focusedGroup, label: tr('shell.shared.exportSession'),
+      search: tr('shell.palette.exportWords'),
       run: () => { close(); void exportConversation(curThread); },
     });
   }
@@ -278,7 +286,7 @@ function PaletteModal() {
     const title = threadDisplayTitle(t);
     return {
       id: 'thr:' + t.rootId,
-      group: 'Sessões',
+      group: tr('shell.palette.sessions'),
       label: title,
       meta: `${proj} · ${st.text}`,
       search: `${t.jobs.map((j) => j.prompt).join(' ')} ${proj} ${st.text} ${badge ?? ''}`,
@@ -294,7 +302,7 @@ function PaletteModal() {
 
   const projectItems: PaletteItem[] = projectList.value.map((p) => ({
     id: 'proj:' + norm(p.path),
-    group: 'Projetos (nova sessão)',
+    group: tr('shell.palette.projectsNewSession'),
     label: p.name,
     meta: p.path,
     search: `${p.name} ${p.path}`,
@@ -319,17 +327,17 @@ function PaletteModal() {
 
   return (
     <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div class="modal palette" role="dialog" aria-modal="true" aria-label="Busca e comandos">
+      <div class="modal palette" role="dialog" aria-modal="true" aria-label={tr('shell.palette.dialog')}>
         <div class="palette-input-row">
           <Icon name="search" size={16} />
           <input ref={input} class="palette-input" value={query} spellcheck={false} autocomplete="off"
-            placeholder="Buscar sessão, projeto, ação ou layout…" aria-label="Buscar sessão, projeto, ação ou layout"
+            placeholder={tr('shell.palette.placeholder')} aria-label={tr('shell.palette.inputLabel')}
             role="combobox" aria-expanded="true" aria-controls="palette-list"
             aria-activedescendant={items.length ? `pal-${cur}` : undefined}
             onInput={(e) => { setQuery(e.currentTarget.value); setIdx(0); }} onKeyDown={onKey} />
         </div>
-        <div class="picker-list" id="palette-list" role="listbox" aria-label="Resultados" ref={listRef}>
-          {items.length === 0 && <p class="picker-empty">Nenhum resultado para "{query}".</p>}
+        <div class="picker-list" id="palette-list" role="listbox" aria-label={tr('shell.palette.results')} ref={listRef}>
+          {items.length === 0 && <p class="picker-empty">{tr('shell.palette.noResults', { query })}</p>}
           {items.map((item, i) => (
             <div key={item.id}>
               {item.group !== items[i - 1]?.group && <div class="picker-group">{item.group}</div>}
@@ -347,7 +355,7 @@ function PaletteModal() {
           ))}
         </div>
         <div class="picker-foot">
-          <span>↑↓ navega · Enter abre · Shift+Enter abre no grid · Esc fecha</span>
+          <span>{tr('shell.palette.foot')}</span>
         </div>
       </div>
     </div>

@@ -2,6 +2,7 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { workerFull, workerShort } from '../fmt';
+import { t } from '../i18n';
 import { SUB_STATE_LABEL } from '../labels';
 import type { ThreadRow } from '../threadRows';
 import type { JobState, PlanChoice, SubtaskState, Tone } from '../types';
@@ -17,7 +18,7 @@ const FINAL_NOTICES = new Set([
 export const threadVisible = (r: ThreadRow) => !(r.kind === 'notice' && FINAL_NOTICES.has(r.id));
 
 const TONE_WORD: Record<Tone, string> = {
-  ok: SUB_STATE_LABEL.succeeded, bad: SUB_STATE_LABEL.failed, run: SUB_STATE_LABEL.running, warn: 'aviso', info: '', muted: '',
+  ok: SUB_STATE_LABEL.succeeded, bad: SUB_STATE_LABEL.failed, run: SUB_STATE_LABEL.running, warn: t('job.thread.warning'), info: '', muted: '',
 };
 
 const GLYPH = {
@@ -81,14 +82,14 @@ export function Thread({ j, rows, selectedSub, onSelectSub, activityOf, onRetryW
       case 'race': {
         const s = subOf(r.subtaskId);
         return s && s.files.length > 0 ? (
-          <ul class="sub-files mono" aria-label="Arquivos da subtarefa">
+          <ul class="sub-files mono" aria-label={t('job.shared.subtaskFiles')}>
             {s.files.map((f) => <li key={f}>{f}</li>)}
           </ul>
         ) : null;
       }
       case 'tests':
         return r.id === 'tests' && r.tone === 'bad' && testOut.length > 0
-          ? <pre class="fail-out" tabIndex={0} aria-label="Final da saída dos testes">{testOut.join('\n')}</pre>
+          ? <pre class="fail-out" tabIndex={0} aria-label={t('job.shared.testOutput')}>{testOut.join('\n')}</pre>
           : null;
       case 'review':
         return j.reviewResult ? <ReviewFindings review={j.reviewResult} /> : null;
@@ -114,7 +115,7 @@ export function Thread({ j, rows, selectedSub, onSelectSub, activityOf, onRetryW
   };
 
   return (
-    <div class="th" role="group" aria-label="Andamento do pedido">
+    <div class="th" role="group" aria-label={t('job.thread.label')}>
       <div class="th-rows">
         {rows.map((r) => {
           const s = r.kind === 'subtask' || r.kind === 'race' ? subOf(r.subtaskId) : undefined;
@@ -135,7 +136,7 @@ export function Thread({ j, rows, selectedSub, onSelectSub, activityOf, onRetryW
                 {word && <span class="sr-only">({word})</span>}
               </span>
               {r.meta && <span class="th-meta mono">{r.meta}</span>}
-              {r.kind === 'decision' && <span class="th-meta">{open ? 'ocultar' : 'por quê?'}</span>}
+              {r.kind === 'decision' && <span class="th-meta">{open ? t('job.thread.hide') : t('job.thread.why')}</span>}
             </>
           );
           return (
@@ -148,7 +149,7 @@ export function Thread({ j, rows, selectedSub, onSelectSub, activityOf, onRetryW
                 <div class="th-head">{head}</div>
               )}
               {live && (
-                <div class="th-act" title={live}><span class="v">Agora</span><span class="mono">{live}</span></div>
+                <div class="th-act" title={live}><span class="v">{t('job.thread.now')}</span><span class="mono">{live}</span></div>
               )}
               {open && content != null && <div class="th-body">{content}</div>}
             </div>

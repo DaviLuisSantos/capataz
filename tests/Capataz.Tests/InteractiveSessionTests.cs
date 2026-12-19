@@ -71,8 +71,8 @@ public class InteractiveSessionTests : IAsyncLifetime
         Assert.Equal(Path.GetFullPath(_repo.Path), Path.GetFullPath(body.GetProperty("repoPath").GetString()!));
         Assert.False(body.TryGetProperty("continuesFrom", out _));
         var text = stdout.ToString();
-        Assert.Contains("Capataz - sessao interativa", text);
-        Assert.Contains("Job job-1 criado.", text);
+        Assert.Contains("Capataz - interactive session", text);
+        Assert.Contains("Job job-1 created.", text);
         Assert.Contains("job completed", text);
         Assert.Contains("Job job-1: completed", text);
         Assert.Contains("git merge capataz/job-1", text);
@@ -106,7 +106,7 @@ public class InteractiveSessionTests : IAsyncLifetime
         Assert.Equal("job-1", second.GetProperty("continuesFrom").GetString());
         Assert.Equal("second", second.GetProperty("prompt").GetString());
         Assert.False(second.TryGetProperty("repoPath", out _));
-        Assert.Contains("Job job-2 criado (continua job-1).", stdout.ToString());
+        Assert.Contains("Job job-2 created (continues job-1).", stdout.ToString());
     }
 
     [Fact]
@@ -159,7 +159,7 @@ public class InteractiveSessionTests : IAsyncLifetime
         Assert.Equal("what is pending?", body.GetProperty("prompt").GetString());
         Assert.True(body.GetProperty("question").GetBoolean());
         Assert.Contains("nothing is pending", stdout.ToString());
-        Assert.DoesNotContain("/merge para trazer", stdout.ToString());
+        Assert.DoesNotContain("/merge to bring", stdout.ToString());
     }
 
     [Fact]
@@ -248,7 +248,7 @@ public class InteractiveSessionTests : IAsyncLifetime
 
         await runner.RunAsync(["chat"], CancellationToken.None);
 
-        Assert.Contains("Aviso: step limit reached: partial work delivered", stderr.ToString());
+        Assert.Contains("Warning: step limit reached: partial work delivered", stderr.ToString());
     }
 
     [Fact]
@@ -265,9 +265,9 @@ public class InteractiveSessionTests : IAsyncLifetime
 
         Assert.Contains("Job job-1: completed (unverified, partial)", stdout.ToString());
         var text = stderr.ToString();
-        Assert.Contains("entregue PARCIALMENTE, falta: items 2 and 3", text);
-        Assert.Contains("foi cortada", text);
-        Assert.Contains("atras de origin/main (commit remoto 0123456789)", text);
+        Assert.Contains("delivered PARTIALLY, missing: items 2 and 3", text);
+        Assert.Contains("was cut", text);
+        Assert.Contains("behind origin/main (remote commit 0123456789)", text);
     }
 
     [Fact]
@@ -282,7 +282,7 @@ public class InteractiveSessionTests : IAsyncLifetime
         var calls = server.Requests.Select(r => $"{r.Method.Method} {r.Path}")
             .Where(c => c is "GET ui/remote" or "POST jobs").ToArray();
         Assert.Equal(new[] { "GET ui/remote", "POST jobs", "GET ui/remote", "POST jobs" }, calls);
-        Assert.Contains("atras de origin/main", stderr.ToString());
+        Assert.Contains("behind origin/main", stderr.ToString());
     }
 
     private static JobState AnsweredQuestion(string id, string answer) =>
@@ -304,7 +304,7 @@ public class InteractiveSessionTests : IAsyncLifetime
 
         var execute = Assert.Single(server.Requests, r => r.Method == HttpMethod.Post && r.Path == "jobs/job-1/execute");
         Assert.Equal("codex", JsonDocument.Parse(execute.Body).RootElement.GetProperty("workers").GetProperty("s1").GetString());
-        Assert.Contains("executando o plano", stdout.ToString());
+        Assert.Contains("running the plan", stdout.ToString());
     }
 
     [Fact]
@@ -330,7 +330,7 @@ public class InteractiveSessionTests : IAsyncLifetime
         await runner.RunAsync(["chat"], CancellationToken.None);
 
         Assert.Contains(server.Requests, r => r.Method == HttpMethod.Post && r.Path == "jobs/job-1/resume");
-        Assert.Contains("retomado", stdout.ToString());
+        Assert.Contains("resumed", stdout.ToString());
     }
 
     [Fact]
@@ -365,7 +365,7 @@ public class InteractiveSessionTests : IAsyncLifetime
 
         Assert.Equal(0, code);
         Assert.Contains(server.Requests, r => r.Method == HttpMethod.Post && r.Path == "jobs/job-1/merge");
-        Assert.Contains("Merge feito: capataz/job-1", stdout.ToString());
+        Assert.Contains("Merged: capataz/job-1", stdout.ToString());
     }
 
     [Fact]
@@ -378,7 +378,7 @@ public class InteractiveSessionTests : IAsyncLifetime
         var code = await runner.RunAsync(["chat"], CancellationToken.None);
 
         Assert.Equal(0, code);
-        Assert.Contains("Merge nao feito (dirty)", stderr.ToString());
+        Assert.Contains("Not merged (dirty)", stderr.ToString());
         Assert.Contains("uncommitted changes", stderr.ToString());
     }
 
@@ -391,7 +391,7 @@ public class InteractiveSessionTests : IAsyncLifetime
         await runner.RunAsync(["chat"], CancellationToken.None);
 
         Assert.Contains(server.Requests, r => r.Method == HttpMethod.Post && r.Path == "jobs/job-1/discard");
-        Assert.Contains("branches apagadas: capataz/job-1", stdout.ToString());
+        Assert.Contains("branches deleted: capataz/job-1", stdout.ToString());
         var posts = JobPosts(server);
         Assert.False(posts[1].RootElement.TryGetProperty("continuesFrom", out _));
     }
@@ -405,7 +405,7 @@ public class InteractiveSessionTests : IAsyncLifetime
 
         Assert.Equal(0, code);
         var text = stdout.ToString();
-        Assert.Contains("Comando desconhecido: /frobnicar", text);
+        Assert.Contains("Unknown command: /frobnicar", text);
         Assert.Contains("/merge", text);
         Assert.Empty(JobPosts(server));
     }
@@ -441,7 +441,7 @@ public class InteractiveSessionTests : IAsyncLifetime
         var (runner, _, stdout, _) = Setup("/sair\n");
 
         Assert.Equal(0, await runner.RunAsync([], CancellationToken.None));
-        Assert.Contains("Capataz - sessao interativa", stdout.ToString());
+        Assert.Contains("Capataz - interactive session", stdout.ToString());
     }
 
     [Fact]

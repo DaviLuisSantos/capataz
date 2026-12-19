@@ -1,7 +1,8 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { canContinue, mergeText } from '../derive';
-import { dur, plural, stepLimited, unique, usd4 } from '../fmt';
+import { dur, stepLimited, unique, usd4 } from '../fmt';
+import { t, tn } from '../i18n';
 import { serverText } from '../serverText';
 import { announce, isDiscarded, isMerged, projectInfo, setProjectAutoMerge } from '../store';
 import { needsYou } from '../threadRows';
@@ -72,14 +73,14 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
   if (!j.isTerminal) {
     return (
       <div class="th-end run">
-        <div class="th-row th-running" role="group" aria-label="Pedido em andamento">
+        <div class="th-row th-running" role="group" aria-label={t('job.final.runningLabel')}>
           <Glyph name="spin" tone="run" spin />
           <div class="th-head">
             <span class="th-main">
-              <span class="th-title t-run">{j.deferred ? 'aguardando cota ociosa' : j.status === 'preparing' ? 'preparando o repositório' : j.status === 'planning' ? 'planejando' : 'rodando'}</span>
+              <span class="th-title t-run">{j.deferred ? t('job.final.waitingQuota') : j.status === 'preparing' ? t('job.final.preparing') : j.status === 'planning' ? t('job.final.planning') : t('job.final.running')}</span>
               <span class="th-sub mono"><Elapsed since={j.createdAt} /> · {cost}</span>
             </span>
-            <button type="button" class="btn btn-danger btn-sm" onClick={onCancel}>Cancelar</button>
+            <button type="button" class="btn btn-danger btn-sm" onClick={onCancel}>{t('job.shared.cancel')}</button>
           </div>
         </div>
       </div>
@@ -93,108 +94,108 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
   const main = vez ? 'btn btn-vez' : 'btn';
   const limited = stepLimited(j.warning);
   // Partial is what the worker declared left undone; the step limit is a separate warning.
-  const partialNote = j.partial && <div class="warn-band">O executor informou que não terminou. Falta: {j.partial}</div>;
+  const partialNote = j.partial && <div class="warn-band">{t('job.final.partialNote', { missing: j.partial })}</div>;
 
   if (j.status === 'completed' && (j.question || j.noChanges)) {
-    const title = j.partial ? (j.noChanges ? 'Nada foi implementado' : 'Entregue parcialmente') : limited ? 'Entregue com aviso' : 'Respondido';
+    const title = j.partial ? (j.noChanges ? t('job.final.nothingImplemented') : t('job.final.partial')) : limited ? t('job.final.withWarning') : t('job.final.answered');
     const warn = limited || !!j.partial;
     return (
       <Box tone={warn ? 'warn' : 'ok'} vez={vez} title={title} meta={`${time} · ${cost}`}
-        label={j.partial ? title : j.question ? 'Pergunta respondida' : 'Respondido sem alterar arquivos'}>
-        {j.noChanges && <p class="fbox-text">Nenhum arquivo foi alterado.</p>}
+        label={j.partial ? title : j.question ? t('job.final.questionAnswered') : t('job.final.answeredNoChanges')}>
+        {j.noChanges && <p class="fbox-text">{t('job.final.noFileChanged')}</p>}
         {partialNote}
-        {limited && <div class="warn-band">O executor atingiu o limite de passos; a resposta pode estar incompleta.</div>}
-        {j.answer ? <Answer text={j.answer} /> : <p class="fbox-text">O executor não deixou uma resposta final.</p>}
+        {limited && <div class="warn-band">{t('job.final.stepLimitAnswer')}</div>}
+        {j.answer ? <Answer text={j.answer} /> : <p class="fbox-text">{t('job.final.noAnswer')}</p>}
       </Box>
     );
   }
 
-  const stepWarning = limited && <div class="warn-band">O executor atingiu o limite de passos; o trabalho feito foi entregue. Revise o diff.</div>;
+  const stepWarning = limited && <div class="warn-band">{t('job.final.stepLimitWork')}</div>;
 
   if (j.status === 'completed' && j.integrationBranch) {
     if (discarded) {
       return (
-        <Box tone="muted" vez={false} label="Branches descartadas" title="Branches descartadas">
-          <p class="fbox-text">As alterações deste pedido foram apagadas; sua branch não foi tocada.</p>
+        <Box tone="muted" vez={false} label={t('job.final.discarded')} title={t('job.final.discarded')}>
+          <p class="fbox-text">{t('job.final.discardedText')}</p>
         </Box>
       );
     }
     const files = unique(j.subtasks.flatMap((s) => s.files));
     const autoMergeOn = !!projectInfo(j.repoPath)?.autoMerge;
     const warn = limited || !!j.unverified || !!j.partial;
-    const title = j.partial ? 'Entregue parcialmente' : limited ? 'Entregue com aviso' : j.unverified ? 'Concluído sem verificação' : 'Entregue';
+    const title = j.partial ? t('job.final.partial') : limited ? t('job.final.withWarning') : j.unverified ? t('job.final.unverified') : t('job.final.delivered');
     const mt = merge?.res ? mergeText(merge.res) : null;
     const held = !merged && j.autoMerge ? serverText(j.autoMerge.message) : null;
     // With a step-limit warning the diff comes first; otherwise the merge is the decision left.
     const diffFirst = merged || limited;
-    const diffBtn = <button type="button" class={diffFirst ? main : 'btn'} onClick={onDiff}>Ver diff</button>;
+    const diffBtn = <button type="button" class={diffFirst ? main : 'btn'} onClick={onDiff}>{t('job.shared.viewDiff')}</button>;
     return (
       <Box tone={merged ? 'ok' : warn ? 'warn' : 'ok'} vez={vez} title={title}
-        label={warn ? title : 'Pedido entregue'}
-        meta={[files.length ? plural(files.length, 'arquivo', 'arquivos') : null, time, cost].filter(Boolean).join(' · ')}>
+        label={warn ? title : t('job.final.deliveredLabel')}
+        meta={[files.length ? tn('job.shared.files', files.length) : null, time, cost].filter(Boolean).join(' · ')}>
         {partialNote}
         {stepWarning}
-        {j.unverified && <p class="fbox-text t-warn">Nada foi testado: este projeto não tem comando de teste. Confira o diff antes de juntar.</p>}
-        <p class="fbox-text">{merged ? 'Sua branch recebeu este pedido.' : 'Sua branch não foi tocada. O Merge junta este pedido a ela.'}</p>
-        {held && <p class="fbox-text t-warn">Merge automático não feito. {held.text}</p>}
+        {j.unverified && <p class="fbox-text t-warn">{t('job.final.untested')}</p>}
+        <p class="fbox-text">{merged ? t('job.final.branchMerged') : t('job.final.branchUntouched')}</p>
+        {held && <p class="fbox-text t-warn">{t('job.final.autoMergeHeld', { reason: held.text })}</p>}
         {held?.next && <p class="fbox-text">{held.next}</p>}
-        {!merged && !j.autoMerge && autoMergeOn && <p class="fbox-text">Merge automático ativado para os próximos pedidos.</p>}
+        {!merged && !j.autoMerge && autoMergeOn && <p class="fbox-text">{t('job.final.autoMergeOn')}</p>}
         <div class="branch-row">
           <code class="branch">{j.integrationBranch}</code>
-          <button type="button" class="btn btn-sm btn-quiet" title="Copiar nome da branch"
+          <button type="button" class="btn btn-sm btn-quiet" title={t('job.final.copyBranchTitle')}
             onClick={async () => {
               try {
                 await navigator.clipboard.writeText(j.integrationBranch!);
                 setBranchCopied(true);
-                announce('Nome da branch copiado');
+                announce(t('job.final.branchCopied'));
                 setTimeout(() => setBranchCopied(false), 1800);
               } catch { /* ignore */ }
             }}>
-            {branchCopied ? 'Copiada' : 'Copiar branch'}
+            {branchCopied ? t('job.final.copied') : t('job.final.copyBranch')}
           </button>
         </div>
         <div class="row-btns">
           {diffFirst && diffBtn}
           {!merged && (
             <>
-              <button type="button" class={diffFirst ? 'btn' : main} disabled={!!merge?.busy} onClick={onMerge}>{merge?.busy ? 'Juntando…' : 'Merge'}</button>
+              <button type="button" class={diffFirst ? 'btn' : main} disabled={!!merge?.busy} onClick={onMerge}>{merge?.busy ? t('job.final.merging') : t('job.final.merge')}</button>
               {!diffFirst && diffBtn}
-              <button type="button" class="btn" disabled={!!sync?.busy || !!j.syncing} onClick={onSync}>{sync?.busy || j.syncing ? 'Sincronizando…' : 'Atualizar base'}</button>
+              <button type="button" class="btn" disabled={!!sync?.busy || !!j.syncing} onClick={onSync}>{sync?.busy || j.syncing ? t('job.final.syncing') : t('job.final.updateBase')}</button>
               {!autoMergeOn && (
                 <button type="button" class="btn btn-quiet" disabled={autoMergeBusy}
-                  title="Ativa o merge automático para os próximos pedidos deste projeto (quando os testes passarem e a entrega estiver completa)"
+                  title={t('job.final.enableAutoMergeTitle')}
                   onClick={async () => {
                     setAutoMergeBusy(true);
                     try { await setProjectAutoMerge(j.repoPath, true); }
                     catch (e) { announce((e as Error).message); }
                     finally { setAutoMergeBusy(false); }
                   }}>
-                  {autoMergeBusy ? 'Ativando…' : 'Ativar merge automático'}
+                  {autoMergeBusy ? t('job.final.enabling') : t('job.final.enableAutoMerge')}
                 </button>
               )}
             </>
           )}
-          <button type="button" class="btn btn-quiet" onClick={onDiscard}>Descartar</button>
+          <button type="button" class="btn btn-quiet" onClick={onDiscard}>{t('job.final.discard')}</button>
         </div>
         {sync?.res && <p class="msg-res t-bad" role="alert">{sync.res.reason || sync.res.status}</p>}
         {!sync?.res && !j.syncing && j.lastSync && (
           <p class={`msg-res ${j.lastSync.verified || !j.lastSync.reason ? 't-ok' : 't-warn'}`} role="status">
-            {j.lastSync.reason || (j.lastSync.repaired ? 'Base atualizada com reparo.' : 'Base atualizada com o HEAD atual.')}
+            {j.lastSync.reason || (j.lastSync.repaired ? t('job.final.baseRepaired') : t('job.final.baseUpdated'))}
           </p>
         )}
         {mt && <p class={`msg-res ${mt.ok ? 't-ok' : 't-bad'}`} role="status">{mt.text}</p>}
-        {!mt && merged && <p class="msg-res t-ok">Merge feito.</p>}
+        {!mt && merged && <p class="msg-res t-ok">{t('job.final.mergeDone')}</p>}
         {discardErr && <p class="msg-res t-bad" role="alert">{discardErr}</p>}
       </Box>
     );
   }
 
   if (j.status === 'completed') {
-    const title = j.partial ? 'Entregue parcialmente' : j.unverified ? 'Concluído sem verificação' : 'Concluído';
+    const title = j.partial ? t('job.final.partial') : j.unverified ? t('job.final.unverified') : t('job.final.done');
     return (
       <Box tone={j.partial ? 'warn' : 'info'} vez={vez} title={title} meta={`${time} · ${cost}`}
-        label={j.partial ? 'Entregue parcialmente' : 'Concluído sem alterações'}>
-        <p class="fbox-text">Este pedido não deixou alterações para juntar.</p>
+        label={j.partial ? t('job.final.partial') : t('job.final.doneNoChanges')}>
+        <p class="fbox-text">{t('job.final.nothingToMerge')}</p>
         {partialNote}
         {stepWarning}
       </Box>
@@ -202,14 +203,14 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
   }
   if (j.status === 'planned') {
     return (
-      <Box tone="info" vez={vez} label="Plano pronto para revisão" title="Plano pronto — pronto para implementar?" meta={`${time} · ${cost}`}>
-        <p class="fbox-text">Revise o plano acima. Você pode aprovar e executar essas subtarefas agora (sem replanejar) ou ajustar o plano abaixo.</p>
+      <Box tone="info" vez={vez} label={t('job.final.planReadyLabel')} title={t('job.final.planReadyTitle')} meta={`${time} · ${cost}`}>
+        <p class="fbox-text">{t('job.final.planReadyText')}</p>
         <div class="row-btns">
           <button type="button" class={main} disabled={executing} onClick={onExecutePlan}>
-            {executing ? 'Iniciando execução…' : 'Executar plano'}
+            {executing ? t('job.final.starting') : t('job.final.runPlan')}
           </button>
           {onAdjustPlan && (
-            <button type="button" class="btn" disabled={executing} onClick={onAdjustPlan}>Ajustar plano</button>
+            <button type="button" class="btn" disabled={executing} onClick={onAdjustPlan}>{t('job.final.adjustPlan')}</button>
           )}
         </div>
       </Box>
@@ -217,8 +218,8 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
   }
   if (j.status === 'failed' && j.escalatedTo) {
     return (
-      <Box tone="info" vez={false} label="Pedido replanejado" title="Replanejado">
-        <p class="fbox-text">{why.text ? why.text.replace(/\.$/, '') + '. ' : ''}O Capataz abriu um pedido novo com o Planejamento para refazer o trabalho; ele aparece logo abaixo.</p>
+      <Box tone="info" vez={false} label={t('job.final.replannedLabel')} title={t('job.final.replanned')}>
+        <p class="fbox-text">{why.text ? why.text.replace(/\.$/, '') + '. ' : ''}{t('job.final.replannedText')}</p>
         {whyNext}
       </Box>
     );
@@ -227,49 +228,49 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
     const interrupted = /^interrupted/.test(j.reason || '');
     const kept = j.completedSubtasks.length;
     const total = j.subtasks.length;
-    const title = interrupted ? 'Interrompido'
-      : 'Falhou' + (j.failureKind === 'needs_human' ? ' · sua vez' : j.failureKind === 'budget_exceeded' ? ' · orçamento'
-        : j.failureKind === 'worker_out_of_credit' ? ' · executor sem saldo' : '');
+    const title = interrupted ? t('job.final.interrupted')
+      : t('job.final.failed') + (j.failureKind === 'needs_human' ? ` · ${t('job.final.yourTurn')}` : j.failureKind === 'budget_exceeded' ? ` · ${t('job.final.budget')}`
+        : j.failureKind === 'worker_out_of_credit' ? ` · ${t('job.final.outOfCredit')}` : '');
     const out = showTestOutput ? (j.lastTestOutput || []).slice(-12) : [];
     const retry = onRetryWithPlan && !j.question;
     const go = canContinue(j);
     return (
-      <Box tone={interrupted ? 'warn' : 'bad'} vez={vez} label="Motivo da falha" title={title} meta={`${time} · ${cost}`}>
+      <Box tone={interrupted ? 'warn' : 'bad'} vez={vez} label={t('job.final.failureReason')} title={title} meta={`${time} · ${cost}`}>
         {why.text && <p class="fbox-text">{why.text}</p>}
         {whyNext}
         {j.question && j.answer && (
           <>
-            <p class="fbox-text">Resposta parcial:</p>
+            <p class="fbox-text">{t('job.final.partialAnswer')}</p>
             <Answer text={j.answer} />
           </>
         )}
-        {out.length > 0 && <pre class="fail-out" tabIndex={0} aria-label="Final da saída dos testes">{out.join('\n')}</pre>}
+        {out.length > 0 && <pre class="fail-out" tabIndex={0} aria-label={t('job.shared.testOutput')}>{out.join('\n')}</pre>}
         {interrupted ? (
           <>
             <p class="fbox-text">
               {total
-                ? `O servidor parou no meio. ${kept} de ${total} ${total === 1 ? 'subtarefa' : 'subtarefas'} já estava pronta e será mantida.`
-                : 'O servidor parou antes do plano ficar pronto.'}
+                ? tn('job.final.stoppedMidway', total, { kept })
+                : t('job.final.stoppedBeforePlan')}
             </p>
-            <div class="row-btns"><button type="button" class={main} onClick={onResume}>Retomar</button></div>
+            <div class="row-btns"><button type="button" class={main} onClick={onResume}>{t('job.final.resume')}</button></div>
           </>
         ) : (go || retry || onEditPrompt) && (
           <div class="row-btns">
-            {go && <button type="button" class={main} onClick={onResume}>Continuar</button>}
-            {retry && <button type="button" class={go ? 'btn' : main} onClick={onRetryWithPlan}>Tentar com plano</button>}
-            {onEditPrompt && <button type="button" class={go || retry ? 'btn' : main} onClick={onEditPrompt}>Editar e reenviar</button>}
+            {go && <button type="button" class={main} onClick={onResume}>{t('job.final.continue')}</button>}
+            {retry && <button type="button" class={go ? 'btn' : main} onClick={onRetryWithPlan}>{t('job.final.retryWithPlan')}</button>}
+            {onEditPrompt && <button type="button" class={go || retry ? 'btn' : main} onClick={onEditPrompt}>{t('job.final.editResend')}</button>}
           </div>
         )}
       </Box>
     );
   }
   return (
-    <Box tone="muted" vez={false} label="Cancelado" title="Cancelado">
+    <Box tone="muted" vez={false} label={t('job.final.cancelled')} title={t('job.final.cancelled')}>
       {why.text && <p class="fbox-text">{why.text}</p>}
       {whyNext}
       {j.question && j.answer && <Answer text={j.answer} />}
       {canContinue(j) && (
-        <div class="row-btns"><button type="button" class="btn" onClick={onResume}>Continuar</button></div>
+        <div class="row-btns"><button type="button" class="btn" onClick={onResume}>{t('job.final.continue')}</button></div>
       )}
     </Box>
   );

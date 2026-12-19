@@ -1,4 +1,5 @@
 import { useEffect } from 'preact/hooks';
+import { t } from '../i18n';
 import type { PanelState } from '../panel';
 import { ProjectContextDrawer } from '../ProjectContextDrawer';
 import { drafts, ensureProject, jobData, openProjectCommands, projectInfo, sessionFolder } from '../store';
@@ -14,38 +15,38 @@ function FolderContext({ k, thread }: { k: string; thread: Thread | null }) {
   const path = sessionFolder(k);
   useEffect(() => { if (path) void ensureProject(path); }, [path]);
 
-  if (!path) return <p class="muted">Esta sessão não usa nenhuma pasta.</p>;
+  if (!path) return <p class="muted">{t('job.contextTab.noFolder')}</p>;
 
   const info = projectInfo(path);
   const lastId = thread?.jobs.at(-1)?.id;
   const job = lastId ? jobData.value[lastId]?.j : null;
   const base = drafts.value[k]?.baseRef ?? job?.lastSync?.baseRef ?? null;
   const commands = [
-    { label: 'Teste', value: info?.testCommand ?? job?.testCommand },
-    { label: 'Build', value: info?.buildCommand ?? job?.buildCommand },
+    { label: t('job.contextTab.test'), value: info?.testCommand ?? job?.testCommand },
+    { label: t('job.contextTab.build'), value: info?.buildCommand ?? job?.buildCommand },
   ];
 
   return (
     <div class="ctx-section">
-      <section class="ctx-section" aria-label="Pasta">
-        <h4>Pasta</h4>
+      <section class="ctx-section" aria-label={t('job.contextTab.folder')}>
+        <h4>{t('job.contextTab.folder')}</h4>
         <span class="mono ctx-markdown">{path}</span>
       </section>
-      <section class="ctx-section" aria-label="Base">
-        <h4>Base</h4>
-        <span class={base ? 'mono ctx-markdown' : 'muted'}>{base ?? 'Branch atual da pasta'}</span>
+      <section class="ctx-section" aria-label={t('job.contextTab.base')}>
+        <h4>{t('job.contextTab.base')}</h4>
+        <span class={base ? 'mono ctx-markdown' : 'muted'}>{base ?? t('job.contextTab.currentBranch')}</span>
       </section>
-      <section class="ctx-section" aria-label="Comandos">
-        <h4>Comandos</h4>
+      <section class="ctx-section" aria-label={t('job.contextTab.commands')}>
+        <h4>{t('job.contextTab.commands')}</h4>
         {commands.map((c) => (
           <div key={c.label} class="ctx-mcp-item">
             <span>{c.label}</span>
-            <span class={c.value ? 'mono' : 'muted'}>{c.value || 'não configurado'}</span>
+            <span class={c.value ? 'mono' : 'muted'}>{c.value || t('job.contextTab.notConfigured')}</span>
           </div>
         ))}
         {info?.isRepo !== false && (
           <div>
-            <button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>Configurar comandos</button>
+            <button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>{t('job.contextTab.configure')}</button>
           </div>
         )}
       </section>

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, sendJson } from '../api';
 import { yourTurn } from '../attention';
+import { lang, t } from '../i18n';
 import { yourTurnText } from '../labels';
 import { QuotaRings } from '../Quotas';
 import { listDetails, setListDetails } from '../shell';
@@ -19,25 +20,29 @@ const GB = 1073741824;
 const MB = 1048576;
 
 function fmtRam(bytes: number): string {
-  if (bytes >= GB) return `${(bytes / GB).toFixed(1).replace('.', ',')} GB`;
+  if (bytes >= GB) {
+    const gb = (bytes / GB).toFixed(1);
+    return `${lang === 'pt' ? gb.replace('.', ',') : gb} GB`;
+  }
   return `${Math.round(bytes / MB)} MB`;
 }
 
 function healthText(h: HealthInfo | 'down' | null): string {
-  if (h === 'down') return 'servidor fora do ar';
-  if (!h) return 'verificando';
-  return 'servidor no ar';
+  if (h === 'down') return t('shell.sidebarFooter.serverDown');
+  if (!h) return t('shell.sidebarFooter.checking');
+  return t('shell.sidebarFooter.serverUp');
 }
 
 function memoryRows(h: HealthInfo | 'down' | null): { label: string; value: string }[] {
   if (!h || h === 'down') return [];
-  const rows = [{ label: 'Servidor', value: fmtRam(h.workingSetBytes) }];
+  const rows = [{ label: t('shell.sidebarFooter.server'), value: fmtRam(h.workingSetBytes) }];
   const count = h.workers?.length ?? 0;
-  if (h.workersBytes != null || count > 0) rows.push({ label: `Workers (${count})`, value: fmtRam(h.workersBytes ?? 0) });
-  if (h.totalBytes != null) rows.push({ label: 'Total dos processos', value: fmtRam(h.totalBytes) });
+  if (h.workersBytes != null || count > 0) rows.push({ label: t('shell.sidebarFooter.workers', { count }), value: fmtRam(h.workersBytes ?? 0) });
+  if (h.totalBytes != null) rows.push({ label: t('shell.sidebarFooter.processTotal'), value: fmtRam(h.totalBytes) });
   if (h.systemTotalBytes && h.systemAvailableBytes != null) {
-    rows.push({ label: 'Sistema', value: `${fmtRam(h.systemTotalBytes - h.systemAvailableBytes)} de ${fmtRam(h.systemTotalBytes)}` });
-    rows.push({ label: 'Livre', value: fmtRam(h.systemAvailableBytes) });
+    const used = fmtRam(h.systemTotalBytes - h.systemAvailableBytes);
+    rows.push({ label: t('shell.shared.system'), value: t('shell.sidebarFooter.usedOfTotal', { used, total: fmtRam(h.systemTotalBytes) }) });
+    rows.push({ label: t('shell.sidebarFooter.free'), value: fmtRam(h.systemAvailableBytes) });
   }
   for (const w of h.workers ?? []) rows.push({ label: `${w.name} (pid ${w.pid})`, value: fmtRam(w.bytes) });
   return rows;
@@ -58,15 +63,15 @@ function Switch({ label, on, onClick }: { label: string; on: boolean; onClick: (
   return (
     <button type="button" class={`sys-switch${on ? ' on' : ''}`} role="switch" aria-checked={on} onClick={onClick}>
       <span class="sys-switch-label">{label}</span>
-      <span class="sys-switch-state">{on ? 'ligado' : 'desligado'}</span>
+      <span class="sys-switch-state">{on ? t('shell.sidebarFooter.on') : t('shell.sidebarFooter.off')}</span>
     </button>
   );
 }
 
 /** Message for a failed POST /admin/update; the server only accepts it from the machine it runs on. */
 export function updateErrorText(e: unknown): string {
-  if (e instanceof ApiError && e.status === 403) return 'Só dá para atualizar a partir da própria máquina do servidor.';
-  return e instanceof Error ? e.message : 'Não foi possível atualizar.';
+  if (e instanceof ApiError && e.status === 403) return t('shell.sidebarFooter.updateLocalOnly');
+  return e instanceof Error ? e.message : t('shell.sidebarFooter.updateFailed');
 }
 
 function UpdateNotice() {
@@ -79,7 +84,7 @@ function UpdateNotice() {
     setMsg(null);
     try {
       await sendJson('POST', '/admin/update');
-      setMsg('Atualização iniciada; o servidor reinicia quando ficar ocioso.');
+      setMsg(t('shell.sidebarFooter.updateStarted'));
     } catch (e) {
       setMsg(updateErrorText(e));
       setBusy(false);
@@ -87,8 +92,8 @@ function UpdateNotice() {
   };
   return (
     <div class="side-update" role="status">
-      <span>Versão {u.latest} disponível</span>
-      <button type="button" class="side-update-btn" disabled={busy} onClick={update}>Atualizar</button>
+      <span>{t('shell.sidebarFooter.versionAvailable', { version: u.latest })}</span>
+      <button type="button" class="side-update-btn" disabled={busy} onClick={update}>{t('shell.sidebarFooter.update')}</button>
       {msg && <p class="side-update-msg">{msg}</p>}
     </div>
   );
@@ -122,22 +127,22 @@ function SystemButton() {
   const h = health.value;
   const text = healthText(h);
   const rows = memoryRows(h);
-  const themeLabel = themeIsLight.value ? 'Usar o tema escuro (Prumo)' : 'Usar o tema claro (Cal)';
+  const themeLabel = themeIsLight.value ? t('shell.sidebarFooter.darkTheme') : t('shell.sidebarFooter.lightTheme');
   return (
     <div class="sys" ref={wrap}
       onBlur={(e) => { if (e.relatedTarget && !wrap.current?.contains(e.relatedTarget as Node)) setOpen(false); }}>
       <button type="button" ref={trigger} class={`sys-btn ${h === 'down' ? 'bad' : h ? 'ok' : 'idle'}`}
-        title={`Sistema: ${text}`} aria-label={`Sistema: ${text}`} aria-haspopup="dialog" aria-expanded={open}
+        title={t('shell.sidebarFooter.systemState', { state: text })} aria-label={t('shell.sidebarFooter.systemState', { state: text })} aria-haspopup="dialog" aria-expanded={open}
         onClick={() => setOpen(!open)}>
         <HealthMark h={h} />
       </button>
       {open && (
-        <div class="sys-pop" role="dialog" aria-label="Sistema">
-          <h3>Sistema</h3>
+        <div class="sys-pop" role="dialog" aria-label={t('shell.shared.system')}>
+          <h3>{t('shell.shared.system')}</h3>
           <p class={`sys-health ${h === 'down' ? 'bad' : h ? 'ok' : 'idle'}`}><HealthMark h={h} /> {text}</p>
           {rows.length > 0 && (
             <>
-              <h4>Memória</h4>
+              <h4>{t('shell.sidebarFooter.memory')}</h4>
               <dl class="sys-mem">
                 {rows.map((r) => (
                   <div key={r.label}><dt>{r.label}</dt><dd>{r.value}</dd></div>
@@ -145,16 +150,16 @@ function SystemButton() {
               </dl>
             </>
           )}
-          <h4>Tema</h4>
+          <h4>{t('shell.shared.theme')}</h4>
           <button type="button" class="sys-row" onClick={toggleLightDark}>
             <Icon name={themeIsLight.value ? 'sun' : 'moon'} size={14} /> {themeLabel}
           </button>
           <a class="sys-row" href={SETTINGS_HASH} onClick={() => { setOpen(false); sideOpen.value = false; }}>
-            <Icon name="gear" size={14} /> Mais temas e fontes
+            <Icon name="gear" size={14} /> {t('shell.sidebarFooter.moreThemes')}
           </a>
-          <h4>Preferências</h4>
-          <Switch label="Notificações do navegador" on={notifyEnabled.value} onClick={toggleNotify} />
-          <Switch label="Detalhes na lista" on={listDetails.value} onClick={() => setListDetails(!listDetails.value)} />
+          <h4>{t('shell.sidebarFooter.preferences')}</h4>
+          <Switch label={t('shell.sidebarFooter.notifications')} on={notifyEnabled.value} onClick={toggleNotify} />
+          <Switch label={t('shell.sidebarFooter.details')} on={listDetails.value} onClick={() => setListDetails(!listDetails.value)} />
         </div>
       )}
     </div>
@@ -164,10 +169,10 @@ function SystemButton() {
 export function SidebarFooter() {
   const badge = yourTurn(threads.value, threadMetaMap.value, attentionMap.value).total;
   const links = [
-    { href: PROJECTS_HASH, icon: 'folder', label: 'Projetos', on: projectsOpen.value, badge: 0 },
-    { href: BOARD_HASH, icon: 'board', label: 'Quadro', on: boardOpen.value, badge },
-    { href: STATS_HASH, icon: 'chart', label: 'Estatísticas', on: statsOpen.value, badge: 0 },
-    { href: SETTINGS_HASH, icon: 'gear', label: 'Configurações', on: settingsOpen.value, badge: 0 },
+    { href: PROJECTS_HASH, icon: 'folder', label: t('shell.shared.projects'), on: projectsOpen.value, badge: 0 },
+    { href: BOARD_HASH, icon: 'board', label: t('shell.shared.board'), on: boardOpen.value, badge },
+    { href: STATS_HASH, icon: 'chart', label: t('shell.shared.stats'), on: statsOpen.value, badge: 0 },
+    { href: SETTINGS_HASH, icon: 'gear', label: t('shell.shared.settings'), on: settingsOpen.value, badge: 0 },
   ] as const;
   return (
     <div class="side-foot">

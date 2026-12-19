@@ -151,7 +151,7 @@ public sealed class SelfUpdateTests : IDisposable
 
         Assert.Equal(UpdateApplier.Failed, code);
         var status = File.ReadAllText(Updater.StatusPath(data));
-        Assert.Contains("nada foi alterado", status);
+        Assert.Contains("nothing was changed", status);
         Assert.DoesNotContain("stopping", File.ReadAllText(Updater.LogPath(data)));
     }
 

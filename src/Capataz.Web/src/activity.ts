@@ -1,4 +1,5 @@
 // Pure logic of the activity timeline: no DOM, no store. Everything here takes plain data and returns plain data.
+import { t, tn } from './i18n';
 import type { JobEvent, LogLine, ToolCall, ToolCallKind } from './types';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -94,17 +95,17 @@ export function effectiveKind(c: Pick<ToolCall, 'kind' | 'tool'>): ToolCallKind 
 }
 
 const VERBS: Record<Exclude<ToolCallKind, 'other'>, [string, string]> = {
-  read: ['Lendo', 'Leu'],
-  search: ['Buscando', 'Buscou'],
-  edit: ['Editando', 'Editou'],
-  command: ['Executando', 'Executou'],
-  web: ['Acessando', 'Acessou'],
+  read: [t('session.activity.reading'), t('session.activity.read')],
+  search: [t('session.activity.searching'), t('session.activity.searched')],
+  edit: [t('session.activity.editing'), t('session.activity.edited')],
+  command: [t('session.activity.running'), t('session.activity.ran')],
+  web: [t('session.activity.accessing'), t('session.activity.accessed')],
 };
 
 function searchSubject(c: ToolCall): string {
   const target = plainText(c.target);
   const scope = plainText(c.scope);
-  if (target && scope) return `${target} em ${shortWorktreePath(scope)}`;
+  if (target && scope) return t('session.activity.searchIn', { target, scope: shortWorktreePath(scope) });
   return target || (scope ? shortWorktreePath(scope) : '');
 }
 
@@ -148,7 +149,7 @@ export function callText(c: ToolCall): string {
 
 /** "1 falha", "3 falhas" or '' when there are none. */
 export function failuresLabel(n: number): string {
-  return n <= 0 ? '' : n === 1 ? '1 falha' : `${n} falhas`;
+  return n <= 0 ? '' : tn('session.activity.failures', n);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -277,8 +278,10 @@ const isReadLike = (c: ToolCall): boolean => {
 function readsText(calls: ToolCall[]): string {
   const kinds = new Set(calls.map(effectiveKind));
   const running = calls.some((c) => c.state === 'running');
-  const verb = kinds.size > 1 ? (running ? 'Consultando' : 'Consultou')
-    : kinds.has('search') ? (running ? 'Buscando' : 'Buscou') : (running ? 'Lendo' : 'Leu');
+  const [doing, done] = kinds.size > 1
+    ? [t('session.activity.exploring'), t('session.activity.explored')]
+    : VERBS[kinds.has('search') ? 'search' : 'read'];
+  const verb = running ? doing : done;
   const names: string[] = [];
   for (const c of calls) {
     const target = plainText(c.target);
@@ -288,7 +291,7 @@ function readsText(calls: ToolCall[]): string {
     if (!names.includes(name)) names.push(name);
   }
   const shown = names.slice(0, 3).join(', ');
-  return `${verb} ${shown}${names.length > 3 ? ` e mais ${names.length - 3}` : ''}`;
+  return `${verb} ${shown}${names.length > 3 ? ` ${t('session.activity.andMore', { n: names.length - 3 })}` : ''}`;
 }
 
 /**

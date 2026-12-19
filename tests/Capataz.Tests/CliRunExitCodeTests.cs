@@ -207,7 +207,7 @@ public class CliRunExitCodeTests : IAsyncLifetime
         var code = await runner.RunAsync(["run", "do it"], CancellationToken.None);
 
         Assert.Equal(0, code);
-        Assert.Contains("alteração · claude sonnet low · direto", stdout.ToString());
+        Assert.Contains("change · claude sonnet low · direct", stdout.ToString());
         Assert.Contains("nothing to change", stdout.ToString());
     }
 
@@ -272,7 +272,7 @@ public class CliRunExitCodeTests : IAsyncLifetime
             });
 
         Assert.Equal(0, await runner.RunAsync(["status", "job-1"], CancellationToken.None));
-        Assert.Contains("leitura · dsh · direto · regras", stdout.ToString());
+        Assert.Contains("read · dsh · direct · rules", stdout.ToString());
     }
 
     [Fact]

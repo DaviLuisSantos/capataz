@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Capataz.Client.I18n;
 using Capataz.Core;
 using Capataz.Core.Api;
 using Capataz.Core.Budget;
@@ -497,7 +498,7 @@ public sealed class CapatazClient : IDisposable
         using var response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cts.Token).ConfigureAwait(false);
         return await response.Content.ReadFromJsonAsync<T>(CapatazJson.Options, cts.Token).ConfigureAwait(false)
-            ?? throw new ApiException(response.StatusCode, "The server returned an empty response.");
+            ?? throw new ApiException(response.StatusCode, Texts.T("cli-run.client.emptyResponse"));
     }
 
     private async Task<string> SendTextAsync(HttpMethod method, string url, object? body, CancellationToken ct)

@@ -2,6 +2,7 @@
 import { signal } from '@preact/signals';
 import { useState } from 'preact/hooks';
 import { norm } from '../fmt';
+import { t as tr } from '../i18n';
 import { sideOpen } from '../Sidebar';
 import {
   activeProject, closeProjectPanel, createGroup, deleteGroup, dialog, ensureProject, groupOf, groups, moveToGroup,
@@ -67,17 +68,17 @@ function CommandsEditor({ path, onDone }: { path: string; onDone: () => void }) 
   };
   return (
     <div class="cmd-editor">
-      <input class="field mono" value={build} placeholder="Comando de build (opcional)" aria-label="Comando de build"
+      <input class="field mono" value={build} placeholder={tr('shell.projectTree.buildPlaceholder')} aria-label={tr('shell.projectTree.build')}
         spellcheck={false} onInput={(e) => setBuild(e.currentTarget.value)} onKeyDown={onKey} />
-      <input class="field mono" value={test} placeholder="Comando de testes (vazio = sem testes)" aria-label="Comando de testes"
+      <input class="field mono" value={test} placeholder={tr('shell.projectTree.testPlaceholder')} aria-label={tr('shell.projectTree.test')}
         spellcheck={false} onInput={(e) => setTest(e.currentTarget.value)} onKeyDown={onKey} />
-      <label class="card-meta" title="Só quando os testes passam e a entrega está completa">
-        <input type="checkbox" checked={autoMerge} onChange={(e) => setAutoMerge(e.currentTarget.checked)} /> Merge automático
+      <label class="card-meta" title={tr('shell.projectTree.autoMergeHint')}>
+        <input type="checkbox" checked={autoMerge} onChange={(e) => setAutoMerge(e.currentTarget.checked)} /> {tr('shell.projectTree.autoMerge')}
       </label>
       {err && <p class="field-err" role="alert">{err}</p>}
       <div class="row-btns">
-        <button type="button" class="btn btn-primary btn-sm" onClick={save}>Salvar</button>
-        <button type="button" class="btn btn-sm" onClick={onDone}>Cancelar</button>
+        <button type="button" class="btn btn-primary btn-sm" onClick={save}>{tr('shell.shared.save')}</button>
+        <button type="button" class="btn btn-sm" onClick={onDone}>{tr('shell.shared.cancel')}</button>
       </div>
     </div>
   );
@@ -97,7 +98,7 @@ function NameForm({ initial = '', label, onSave, onDone }: {
       <input class="field" value={name} placeholder={label} aria-label={label} maxLength={60} autoFocus
         onInput={(e) => setName(e.currentTarget.value)}
         onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onDone(); } }} />
-      <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
+      <button type="submit" class="btn btn-primary btn-sm">{tr('shell.shared.save')}</button>
       {err && <p class="field-err" role="alert">{err}</p>}
     </form>
   );
@@ -116,9 +117,9 @@ function GroupChooser({ path, onDone }: { path: string; onDone: () => void }) {
         <button type="button" class="btn btn-sm" key={g.name} aria-pressed={g.name === current}
           onClick={() => move(g.name)}>{g.name}</button>
       ))}
-      {current && <button type="button" class="btn btn-sm" onClick={() => move(null)}>Sem grupo</button>}
-      <NameForm label="Novo grupo" onDone={onDone}
-        onSave={async (name) => { if (!name.trim()) throw new Error('Dê um nome ao grupo.'); await moveToGroup(path, name); }} />
+      {current && <button type="button" class="btn btn-sm" onClick={() => move(null)}>{tr('shell.projectTree.noGroup')}</button>}
+      <NameForm label={tr('shell.projectTree.newGroup')} onDone={onDone}
+        onSave={async (name) => { if (!name.trim()) throw new Error(tr('shell.shared.nameGroup')); await moveToGroup(path, name); }} />
       {err && <p class="field-err" role="alert">{err}</p>}
     </div>
   );
@@ -145,8 +146,8 @@ function WorkspaceItem({ ws, searching }: { ws: WorkspaceSummary; searching: boo
     <div class={`ptree-ws${overWorkspace.value === id ? ' drop' : ''}`} {...threadDropTarget(id)}>
       <div class="ptree-row">
         <button type="button" class="ptree-chev" aria-expanded={open}
-          title={open ? 'Recolher' : 'Expandir'}
-          aria-label={open ? `Recolher ${ws.workspace.name}` : `Expandir ${ws.workspace.name}`}
+          title={open ? tr('shell.projectTree.collapse') : tr('shell.projectTree.expand')}
+          aria-label={tr(open ? 'shell.projectTree.collapseNamed' : 'shell.projectTree.expandNamed', { name: ws.workspace.name })}
           onClick={() => toggle(id, open)}>
           <span class={`chev${open ? ' open' : ''}`}><Icon name="chevron" size={14} /></span>
         </button>
@@ -154,11 +155,11 @@ function WorkspaceItem({ ws, searching }: { ws: WorkspaceSummary; searching: boo
           onClick={() => { openWorkspaceHub(id); sideOpen.value = false; }}>
           <Icon name="folder" size={15} />
           <span class="ptree-name">{ws.workspace.name}</span>
-          {ws.workspace.memoryMode === 'project_only' && <span class="ptree-pill">isolado</span>}
+          {ws.workspace.memoryMode === 'project_only' && <span class="ptree-pill">{tr('shell.projectTree.isolated')}</span>}
           <span class="count">{ws.activeThreads}</span>
         </button>
         <span class="side-actions">
-          <button type="button" class="icon-btn" title="Nova sessão aqui" aria-label={`Nova sessão em ${ws.workspace.name}`}
+          <button type="button" class="icon-btn" title={tr('shell.projectTree.newHere')} aria-label={tr('shell.projectTree.newIn', { name: ws.workspace.name })}
             onClick={() => {
               activeProject.value = ws.workspace.repoPath ?? '';
               newSession(ws.workspace.repoPath ?? undefined, { workspaceId: id });
@@ -172,7 +173,7 @@ function WorkspaceItem({ ws, searching }: { ws: WorkspaceSummary; searching: boo
       {open && (
         <div class="ptree-body">
           {sessions.length === 0
-            ? <p class="ptree-empty">Sem sessões.</p>
+            ? <p class="ptree-empty">{tr('shell.projectTree.noSessions')}</p>
             : sessions.map(({ thread }) => <SessionRow key={thread.rootId} t={thread} />)}
         </div>
       )}
@@ -203,13 +204,13 @@ function ProjectItem({ p, searching }: { p: ProjectEntry; searching: boolean }) 
         </button>
         <span class="side-actions">
           {groups.value && (
-            <button type="button" class="icon-btn" title="Mover para um grupo" aria-label={`Mover ${p.name} para um grupo`}
+            <button type="button" class="icon-btn" title={tr('shell.projectTree.moveToGroup')} aria-label={tr('shell.projectTree.moveNamed', { name: p.name })}
               aria-expanded={shown === 'group'} onClick={() => flip('group')}><Icon name="move" size={14} /></button>
           )}
-          <button type="button" class="icon-btn" title="Comandos de build, teste e merge automático" aria-label={`Comandos de ${p.name}`}
+          <button type="button" class="icon-btn" title={tr('shell.projectTree.commandsTitle')} aria-label={tr('shell.projectTree.commandsOf', { name: p.name })}
             aria-expanded={shown === 'commands'}
             onClick={() => { ensureProject(p.path); flip('commands'); }}><Icon name="gear" size={14} /></button>
-          <button type="button" class="icon-btn" title="Nova sessão aqui" aria-label={`Nova sessão em ${p.name}`}
+          <button type="button" class="icon-btn" title={tr('shell.projectTree.newHere')} aria-label={tr('shell.projectTree.newIn', { name: p.name })}
             onClick={() => { activeProject.value = p.path; newSession(p.path); sideOpen.value = false; }}><Icon name="plus" size={14} /></button>
         </span>
       </div>
@@ -218,7 +219,7 @@ function ProjectItem({ p, searching }: { p: ProjectEntry; searching: boolean }) 
       {open && (
         <div class="ptree-body">
           {p.threads.map((t) => <SessionRow key={t.rootId} t={t} />)}
-          {p.threads.length === 0 && <p class="ptree-empty">Sem sessões.</p>}
+          {p.threads.length === 0 && <p class="ptree-empty">{tr('shell.projectTree.noSessions')}</p>}
         </div>
       )}
     </div>
@@ -235,9 +236,9 @@ function GroupSection({ name, items, searching }: { name: string; items: Project
     if (wasClosed && to.trim() !== name) toggle(groupKey(to.trim()));
   };
   return (
-    <section class={`ptree-group${over.value === name ? ' drop' : ''}`} aria-label={`Grupo ${name}`} {...dropTarget(name)}>
+    <section class={`ptree-group${over.value === name ? ' drop' : ''}`} aria-label={tr('shell.projectTree.group', { name })} {...dropTarget(name)}>
       {renaming ? (
-        <NameForm initial={name} label="Nome do grupo" onSave={rename} onDone={() => setRenaming(false)} />
+        <NameForm initial={name} label={tr('shell.projectTree.groupName')} onSave={rename} onDone={() => setRenaming(false)} />
       ) : (
         <div class="ptree-row">
           <button type="button" class="ptree-main ptree-group-main" aria-expanded={open} onClick={() => toggle(groupKey(name))}>
@@ -246,12 +247,12 @@ function GroupSection({ name, items, searching }: { name: string; items: Project
             <span class="count">{items.length}</span>
           </button>
           <span class="side-actions">
-            <button type="button" class="icon-btn" title="Renomear grupo" aria-label={`Renomear o grupo ${name}`}
+            <button type="button" class="icon-btn" title={tr('shell.projectTree.renameGroup')} aria-label={tr('shell.projectTree.renameNamed', { name })}
               onClick={() => setRenaming(true)}><Icon name="pencil" size={14} /></button>
-            <button type="button" class="icon-btn" title="Excluir grupo" aria-label={`Excluir o grupo ${name}`}
+            <button type="button" class="icon-btn" title={tr('shell.projectTree.deleteGroup')} aria-label={tr('shell.projectTree.deleteNamed', { name })}
               onClick={() => {
                 if (!items.length) remove();
-                else dialog.value = { text: `Excluir o grupo "${name}"? Os projetos continuam na lista, sem grupo.`, okLabel: 'Excluir grupo', danger: true, onOk: remove };
+                else dialog.value = { text: tr('shell.projectTree.deleteConfirm', { name }), okLabel: tr('shell.projectTree.deleteGroup'), danger: true, onOk: remove };
               }}><Icon name="close" size={14} /></button>
           </span>
         </div>
@@ -259,7 +260,7 @@ function GroupSection({ name, items, searching }: { name: string; items: Project
       {open && (
         <div class="ptree-group-body">
           {items.map((p) => <ProjectItem key={p.path} p={p} searching={searching} />)}
-          {items.length === 0 && <p class="side-empty">Arraste um projeto para cá.</p>}
+          {items.length === 0 && <p class="side-empty">{tr('shell.projectTree.dragHere')}</p>}
         </div>
       )}
     </section>
@@ -299,38 +300,38 @@ export function ProjectTree({ words }: { words: string[] }) {
   const summaries = searching ? filterWorkspacesAndSessions(active, threads.value, threadMetaMap.value, words) : active;
 
   return (
-    <nav class="slist ptree" aria-label="Sessões por projeto">
+    <nav class="slist ptree" aria-label={tr('shell.projectTree.label')}>
       <div class="ptree-head">
-        <span>Projetos</span>
-        <button type="button" class="icon-btn" title="Novo projeto" aria-label="Novo projeto"
+        <span>{tr('shell.shared.projects')}</span>
+        <button type="button" class="icon-btn" title={tr('shell.projectTree.newProject')} aria-label={tr('shell.projectTree.newProject')}
           onClick={() => { openCreateWorkspaceModal(); sideOpen.value = false; }}>
           <Icon name="plus" />
         </button>
       </div>
       {summaries.length === 0 && (
-        <p class="side-empty">{searching ? 'Nenhum projeto encontrado.' : 'Nenhum projeto ainda. Crie um com o +.'}</p>
+        <p class="side-empty">{searching ? tr('shell.projectTree.noProjectFound') : tr('shell.projectTree.noProjects')}</p>
       )}
       {summaries.map((ws) => <WorkspaceItem key={ws.workspace.id} ws={ws} searching={searching} />)}
 
       <div class={`ptree-head${overWorkspace.value === '' ? ' drop' : ''}`} {...threadDropTarget('')}>
-        <span>Sessões soltas</span>
+        <span>{tr('shell.shared.looseSessions')}</span>
         <span class="ptree-head-actions">
           {groups.value && (
-            <button type="button" class="icon-btn" title="Novo grupo" aria-label="Novo grupo" aria-expanded={adding}
+            <button type="button" class="icon-btn" title={tr('shell.projectTree.newGroup')} aria-label={tr('shell.projectTree.newGroup')} aria-expanded={adding}
               onClick={() => setAdding(!adding)}><Icon name="folderPlus" /></button>
           )}
-          <button type="button" class="icon-btn" title="Adicionar pasta" aria-label="Adicionar pasta"
+          <button type="button" class="icon-btn" title={tr('shell.projectTree.addFolder')} aria-label={tr('shell.projectTree.addFolder')}
             onClick={() => { sideOpen.value = false; openPicker(newSession); }}><Icon name="plus" /></button>
         </span>
       </div>
-      {adding && <NameForm label="Nome do grupo" onSave={createGroup} onDone={() => setAdding(false)} />}
+      {adding && <NameForm label={tr('shell.projectTree.groupName')} onSave={createGroup} onDone={() => setAdding(false)} />}
       {loose.length === 0 && sections.length === 0 && (
-        <p class="side-empty">{searching ? 'Nenhuma pasta ou sessão encontrada.' : 'Nenhuma pasta ainda. Adicione uma com o +.'}</p>
+        <p class="side-empty">{searching ? tr('shell.projectTree.noFolderFound') : tr('shell.projectTree.noFolders')}</p>
       )}
       {sections.map((s) => <GroupSection key={s.name} name={s.name} items={s.items} searching={searching} />)}
       <div class={`ptree-ungrouped${over.value === '' ? ' drop' : ''}`} {...dropTarget('')}>
         {loose.map((p) => <ProjectItem key={p.path} p={p} searching={searching} />)}
-        {draggingGrouped && <p class="drop-hint">Solte aqui para tirar do grupo</p>}
+        {draggingGrouped && <p class="drop-hint">{tr('shell.projectTree.dropUngroup')}</p>}
       </div>
     </nav>
   );

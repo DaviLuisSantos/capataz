@@ -1,3 +1,5 @@
+using Capataz.Client.I18n;
+
 namespace Capataz.Client;
 
 /// <summary>How a job counts for the tray: the same classes as the Web UI's attention inbox (derive.ts attentionOf).</summary>
@@ -69,20 +71,20 @@ public sealed class DesktopMonitor
         if (job.Discarded || job.Merged) return null;
         var what = Title(job.Prompt);
         if (Is(job, "planned"))
-            return new(NotificationKind.NeedsYou, job.Id, "Plano pronto: precisa de você", what);
+            return new(NotificationKind.NeedsYou, job.Id, Texts.T("desktop.note.planReady"), what);
         if (!job.IsTerminal) return null;
         if (Is(job, "failed"))
         {
             if (job.EscalatedTo is not null) return null; // replanned: the new job will speak for it
             return job.FailureKind == "needs_human"
-                ? new(NotificationKind.NeedsYou, job.Id, "Precisa de você", what)
-                : new(NotificationKind.Failed, job.Id, "Job falhou", what + Suffix(job.Reason));
+                ? new(NotificationKind.NeedsYou, job.Id, Texts.T("desktop.item.needsYou"), what)
+                : new(NotificationKind.Failed, job.Id, Texts.T("desktop.note.failed"), what + Suffix(job.Reason));
         }
         if (Is(job, "completed"))
         {
-            if (job.Partial is not null) return new(NotificationKind.NeedsYou, job.Id, "Entregue parcialmente", what);
-            if (StepLimited(job.Warning)) return new(NotificationKind.NeedsYou, job.Id, "Entregue com aviso", what);
-            return new(NotificationKind.Finished, job.Id, job.Question || job.NoChanges ? "Respondido" : "Job concluído", what);
+            if (job.Partial is not null) return new(NotificationKind.NeedsYou, job.Id, Texts.T("desktop.note.partial"), what);
+            if (StepLimited(job.Warning)) return new(NotificationKind.NeedsYou, job.Id, Texts.T("desktop.note.warning"), what);
+            return new(NotificationKind.Finished, job.Id, job.Question || job.NoChanges ? Texts.T("desktop.note.answered") : Texts.T("desktop.note.finished"), what);
         }
         return null; // cancelled: the user did it
     }
@@ -117,7 +119,7 @@ public sealed class DesktopMonitor
     public TrayState Current() =>
         _previous is null ? Offline() : Aggregate(_previous.Values.OrderByDescending(j => j.Id, StringComparer.Ordinal).ToList(), _unseenDone);
 
-    public static TrayState Offline() => new(TrayStatus.Offline, 0, 0, 0, "Capataz: servidor fora do ar", null);
+    public static TrayState Offline() => new(TrayStatus.Offline, 0, 0, 0, Texts.T("desktop.tray.offline"), null);
 
     /// <summary>Counts the thread leaves by attention and picks the state and the job a click should open.</summary>
     public static TrayState Aggregate(IReadOnlyList<JobSnapshot> jobs, IReadOnlyCollection<string> unseenDone)
@@ -133,10 +135,10 @@ public sealed class DesktopMonitor
             : TrayStatus.Idle;
 
         var parts = new List<string>();
-        if (needs.Count > 0) parts.Add(needs.Count == 1 ? "1 precisa de você" : $"{needs.Count} precisam de você");
-        if (running.Count > 0) parts.Add($"{running.Count} rodando");
-        if (done.Count > 0) parts.Add(done.Count == 1 ? "1 concluído" : $"{done.Count} concluídos");
-        var tooltip = "Capataz: " + (parts.Count == 0 ? "nada rodando" : string.Join(" · ", parts));
+        if (needs.Count > 0) parts.Add(Texts.Plural("desktop.tray.needs", needs.Count));
+        if (running.Count > 0) parts.Add(Texts.Plural("desktop.tray.running", running.Count));
+        if (done.Count > 0) parts.Add(Texts.Plural("desktop.tray.done", done.Count));
+        var tooltip = "Capataz: " + (parts.Count == 0 ? Texts.T("desktop.tray.nothing") : string.Join(" · ", parts));
         if (tooltip.Length > MaxTooltip) tooltip = tooltip[..(MaxTooltip - 1)] + "…";
 
         var focus = needs.FirstOrDefault()?.Id ?? done.FirstOrDefault()?.Id ?? running.FirstOrDefault()?.Id;
@@ -151,11 +153,11 @@ public sealed class DesktopMonitor
     {
         var title = Title(job.Prompt);
         // A job can need the user without deserving a notification (e.g. merged with a warning).
-        var headline = attention == JobAttention.Running ? "Rodando" : NotificationFor(job)?.Title ?? "Precisa de você";
+        var headline = attention == JobAttention.Running ? Texts.T("desktop.item.running") : NotificationFor(job)?.Title ?? Texts.T("desktop.item.needsYou");
         return new TrayItem(job.Id, title, attention, Headline(headline, title));
     }
 
-    /// <summary>"Plano pronto: precisa de você" + subject becomes "Plano pronto: subject".</summary>
+    /// <summary>"Plan ready: needs you" + subject becomes "Plan ready: subject".</summary>
     internal static string Headline(string notificationTitle, string subject) =>
         $"{notificationTitle.Split(':', 2)[0]}: {subject}";
 
@@ -165,7 +167,7 @@ public sealed class DesktopMonitor
     public static string Title(string prompt)
     {
         var line = (prompt ?? "").Trim().Split('\n', 2)[0].Trim();
-        if (line.Length == 0) return "(sem descrição)";
+        if (line.Length == 0) return Texts.T("desktop.note.noDescription");
         return line.Length <= 120 ? line : line[..119] + "…";
     }
 

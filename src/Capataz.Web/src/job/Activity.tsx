@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { integrationInfo, pipeline, testInfo } from '../derive';
+import { t } from '../i18n';
 import { jobData } from '../store';
 import type { JobState, JobSummary } from '../types';
 import { Timeline } from '../Timeline';
@@ -34,7 +35,7 @@ export function ActivityPanel({
     <div class="activity-wrap">
       <div class="activity-bar">
         <button type="button" class="link-btn" aria-expanded={open} onClick={() => { touched.current = true; onToggle(!open); }}>
-          {open ? 'Esconder atividade' : 'Ver atividade'}
+          {open ? t('job.activity.hide') : t('job.activity.show')}
         </button>
       </div>
       {open && <Timeline job={job} sum={sum} subtaskFilter={subtaskFilter} onClearFilter={onClearFilter} onOpenFile={onOpenFile} chatMode={chatMode} />}
@@ -47,23 +48,26 @@ export type DetailKind = 'plan' | 'integration' | 'tests' | 'review';
 export function Pipeline({ j, detail, onToggle }: { j: JobState; detail: DetailKind | null; onToggle: (k: DetailKind) => void }) {
   const evs = jobData.value[j.id]?.events ?? [];
   const steps = pipeline(j, evs);
-  const keyOf = (label: string): DetailKind | null => {
-    if (label === 'plano' && !j.skipPlan) return 'plan';
-    if (label === 'integração' && integrationInfo(j, evs)) return 'integration';
-    if (label === 'verificação' && testInfo(j, evs)) return 'tests';
-    if (label.startsWith('revisão') && (j.reviewResult || j.reviewSkipped)) return 'review';
+  // By position, not by label: the labels follow the interface language. See pipeline() for the order.
+  const keyOf = (i: number): DetailKind | null => {
+    if (j.question) return null;
+    if (i === 0) return j.skipPlan ? null : 'plan';
+    if (j.noChanges) return null;
+    if (i === 2 && integrationInfo(j, evs)) return 'integration';
+    if (i === 3 && testInfo(j, evs)) return 'tests';
+    if (i === 4 && (j.reviewResult || j.reviewSkipped)) return 'review';
     return null;
   };
   return (
-    <ol class="pipeline" aria-label="Etapas do pedido">
+    <ol class="pipeline" aria-label={t('job.activity.steps')}>
       {steps.map((s, i) => {
-        const dk = keyOf(s.label);
+        const dk = keyOf(i);
         const text = s.state === 'done' ? `${s.label} ✓` : s.label;
         return (
           <li key={s.label} class={`step s-${s.state}`}>
             {dk ? (
               <button type="button" class={`step-btn${detail === dk ? ' active' : ''}`} aria-pressed={detail === dk}
-                title="Mostrar ou esconder detalhes desta etapa" onClick={() => onToggle(dk)}>
+                title={t('job.activity.stepDetails')} onClick={() => onToggle(dk)}>
                 {text}
               </button>
             ) : <span>{text}</span>}

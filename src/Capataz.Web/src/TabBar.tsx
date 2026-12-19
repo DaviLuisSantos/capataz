@@ -1,6 +1,7 @@
 ﻿import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { statusOf } from './derive';
-import { baseName, clip, dec2, norm, plural, unique, usd2 } from './fmt';
+import { baseName, clip, dec2, norm, unique, usd2 } from './fmt';
+import { t, tn } from './i18n';
 import { ATTENTION_LABEL } from './labels';
 import { SpinIcon } from './Rail';
 import { toggleZen } from './shell';
@@ -42,7 +43,7 @@ function Tab({ k, showProj, tabStop, onTabFocus }: { k: string; showProj: boolea
   const on = !screenOpen && focused.value === k;
   const unreadTone = unread.value[k];
 
-  let label = 'Nova sessão';
+  let label: string = t('shell.shared.newSession');
   let tone = 'muted' as ReturnType<typeof statusOf>['tone'];
   let stateText = '';
   let turn = false;
@@ -63,13 +64,13 @@ function Tab({ k, showProj, tabStop, onTabFocus }: { k: string; showProj: boolea
       workspaceName = workspaces.value.find(w => w.workspace.id === threadMeta.workspaceId)?.workspace.name ?? null;
     }
   } else if (draft?.projectPath) {
-    label = `Nova · ${baseName(draft.projectPath)}`;
+    label = t('shell.tabBar.newIn', { name: baseName(draft.projectPath) });
   } else if (draft?.workspaceId) {
     const ws = workspaces.value.find(w => w.workspace.id === draft.workspaceId);
     workspaceName = ws?.workspace.name ?? null;
-    label = workspaceName ? `Nova · ${workspaceName}` : 'Nova sessão';
+    label = workspaceName ? t('shell.tabBar.newIn', { name: workspaceName }) : t('shell.shared.newSession');
   } else if (!draft) {
-    label = 'Carregando…';
+    label = t('shell.tabBar.loading');
   }
 
   const proj = showProj ? (repoPath ? baseName(repoPath) : workspaceName) : null;
@@ -86,29 +87,29 @@ function Tab({ k, showProj, tabStop, onTabFocus }: { k: string; showProj: boolea
       </button>
       {/* Pointer shortcuts, out of the tablist for assistive tech; on the keyboard: Shift+Enter and Delete on the tab. */}
       {!visible && panes.value.length < MAX_PANES && (
-        <button type="button" class="tab-act" title="Adicionar ao grid (Shift+Enter)" tabIndex={-1} aria-hidden="true"
+        <button type="button" class="tab-act" title={t('shell.tabBar.addToGrid')} tabIndex={-1} aria-hidden="true"
           onClick={() => addToGrid(k)}><Icon name="split" size={13} /></button>
       )}
-      <button type="button" class="tab-act" title="Fechar a aba (Delete)" tabIndex={-1} aria-hidden="true"
+      <button type="button" class="tab-act" title={t('shell.tabBar.closeTab')} tabIndex={-1} aria-hidden="true"
         onClick={() => closeTab(k)}><Icon name="close" size={13} /></button>
     </div>
   );
 }
 
 const LAYOUTS: { mode: LayoutMode; label: string; icon: 'layoutSingle' | 'layoutSplit' | 'layoutSpotlight' | 'layoutGrid'; title: string }[] = [
-  { mode: 'single', label: 'Foco', icon: 'layoutSingle', title: 'Um painel em foco' },
-  { mode: 'split', label: 'Split', icon: 'layoutSplit', title: 'Dois painéis lado a lado' },
-  { mode: 'spotlight', label: 'Spotlight', icon: 'layoutSpotlight', title: 'Painel principal em destaque + secundários' },
-  { mode: 'grid', label: 'Grid', icon: 'layoutGrid', title: 'Grade de sessões (até 6 painéis)' },
+  { mode: 'single', label: t('shell.tabBar.layout.single'), icon: 'layoutSingle', title: t('shell.tabBar.layout.singleTitle') },
+  { mode: 'split', label: t('shell.tabBar.layout.split'), icon: 'layoutSplit', title: t('shell.tabBar.layout.splitTitle') },
+  { mode: 'spotlight', label: t('shell.tabBar.layout.spotlight'), icon: 'layoutSpotlight', title: t('shell.tabBar.layout.spotlightTitle') },
+  { mode: 'grid', label: t('shell.tabBar.layout.grid'), icon: 'layoutGrid', title: t('shell.tabBar.layout.gridTitle') },
 ];
 
 /** Money spent this month against its limit, with a bar when there is one. */
 function MonthBudget({ spent, limit }: { spent: number; limit: number }) {
   const frac = limit > 0 ? Math.min(1, spent / limit) : 0;
   return (
-    <div class="month-budget" title="Orçamento do mês">
-      <span>mês</span>
-      <span class="mono">{limit > 0 ? `${usd2(spent)} / ${dec2(limit)}` : `${usd2(spent)} · sem limite`}</span>
+    <div class="month-budget" title={t('shell.tabBar.monthBudget')}>
+      <span>{t('shell.tabBar.month')}</span>
+      <span class="mono">{limit > 0 ? `${usd2(spent)} / ${dec2(limit)}` : t('shell.tabBar.noLimit', { spent: usd2(spent) })}</span>
       {limit > 0 && (
         <div class="bar" aria-hidden="true">
           <div class={`bar-fill${frac >= 1 ? ' full' : frac >= 0.8 ? ' warn' : ''}`} style={{ width: `${Math.max(frac > 0 ? 3 : 0, frac * 100)}%` }} />
@@ -135,8 +136,8 @@ function QuotaSummary({ b }: { b: BudgetStatus }) {
   const summaryText = limit > 0
     ? `${usd2(b.moneySpentUsd)} / ${dec2(limit)}`
     : b.moneySpentUsd > 0
-      ? `${usd2(b.moneySpentUsd)} · ${plural(b.claudeCallsToday, 'plano', 'planos')}`
-      : `${plural(b.claudeCallsToday, 'plano', 'planos')} · ${usd2(b.subscriptionEquivalentUsd)}`;
+      ? `${usd2(b.moneySpentUsd)} · ${tn('shell.tabBar.plans', b.claudeCallsToday)}`
+      : `${tn('shell.tabBar.plans', b.claudeCallsToday)} · ${usd2(b.subscriptionEquivalentUsd)}`;
 
   useLayoutEffect(() => {
     if (!open) {
@@ -208,22 +209,22 @@ function QuotaSummary({ b }: { b: BudgetStatus }) {
         ref={btnRef}
         type="button"
         class={`pill quota-summary-pill${blocked ? ' bad' : warn ? ' warn' : ''}${open ? ' open' : ''}`}
-        title={`Cotas e orçamento: ${summaryText}`}
-        aria-label={`Cotas e orçamento: ${summaryText}${blocked ? ', bloqueado' : warn ? ', perto do limite' : ''}`}
+        title={t('shell.tabBar.quotaTitle', { summary: summaryText })}
+        aria-label={t(blocked ? 'shell.tabBar.quotaBlocked' : warn ? 'shell.tabBar.quotaNearLimit' : 'shell.tabBar.quotaTitle', { summary: summaryText })}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
         {(blocked || warn) && <Icon name="alert" size={14} />}
         <span class="month-value">{usd2(b.moneySpentUsd)}</span>
-        <span class="month-label">{blocked ? 'bloqueado' : 'no mês'}</span>
+        <span class="month-label">{blocked ? t('shell.tabBar.blocked') : t('shell.tabBar.inMonth')}</span>
       </button>
       {open && (
         <div
           ref={popRef}
           class="card topbar-pop"
           role="dialog"
-          aria-label="Detalhamento de cotas e orçamento"
+          aria-label={t('shell.tabBar.quotaDetail')}
           style={{
             position: 'fixed',
             top: `${pos?.top ?? 0}px`,
@@ -235,14 +236,14 @@ function QuotaSummary({ b }: { b: BudgetStatus }) {
             visibility: pos ? 'visible' : 'hidden',
           }}
         >
-          <div class="foot-line" title="Planos do Claude hoje">
-            <span>claude hoje</span>
+          <div class="foot-line" title={t('shell.tabBar.claudePlans')}>
+            <span>{t('shell.tabBar.claudeToday')}</span>
             <span class={`mono${blocked ? ' left-bad' : ''}`}>
-              {plural(b.claudeCallsToday, 'plano', 'planos')}
+              {tn('shell.tabBar.plans', b.claudeCallsToday)}
             </span>
           </div>
-          <div class="foot-line" title="Equivalente em cota de assinatura">
-            <span>em cota</span>
+          <div class="foot-line" title={t('shell.tabBar.subscriptionTitle')}>
+            <span>{t('shell.tabBar.inQuota')}</span>
             <span class="mono">{usd2(b.subscriptionEquivalentUsd)}</span>
           </div>
           <MonthBudget spent={b.moneySpentUsd} limit={limit} />
@@ -284,27 +285,27 @@ export function TabBar() {
 
   return (
     <div class="tabbar">
-      <button type="button" class="menu-btn" aria-label="Abrir os projetos" onClick={() => (sideOpen.value = !sideOpen.value)}>
+      <button type="button" class="menu-btn" aria-label={t('shell.tabBar.openProjects')} onClick={() => (sideOpen.value = !sideOpen.value)}>
         <Icon name="menu" size={18} />
       </button>
-      <button type="button" class="side-toggle" title={sidebarCollapsed.value ? 'Mostrar barra lateral (Ctrl+B)' : 'Recolher barra lateral (Ctrl+B)'}
-        aria-label={sidebarCollapsed.value ? 'Mostrar barra lateral' : 'Recolher barra lateral'} aria-pressed={!sidebarCollapsed.value}
+      <button type="button" class="side-toggle" title={sidebarCollapsed.value ? t('shell.tabBar.showSidebarKey') : t('shell.tabBar.collapseSidebarKey')}
+        aria-label={sidebarCollapsed.value ? t('shell.shared.showSidebar') : t('shell.shared.collapseSidebar')} aria-pressed={!sidebarCollapsed.value}
         onClick={toggleSidebar}>
         <Icon name="panelLeft" size={16} />
       </button>
-      <div class="tabs" role="tablist" aria-label="Sessões abertas" onKeyDown={onTabKey}
+      <div class="tabs" role="tablist" aria-label={t('shell.tabBar.openSessions')} onKeyDown={onTabKey}
         onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setCursor(null); }}>
         {tabs.value.map((k) => <Tab key={k} k={k} showProj={showProj} tabStop={k === tabStop} onTabFocus={() => setCursor(k)} />)}
       </div>
-      <button type="button" class="tab-new" title="Nova sessão (Alt+N)" aria-label="Nova sessão" onClick={() => newSession()}>
+      <button type="button" class="tab-new" title={t('shell.shared.newSessionKey')} aria-label={t('shell.shared.newSession')} onClick={() => newSession()}>
         <Icon name="plus" size={14} />
       </button>
       <span class="tabbar-gap" />
-      <button type="button" class="zen-toggle" title="Só a conversa (Ctrl+.)" aria-label="Só a conversa" onClick={toggleZen}>
+      <button type="button" class="zen-toggle" title={t('shell.tabBar.zenTitle')} aria-label={t('shell.tabBar.zen')} onClick={toggleZen}>
         <Icon name="messageSquare" size={16} />
       </button>
       {tabs.value.length > 1 && (
-        <div class="layout-switch" role="group" aria-label="Layout dos painéis">
+        <div class="layout-switch" role="group" aria-label={t('shell.tabBar.panesLayout')}>
           {LAYOUTS.map((l) => (
             <button key={l.mode} type="button" class={`layout-btn${curMode === l.mode ? ' on' : ''}`}
               title={l.title} aria-label={l.label} aria-pressed={curMode === l.mode}

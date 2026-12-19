@@ -50,9 +50,9 @@ public sealed class DesktopTrayTests : IDisposable
 
         Assert.Equal(
         [
-            new TrayItem("3", "add a feature", JobAttention.NeedsYou, "Plano pronto: add a feature"),
-            new TrayItem("2", "fix the test", JobAttention.NeedsYou, "Job falhou: fix the test"),
-            new TrayItem("4", "refactor", JobAttention.Running, "Rodando: refactor"),
+            new TrayItem("3", "add a feature", JobAttention.NeedsYou, "Plan ready: add a feature"),
+            new TrayItem("2", "fix the test", JobAttention.NeedsYou, "Job failed: fix the test"),
+            new TrayItem("4", "refactor", JobAttention.Running, "Running: refactor"),
         ], state.Items);
     }
 

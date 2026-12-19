@@ -20,12 +20,12 @@ public class LiveRendererTests
     }
 
     [Theory]
-    [InlineData("""{"step":12,"tool":"read","target":"scripts/status.ts","scope":null,"description":null}""", "s1 passo 12 - lendo scripts/status.ts |")]
-    [InlineData("""{"step":2,"tool":"grep","target":"TODO","scope":"src"}""", "s1 passo 2 - buscando \"TODO\" em src |")]
-    [InlineData("""{"tool":"glob","target":"**/*.cs"}""", "s1 listando **/*.cs |")]
-    [InlineData("""{"step":3,"tool":"pwsh","target":"git log","description":"Ver historico"}""", "s1 passo 3 - Ver historico |")]
-    [InlineData("""{"step":4,"tool":"bash","target":"ls","description":null}""", "s1 passo 4 - executando comando |")]
-    [InlineData("""{"step":5,"tool":"todo_write"}""", "s1 passo 5 - todo_write |")]
+    [InlineData("""{"step":12,"tool":"read","target":"scripts/status.ts","scope":null,"description":null}""", "s1 step 12 - reading scripts/status.ts |")]
+    [InlineData("""{"step":2,"tool":"grep","target":"TODO","scope":"src"}""", "s1 step 2 - searching \"TODO\" in src |")]
+    [InlineData("""{"tool":"glob","target":"**/*.cs"}""", "s1 listing **/*.cs |")]
+    [InlineData("""{"step":3,"tool":"pwsh","target":"git log","description":"Ver historico"}""", "s1 step 3 - Ver historico |")]
+    [InlineData("""{"step":4,"tool":"bash","target":"ls","description":null}""", "s1 step 4 - running a command |")]
+    [InlineData("""{"step":5,"tool":"todo_write"}""", "s1 step 5 - todo_write |")]
     public void Worker_activity_updates_the_status_line(string data, string expected) =>
         Assert.Contains(expected, Render(EventTypes.WorkerActivity, data));
 
@@ -37,7 +37,7 @@ public class LiveRendererTests
 
         new LiveRenderer(output, live: false).Render(new SseFrame("1", JobEventTypes.JobCreated, doc.RootElement.Clone()));
 
-        Assert.Equal("alteração · codex high · plano", output.ToString().TrimEnd());
+        Assert.Equal("change · codex high · plan", output.ToString().TrimEnd());
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public class LiveRendererTests
     [InlineData(JobEventTypes.CriticFinished, """{"review":{"approved":false,"summary":"bad","findings":[{"severity":"high","file":"a.cs","message":"leak"}]},"skipped":null}""",
         "critic requested changes (1 finding(s)): bad\n  [high] a.cs: leak")]
     [InlineData(JobEventTypes.CriticFinished, """{"review":{"approved":true,"summary":"","findings":[]},"skipped":"no budget"}""", "critic skipped: no budget")]
-    [InlineData(JobEventTypes.JobEscalated, """{"newJobId":"j2","reason":"failed"}""", "replanejado: segue o job j2 (failed)")]
+    [InlineData(JobEventTypes.JobEscalated, """{"newJobId":"j2","reason":"failed"}""", "replanned: following job j2 (failed)")]
     public void New_job_events_are_rendered_as_milestones(string type, string payload, string expected)
     {
         using var doc = JsonDocument.Parse($$"""{"type":"{{type}}","payload":{{payload}}}""");
@@ -109,7 +109,7 @@ public class LiveRendererTests
         renderer.Render(Frame(EventTypes.AnswerDelta, """{"text":"","reset":true}"""));
         renderer.Render(Frame(EventTypes.AnswerDelta, """{"text":"b","reset":false}"""));
 
-        Assert.Equal("a\n[nova tentativa]\nb", output.ToString().ReplaceLineEndings("\n"));
+        Assert.Equal("a\n[new attempt]\nb", output.ToString().ReplaceLineEndings("\n"));
     }
 
     [Fact]

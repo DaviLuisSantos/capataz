@@ -2,6 +2,7 @@
 import { computed, effect, signal, type ReadonlySignal } from '@preact/signals';
 import type { EditorContext } from '../SettingsControls';
 import { ApiError, getJson, postJson, sendJson } from '../api';
+import { t, tn } from '../i18n';
 import type { ApplyResult, ConfigField, ConfigPatch, ConfigView, MachineCapabilities } from '../types';
 import {
   buildPatch, currentOf, isSameValue, isSecretField, nextPort, parseFieldErrors, valueOf,
@@ -20,9 +21,9 @@ import { META as sistema } from './meta/sistema';
 import { currentSettingsHash, openAdvanced } from './route';
 import type { ApplyPhase, FieldItem, FilterMode, PendingChange } from './types';
 
-const FORBIDDEN_TEXT = 'Escrita liberada só no computador onde o servidor roda (acesso remoto é somente leitura).';
-const LAUNCH_FAILED_TEXT = 'Não foi possível iniciar o novo servidor; o atual continua rodando.';
-const TIMEOUT_TEXT = 'O servidor não voltou em 60 s. As alterações continuam salvas; verifique se ele está rodando.';
+const FORBIDDEN_TEXT = t('settings.state.forbidden');
+const LAUNCH_FAILED_TEXT = t('settings.state.launchFailed');
+const TIMEOUT_TEXT = t('settings.state.timeout');
 
 const RESTART_POLL_MS = 1000;
 const WAITING_POLL_MS = 5000;
@@ -93,7 +94,7 @@ export async function load(): Promise<void> {
   try {
     view.value = await getJson<ConfigView>('/config');
   } catch (e) {
-    message.value = { tone: 'error', text: `Não consegui ler a configuração: ${(e as Error).message}` };
+    message.value = { tone: 'error', text: t('settings.state.loadFailed', { error: (e as Error).message }) };
   }
   await capabilities;
 }
@@ -199,7 +200,7 @@ export function saveOnly(): Promise<boolean> {
     const next = { ...pending.value };
     for (const [path, p] of Object.entries(sent)) if (next[path] === p) delete next[path];
     pending.value = next;
-    message.value = { tone: 'ok', text: `${count} alteração(ões) salva(s) na máquina.` };
+    message.value = { tone: 'ok', text: tn('settings.state.saved', count) };
   });
 }
 
@@ -238,7 +239,7 @@ function startPolling(phase: 'restarting' | 'waiting'): void {
       stopPolling();
       view.value = v;
       apply.value = { phase: 'idle', runningJobs: 0 };
-      message.value = { tone: 'ok', text: 'Configurações aplicadas.' };
+      message.value = { tone: 'ok', text: t('settings.state.applied') };
       return;
     }
     pollTimer = setTimeout(tick, interval);
@@ -316,7 +317,7 @@ export async function promote(f: ConfigField): Promise<void> {
     baseDiff.value = ((await r.json()) as ConfigView).diff ?? null;
     const r2 = await sendJson('PUT', '/config/machine', { set: {}, remove: [f.path] } satisfies ConfigPatch);
     view.value = (await r2.json()) as ConfigView;
-    message.value = { tone: 'ok', text: `${f.path} promovido pra base.` };
+    message.value = { tone: 'ok', text: t('settings.state.promoted', { path: f.path }) };
   });
 }
 
@@ -327,7 +328,9 @@ export async function prune(): Promise<void> {
     const list = Array.isArray(removed) ? removed.map(String) : [];
     await load();
     if (message.value?.tone === 'error') return;
-    message.value = { tone: 'ok', text: list.length ? `Saíram da máquina: ${list.join(', ')}.` : 'Nada redundante na máquina.' };
+    message.value = {
+      tone: 'ok', text: list.length ? t('settings.state.pruned', { list: list.join(', ') }) : t('settings.state.nothingToPrune'),
+    };
   });
 }
 

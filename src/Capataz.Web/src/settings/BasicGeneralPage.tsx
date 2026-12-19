@@ -1,8 +1,10 @@
 // Basic general page: the few machine-wide settings most people touch, plus theme and remote access.
 import type { JSX } from 'preact';
+import { t } from '../i18n';
 import { SwitchControl } from '../SettingsControls';
 import { appearance, setAppearance } from '../store';
 import { PRESETS, type ThemeId } from '../theme';
+import { LanguageSelect } from './AppearanceCard';
 import { isLocked } from './logic';
 import { SettingRow } from './SettingRow';
 import { items, readOnly, readPath, setPath } from './state';
@@ -14,22 +16,22 @@ const WORK = ['AutoResumeInterrupted', 'Memory.Enabled', 'Workspaces.AutoTitleEn
 
 const BASIC_META: Record<string, { label: string; description?: string }> = {
   autoresumeinterrupted: {
-    label: 'Retomar jobs interrompidos',
-    description: 'Continua de onde parou quando o Capataz reabre.',
+    label: t('settings.general.resume'),
+    description: t('settings.general.resumeHint'),
   },
   'memory.enabled': {
-    label: 'Lembrar lições de cada repositório',
-    description: 'Usa o que aprendeu nos próximos jobs.',
+    label: t('settings.general.memory'),
+    description: t('settings.general.memoryHint'),
   },
   'workspaces.autotitleenabled': {
-    label: 'Dar título aos jobs automaticamente',
+    label: t('settings.general.autoTitle'),
   },
   'update.check': {
-    label: 'Avisar de versão nova',
-    description: 'Nunca atualiza sozinho.',
+    label: t('settings.general.updateCheck'),
+    description: t('settings.general.updateCheckHint'),
   },
   'update.channel': {
-    label: 'Canal de versões',
+    label: t('settings.general.channel'),
   },
 };
 
@@ -56,7 +58,7 @@ function ChannelRow() {
   return (
     <SettingRow item={{
       f,
-      meta: { ...base.meta, control: 'segmented', choiceLabels: { stable: 'Estável', beta: 'Beta' } },
+      meta: { ...base.meta, control: 'segmented', choiceLabels: { stable: t('settings.general.stable'), beta: t('settings.general.beta') } },
     }} />
   );
 }
@@ -66,13 +68,24 @@ function ThemeRow() {
   const custom = a.custom;
   return (
     <div class="set-row">
-      <div class="set-row-text"><span>Tema</span></div>
+      <div class="set-row-text"><span>{t('settings.appearance.theme')}</span></div>
       <div class="set-row-control">
-        <select class="field" aria-label="Tema" value={a.theme}
+        <select class="field" aria-label={t('settings.appearance.theme')} value={a.theme}
           onChange={(e) => setAppearance({ theme: e.currentTarget.value as ThemeId })}>
           {PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
           {custom && <option value="meu">{custom.nome}</option>}
         </select>
+      </div>
+    </div>
+  );
+}
+
+function LanguageRow() {
+  return (
+    <div class="set-row">
+      <div class="set-row-text"><span>{t('settings.appearance.language')}</span></div>
+      <div class="set-row-control">
+        <LanguageSelect />
       </div>
     </div>
   );
@@ -89,11 +102,11 @@ function RemoteRows() {
     <>
       <div class="set-row">
         <div class="set-row-text">
-          <span>Acesso remoto</span>
-          <p>Abrir o Capataz de outro aparelho, com token.</p>
+          <span>{t('settings.general.remote')}</span>
+          <p>{t('settings.general.remoteHint')}</p>
         </div>
         <div class="set-row-control">
-          <SwitchControl id="set-basic-remote" label="Acesso remoto" value={on}
+          <SwitchControl id="set-basic-remote" label={t('settings.general.remote')} value={on}
             disabled={readOnly.value || isLocked(it.f)}
             onChange={(v) => setPath('Remote.Listen', v ? `0.0.0.0:${portText}` : null)} />
         </div>
@@ -101,7 +114,7 @@ function RemoteRows() {
       {on && (
         <>
           <SettingRow item={it} />
-          <p class="set-bgen-warn">Aberto para toda a rede; quem acessa de fora precisa do token.</p>
+          <p class="set-bgen-warn">{t('settings.general.remoteWarning')}</p>
         </>
       )}
     </>
@@ -112,19 +125,20 @@ export function BasicGeneralPage(): JSX.Element {
   return (
     <div class="set-bgen-page">
       <header class="set-head">
-        <h1>Geral</h1>
-        <p>Como o Capataz se comporta nesta máquina.</p>
+        <h1>{t('settings.common.general')}</h1>
+        <p>{t('settings.general.subtitle')}</p>
       </header>
-      <section class="set-card" aria-label="Trabalho">
-        <h3 class="set-card-title">Trabalho</h3>
+      <section class="set-card" aria-label={t('settings.general.work')}>
+        <h3 class="set-card-title">{t('settings.general.work')}</h3>
         <Rows paths={WORK} />
       </section>
-      <section class="set-card" aria-label="Aparência">
-        <h3 class="set-card-title">Aparência</h3>
+      <section class="set-card" aria-label={t('settings.general.appearance')}>
+        <h3 class="set-card-title">{t('settings.general.appearance')}</h3>
         <ThemeRow />
+        <LanguageRow />
       </section>
-      <section class="set-card" aria-label="Acesso e versão">
-        <h3 class="set-card-title">Acesso e versão</h3>
+      <section class="set-card" aria-label={t('settings.general.access')}>
+        <h3 class="set-card-title">{t('settings.general.access')}</h3>
         <RemoteRows />
         <Rows paths={['Update.Check']} />
         <ChannelRow />

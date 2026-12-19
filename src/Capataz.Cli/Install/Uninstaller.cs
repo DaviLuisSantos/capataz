@@ -1,4 +1,5 @@
 using Capataz.Client;
+using Capataz.Client.I18n;
 
 namespace Capataz.Cli.Install;
 
@@ -25,17 +26,17 @@ public sealed class Uninstaller(
 
         var removed = new List<string>();
         if (env.RemoveFromPath(installDir)) removed.Add("PATH");
-        if (env.RemoveUninstallEntry()) removed.Add("Aplicativos instalados");
-        if (env.RemoveShortcut()) removed.Add("atalho");
-        if (env.RemoveRunEntry()) removed.Add("iniciar com o Windows");
-        if (env.RemoveLink(installDir)) removed.Add("link ~/.local/bin/capataz");
+        if (env.RemoveUninstallEntry()) removed.Add(Texts.T("cli-reports.uninstaller.uninstallEntry"));
+        if (env.RemoveShortcut()) removed.Add(Texts.T("cli-reports.uninstaller.shortcut"));
+        if (env.RemoveRunEntry()) removed.Add(Texts.T("cli-reports.uninstaller.runEntry"));
+        if (env.RemoveLink(installDir)) removed.Add(Texts.T("cli-reports.uninstaller.link"));
 
         var dataInside = IsInside(dataDirectory, installDir);
         string? note = null;
         var deletes = new List<string>();
         if (keepData && dataInside)
         {
-            note = $"Dados em {dataDirectory} ficam dentro da pasta de instalação; a pasta não foi removida.";
+            note = Texts.T("cli-reports.uninstaller.dataInside", ("path", dataDirectory));
         }
         else
         {
@@ -44,7 +45,7 @@ public sealed class Uninstaller(
         }
 
         var scheduled = deletes.Count > 0 && ScheduleRemoval(deletes);
-        if (deletes.Count > 0 && !scheduled) note = $"Remova a pasta manualmente: {installDir}";
+        if (deletes.Count > 0 && !scheduled) note = Texts.T("cli-reports.uninstaller.removeManually", ("path", installDir));
         return new UninstallPlan(removed, scheduled, scheduled && !keepData, note);
     }
 

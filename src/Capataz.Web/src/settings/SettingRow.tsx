@@ -1,6 +1,7 @@
 // One setting as a row (text on the left, control on the right) and the card that groups rows of the same subject.
 import type { JSX } from 'preact';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { t } from '../i18n';
 import { SemanticControl, formatValue } from '../SettingsControls';
 import { Icon } from '../ui';
 import { ORIGIN_LABEL, currentOf, isLocked, isModified, isSameValue, isSecretField, valueOf } from './logic';
@@ -119,29 +120,29 @@ function RowMenu({ item, secret }: { item: FieldItem; secret: boolean }) {
         if (open && next && !root.current?.contains(next)) setOpen(false);
       }}>
       <button ref={trigger} type="button" class="icon-btn set-menu-btn"
-        aria-label={`Mais opções de ${meta.label}`} title="Mais opções"
+        aria-label={t('settings.row.moreOf', { label: meta.label })} title={t('settings.row.more')}
         aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)}>
         <span aria-hidden="true">⋯</span>
       </button>
       {open && (
         <div ref={panel} id={id} class={`set-menu-panel${up ? ' up' : ''}`}
-          role="dialog" aria-label={`Detalhes de ${meta.label}`}>
+          role="dialog" aria-label={t('settings.row.detailsOf', { label: meta.label })}>
           <div class="set-menu-key">
             <code>{f.path}</code>
             <button type="button" class="btn btn-sm" onClick={copy}>
               <Icon name={copied === 'ok' ? 'check' : 'copy'} size={13} />
               <span aria-live="polite">
-                {copied === 'ok' ? 'Copiado' : copied === 'failed' ? 'Não copiou' : 'Copiar'}
+                {copied === 'ok' ? t('settings.common.copied') : copied === 'failed' ? t('settings.row.copyFailed') : t('settings.common.copy')}
               </span>
             </button>
           </div>
           <dl class="set-menu-info">
-            <dt>Origem</dt>
+            <dt>{t('settings.row.origin')}</dt>
             <dd>{ORIGIN_LABEL[f.origin]}</dd>
             {!secret && (
               <>
-                <dt>Valor da base</dt>
+                <dt>{t('settings.row.baseValue')}</dt>
                 <dd>{formatValue(f.base)}</dd>
               </>
             )}
@@ -149,12 +150,12 @@ function RowMenu({ item, secret }: { item: FieldItem; secret: boolean }) {
           {(canRevert || canPromote) && (
             <div class="set-menu-actions">
               {canRevert && (
-                <button type="button" class="btn btn-sm" title="Remove o valor desta máquina e volta ao da base"
-                  onClick={() => { close(); revert(f); }}>Voltar pra base</button>
+                <button type="button" class="btn btn-sm" title={t('settings.row.revertTitle')}
+                  onClick={() => { close(); revert(f); }}>{t('settings.row.revert')}</button>
               )}
               {canPromote && (
-                <button type="button" class="btn btn-sm" title="Grava este valor em config/base.json e tira a exceção da máquina"
-                  onClick={() => { close(); void promote(f); }}>Promover pra base</button>
+                <button type="button" class="btn btn-sm" title={t('settings.row.promoteTitle')}
+                  onClick={() => { close(); void promote(f); }}>{t('settings.row.promote')}</button>
               )}
             </div>
           )}
@@ -197,18 +198,18 @@ export function SettingRow(p: { item: FieldItem; breadcrumb?: boolean }): JSX.El
           <span>{meta.label}</span>
           {marked && (
             <span class={`set-dot set-field-dot${change ? ' warn' : ''}`}
-              title={change ? 'Alteração pendente' : 'Alterado'}>
-              <span class="sr-only">{change ? 'Alteração pendente' : 'Alterado'}</span>
+              title={change ? t('settings.row.pending') : t('settings.row.modified')}>
+              <span class="sr-only">{change ? t('settings.row.pending') : t('settings.row.modified')}</span>
             </span>
           )}
         </div>
         {meta.description && <p>{meta.description}</p>}
         {locked && (
           <p class="set-field-note">
-            {f.origin === 'env' ? 'Definido por variável de ambiente' : 'Definido na linha de comando'}
+            {f.origin === 'env' ? t('settings.row.fromEnv') : t('settings.row.fromCli')}
           </p>
         )}
-        {afterRestart && <p class="set-field-note">Vale após reiniciar</p>}
+        {afterRestart && <p class="set-field-note">{t('settings.row.afterRestart')}</p>}
         {error && <p class="set-field-error" role="alert">{error}</p>}
       </div>
       <div class="set-row-control">
@@ -260,7 +261,7 @@ export function SettingGroup(p: { group: GroupView }): JSX.Element {
           <button type="button" class="set-more" aria-expanded={open} aria-controls={`${id}-more`}
             onClick={() => setOpen(!open)}>
             <Icon name={open ? 'chevronDown' : 'chevron'} size={13} />
-            {open ? 'Mostrar menos' : `Mostrar mais (${more.length})`}
+            {open ? t('settings.row.showLess') : t('settings.row.showMore', { n: more.length })}
           </button>
           <div id={`${id}-more`} class="set-group-more" hidden={!open}>
             {open && more.map((it) => <SettingRow key={it.f.path} item={it} />)}

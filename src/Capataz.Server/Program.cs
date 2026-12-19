@@ -1,4 +1,5 @@
 using Capataz.Cli;
+using Capataz.Client.I18n;
 using Capataz.Core;
 using Capataz.Core.Config;
 using Capataz.Core.Persistence;
@@ -48,6 +49,27 @@ if (Console.IsOutputRedirected)
     {
         // No console to set the code page on: the default encoding stays.
     }
+}
+
+// --lang <pt|en|auto> picks the interface language of this run. Taken out here, so no command has to know it.
+for (var i = 0; i < args.Length && args[i] != "--";)
+{
+    var inline = args[i].StartsWith("--lang=", StringComparison.Ordinal);
+    if (!inline && args[i] != "--lang")
+    {
+        i++;
+        continue;
+    }
+
+    var language = inline ? args[i]["--lang=".Length..] : i + 1 < args.Length ? args[i + 1] : "";
+    if (language != "auto" && !Texts.Languages.Contains(language))
+    {
+        Console.Error.WriteLine(Texts.T("common.lang.invalid", ("value", language)));
+        return 2;
+    }
+
+    Texts.Use(language);
+    args = [.. args[..i], .. args[(i + (inline ? 1 : 2))..]];
 }
 
 // Any subcommand other than "serve", or a help option, is the command-line client; everything else starts the server.
