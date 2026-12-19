@@ -19,6 +19,7 @@
     <Description>Capataz Desktop</Description>
     <RootNamespace>Capataz.Desktop</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>capataz.ico</ApplicationIcon>
     <InvariantGlobalization>true</InvariantGlobalization>
     <PublishSingleFile Condition="'$(RuntimeIdentifier)' != ''">true</PublishSingleFile>
     <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>

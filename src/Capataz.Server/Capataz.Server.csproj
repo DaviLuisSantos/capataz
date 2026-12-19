@@ -36,6 +36,7 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <PublishTrimmed>false</PublishTrimmed>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <ApplicationIcon>..\Capataz.Desktop\capataz.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

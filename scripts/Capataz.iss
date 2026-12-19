@@ -40,6 +40,7 @@ RestartApplications=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile={#SourceDir}\LICENSE
+SetupIconFile={#SourcePath}\..\src\Capataz.Desktop\capataz.ico
 OutputDir={#OutputDir}
 OutputBaseFilename=capataz-{#AppVersion}-win-x64-setup
 Compression=lzma2
