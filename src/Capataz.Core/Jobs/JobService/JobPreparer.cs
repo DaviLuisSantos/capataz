@@ -201,6 +201,10 @@ internal sealed class JobPreparer(
                 settings.Router, catalog.Get(advice.Worker), skipSignals: cheapSkipSignals).Plan)
             advice = advice with { Exit = "plan" };
 
+        // An AI client has to be able to predict what its request does, and it can ask for either arm with skipPlan: its
+        // jobs are never drawn for the lead trial.
+        var planTrial = validated.Origin?.Channel == JobOrigin.Mcp ? null : Random.Shared;
+
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
         RouteDecision? route = null;
         if (!chat && router is not null && settings.Router.Enabled && !planOnly && !racing
@@ -214,7 +218,7 @@ internal sealed class JobPreparer(
             if (advisorOn)
             {
                 var (suggestion, usable) = await Advise(candidates, autoWorkers: given is null).ConfigureAwait(false);
-                route = selection.AdvisedRoute(suggestion, usable, candidates, given is null, settings.Router, cheapSkipSignals);
+                route = selection.AdvisedRoute(suggestion, usable, candidates, given is null, settings.Router, cheapSkipSignals, planTrial);
             }
             else
             {
@@ -225,22 +229,23 @@ internal sealed class JobPreparer(
                         : null;
                 if (advisorHybrid && advised is { } a
                     && string.Equals(a.Suggestion.Confidence, "high", StringComparison.OrdinalIgnoreCase) && a.Suggestion.Worker.Length > 0)
-                    route = selection.AdvisedRoute(a.Suggestion, a.Usable, candidates, given is null, settings.Router, cheapSkipSignals);
+                    route = selection.AdvisedRoute(a.Suggestion, a.Usable, candidates, given is null, settings.Router, cheapSkipSignals, planTrial);
                 else
                     route = await router.DecideAsync(new RouteRequest(
                         request.Prompt!, repoRoot, candidates, forceClaude, previous?.Prompt,
                         AutoWorkers: given is null, Conversation: conversation?.Text, PreviousWorker: previousWorker,
                         RuleWorker: settings.Router.WorkerByRules && advised?.Suggestion.Worker is { Length: > 0 } w ? w : null,
-                        SkipSignals: cheapSkipSignals, JobId: jobId),
+                        SkipSignals: cheapSkipSignals, JobId: jobId, PlanTrial: planTrial is not null),
                         ct).ConfigureAwait(false);
             }
             // The router only names its candidates; should it name a spent worker, a usable one takes the job.
             if (given is null && Exhausted(route.Worker) && available!.Eligible is [var first, ..])
                 route = route with { Worker = first.Name, Model = null, Effort = null };
             // Routers answer "question" when in doubt; a plain order to change must not end read-only with nothing done.
-            if (route.Question && request.Question is null && ChangeOrder.IsClear(request.Prompt))
+            // A request that says it is a change settles it, so the cheap-worker rule applies to it like to any routed change.
+            if (route.Question && (request.Question == false || (request.Question is null && ChangeOrder.IsClear(request.Prompt))))
                 route = ClaudeRouter.WithPlanForCheapWorker(
-                    route with { Question = false }, settings.Router, catalog.Get(route.Worker), Random.Shared, cheapSkipSignals);
+                    route with { Question = false }, settings.Router, catalog.Get(route.Worker), planTrial, cheapSkipSignals);
         }
 
         // A question only reads the repository: it never plans, verifies or escalates. Asking for a plan means a change.

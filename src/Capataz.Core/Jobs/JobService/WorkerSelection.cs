@@ -242,7 +242,7 @@ internal sealed class WorkerSelection(
     /// </summary>
     internal RouteDecision AdvisedRoute(
         AdvisorSuggestion advice, IReadOnlyList<WorkerEntry> usable, IReadOnlyList<string> candidates, bool autoWorkers,
-        RouterOptions routing, PlanSignals? skipSignals)
+        RouterOptions routing, PlanSignals? skipSignals, Random? planTrial)
     {
         var worker = advice.Worker.Length > 0 ? advice.Worker
             : usable.Count > 0 ? usable[0].Name
@@ -253,7 +253,7 @@ internal sealed class WorkerSelection(
         var decision = new RouteDecision(question, worker, null, advice.Effort,
             advice.Exit == "plan" && !entry.Direct, RouteReasons.Advisor, RouteReasons.Advisor, autoWorkers);
         // The same rule as for a routed change: a cheap worker always gets a plan.
-        return ClaudeRouter.WithPlanForCheapWorker(decision, routing, entry, Random.Shared, skipSignals);
+        return ClaudeRouter.WithPlanForCheapWorker(decision, routing, entry, planTrial, skipSignals);
     }
 
     /// <summary>The registered names of <paramref name="names"/>, without repeats; the first unknown one is an error.</summary>

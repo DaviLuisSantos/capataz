@@ -1,0 +1,100 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Capataz.Cli;
+using Capataz.Core;
+using Capataz.Core.Jobs;
+
+namespace Capataz.Tests;
+
+/// <summary>What an AI client reads from <c>capataz mcp</c>: short answers that say what to do next, and refusals it can act on.</summary>
+public sealed class McpToolContractTests
+{
+    [Fact]
+    public async Task A_job_is_summarized_with_the_unverified_warning_and_comes_whole_on_request()
+    {
+        var job = FakeCapatazHandler.Job("job-1", JobStatus.Completed) with { Prompt = "a long request", AllowedWorkers = ["codex"] };
+        var server = Server(_ => Json(job));
+
+        var summary = Parse(await CallAsync(server, "capataz_get_job", new { jobId = "job-1" }));
+        var full = Parse(await CallAsync(server, "capataz_get_job", new { jobId = "job-1", full = true }));
+
+        Assert.True(summary.GetProperty("unverified").GetBoolean());
+        Assert.Contains("NOT VERIFIED", summary.GetProperty("nextStep").GetString());
+        Assert.Equal("capataz/job-1", summary.GetProperty("integrationBranch").GetString());
+        Assert.False(summary.TryGetProperty("prompt", out _));
+        Assert.Equal("a long request", full.GetProperty("prompt").GetString());
+    }
+
+    [Fact]
+    public void Next_step_follows_the_outcome()
+    {
+        var done = FakeCapatazHandler.Job("job-1", JobStatus.Completed);
+
+        Assert.Contains("capataz_merge_job", McpJobView.NextStep(done with { TestCommand = "dotnet test" }));
+        Assert.Contains("question=false", McpJobView.NextStep(done with { Question = true }));
+        Assert.Contains("job-2", McpJobView.NextStep(FakeCapatazHandler.Job("job-1", JobStatus.Failed) with { EscalatedTo = "job-2" }));
+        Assert.StartsWith("No new job", McpJobView.NextStep(done with { Duplicate = true }));
+        Assert.Contains("NOT be verified", McpJobView.NextStep(FakeCapatazHandler.Job("job-1", JobStatus.Running, terminal: false)));
+    }
+
+    [Fact]
+    public async Task A_wrong_argument_is_refused_before_any_request()
+    {
+        var server = Server(_ => throw new InvalidOperationException("The server must not be called."));
+
+        var misspelled = await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p", question = false, testComand = "dotnet test" });
+        var wrongType = await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p", question = false, skipPlan = "true" });
+        var missing = await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p" });
+
+        Assert.All([misspelled, wrongType, missing], r => Assert.True(r.GetProperty("isError").GetBoolean()));
+        Assert.Contains("Unknown argument 'testComand'", TextOf(misspelled));
+        Assert.Contains("'skipPlan' must be of type boolean", TextOf(wrongType));
+        Assert.Contains("Missing required argument 'question'", TextOf(missing));
+    }
+
+    [Fact]
+    public async Task Initialize_sends_instructions_and_every_tool_is_described_and_marked()
+    {
+        var server = Server(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+
+        var init = await SendAsync(server, "initialize", new { protocolVersion = "2025-06-18" });
+        var tools = (await SendAsync(server, "tools/list", new { })).GetProperty("tools").EnumerateArray().ToList();
+
+        Assert.Equal("2025-06-18", init.GetProperty("protocolVersion").GetString());
+        Assert.Contains("testCommand", init.GetProperty("instructions").GetString());
+        foreach (var tool in tools)
+            foreach (var property in tool.GetProperty("inputSchema").GetProperty("properties").EnumerateObject())
+                Assert.True(property.Value.TryGetProperty("description", out _), $"{McpTools.NameOf(tool)}.{property.Name}");
+        bool Hint(string name, string hint) =>
+            tools.Single(t => McpTools.NameOf(t) == name).GetProperty("annotations").GetProperty(hint).GetBoolean();
+        Assert.True(Hint("capataz_get_job", "readOnlyHint"));
+        Assert.True(Hint("capataz_discard_job", "destructiveHint"));
+    }
+
+    private static McpServer Server(Func<HttpRequestMessage, HttpResponseMessage> respond) =>
+        new(new CapatazClient(new Uri("http://localhost:5317/"), new StubHandler(respond)), new StringReader(""), new StringWriter());
+
+    private static async Task<JsonElement> SendAsync(McpServer server, string method, object parameters)
+    {
+        var line = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method, @params = parameters });
+        using var doc = JsonDocument.Parse((await server.HandleLineAsync(line, CancellationToken.None))!);
+        return doc.RootElement.GetProperty("result").Clone();
+    }
+
+    private static Task<JsonElement> CallAsync(McpServer server, string tool, object arguments) =>
+        SendAsync(server, "tools/call", new { name = tool, arguments });
+
+    private static string TextOf(JsonElement result) => result.GetProperty("content")[0].GetProperty("text").GetString()!;
+
+    private static JsonElement Parse(JsonElement result) => JsonDocument.Parse(TextOf(result)).RootElement.Clone();
+
+    private static HttpResponseMessage Json(JobState job) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(job, CapatazJson.Options), Encoding.UTF8, "application/json") };
+
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+}

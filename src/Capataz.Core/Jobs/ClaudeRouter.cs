@@ -186,7 +186,8 @@ public sealed class ClaudeRouter(
                 request.Candidates, request.ForceClaude, RouteReasons.Router, TraceJobId: request.JobId),
             ct).ConfigureAwait(false);
         decision = decision with { Worker = choice.Route.Worker, Model = choice.Route.Model, Effort = choice.Route.Effort };
-        decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker), Random.Shared, request.SkipSignals);
+        decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker),
+            request.PlanTrial ? Random.Shared : null, request.SkipSignals);
         return decision with { Usage = usage, Exit = ExitOf(decision.Question, decision.Plan) };
     }
 

@@ -10,9 +10,11 @@ namespace Capataz.Core.Jobs;
 /// The plan-skip signals of the request, given only with <see cref="Capataz.Core.LeadOptions.PlanSkipSignals"/> on: when
 /// they all fire, the cheap-worker rule does not force a plan (see <see cref="ClaudeRouter.WithPlanForCheapWorker"/>).
 /// </param>
+/// <param name="PlanTrial">False keeps the request out of the draw of <see cref="RouterOptions.PlanTrialRate"/>.</param>
 public sealed record RouteRequest(string Prompt, string RepoPath, IReadOnlyList<string> Candidates, bool ForceClaude, string? PreviousPrompt = null,
     bool AutoWorkers = true, string? Conversation = null, string? PreviousWorker = null, string? RuleWorker = null,
-    PlanSignals? SkipSignals = null, string? JobId = null /* the job being routed, for records only */);
+    PlanSignals? SkipSignals = null, string? JobId = null /* the job being routed, for records only */,
+    bool PlanTrial = true);
 
 public interface IWorkerHistory
 {

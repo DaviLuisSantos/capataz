@@ -66,6 +66,12 @@ public sealed record JobState
     public JobOrigin? Origin { get; init; }
 
     /// <summary>
+    /// True only in the answer to a create request that repeated this job (see <see cref="JobService.AcceptAsync"/>):
+    /// no new job was created.
+    /// </summary>
+    public bool? Duplicate { get; init; }
+
+    /// <summary>
     /// The last final message of a worker, or the answer recorded when the job completed: of a question job (also when
     /// it failed) or of a job that changed nothing.
     /// </summary>

@@ -6,7 +6,11 @@ public sealed record JobOrigin(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
     string? Client = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
-    string? SessionId = null);
+    string? SessionId = null)
+{
+    /// <summary>The channel of a job an AI client created through <c>capataz mcp</c>.</summary>
+    public const string Mcp = "mcp";
+}
 
 public sealed record Subtask(
     string Id,

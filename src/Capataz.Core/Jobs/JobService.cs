@@ -112,23 +112,77 @@ public sealed class JobService
     /// Validates the request (repoPath, baseRef, continuesFrom), writes job.accepted and returns the job while it is
     /// <see cref="JobStatus.Preparing"/>. The preparation (conversation, remote, issues, signals, routing) goes on in the
     /// background and then writes job.created and runs the job; when it fails the job ends with job.failed.
+    /// An AI client that lost the answer sends the same request again: it gets the job it already has, marked
+    /// <see cref="JobState.Duplicate"/>, instead of a second one doing the same work.
     /// </summary>
     public async Task<JobState> AcceptAsync(CreateJobRequest request, CancellationToken ct = default)
     {
         var validated = await validator.ValidateAsync(request, ct).ConfigureAwait(false);
-        var jobId = Guid.CreateVersion7().ToString("N");
         // The resolved repository and base stand in for the job until job.created carries them.
-        var accepted = await store.AppendAsync(jobId, JobEventTypes.JobAccepted,
-            new JobAccepted(request with
-            {
-                RepoPath = validated.RepoRoot,
-                BaseRef = validated.BaseRef,
-                // What was settled (inherited or not) stands in for the request until job.created carries it.
-                WorkspaceId = validated.WorkspaceId,
-                Chat = validated.Chat,
-                Origin = validated.Origin,
-            }),
-            new EventScope(jobId, null), ct).ConfigureAwait(false);
+        var settled = request with
+        {
+            RepoPath = validated.RepoRoot,
+            BaseRef = validated.BaseRef,
+            // What was settled (inherited or not) stands in for the request until job.created carries it.
+            WorkspaceId = validated.WorkspaceId,
+            Chat = validated.Chat,
+            Origin = validated.Origin,
+        };
+        if (validated.Origin?.Channel != JobOrigin.Mcp)
+            return await StartAcceptedAsync(settled, validated, ct).ConfigureAwait(false);
+
+        // One at a time, so two copies of a request that arrive together do not both miss each other.
+        await _mcpAccept.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await FindDuplicateAsync(settled, ct).ConfigureAwait(false)
+                ?? await StartAcceptedAsync(settled, validated, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _mcpAccept.Release();
+        }
+    }
+
+    /// <summary>How far back a job still running is looked for.</summary>
+    private static readonly TimeSpan DuplicateLookback = TimeSpan.FromHours(24);
+
+    /// <summary>A job that already succeeded still answers a repeated request for this long: short jobs end before the retry.</summary>
+    private static readonly TimeSpan DuplicateAfterSuccess = TimeSpan.FromMinutes(2);
+
+    private readonly SemaphoreSlim _mcpAccept = new(1, 1);
+
+    /// <summary>
+    /// The newest job of an AI client with exactly this request that is still running or has just succeeded. One that failed,
+    /// was cancelled, merged or discarded is no duplicate: asking again is a new attempt.
+    /// </summary>
+    private async Task<JobState?> FindDuplicateAsync(CreateJobRequest request, CancellationToken ct)
+    {
+        static string KeyOf(CreateJobRequest r) => System.Text.Json.JsonSerializer.Serialize(r with { Origin = null }, CapatazJson.Options);
+
+        var now = (time ?? TimeProvider.System).GetUtcNow();
+        var key = KeyOf(request);
+        var events = await store.ReadByTypesAsync([JobEventTypes.JobAccepted], now - DuplicateLookback, DateTimeOffset.MaxValue, ct)
+            .ConfigureAwait(false);
+        foreach (var e in events.OrderByDescending(e => e.OccurredAt))
+        {
+            var earlier = e.GetPayload<JobAccepted>().Request;
+            if (earlier.Origin?.Channel != JobOrigin.Mcp || KeyOf(earlier) != key
+                || await GetAsync(e.TaskId, ct).ConfigureAwait(false) is not { } job)
+                continue;
+            var justSucceeded = job is { Status: JobStatus.Completed or JobStatus.Planned, Merged: false, Discarded: false }
+                && now - e.OccurredAt < DuplicateAfterSuccess;
+            if (!job.IsTerminal || justSucceeded)
+                return job with { Duplicate = true };
+        }
+        return null;
+    }
+
+    private async Task<JobState> StartAcceptedAsync(CreateJobRequest request, ValidatedRequest validated, CancellationToken ct)
+    {
+        var jobId = Guid.CreateVersion7().ToString("N");
+        var accepted = await store.AppendAsync(jobId, JobEventTypes.JobAccepted, new JobAccepted(request), new EventScope(jobId, null), ct)
+            .ConfigureAwait(false);
         if (request.Deferrable == true && admission is not null)
             StartDeferred(jobId, validated, accepted.OccurredAt, alreadyDeferred: false);
         else

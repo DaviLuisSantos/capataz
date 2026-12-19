@@ -13,6 +13,9 @@ All notable changes to Capataz will be documented in this file.
 
 ### Changed
 
+- `capataz mcp`: the job tools answer with a summary and the next step instead of the whole state (`full: true` brings it back), warn when a result was not verified, and refuse unknown or mistyped arguments. The server now sends usage instructions, describes every parameter and marks read-only and destructive tools.
+- `capataz_create_job` requires `question`, returns the existing job when a request is repeated (`duplicate: true`), and its jobs are left out of the `Router:PlanTrialRate` draw.
+- A request with `question: false` that the router took for a question now gets the plan a cheap worker needs, as any routed change.
 - Executables and installers identify the publisher as `Davi Luis` and the product as `Capataz`.
 - The default update channel follows the installed version: `beta` for a pre-release, `stable` for a final one. A configured `Update:Channel` is kept.
 

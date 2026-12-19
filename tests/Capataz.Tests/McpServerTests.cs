@@ -119,7 +119,7 @@ public class McpServerTests
 
         var response = await CallAsync(server, "capataz_create_job", new
         {
-            repoPath = "r", prompt = "p", continuesFrom = "job-1", race = 2, reproTest = true, model = "opus", effort = "high", forceClaude = true,
+            repoPath = "r", prompt = "p", question = false, continuesFrom = "job-1", race = 2, reproTest = true, model = "opus", effort = "high", forceClaude = true,
         });
 
         Assert.False(response.GetProperty("result").GetProperty("isError").GetBoolean());
@@ -153,7 +153,7 @@ public class McpServerTests
         await server.HandleLineAsync("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Claude Code","version":"1.0"}}}""", CancellationToken.None);
 
         // Then create a job
-        await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p" });
+        await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p", question = false });
 
         Assert.NotNull(body);
         using var sent = JsonDocument.Parse(body!);
@@ -188,7 +188,7 @@ public class McpServerTests
             await server.HandleLineAsync("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Cursor","version":"1.0"}}}""", CancellationToken.None);
 
             // Then create a job
-            await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p" });
+            await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p", question = false });
 
             Assert.NotNull(body);
             using var sent = JsonDocument.Parse(body!);
@@ -221,7 +221,7 @@ public class McpServerTests
         var server = new McpServer(client, new StringReader(""), new StringWriter());
 
         // No initialize call, or initialize without clientInfo
-        await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p" });
+        await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p", question = false });
 
         Assert.NotNull(body);
         using var sent = JsonDocument.Parse(body!);
