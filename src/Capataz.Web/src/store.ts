@@ -1,7 +1,8 @@
 import { batch, computed, effect, signal } from '@preact/signals';
 import { applySettingsHash, isSettingsHash, openAdvanced, savedMode, settingsMode } from './settings/route';
 import type { SettingsCategoryId } from './settings/types';
-import { appearanceVars, readAppearance } from './theme';
+import { brandSvg } from './brand';
+import { appearanceVars, iconColors, readAppearance } from './theme';
 import type { Appearance } from './theme';
 import { api, getJson, postJson, sendJson } from './api';
 import {
@@ -72,25 +73,43 @@ export function setAppearance(patch: Partial<Appearance>) {
 const resolvedAppearance = computed(() => appearanceVars(appearance.value));
 export const themeIsLight = computed(() => resolvedAppearance.value.light);
 export function toggleLightDark() { setAppearance({ theme: appearance.value.theme === 'cal' ? 'prumo' : 'cal' }); }
+/** The page favicon follows the icon colors; reuses the static <link> of index.html. */
+function setFavicon(colors: { ground: string; figure: string }) {
+  const head = document.head as HTMLHeadElement | undefined;
+  if (typeof document.querySelector !== 'function' || !head) return;
+  let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  if (!link) {
+    link = document.createElement('link');
+    link.rel = 'icon';
+    link.type = 'image/svg+xml';
+    head.appendChild(link);
+  }
+  link.href = 'data:image/svg+xml,' + encodeURIComponent(brandSvg('small', colors));
+}
 // Runs at import time, so the variables are on the root before the first paint.
 effect(() => {
   const a = appearance.value;
   const { light, vars } = resolvedAppearance.value;
   lsSet('capataz.appearance', JSON.stringify(a));
+  const icon = iconColors(a);
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
     root.dataset.theme = a.theme;
     const style = root.style as CSSStyleDeclaration | undefined;
     if (typeof style?.setProperty === 'function') {
       for (const [name, value] of Object.entries(vars)) style.setProperty(name, value);
+      style.setProperty('--icon-ground', icon.ground);
+      style.setProperty('--icon-figure', icon.figure);
       style.colorScheme = light ? 'light' : 'dark';
     }
+    setFavicon(icon);
   }
   // The desktop app paints its window frame to match; in a browser there is no `webview`.
   // An older Desktop only knows `value`, and its light theme is called `light`.
   if (typeof window !== 'undefined') window.chrome?.webview?.postMessage({
     type: 'theme', value: a.theme === 'cal' ? 'light' : a.theme,
     background: vars['--g1'], foreground: vars['--ink'], accent: vars['--run'], caption: vars['--g0'], dark: !light,
+    iconGround: icon.ground, iconFigure: icon.figure,
   });
 });
 

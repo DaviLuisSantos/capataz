@@ -1,5 +1,6 @@
 import { signal, useSignalEffect } from '@preact/signals';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { BrandIcon } from './BrandIcon';
 import { t } from './i18n';
 import { listDetails, listMode, setListMode } from './shell';
 import { ProjectTree } from './sidebar/ProjectTree';
@@ -9,14 +10,6 @@ import { newSession, paletteOpen, projectPanel, sidebarCollapsed, toggleSidebar 
 import { Icon } from './ui';
 
 export const sideOpen = signal(false);
-
-function Logo() {
-  return (
-    <svg class="brand-logo" aria-hidden="true" width="18" height="28" viewBox="0 0 18 28" fill="currentColor">
-      <path d="M8 0h2v8H8zM2 8h14v5H2zM2 15h14l-7 13z" />
-    </svg>
-  );
-}
 
 function FilterIcon() {
   return (
@@ -58,7 +51,7 @@ export function Sidebar() {
   return (
     <aside class={`side${sideOpen.value ? ' open' : ''}${listDetails.value ? ' details' : ''}`} aria-label={t('shell.sidebar.label')}>
       <div class="brand">
-        <Logo />
+        <BrandIcon class="brand-logo" />
         <span class="brand-name">Capataz</span>
         <button type="button" class="icon-btn" title={t('shell.sidebar.search')} aria-label={t('shell.sidebar.search')}
           onClick={() => { sideOpen.value = false; paletteOpen.value = true; }}>

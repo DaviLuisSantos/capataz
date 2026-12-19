@@ -114,7 +114,7 @@ internal sealed class MainForm : Form
         _allowVisible = !options.StartInTray;
 
         Text = "Capataz";
-        Icon = TrayIcons.Window(TrayStatus.Idle);
+        Icon = TrayIcons.Window(_theme);
         Size = new Size(1280, 860);
         MinimumSize = new Size(WindowPlacement.MinWidth, WindowPlacement.MinHeight);
         StartPosition = FormStartPosition.CenterScreen;
@@ -146,7 +146,7 @@ internal sealed class MainForm : Form
             e.Cancel = false; // an empty menu starts cancelled
         };
         _tray.ContextMenuStrip = _menu;
-        _tray.Icon = TrayIcons.For(TrayStatus.Offline);
+        _tray.Icon = TrayIcons.For(TrayStatus.Offline, 0, _theme);
         _tray.Text = "Capataz";
         _tray.Visible = true;
         _tray.MouseClick += (_, e) =>
@@ -530,6 +530,10 @@ internal sealed class MainForm : Form
         _banner.ApplyTheme(theme);
         if (!_webBroken) _web.DefaultBackgroundColor = theme.Background;
         if (IsHandleCreated) DesktopTheme.ApplyTitleBar(Handle, theme);
+
+        // The icons follow the theme's icon colors.
+        Icon = TrayIcons.Window(theme);
+        _tray.Icon = TrayIcons.For(_lastTray.Status, _lastTray.NeedsYou, theme);
     }
 
     private bool IsOwnOrigin(string uri) =>
@@ -702,7 +706,7 @@ internal sealed class MainForm : Form
     private void ApplyTray(TrayState state)
     {
         _lastTray = state;
-        _tray.Icon = TrayIcons.For(state.Status, state.NeedsYou);
+        _tray.Icon = TrayIcons.For(state.Status, state.NeedsYou, _theme);
         _tray.Text = state.Tooltip;
         if (IsHandleCreated) TaskbarProgress.Apply(Handle, state.Status);
     }

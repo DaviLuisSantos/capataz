@@ -1,6 +1,7 @@
 // Appearance and browser notifications. Both live in this browser only and apply immediately.
 import { useEffect, useState } from 'preact/hooks';
 import { LANGS, langChoice, setLang, t, type LangChoice } from '../i18n';
+import { BrandIcon } from '../BrandIcon';
 import { announce, appearance, notifyEnabled, setAppearance, toggleNotify } from '../store';
 import { PRESETS, deriveTheme, parseThemeJson } from '../theme';
 import type { Appearance, ThemeColors, ThemeId } from '../theme';
@@ -115,6 +116,19 @@ function ThemeSection() {
             </span>
           </button>
         ))}
+      </div>
+      <div class="ap-row ap-icon-row">
+        <div class="ap-row-text">
+          <label for="ap-icon-follows">{t('settings.appearance.iconFollows')}</label>
+          <span class="ap-note">{t('settings.appearance.iconFollowsHint')}</span>
+        </div>
+        <div class="ap-icon-control">
+          <BrandIcon size={32} />
+          <button type="button" id="ap-icon-follows" class={`btn btn-sm${a.iconFollowsTheme ? ' btn-primary' : ''}`}
+            role="switch" aria-checked={a.iconFollowsTheme} onClick={() => setAppearance({ iconFollowsTheme: !a.iconFollowsTheme })}>
+            {a.iconFollowsTheme ? t('settings.appearance.iconOn') : t('settings.appearance.iconOff')}
+          </button>
+        </div>
       </div>
       <div class="ap-cols">
         <div>

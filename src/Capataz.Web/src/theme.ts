@@ -5,6 +5,7 @@ export interface Appearance {
   title: 'barlow' | 'interface'; ui: 'plex' | 'inter' | 'system'; mono: 'plex-mono' | 'jetbrains' | 'consolas';
   size: number;
   compact: boolean;
+  iconFollowsTheme: boolean;
 }
 
 const colors = (fundo: string, texto: string, vez: string, rodando: string, passou: string, falhou: string): ThemeColors =>
@@ -19,7 +20,7 @@ export const PRESETS: readonly { id: Exclude<ThemeId, 'meu'>; label: string; col
 ];
 
 export const DEFAULT_APPEARANCE: Appearance = {
-  theme: 'prumo', custom: null, title: 'barlow', ui: 'plex', mono: 'plex-mono', size: 14, compact: false,
+  theme: 'prumo', custom: null, title: 'barlow', ui: 'plex', mono: 'plex-mono', size: 14, compact: false, iconFollowsTheme: true,
 };
 
 type Rgb = [number, number, number];
@@ -134,6 +135,17 @@ export function appearanceVars(a: Appearance): { light: boolean; vars: Record<st
   };
 }
 
+/** Colors of the brand icon: the theme's own, or the fixed amber and graphite when it does not follow the theme. */
+export function iconColors(a: Appearance): { ground: string; figure: string } {
+  const fixed = { ground: '#15181b', figure: '#f5b83d' };
+  if (!a.iconFollowsTheme) return fixed;
+  const preset = PRESETS.find((p) => p.id === a.theme);
+  const c = a.theme === 'meu' && a.custom ? a.custom : (preset ?? PRESETS[0]).colors;
+  if (contrast(c.vez, c.fundo) >= 3) return { ground: c.fundo, figure: c.vez };
+  if (contrast(c.vez, c.texto) >= 3) return { ground: c.texto, figure: c.vez };
+  return fixed;
+}
+
 const COLOR_KEYS = ['fundo', 'texto', 'vez', 'rodando', 'passou', 'falhou'] as const;
 
 function toCustom(value: unknown): (ThemeColors & { nome: string }) | null {
@@ -175,6 +187,7 @@ export function readAppearance(saved: string | null, legacyTheme: string | null)
           mono: oneOf(o.mono, ['plex-mono', 'jetbrains', 'consolas'], d.mono),
           size: typeof o.size === 'number' && Number.isFinite(o.size) ? Math.min(18, Math.max(12, o.size)) : d.size,
           compact: o.compact === true,
+          iconFollowsTheme: o.iconFollowsTheme !== false,
         };
       }
     } catch { /* fall through to the legacy value */ }

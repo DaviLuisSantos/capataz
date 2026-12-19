@@ -7,9 +7,11 @@ namespace Capataz.Desktop;
 
 /// <summary>
 /// The native side of a Web UI theme. Colors mirror <c>--bg</c>, <c>--fg</c>, <c>--run</c> and <c>--bg-2</c>
-/// (as a Win32 <c>COLORREF</c> in <c>0x00BBGGRR</c> order for the caption bar) of the Web UI's theme.ts.
+/// (as a Win32 <c>COLORREF</c> in <c>0x00BBGGRR</c> order for the caption bar) of the Web UI's theme.ts. The icon colors
+/// arrive already resolved by the Web UI (it decides whether the icon follows the theme); the brand colors are the fallback.
 /// </summary>
-internal sealed record DesktopTheme(string Name, Color Background, Color Foreground, Color Accent, int CaptionColor, bool Dark)
+internal sealed record DesktopTheme(string Name, Color Background, Color Foreground, Color Accent, int CaptionColor, bool Dark,
+    Color IconGround, Color IconFigure)
 {
     private const int DwmwaUseImmersiveDarkModeBefore20H1 = 19;
     private const int DwmwaUseImmersiveDarkMode = 20;
@@ -44,6 +46,8 @@ internal sealed record DesktopTheme(string Name, Color Background, Color Foregro
             Foreground = ParseColor(Text("foreground")) ?? theme.Foreground,
             Accent = ParseColor(Text("accent")) ?? theme.Accent,
             CaptionColor = ParseColor(Text("caption")) is { } caption ? ToColorRef(caption) : theme.CaptionColor,
+            IconGround = ParseColor(Text("iconGround")) ?? theme.IconGround,
+            IconFigure = ParseColor(Text("iconFigure")) ?? theme.IconFigure,
             Dark = message.TryGetProperty("dark", out var dark) && dark.ValueKind is JsonValueKind.True or JsonValueKind.False
                 ? dark.GetBoolean()
                 : theme.Dark,
@@ -87,7 +91,7 @@ internal sealed record DesktopTheme(string Name, Color Background, Color Foregro
     }
 
     private static DesktopTheme Preset(string name, int background, int foreground, int accent, int caption, bool dark) =>
-        new(name, Rgb(background), Rgb(foreground), Rgb(accent), ToColorRef(Rgb(caption)), dark);
+        new(name, Rgb(background), Rgb(foreground), Rgb(accent), ToColorRef(Rgb(caption)), dark, Rgb(0x15181b), Rgb(0xf5b83d));
 
     private static Color Rgb(int rgb) => Color.FromArgb(unchecked((int)0xff000000) | rgb);
 
