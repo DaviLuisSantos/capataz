@@ -213,7 +213,7 @@ const EN = {
   "ca.md": "one question at a time",
   "ca.j": "Orca and Alethe also have orchestration: one of the agents becomes the lead and calls the others. In Capataz that is not a mode to turn on. Every request goes through it, and the program runs the tests, not an agent.",
   "pq.h": "Why I made it",
-  "pq.1": "I pay US$ 100 a month for Claude, and the quota was running out every week. I went looking at orchestrators and got confused. They talked about using several models but did not say why. And I could not get them to orchestrate anything.",
+  "pq.1": "When I started, I was paying US$ 100 a month for Claude, and the quota ran out every week. I went looking at orchestrators and got confused. They talked about using several models but did not say why. And I could not get them to orchestrate anything.",
   "pq.2": "I did not want more windows to look after. I wanted to ask for something and get it done and tested, without choosing a model.",
   "pq.3": "On a building site, that is the foreman's job. Foremen do not lay bricks: they hand out the work, check it against the plumb line and answer for the result.",
   "pq.a": "Davi Luis, author of Capataz",
