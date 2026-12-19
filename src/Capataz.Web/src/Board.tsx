@@ -15,7 +15,7 @@ const COLS: { kind: AttentionKind; title: string; tone: Tone; empty: string }[] 
   { kind: 'running', title: ATTENTION_LABEL.running, tone: 'run', empty: 'Nenhuma execução em andamento.' },
   { kind: 'needs_attention', title: ATTENTION_LABEL.needs_attention, tone: 'warn', empty: 'Nenhuma pendência ou falha.' },
   { kind: 'ready_merge', title: ATTENTION_LABEL.ready_merge, tone: 'ok', empty: 'Nenhuma branch aguardando merge.' },
-  { kind: 'idle', title: ATTENTION_LABEL.idle, tone: 'muted', empty: 'Nenhuma sessão concluída.' },
+  { kind: 'idle', title: 'Concluídas recentes', tone: 'muted', empty: 'Nenhuma sessão concluída.' },
 ];
 
 function BoardCard({ t, kind }: { t: Thread; kind: AttentionKind }) {

@@ -82,7 +82,7 @@ interface Row { key: string; name: string; totals: Totals; jobs?: number }
 function TotalsTable({ first, rows, withJobs = false }: { first: string; rows: Row[]; withJobs?: boolean }) {
   if (rows.length === 0) return <p class="muted">{NO_DATA}</p>;
   const max = Math.max(...rows.map((r) => tokensOf(r.totals)));
-  const head = [first, ...(withJobs ? ['Pedidos'] : []), 'Chamadas', 'Tokens', 'Cache lido', 'Cache escrito', 'Sem uso', 'Dinheiro', 'Assinatura', 'Duração'];
+  const head = [first, ...(withJobs ? ['Pedidos'] : []), 'Chamadas', 'Tokens', 'Cache', 'Sem uso', 'Dinheiro', 'Assinatura', 'Duração'];
   return (
     <Table head={head}>
       {rows.map(({ key, name, totals: t, jobs }) => (
@@ -94,8 +94,10 @@ function TotalsTable({ first, rows, withJobs = false }: { first: string; rows: R
             {num(tokensOf(t))}
             <Meter value={tokensOf(t)} max={max} />
           </td>
-          <td>{num(t.cachedInputTokens)}</td>
-          <td>{num(t.cacheWriteInputTokens)}</td>
+          <td title="tokens lidos do cache · tokens escritos no cache">
+            {num(t.cachedInputTokens)}
+            <div class="cell-sub">escrito {num(t.cacheWriteInputTokens)}</div>
+          </td>
           <td class={t.callsWithoutUsage ? 't-warn' : undefined}>{num(t.callsWithoutUsage)}</td>
           <td>{usd4(t.cost.moneyUsd)}</td>
           <td>{usd4(t.cost.subscriptionEquivalentUsd)}</td>
@@ -381,7 +383,7 @@ export function Stats() {
           <div class="stats-head">
             <button type="button" class="btn" aria-label="Mês anterior" title="Mês anterior"
               onClick={() => setMonth(shiftMonth(month, -1))}>‹</button>
-            <span aria-live="polite" title="Mês em UTC">{monthTitle(month, currentMonth())}</span>
+            <span aria-live="polite" title="Mês em UTC">{monthTitle(month, '')}</span>
             <button type="button" class="btn" aria-label="Próximo mês" title="Próximo mês" disabled={month >= currentMonth()}
               onClick={() => setMonth(shiftMonth(month, 1))}>›</button>
           </div>
