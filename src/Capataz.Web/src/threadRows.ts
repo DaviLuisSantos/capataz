@@ -1,6 +1,7 @@
 // The rows of a request in the thread: what happened, in the order it happened. Pure: state and durable events in,
 // rows out. What a row does not carry (file lists, findings, plan text, test output, live activity) stays in its detail.
 import { integrationInfo, lastOf, mergeText, testInfo } from './derive';
+import { SUB_STATE_LABEL } from './labels';
 import {
   clip, decisionLine, dur, modelEffortLabel, plural, providerModelLabel, routeFor, routeReasonLabel, routeSourceLabel, secs,
   stepLimited, tokensLabel, upstreamLabel, usd4, workerChain, workerShort,
@@ -22,9 +23,8 @@ export interface ThreadRow {
   open: boolean;
 }
 
-const SUB_STATE: Record<string, [string, Tone]> = {
-  succeeded: ['aprovada', 'ok'], running: ['rodando', 'run'], verifying: ['verificando', 'run'], failed: ['falhou', 'bad'],
-  skipped: ['ignorada', 'muted'], cancelled: ['cancelada', 'muted'], pending: ['aguardando', 'muted'], queued: ['na fila', 'muted'],
+const SUB_TONE: Record<string, Tone> = {
+  succeeded: 'ok', running: 'run', verifying: 'run', failed: 'bad', skipped: 'muted', cancelled: 'muted', pending: 'muted', queued: 'muted',
 };
 
 const RACE_STATUS: Record<string, [string, Tone]> = {
@@ -69,7 +69,8 @@ function repairNote(events: JobEvent[], id: string): string | undefined {
 }
 
 function subtaskRow(j: JobState, events: JobEvent[], s: SubtaskState): ThreadRow {
-  const [label, tone] = SUB_STATE[s.status] ?? [s.status, 'muted' as Tone];
+  const label = SUB_STATE_LABEL[s.status] ?? s.status;
+  const tone = SUB_TONE[s.status] ?? 'muted';
   const route = routeFor(j.routes, `subtask:${s.id}`);
   const tk = s.tokens ? s.tokens.totalTokens || s.tokens.inputTokens + s.tokens.outputTokens : 0;
   return {
@@ -95,7 +96,7 @@ function subtaskRow(j: JobState, events: JobEvent[], s: SubtaskState): ThreadRow
 function planRow(j: JobState, events: JobEvent[]): ThreadRow | null {
   if (j.question || j.chat) return null;
   const base = { id: 'plan', kind: 'plan' as const, open: j.status === 'planned' };
-  if (j.skipPlan) return { ...base, tone: 'muted', title: 'Sem plano', detail: 'execução direta pelo worker' };
+  if (j.skipPlan) return { ...base, tone: 'muted', title: 'Sem plano', detail: 'execução direta pelo executor' };
   if (j.plan) {
     const n = j.plan.subtasks?.length || j.subtasks.length;
     const att = j.planAttempts.slice(-1)[0];
@@ -114,7 +115,7 @@ function planRow(j: JobState, events: JobEvent[]): ThreadRow | null {
     ...base, tone: 'run', title: 'Planejando',
     detail: events.some((e) => e.type === 'plan.rejected')
       ? 'plano rejeitado, tentando de novo'
-      : 'o lead está lendo o repositório e montando as subtarefas',
+      : 'o planejamento está lendo o repositório e montando as subtarefas',
   };
 }
 
@@ -258,7 +259,7 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
 
   add(decisionRow(j), -2);
   if (j.behind) add(notice('behind', 'warn', `Quando este pedido foi criado, o repositório estava atrás de ${upstreamLabel(j.behind)}.`), -1);
-  if (j.contextCut) add(notice('contextCut', 'warn', 'A conversa anterior era grande demais: o trecho mais antigo foi cortado.'), -1);
+  if (j.contextCut) add(notice('contextCut', 'warn', 'A sessão anterior era grande demais: o trecho mais antigo foi cortado.'), -1);
 
   const planAt = lastIndex(events, (e) => e.type.startsWith('plan.'));
   const planPos = planAt >= 0 ? planAt : 0;
@@ -340,8 +341,8 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
     add({ id: 'review', kind: 'review', tone: 'run', open: false, title: 'Revisando', worker: events[criticAt].payload.provider || undefined }, criticPos);
   }
 
-  if (j.partial) add(notice('partial', 'warn', 'O worker informou que não terminou.', `Falta: ${j.partial}`), END);
-  if (stepLimited(j.warning)) add(notice('stepLimit', 'warn', 'O worker atingiu o limite de passos.',
+  if (j.partial) add(notice('partial', 'warn', 'O executor informou que não terminou.', `Falta: ${j.partial}`), END);
+  if (stepLimited(j.warning)) add(notice('stepLimit', 'warn', 'O executor atingiu o limite de passos.',
     j.question || j.noChanges ? 'A resposta pode estar incompleta.' : 'O trabalho feito foi entregue. Revise o diff.'), END);
   if (j.noChanges && !j.question) add(notice('noChanges', 'muted', 'Nenhum arquivo foi alterado.'), END);
   if (j.status === 'completed' && j.unverified) add(notice('unverified', 'warn', 'Concluído sem verificação',

@@ -50,7 +50,7 @@ export const summaryOf = (j: JobState): JobSummary => ({
 });
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {
-  if (kind === 'needs_human') return 'precisa de você';
+  if (kind === 'needs_human') return 'sua vez';
   if (kind === 'budget_exceeded') return 'orçamento';
   if (kind === 'worker_out_of_credit') return 'sem saldo';
   return clip(reason || kind || '', 48);
@@ -297,26 +297,26 @@ export function describeEvent(e: JobEvent): LogLine | null {
   });
   const sub = e.subtaskId ? ' ' + e.subtaskId : '';
   switch (e.type) {
-    case 'job.accepted': return mk('job', 'info', 'pedido aceito, preparando o repositório');
-    case 'job.created': return mk('job', 'info', 'pedido criado');
+    case 'job.accepted': return mk('pedido', 'info', 'pedido aceito, preparando o repositório');
+    case 'job.created': return mk('pedido', 'info', 'pedido criado');
     case 'job.resumed': return mk('retomada', 'info', `retomado, ${plural((p.reusedSubtasks || []).length, 'subtarefa mantida', 'subtarefas mantidas')}`);
-    case 'plan.requested': return mk('plano', 'run', `o lead está planejando (tentativa ${p.attempt ?? 1})`);
+    case 'plan.requested': return mk('plano', 'run', `planejamento em andamento (tentativa ${p.attempt ?? 1})`);
     case 'plan.created': return mk('plano', 'ok', `${plural(p.plan?.subtasks?.length ?? 0, 'subtarefa', 'subtarefas')}${p.plan?.summary ? ' · ' + clip(p.plan.summary, 90) : ''}`);
     case 'plan.rejected': return mk('plano', 'bad', 'rejeitado: ' + clip(p.reason, 120));
     case 'plan.approved': return mk('plano', 'ok', 'plano aprovado — iniciando execução');
     case 'subtask.scheduled': return mk('fila', 'info', `${sub} em ${workerShort(p.worker)}`.trim());
     case 'subtask.skipped': return mk('ignorada', 'muted', `${sub}: ${p.reason}`.trim());
-    case 'approval.requested': return mk('aprovação', 'warn', `esperando você: ${p.tool} em ${p.server}`);
+    case 'approval.requested': return mk('aprovação', 'warn', `sua vez: aprovar ${p.tool} em ${p.server}`);
     case 'approval.decided': return mk('aprovação', p.allowed ? 'ok' : 'bad', `${p.allowed ? 'aprovada' : 'recusada'}: ${p.tool} em ${p.server}`);
     case 'mcp.skipped': return mk('mcp', 'warn',
       `${workerShort(p.worker)} não sabe pedir aprovação e ficou sem: ${(p.servers || []).join(', ')}`);
     case 'subtask.steered': {
-      const how = p.method === 'restart' ? 'worker reiniciado' : p.method === 'turn_interrupt' ? 'turno interrompido'
+      const how = p.method === 'restart' ? 'executor reiniciado' : p.method === 'turn_interrupt' ? 'turno interrompido'
         : p.method === 'session_cancel' ? 'prompt cancelado' : String(p.method || '');
       return mk('correção', 'warn', `${sub}${how ? ' (' + how + ')' : ''}: ${clip(p.text, 120)}`.trim());
     }
-    case 'worker.started': return mk('worker', 'run', `${sub} ${workerShort(p.worker)} começou`.trim());
-    case 'worker.finished': return mk('worker', p.timedOut ? 'bad' : 'ok', `${sub} terminou em ${dur(p.durationMs)}${p.timedOut ? ' (estourou o tempo)' : ''}`.trim());
+    case 'worker.started': return mk('executor', 'run', `${sub} ${workerShort(p.worker)} começou`.trim());
+    case 'worker.finished': return mk('executor', p.timedOut ? 'bad' : 'ok', `${sub} terminou em ${dur(p.durationMs)}${p.timedOut ? ' (estourou o tempo)' : ''}`.trim());
     case 'changes.committed': return mk('commit', 'ok', `${sub} ${plural((p.files || []).length, 'arquivo alterado', 'arquivos alterados')}`.trim());
     case 'verify.started': return mk('build', 'run', `${sub} verificando`.trim());
     case 'verify.finished': return mk('build', p.passed ? 'ok' : 'bad', `${sub} ${p.passed ? 'passou' : 'falhou'}`.trim());
@@ -332,7 +332,7 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'job.synced': return mk('sync', 'ok', p.repaired ? 'sincronizado com reparo' : 'sincronizado com HEAD');
     case 'job.merged': return mk('merge', 'ok', `branch juntada${p.commit ? ' · ' + String(p.commit).slice(0, 8) : ''}${p.source ? ' (' + p.source + ')' : ''}`);
     case 'job.discarded': return mk('descarte', 'muted', plural((p.deleted || []).length, 'branch apagada', 'branches apagadas'));
-    case 'job.escalated': return mk('escalonado', 'warn', 'novo pedido com o lead: ' + clip(p.reason, 100));
+    case 'job.escalated': return mk('escalonado', 'warn', 'novo pedido com planejamento: ' + clip(p.reason, 100));
     case 'race.started': return mk('corrida', 'run', (p.contestants || []).map((c: any) => workerShort(c.worker)).join(' × '));
     case 'race.finished': return mk('corrida', p.winner ? 'ok' : 'bad', p.winner ? `vencedor: ${workerShort(p.winner)}` : clip(p.reason, 100));
     case 'job.repro': return mk('reprodução', p.outcome === 'reproduced' ? 'ok' : 'warn', clip(p.message, 120));
@@ -349,9 +349,9 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'escalation.started': return mk('escalonado', 'warn', `para ${workerShort(p.worker)}`);
     case 'budget.warning': return mk('orçamento', 'warn', `aviso (${p.kind})`);
     case 'budget.blocked': return mk('orçamento', 'bad', `${p.action} (${p.kind})`);
-    case 'job.completed': return mk('job', 'ok', p.planOnly ? 'plano pronto' : 'concluído');
-    case 'job.failed': return mk('job', 'bad', clip(p.reason, 140));
-    case 'job.cancelled': return mk('job', 'muted', 'cancelado');
+    case 'job.completed': return mk('pedido', 'ok', p.planOnly ? 'plano pronto' : 'concluído');
+    case 'job.failed': return mk('pedido', 'bad', clip(p.reason, 140));
+    case 'job.cancelled': return mk('pedido', 'muted', 'cancelado');
     default: return null;
   }
 }

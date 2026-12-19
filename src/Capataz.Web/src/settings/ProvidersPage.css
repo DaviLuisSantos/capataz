@@ -38,7 +38,7 @@
 }
 .set-prov-meter {
   display: block; width: 44px; height: 4px; overflow: hidden;
-  border-radius: 999px; background: var(--ln);
+  border-radius: var(--r-pill); background: var(--ln);
 }
 .set-prov-meter > span { display: block; height: 100%; background: var(--run); }
 .set-prov-quota.high .set-prov-meter > span { background: var(--vezt); }

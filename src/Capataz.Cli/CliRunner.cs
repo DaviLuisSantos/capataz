@@ -225,7 +225,7 @@ public sealed class CliRunner(
     {
         if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
             return 2;
-        return await new McpServer(client, Input ?? Console.In, stdout, token => IsInsideWorkerAsync(client, token)).RunAsync(ct).ConfigureAwait(false);
+        return await new McpServer(client, Input ?? ConsoleStreams.Input(), stdout, token => IsInsideWorkerAsync(client, token)).RunAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>Asked on every use, not once: the server's pid changes when it restarts.</summary>
@@ -249,7 +249,7 @@ public sealed class CliRunner(
 
         var live = Input is null && !Console.IsInputRedirected && !Console.IsOutputRedirected;
         var session = new InteractiveSession(
-            client, Input ?? Console.In, stdout, stderr,
+            client, Input ?? ConsoleStreams.Input(), stdout, stderr,
             new SessionSettings(
                 WorkingDirectory, settings.TestCommand, settings.BuildCommand, settings.Workers,
                 settings.ForceClaude, settings.DetectedKind, live, ReconnectDelay));

@@ -25,6 +25,7 @@ import {
 } from './store';
 import { SpinIcon } from './Rail';
 import { groupSessions, type SessionEntry } from './sessionList';
+import { REASON_LABEL } from './labels';
 import type {
   WorkspaceDetail, WorkspaceStarterPrompt,
   WorkspaceContextItem,
@@ -123,16 +124,6 @@ function formatDate(value?: string | null): string {
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
 }
-
-const REASON_LABEL: Record<string, string> = {
-  espera: 'Aguardando cota ociosa',
-  plano: 'Plano pronto para aprovar',
-  parou: 'Interrompida',
-  falhou: 'Falhou',
-  parcial: 'Entregue parcialmente',
-  aviso: 'Terminou com aviso',
-  merge: 'Pronta para merge',
-};
 
 function SessionRow({ entry, meta, onOpen, onPin, onArchive, onRemoveFromProject, onSplit }: {
   entry: SessionEntry;
@@ -659,20 +650,20 @@ export function WorkspaceHub({ id }: { id: string }) {
 
   if (loading) {
     return (
-      <main class="hub hub-loading" aria-label="Carregando projeto">
+      <div role="region" class="hub hub-loading" aria-label="Carregando projeto">
         <div class="hub-spinner" aria-busy="true">Carregando projeto…</div>
-      </main>
+      </div>
     );
   }
 
   if (!detail) {
     return (
-      <main class="hub" aria-label="Projeto não encontrado">
+      <div role="region" class="hub" aria-label="Projeto não encontrado">
         <div class="hub-empty">
           <h2>Projeto não encontrado</h2>
           <p class="muted">O projeto pode ter sido excluído ou o ID é inválido.</p>
         </div>
-      </main>
+      </div>
     );
   }
 
@@ -682,7 +673,7 @@ export function WorkspaceHub({ id }: { id: string }) {
   return (
     <>
       <SyncHash id={id} />
-      <main class="hub" aria-label={`Projeto: ${ws.name}`}>
+      <div role="region" class="hub" aria-label={`Projeto: ${ws.name}`}>
         <header class="hub-header">
           <div class="hub-header-main">
             {editName ? (
@@ -753,15 +744,15 @@ export function WorkspaceHub({ id }: { id: string }) {
               <MenuPill
                 value={composerWorker}
                 options={[
-                  { value: 'auto', label: 'Worker: Auto' },
+                  { value: 'auto', label: 'Executor: Auto' },
                   { value: 'dsh', label: 'dsh' },
                   { value: 'opencode', label: 'opencode' },
                   { value: 'codex', label: 'codex' },
                   { value: 'claude', label: 'claude' },
                 ]}
                 onChange={setComposerWorker}
-                label="Worker"
-                aria-label="Worker"
+                label="Executor"
+                aria-label="Executor"
               />
             </div>
           </div>
@@ -925,7 +916,7 @@ export function WorkspaceHub({ id }: { id: string }) {
               {editDefaults ? (
                 <div class="hub-settings-grid">
                   <div>
-                    <label class="field-label">Worker padrão</label>
+                    <label class="field-label">Executor padrão</label>
                     <input class="field" value={defaultWorkerDraft} onInput={e => setDefaultWorkerDraft(e.currentTarget.value)} placeholder="ex: dsh, opencode, codex, claude" />
                   </div>
                   <div>
@@ -984,7 +975,7 @@ export function WorkspaceHub({ id }: { id: string }) {
               ) : (
                 <div class="hub-settings-row">
                   <div class="hub-defaults-summary">
-                    {ws.defaultWorker && <span><strong>Worker:</strong> {ws.defaultWorker}</span>}
+                    {ws.defaultWorker && <span><strong>Executor:</strong> {ws.defaultWorker}</span>}
                     {ws.defaultModel && <span><strong>Modelo:</strong> {ws.defaultModel}</span>}
                     {ws.defaultBaseRef && <span><strong>Branch base:</strong> {ws.defaultBaseRef}</span>}
                     {ws.testCommand && <span><strong>Teste:</strong> {ws.testCommand}</span>}
@@ -1078,7 +1069,7 @@ export function WorkspaceHub({ id }: { id: string }) {
 
         {error && <div class="hub-error" role="alert">{error}</div>}
         {success && <div class="hub-success" role="status">{success}</div>}
-      </main>
+      </div>
     </>
   );
 }

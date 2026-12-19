@@ -1,7 +1,9 @@
 // Page with every project: workspaces, folders with loose sessions and the archived ones (#/projetos).
 import { useEffect, useState } from 'preact/hooks';
 import { getJson } from './api';
+import { yourTurn } from './attention';
 import { baseName, plural, whenLong } from './fmt';
+import { yourTurnText } from './labels';
 import { SpinIcon } from './Rail';
 import { groupSessions } from './sessionList';
 import { attentionMap, liveSummary, newSession, openPicker, projectList, projectsOpen, threads } from './store';
@@ -27,11 +29,11 @@ function perDay(list: Thread[]): number[] {
 function Row({ name, path, list, onOpen }: { name: string; path: string | null | undefined; list: Thread[]; onOpen: () => void }) {
   const groups = groupSessions(list, threadMetaMap.value, attentionMap.value, { live: liveSummary });
   const count = (id: string) => groups.find((g) => g.id === id)?.items.length ?? 0;
-  const turn = count('turn');
+  const turn = yourTurn(list, threadMetaMap.value, attentionMap.value).total;
   const running = count('running');
   const rest = count('pinned') + count('recent');
   const state = [
-    turn > 0 ? plural(turn, 'espera você', 'esperam você') : '',
+    turn > 0 ? yourTurnText(turn) : '',
     running > 0 ? `${running} rodando` : '',
     turn + running === 0 ? (rest > 0 ? plural(rest, 'sessão parada', 'sessões paradas') : 'sem sessões') : '',
   ].filter(Boolean).join(', ');
@@ -60,7 +62,7 @@ function Row({ name, path, list, onOpen }: { name: string; path: string | null |
           <span class="projects-bars" aria-hidden="true">
             {days.map((n, i) => <i key={i} style={{ height: `${(n / max) * 100}%` }} />)}
           </span>
-          <span class="projects-sub">{plural(total, 'pedido', 'pedidos')}</span>
+          <span class="projects-sub">{plural(total, 'pedido', 'pedidos')} em {plural(list.length, 'sessão', 'sessões')}</span>
         </span>
       </button>
     </li>

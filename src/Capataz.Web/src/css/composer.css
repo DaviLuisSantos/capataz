@@ -9,7 +9,7 @@
 .lock-band b { color: var(--ink); font-weight: 600; }
 .queue-band { display: flex; align-items: center; gap: 8px; color: var(--run); background: color-mix(in srgb, var(--run) 10%, transparent); border-left: 3px solid var(--run); border-radius: var(--r-sm); padding: 6px 10px; font-size: calc(var(--k, 1) * 12px); }
 .queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer { background: var(--g2, var(--g0)); border: 1px solid var(--ln); border-radius: 10px; padding: 12px 14px 8px; display: flex; flex-direction: column; gap: 8px; }
+.composer { background: var(--g2, var(--g0)); border: 1px solid var(--ln); border-radius: var(--r-md); padding: 12px 14px 8px; display: flex; flex-direction: column; gap: 8px; }
 .composer .pill { border-color: transparent; border-radius: var(--r-md); padding: 5px 10px; }
 .composer .pill.select { background: transparent; }
 .composer .pill.select:not(:disabled):hover, .composer .pill.select.open { background: var(--g3); }
@@ -36,8 +36,7 @@
 .composer textarea::placeholder { color: var(--i3); }
 .composer-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .composer-controls { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.send { min-height: 32px; padding: 0 12px; flex: none; align-self: flex-end; border-radius: var(--r-md); border: 0; background: var(--g3); color: var(--ink); font-size: calc(var(--k, 1) * 13px); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
-.pill { display: inline-flex; align-items: center; gap: 6px; font-size: calc(var(--k, 1) * 12px); color: var(--i2); padding: 3px 10px; border-radius: 999px; border: 1px solid var(--fio); background: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: calc(var(--k, 1) * 12px); color: var(--i2); padding: 3px 10px; border-radius: var(--r-pill); border: 1px solid var(--fio); background: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pill.select { background: var(--ln); padding-right: 6px; }
 .pill.select.on { color: var(--run); border-color: var(--run); }
 .pill.select:disabled { opacity: .5; }
@@ -58,7 +57,7 @@
 /* Hub composer MenuPill enhancements */
 .hub-composer-pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .hub-composer-pills .menu-pill { max-width: 200px; }
-.send { min-height: 32px; padding: 0 12px; flex: none; align-self: flex-end; border-radius: var(--r-md); border: 0; background: var(--g3); color: var(--ink); font-size: calc(var(--k, 1) * 13px); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.send { min-height: 32px; padding: 0 12px; flex: none; align-self: flex-end; border-radius: var(--r-md); border: 0; background: var(--g3); color: var(--ink); font-size: calc(var(--k, 1) * 13px); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
 .send:not(:disabled):hover { background: var(--fio); }
 .send:disabled { opacity: .5; cursor: default; }
 .metrics { text-align: center; font-size: calc(var(--k, 1) * 10px); color: var(--i3); padding-top: 6px; }

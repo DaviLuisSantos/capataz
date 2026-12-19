@@ -37,6 +37,19 @@ if (int.TryParse(Environment.GetEnvironmentVariable(ServerRestart.WaitPidVariabl
     }
 }
 
+// Piped output is UTF-8, so `capataz mcp` and scripts get accents intact; an interactive console is left as it is.
+if (Console.IsOutputRedirected)
+{
+    try
+    {
+        Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        // No console to set the code page on: the default encoding stays.
+    }
+}
+
 // Any subcommand other than "serve", or a help option, is the command-line client; everything else starts the server.
 // No arguments in a real terminal opens the interactive session (`capataz chat`); redirected or hosted runs still serve.
 var interactive = args.Length == 0 && !Console.IsInputRedirected && !Console.IsOutputRedirected;

@@ -47,7 +47,7 @@ const cases: Record<string, { attention: AttentionKind; status: StatusInfo; step
     steps: [plan('done'), subs('1/2', 'bad'), integ('wait'), check('wait')],
   },
   needsHuman: {
-    attention: 'needs_attention', status: { text: 'falhou · precisa de você', tone: 'bad' },
+    attention: 'needs_attention', status: { text: 'falhou · sua vez', tone: 'bad' },
     steps: [plan('done'), subs('0/1', 'bad'), integ('wait'), check('wait')],
   },
   outOfCredit: {

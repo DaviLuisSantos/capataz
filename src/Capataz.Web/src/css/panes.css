@@ -41,9 +41,9 @@
 .pane-head h2 { margin: 0; font-size: calc(var(--k, 1) * 13px); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 /* Pane head badges */
-.pane-proj-badge { display: inline-flex; align-items: center; gap: 4px; font-size: calc(var(--k, 1) * 11px); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--run) 12%, transparent); border: 1px solid color-mix(in srgb, var(--run) 35%, transparent); color: var(--run); }
+.pane-proj-badge { display: inline-flex; align-items: center; gap: 4px; font-size: calc(var(--k, 1) * 11px); padding: 2px 7px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--run) 12%, transparent); border: 1px solid color-mix(in srgb, var(--run) 35%, transparent); color: var(--run); }
 .pane-proj-badge:hover { background: color-mix(in srgb, var(--run) 20%, transparent); }
-.pane-moved-from { display: inline-flex; align-items: center; gap: 4px; font-size: calc(var(--k, 1) * 11px); color: var(--vezt); padding: 2px 7px; border-radius: 999px; border: 1px solid currentColor; background: color-mix(in srgb, var(--vezt) 10%, transparent); white-space: nowrap; }
+.pane-moved-from { display: inline-flex; align-items: center; gap: 4px; font-size: calc(var(--k, 1) * 11px); color: var(--vezt); padding: 2px 7px; border-radius: var(--r-pill); border: 1px solid currentColor; background: color-mix(in srgb, var(--vezt) 10%, transparent); white-space: nowrap; }
 /* Pasta da sessão no topo: escolher, trocar, tirar. A troca pendente vale na próxima mensagem. */
 .pane-head .pill.pane-folder { flex: 0 1 auto; min-width: 0; max-width: 220px; font: calc(var(--k, 1) * 11px) var(--fm); color: var(--i2); border-color: transparent; background: transparent; padding: 2px 8px; border-radius: var(--r-md); }
 .pane-head .pill.pane-folder:hover:not(:disabled), .pane-head .pill.pane-folder.open { color: var(--ink); background: var(--g3); }

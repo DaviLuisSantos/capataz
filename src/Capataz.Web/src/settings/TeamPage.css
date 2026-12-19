@@ -1,7 +1,7 @@
 /* Team page: one grid row per step; below 860px it stacks and the reserve gets its own label. */
 .team-row {
   display: grid; align-items: center; gap: 8px 12px; min-width: 0;
-  grid-template-columns: 14px minmax(0, 1fr) 180px 96px 96px 28px;
+  grid-template-columns: 14px minmax(0, 1fr) 180px 96px minmax(0, 96px) 28px;
   padding: 10px 0; border-top: 1px solid var(--ln);
 }
 .team-head { padding: 6px 0; border-top: none; font-size: calc(var(--k, 1) * 11px); color: var(--i3); }
@@ -16,8 +16,8 @@
   background: var(--g0); color: var(--ink); border: 1px solid var(--fio); border-radius: var(--r-sm);
 }
 .team-select:disabled { opacity: 0.6; }
-.team-reserve { display: flex; gap: 4px; color: var(--i2); font-size: calc(var(--k, 1) * 13px); white-space: nowrap; min-width: 0; }
-.team-reserve-label { display: none; }
+.team-reserve { overflow: hidden; text-overflow: ellipsis; color: var(--i2); font-size: calc(var(--k, 1) * 13px); white-space: nowrap; min-width: 0; }
+.team-reserve-label { display: none; margin-right: 4px; }
 .team-muted { color: var(--i3); }
 .team-open { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; }
 .team-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }

@@ -13,6 +13,9 @@ import {
   setPaneOptions, setPaneTurn, setPaneWorker, setSessionFolder, steerJob, syncJobBase, threadOfKey, threads, toggleMaximize, unread, CMDS, NEEDS_FOLDER,
   attachmentsProblem, getAttachments, setAttachments,
 } from './store';
+import { basicHash } from './settings/route';
+import { PROVIDERS, liveFields, pendingAwareGet, providerInUse, providerStatus } from './settings/providers';
+import { caps, load as loadConfig, pending, readPath, view } from './settings/state';
 import { modeAfterSend, toTurnMode } from './modes';
 import {
   workspaces,
@@ -493,18 +496,20 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
         {path && info && !info.isRepo && !chat && <p class="t-warn">A pasta {info.name} não é um repositório git.</p>}
         <p class="muted">{chat
           ? 'Converse com o projeto: as instruções, o conhecimento e os MCPs acima entram em cada resposta. Escolha uma pasta no topo se quiser falar do código.'
-          : 'Escreva o pedido e aperte Enter; os workers fazem o trabalho em branches separadas.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+          : 'Escreva o pedido e aperte Enter; os executores trabalham em cópias separadas; nada muda na sua pasta até você integrar.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
       </div>
     );
   }
+
+  // Nothing was ever asked here: walk through the whole path once.
+  if (jobsLoaded.value && threads.value.length === 0) return <Welcome k={k} />;
 
   if (!path) {
     return (
       <div class="empty" style={{ margin: 'auto' }}>
         <h1>No que você está pensando?</h1>
-        <p>Esta sessão não usa nenhuma pasta. Escolha uma se quiser falar do código dela ou pedir alterações.</p>
         <p><button type="button" class="btn btn-sm" onClick={pickFolder}><Icon name="folder" size={12} /> Escolher pasta</button></p>
-        <p class="muted">Digite <code>/</code> para ver os comandos: /novo, /separar, /cancelar, /corrigir. {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+        <p class="muted">Sem pasta, a sessão é só conversa. Digite <code>/</code> para ver os comandos.</p>
       </div>
     );
   }
@@ -512,7 +517,7 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
   return (
     <div class="empty" style={{ margin: 'auto' }}>
       <h1>O que vamos fazer em {info?.name ?? baseName(path)}?</h1>
-      <div class="empty-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', margin: '0 0 14px' }}>
+      <div class="empty-chips">
         <button type="button" class={`btn btn-sm${turn === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={turn === 'plan-only'}
           onClick={() => setPaneTurn(k, 'plan-only')}>/planejar</button>
         <button type="button" class={`btn btn-sm${turn === 'talk' ? ' btn-primary' : ''}`} aria-pressed={turn === 'talk'}
@@ -524,15 +529,60 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
         <p><button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>Configurar comando de teste</button></p>
       )}
       {info && !info.isRepo && <p class="t-warn">A pasta {info.name} não é um repositório git.</p>}
-      {(!info || info.isRepo) && (
-        <>
-          <p>Projeto <b>{info?.name ?? baseName(path)}</b>. Escreva o pedido e aperte Enter; os workers fazem o trabalho em branches separadas.</p>
-          <p>Depois de entregue, escreva na mesma sessão para continuar de onde ela parou.</p>
-        </>
-      )}
-      <p>Digite <code>/</code> para ver os comandos: /planejar, /executar, /sem-plano, /pergunta, /diff, /merge, /descartar, /retomar, /cancelar, /novo.</p>
-      <p class="muted">{turn === 'plan-only' ? 'O lead monta um plano e aguarda sua aprovação antes de executar.' : turn === 'plan' ? 'O lead monta um plano e já executa.' : turn === 'direct' ? 'Execução direta, sem plano (mais barato).' : turn === 'talk' ? 'Nada será alterado. Para liberar mudanças, troque o modo quando quiser.' : turn === 'change' ? 'O pedido altera arquivos; o Capataz decide se há plano.' : 'O Capataz decide o modo, o executor e se há plano.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+      <p class="muted">{turn === 'plan-only' ? 'O Capataz monta um plano e aguarda sua aprovação antes de executar.' : turn === 'plan' ? 'O Capataz monta um plano e já executa.' : turn === 'direct' ? 'Execução direta, sem plano (mais barato).' : turn === 'talk' ? 'Nada será alterado. Para liberar mudanças, troque o modo quando quiser.' : 'Escreva o pedido e aperte Enter; os executores trabalham em cópias separadas; nada muda na sua pasta até você integrar.'}</p>
     </div>
   );
 }
 
+const EXAMPLE_REQUEST = 'Valide o campo de e-mail do cadastro e escreva um teste para os casos inválidos.';
+
+/** The first opening, before any session exists: the three steps, with a warning first when no provider can answer. */
+function Welcome({ k }: { k: string }) {
+  const path = sessionFolder(k) ?? undefined;
+  const info = projectInfo(path);
+  // The settings screen may not have been opened yet: read what it would, to know whether someone can do the work.
+  useEffect(() => { if (!view.value || !caps.value) void loadConfig(); }, []);
+  const get = pendingAwareGet(readPath, pending.value);
+  const fields = liveFields(view.value?.fields ?? [], pending.value);
+  // Without both reads nothing can be asserted, so no warning.
+  const noProvider = !!view.value && !!caps.value && !PROVIDERS.some((p) =>
+    providerInUse(p.id, get, fields) && providerStatus(p.id, get, caps.value, fields).tone === 'ok');
+  const useExample = () => {
+    // Fills the message, never sends; what was already written stays.
+    const cur = getDraftText(k).replace(/\s+$/, '');
+    setDraftText(k, cur ? `${cur}\n\n${EXAMPLE_REQUEST}` : EXAMPLE_REQUEST);
+    document.getElementById(`ta-${k}`)?.focus();
+  };
+
+  return (
+    <div class="empty welcome">
+      <h1>Seu primeiro pedido em três passos</h1>
+      {noProvider && (
+        <div class="welcome-warn" role="status">
+          <span>Nenhum provedor está pronto. Sem um, o pedido não roda.</span>
+          <button type="button" class="btn btn-sm" onClick={() => { location.hash = basicHash('provedores'); }}>Configurar provedores</button>
+        </div>
+      )}
+      <ol class="welcome-steps">
+        <li>
+          <h2>Escolha a pasta do projeto</h2>
+          <p>{path ? <>Escolhida: <b>{info?.name ?? baseName(path)}</b>.</> : 'Sem pasta, a sessão é só conversa.'}</p>
+          {info && !info.isRepo && <p class="t-warn">A pasta {info.name} não é um repositório git.</p>}
+          <p>
+            <button type="button" class="btn btn-sm" onClick={() => openPicker((p) => setSessionFolder(k, p))}><Icon name="folder" size={12} /> {path ? 'Trocar pasta' : 'Escolher pasta'}</button>
+            {path && info?.isRepo && !info.testCommand && <> <button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>Configurar comando de teste</button></>}
+          </p>
+        </li>
+        <li>
+          <h2>Escreva o pedido</h2>
+          <p>Diga o que quer no campo abaixo e aperte Enter. Para começar, clique no exemplo:</p>
+          <button type="button" class="welcome-example" onClick={useExample}>{EXAMPLE_REQUEST}</button>
+        </li>
+        <li>
+          <h2>Confira e integre</h2>
+          <p>Veja o que mudou e faça o merge. Os executores trabalham em cópias separadas; nada muda na sua pasta até você integrar.</p>
+        </li>
+      </ol>
+    </div>
+  );
+}

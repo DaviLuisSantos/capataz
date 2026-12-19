@@ -6,7 +6,7 @@ import { Icon } from '../ui';
 import { isModified } from './logic';
 import { SETTINGS_CATEGORIES, metaFor } from './meta';
 import { basicHash, basicPage, settingsCategory, settingsHash, settingsMode, switchMode } from './route';
-import { fieldAt, filterMode, items, pending, pendingCount, query } from './state';
+import { fieldAt, filterMode, items, pending, pendingCount, query, view } from './state';
 import type { BasicPageId, FilterMode, SettingsCategoryId, SettingsMode } from './types';
 import './SettingsNav.css';
 
@@ -129,12 +129,12 @@ export function SettingsNav(p: { onBack: () => void }): JSX.Element {
           <button type="button" class="set-nav-item" aria-pressed={mode === 'modified'}
             onClick={() => toggle('modified')}>
             <Icon name="pencil" />
-            <span class="set-nav-label">Alteradas ({modifiedCount})</span>
+            <span class="set-nav-label">Alteradas{view.value ? ` (${modifiedCount})` : ''}</span>
           </button>
           <button type="button" class="set-nav-item" aria-pressed={mode === 'pending'}
             onClick={() => toggle('pending')}>
             <Icon name="clock" />
-            <span class="set-nav-label">Pendentes ({pendingCount.value})</span>
+            <span class="set-nav-label">Pendentes{view.value ? ` (${pendingCount.value})` : ''}</span>
           </button>
         </div>}
       </div>

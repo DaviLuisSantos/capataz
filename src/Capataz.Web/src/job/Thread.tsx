@@ -2,6 +2,7 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { workerFull, workerShort } from '../fmt';
+import { SUB_STATE_LABEL } from '../labels';
 import type { ThreadRow } from '../threadRows';
 import type { JobState, PlanChoice, SubtaskState, Tone } from '../types';
 import { ReviewFindings } from './Cards';
@@ -16,7 +17,7 @@ const FINAL_NOTICES = new Set([
 export const threadVisible = (r: ThreadRow) => !(r.kind === 'notice' && FINAL_NOTICES.has(r.id));
 
 const TONE_WORD: Record<Tone, string> = {
-  ok: 'concluído', bad: 'falhou', run: 'em andamento', warn: 'aviso', info: '', muted: '',
+  ok: SUB_STATE_LABEL.succeeded, bad: SUB_STATE_LABEL.failed, run: SUB_STATE_LABEL.running, warn: 'aviso', info: '', muted: '',
 };
 
 const GLYPH = {

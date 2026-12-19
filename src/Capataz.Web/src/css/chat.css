@@ -4,7 +4,7 @@
 .assistant-turn[aria-label='Resposta em andamento'] .assistant-head { flex-wrap: wrap; row-gap: 4px; }
 .assistant-turn[aria-label='Resposta em andamento'] .assistant-head .btn { flex: none; }
 .assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap { gap: 4px; margin-top: -2px; }
-.assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .activity-bar .link-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; align-self: flex-start; padding: 2px 9px; border: 1px solid var(--ln); border-radius: 999px; background: var(--g0); color: var(--i3); font-size: calc(var(--k, 1) * 11.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .activity-bar .link-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; align-self: flex-start; padding: 2px 9px; border: 1px solid var(--ln); border-radius: var(--r-pill); background: var(--g0); color: var(--i3); font-size: calc(var(--k, 1) * 11.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .activity-bar .link-btn:hover { color: var(--i2); border-color: var(--fio); text-decoration: none; }
 .assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .activity-bar .link-btn[aria-expanded='true'] { color: var(--i2); border-color: var(--fio); background: var(--g0); }
 .assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .timeline { margin-top: 4px; }

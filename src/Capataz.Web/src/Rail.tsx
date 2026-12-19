@@ -1,4 +1,6 @@
+import { yourTurn } from './attention';
 import { plural } from './fmt';
+import { yourTurnText } from './labels';
 import { QuotaRings } from './Quotas';
 import { groupSessions } from './sessionList';
 import { setListMode } from './shell';
@@ -34,9 +36,8 @@ const openStateList = () => {
 /** The 56px strip that stands in for the session list while it is collapsed. Hidden on narrow screens. */
 export function Rail() {
   const groups = groupSessions(threads.value, threadMetaMap.value, attentionMap.value, { live: liveSummary });
-  const count = (id: string) => groups.find((g) => g.id === id)?.items.length ?? 0;
-  const turn = count('turn');
-  const running = count('running');
+  const turn = yourTurn(threads.value, threadMetaMap.value, attentionMap.value).total;
+  const running = groups.find((g) => g.id === 'running')?.items.length ?? 0;
   const h = health.value;
   const healthText = h === 'down' ? 'Servidor fora do ar' : h ? 'Servidor no ar' : 'Verificando o servidor';
   const link = (on: boolean) => `rail-btn${on ? ' on' : ''}`;
@@ -54,8 +55,8 @@ export function Rail() {
       </button>
       {(turn > 0 || running > 0) && <hr />}
       {turn > 0 && (
-        <button type="button" class="rail-btn rail-count turn" title={`Sua vez: ${plural(turn, 'sessão', 'sessões')}`}
-          aria-label={`Sua vez: ${plural(turn, 'sessão', 'sessões')}. Abrir a lista`} onClick={openStateList}>
+        <button type="button" class="rail-btn rail-count turn" title={yourTurnText(turn)}
+          aria-label={`${yourTurnText(turn)}. Abrir a lista`} onClick={openStateList}>
           <Icon name="move" size={14} /><span aria-hidden="true">{turn}</span>
         </button>
       )}

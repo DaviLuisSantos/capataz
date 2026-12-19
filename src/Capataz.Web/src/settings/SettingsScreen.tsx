@@ -261,7 +261,7 @@ export function SettingsScreen(): JSX.Element {
   }
 
   return (
-    <main class="set-shell" aria-label="Configurações">
+    <div role="region" class="set-shell" aria-label="Configurações">
       <SettingsNav onBack={closeSettings} />
       <div ref={scroller} class="set-main">
         <div class={`set-page${mode === 'basic' && browsing && page === 'equipe' ? ' wide' : ''}`}>
@@ -270,6 +270,6 @@ export function SettingsScreen(): JSX.Element {
         </div>
         <SaveBar />
       </div>
-    </main>
+    </div>
   );
 }

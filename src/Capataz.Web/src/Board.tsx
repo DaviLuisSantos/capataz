@@ -1,18 +1,21 @@
 import { useState } from 'preact/hooks';
 import { mergeText, statusOf } from './derive';
 import { baseName, clip, dur, norm, plural, usd4, whenShort, workerShort } from './fmt';
+import { ATTENTION_LABEL } from './labels';
+import { serverText } from './serverText';
 import {
   addToGrid, announce, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, executePlan, jobData, liveSummary,
   mergeJob, openDiff, openSession, projectList, resumeJob, syncJobBase, threads,
 } from './store';
 import type { AttentionKind, Thread, Tone } from './types';
 import { Dot, Elapsed, Icon } from './ui';
+import { threadMetaMap } from './workspaces';
 
 const COLS: { kind: AttentionKind; title: string; tone: Tone; empty: string }[] = [
-  { kind: 'running', title: 'Rodando', tone: 'run', empty: 'Nenhuma execução em andamento.' },
-  { kind: 'needs_attention', title: 'Precisa de você', tone: 'warn', empty: 'Nenhuma pendência ou falha.' },
-  { kind: 'ready_merge', title: 'Pronto p/ merge', tone: 'ok', empty: 'Nenhuma branch aguardando merge.' },
-  { kind: 'idle', title: 'Concluídas recentes', tone: 'muted', empty: 'Nenhuma sessão concluída.' },
+  { kind: 'running', title: ATTENTION_LABEL.running, tone: 'run', empty: 'Nenhuma execução em andamento.' },
+  { kind: 'needs_attention', title: ATTENTION_LABEL.needs_attention, tone: 'warn', empty: 'Nenhuma pendência ou falha.' },
+  { kind: 'ready_merge', title: ATTENTION_LABEL.ready_merge, tone: 'ok', empty: 'Nenhuma branch aguardando merge.' },
+  { kind: 'idle', title: ATTENTION_LABEL.idle, tone: 'muted', empty: 'Nenhuma sessão concluída.' },
 ];
 
 function BoardCard({ t, kind }: { t: Thread; kind: AttentionKind }) {
@@ -22,6 +25,8 @@ function BoardCard({ t, kind }: { t: Thread; kind: AttentionKind }) {
   const interrupted = last.status === 'failed' && /^interrupted/.test(last.reason || '');
   const costAll = t.jobs.reduce((a, s) => a + (liveSummary(s).estimatedCostUsd || 0), 0);
   const worker = last.decision?.worker ? workerShort(last.decision.worker) : null;
+  const failure = last.status === 'failed' && last.reason ? serverText(last.reason) : null;
+  const partial = last.partial ? serverText(last.partial) : null;
   // A failed action stays on the card instead of vanishing.
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -69,11 +74,17 @@ function BoardCard({ t, kind }: { t: Thread; kind: AttentionKind }) {
       <div class="card-meta mono">
         {[worker, t.jobs.length > 1 ? plural(t.jobs.length, 'turno', 'turnos') : null, costAll > 0 ? usd4(costAll) : null, last.isTerminal && last.durationMs > 0 ? dur(last.durationMs) : null, whenShort(last.createdAt)].filter(Boolean).join(' · ')}
       </div>
-      {last.reason && last.status === 'failed' && (
-        <div class="card-meta t-bad">{clip(last.reason, 90)}</div>
+      {failure && (
+        <>
+          <div class="card-meta t-bad">{clip(failure.text, 90)}</div>
+          {failure.next && <div class="card-meta">{failure.next}</div>}
+        </>
       )}
-      {last.partial && (
-        <div class="card-meta t-warn">Falta: {clip(last.partial, 80)}</div>
+      {partial && (
+        <>
+          <div class="card-meta t-warn">Falta: {clip(partial.text, 80)}</div>
+          {partial.next && partial.next !== failure?.next && <div class="card-meta">{partial.next}</div>}
+        </>
       )}
       {err && <div class="card-meta t-bad" role="alert">{clip(err, 160)}</div>}
       <div class="row-btns">
@@ -115,6 +126,7 @@ export function Board() {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
 
   const filtered = threads.value.filter((t) => {
+    if (threadMetaMap.value[t.rootId]?.archived) return false;
     if (projFilter && norm(t.last.repoPath) !== projFilter) return false;
     if (!words.length) return true;
     const hay = `${t.jobs.map((j) => j.prompt).join(' ')} ${baseName(t.last.repoPath)}`.toLowerCase();
@@ -122,7 +134,7 @@ export function Board() {
   });
 
   return (
-    <main class="board" aria-label="Quadro de sessões">
+    <section class="board" aria-label="Quadro de sessões">
       <div class="board-inner">
         <div class="board-head">
           <h1>Quadro de sessões</h1>
@@ -160,6 +172,6 @@ export function Board() {
           })}
         </div>
       </div>
-    </main>
+    </section>
   );
 }

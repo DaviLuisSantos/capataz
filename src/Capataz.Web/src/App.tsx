@@ -35,7 +35,7 @@ const tracksOf = (weights: number[]) => weights.map((w) => `minmax(0,${w}fr)`).j
 const clampShare = (v: number) => Math.min(0.85, Math.max(0.15, v));
 
 export function App() {
-  const panesRef = useRef<HTMLElement>(null);
+  const panesRef = useRef<HTMLDivElement>(null);
 
   // A layout effect, so `window.capataz` already exists when the desktop app sees the page loaded.
   useLayoutEffect(() => installDesktop(start()), []);
@@ -265,11 +265,13 @@ export function App() {
             </button>
           </div>
         )}
+        {/* The app's only main landmark. It repeats the column of .main, so each screen is laid out as a direct child. */}
+        <main style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
         {/* Hidden, not removed: what was typed in a pane survives a visit to the statistics or board. */}
-        <main ref={panesRef}
+        <div ref={panesRef}
           class={`panes n${panes.value.length} mode-${mode}${hasMax ? ' has-max' : ''}`}
           style={panesStyle as any}
-          aria-label="Sessões" hidden={statsOpen.value || boardOpen.value || settingsOpen.value || projectsOpen.value || workspaceHubId.value !== null}>
+          role="region" aria-label="Sessões" hidden={statsOpen.value || boardOpen.value || settingsOpen.value || projectsOpen.value || workspaceHubId.value !== null}>
           {panes.value.map((k) => <Pane key={k} k={k} />)}
           {hasSplit && (
             <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar painéis"
@@ -298,12 +300,13 @@ export function App() {
               onPointerDown={(e) => startPairResize(e, 'y', i * gridColsCount, (i + 1) * gridColsCount, gridRowWeights, i, setGridRows, () => resetSplitRatios('gridRows'))}
               onDblClick={() => resetSplitRatios('gridRows')} />
           ))}
-        </main>
+        </div>
         {workspaceHubId.value && <WorkspaceHub id={workspaceHubId.value} />}
         {projectsOpen.value && workspaceHubId.value === null && <ProjectsPage />}
         {boardOpen.value && <Board />}
         {statsOpen.value && <Stats />}
         {settingsOpen.value && <SettingsScreen />}
+        </main>
       </div>
       <WorkspaceCreateModal />
       <ProjectPicker />

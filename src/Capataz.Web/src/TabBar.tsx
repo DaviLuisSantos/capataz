@@ -1,6 +1,7 @@
 ﻿import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { statusOf } from './derive';
 import { baseName, clip, dec2, norm, plural, unique, usd2 } from './fmt';
+import { ATTENTION_LABEL } from './labels';
 import { SpinIcon } from './Rail';
 import { toggleZen } from './shell';
 import {
@@ -24,7 +25,7 @@ function TabState({ tone, turn, text }: { tone: Tone; turn: boolean; text: strin
     : tone === 'ok' ? <Icon name="check" size={14} />
     : tone === 'warn' ? <Icon name="alert" size={14} />
     : <Dot tone={tone} />;
-  const label = turn ? `Sua vez${text ? `: ${text}` : ''}` : text;
+  const label = turn ? `${ATTENTION_LABEL.needs_attention}${text ? `: ${text}` : ''}` : text;
   return (
     <span class={`tab-state ${turn ? 'turn' : `s-${tone}`}`} title={label || undefined}>
       {icon}
@@ -33,7 +34,7 @@ function TabState({ tone, turn, text }: { tone: Tone; turn: boolean; text: strin
   );
 }
 
-function Tab({ k, showProj }: { k: string; showProj: boolean }) {
+function Tab({ k, showProj, tabStop, onTabFocus }: { k: string; showProj: boolean; tabStop: boolean; onTabFocus: () => void }) {
   const draft = isDraft(k) ? drafts.value[k] : null;
   const thread = threadOfKey(k);
   const screenOpen = statsOpen.value || boardOpen.value || projectsOpen.value;
@@ -76,17 +77,19 @@ function Tab({ k, showProj }: { k: string; showProj: boolean }) {
   return (
     <div class={`tab${on ? ' on' : ''}${visible ? ' vis' : ''}${unreadTone && !on ? ' unread' : ''}`} role="presentation"
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeTab(k); } }}>
-      <button type="button" class="tab-main" title={thread?.jobs[0].prompt ?? label} aria-current={on ? 'true' : undefined}
+      <button type="button" class="tab-main" role="tab" aria-selected={on} tabIndex={tabStop ? 0 : -1} aria-keyshortcuts="Delete"
+        title={thread?.jobs[0].prompt ?? label} onFocus={onTabFocus}
         onClick={(e) => openSession(k, e.shiftKey || e.ctrlKey || e.metaKey)}>
         <TabState tone={unreadTone && !on ? unreadTone : tone} turn={turn} text={stateText} />
         {proj && <span class="tab-proj">{proj}</span>}
         <span class="tab-label">{label}</span>
       </button>
+      {/* Pointer shortcuts, out of the tablist for assistive tech; on the keyboard: Shift+Enter and Delete on the tab. */}
       {!visible && panes.value.length < MAX_PANES && (
-        <button type="button" class="tab-act" title="Adicionar ao grid" aria-label={`Adicionar ${label} ao grid`}
+        <button type="button" class="tab-act" title="Adicionar ao grid (Shift+Enter)" tabIndex={-1} aria-hidden="true"
           onClick={() => addToGrid(k)}><Icon name="split" size={13} /></button>
       )}
-      <button type="button" class="tab-act" title="Fechar a aba" aria-label={`Fechar ${label}`}
+      <button type="button" class="tab-act" title="Fechar a aba (Delete)" tabIndex={-1} aria-hidden="true"
         onClick={() => closeTab(k)}><Icon name="close" size={13} /></button>
     </div>
   );
@@ -258,6 +261,27 @@ export function TabBar() {
   const showProj = repos.length > 1;
   const curMode = layoutMode.value;
 
+  // Roving tabindex: the tab holding the focus, else the selected one, is the single Tab stop.
+  const [cursor, setCursor] = useState<string | null>(null);
+  const tabStop = [cursor, focused.value].find((k) => !!k && tabs.value.includes(k)) ?? tabs.value[0];
+
+  const onTabKey = (e: KeyboardEvent) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const els = Array.from((e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role="tab"]'));
+    const i = els.indexOf(e.target as HTMLElement);
+    if (i < 0) return;
+    const n = els.length;
+    if (e.key === 'ArrowRight') els[(i + 1) % n].focus();
+    else if (e.key === 'ArrowLeft') els[(i + n - 1) % n].focus();
+    else if (e.key === 'Home') els[0].focus();
+    else if (e.key === 'End') els[n - 1].focus();
+    else if (e.key === 'Delete') {
+      (els[i + 1] ?? els[i - 1])?.focus();
+      closeTab(tabs.value[i]);
+    } else return;
+    e.preventDefault();
+  };
+
   return (
     <div class="tabbar">
       <button type="button" class="menu-btn" aria-label="Abrir os projetos" onClick={() => (sideOpen.value = !sideOpen.value)}>
@@ -268,12 +292,13 @@ export function TabBar() {
         onClick={toggleSidebar}>
         <Icon name="panelLeft" size={16} />
       </button>
-      <div class="tabs" role="tablist" aria-label="Sessões abertas">
-        {tabs.value.map((k) => <Tab key={k} k={k} showProj={showProj} />)}
-        <button type="button" class="tab-new" title="Nova sessão (Alt+N)" aria-label="Nova sessão" onClick={() => newSession()}>
-          <Icon name="plus" size={14} />
-        </button>
+      <div class="tabs" role="tablist" aria-label="Sessões abertas" onKeyDown={onTabKey}
+        onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setCursor(null); }}>
+        {tabs.value.map((k) => <Tab key={k} k={k} showProj={showProj} tabStop={k === tabStop} onTabFocus={() => setCursor(k)} />)}
       </div>
+      <button type="button" class="tab-new" title="Nova sessão (Alt+N)" aria-label="Nova sessão" onClick={() => newSession()}>
+        <Icon name="plus" size={14} />
+      </button>
       <span class="tabbar-gap" />
       <button type="button" class="zen-toggle" title="Só a conversa (Ctrl+.)" aria-label="Só a conversa" onClick={toggleZen}>
         <Icon name="messageSquare" size={16} />

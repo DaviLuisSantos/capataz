@@ -1,16 +1,19 @@
 // Bottom of the session list: quotas, the screens as icons and the "Sistema" dot.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, sendJson } from '../api';
+import { yourTurn } from '../attention';
+import { yourTurnText } from '../labels';
 import { QuotaRings } from '../Quotas';
 import { listDetails, setListDetails } from '../shell';
 import { sideOpen } from '../Sidebar';
 import {
-  BOARD_HASH, PROJECTS_HASH, SETTINGS_HASH, STATS_HASH, attentionThreads, boardOpen, health, notifyEnabled, projectsOpen,
-  settingsOpen, statsOpen,
+  BOARD_HASH, PROJECTS_HASH, SETTINGS_HASH, STATS_HASH, attentionMap, boardOpen, health, notifyEnabled, projectsOpen,
+  settingsOpen, statsOpen, threads,
   themeIsLight, toggleLightDark, toggleNotify, updateAvailable,
 } from '../store';
 import type { HealthInfo } from '../types';
 import { Icon } from '../ui';
+import { threadMetaMap } from '../workspaces';
 
 const GB = 1073741824;
 const MB = 1048576;
@@ -159,8 +162,7 @@ function SystemButton() {
 }
 
 export function SidebarFooter() {
-  const att = attentionThreads.value;
-  const badge = att.needsAttention.length + att.readyMerge.length;
+  const badge = yourTurn(threads.value, threadMetaMap.value, attentionMap.value).total;
   const links = [
     { href: PROJECTS_HASH, icon: 'folder', label: 'Projetos', on: projectsOpen.value, badge: 0 },
     { href: BOARD_HASH, icon: 'board', label: 'Quadro', on: boardOpen.value, badge },
@@ -173,7 +175,7 @@ export function SidebarFooter() {
       <QuotaRings />
       <div class="side-screens">
         {links.map((l) => {
-          const label = l.badge > 0 ? `${l.label} (${l.badge} à sua espera)` : l.label;
+          const label = l.badge > 0 ? `${l.label} (${yourTurnText(l.badge)})` : l.label;
           return (
             <a key={l.label} class={`side-screen${l.on ? ' sel' : ''}`} href={l.href} title={label} aria-label={label}
               aria-current={l.on ? 'page' : undefined} onClick={() => (sideOpen.value = false)}>

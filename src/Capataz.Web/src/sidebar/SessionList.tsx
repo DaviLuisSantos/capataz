@@ -1,7 +1,7 @@
 // The session list by state: "Sua vez", "Rodando", "Fixadas" and "Recentes".
 import { groupSessions } from '../sessionList';
 import { foldedGroups, toggleGroup } from '../shell';
-import { attentionMap, liveSummary, threads } from '../store';
+import { attentionMap, jobsLoaded, liveSummary, threads } from '../store';
 import type { Thread } from '../types';
 import { Icon } from '../ui';
 import { threadDisplayTitle, threadMetaMap, threadWorkspaceId, workspaces } from '../workspaces';
@@ -64,7 +64,7 @@ export function SessionList({ words }: { words: string[] }) {
     <>
       <nav class="slist" aria-label="Sessões por estado">
         {groups.length === 0 && archived.length === 0 && (
-          <p class="side-empty">{searching ? 'Nenhuma sessão encontrada.' : 'Nenhuma sessão ainda.'}</p>
+          <p class="side-empty">{!jobsLoaded.value ? 'Carregando sessões…' : searching ? 'Nenhuma sessão encontrada.' : 'Nenhuma sessão ainda.'}</p>
         )}
         {groups.map((g) => (
           <Section key={g.id} id={g.id} title={g.title} items={g.items.map((e) => e.thread)} searching={searching} />

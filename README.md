@@ -5,6 +5,17 @@ it only reads the repository or changes it, which worker runs it and whether it 
 git worktrees, the backend verifies changes by running the tests in a **separate clean worktree**, and the result (an
 answer, or an integration branch and its diff) is returned through an HTTP API, a CLI, a Web UI and a Windows desktop app.
 
+It is for developers who already use coding agents and want to hand off a request and get back a verified change, on a
+branch of its own, ready to review and merge.
+
+![A Capataz session in the Web UI](docs/ui/prumo/Conversa.png)
+
+```powershell
+irm https://raw.githubusercontent.com/DaviLuisSantos/capataz/main/scripts/install.ps1 | iex   # install (Linux: see Install)
+capataz doctor                                                                                # check providers and git
+capataz run "add a --version flag"                                                            # run your first request
+```
+
 Use the agents you already have, alone or together:
 
 | Worker | Runs through |
@@ -146,6 +157,7 @@ The rest of this document moved to `docs/`, by subject:
 - [Orchestration details: cited issues, guard, desktop app, layout, race, isolation, duel](docs/orchestration.md)
 - [Antigravity, pools, provider order and OpenRouter / OpenCode](docs/orchestration-additions.md)
 - [Architecture](docs/architecture.md)
+- [Glossary (in Portuguese)](docs/glossario.md)
 
 
 ## Linux

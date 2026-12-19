@@ -5,7 +5,7 @@
 .tl-seg button { border: 0; background: none; border-radius: var(--r-sm); padding: 3px 10px; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
 .tl-seg button:hover { color: var(--ink); }
 .tl-seg button[aria-pressed='true'] { background: var(--ln); color: var(--ink); }
-.tl-filters button { border: 1px solid var(--ln); background: none; border-radius: 999px; padding: 2px 10px; font-size: calc(var(--k, 1) * 11px); color: var(--i3); }
+.tl-filters button { border: 1px solid var(--ln); background: none; border-radius: var(--r-pill); padding: 2px 10px; font-size: calc(var(--k, 1) * 11px); color: var(--i3); }
 .tl-filters button:hover { border-color: var(--fio); color: var(--ink); }
 .tl-filters button[aria-pressed='true'] { border-color: var(--run); color: var(--ink); }
 .tl-flag { font-size: calc(var(--k, 1) * 11px); color: var(--i3); font-style: italic; }
@@ -15,7 +15,7 @@
 .tl-wrap { position: relative; min-width: 0; }
 .tl-scroll { max-height: min(62vh, 620px); overflow-y: auto; overflow-x: hidden; border: 1px solid var(--ln); border-radius: var(--r-md); background: var(--g0); padding: 6px 8px; }
 .tl-scroll:focus-visible { outline-offset: -2px; }
-.tl-live { position: absolute; right: 14px; bottom: 10px; display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; font-size: calc(var(--k, 1) * 12px); border-radius: 999px; border: 1px solid var(--run); background: var(--g3); color: var(--ink); }
+.tl-live { position: absolute; right: 14px; bottom: 10px; display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; font-size: calc(var(--k, 1) * 12px); border-radius: var(--r-pill); border: 1px solid var(--run); background: var(--g3); color: var(--ink); }
 .tl-live:hover { background: var(--ln); }
 .tl-list, .tl-rows, .tl-sublist { list-style: none; margin: 0; padding: 0; }
 .tl-list { display: flex; flex-direction: column; gap: 4px; }

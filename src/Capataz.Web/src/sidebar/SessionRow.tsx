@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { getJson } from '../api';
 import { statusOf } from '../derive';
 import { baseName, whenShort, workerShort } from '../fmt';
+import { REASON_LABEL, SUB_STATE_LABEL } from '../labels';
 import { exportThread } from '../messageDocs';
 import { sessionReason } from '../sessionList';
 import { foldedGroups, toggleGroup } from '../shell';
@@ -80,15 +81,8 @@ function WorkerMark({ worker }: { worker: string }) {
   return <svg {...common}><circle cx="12" cy="12" r="7" /></svg>;
 }
 
-const SUB_STATUS: Record<SubtaskStatus, { text: string; cls: string }> = {
-  pending: { text: 'pendente', cls: 'idle' },
-  queued: { text: 'na fila', cls: 'idle' },
-  running: { text: 'rodando', cls: 'run' },
-  verifying: { text: 'verificando', cls: 'run' },
-  succeeded: { text: 'passou', cls: 'ok' },
-  failed: { text: 'falhou', cls: 'bad' },
-  skipped: { text: 'ignorada', cls: 'idle' },
-  cancelled: { text: 'cancelada', cls: 'idle' },
+const SUB_CLASS: Record<SubtaskStatus, string> = {
+  pending: 'idle', queued: 'idle', running: 'run', verifying: 'run', succeeded: 'ok', failed: 'bad', skipped: 'idle', cancelled: 'idle',
 };
 
 function subGlyph(status: SubtaskStatus) {
@@ -136,7 +130,7 @@ const open = (rootId: string, side: boolean) => {
   sideOpen.value = false;
 };
 
-/** Downloads the whole conversation as Markdown, reading every turn from the server (also the ones not on screen). */
+/** Downloads the whole session as Markdown, reading every turn from the server (also the ones not on screen). */
 export async function exportConversation(t: Thread): Promise<void> {
   try {
     const found = new Map<string, JobState>();
@@ -158,13 +152,13 @@ export async function exportConversation(t: Thread): Promise<void> {
     const url = URL.createObjectURL(new Blob([exportThread({ title, project, turns })], { type: 'text/markdown;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 60) || 'conversa'}.md`;
+    a.download = `${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 60) || 'sessao'}.md`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (e) {
-    announce(`Não foi possível exportar a conversa: ${(e as Error).message}`);
+    announce(`Não foi possível exportar a sessão: ${(e as Error).message}`);
   }
 }
 
@@ -271,7 +265,7 @@ function SessionMenu({ anchor, t, onClose }: { anchor: HTMLElement; t: Thread; o
     })),
     { key: 'remove', label: 'Remover do projeto', run: () => { void patchThreadMeta(t.rootId, { clearWorkspace: true }); } },
     { key: 'split', label: 'Separar sessão', run: () => { void split(); } },
-    { key: 'export', label: 'Exportar conversa (.md)', run: () => { void exportConversation(t); } },
+    { key: 'export', label: 'Exportar sessão (.md)', run: () => { void exportConversation(t); } },
     { key: 'archive', label: meta?.archived ? 'Desarquivar' : 'Arquivar', run: () => { void patchThreadMeta(t.rootId, { archived: !meta?.archived }); } },
   ];
 
@@ -353,7 +347,7 @@ export function SessionRow({ t }: { t: Thread }) {
               <span class="srow-title">{title}</span>
               {isUnread && <span class="srow-unread" title="Não lida"><span aria-hidden="true">●</span><span class="sr-only">não lida</span></span>}
               {meta?.pinned && <span class="srow-pin" title="Fixada"><Icon name="star" size={11} /><span class="sr-only">fixada</span></span>}
-              {reason && <span class="srow-reason">{reason}</span>}
+              {reason && <span class="srow-reason" title={REASON_LABEL[reason] ?? reason}>{reason}</span>}
             </span>
             <span class="srow-detail">{detail}</span>
             {!reason && <span class="sr-only">, {st.text}</span>}
@@ -386,14 +380,15 @@ export function SessionRow({ t }: { t: Thread }) {
       {subOpen && subtasks.length > 0 && (
         <ul class="srow-subs" aria-label={`Subtarefas de ${title}`}>
           {subtasks.map((s) => {
-            const info = SUB_STATUS[s.status] ?? SUB_STATUS.pending;
+            const text = SUB_STATE_LABEL[s.status] ?? SUB_STATE_LABEL.pending;
+            const tone = SUB_CLASS[s.status] ?? SUB_CLASS.pending;
             return (
               <li key={s.id}>
-                <button type="button" class="srow-sub" title={`${s.id} ${s.title}\n${workerShort(s.worker)} · ${info.text}`}
+                <button type="button" class="srow-sub" title={`${s.id} ${s.title}\n${workerShort(s.worker)} · ${text}`}
                   onClick={(e) => open(t.rootId, e.shiftKey || e.ctrlKey || e.metaKey)}>
                   <span class="srow-sub-worker"><WorkerMark worker={s.worker} /><span class="sr-only">{workerShort(s.worker)}</span></span>
                   <span class="srow-sub-title">{s.id} {s.title}</span>
-                  <span class={`srow-glyph ${info.cls}`}>{subGlyph(s.status)}<span class="sr-only">{info.text}</span></span>
+                  <span class={`srow-glyph ${tone}`}>{subGlyph(s.status)}<span class="sr-only">{text}</span></span>
                 </button>
               </li>
             );

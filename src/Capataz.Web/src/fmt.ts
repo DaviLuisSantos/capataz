@@ -4,8 +4,13 @@ const nf2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFr
 const nf4 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
 const nf1 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-export const usd2 = (n: number | null | undefined) => 'US$ ' + nf2.format(Number(n) || 0);
-export const usd4 = (n: number | null | undefined) => 'US$ ' + nf4.format(Number(n) || 0);
+/** 2 places; 4 only for an amount below one cent, which 2 would show as zero. */
+export const usd = (n: number | null | undefined) => {
+  const v = Number(n) || 0;
+  return 'US$ ' + (v !== 0 && Math.abs(v) < 0.01 ? nf4 : nf2).format(v);
+};
+export const usd2 = usd;
+export const usd4 = usd;
 export const dec2 = (n: number) => nf2.format(n);
 
 const two = (n: number) => (n < 10 ? '0' : '') + n;
@@ -75,7 +80,7 @@ const ROUTE_REASONS: Record<string, string> = {
   advisor: 'assessor',
   rules: 'regras',
   request: 'escolha manual',
-  worker_fallback: 'failover de worker',
+  worker_fallback: 'failover de executor',
   budget_swap: 'troca por orçamento',
   quota: 'cota',
   quota_swap: 'troca por cota',

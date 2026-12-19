@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { getJson } from './api';
+import { downloadText } from './download';
 import { dec2, dur, providerLabel, usd2, usd4, whenLong, workerFull } from './fmt';
+import { ROLE_LABEL } from './labels';
 import { monthTitle } from './quotaHistory';
 import { hasNormal, QuotaCards } from './Quotas';
+import { monthSummary } from './statsSummary';
 import { budget, openSession,refreshHeader, loadExtra, threadOfJob } from './store';
 import type { AdvisorReport, StatsReport, Totals } from './types';
 import { Chip } from './ui';
@@ -16,6 +19,13 @@ const tokensOf = (t: Totals) => t.inputTokens + t.outputTokens;
 
 /** The period is a UTC month, as on the server. */
 const currentMonth = () => new Date().toISOString().slice(0, 7);
+
+function shiftMonth(month: string, by: number): string {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1 + by, 1)).toISOString().slice(0, 7);
+}
+
+const NO_DATA = 'Sem dados no período. Escolha outro mês ou faça um pedido.';
 
 function periodQuery(month: string): string {
   const [y, m] = month.split('-').map(Number);
@@ -70,7 +80,7 @@ interface Row { key: string; name: string; totals: Totals; jobs?: number }
 
 /** One line per role, worker or day; the bar compares tokens against the largest line. */
 function TotalsTable({ first, rows, withJobs = false }: { first: string; rows: Row[]; withJobs?: boolean }) {
-  if (rows.length === 0) return <p class="muted">Sem dados no período.</p>;
+  if (rows.length === 0) return <p class="muted">{NO_DATA}</p>;
   const max = Math.max(...rows.map((r) => tokensOf(r.totals)));
   const head = [first, ...(withJobs ? ['Pedidos'] : []), 'Chamadas', 'Tokens', 'Cache lido', 'Cache escrito', 'Sem uso', 'Dinheiro', 'Assinatura', 'Duração'];
   return (
@@ -151,7 +161,7 @@ function Report({ r }: { r: StatsReport }) {
     <>
       <div class="tiles">
         <Tile label="Pedidos" value={num(r.jobs)}>{`${num(r.approved)} aprovados`}</Tile>
-        <Tile label="Aprovação" value={r.jobs ? pct(r.approvalRate) : '—'} />
+        <Tile label="Aprovação" value={r.jobs ? pct(r.approvalRate) : '—'}>pedidos entregues sem precisar de correção sua</Tile>
         <Tile label="Dinheiro" value={usd2(t.cost.moneyUsd)}>Cobrado por uso</Tile>
         <Tile label="Equivalente de assinatura" value={usd2(t.cost.subscriptionEquivalentUsd)}>Estimativa, não é cobrado</Tile>
         <Tile label="Chamadas" value={num(t.calls)}>
@@ -166,15 +176,15 @@ function Report({ r }: { r: StatsReport }) {
       <section>
         <h2>Por papel</h2>
         <TotalsTable first="Papel" rows={[
-          { key: 'lead', name: 'Lead', totals: r.byRole.lead },
-          { key: 'workers', name: 'Workers', totals: r.byRole.workers },
-          { key: 'escalation', name: 'Escalonamento', totals: r.byRole.escalation },
+          { key: 'lead', name: ROLE_LABEL.lead, totals: r.byRole.lead },
+          { key: 'workers', name: ROLE_LABEL.workers, totals: r.byRole.workers },
+          { key: 'escalation', name: ROLE_LABEL.escalation, totals: r.byRole.escalation },
         ]} />
       </section>
 
       <section>
-        <h2>Por worker</h2>
-        <TotalsTable first="Worker" rows={r.byWorker.map((w) => ({
+        <h2>Por executor</h2>
+        <TotalsTable first="Executor" rows={r.byWorker.map((w) => ({
           key: `${w.worker}:${w.paid}`, name: `${workerFull(w.worker)} · ${w.paid ? 'pago' : 'assinatura'}`, totals: w.totals,
         }))} />
       </section>
@@ -195,14 +205,14 @@ function Report({ r }: { r: StatsReport }) {
 
       <div class="stats-cols">
         <section>
-          <h2>Lead</h2>
+          <h2>{ROLE_LABEL.lead}</h2>
           {r.lead ? (
             <>
               <p>{`Planos: ${num(r.lead.plans)} · turnos: ${num(r.lead.turns)} · planos do Codex: ${num(r.lead.codexPlans)}`}</p>
               <p class="muted">{`Cache lido ${num(r.lead.cacheReadTokens)} · escrito ${num(r.lead.cacheWriteTokens)}`}</p>
               <Counts first="Modelo (planos)" counts={r.lead.plansByModel} />
             </>
-          ) : <p class="muted">Sem dados no período.</p>}
+          ) : <p class="muted">{NO_DATA}</p>}
         </section>
         <section>
           <h2>Rotas</h2>
@@ -211,7 +221,7 @@ function Report({ r }: { r: StatsReport }) {
               <p>{`Chamadas com rota: ${num(r.routes.calls)} · fora do planejado: ${num(r.routes.diverged)}`}</p>
               <Counts first="Motivo" counts={r.routes.byReason} />
             </>
-          ) : <p class="muted">Sem dados no período.</p>}
+          ) : <p class="muted">{NO_DATA}</p>}
         </section>
       </div>
     </>
@@ -340,11 +350,17 @@ export function Stats() {
     document.getElementById(`stats-tab-${next}`)?.focus();
   };
 
+  const exportMonth = () => {
+    // With the year always: the file is read outside this screen.
+    if (stats.data) downloadText(`capataz-${month}.md`, monthSummary(stats.data, monthTitle(month, '')));
+  };
+
   return (
-    <main class="stats" aria-label="Estatísticas">
+    <section class="stats" aria-label="Estatísticas">
       <div class="stats-inner">
         <div class="stats-head">
           <h1>Estatísticas</h1>
+          <button type="button" class="btn" disabled={!stats.data} onClick={exportMonth}>Exportar resumo (.md)</button>
           <button type="button" class="btn" onClick={() => setVersion(version + 1)}>Atualizar</button>
         </div>
 
@@ -363,8 +379,11 @@ export function Stats() {
 
         <div class="stats-panel" role="tabpanel" id="stats-panel-month" aria-labelledby="stats-tab-month" hidden={tab !== 'month'}>
           <div class="stats-head">
-            <input type="month" class="field" aria-label="Mês (UTC)" value={month} max={currentMonth()}
-              onChange={(e) => { if (/^\d{4}-\d{2}$/.test(e.currentTarget.value)) setMonth(e.currentTarget.value); }} />
+            <button type="button" class="btn" aria-label="Mês anterior" title="Mês anterior"
+              onClick={() => setMonth(shiftMonth(month, -1))}>‹</button>
+            <span aria-live="polite" title="Mês em UTC">{monthTitle(month, currentMonth())}</span>
+            <button type="button" class="btn" aria-label="Próximo mês" title="Próximo mês" disabled={month >= currentMonth()}
+              onClick={() => setMonth(shiftMonth(month, 1))}>›</button>
           </div>
 
           {stats.error ? <p class="warn-band" role="alert">Não consegui ler as estatísticas: {stats.error}</p>
@@ -377,6 +396,6 @@ export function Stats() {
           </section>
         </div>
       </div>
-    </main>
+    </section>
   );
 }

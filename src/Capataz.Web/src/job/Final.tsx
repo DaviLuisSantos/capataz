@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { canContinue, mergeText } from '../derive';
 import { dur, plural, stepLimited, unique, usd4 } from '../fmt';
+import { serverText } from '../serverText';
 import { announce, isDiscarded, isMerged, projectInfo, setProjectAutoMerge } from '../store';
 import { needsYou } from '../threadRows';
 import type { JobBaseSyncResult, JobState, MergeResponse, Tone } from '../types';
@@ -64,6 +65,9 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
   const [autoMergeBusy, setAutoMergeBusy] = useState(false);
   const cost = usd4(j.estimatedCostUsd);
   const time = dur(j.durationMs);
+  // Server reasons come in English; `next` goes on its own line below.
+  const why = serverText(j.reason);
+  const whyNext = why.next && <p class="fbox-text">{why.next}</p>;
 
   if (!j.isTerminal) {
     return (
@@ -89,7 +93,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
   const main = vez ? 'btn btn-vez' : 'btn';
   const limited = stepLimited(j.warning);
   // Partial is what the worker declared left undone; the step limit is a separate warning.
-  const partialNote = j.partial && <div class="warn-band">O worker informou que não terminou. Falta: {j.partial}</div>;
+  const partialNote = j.partial && <div class="warn-band">O executor informou que não terminou. Falta: {j.partial}</div>;
 
   if (j.status === 'completed' && (j.question || j.noChanges)) {
     const title = j.partial ? (j.noChanges ? 'Nada foi implementado' : 'Entregue parcialmente') : limited ? 'Entregue com aviso' : 'Respondido';
@@ -99,13 +103,13 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
         label={j.partial ? title : j.question ? 'Pergunta respondida' : 'Respondido sem alterar arquivos'}>
         {j.noChanges && <p class="fbox-text">Nenhum arquivo foi alterado.</p>}
         {partialNote}
-        {limited && <div class="warn-band">O worker atingiu o limite de passos; a resposta pode estar incompleta.</div>}
-        {j.answer ? <Answer text={j.answer} /> : <p class="fbox-text">O worker não deixou uma resposta final.</p>}
+        {limited && <div class="warn-band">O executor atingiu o limite de passos; a resposta pode estar incompleta.</div>}
+        {j.answer ? <Answer text={j.answer} /> : <p class="fbox-text">O executor não deixou uma resposta final.</p>}
       </Box>
     );
   }
 
-  const stepWarning = limited && <div class="warn-band">O worker atingiu o limite de passos; o trabalho feito foi entregue. Revise o diff.</div>;
+  const stepWarning = limited && <div class="warn-band">O executor atingiu o limite de passos; o trabalho feito foi entregue. Revise o diff.</div>;
 
   if (j.status === 'completed' && j.integrationBranch) {
     if (discarded) {
@@ -120,18 +124,20 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
     const warn = limited || !!j.unverified || !!j.partial;
     const title = j.partial ? 'Entregue parcialmente' : limited ? 'Entregue com aviso' : j.unverified ? 'Concluído sem verificação' : 'Entregue';
     const mt = merge?.res ? mergeText(merge.res) : null;
+    const held = !merged && j.autoMerge ? serverText(j.autoMerge.message) : null;
     // With a step-limit warning the diff comes first; otherwise the merge is the decision left.
     const diffFirst = merged || limited;
     const diffBtn = <button type="button" class={diffFirst ? main : 'btn'} onClick={onDiff}>Ver diff</button>;
     return (
       <Box tone={merged ? 'ok' : warn ? 'warn' : 'ok'} vez={vez} title={title}
-        label={title === 'Entregue' ? 'Pedido entregue' : title}
+        label={warn ? title : 'Pedido entregue'}
         meta={[files.length ? plural(files.length, 'arquivo', 'arquivos') : null, time, cost].filter(Boolean).join(' · ')}>
         {partialNote}
         {stepWarning}
         {j.unverified && <p class="fbox-text t-warn">Nada foi testado: este projeto não tem comando de teste. Confira o diff antes de juntar.</p>}
-        <p class="fbox-text">{merged ? 'Sua branch recebeu este pedido.' : 'Sua branch não foi tocada. O merge junta com git merge --no-ff.'}</p>
-        {!merged && j.autoMerge && <p class="fbox-text t-warn">Merge automático não feito. {j.autoMerge.message}</p>}
+        <p class="fbox-text">{merged ? 'Sua branch recebeu este pedido.' : 'Sua branch não foi tocada. O Merge junta este pedido a ela.'}</p>
+        {held && <p class="fbox-text t-warn">Merge automático não feito. {held.text}</p>}
+        {held?.next && <p class="fbox-text">{held.next}</p>}
         {!merged && !j.autoMerge && autoMergeOn && <p class="fbox-text">Merge automático ativado para os próximos pedidos.</p>}
         <div class="branch-row">
           <code class="branch">{j.integrationBranch}</code>
@@ -212,7 +218,8 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
   if (j.status === 'failed' && j.escalatedTo) {
     return (
       <Box tone="info" vez={false} label="Pedido replanejado" title="Replanejado">
-        <p class="fbox-text">{j.reason ? j.reason + '. ' : ''}O Capataz abriu um pedido novo com o lead para refazer o trabalho; ele aparece logo abaixo.</p>
+        <p class="fbox-text">{why.text ? why.text.replace(/\.$/, '') + '. ' : ''}O Capataz abriu um pedido novo com o Planejamento para refazer o trabalho; ele aparece logo abaixo.</p>
+        {whyNext}
       </Box>
     );
   }
@@ -221,14 +228,15 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
     const kept = j.completedSubtasks.length;
     const total = j.subtasks.length;
     const title = interrupted ? 'Interrompido'
-      : 'Falhou' + (j.failureKind === 'needs_human' ? ' · precisa de você' : j.failureKind === 'budget_exceeded' ? ' · orçamento'
-        : j.failureKind === 'worker_out_of_credit' ? ' · worker sem saldo' : '');
+      : 'Falhou' + (j.failureKind === 'needs_human' ? ' · sua vez' : j.failureKind === 'budget_exceeded' ? ' · orçamento'
+        : j.failureKind === 'worker_out_of_credit' ? ' · executor sem saldo' : '');
     const out = showTestOutput ? (j.lastTestOutput || []).slice(-12) : [];
     const retry = onRetryWithPlan && !j.question;
     const go = canContinue(j);
     return (
       <Box tone={interrupted ? 'warn' : 'bad'} vez={vez} label="Motivo da falha" title={title} meta={`${time} · ${cost}`}>
-        {j.reason && <p class="fbox-text">{j.reason}</p>}
+        {why.text && <p class="fbox-text">{why.text}</p>}
+        {whyNext}
         {j.question && j.answer && (
           <>
             <p class="fbox-text">Resposta parcial:</p>
@@ -257,7 +265,8 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
   }
   return (
     <Box tone="muted" vez={false} label="Cancelado" title="Cancelado">
-      {j.reason && <p class="fbox-text">{j.reason}</p>}
+      {why.text && <p class="fbox-text">{why.text}</p>}
+      {whyNext}
       {j.question && j.answer && <Answer text={j.answer} />}
       {canContinue(j) && (
         <div class="row-btns"><button type="button" class="btn" onClick={onResume}>Continuar</button></div>

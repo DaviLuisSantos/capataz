@@ -412,7 +412,7 @@ export function Composer({
           {isChat && onOptions && (
             <MenuPill label="Modelo" value={options.model?.trim() ?? ''}
               className={options.model?.trim() ? 'on' : undefined}
-              title="Modelo do worker (vazio: o Capataz escolhe)"
+              title="Modelo do executor (vazio: o Capataz escolhe)"
               options={modelOptions}
               onChange={(v) => {
                 if (v === '__custom') { setCustomModel(true); return; }
@@ -439,14 +439,11 @@ export function Composer({
           ))}
           {!isChat && info && !info.isRepo && <span class="pill bad">não é um repositório git</span>}
           {!isChat && onOptions && (
-            <MenuPill label="Opções" value={String(moreOpen)}
-              className={optionsOn ? 'on' : undefined}
+            <button type="button" class={`pill select${optionsOn ? ' on' : ''}`} aria-expanded={moreOpen}
               title="Corrida entre famílias de modelo, teste de reprodução, modelo e esforço"
-              options={[
-                { value: 'true', label: 'Abrir opções avançadas', hint: 'Corrida, teste de reprodução, modelo fixo, esforço' },
-                { value: 'false', label: 'Fechar opções avançadas' },
-              ]}
-              onChange={(v) => setMoreOpen(v === 'true')} />
+              onClick={() => setMoreOpen((open) => !open)}>
+              Opções avançadas
+            </button>
           )}
           </div>
           <button type="button" class={`send${willQueue ? ' queue' : ''}`}

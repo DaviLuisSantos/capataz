@@ -203,7 +203,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
             </span>
           )}
           {done && hadSwap && workers.length > 1 && (
-            <span class="assistant-pill warn" title="Worker inicial falhou e houve troca automática">
+            <span class="assistant-pill warn" title="O executor inicial falhou e houve troca automática">
               failover de {workerShort(workers[0])}
             </span>
           )}
@@ -218,8 +218,8 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
         {decisionRows.length > 0 && thread(job, decisionRows, { activity: false })}
         {job.behind && <div class="warn-band">Quando este pedido foi criado, o repositório estava atrás de {upstreamLabel(job.behind)}.</div>}
         {job.contextCut && <div class="warn-band">A conversa anterior era grande demais: o trecho mais antigo foi cortado.</div>}
-        {done && job.partial && <div class="warn-band">O worker informou que não terminou. Falta: {job.partial}</div>}
-        {limited && <div class="warn-band">O worker atingiu o limite de passos; a resposta pode estar incompleta.</div>}
+        {done && job.partial && <div class="warn-band">O executor informou que não terminou. Falta: {job.partial}</div>}
+        {limited && <div class="warn-band">O executor atingiu o limite de passos; a resposta pode estar incompleta.</div>}
         {toolText && (
           <div class="activity-wrap">
             <div class="activity-bar">
@@ -237,7 +237,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
           <Answer text={text} live={!done} footerExtra={<>{actions(job)}{detailsButton}</>} />
         ) : (
           <>
-            <div class="card-meta">{done ? 'O worker não deixou uma resposta final.' : 'Pensando…'}</div>
+            <div class="card-meta">{done ? 'O executor não deixou uma resposta final.' : 'Pensando…'}</div>
             {(done || detailsButton) && <div class="answer-actions">{actions(job, true)}{detailsButton}</div>}
           </>
         )}
@@ -252,7 +252,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
     <FileRefContext.Provider value={openRef}>
     <section class="msg" id={`job-${sum.id}`} aria-label={`Pedido: ${clip(sum.prompt, 60)}`}>
       {replanned ? (
-        <div class="sys-note">Replanejado com o lead depois da falha</div>
+        <div class="sys-note">Replanejado pelo planejamento depois da falha</div>
       ) : (
         <div class="bubble-row">
           <div class="bubble">{sum.prompt}</div>

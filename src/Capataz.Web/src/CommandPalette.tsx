@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { statusOf } from './derive';
+import { ATTENTION_LABEL } from './labels';
 import { baseName, norm } from './fmt';
 import {
   addToGrid, appearance, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, focused, isDiscarded, isMerged,
@@ -119,7 +120,7 @@ function PaletteModal() {
     },
     {
       id: 'act:zen', group: 'Ações',
-      label: zen.value ? 'Mostrar tudo' : 'Só a conversa', meta: 'Ctrl+.',
+      label: zen.value ? 'Mostrar tudo' : 'Só a sessão', meta: 'Ctrl+.',
       search: 'so a conversa zen foco esconder lista abas mostrar tudo',
       run: () => { close(); toggleZen(); },
     },
@@ -261,8 +262,8 @@ function PaletteModal() {
     // Kept next to the other actions of the focused session, ahead of the general ones.
     const at = actions.findIndex((a) => a.group !== 'Sessão focada');
     actions.splice(at < 0 ? actions.length : at, 0, {
-      id: 'cur:export', group: 'Sessão focada', label: 'Exportar conversa (.md)',
-      search: 'exportar conversa baixar markdown md',
+      id: 'cur:export', group: 'Sessão focada', label: 'Exportar sessão (.md)',
+      search: 'exportar sessão sessao conversa baixar markdown md',
       run: () => { close(); void exportConversation(curThread); },
     });
   }
@@ -273,7 +274,7 @@ function PaletteModal() {
     const st = statusOf(last, !!escalatedFrom.value[last.id]);
     const proj = baseName(t.last.repoPath);
     const kind = att[t.rootId];
-    const badge = kind === 'ready_merge' ? 'merge' : kind === 'needs_attention' ? 'atenção' : kind === 'running' ? 'rodando' : undefined;
+    const badge = kind && kind !== 'idle' ? ATTENTION_LABEL[kind] : undefined;
     const title = threadDisplayTitle(t);
     return {
       id: 'thr:' + t.rootId,
