@@ -27,6 +27,7 @@ All notable changes to Capataz will be documented in this file.
 ### Fixed
 
 - The answer to a question cites the files in the repository, not in the temporary worktree it was answered from.
+- `capataz doctor` shows the real state of `Gemini:FreeTierOnly`; it always said off.
 
 ## [0.1.0-beta.3] - 2026-12-18
 

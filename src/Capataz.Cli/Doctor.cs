@@ -101,9 +101,7 @@ public static class Doctor
             if (!File.Exists(configPath)) return;
             var machine = Root(JsonNode.Parse(File.ReadAllText(configPath), documentOptions: LenientJson) as JsonObject);
             if (machine is null) return;
-            var (baseJson, _) = BaseConfig.Load(source, () =>
-                System.Reflection.Assembly.GetEntryAssembly()?.GetManifestResourceStream(BaseConfig.EmbeddedResourceName));
-            var baseSection = Root(baseJson);
+            var baseSection = LoadBase(source);
             foreach (var (section, legacy, list) in LegacyKeys)
             {
                 if (Child(Child(machine, section) as JsonObject, legacy) is null) continue;
@@ -115,11 +113,43 @@ public static class Doctor
         {
             // Unreadable files are reported elsewhere (the base error above); this check is only a hint.
         }
-
-        static JsonObject? Root(JsonObject? root) => Child(root, "Capataz") as JsonObject;
-        static JsonNode? Child(JsonObject? obj, string key) =>
-            obj?.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).Value;
     }
+
+    /// <summary>The <c>Capataz</c> section of config.json and of the base; null for a layer that cannot be read.</summary>
+    private static (JsonObject? Machine, JsonObject? Base) ReadLayers(string configPath)
+    {
+        JsonObject? machine = null;
+        JsonObject? baseLayer = null;
+        try
+        {
+            if (File.Exists(configPath))
+                machine = Root(JsonNode.Parse(File.ReadAllText(configPath), documentOptions: LenientJson) as JsonObject);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { }
+        try
+        {
+            var overridePath = ReadConfigString(configPath, "Capataz", BaseConfig.OverrideKey);
+            baseLayer = LoadBase(BaseConfig.Locate(overridePath, BaseConfig.BuildRepoRoot(), File.Exists));
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or InvalidDataException) { }
+        return (machine, baseLayer);
+    }
+
+    private static JsonObject? LoadBase(BaseConfigSource source) =>
+        Root(BaseConfig.Load(source, () =>
+            System.Reflection.Assembly.GetEntryAssembly()?.GetManifestResourceStream(BaseConfig.EmbeddedResourceName)).Json);
+
+    /// <summary>A yes/no setting, from config.json or else from the base; accepts <c>true</c> and <c>"true"</c>.</summary>
+    private static bool ReadFlag(JsonObject? machine, JsonObject? baseLayer, string section, string key)
+    {
+        var value = Child(Child(machine, section) as JsonObject, key) ?? Child(Child(baseLayer, section) as JsonObject, key);
+        return string.Equals(value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static JsonObject? Root(JsonObject? root) => Child(root, "Capataz") as JsonObject;
+
+    private static JsonNode? Child(JsonObject? obj, string key) =>
+        obj?.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).Value;
 
     private static readonly JsonDocumentOptions LenientJson =
         new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
@@ -205,8 +235,9 @@ public static class Doctor
     public static void DescribeFreeQuotas(TextWriter stdout, string configPath, IFreeQuotaTracker? freeQuota = null)
     {
         stdout.WriteLine(Texts.T("cli-reports.doctor.freeQuotas"));
-        var freeTierOnly = string.Equals(ReadConfigString(configPath, "Capataz", "Gemini", "FreeTierOnly"), "true", StringComparison.OrdinalIgnoreCase);
-        var geminiEnabled = string.Equals(ReadConfigString(configPath, "Capataz", "Gemini", "Enabled"), "true", StringComparison.OrdinalIgnoreCase);
+        var (machine, baseLayer) = ReadLayers(configPath);
+        var freeTierOnly = ReadFlag(machine, baseLayer, "Gemini", "FreeTierOnly");
+        var geminiEnabled = ReadFlag(machine, baseLayer, "Gemini", "Enabled");
         if (geminiEnabled && !freeTierOnly)
             stdout.WriteLine(Texts.T("cli-reports.doctor.freeTierOff"));
         else

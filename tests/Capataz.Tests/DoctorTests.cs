@@ -121,4 +121,30 @@ public class DoctorTests
             Directory.Delete(dir, true);
         }
     }
+
+    [Theory]
+    [InlineData("{\"Enabled\":true,\"FreeTierOnly\":true}", "{}", "Gemini:FreeTierOnly: on")]
+    [InlineData("{\"Enabled\":true}", "{\"FreeTierOnly\":true}", "Gemini:FreeTierOnly: on")]
+    [InlineData("{\"Enabled\":true,\"FreeTierOnly\":false}", "{\"FreeTierOnly\":true}", "[WARN] Gemini:FreeTierOnly is off")]
+    public void DescribeFreeQuotas_ReadsFreeTierFromConfigThenBase(string machineGemini, string baseGemini, string expected)
+    {
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var basePath = Path.Combine(dir, "base.json");
+            File.WriteAllText(basePath, $"{{\"Capataz\":{{\"Gemini\":{baseGemini}}}}}");
+            var configPath = Path.Combine(dir, "config.json");
+            File.WriteAllText(configPath,
+                $"{{\"Capataz\":{{\"BaseConfigPath\":{System.Text.Json.JsonSerializer.Serialize(basePath)},\"Gemini\":{machineGemini}}}}}");
+            var writer = new StringWriter();
+
+            Doctor.DescribeFreeQuotas(writer, configPath);
+
+            Assert.Contains(expected, writer.ToString());
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
 }
