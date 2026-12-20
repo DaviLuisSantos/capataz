@@ -159,6 +159,11 @@ public sealed class GeminiWorker(
                         if (blocked is null || gate.Reason?.Contains("daily", StringComparison.OrdinalIgnoreCase) == false)
                             blocked = gate.Reason;
                         modelIndex++;
+                        // Said in the log: without it the next line would be about a model nobody saw being chosen.
+                        await onProgress(new OutputLine(OutputStream.StdErr,
+                            $"gemini: {modelCandidates[modelIndex - 1]} skipped ({gate.Reason ?? "free quota"})" +
+                            (modelIndex < modelCandidates.Count ? $", trying {modelCandidates[modelIndex]}" : "")))
+                            .ConfigureAwait(false);
                     }
                     if (modelIndex >= modelCandidates.Count)
                         return Fail($"gemini free quota exhausted across all free models: {blocked ?? "no model left"}",

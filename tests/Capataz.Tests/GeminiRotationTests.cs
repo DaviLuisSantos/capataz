@@ -103,4 +103,47 @@ public class GeminiRotationTests
 
         Assert.EndsWith($"/models/{called}:generateContent", Assert.Single(handler.Tried));
     }
+
+    private sealed class GatedQuota(string blockedModel) : Capataz.Core.Contracts.IFreeQuotaTracker
+    {
+        public Capataz.Core.Contracts.FreeQuotaGateResult CanAccept(string provider, string? model = null, long estimatedInputTokens = 0) =>
+            model == blockedModel ? new(false, "daily limit reached", null) : new(true, null, null);
+
+        public void RecordAttempt(string provider, string? model, long inputTokens, bool rateLimited, bool dailyExhausted,
+            int? cooldownSeconds = null)
+        {
+        }
+
+        public void SyncProviderDailyUsage(string provider, int usedRequestsToday, int? dailyLimit = null)
+        {
+        }
+
+        public Capataz.Core.Contracts.FreeQuotaSnapshot GetSnapshot(string provider, string? model = null) =>
+            throw new NotSupportedException();
+
+        public IReadOnlyList<Capataz.Core.Contracts.FreeQuotaSnapshot> GetAllSnapshots() => [];
+    }
+
+    [Fact]
+    public async Task A_model_skipped_by_the_free_quota_is_said_in_the_log()
+    {
+        var handler = new RecordingHandler(_ => Json(HttpStatusCode.OK, OkBody));
+        var options = Options.Create(new CapatazOptions
+        {
+            Gemini = new GeminiOptions { Enabled = true, FreeTierOnly = true },
+        });
+        var worker = new GeminiWorker(options, new HttpClient(handler), environment: _ => "test-key",
+            freeQuota: new GatedQuota("gemini-4-hydrogen"));
+        var lines = new List<string>();
+
+        var result = await worker.RunAsync(".", "hi", TimeSpan.FromSeconds(5), line =>
+        {
+            lines.Add(line.Text);
+            return ValueTask.CompletedTask;
+        }, CancellationToken.None);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains(lines, l => l.Contains("gemini-4-hydrogen skipped (daily limit reached), trying gemini-3.8-flash"));
+        Assert.Contains("gemini-3.8-flash", Assert.Single(handler.Tried));
+    }
 }
