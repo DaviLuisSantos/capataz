@@ -295,6 +295,15 @@ public sealed class ClaudeWorkerOptions
 
     /// <summary>Lets a run keep its session so a follow-up message can resume it instead of starting over.</summary>
     public bool ResumeSessions { get; set; } = true;
+
+    /// <summary>
+    /// Keeps the process of a chat conversation alive between its messages, so the next one skips the start of the CLI
+    /// and of its MCP servers. Needs <see cref="ResumeSessions"/>.
+    /// </summary>
+    public bool LiveSessions { get; set; } = true;
+
+    /// <summary>How long a live conversation process waits for the next message before it is closed.</summary>
+    public int LiveIdleSeconds { get; set; } = 600;
 }
 
 public sealed class DshOptions

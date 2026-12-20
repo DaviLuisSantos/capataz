@@ -214,6 +214,7 @@ worker, but the lead only gets it when you list it in `allowedWorkers`.
 | `Capataz:ClaudeWorker:Executable` / `Model` / `Lean` / `TimeoutSeconds` | `claude` / `sonnet` / `true` / `600` | The `claude` worker (direct jobs and escalation) |
 | `Capataz:ClaudeWorker:MaxBudgetUsd` | unset | `--max-budget-usd` for each `claude` worker run; a run stopped by it ends like a step limit (partial work kept, verification decides; `StuckOrMaxSteps`, no health penalty), never as a billing failure |
 | `Capataz:ClaudeWorker:ResumeSessions` | `true` | Keeps the `claude` worker's session so a follow-up message can resume it; `false` starts a new session on every run |
+| `Capataz:ClaudeWorker:LiveSessions` / `LiveIdleSeconds` | `true` / `600` | Chat only: the conversation's `claude` process stays alive (`--input-format stream-json`) and the next message of the thread goes to it, without starting the CLI and its MCP servers again. It is kept under the session id it answered with and found by the next message that resumes that session with the same arguments (MCP servers, model, folder); otherwise the run starts a new one. Closed after `LiveIdleSeconds` without use, on a failed, cancelled or compacted turn, and when the server stops |
 
 **Acceptance (2026-11-24, [docs/M2b-acceptance.md](M2b-acceptance.md)).** 144 tests pass (3 real-CLI tests
 skipped without `CAPATAZ_REAL=1`). Real runs: happy path with real lead and DSH completed in 57 s for US$ 0.245;

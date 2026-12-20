@@ -181,7 +181,8 @@ public sealed class DirectAnswerer(
         // Valid only until this method ends. The time the user takes to answer counts against the limit of the run.
         using var approvalRun = approvals is not null && resolvedMcp?.Any(s => !s.Trusted) == true ? approvals.Begin(jobId) : null;
         var approval = approvalRun is null ? null
-            : new McpApprovalEndpoint($"http://127.0.0.1:{options.Value.Port}{McpApprovalBroker.Path}", approvalRun.Token);
+            : new McpApprovalEndpoint($"http://127.0.0.1:{options.Value.Port}{McpApprovalBroker.Path}", approvalRun.Token,
+                token => approvals!.Adopt(token, jobId));
         if (approvalRun is not null)
             timeout = Math.Max(timeout, McpApprovalBroker.RunTimeoutSeconds);
         var runDir = !string.IsNullOrWhiteSpace(job.RepoPath) ? job.RepoPath : ChatWorkDir(job.WorkspaceId);

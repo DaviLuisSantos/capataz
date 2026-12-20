@@ -46,6 +46,16 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Resume session from previous turn',
     description: 'When enabled (default), the chat resumes the agent session from the previous turn instead of starting from scratch.',
   },
+  'ClaudeWorker.LiveSessions': {
+    group: 'Performance',
+    label: 'Keep the conversation open',
+    description: "Keeps the conversation's Claude process alive between messages: the next answer does not wait for Claude and the MCP servers to start again. Needs \"Resume session from previous turn\".",
+  },
+  'ClaudeWorker.LiveIdleSeconds': {
+    group: 'Performance',
+    label: 'Close an idle conversation after (s)',
+    description: 'Time without a new message before the conversation process is closed. The next message resumes the session in a new process.',
+  },
   // OpenAI Codex CLI
   'CodexExecutable': {
     group: 'Access',

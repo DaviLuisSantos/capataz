@@ -347,10 +347,12 @@ internal static class Build
 
     public static ClaudeWorker ClaudeWorker(
         ClaudeWorkerOptions options,
-        RateLimitTelemetry? telemetry = null) =>
+        RateLimitTelemetry? telemetry = null,
+        ClaudeLiveSessions? live = null) =>
         new(
             options: options,
-            telemetry: telemetry!);
+            telemetry: telemetry!,
+            live: live ?? new ClaudeLiveSessions(TimeProvider.System));
 
     public static CodexWorker CodexWorker(
         CodexWorkerOptions options,

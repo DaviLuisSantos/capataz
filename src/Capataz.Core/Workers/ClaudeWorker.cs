@@ -21,7 +21,8 @@ public sealed record ClaudeWorkerOutput(
 /// </summary>
 public sealed class ClaudeWorker(
     ClaudeWorkerOptions options,
-    RateLimitTelemetry telemetry) : IWorker, IExecutableWorker, IWorkerDefaults, ISessionWorker
+    RateLimitTelemetry telemetry,
+    ClaudeLiveSessions live) : IWorker, IExecutableWorker, IWorkerDefaults, ISessionWorker
 {
     public bool ResumesSessions => options.ResumeSessions;
 
@@ -150,6 +151,9 @@ public sealed class ClaudeWorker(
             ?? throw new InvalidOperationException($"Claude executable '{options.Executable}' was not found on PATH.");
         workingDirectory = RealPath.Resolve(workingDirectory);
 
+        if (UsesLiveSession(exe, settings))
+            return await RunLiveAsync(exe, workingDirectory, prompt, timeLimit, onProgress, settings!, cancellationToken).ConfigureAwait(false);
+
         string? mcpConfigPath = null;
         try
         {
@@ -205,6 +209,152 @@ public sealed class ClaudeWorker(
             {
                 try { File.Delete(mcpConfigPath); } catch (IOException) { /* best effort */ } catch (UnauthorizedAccessException) { /* best effort */ }
             }
+        }
+    }
+
+    /// <summary>
+    /// A chat message that keeps its session goes to a live process (see <see cref="ClaudeLiveSessions"/>). Not when
+    /// approvals cannot follow the process from one run to the next, nor for a script wrapper the pool cannot start.
+    /// </summary>
+    private bool UsesLiveSession(string exe, WorkerSettings? settings) =>
+        options.LiveSessions && options.ResumeSessions
+        && settings is { ChatMode: true, KeepSession: true }
+        && (settings.McpApproval is null || settings.McpApproval.Adopt is not null)
+        && !exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+        && !exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What a live process was started with, apart from what changes on every run (the temporary MCP file, the
+    /// approval secret, the session to resume): two runs with the same fingerprint can share the process.
+    /// </summary>
+    public static string LiveFingerprint(string exe, string workingDirectory, IReadOnlyList<string> args, WorkerSettings settings)
+    {
+        var kept = new List<string>();
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (args[i] is "--mcp-config" or "--resume") { i++; continue; }
+            if (args[i] == "--fork-session") continue;
+            kept.Add(args[i]);
+        }
+        var mcp = settings.McpServers is { Count: > 0 } servers
+            ? BuildMcpConfigJson(servers, settings.McpApproval is { } a ? a with { Token = "", Adopt = null } : null)
+            : "";
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new object[] { exe, workingDirectory, kept, mcp });
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+    }
+
+    private async Task<WorkerResult> RunLiveAsync(
+        string exe, string workingDirectory, string prompt, TimeSpan timeLimit, Func<OutputLine, ValueTask> onProgress,
+        WorkerSettings settings, CancellationToken cancellationToken)
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        // The arguments it would have without the session to resume: a reused process already holds that session.
+        var baseArgs = BuildArguments(options, workingDirectory, settings with { ResumeSession = null }, readOnly: true,
+            settings.McpServers is { Count: > 0 } ? "mcp" : null);
+        var fingerprint = LiveFingerprint(exe, workingDirectory, baseArgs, settings);
+        var process = live.Take(settings.ResumeSession, fingerprint);
+        var reused = process is not null;
+        if (process is null)
+        {
+            string? configPath = null;
+            if (settings.McpServers is { Count: > 0 } servers)
+            {
+                configPath = Path.Combine(Path.GetTempPath(), $"capataz-mcp-{Guid.CreateVersion7():N}.json");
+                await File.WriteAllTextAsync(configPath, BuildMcpConfigJson(servers, settings.McpApproval), cancellationToken).ConfigureAwait(false);
+            }
+            var psi = new System.Diagnostics.ProcessStartInfo(exe) { WorkingDirectory = workingDirectory };
+            foreach (var arg in BuildArguments(options, workingDirectory, settings, readOnly: true, configPath))
+                psi.ArgumentList.Add(arg);
+            psi.ArgumentList.Add("--input-format");
+            psi.ArgumentList.Add("stream-json");
+            foreach (var (key, value) in ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix))
+            {
+                if (value is null) psi.Environment.Remove(key);
+                else psi.Environment[key] = value;
+            }
+            try
+            {
+                process = live.Start(psi, fingerprint, configPath, settings.McpApproval?.Token);
+            }
+            catch
+            {
+                if (configPath is not null) { try { File.Delete(configPath); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+                throw;
+            }
+        }
+
+        // A reused process carries the secret of the run that started it: this run answers its requests.
+        using var adopted = reused && settings.McpApproval?.Adopt is { } adopt && process.ApprovalToken is { } token
+            ? adopt(token)
+            : null;
+        var stdout = new System.Text.StringBuilder();
+        var stderr = new System.Text.StringBuilder();
+        using var call = telemetry?.BeginCall(Source);
+        process.BeginRun(line =>
+        {
+            lock (stderr) stderr.AppendLine(line.Text);
+            return onProgress(line);
+        });
+        var healthy = false;
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(timeLimit);
+            var message = JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["type"] = "user",
+                ["message"] = new Dictionary<string, object> { ["role"] = "user", ["content"] = prompt },
+            });
+            var ended = false;
+            try
+            {
+                if (!await process.WriteLineAsync(message, limit.Token).ConfigureAwait(false))
+                    ended = true;
+                while (!ended)
+                {
+                    var line = await process.ReadLineAsync(limit.Token).ConfigureAwait(false);
+                    if (line is null) { ended = true; break; }
+                    stdout.AppendLine(line);
+                    ReportRateLimit(call, line);
+                    await onProgress(new OutputLine(OutputStream.StdOut, line)).ConfigureAwait(false);
+                    // The keys of the line come in no fixed order: "type" is not always first.
+                    if (line.Contains("\"type\":\"result\"", StringComparison.Ordinal) && IsLine(line, "result"))
+                        break;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                var cancelled = cancellationToken.IsCancellationRequested;
+                return new WorkerResult(-1, null, null, TimedOut: !cancelled, Cancelled: cancelled, stopwatch.Elapsed, Quota: call?.Delta);
+            }
+
+            string errText;
+            lock (stderr) errText = stderr.ToString();
+            var output = stdout.ToString();
+            var parsed = Parse(output, ended ? errText + "\n" + process.ErrorTail() : errText);
+            var exitCode = parsed.IsError || ended ? 1 : 0;
+            // The CLI adds up the cost of the whole life of the process.
+            decimal? cost = parsed.CostUsd is { } total ? Math.Max(0, total - process.LastTotalCost) : null;
+            if (parsed.CostUsd is { } t) process.LastTotalCost = t;
+            var compacted = IsSessionCompacted(output);
+            var resumed = !reused && !string.IsNullOrWhiteSpace(settings.ResumeSession);
+            healthy = exitCode == 0 && !compacted && process.IsAlive;
+            if (healthy)
+            {
+                // Detached before it is parked: the next run may take it at once.
+                process.EndRun();
+                live.Park(parsed.SessionId, process, TimeSpan.FromSeconds(options.LiveIdleSeconds));
+            }
+            return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, stopwatch.Elapsed, cost,
+                StepLimitHit: parsed.BudgetHit, Quota: call?.Delta,
+                SessionId: parsed.SessionId,
+                SessionCompacted: compacted,
+                SessionUnusable: resumed && exitCode != 0 && IsSessionUnusable(output, errText));
+        }
+        finally
+        {
+            if (!healthy)
+                process.Dispose();
         }
     }
 

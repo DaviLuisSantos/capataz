@@ -50,6 +50,16 @@ export const META: Record<string, PartialMeta> = {
     label: 'Retomar sessão do turno anterior',
     description: 'Quando ativado (padrão), o chat retoma a sessão do agente do turno anterior em vez de começar do zero.',
   },
+  'ClaudeWorker.LiveSessions': {
+    group: 'Desempenho', tier: 'advanced', control: 'switch',
+    label: 'Manter a conversa aberta',
+    description: 'Mantém o processo do Claude da conversa vivo entre as mensagens: a próxima resposta não espera o Claude e os MCPs subirem de novo. Precisa de "Retomar sessão do turno anterior".',
+  },
+  'ClaudeWorker.LiveIdleSeconds': {
+    group: 'Desempenho', tier: 'expert', control: 'number',
+    label: 'Fechar conversa parada após (s)',
+    description: 'Tempo sem mensagem nova até o processo da conversa ser fechado. A próxima mensagem retoma a sessão num processo novo.',
+  },
   // OpenAI Codex CLI
   'CodexExecutable': {
     group: 'Acesso', tier: 'advanced', control: 'text',

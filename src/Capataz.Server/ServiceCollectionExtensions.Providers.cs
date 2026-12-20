@@ -85,8 +85,10 @@ public static partial class ServiceCollectionExtensions
                 ?? new ClaudeLead(options: opts.Value.Lead, telemetry: sp.GetRequiredService<RateLimitTelemetry>());
         });
         // The escalation worker is the registry's "claude" under its own key, so it can be replaced separately.
+        services.AddSingleton(sp => new ClaudeLiveSessions(time: sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton(sp => new ClaudeWorker(
-            options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.ClaudeWorker, telemetry: sp.GetRequiredService<RateLimitTelemetry>()));
+            options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.ClaudeWorker, telemetry: sp.GetRequiredService<RateLimitTelemetry>(),
+            live: sp.GetRequiredService<ClaudeLiveSessions>()));
         services.AddKeyedSingleton<IWorker>(EscalationWorkerKey, (sp, _) => sp.GetRequiredService<ClaudeWorker>());
         services.AddSingleton<ILeadExplorer>(sp => sp.GetRequiredService<Scout>());
         services.AddSingleton(sp =>

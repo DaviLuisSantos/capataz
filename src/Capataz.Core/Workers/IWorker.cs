@@ -68,8 +68,11 @@ public sealed record ResolvedMcpServer(
     IReadOnlyList<string>? ReadTools = null,
     bool Trusted = false);
 
-/// <summary>The address and the secret of the approval server of one run.</summary>
-public sealed record McpApprovalEndpoint(string Url, string Token);
+/// <summary>
+/// The address and the secret of the approval server of one run. <paramref name="Adopt"/> lets the run answer the
+/// requests of a process started by an earlier run, which carries that run's secret (until the returned handle is disposed).
+/// </summary>
+public sealed record McpApprovalEndpoint(string Url, string Token, Func<string, IDisposable>? Adopt = null);
 
 public sealed record WorkerResult(
     int ExitCode,

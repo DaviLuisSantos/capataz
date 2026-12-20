@@ -46,7 +46,18 @@ public sealed class McpApprovalBroker(IEventStore store, TimeProvider time)
     {
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         _jobByToken[token] = jobId;
-        return new McpApprovalRun(token, () => _jobByToken.TryRemove(token, out _));
+        // Removed only while it still points at this job: a later run may have adopted the secret meanwhile.
+        return new McpApprovalRun(token, () => _jobByToken.TryRemove(new KeyValuePair<string, string>(token, jobId)));
+    }
+
+    /// <summary>
+    /// Sends the requests made with <paramref name="token"/> (the secret of an earlier run, kept by a live process) to
+    /// <paramref name="jobId"/> until the handle is disposed.
+    /// </summary>
+    public IDisposable Adopt(string token, string jobId)
+    {
+        _jobByToken[token] = jobId;
+        return new McpApprovalRun(token, () => _jobByToken.TryRemove(new KeyValuePair<string, string>(token, jobId)));
     }
 
     public bool IsKnown(string token) => _jobByToken.ContainsKey(token);
