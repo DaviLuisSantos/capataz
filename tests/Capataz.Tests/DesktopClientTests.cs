@@ -18,6 +18,21 @@ public class DesktopClientTests
     // ---------------------------------------------------------------- classification and tray state
 
     [Fact]
+    public void Waiting_approval_needs_the_user_and_notifies_once()
+    {
+        var waiting = Job("a", "running", false) with { WaitingApproval = true };
+        Assert.Equal(JobAttention.NeedsYou, DesktopMonitor.Classify(waiting));
+        Assert.Equal(NotificationKind.NeedsYou, DesktopMonitor.NotificationFor(waiting)!.Kind);
+
+        var monitor = new DesktopMonitor();
+        monitor.Update([Job("a", "running", false)]);
+        Assert.Single(monitor.Update([waiting]).Notifications);
+        Assert.Empty(monitor.Update([waiting]).Notifications);
+        monitor.Update([Job("a", "running", false)]);
+        Assert.Single(monitor.Update([waiting]).Notifications);
+    }
+
+    [Fact]
     public void Classify_mirrors_the_web_ui_attention_classes()
     {
         Assert.Equal(JobAttention.Running, DesktopMonitor.Classify(Job("a", "running", false)));

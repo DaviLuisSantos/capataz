@@ -30,6 +30,7 @@ public sealed record JobSnapshot
     public string? Partial { get; init; }
     public bool Merged { get; init; }
     public bool Discarded { get; init; }
+    public bool WaitingApproval { get; init; }
 }
 
 /// <summary>Read-only polling client for the desktop app: /health and the job list.</summary>

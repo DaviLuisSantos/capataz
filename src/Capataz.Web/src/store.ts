@@ -271,6 +271,27 @@ export function markRead(rootId: string) {
   unread.value = rest;
 }
 
+const notifiedApprovals = new Set<string>();
+
+/** A job that waits for an MCP tool approval: unread 'warn' and, with the page hidden, a browser notification (once per approvalId). */
+function noteApproval(j: JobState) {
+  if (j.isTerminal) return;
+  const fresh = (j.pendingApprovals ?? []).filter((a) => !notifiedApprovals.has(a.approvalId));
+  if (fresh.length === 0) return;
+  fresh.forEach((a) => notifiedApprovals.add(a.approvalId));
+  const rootId = threadOfJob.value.get(j.id)?.rootId ?? j.id;
+  const hidden = typeof document !== 'undefined' && document.hidden;
+  const visibleFocus = !hidden && !statsOpen.value && !boardOpen.value && !projectsOpen.value && focused.value === rootId;
+  if (!visibleFocus) unread.value = { ...unread.value, [rootId]: 'warn' };
+  if (hidden && notifyEnabled.value && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    const a = fresh[0];
+    try {
+      const n = new Notification(tr('shell.store.notification.approval'), { body: `${a.tool} · ${a.server}` });
+      n.onclick = () => { window.focus(); openSession(rootId); n.close(); };
+    } catch { /* ignore */ }
+  }
+}
+
 function noteTransition(j: JobSummary) {
   const was = prevTerminal.get(j.id);
   // The list may show the end before the detail does: the transition is noted when the detail arrives (the next cycle retries a failed read).
@@ -429,6 +450,8 @@ export async function refreshJobs() {
     jobs.value = items;
     jobsLoaded.value = true;
     if (hadLoaded) items.forEach(noteTransition);
+    // The list only says that a job waits; the detail has the approvalIds.
+    items.forEach((j) => { if (j.waitingApproval && !j.isTerminal && !jobData.value[j.id]?.j?.pendingApprovals?.length) refreshJob(j.id); });
   } catch { /* offline: keep what we have */ }
 }
 
@@ -574,6 +597,7 @@ export async function refreshJob(id: string) {
     // Once the job ended, the final answer (in `j`) replaces the draft.
     patchJob(id, (d) => ({ ...d, j, draft: j.isTerminal ? '' : d.draft }));
     noteTransition(summaryOf(j));
+    noteApproval(j);
     if (was && !was.isTerminal && j.isTerminal) {
       refreshJobs();
       refreshHeader();

@@ -59,6 +59,7 @@
   "desktop.item.running": "Rodando",
   "desktop.item.needsYou": "Precisa de você",
   "desktop.note.planReady": "Plano pronto: precisa de você",
+  "desktop.note.approval": "Aprovação pendente: precisa de você",
   "desktop.note.failed": "Job falhou",
   "desktop.note.partial": "Entregue parcialmente",
   "desktop.note.warning": "Entregue com aviso",
