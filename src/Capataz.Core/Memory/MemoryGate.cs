@@ -25,7 +25,8 @@ public static partial class MemoryGate
     public static string? Reject(
         string text, IReadOnlyList<MemoryCitation> citations, string? request = null, string? trigger = null)
     {
-        if (IsOperational(text) || IsOperational(trigger) || WorkerTemplate().IsMatch(text.Trim()))
+        if (IsOperational(text) || IsOperational(trigger) || WorkerTemplate().IsMatch(text.Trim())
+            || WorkerStatistic().IsMatch(text))
             return Operational;
         if (IsRequestScope(text, request))
             return RequestScope;
@@ -40,7 +41,7 @@ public static partial class MemoryGate
 
     private static bool IsRequestScope(string text, string? request)
     {
-        if (ScopeOrder().IsMatch(text))
+        if (ScopeOrder().IsMatch(text) || RequestOutcome().IsMatch(text))
             return true;
         // "only" alone is also how a fact is told: it takes the request to have asked for the same limit.
         if (request is null || !ScopeWord().IsMatch(text) || !(ScopeWord().IsMatch(request) || ScopeOrder().IsMatch(request)))
@@ -60,6 +61,30 @@ public static partial class MemoryGate
         + @"|(?:^|:\s)falha (?:build_failed|test_failed|merge_conflict|falha)(?:\s\(|$)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WorkerTemplate();
+
+    private const string WorkerName =
+        @"\b(?:claude|codex|agy|antigravity|gemini|opencode|copilot|dsh|deepseek|ollama|openrouter)(?:-[\w.]+)*\b";
+
+    // The same in free text: a worker as the author of a fix ("corrigido usando agy-gemini", "claude corrigiu") or the
+    // quota it had left ("AGY abaixo de 10%"). Naming a worker is fine: this very repository has code about them.
+    [GeneratedRegex(
+        @"\b(?:corrigid[oa]s?|resolvid[oa]s?|feit[oa]s?|fixed|resolved|solved)\s+(?:usando|por|pelo|pela|com|using|by|with)\s+(?:o\s+|a\s+)?" + WorkerName
+        + "|" + WorkerName + @"\s+(?:corrigiu|resolveu|consertou|fixed|resolved|solved)\b"
+        + "|" + WorkerName + @"\s+(?:abaixo|acima|below|above|under|over)\s+(?:de\s+)?\d+\s*%",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WorkerStatistic();
+
+    // Alone it may be about code ("read outside the scope of the transaction"): it counts next to a change or the request.
+    private const string OutOfScope = @"(?:fora d[oe] escopo|out of scope|outside(?: of)? (?:the )?scope)\b";
+
+    // What that one job left undone or was told to leave out, not how the repository works.
+    [GeneratedRegex(
+        @"\b(?:tocar|toque|mexer|mexa|alter\w+|modific\w+|edit\w+|mudar|mudanças?|touch\w*|chang\w+|modif\w+)\b[^.;\n]*\b" + OutOfScope
+        + "|" + OutOfScope + @"\s+(?:d[oa]|of the)\s+(?:pedido|tarefa|job|issue|request|task)\b"
+        + @"|\b(?:não|nao)\s+(?:resolveu|resolve|corrigiu|corrige|atendeu|atende)\s+(?:\p{L}+\s+)?issues?\b"
+        + @"|\b(?:did not|didn't|does not|doesn't)\s+(?:resolve|fix|address|close)\s+(?:\p{L}+\s+)?issues?\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RequestOutcome();
 
     [GeneratedRegex(
         @"\b(?:não|nao)\s+(?:mexer|manipular|alterar|modificar|tocar|editar|mexa|manipule|altere|modifique|toque|edite)\b"

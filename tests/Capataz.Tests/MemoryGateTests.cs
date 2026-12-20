@@ -11,8 +11,18 @@ public class MemoryGateTests
     [InlineData("stuck_loop: repeated tool Edit", MemoryGate.Operational)]
     [InlineData("corrigido por opencode", MemoryGate.Operational)]
     [InlineData("Não manipular lógica de backend (Core e Server); focar exclusivamente no CLI", MemoryGate.RequestScope)]
+    [InlineData("A correção foi feita usando agy-gemini para resolver o build_failed.", MemoryGate.Operational)]
+    [InlineData("Padrão confirmado: claude corrigiu a falta de alterações no arquivo.", MemoryGate.Operational)]
+    [InlineData("Usar AGY abaixo de 10% no semanal causa falhas de verificação.", MemoryGate.Operational)]
+    [InlineData("Evite tocar em sistemas fora do escopo core+server.", MemoryGate.RequestScope)]
+    [InlineData("The new helper is outside the scope of the request", MemoryGate.RequestScope)]
+    [InlineData("diff não resolveu as issues #48, #8 e #13, apenas marcou #13 como pendente.", MemoryGate.RequestScope)]
     [InlineData("o teste lê a variável api_token=abc123 do ambiente", MemoryGate.Secret)]
     [InlineData("o Parser aceita somente UTF-8", null)]
+    [InlineData("O registro não declara o tipo e cria AntigravityUsageReader sem registro explícito", null)]
+    [InlineData("O diff altera a UI em src/Capataz.Web/src, mas não atualiza os assets em wwwroot", null)]
+    [InlineData("O reset da cota do claude é lido em UTC", null)]
+    [InlineData("A variável é lida fora do escopo da transação", null)]
     public void Reject_says_why_a_lesson_stays_out(string text, string? reason) =>
         Assert.Equal(reason, MemoryGate.Reject(text, Cited, "corrigir o Parser"));
 

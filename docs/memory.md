@@ -41,8 +41,8 @@ An entry gate refuses a lesson when:
 
 | Reason | When |
 |---|---|
-| `operational` | It is about a failure of the operation (quota, network, timeout, no changes, step limit, cancellation) or a "fixed by worker X" line |
-| `request_scope` | It repeats a restriction of that one request ("only the CLI", "do not touch X") |
+| `operational` | It is about a failure of the operation (quota, network, timeout, no changes, step limit, cancellation), or about a worker: who fixed what, or how much quota it had left |
+| `request_scope` | It repeats a restriction of that one request ("only the CLI", "do not touch X", "outside the scope") or says what that job left undone |
 | `secret` | It looks like it contains a secret |
 | `no_citation` | No file it cites exists in the job's commit |
 
