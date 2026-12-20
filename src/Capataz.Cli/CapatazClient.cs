@@ -6,8 +6,10 @@ using Capataz.Client.I18n;
 using Capataz.Core;
 using Capataz.Core.Api;
 using Capataz.Core.Budget;
+using Capataz.Core.Contracts;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Memory;
 using Capataz.Core.Stats;
 using Capataz.Core.Workspaces;
 
@@ -148,6 +150,55 @@ public sealed class CapatazClient : IDisposable
 
     public Task<WorkspaceDetail?> RevertWorkspaceInstructionsAsync(string id, CancellationToken ct) =>
         SendAsync<WorkspaceDetail?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/instructions/revert", null, ct);
+
+    public Task<IReadOnlyList<RepoMemoryItem>> ListMemoriesAsync(
+        string? repoPath, string? workspaceId, string? status, int? max, CancellationToken ct)
+    {
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(repoPath)) query.Add("repoPath=" + Uri.EscapeDataString(repoPath));
+        if (!string.IsNullOrWhiteSpace(workspaceId)) query.Add("workspaceId=" + Uri.EscapeDataString(workspaceId));
+        if (!string.IsNullOrWhiteSpace(status)) query.Add("status=" + Uri.EscapeDataString(status));
+        if (max is { } n) query.Add($"max={n}");
+        return SendAsync<IReadOnlyList<RepoMemoryItem>>(
+            HttpMethod.Get, query.Count == 0 ? "memory" : "memory?" + string.Join('&', query), null, ct);
+    }
+
+    public Task<RepoMemoryItem> UpdateMemoryAsync(long id, string? text, string? reason, string? kind, CancellationToken ct) =>
+        SendAsync<RepoMemoryItem>(HttpMethod.Put, $"memory/{id}", new { text, reason, kind }, ct);
+
+    public Task<RepoMemoryItem> ApproveMemoryAsync(long id, CancellationToken ct) =>
+        SendAsync<RepoMemoryItem>(HttpMethod.Post, $"memory/{id}/approve", null, ct);
+
+    public Task<RepoMemoryItem> RejectMemoryAsync(long id, CancellationToken ct) =>
+        SendAsync<RepoMemoryItem>(HttpMethod.Post, $"memory/{id}/reject", null, ct);
+
+    /// <summary>DELETE /memory/{id}; an unknown id is an <see cref="ApiException"/> (404).</summary>
+    public async Task<bool> DeleteMemoryAsync(long id, CancellationToken ct)
+    {
+        var result = await SendAsync<JsonElement>(HttpMethod.Delete, $"memory/{id}", null, ct).ConfigureAwait(false);
+        return result.TryGetProperty("deleted", out var deleted) && deleted.GetBoolean();
+    }
+
+    public Task<IReadOnlyList<RetrievalResult>> RecallMemoryAsync(
+        string repoPath, string query, string? workspaceId, IReadOnlyList<string>? sources, int? max, CancellationToken ct) =>
+        SendAsync<IReadOnlyList<RetrievalResult>>(
+            HttpMethod.Post, "memory/recall", new { repoPath, query, workspaceId, sources, max }, ct);
+
+    public Task<MemoryEvalInitResult> InitMemoryEvalAsync(bool force, CancellationToken ct) =>
+        SendAsync<MemoryEvalInitResult>(HttpMethod.Post, $"memory/eval/init?force={(force ? "true" : "false")}", null, ct);
+
+    /// <summary>GET /memory/eval/report; null when there is no evaluation file yet.</summary>
+    public async Task<MemoryEvalReport?> GetMemoryEvalReportAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await SendAsync<MemoryEvalReport>(HttpMethod.Get, "memory/eval/report", null, ct).ConfigureAwait(false);
+        }
+        catch (ApiException ex) when (ex.Status == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
 
     public Task<IReadOnlyList<JobSummary>> ListJobsAsync(int limit, CancellationToken ct) =>
         SendAsync<IReadOnlyList<JobSummary>>(HttpMethod.Get, $"jobs?limit={limit}", null, ct);

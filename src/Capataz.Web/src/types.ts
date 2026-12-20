@@ -448,6 +448,40 @@ export interface JobBaseSyncResult {
 }
 
 /** A durable job event as received over SSE. */
+export type MemoryKind = 'fact' | 'decision' | 'pitfall';
+export type MemoryStatus = 'candidate' | 'active' | 'superseded' | 'rejected';
+
+/** One lesson about a repository, as `GET /memory` returns it. */
+export interface MemoryItem {
+  id: number;
+  repoKey: string;
+  polarity: string;
+  text: string;
+  files: string[];
+  sourceJobId: string;
+  createdAt: string;
+  expiresAt: string;
+  workspaceId?: string | null;
+  kind: MemoryKind;
+  reason?: string | null;
+  citations?: { path: string; symbol?: string | null }[] | null;
+  status: MemoryStatus;
+  supersededBy?: number | null;
+  origin?: string | null;
+  helpful: number;
+  harmful: number;
+  lastConfirmedAt?: string | null;
+}
+
+/** One item of a `memory.injected` event. */
+export interface MemoryInjectedItem {
+  id: string;
+  source: string;
+  score: number;
+  why: string;
+  warning?: string | null;
+}
+
 export interface JobEvent {
   id: number;
   type: string;

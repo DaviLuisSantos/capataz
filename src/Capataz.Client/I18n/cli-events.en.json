@@ -105,6 +105,11 @@
   "cli-events.event.criticApproved": "critic approved",
   "cli-events.event.criticRequestedChanges": "critic requested changes",
   "cli-events.event.findings": "({n} finding(s))",
+  "cli-events.event.memoryInjected": "memory: {n} item(s) added to the prompt",
+  "cli-events.event.memoryInjectedRepair": "memory: {n} item(s) added to the repair",
+  "cli-events.event.memoryHeldOut": "memory left out of this job (comparison group)",
+  "cli-events.event.memoryFeedback": "memory feedback: {useful} useful, {wrong} wrong",
+  "cli-events.event.memoryConsolidated": "memory: {added} lesson(s) saved, {rejected} rejected",
 
   "cli-events.live.waiting": "waiting",
   "cli-events.live.newAttempt": "[new attempt]",

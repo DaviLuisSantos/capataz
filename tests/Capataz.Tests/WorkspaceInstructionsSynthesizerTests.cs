@@ -4,7 +4,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using Capataz.Core;
+using Capataz.Core.Memory;
 using Capataz.Core.Persistence;
+using Capataz.Core.Stats;
 using Capataz.Core.Workspaces;
 using Capataz.Core.Workers;
 using Microsoft.Data.Sqlite;
@@ -294,6 +296,97 @@ public class WorkspaceInstructionsSynthesizerTests
         }
         finally
         {
+            await store.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath)) File.Delete(dbPath);
+        }
+    }
+
+    [Fact]
+    public async Task Refresh_puts_the_recent_project_memories_in_the_prompt()
+    {
+        var (store, factory, dbPath) = await CreateStoreAsync();
+        var memory = new SqliteRepoMemoryStore(factory);
+        try
+        {
+            var repoPath = Path.Combine(Path.GetTempPath(), "capataz-synth-repo");
+            var created = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            await memory.AddAsync(new RepoMemoryItem(
+                ArmStatistics.RepoKey(repoPath), "negative", "Close the pool before deleting the database file",
+                ["src/Store.cs"], "job-1", created, created.AddYears(900)), default);
+
+            string? seenPrompt = null;
+            var fakeClient = new FakeOpenRouterClient((prompt, schema, timeout, ct) =>
+            {
+                seenPrompt = prompt;
+                return Task.FromResult(new OpenRouterResponse(
+                    Content: """{"updated":false,"instructions":null,"reason":"No relevant changes"}""",
+                    Tokens: null,
+                    DurationMs: 10,
+                    Model: "test-model",
+                    Error: null,
+                    Exhausted: false));
+            });
+
+            var synthesizer = Build.WorkspaceInstructionsSynthesizer(
+                store, null!, memory, Options.Create(CreateTestOptions()), TimeProvider.System, openRouter: fakeClient);
+            var ws = await store.CreateAsync(new WorkspaceUpsert("Test Project") { RepoPath = repoPath });
+
+            await synthesizer.RefreshAsync(ws.Workspace.Id);
+
+            Assert.Contains("Close the pool before deleting the database file", seenPrompt);
+        }
+        finally
+        {
+            await memory.DisposeAsync();
+            await store.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath)) File.Delete(dbPath);
+        }
+    }
+
+    [Fact]
+    public async Task Refresh_of_a_local_only_repository_sends_nothing_to_a_remote_provider()
+    {
+        var (store, factory, dbPath) = await CreateStoreAsync();
+        var memory = new SqliteRepoMemoryStore(factory);
+        try
+        {
+            var repoPath = Path.Combine(Path.GetTempPath(), "capataz-private-repo");
+            var created = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            await memory.AddAsync(new RepoMemoryItem(
+                ArmStatistics.RepoKey(repoPath), "negative", "Close the pool before deleting the database file",
+                ["src/Store.cs"], "job-1", created, created.AddYears(900)), default);
+            var options = CreateTestOptions();
+            options.Memory.LocalOnlyRepos = ["capataz-private-repo"];
+            var called = false;
+            var fakeClient = new FakeOpenRouterClient((prompt, schema, timeout, ct) =>
+            {
+                called = true;
+                return Task.FromResult(new OpenRouterResponse(
+                    Content: """{"updated":true,"instructions":"From a remote provider","reason":"x"}""",
+                    Tokens: null,
+                    DurationMs: 10,
+                    Model: "test-model",
+                    Error: null,
+                    Exhausted: false));
+            });
+
+            var synthesizer = Build.WorkspaceInstructionsSynthesizer(
+                store, null!, memory, Options.Create(options), TimeProvider.System, openRouter: fakeClient);
+            var ws = await store.CreateAsync(new WorkspaceUpsert("Test Project")
+            {
+                RepoPath = repoPath
+            });
+
+            var result = await synthesizer.RefreshAsync(ws.Workspace.Id);
+
+            Assert.False(called);
+            Assert.Equal("template", result!.Provider);
+        }
+        finally
+        {
+            await memory.DisposeAsync();
             await store.DisposeAsync();
             SqliteConnection.ClearAllPools();
             if (File.Exists(dbPath)) File.Delete(dbPath);

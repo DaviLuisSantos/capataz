@@ -137,6 +137,20 @@ Exemplo: Cerebras na frente do roteador, com o Gemini de reserva (a variável `C
 
 A resposta é gratuita para o custo registrado (0). Os mesmos nomes valem em `Memory:Providers`.
 
+## Repository memory (`Memory`)
+
+Settings under `Capataz:Memory`. See [memory.md](memory.md) for how the memory works.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Enabled` | `true` | Turns learning from jobs and giving memory to jobs on or off |
+| `Providers` | empty | Ordered providers that write the lessons, the project instructions and the thread titles; empty falls back to `UseOpenRouter` / `UseOllama` |
+| `MaxItems` | `3` | Most memories put into one prompt |
+| `MaxChars` | `2000` | Most characters of memory put into one prompt |
+| `TtlDays` | `60` | Validity of a memory, renewed when it is confirmed |
+| `HoldoutPercent` | `0` | Percentage of jobs left without memory, for comparison |
+| `LocalOnlyRepos` | empty | Repositories (full path or folder name) whose lessons and project instructions only `ollama` may write; see [privacy.md](privacy.md) |
+
 ## Usage meters
 
 A usage meter shows the usage or balance of any other provider as an icon in the sidebar and a row in the statistics

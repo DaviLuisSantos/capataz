@@ -39,7 +39,10 @@ public sealed class CliArgs
         ["description"] = ["workspaces"],
         ["icon"] = ["workspaces"],
         ["color"] = ["workspaces"],
-        ["repo-path"] = ["workspaces"],
+        ["repo-path"] = ["workspaces", "memory"],
+        // "status" is also a flag of update
+        ["status"] = ["memory"],
+        ["text"] = ["memory"],
         ["default-base-ref"] = ["workspaces"],
         ["instructions"] = ["workspaces"],
         ["memory-mode"] = ["workspaces"],
@@ -91,7 +94,7 @@ public sealed class CliArgs
         ["tray"] = ["desktop"],
         ["origin"] = ["config"],
         ["json"] = ["config"],
-        ["force"] = ["golden", "update"],
+        ["force"] = ["golden", "update", "memory"],
         ["help"] = ["*"],
         ["pinned"] = ["workspaces"],
         ["force-apply"] = ["workspaces"],
@@ -99,7 +102,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "restart", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "uninstall", "help", "version", "workspaces"];
+        ["serve", "stop", "restart", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "uninstall", "help", "version", "workspaces", "memory"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);

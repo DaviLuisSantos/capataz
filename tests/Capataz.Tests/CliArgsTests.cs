@@ -306,6 +306,13 @@ public class CliArgsTests
     }
 
     [Fact]
+    public void Status_takes_a_value_for_memory_and_is_a_flag_of_update()
+    {
+        Assert.Equal("active", CliArgs.Parse(["memory", "list", "--status", "active"]).Get("status"));
+        Assert.True(CliArgs.Parse(["update", "--status"]).Has("status"));
+    }
+
+    [Fact]
     public void Uninstall_accepts_keep_data_and_yes_and_rejects_update_options()
     {
         var a = CliArgs.Parse(["uninstall", "--keep-data", "--yes"]);

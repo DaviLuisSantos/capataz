@@ -24,6 +24,12 @@ public static partial class ServiceCollectionExtensions
     private static void AddWorkspaces(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<IRepoMemoryStore, SqliteRepoMemoryStore>();
+        // The stores are only IAsyncDisposable: the host disposes the container asynchronously.
+        services.AddSingleton<IEpisodeStore, SqliteEpisodeStore>();
+        services.AddSingleton<IMemorySearch, SqliteMemorySearch>();
+        services.AddSingleton<MemoryFeedbackCollector>();
+        services.AddSingleton<MemoryRecall>();
+        services.AddSingleton<MemoryEvaluator>();
         services.AddSingleton<IWorkspaceStore, SqliteWorkspaceStore>();
         services.AddSingleton<IThreadMetadataStore, SqliteThreadMetadataStore>();
         services.AddSingleton<WorkspaceFileStore>();

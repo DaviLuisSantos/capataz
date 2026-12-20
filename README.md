@@ -199,6 +199,7 @@ The rest of this document moved to `docs/`, by subject:
 - [Jobs: lead, subtasks, integration, verification and repair (M2a, M2b)](docs/jobs.md)
 - [CLI, Web UI, budget, workspaces, router and question mode (M3)](docs/cli-ui-budget.md)
 - [Worker catalog, routes, advisor and direct answer (M6)](docs/workers-routes-advisor.md)
+- [Repository memory](docs/memory.md)
 - [Telemetry](docs/telemetry.md)
 - [Orchestration details: cited issues, guard, desktop app, layout, race, isolation, duel](docs/orchestration.md)
 - [Antigravity, pools, provider order and OpenRouter / OpenCode](docs/orchestration-additions.md)

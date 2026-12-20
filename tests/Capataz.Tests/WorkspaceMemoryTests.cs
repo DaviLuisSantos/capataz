@@ -53,8 +53,9 @@ public class WorkspaceMemoryTests
             var repoKey = "test/repo";
 
             // Add memories for ws1 (same file so both match the query)
-            await memStore.AddAsync(new RepoMemoryItem(repoKey, "positive", "ws1 lesson 1", ["file1.cs"], "job1", now, now.AddDays(30), ws1.Workspace.Id), CancellationToken.None);
-            await memStore.AddAsync(new RepoMemoryItem(repoKey, "negative", "ws1 lesson 2", ["file1.cs"], "job2", now, now.AddDays(30), ws1.Workspace.Id), CancellationToken.None);
+            // Different subjects: opposite lessons about the same one would supersede each other.
+            await memStore.AddAsync(new RepoMemoryItem(repoKey, "positive", "ws1 lesson 1 parser", ["file1.cs"], "job1", now, now.AddDays(30), ws1.Workspace.Id), CancellationToken.None);
+            await memStore.AddAsync(new RepoMemoryItem(repoKey, "negative", "ws1 lesson 2 billing", ["file1.cs"], "job2", now, now.AddDays(30), ws1.Workspace.Id), CancellationToken.None);
 
             // Add memories for ws2
             await memStore.AddAsync(new RepoMemoryItem(repoKey, "positive", "ws2 lesson 1", ["file2.cs"], "job3", now, now.AddDays(30), ws2.Workspace.Id), CancellationToken.None);
@@ -67,8 +68,8 @@ public class WorkspaceMemoryTests
 
             Assert.Equal(2, results.Count);
             Assert.All(results, r => Assert.Equal(ws1.Workspace.Id, r.WorkspaceId));
-            Assert.Contains(results, r => r.Text == "ws1 lesson 1");
-            Assert.Contains(results, r => r.Text == "ws1 lesson 2");
+            Assert.Contains(results, r => r.Text == "ws1 lesson 1 parser");
+            Assert.Contains(results, r => r.Text == "ws1 lesson 2 billing");
             Assert.DoesNotContain(results, r => r.Text == "ws2 lesson 1");
             Assert.DoesNotContain(results, r => r.Text == "global lesson");
         }

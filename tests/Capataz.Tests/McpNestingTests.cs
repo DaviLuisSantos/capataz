@@ -26,7 +26,7 @@ public sealed class McpNestingTests
             new[]
             {
                 "capataz_ask_advisor", "capataz_diff_job", "capataz_get_job", "capataz_get_workspace",
-                "capataz_list_jobs", "capataz_list_workspaces", "capataz_wait_job", "capataz_workers",
+                "capataz_list_jobs", "capataz_list_workspaces", "capataz_recall", "capataz_wait_job", "capataz_workers",
             },
             names);
     }
@@ -67,7 +67,7 @@ public sealed class McpNestingTests
             """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", CancellationToken.None);
 
         using var doc = JsonDocument.Parse(response!);
-        Assert.Equal(19, doc.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
+        Assert.Equal(20,doc.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
     }
 
     [Fact]

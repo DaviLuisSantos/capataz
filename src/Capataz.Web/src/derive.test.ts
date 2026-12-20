@@ -1,7 +1,7 @@
 import { canContinue } from './derive';
 // What the interface says about a request in each of its endings.
 import { describe, expect, it } from 'vitest';
-import { attentionOf, pipeline, statusOf, summaryOf } from './derive';
+import { attentionOf, describeEvent, pipeline, statusOf, summaryOf } from './derive';
 import type { StatusInfo, Step, StepState } from './derive';
 import { FINALS } from './test/fixtures';
 import type { AttentionKind } from './types';
@@ -151,5 +151,16 @@ describe('canContinue', () => {
     [{ status: 'completed' }, false],
   ])('%o -> %s', (job, expected) => {
     expect(canContinue(job)).toBe(expected);
+  });
+});
+
+describe('describeEvent: memory', () => {
+  const line = (type: string, payload: Record<string, unknown>) =>
+    describeEvent({ id: 1, type, at: '2026-12-20T12:00:00Z', subtaskId: null, payload })?.text;
+
+  it('writes a line for each memory event', () => {
+    expect(line('memory.injected', { items: [{}, {}] })).toBe('2 memórias incluídas');
+    expect(line('memory.feedback', { votes: [{ useful: true }, { useful: false }] })).toBe('avaliação da memória: 1 úteis, 1 erradas');
+    expect(line('memory.consolidated', { added: 2, rejected: ['x'] })).toBe('memória consolidada: 2 novas, 1 recusadas');
   });
 });

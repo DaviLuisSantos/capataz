@@ -232,6 +232,16 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("subtaskCompleted", ("summary", Str(p, "summary")));
             case JobEventTypes.SubtaskFailed:
                 return Event("subtaskFailed", ("reason", Str(p, "reason")));
+            case JobEventTypes.MemoryInjected:
+                return Bool(p, "heldOut")
+                    ? Event("memoryHeldOut")
+                    : Event(Str(p, "target") == "repair" ? "memoryInjectedRepair" : "memoryInjected", ("n", Count(p, "items")));
+            case JobEventTypes.MemoryFeedback:
+                var votes = Items(p, "votes");
+                var useful = votes.Count(v => Bool(v, "useful"));
+                return Event("memoryFeedback", ("useful", useful), ("wrong", votes.Count - useful));
+            case JobEventTypes.MemoryConsolidated:
+                return Event("memoryConsolidated", ("added", Int(p, "added")), ("rejected", Count(p, "rejected")));
             case JobEventTypes.PlanApproved:
                 return DescribeApproval(p);
             case JobEventTypes.CriticStarted:

@@ -98,7 +98,10 @@ internal static class Build
         Func<string, ILead?>? resolveLead = null,
         IWebResearcher? webResearcher = null,
         IWorkerHealth? health = null,
-        ToolCallRecorder? recorder = null) =>
+        ToolCallRecorder? recorder = null,
+        IMemorySearch? memorySearch = null,
+        IEpisodeStore? episodes = null,
+        IWorkspaceStore? workspaces = null) =>
         new(
             lead: lead,
             scheduler: scheduler,
@@ -124,7 +127,7 @@ internal static class Build
             projects: projects!,
             sharedWorktrees: sharedWorktrees!,
             hub: hub!,
-            memory: memory!,
+            recall: MemoryRecall(store, options, memory, memorySearch, episodes, workspaces),
             tieJudge: tieJudge!,
             codexThreads: codexThreads,
             explorer: explorer!,
@@ -149,7 +152,8 @@ internal static class Build
         ProcessSlots? slots = null,
         TaskEventHub? hub = null,
         IWorkerCatalog? catalog = null,
-        ToolCallRecorder? recorder = null) =>
+        ToolCallRecorder? recorder = null,
+        MemoryRecall? recall = null) =>
         new(
             workers: workers,
             escalation: escalation,
@@ -166,7 +170,53 @@ internal static class Build
             slots: slots!,
             hub: hub!,
             catalog: catalog!,
-            recorder: recorder!);
+            recorder: recorder!,
+            recall: recall ?? MemoryRecall(store, options));
+
+    /// <summary>
+    /// The memory recall of a test: over <paramref name="memory"/> and <paramref name="search"/> when given; without a
+    /// search nothing is found, so nothing is recalled or recorded.
+    /// </summary>
+    public static MemoryRecall MemoryRecall(
+        IEventStore store,
+        IOptions<CapatazOptions> options,
+        IRepoMemoryStore? memory = null,
+        IMemorySearch? search = null,
+        IEpisodeStore? episodes = null,
+        IWorkspaceStore? workspaces = null,
+        TimeProvider? time = null) =>
+        new(
+            store: memory ?? NothingStored.Instance,
+            search: search ?? NothingStored.Instance,
+            episodes: episodes ?? NothingStored.Instance,
+            workspaces: workspaces!,
+            events: store,
+            options: options,
+            time: time ?? TimeProvider.System,
+            logger: Microsoft.Extensions.Logging.Abstractions.NullLogger<MemoryRecall>.Instance);
+
+    /// <summary>A memory with nothing in it: no lesson, no search result, no episode.</summary>
+    private sealed class NothingStored : IRepoMemoryStore, IMemorySearch, IEpisodeStore
+    {
+        public static readonly NothingStored Instance = new();
+
+        public Task AddAsync(RepoMemoryItem item, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<RepoMemoryItem>> RelevantAsync(
+            string repoKey, string prompt, IReadOnlyList<string> files, int max, DateTimeOffset now, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<RepoMemoryItem>>([]);
+
+        public Task<IReadOnlyList<Capataz.Core.Contracts.RetrievalResult>> SearchAsync(
+            MemorySearchRequest request, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<Capataz.Core.Contracts.RetrievalResult>>([]);
+
+        public Task UpsertAsync(JobEpisode episode, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<JobEpisode?> GetAsync(string jobId, CancellationToken ct) => Task.FromResult<JobEpisode?>(null);
+
+        public Task<IReadOnlySet<string>> KnownJobIdsAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlySet<string>>(new HashSet<string>());
+    }
 
     public static ClaudeRouter ClaudeRouter(
         RouterOptions options,

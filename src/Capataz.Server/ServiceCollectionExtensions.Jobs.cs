@@ -78,7 +78,8 @@ public static partial class ServiceCollectionExtensions
             slots: sp.GetRequiredService<ProcessSlots>(),
             hub: sp.GetRequiredService<TaskEventHub>(),
             catalog: sp.GetRequiredService<IWorkerCatalog>(),
-            recorder: sp.GetRequiredService<ToolCallRecorder>()));
+            recorder: sp.GetRequiredService<ToolCallRecorder>(),
+            recall: sp.GetRequiredService<MemoryRecall>()));
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>(sp => new JobVerifier(
             sp.GetRequiredService<Verifier>(),
@@ -127,7 +128,7 @@ public static partial class ServiceCollectionExtensions
             workspaces: sp.GetRequiredService<IWorkspaceStore>(),
             recorder: sp.GetRequiredService<ToolCallRecorder>(),
             approvals: sp.GetRequiredService<McpApprovalBroker>(),
-            memory: sp.GetRequiredService<IRepoMemoryStore>()));
+            recall: sp.GetRequiredService<MemoryRecall>()));
         services.AddSingleton<GitSyncer>();
         services.AddSingleton(sp => new DiffCritic(
             options: sp.GetRequiredService<IOptions<CapatazOptions>>(),
@@ -193,7 +194,7 @@ public static partial class ServiceCollectionExtensions
                 projects: sp.GetRequiredService<ProjectStore>(),
                 sharedWorktrees: sp.GetRequiredService<SharedWorktreePool>(),
                 hub: sp.GetRequiredService<TaskEventHub>(),
-                memory: sp.GetRequiredService<IRepoMemoryStore>(),
+                recall: sp.GetRequiredService<MemoryRecall>(),
                 tieJudge: sp.GetRequiredService<IRaceTieJudge>(),
                 codexThreads: sp.GetService<CodexAppServerClient>(),
                 explorer: sp.GetRequiredService<ILeadExplorer>(),

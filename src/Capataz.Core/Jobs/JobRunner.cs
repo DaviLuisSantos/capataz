@@ -74,7 +74,7 @@ public sealed class JobRunner
         ProjectStore projects,
         SharedWorktreePool sharedWorktrees,
         TaskEventHub hub,
-        IRepoMemoryStore memory,
+        MemoryRecall recall,
         IRaceTieJudge tieJudge,
         ILeadExplorer explorer,
         IWebResearcher webResearcher,
@@ -95,7 +95,7 @@ public sealed class JobRunner
         eventLog = new JobEventLog(store);
         ender = new JobEnder(eventLog, worktrees, options, escalator, logger);
         issues = new CitedIssues(issueReader);
-        preparation = new LeadPreparation(memory, explorer, webResearcher, verifier, options, logger);
+        preparation = new LeadPreparation(recall, explorer, webResearcher, verifier, options, logger);
 
         var early = new EarlySubtasks(eventLog, scheduler, issues, worktrees, options, logger);
         planner = new JobPlanner(
@@ -197,8 +197,9 @@ public sealed class JobRunner
                 return;
             }
 
-            // What earlier jobs learned about the repository; read while the plan is made. Never throws.
-            var memoryTask = preparation.MemoryAsync(work, ct);
+            // What earlier jobs learned about the repository; read once while the plan is made and given to the lead and
+            // to every subtask, so the job gets a single memory.injected. Never throws.
+            var memoryTask = preparation.MemoryAsync(jobId, work, ct);
             var plan = resume?.Plan
                 ?? await planner.PlanAsync(jobId, work, context, memoryTask, ct, resume is null ? early : null).ConfigureAwait(false);
             if (plan is null)

@@ -105,6 +105,11 @@
   "cli-events.event.criticApproved": "crítico aprovou",
   "cli-events.event.criticRequestedChanges": "crítico pediu mudanças",
   "cli-events.event.findings": "({n} apontamento(s))",
+  "cli-events.event.memoryInjected": "memória: {n} item(ns) no prompt",
+  "cli-events.event.memoryInjectedRepair": "memória: {n} item(ns) no reparo",
+  "cli-events.event.memoryHeldOut": "memória não usada neste job (grupo de comparação)",
+  "cli-events.event.memoryFeedback": "avaliação da memória: {useful} útil(eis), {wrong} errada(s)",
+  "cli-events.event.memoryConsolidated": "memória: {added} lição(ões) gravada(s), {rejected} recusada(s)",
 
   "cli-events.live.waiting": "aguardando",
   "cli-events.live.newAttempt": "[nova tentativa]",

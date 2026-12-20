@@ -1,3 +1,4 @@
+using Capataz.Core.Contracts;
 using Capataz.Core.Workers;
 
 namespace Capataz.Tests;
@@ -73,6 +74,26 @@ public class WorkerStatusTests
         var report = WorkerStatus.Parse("```\ncode\nSTATUS: complete\n```");
 
         Assert.Equal("```\ncode\n```", report.Message);
+    }
+
+    [Theory]
+    [InlineData("MEMORY: m12=useful, m15=wrong\nSTATUS: complete")]
+    [InlineData("**Memory:** `M12`=Useful, `m15`=WRONG, m9=maybe, x1=useful\n\n**STATUS: complete**")]
+    [InlineData("```\nMEMORY: m12=useful, m15=wrong\nSTATUS: complete\n```")]
+    public void The_memory_line_before_the_status_is_read_and_removed(string lines)
+    {
+        var report = WorkerStatus.Parse("Done.\n\n" + lines);
+
+        Assert.Equal("Done.", report.Message);
+        Assert.Equal([new MemoryVote("m12", true), new MemoryVote("m15", false)], report.MemoryVotes);
+    }
+
+    [Fact]
+    public void Prose_about_memory_before_the_status_stays()
+    {
+        var report = WorkerStatus.Parse("Memory: usage went down.\nSTATUS: complete");
+
+        Assert.Equal(new WorkerReport("Memory: usage went down.", null), report);
     }
 
     [Fact]

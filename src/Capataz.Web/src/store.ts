@@ -454,6 +454,7 @@ const TYPES = [
   'job.accepted', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro',
   'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started', 'subtask.steered',
   'approval.requested', 'approval.decided', 'mcp.skipped',
+  'memory.injected', 'memory.feedback', 'memory.consolidated',
 ];
 const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
 

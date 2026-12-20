@@ -84,6 +84,22 @@ $task = Invoke-RestMethod -Method Post http://127.0.0.1:5317/tasks -ContentType 
 curl.exe -N "http://127.0.0.1:5317/tasks/$($task.id)/events"
 ```
 
+### Repository memory
+
+See [memory.md](memory.md). JSON is camelCase.
+
+| Method | Path | Result |
+|---|---|---|
+| `GET` | `/memory?repoPath=&workspaceId=&status=&max=` | Memories of any status, expired ones included (`max` default 200) |
+| `PUT` | `/memory/{id}` | Body `{ text?, reason?, kind? }`; the changed memory, or `404`. `400` for empty text, an unknown kind or a text or reason that looks like a secret |
+| `POST` | `/memory/{id}/approve`, `/memory/{id}/reject` | The changed memory, or `404` |
+| `DELETE` | `/memory/{id}` | `{ "deleted": true }`, or `404` |
+| `POST` | `/memory/recall` | Body `{ repoPath, query, workspaceId?, sources?, max? }`; search results. `sources` is `memory` and/or `episode` (default both); `max` defaults to 3, at most 10 |
+| `POST` | `/memory/eval/init?force=` | Writes the evaluation file; `409` when it exists and `force` is not `true` |
+| `GET` | `/memory/eval/report` | Evaluation report, or `404` without the file |
+
+`repoPath` may be a worktree: it is resolved to its main repository.
+
 ### Server-Sent Events
 
 The stream replays the durable events after `Last-Event-ID` (header, or `?lastEventId=`), then follows
@@ -147,3 +163,14 @@ subtask (branches of subtasks that already succeeded stay for `resume`; a standa
 on startup a task created through `/tasks` that is still `queued` is enqueued again from the event log, so it
 survives the restart. A task that was already running (or verifying), and any unfinished subtask of a job,
 becomes `task.failed` with reason `interrupted`.
+
+### Memory events
+
+| Event | Payload |
+|---|---|
+| `memory.injected` | `items` (`id, source, score, why, warning?`), `heldOut`, `target` (`prompt` or `repair`) |
+| `memory.feedback` | `votes` (`id, useful`) |
+| `memory.consolidated` | `added`, `rejected` (reasons of the entry gate) |
+
+`memory.consolidated` and `memory.feedback` are written after the job's terminal event, so a client that stops
+listening at the terminal event does not see them. See [memory.md](memory.md).

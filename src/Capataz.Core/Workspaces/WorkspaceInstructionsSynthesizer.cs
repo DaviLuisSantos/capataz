@@ -72,7 +72,7 @@ public sealed class WorkspaceInstructionsSynthesizer(
             contextSb.AppendLine();
         }
 
-        // Collect recent repo memories for this workspace (using RelevantAsync with empty prompt to get recent)
+        // Collect recent repo memories for this workspace
         if (memory is not null)
         {
             var repoKey = !string.IsNullOrWhiteSpace(workspace.RepoPath)
@@ -82,7 +82,7 @@ public sealed class WorkspaceInstructionsSynthesizer(
             if (!string.IsNullOrEmpty(repoKey))
             {
                 var now = time.GetUtcNow();
-                var memories = await memory.RelevantAsync(repoKey, "", [], MaxFindings, now, workspaceId, workspace.MemoryMode, ct).ConfigureAwait(false);
+                var memories = await memory.RecentAsync(repoKey, MaxFindings, now, workspaceId, workspace.MemoryMode, ct).ConfigureAwait(false);
                 if (memories.Count > 0)
                 {
                     contextSb.AppendLine("=== Recent Repository Lessons ===");
@@ -116,8 +116,12 @@ public sealed class WorkspaceInstructionsSynthesizer(
         }
 
         // Try each provider in order
+        var localOnly = !string.IsNullOrWhiteSpace(workspace.RepoPath)
+            && RepoMemoryConsolidator.IsLocalOnly(options.Value.Memory, ArmStatistics.RepoKey(workspace.RepoPath));
         foreach (var provider in options.Value.Memory.EffectiveProviders)
         {
+            if (localOnly && provider != "ollama")
+                continue;
             if (!(Synthesizers.Contains(provider) || options.Value.CompatibleProvider(provider) is not null) || completions.Find(provider) is not { IsAvailable: true } completion)
                 continue;
 

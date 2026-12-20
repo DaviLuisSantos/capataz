@@ -364,6 +364,15 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'escalation.started': return mk(t('session.tag.escalated'), 'warn', t('session.event.escalateTo', { worker: workerShort(p.worker) }));
     case 'budget.warning': return mk(t('session.tag.budget'), 'warn', t('session.event.budgetWarning', { kind: p.kind }));
     case 'budget.blocked': return mk(t('session.tag.budget'), 'bad', `${p.action} (${p.kind})`);
+    case 'memory.injected': return mk(t('job.memory.tag'), p.heldOut ? 'muted' : 'info',
+      p.heldOut ? t('job.memory.heldOut') : tn(p.target === 'repair' ? 'job.memory.injectedRepair' : 'job.memory.injected', (p.items || []).length));
+    case 'memory.feedback': {
+      const votes: { useful: boolean }[] = p.votes || [];
+      const useful = votes.filter((v) => v.useful).length;
+      return mk(t('job.memory.tag'), 'info', t('job.memory.feedback', { useful, wrong: votes.length - useful }));
+    }
+    case 'memory.consolidated': return mk(t('job.memory.tag'), 'ok',
+      t('job.memory.consolidated', { added: p.added ?? 0, rejected: (p.rejected || []).length }));
     case 'job.completed': return mk(t('session.tag.request'), 'ok', p.planOnly ? t('session.event.planReady') : t('session.event.completed'));
     case 'job.failed': return mk(t('session.tag.request'), 'bad', clip(p.reason, 140));
     case 'job.cancelled': return mk(t('session.tag.request'), 'muted', t('session.event.cancelled'));

@@ -40,7 +40,7 @@ public sealed class DirectAnswerer(
     IWorkspaceStore workspaces,
     ToolCallRecorder recorder,
     McpApprovalBroker approvals,
-    IRepoMemoryStore memory)
+    MemoryRecall recall)
 {
     /// <summary>The subtask id of the run in the job's events.</summary>
     public const string SubtaskId = "answer";
@@ -54,7 +54,9 @@ public sealed class DirectAnswerer(
     private readonly IWorkspaceStore? _workspaces = workspaces;
     private readonly DataPaths _paths = paths;
 
-    private async Task<string?> BuildProjectContextAsync(string workspaceId, string repoPath, CancellationToken ct)
+    /// <param name="query">The message being answered: a long document enters by its matching sections. Null for the
+    /// session key, which must not change from one message to the next.</param>
+    private async Task<string?> BuildProjectContextAsync(string workspaceId, string repoPath, CancellationToken ct, string? query = null)
     {
         if (_workspaces is null)
             return null;
@@ -64,7 +66,7 @@ public sealed class DirectAnswerer(
         var filesRoot = Path.Combine(_paths.Root, "workspace-files", workspaceId);
         var budget = await WorkspaceContextBuilder.BuildWithReportAsync(
             detail, repoPath, options.Value.Workspaces.ContextMaxChars, options.Value.Workspaces.MaxContextFileChars,
-            filesRoot, ct).ConfigureAwait(false);
+            filesRoot, ct, query).ConfigureAwait(false);
         return budget.Text;
     }
 
@@ -170,9 +172,6 @@ public sealed class DirectAnswerer(
             : new McpApprovalEndpoint($"http://127.0.0.1:{options.Value.Port}{McpApprovalBroker.Path}", approvalRun.Token);
         if (approvalRun is not null)
             timeout = Math.Max(timeout, McpApprovalBroker.RunTimeoutSeconds);
-        var projectContext = job.WorkspaceId is not null
-            ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, ct).ConfigureAwait(false)
-            : null;
         var runDir = !string.IsNullOrWhiteSpace(job.RepoPath) ? job.RepoPath : ChatWorkDir(job.WorkspaceId);
 
         // A worker that keeps sessions picks up the one the previous message of the thread left, when nothing changed.
@@ -180,8 +179,13 @@ public sealed class DirectAnswerer(
         string? resume = null;
         if (worker is ISessionWorker { ResumesSessions: true })
         {
+            // The key reads the project context without the message: with it, a long document would enter by other
+            // sections on each message, the key would change and the session would never be resumed.
+            var keyContext = job.WorkspaceId is not null
+                ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, ct).ConfigureAwait(false)
+                : null;
             sessionKey = AnswerSessions.Key(job.Chat, resolvedMcp?.Select(s => s.Name).ToList(),
-                job.Chat ? null : job.BaseCommit, projectContext);
+                job.Chat ? null : job.BaseCommit, keyContext);
             if (!string.IsNullOrWhiteSpace(job.ContinuesFrom))
             {
                 var previous = AnswerSessions.Find(await store.ReadJobAsync(job.ContinuesFrom, ct: ct).ConfigureAwait(false));
@@ -195,9 +199,12 @@ public sealed class DirectAnswerer(
             jobId, subtask, job.RepoPath, work.Prompt, job.BaseRef, job.BaseCommit, "", [], null, timeout,
             Question: job.Chat ? false : true,
             RepoMap: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await repoMap().ConfigureAwait(false),
-            Context: context, ProjectContext: projectContext,
+            Context: context,
+            ProjectContext: job.WorkspaceId is not null
+                ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, ct, job.Prompt).ConfigureAwait(false)
+                : null,
             Chat: job.Chat,
-            Memory: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await MemoryAsync(job, ct).ConfigureAwait(false)));
+            Memory: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await recall.ForJobAsync(jobId, job, ct).ConfigureAwait(false)));
 
         // A resumed session already holds the context and the earlier turns: it gets only the new message.
         var prompt = resume is null
@@ -413,25 +420,6 @@ public sealed class DirectAnswerer(
         var status = await _git.RunCheckedAsync(
             repo, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], ct).ConfigureAwait(false);
         return new Snapshot(head.Trim(), status);
-    }
-
-    /// <summary>What earlier jobs learned about the repository that bears on the question; null when off, empty or failing.</summary>
-    private async Task<string?> MemoryAsync(JobCreated job, CancellationToken ct)
-    {
-        var o = options.Value.Memory;
-        if (!o.Enabled)
-            return null;
-        try
-        {
-            var items = await memory.RelevantAsync(
-                ArmStatistics.RepoKey(job.RepoPath), job.Prompt, [], o.MaxItems, time.GetUtcNow(), ct).ConfigureAwait(false);
-            return RepoMemoryFormat.Render(items);
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            logger.LogWarning(ex, "Could not read the repository memory of {Repo}", job.RepoPath);
-            return null;
-        }
     }
 
     private async Task<WorkerResult> RunWorkerAsync(

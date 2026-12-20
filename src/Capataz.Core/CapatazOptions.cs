@@ -378,7 +378,7 @@ public sealed class WorkspaceOptions
 public sealed class RepoMemoryOptions
 {
     public bool Enabled { get; set; } = true;
-    public int MaxItems { get; set; } = 5;
+    public int MaxItems { get; set; } = 3;
     public int TtlDays { get; set; } = 60;
 
     /// <summary>
@@ -412,6 +412,15 @@ public sealed class RepoMemoryOptions
 
     /// <summary>Legacy: same as <see cref="UseOllama"/>, with an OpenRouter model. Prefer <see cref="Providers"/>.</summary>
     public bool UseOpenRouter { get; set; }
+
+    /// <summary>Maximum characters of memory put into one prompt.</summary>
+    public int MaxChars { get; set; } = 2000;
+
+    /// <summary>Percentage of jobs left without memory, to measure what it is worth; 0 = none.</summary>
+    public int HoldoutPercent { get; set; }
+
+    /// <summary>Repositories whose lessons may only be synthesized by the local model ("ollama").</summary>
+    public List<string> LocalOnlyRepos { get; set; } = [];
 }
 
 public sealed class WebhookNotifierOptions

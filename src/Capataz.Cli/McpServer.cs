@@ -18,7 +18,7 @@ public sealed class McpServer(
     private static readonly HashSet<string> WorkerTools = new(StringComparer.Ordinal)
     {
         "capataz_ask_advisor", "capataz_diff_job", "capataz_get_job", "capataz_get_workspace",
-        "capataz_list_jobs", "capataz_list_workspaces", "capataz_wait_job", "capataz_workers",
+        "capataz_list_jobs", "capataz_list_workspaces", "capataz_recall", "capataz_wait_job", "capataz_workers",
     };
 
     private string? _mcpClientName;
@@ -216,6 +216,7 @@ public sealed class McpServer(
                 await client.SyncBaseAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), CapatazJson.Options),
             "capataz_ask_advisor" => await ToolAskAdvisorAsync(args, ct).ConfigureAwait(false),
             "capataz_workers" => (await client.GetWorkersAsync(ct).ConfigureAwait(false)).GetRawText(),
+            "capataz_recall" => await ToolRecallAsync(args, ct).ConfigureAwait(false),
             "capataz_errors" => (await client.GetErrorsJsonAsync(OptionalInt(args, "days") ?? 7, OptionalString(args, "worker"), OptionalString(args, "origin"), ct).ConfigureAwait(false)).GetRawText(),
             "capataz_list_workspaces" => await ToolListWorkspacesAsync(args, ct).ConfigureAwait(false),
             "capataz_get_workspace" => await ToolGetWorkspaceAsync(args, ct).ConfigureAwait(false),
@@ -285,6 +286,17 @@ public sealed class McpServer(
         var seconds = Math.Clamp(OptionalInt(args, "timeoutSeconds") ?? McpTools.DefaultWaitSeconds, 1, McpTools.MaxWaitSeconds);
         var job = await client.WaitJobAsync(RequiredString(args, "jobId"), TimeSpan.FromSeconds(seconds), ct).ConfigureAwait(false);
         return JobText(job, args);
+    }
+
+    private async Task<string> ToolRecallAsync(JsonElement args, CancellationToken ct)
+    {
+        var kind = OptionalString(args, "kind");
+        if (kind is not (null or "memory" or "episode"))
+            throw new InvalidOperationException("Argument 'kind' must be memory or episode.");
+        var results = await client.RecallMemoryAsync(
+            RequiredString(args, "repoPath"), RequiredString(args, "query"), OptionalString(args, "workspaceId"),
+            kind is null ? null : [kind], OptionalInt(args, "max"), ct).ConfigureAwait(false);
+        return ToText(results);
     }
 
     private async Task<string> ToolListWorkspacesAsync(JsonElement args, CancellationToken ct)

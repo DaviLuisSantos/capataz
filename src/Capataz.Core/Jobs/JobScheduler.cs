@@ -186,7 +186,7 @@ public sealed class JobScheduler(
                         ? (await WorkspaceContextBuilder.BuildWithReportAsync(
                             (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath,
                             _options.Workspaces.ContextMaxChars, _options.Workspaces.MaxContextFileChars,
-                            Path.Combine(_paths!.Root, "workspace-files", job.WorkspaceId), ct).ConfigureAwait(false)).Text
+                            Path.Combine(_paths!.Root, "workspace-files", job.WorkspaceId), ct, job.Prompt).ConfigureAwait(false)).Text
                         : null;
                     var request = new SubtaskRunRequest(
                         jobId, s, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
@@ -285,7 +285,7 @@ public sealed class JobScheduler(
             ? (await WorkspaceContextBuilder.BuildWithReportAsync(
                 (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath,
                 _options.Workspaces.ContextMaxChars, _options.Workspaces.MaxContextFileChars,
-                Path.Combine(_paths!.Root, "workspace-files", job.WorkspaceId), ct).ConfigureAwait(false)).Text
+                Path.Combine(_paths!.Root, "workspace-files", job.WorkspaceId), ct, job.Prompt).ConfigureAwait(false)).Text
             : null;
         var request = new SubtaskRunRequest(
             jobId, subtask, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,

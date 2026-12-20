@@ -128,6 +128,7 @@ public sealed class CliRunner(
                 "config" => await ConfigAsync(parsed, client, ct).ConfigureAwait(false),
                 "budget" => await BudgetAsync(client, ct).ConfigureAwait(false),
                 "workspaces" => await WorkspacesAsync(parsed, client, ct).ConfigureAwait(false),
+                "memory" => await MemoryAsync(parsed, client, ct).ConfigureAwait(false),
                 _ => Usage(Texts.T("cli-run.args.unknownCommand", ("command", parsed.Command))),
             };
         }
@@ -1584,6 +1585,111 @@ public sealed class CliRunner(
             return false;
         value = parsed;
         return true;
+    }
+
+    // ---------------------------------------------------------------- memory
+
+    private async Task<int> MemoryAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        var sub = args.Positionals.Count > 0 ? args.Positionals[0] : null;
+        var rest = args.Positionals.Skip(1).ToList();
+        var valid = sub switch
+        {
+            "list" => rest.Count == 0,
+            "approve" or "reject" or "edit" or "delete" => rest.Count == 1,
+            "recall" => rest.Count > 0,
+            "eval" => rest is ["init" or "run"],
+            _ => false,
+        };
+        if (!valid)
+            return Usage(Texts.T("cli-run.memory.usage"));
+
+        long id = 0;
+        if (sub is "approve" or "reject" or "edit" or "delete")
+        {
+            // Both "12" and "m12", the form recall prints.
+            var raw = rest[0].StartsWith('m') ? rest[0][1..] : rest[0];
+            if (!long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out id))
+                return Usage(Texts.T("cli-run.memory.invalidId", ("value", rest[0])));
+        }
+        var text = args.Get("text");
+        if (sub == "edit" && string.IsNullOrWhiteSpace(text))
+            return Usage(Texts.T("cli-run.memory.textRequired"));
+        if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
+            return 2;
+
+        var repoPath = Path.GetFullPath(args.Get("repo-path") ?? ".", WorkingDirectory);
+        try
+        {
+            switch (sub)
+            {
+                case "list":
+                    var items = await client.ListMemoriesAsync(repoPath, null, args.Get("status"), null, ct).ConfigureAwait(false);
+                    if (items.Count == 0)
+                        stdout.WriteLine(Texts.T("cli-run.memory.none"));
+                    foreach (var item in items)
+                        stdout.WriteLine($"m{item.Id}  [{item.Status}] {item.Kind}: {item.Text}");
+                    return 0;
+                case "approve":
+                    await client.ApproveMemoryAsync(id, ct).ConfigureAwait(false);
+                    stdout.WriteLine(Texts.T("cli-run.memory.approved", ("id", id)));
+                    return 0;
+                case "reject":
+                    await client.RejectMemoryAsync(id, ct).ConfigureAwait(false);
+                    stdout.WriteLine(Texts.T("cli-run.memory.rejected", ("id", id)));
+                    return 0;
+                case "edit":
+                    await client.UpdateMemoryAsync(id, text, null, null, ct).ConfigureAwait(false);
+                    stdout.WriteLine(Texts.T("cli-run.memory.updated", ("id", id)));
+                    return 0;
+                case "delete":
+                    await client.DeleteMemoryAsync(id, ct).ConfigureAwait(false);
+                    stdout.WriteLine(Texts.T("cli-run.memory.deleted", ("id", id)));
+                    return 0;
+                case "recall":
+                    var results = await client.RecallMemoryAsync(repoPath, string.Join(' ', rest), null, null, null, ct).ConfigureAwait(false);
+                    if (results.Count == 0)
+                        stdout.WriteLine(Texts.T("cli-run.memory.none"));
+                    foreach (var r in results)
+                    {
+                        stdout.WriteLine($"{r.Id}  [{r.Source}/{r.Kind}] {Num(r.Score, "0.00")} {r.Why}");
+                        stdout.WriteLine($"  {r.Text}");
+                    }
+                    return 0;
+                default:
+                    return await MemoryEvalAsync(rest[0], args.Has("force"), client, ct).ConfigureAwait(false);
+            }
+        }
+        catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.NotFound && sub is "approve" or "reject" or "edit" or "delete")
+        {
+            stderr.WriteLine(Texts.T("cli-run.memory.notFound", ("id", id)));
+            return 1;
+        }
+    }
+
+    private async Task<int> MemoryEvalAsync(string action, bool force, CapatazClient client, CancellationToken ct)
+    {
+        if (action == "init")
+        {
+            try
+            {
+                var result = await client.InitMemoryEvalAsync(force, ct).ConfigureAwait(false);
+                stdout.WriteLine(Texts.T("cli-run.memory.evalWritten", ("n", result.Set.Cases.Count), ("path", result.Path)));
+                return 0;
+            }
+            catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.Conflict)
+            {
+                return Usage(ex.Message);
+            }
+        }
+
+        if (await client.GetMemoryEvalReportAsync(ct).ConfigureAwait(false) is not { } report)
+            return Usage(Texts.T("cli-run.memory.noEvalSet"));
+        stdout.WriteLine(Texts.T("cli-run.memory.evalHeader"));
+        foreach (var row in report.Rows.OrderBy(r => r.Set, StringComparer.Ordinal).ThenBy(r => r.Category, StringComparer.Ordinal))
+            stdout.WriteLine($"{row.Set,-10} {row.Category,-20} {row.Method,-14} {row.Cases,5} {Percent(row.RecallAt5),6} "
+                + $"{Percent(row.RecallAt10),6} {Percent(row.RecallAt20),6} {Percent(row.EmptyRate),6}");
+        return 0;
     }
 
     // ---------------------------------------------------------------- workspaces

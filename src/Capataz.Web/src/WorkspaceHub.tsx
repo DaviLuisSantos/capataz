@@ -43,6 +43,7 @@ import { TURN_MODES, fromTurnMode, type TurnMode } from './modes';
 import { Icon, MenuPill } from './ui';
 import { focused, newSession, openPicker, sendPrompt, setPaneError, openSession } from './store';
 import { markdownHtml, enhanceMarkdown } from './markdown';
+import { MemoryPanel } from './MemoryPanel';
 
 const WORKSPACE_HASH_PREFIX = '#/projeto/';
 
@@ -272,7 +273,7 @@ function StarterPromptsEditor({ saved, onSave }: {
 export function WorkspaceHub({ id }: { id: string }) {
   const [detail, setDetail] = useState<WorkspaceDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'instructions' | 'knowledge' | 'settings' | 'sessions'>('instructions');
+  const [activeTab, setActiveTab] = useState<'instructions' | 'knowledge' | 'memory' | 'settings' | 'sessions'>('instructions');
   const [sessionsFilter, setSessionsFilter] = useState<'active' | 'pinned' | 'archived'>('active');
   const [sessionsSearch, setSessionsSearch] = useState('');
   const [editName, setEditName] = useState(false);
@@ -764,6 +765,7 @@ export function WorkspaceHub({ id }: { id: string }) {
         <nav class="hub-tabs" role="tablist" aria-label={t('boards.hub.tabsAria')}>
           <TabButton active={activeTab === 'instructions'} label={t('boards.hub.tabInstructions')} onClick={() => setActiveTab('instructions')} />
           <TabButton active={activeTab === 'knowledge'} label={t('boards.hub.tabKnowledge')} onClick={() => setActiveTab('knowledge')} count={detail.contextItems.length} />
+          <TabButton active={activeTab === 'memory'} label={t('boards.hub.tabMemory')} onClick={() => setActiveTab('memory')} />
           <TabButton active={activeTab === 'settings'} label={t('boards.hub.tabSettings')} onClick={() => setActiveTab('settings')} />
           <TabButton active={activeTab === 'sessions'} label={t('boards.hub.tabSessions')} onClick={() => setActiveTab('sessions')} count={sessions.length} />
         </nav>
@@ -886,6 +888,8 @@ export function WorkspaceHub({ id }: { id: string }) {
             </div>
           </section>
         )}
+
+        {activeTab === 'memory' && <MemoryPanel key={ws.id} repoPath={ws.repoPath} workspaceId={ws.id} />}
 
         {activeTab === 'settings' && (
           <section class="hub-panel" aria-label={t('boards.hub.settingsAria')}>

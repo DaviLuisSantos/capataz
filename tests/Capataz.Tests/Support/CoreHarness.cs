@@ -89,6 +89,8 @@ public sealed class CoreHarness : IAsyncDisposable
     }
 
     public DataPaths Paths { get; }
+    /// <summary>The harness's database, for the stores a test builds on it (memory, search, episodes).</summary>
+    public IDbContextFactory<CapatazDbContext> Db => _services.GetRequiredService<IDbContextFactory<CapatazDbContext>>();
     /// <summary>The options the budget guard reads on every call: no limits by default; mutate <c>Options.Budget</c> to set them.</summary>
     public CapatazOptions Options { get; }
     public IBudgetGuard Guard { get; }

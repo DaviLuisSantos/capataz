@@ -20,6 +20,21 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Lesson lifetime',
     description: 'After how many days a saved lesson expires.',
   },
+  'Memory.MaxChars': {
+    group: 'Repository memory',
+    label: 'Maximum size of the lessons in the prompt',
+    description: "How many characters, at most, the lessons take in a job's prompt.",
+  },
+  'Memory.HoldoutPercent': {
+    group: 'Repository memory',
+    label: 'Jobs without memory, for comparison (%)',
+    description: 'Percentage of jobs that get no lessons, to measure what the memory is worth. With 0, all of them get lessons.',
+  },
+  'Memory.LocalOnlyRepos': {
+    group: 'Repository memory',
+    label: 'Repositories limited to the local model',
+    description: 'Repositories whose lessons may only be written by Ollama, sending nothing to outside providers.',
+  },
   'Memory.UseOllama': {
     group: 'Repository memory',
     label: 'Write lessons with Ollama (legacy)',

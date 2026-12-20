@@ -219,3 +219,13 @@ worker, but the lead only gets it when you list it in `allowedWorkers`.
 skipped without `CAPATAZ_REAL=1`). Real runs: happy path with real lead and DSH completed in 57 s for US$ 0.245;
 a repair that escalated to the real `ClaudeWorker` completed in 14 s (US$ 0.017 for the escalation); cancelling a
 real DSH subtask left no live child process and no worktree. Peak RAM was not measured reliably.
+
+## Repository memory
+
+The lead and every subtask get the same "Repository memory" block, chosen once per job from what earlier jobs learned
+about the repository. A repair also gets, in "A similar earlier job", what failed and what fixed it in the most similar
+past job. Both are data to check against the code, not instructions.
+
+When the job ends, its episode is recorded (also for a cancelled or discarded job), and a completed or failed job may
+teach lessons and applies the votes of its workers. On start, the server records the episodes that are missing and
+consolidates the jobs that ended in the last 7 days without it. Details in [memory.md](memory.md).

@@ -334,4 +334,15 @@ export default {
   'job.activity.show': 'Ver atividade',
   'job.activity.steps': 'Etapas do pedido',
   'job.activity.stepDetails': 'Mostrar ou esconder detalhes desta etapa',
+
+  'job.memory.tag': 'memória',
+  'job.memory.heldOut': 'pedido sem memória de propósito (grupo de controle)',
+  'job.memory.injected.one': '{n} memória incluída',
+  'job.memory.injected.other': '{n} memórias incluídas',
+  'job.memory.injectedRepair.one': '{n} memória incluída no reparo',
+  'job.memory.injectedRepair.other': '{n} memórias incluídas no reparo',
+  'job.memory.feedback': 'avaliação da memória: {useful} úteis, {wrong} erradas',
+  'job.memory.consolidated': 'memória consolidada: {added} novas, {rejected} recusadas',
+  'job.memory.line': 'Memórias incluídas',
+  'job.memory.repair': 'no reparo',
 } as const;

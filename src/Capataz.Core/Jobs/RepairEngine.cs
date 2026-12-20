@@ -4,6 +4,7 @@ using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Git;
+using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
@@ -44,7 +45,8 @@ public sealed class RepairEngine(
     ProcessSlots slots,
     TaskEventHub hub,
     IWorkerCatalog catalog,
-    ToolCallRecorder recorder) : IRepairEngine
+    ToolCallRecorder recorder,
+    MemoryRecall recall) : IRepairEngine
 {
     /// <summary>The rung of the race run when a subtask's escalation failed too (<c>Repair.RaceAfterRung2</c>).</summary>
     public const int RaceRung = 3;
@@ -217,7 +219,9 @@ public sealed class RepairEngine(
         await AppendAsync(request, JobEventTypes.EscalationStarted,
             new EscalationStarted(target, 2, RaceRung, string.Join('+', picks.Select(p => p.Name)))).ConfigureAwait(false);
         var branches = picks.Select((_, i) => $"{request.Branch}-race-{i + 1}").ToList();
-        var runs = picks.Select(_ => new RunState(run.LastOutput)).ToList();
+        // The contestants read the same earlier job as the ladder: it is recalled once per repair.
+        var similarJob = SimilarJobAsync(request, run, ct);
+        var runs = picks.Select(_ => new RunState(run.LastOutput) { SimilarJob = similarJob }).ToList();
         try
         {
             foreach (var branch in branches)
@@ -503,7 +507,8 @@ public sealed class RepairEngine(
             if (request.Kind == RepairKind.IntegrationConflict && request.MergeBranch is not null)
                 conflicts = await worktrees.StartMergeAsync(worktree, request.MergeBranch, ct).ConfigureAwait(false);
 
-            var prompt = RepairPrompt.Build(request, conflicts, run.LastOutput);
+            var prompt = RepairPrompt.Build(request, conflicts, run.LastOutput,
+                await SimilarJobAsync(request, run, ct).ConfigureAwait(false));
             if (discarded is not null)
                 prompt += DiscardedAttempt(discarded);
             // The repository's own setup (files to copy, install command) the worker expects in its worktree.
@@ -821,5 +826,15 @@ public sealed class RepairEngine(
         public IReadOnlyList<string> LastOutput = initialOutput;
         /// <summary>Model family of the last attempt and the branch's commit when it started.</summary>
         public (string Family, string? Base)? Previous;
+        /// <summary>The earlier job like this one, recalled by the first attempt that needs it; shared by the race.</summary>
+        public Task<string?>? SimilarJob;
     }
+
+    /// <summary>
+    /// What a past job like this one fixed and failed, recalled once per repair (not per attempt), so the job gets a single
+    /// <c>memory.injected</c> for it. Never fails the repair.
+    /// </summary>
+    private Task<string?> SimilarJobAsync(RepairRequest request, RunState run, CancellationToken ct) =>
+        run.SimilarJob ??= recall.ForRepairAsync(
+            request.JobId, request.RepoPath, string.Join('\n', request.FailureOutputTail), ct);
 }

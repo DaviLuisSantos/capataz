@@ -285,9 +285,17 @@ public sealed class OllamaIntegrationTests
         var events = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
         var memory = new SqliteRepoMemoryStore(factory);
 
+        // Real repositories: a lesson has to cite a file that exists in the commit of the job.
+        using var repo = await TempGitRepo.CreateAsync();
+        using var repo2 = await TempGitRepo.CreateAsync();
+
         await events.AppendAsync("j1", JobEventTypes.JobCreated,
-            new JobCreated("/repo/app", "Fix null check", "dotnet test", null, ["dsh"], "HEAD", "abc", false),
+            new JobCreated(repo.Path, "Fix null check", "dotnet test", null, ["dsh"], "HEAD", repo.InitialCommit, false),
             new EventScope("j1", null));
+        await events.AppendAsync("j1", JobEventTypes.SubtaskScheduled,
+            new SubtaskScheduled("main", "task-main", "dsh", "br-main", []), new EventScope("j1", "main"));
+        await events.AppendAsync("j1", EventTypes.ChangesCommitted,
+            new ChangesCommitted(repo.InitialCommit, ["README.md"]), new EventScope("j1", "main"));
         await events.AppendAsync("j1", JobEventTypes.RepairStarted,
             new RepairStarted("subtask:main", 1, 1, "dsh", "test_failed"), new EventScope("j1", "main"));
         await events.AppendAsync("j1", JobEventTypes.RepairFinished,
@@ -298,6 +306,8 @@ public sealed class OllamaIntegrationTests
         await events.AppendAsync("j1", JobEventTypes.RepairFinished,
             new RepairFinished("subtask:main", 2, 1, true, "claude", null, 0.1m, 120, null),
             new EventScope("j1", "main"));
+        await events.AppendAsync("j1", JobEventTypes.JobVerifyFinished,
+            new JobVerifyFinished(true, 0, false, []), new EventScope("j1", null));
         await events.AppendAsync("j1", JobEventTypes.JobCompleted,
             new JobCompleted(true, ["main"], []), new EventScope("j1", null));
 
@@ -316,19 +326,25 @@ public sealed class OllamaIntegrationTests
         await Build.RepoMemoryConsolidator(events, memory, opts, TimeProvider.System, ollama)
             .ConsolidateAsync("j1", CancellationToken.None);
 
-        var items = await memory.RelevantAsync(ArmStatistics.RepoKey("/repo/app"), "Parser null", [], 5, DateTimeOffset.UtcNow, CancellationToken.None);
+        var items = await memory.RelevantAsync(ArmStatistics.RepoKey(repo.Path), "Parser null", [], 5, DateTimeOffset.UtcNow, CancellationToken.None);
         Assert.Contains(items, i => i.Polarity == "negative" && i.Text.Contains("Parser lança NullReferenceException"));
         Assert.Contains(items, i => i.Polarity == "positive" && i.Text.Contains("Validar null antes de parsear"));
 
-        // On Ollama failure, deterministic templates are still written.
+        // On Ollama failure, the blocking finding of the critic is still written.
         await events.AppendAsync("j2", JobEventTypes.JobCreated,
-            new JobCreated("/repo/app2", "Fix build", "dotnet test", null, ["dsh"], "HEAD", "abc", false),
+            new JobCreated(repo2.Path, "Fix build", "dotnet test", null, ["dsh"], "HEAD", repo2.InitialCommit, false),
+            new EventScope("j2", null));
+        await events.AppendAsync("j2", JobEventTypes.CriticFinished,
+            new CriticFinished(new CriticReview(false, "resumo",
+                [new CriticFinding("blocking", "README.md", "falta registrar o parser no container")], "claude", 10)),
             new EventScope("j2", null));
         await events.AppendAsync("j2", JobEventTypes.RepairStarted,
             new RepairStarted("subtask:main", 1, 1, "dsh", "build_failed"), new EventScope("j2", "main"));
         await events.AppendAsync("j2", JobEventTypes.RepairFinished,
             new RepairFinished("subtask:main", 1, 1, true, "dsh", null, 0m, 80, null),
             new EventScope("j2", "main"));
+        await events.AppendAsync("j2", JobEventTypes.JobVerifyFinished,
+            new JobVerifyFinished(true, 0, false, []), new EventScope("j2", null));
         await events.AppendAsync("j2", JobEventTypes.JobCompleted,
             new JobCompleted(true, ["main"], []), new EventScope("j2", null));
 
@@ -336,8 +352,9 @@ public sealed class OllamaIntegrationTests
         await Build.RepoMemoryConsolidator(events, memory, opts, TimeProvider.System, failingOllama)
             .ConsolidateAsync("j2", CancellationToken.None);
 
-        var fallbackItems = await memory.RelevantAsync(ArmStatistics.RepoKey("/repo/app2"), "build_failed dsh", [], 5, DateTimeOffset.UtcNow, CancellationToken.None);
-        Assert.NotEmpty(fallbackItems);
-        Assert.Contains(fallbackItems, i => i.Text.Contains("corrigido por dsh"));
+        var fallbackItems = await memory.RelevantAsync(ArmStatistics.RepoKey(repo2.Path), "registrar parser", [], 5, DateTimeOffset.UtcNow, CancellationToken.None);
+        var fallback = Assert.Single(fallbackItems);
+        Assert.Equal("README.md: falta registrar o parser no container", fallback.Text);
+        Assert.Equal(("negative", "critic"), (fallback.Polarity, fallback.Origin));
     }
 }

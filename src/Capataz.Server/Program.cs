@@ -186,6 +186,7 @@ app.MapJobEndpoints();
 app.MapApprovalEndpoints();
 app.MapProjectEndpoints();
 app.MapWorkspaceEndpoints();
+app.MapMemoryEndpoints();
 app.MapStatsEndpoints();
 app.MapUsageEndpoints();
 app.MapAdminEndpoints();

@@ -96,6 +96,31 @@ public sealed class RepoMemoryRecord
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
     public string? WorkspaceId { get; set; }
+    public string Kind { get; set; } = "pitfall";
+    public string Status { get; set; } = "active";
+    public string? Reason { get; set; }
+    public string? CitationsJson { get; set; }
+    public long? SupersededBy { get; set; }
+    public string? Origin { get; set; }
+    public int Helpful { get; set; }
+    public int Harmful { get; set; }
+    public DateTimeOffset? LastConfirmedAt { get; set; }
+}
+
+/// <summary>What happened in one finished job (table job_episodes). FilesJson and RepairsJson are JSON string arrays.</summary>
+public sealed class JobEpisodeRecord
+{
+    public required string JobId { get; set; }
+    public required string RepoKey { get; set; }
+    public string? WorkspaceId { get; set; }
+    public required string Request { get; set; }
+    public required string FilesJson { get; set; }
+    public required string Outcome { get; set; }
+    public bool? TestPassed { get; set; }
+    public required string RepairsJson { get; set; }
+    public string? Detail { get; set; }
+    public string? Commit { get; set; }
+    public DateTimeOffset FinishedAt { get; set; }
 }
 
 /// <summary>Workspace (Project) record - mutable table separate from append-only events.</summary>
@@ -161,6 +186,7 @@ public sealed class CapatazDbContext(DbContextOptions<CapatazDbContext> options)
 {
     public DbSet<EventRecord> Events => Set<EventRecord>();
     public DbSet<RepoMemoryRecord> RepoMemories => Set<RepoMemoryRecord>();
+    public DbSet<JobEpisodeRecord> JobEpisodes => Set<JobEpisodeRecord>();
     public DbSet<WorkspaceRecord> Workspaces => Set<WorkspaceRecord>();
     public DbSet<WorkspaceContextItemRecord> WorkspaceContextItems => Set<WorkspaceContextItemRecord>();
     public DbSet<ThreadMetadataRecord> ThreadMetadata => Set<ThreadMetadataRecord>();
@@ -178,6 +204,11 @@ public sealed class CapatazDbContext(DbContextOptions<CapatazDbContext> options)
         m.Property(x => x.SourceJobId).IsRequired();
         m.Property(x => x.WorkspaceId).IsRequired(false);
         m.HasIndex(x => new { x.RepoKey, x.WorkspaceId, x.ExpiresAt });
+
+        var je = modelBuilder.Entity<JobEpisodeRecord>();
+        je.ToTable("job_episodes");
+        je.HasKey(x => x.JobId);
+        je.HasIndex(x => new { x.RepoKey, x.FinishedAt });
 
         var w = modelBuilder.Entity<WorkspaceRecord>();
         w.ToTable("workspaces");

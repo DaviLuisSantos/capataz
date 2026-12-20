@@ -1,7 +1,6 @@
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Memory;
-using Capataz.Core.Stats;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -12,7 +11,7 @@ namespace Capataz.Core.Jobs;
 /// warm verification slot. None of it fails the job.
 /// </summary>
 internal sealed class LeadPreparation(
-    IRepoMemoryStore? memory, ILeadExplorer? explorer, IWebResearcher? webResearcher, JobVerifier verifier,
+    MemoryRecall recall, ILeadExplorer? explorer, IWebResearcher? webResearcher, JobVerifier verifier,
     IOptions<CapatazOptions> options, ILogger logger)
 {
     private readonly GitClient _git = new();
@@ -29,27 +28,11 @@ internal sealed class LeadPreparation(
     }
 
     /// <summary>
-    /// The repository memory relevant to the request, formatted for the prompts; null when it is off, there is no store,
-    /// nothing is relevant or the store fails (a failure is only logged).
+    /// The repository memory relevant to the request, formatted for the prompts and recorded as <c>memory.injected</c>;
+    /// null when it is off, nothing is relevant or the recall fails (a failure is only logged).
     /// </summary>
-    internal async Task<string?> MemoryAsync(JobCreated job, CancellationToken ct)
-    {
-        var o = options.Value.Memory;
-        if (!o.Enabled || memory is null)
-            return null;
-        try
-        {
-            var items = await memory.RelevantAsync(
-                ArmStatistics.RepoKey(job.RepoPath), job.Prompt, [], o.MaxItems, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
-            return RepoMemoryFormat.Render(items);
-        }
-        catch (Exception ex)
-        {
-            if (!ct.IsCancellationRequested)
-                logger.LogWarning(ex, "Could not read the repository memory of {Repo}", job.RepoPath);
-            return null;
-        }
-    }
+    internal Task<string?> MemoryAsync(string jobId, JobCreated job, CancellationToken ct) =>
+        recall.ForJobAsync(jobId, job, ct);
 
     /// <summary>
     /// The rendered handoff of the explorer for the lead prompt; null without an explorer, when it fails (recorded as its

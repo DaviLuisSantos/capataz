@@ -1,3 +1,4 @@
+using Capataz.Core.Contracts;
 using Capataz.Core.Git;
 using Capataz.Core.Workers;
 
@@ -74,6 +75,13 @@ public static class JobEventTypes
 
     /// <summary>A subtask failed.</summary>
     public const string SubtaskFailed = "subtask.failed";
+
+    /// <summary>Memories were put into a prompt: see <see cref="Events.MemoryInjected"/>.</summary>
+    public const string MemoryInjected = "memory.injected";
+    /// <summary>A worker said which memories helped or were wrong: see <see cref="Events.MemoryFeedback"/>.</summary>
+    public const string MemoryFeedback = "memory.feedback";
+    /// <summary>The lessons of a finished job were written: see <see cref="Events.MemoryConsolidated"/>.</summary>
+    public const string MemoryConsolidated = "memory.consolidated";
 
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
@@ -385,6 +393,20 @@ public sealed record SubtaskCompleted(string SubtaskId, string TaskId, string? C
 
 /// <summary>A subtask failed.</summary>
 public sealed record SubtaskFailed(string SubtaskId, string Reason);
+
+/// <summary>One item put into a prompt: <paramref name="Id"/> and <paramref name="Source"/> as in <see cref="RetrievalResult"/>.</summary>
+public sealed record MemoryInjectedItem(string Id, string Source, double Score, string Why, string? Warning = null);
+
+/// <summary>
+/// <paramref name="HeldOut"/> says the job was left without memory on purpose (<c>Memory.HoldoutPercent</c>).
+/// <paramref name="Target"/> is prompt or repair.
+/// </summary>
+public sealed record MemoryInjected(IReadOnlyList<MemoryInjectedItem> Items, bool HeldOut = false, string Target = "prompt");
+
+public sealed record MemoryFeedback(IReadOnlyList<MemoryVote> Votes);
+
+/// <summary><paramref name="Rejected"/> holds the reasons of the lessons the entry gate turned down.</summary>
+public sealed record MemoryConsolidated(int Added, IReadOnlyList<string> Rejected);
 
 /// <summary>Execution status of a subtask.</summary>
 public enum SubtaskExecutionStatus

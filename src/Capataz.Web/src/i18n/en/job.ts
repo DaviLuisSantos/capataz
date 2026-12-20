@@ -336,4 +336,15 @@ export default {
   'job.activity.show': 'View activity',
   'job.activity.steps': 'Request steps',
   'job.activity.stepDetails': 'Show or hide the details of this step',
+
+  'job.memory.tag': 'memory',
+  'job.memory.heldOut': 'request left without memory on purpose (control group)',
+  'job.memory.injected.one': '{n} memory included',
+  'job.memory.injected.other': '{n} memories included',
+  'job.memory.injectedRepair.one': '{n} memory included in the repair',
+  'job.memory.injectedRepair.other': '{n} memories included in the repair',
+  'job.memory.feedback': 'memory rating: {useful} useful, {wrong} wrong',
+  'job.memory.consolidated': 'memory consolidated: {added} new, {rejected} turned down',
+  'job.memory.line': 'Memories included',
+  'job.memory.repair': 'in the repair',
 } as const satisfies Record<keyof typeof pt, string>;

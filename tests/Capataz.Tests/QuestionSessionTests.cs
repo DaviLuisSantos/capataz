@@ -18,10 +18,17 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
 
     internal sealed record Call(string Prompt, WorkerSettings? Settings, bool SawDelivery);
 
-    /// <summary>Records each run. It honors the read-only instruction: without it, it writes a file where it runs.</summary>
-    internal sealed class SessionWorker : IWorker
+    /// <summary>
+    /// Records each run and keeps sessions (a new id each run). It honors the read-only instruction: without it, it writes
+    /// a file where it runs.
+    /// </summary>
+    internal sealed class SessionWorker : IWorker, ISessionWorker
     {
+        private int _runs;
+
         public string Name => "fake-session";
+
+        public bool ResumesSessions => true;
 
         public ConcurrentQueue<Call> Calls { get; } = new();
 
@@ -34,7 +41,8 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
                 await File.WriteAllTextAsync(Path.Combine(workingDirectory, WrittenFile), "changed", cancellationToken);
             await onProgress(new OutputLine(OutputStream.StdOut,
                 """{"type":"item.completed","item":{"type":"agent_message","text":"Done."}}"""));
-            return new WorkerResult(0, new TokenUsage(10, 0, 0, 5, 0), "Done.", false, false, TimeSpan.Zero);
+            return new WorkerResult(0, new TokenUsage(10, 0, 0, 5, 0), "Done.", false, false, TimeSpan.Zero,
+                SessionId: $"session-{Interlocked.Increment(ref _runs)}");
         }
     }
 
@@ -86,12 +94,13 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
     }
 
     // The effort is what gives the job a routing decision with the router off.
-    private Task<JobState> AskAsync(string repo, string[]? mcpServers = null, string? workspaceId = null,
-        string prompt = "What is in the readme?") => RunJobAsync(new
+    private Task<JobState> AskAsync(string? repo, string[]? mcpServers = null, string? workspaceId = null,
+        string prompt = "What is in the readme?", string? continuesFrom = null) => RunJobAsync(new
         {
             repoPath = repo,
             prompt,
             workspaceId,
+            continuesFrom,
             mcpServers,
             chat = false,
             question = true,
@@ -117,6 +126,39 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
         Assert.EndsWith(WorkerPrompts.ReadOnly, call.Prompt);
         var server = Assert.Single(call.Settings.McpServers!);
         Assert.Equal(("greet", "http", "https://mcp.example.test/greet"), (server.Name, server.Type, server.Url));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Two_messages_about_a_long_document_of_the_project_still_resume_the_session()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        // Longer than Workspaces:MaxContextFileChars, so each message gets the sections it asks about; the one about
+        // billing is at the end, outside the beginning a truncation would keep.
+        var document = new System.Text.StringBuilder();
+        for (var i = 0; i < 40; i++)
+            document.Append($"## Estoque {i}\n").Append(string.Concat(Enumerable.Repeat($"O estoque do armazem {i} guarda produtos. ", 12))).Append("\n\n");
+        document.Append("## Faturamento\nO faturamento emite boletos. MARCADOR-FATURAMENTO\n");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "manual.md"), document.ToString());
+        await repo.Git.RunCheckedAsync(repo.Path, ["add", "-A"]);
+        await repo.Git.RunCheckedAsync(repo.Path,
+            ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "manual"]);
+        var workspaces = _host.Factory.Services.GetRequiredService<IWorkspaceStore>();
+        var workspaceId = (await workspaces.CreateAsync(new WorkspaceUpsert("manual", RepoPath: repo.Path))).Workspace.Id;
+        await workspaces.AddContextItemAsync(workspaceId,
+            new WorkspaceContextItemCreate(WorkspaceContextKinds.RepoPath, "Manual", "manual.md", Pinned: true));
+
+        var first = await AskAsync(repo.Path, workspaceId: workspaceId, prompt: "Como funciona o faturamento?");
+        var second = await AskAsync(null, workspaceId: workspaceId, prompt: "Quantos produtos cabem no estoque?",
+            continuesFrom: first.Id);
+
+        Assert.True(first.Status == JobStatus.Completed, first.Reason);
+        Assert.True(second.Status == JobStatus.Completed, second.Reason);
+        var calls = _host.Worker.Calls.ToArray();
+        Assert.Equal(2, calls.Length);
+        Assert.Contains("MARCADOR-FATURAMENTO", calls[0].Prompt);
+        Assert.Equal(first.AnswerSessionId, calls[1].Settings!.ResumeSession);
+        Assert.NotNull(calls[1].Settings!.ResumeSession);
     }
 
     [Fact]

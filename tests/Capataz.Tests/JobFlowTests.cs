@@ -113,7 +113,14 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         // Resuming from a global id replays only the later durable events and then ends.
         var resumeFrom = ids[ids.Count / 2];
         var resumed = await _client.ReadJobEventsAsync(created.Id, resumeFrom);
-        Assert.Equal(ids.Where(i => i > resumeFrom), resumed.Where(f => f.Id is not null).Select(f => long.Parse(f.Id!)));
+        var expected = ids.Where(i => i > resumeFrom).ToList();
+        var replayed = resumed.Where(f => f.Id is not null).ToList();
+        Assert.Equal(expected, replayed.Take(expected.Count).Select(f => long.Parse(f.Id!)));
+        // The memory is consolidated after the terminal event, in the background: the replay may already carry its
+        // record, once, and nothing else.
+        var after = replayed.Skip(expected.Count).ToList();
+        Assert.True(after.Count <= 1, string.Join(", ", after.Select(f => f.Event)));
+        Assert.All(after, f => Assert.Equal(JobEventTypes.MemoryConsolidated, f.Event));
     }
 
     [Fact]
@@ -329,7 +336,8 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         Assert.NotNull(job.IntegrationBranch);
         var types = Types(await JobEventsAsync(jobId));
         Assert.Contains(JobEventTypes.JobResumed, types);
-        Assert.Equal(JobEventTypes.JobCompleted, types[^1]);
+        // The memory consolidation may already have recorded itself after the terminal event.
+        Assert.Equal(JobEventTypes.JobCompleted, types.Last(t => t != JobEventTypes.MemoryConsolidated));
     }
 
     [Fact]
