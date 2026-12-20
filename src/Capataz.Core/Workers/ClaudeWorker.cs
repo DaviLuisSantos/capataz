@@ -68,6 +68,9 @@ public sealed class ClaudeWorker(
         var hasMcp = !string.IsNullOrWhiteSpace(mcpConfigPath);
         // --safe-mode also switches off the servers of --mcp-config, so a run with MCP goes without it.
         if (options.Lean && !hasMcp) args.Add("--safe-mode");
+        // Without --safe-mode the user's settings would load, with their hooks: each one runs at every start of the
+        // CLI and costs seconds per message. Only the project's settings stay.
+        else if (options.Lean) args.AddRange(["--setting-sources", "project"]);
         if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
         if (hasMcp)
         {

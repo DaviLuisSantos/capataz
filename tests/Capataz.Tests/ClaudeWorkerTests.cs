@@ -142,6 +142,8 @@ public class ClaudeWorkerTests
         Assert.Equal("Read,Glob,Grep", ValueAfter(args, "--tools"));
         // --safe-mode would switch the MCP servers off.
         Assert.DoesNotContain("--safe-mode", args);
+        // The user's hooks stay out all the same.
+        Assert.Equal("project", ValueAfter(args, "--setting-sources"));
         // The secret goes in the config file, never in the command line.
         Assert.DoesNotContain(args, a => a.Contains("secret", StringComparison.Ordinal));
     }
