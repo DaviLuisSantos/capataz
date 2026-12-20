@@ -40,7 +40,8 @@ public sealed class DirectAnswerer(
     IWorkspaceStore workspaces,
     ToolCallRecorder recorder,
     McpApprovalBroker approvals,
-    MemoryRecall recall)
+    MemoryRecall recall,
+    McpReachability reachability)
 {
     /// <summary>The subtask id of the run in the job's events.</summary>
     public const string SubtaskId = "answer";
@@ -164,7 +165,18 @@ public sealed class DirectAnswerer(
                 await store.AppendAsync(jobId, JobEventTypes.McpSkipped,
                     new McpSkipped(worker.Name, [.. resolvedMcp.Except(usable).Select(s => s.Name)]),
                     new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
-            resolvedMcp = usable.Count == 0 ? null : usable;
+            // A server whose host does not answer is left out: the worker would wait for its connection timeout.
+            IReadOnlyList<ResolvedMcpServer> reachable = usable;
+            if (usable.Count > 0)
+            {
+                var checks = await Task.WhenAll(usable.Select(s => reachability.IsReachableAsync(s, ct))).ConfigureAwait(false);
+                reachable = [.. usable.Where((_, i) => checks[i])];
+                if (reachable.Count < usable.Count)
+                    await store.AppendAsync(jobId, JobEventTypes.McpSkipped,
+                        new McpSkipped(worker.Name, [.. usable.Where((_, i) => !checks[i]).Select(s => s.Name)]),
+                        new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+            }
+            resolvedMcp = reachable.Count == 0 ? null : reachable;
         }
         // Valid only until this method ends. The time the user takes to answer counts against the limit of the run.
         using var approvalRun = approvals is not null && resolvedMcp?.Any(s => !s.Trusted) == true ? approvals.Begin(jobId) : null;

@@ -264,6 +264,8 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
             services.AddSingleton(new CodexUsageReader(_ => Task.FromResult(""), TimeProvider.System));
             // The default limit of a few seconds drops the warning on a loaded machine.
             services.AddSingleton(new RemoteChecker(TimeProvider.System, limit: TestTimeouts.Flow));
+            // No test may depend on the network: every MCP host counts as reachable.
+            services.AddSingleton(new McpReachability(TimeProvider.System, (_, _, _) => Task.FromResult(true)));
             services.AddSingleton<ILead>(Lead);
             services.AddSingleton<IWorker>(FixWorker);
             services.AddSingleton<IWorker>(StubbornWorker);
