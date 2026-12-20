@@ -326,7 +326,7 @@ export default {
   'shell.store.notification.planned': 'Capataz · plan ready for review',
   'shell.store.notification.answered': 'Capataz · question answered',
   'shell.store.notification.approval': 'Capataz · approval pending',
-  'shell.store.notification.done':'Capataz · request finished',
+  'shell.store.notification.done': 'Capataz · request finished',
   'shell.store.queueReturned': 'The queued messages went back to the draft because the previous request did not finish.',
   'shell.store.noEventSource': 'EventSource is not available',
   'shell.store.historyTimeout': 'Timed out reading the history',

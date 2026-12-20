@@ -324,7 +324,7 @@ export default {
   'shell.store.notification.planned': 'Capataz · plano pronto para revisão',
   'shell.store.notification.answered': 'Capataz · pergunta respondida',
   'shell.store.notification.approval': 'Capataz · aprovação pendente',
-  'shell.store.notification.done':'Capataz · pedido concluído',
+  'shell.store.notification.done': 'Capataz · pedido concluído',
   'shell.store.queueReturned': 'As mensagens na fila voltaram para o rascunho porque o pedido anterior não foi concluído.',
   'shell.store.noEventSource': 'EventSource indisponível',
   'shell.store.historyTimeout': 'Tempo esgotado lendo o histórico',

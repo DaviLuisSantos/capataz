@@ -121,5 +121,5 @@ describe('SSE stream lifecycle on plan execution and replay', () => {
       payload: { planOnly: false, completedSubtasks: ['s1'], branches: [] },
     });
     expect(es.closed).toBe(true);
-  }, 30000);
+  });
 });
