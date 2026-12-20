@@ -118,6 +118,21 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Main model',
     description: 'Gemini model used by default.',
   },
+  'Gemini.ChatModel': {
+    group: 'Models',
+    label: 'Chat model',
+    description: 'Gemini model used in a chat when no model is requested; empty = the main model.',
+  },
+  'Gemini.ModelRotation': {
+    group: 'Models',
+    label: 'Rotate between models',
+    description: 'When a model fails for a reason unrelated to the account, try the next one on the list.',
+  },
+  'Gemini.RotationModels': {
+    group: 'Models',
+    label: 'Rotation models',
+    description: 'Models to try, in order; empty = the free tier models, except gemma.',
+  },
   'Gemini.RouterModel': {
     group: 'Models',
     label: 'Router model',
@@ -172,6 +187,11 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     group: 'Limits',
     label: 'Time limit per call',
     description: 'Maximum time to wait for a call to Gemini.',
+  },
+  'Gemini.FirstAnswerSeconds': {
+    group: 'Limits',
+    label: 'Wait for the first answer',
+    description: 'How long a streaming call waits for the first answer when there is another model to try; 0 = no limit of its own.',
   },
   'Gemini.Price.InputPerMillion': {
     group: 'Prices',

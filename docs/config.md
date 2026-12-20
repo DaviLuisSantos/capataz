@@ -93,7 +93,11 @@ free pool when subscriptions approach their reserve. Free workers are tracked in
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `Capataz:Gemini:FreeTierOnly` | bool | Hard guardrail: when `true`, only `FreeModels` are sent to the Gemini REST API (never bills accidentally). `capataz doctor` warns when Gemini is enabled and this is off. |
-| `Capataz:Gemini:FreeModels` | string[] | Free models allowed under the guardrail (default: `gemini-4-hydrogen`, `gemini-3.5-flash-lite`). Gemma models are filtered out of the worker entry. |
+| `Capataz:Gemini:FreeModels` | string[] | Free models allowed under the guardrail (default: `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemma-4`). Gemma models are filtered out of the worker entry. |
+| `Capataz:Gemini:ChatModel` | string | Worker model for a conversation (chat) that asks for none (default: `gemini-3.5-flash-lite`); empty = the same as `Model`. |
+| `Capataz:Gemini:ModelRotation` | bool | When a model fails for a reason that is not the account's, the worker tries the next one in the list (default: `true`). |
+| `Capataz:Gemini:RotationModels` | string[] | Models of the rotation, in order; empty = `FreeModels` without the Gemma models. |
+| `Capataz:Gemini:FirstAnswerSeconds` | int | Seconds a streaming call waits for the first answer when there is another model to try (default: `45`). |
 | `Capataz:Gemini:FreeLimits` | object | Per-model free-tier limits: `RequestsPerMinute`, `TokensPerMinute`, `RequestsPerDay`. |
 | `Capataz:OpenRouter:DailyFreeLimit` | int | Daily free-request allowance for the OpenRouter account (1,000 RPD on a free account). |
 | `Capataz:OpenRouter:SyncKeyEndpoint` | bool | Sync used/remaining quota from the OpenRouter `/key` endpoint. |

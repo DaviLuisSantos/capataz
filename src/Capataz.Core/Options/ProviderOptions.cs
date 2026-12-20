@@ -88,6 +88,18 @@ public sealed class GeminiOptions
     public string ResearchModel { get; set; } = "gemini-4-hydrogen";
     public int TimeoutSeconds { get; set; } = 120;
 
+    /// <summary>Modelo do worker numa conversa (chat) sem modelo pedido; vazio = o mesmo de Model.</summary>
+    public string? ChatModel { get; set; } = "gemini-3.5-flash-lite";
+
+    /// <summary>Quando um modelo falha por motivo que não é da conta, o worker tenta o próximo da lista.</summary>
+    public bool ModelRotation { get; set; } = true;
+
+    /// <summary>Modelos da rotação, em ordem; vazio = FreeModels (sem os gemma).</summary>
+    public List<string> RotationModels { get; set; } = [];
+
+    /// <summary>Segundos que uma chamada em streaming espera pela primeira resposta quando há outro modelo para tentar.</summary>
+    public int FirstAnswerSeconds { get; set; } = 45;
+
     /// <summary>When true, only models in <see cref="FreeModels"/> are sent to the Gemini REST API — a hard guardrail against accidental billing on AI Studio.</summary>
     public bool FreeTierOnly { get; set; }
 

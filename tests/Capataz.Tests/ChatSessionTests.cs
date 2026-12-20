@@ -60,6 +60,17 @@ public class ChatSessionTests : IClassFixture<ChatSessionTests.Host>
 
     [Fact]
     [Trait("Category", "Slow")]
+    public async Task A_chat_with_no_model_asked_for_runs_the_chat_model_of_the_worker()
+    {
+        _worker.DefaultChatModel = "chat-model";
+
+        await SendAsync("First message");
+
+        Assert.Equal("chat-model", Assert.Single(_worker.Calls).Settings!.Model);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_second_turn_resumes_the_session_of_the_first()
     {
         var first = await SendAsync("First message");

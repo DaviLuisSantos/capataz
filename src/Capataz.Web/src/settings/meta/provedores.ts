@@ -128,6 +128,21 @@ export const META: Record<string, PartialMeta> = {
     label: 'Modelo principal',
     description: 'Modelo do Gemini usado por padrão.',
   },
+  'Gemini.ChatModel': {
+    group: 'Modelos', tier: 'essential', control: 'text',
+    label: 'Modelo da conversa',
+    description: 'Modelo do Gemini usado numa conversa sem modelo pedido; vazio = o modelo principal.',
+  },
+  'Gemini.ModelRotation': {
+    group: 'Modelos', tier: 'advanced', control: 'switch',
+    label: 'Alternar entre modelos',
+    description: 'Quando um modelo falha por um motivo que não é da conta, tenta o próximo da lista.',
+  },
+  'Gemini.RotationModels': {
+    group: 'Modelos', tier: 'advanced', control: 'ordered-list',
+    label: 'Modelos da rotação',
+    description: 'Modelos tentados, em ordem; vazio = os modelos do plano gratuito, menos os gemma.',
+  },
   'Gemini.RouterModel': {
     group: 'Modelos', tier: 'essential', control: 'text',
     label: 'Modelo do roteador',
@@ -189,6 +204,12 @@ export const META: Record<string, PartialMeta> = {
     durationUnit: 's', min: 30, step: 30,
     label: 'Tempo limite por chamada',
     description: 'Tempo máximo de espera por uma chamada ao Gemini.',
+  },
+  'Gemini.FirstAnswerSeconds': {
+    group: 'Limites', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 0, step: 5,
+    label: 'Espera pela primeira resposta',
+    description: 'Quanto tempo uma chamada em streaming espera a primeira resposta quando há outro modelo para tentar; 0 = sem limite próprio.',
   },
   'Gemini.Price.InputPerMillion': {
     group: 'Preços', tier: 'expert', control: 'currency',

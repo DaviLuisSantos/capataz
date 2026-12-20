@@ -8,13 +8,15 @@ namespace Capataz.Tests.Support;
 /// A worker that keeps sessions: it records the prompt and settings of each run and returns a new session id each time.
 /// With <see cref="RejectResume"/>, a run that asks to resume fails as if the session did not exist.
 /// </summary>
-public sealed class SessionRecordingWorker : IWorker, ISessionWorker
+public sealed class SessionRecordingWorker : IWorker, ISessionWorker, IChatModelDefault
 {
     private int _calls;
 
     public string Name => "fake-session";
 
     public bool ResumesSessions => true;
+
+    public string? DefaultChatModel { get; set; }
 
     public bool RejectResume { get; set; }
 
@@ -23,6 +25,7 @@ public sealed class SessionRecordingWorker : IWorker, ISessionWorker
     public void Reset()
     {
         RejectResume = false;
+        DefaultChatModel = null;
         Calls.Clear();
     }
 

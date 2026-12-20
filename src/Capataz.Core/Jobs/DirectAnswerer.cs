@@ -441,8 +441,11 @@ public sealed class DirectAnswerer(
         string? sessionKey = null, string? resumeSession = null)
     {
         using var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
+        // A conversation with no model asked for may take another one than the rest of the worker's runs.
+        var model = WorkerValues.Clean(route.Model)
+            ?? (chat ? WorkerValues.Clean((worker as IChatModelDefault)?.DefaultChatModel) : null);
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name,
-            WorkerValues.Clean(route.Model) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
+            model ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
             WorkerValues.Clean(route.Effort) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultEffort))).ConfigureAwait(false);
 
         void Publish(string type, object payload) =>
@@ -484,7 +487,7 @@ public sealed class DirectAnswerer(
                         Publish(EventTypes.AnswerDelta, new AnswerDelta(delta));
                 },
                 ct,
-                new WorkerSettings(route.Model, route.Effort, McpServers: mcpServers, ChatMode: chat, McpApproval: approval,
+                new WorkerSettings(model, route.Effort,McpServers: mcpServers, ChatMode: chat, McpApproval: approval,
                     ResumeSession: resumeSession, KeepSession: sessionKey is not null, StreamText: true)).ConfigureAwait(false);
         }
 

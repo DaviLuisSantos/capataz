@@ -28,6 +28,9 @@ public interface IWorkerDefaults
     string? DefaultEffort { get; }
 }
 
+/// <summary>Worker que usa outro modelo por padrão numa conversa.</summary>
+public interface IChatModelDefault { string? DefaultChatModel { get; } }
+
 public static class WorkerValues
 {
     /// <summary>The trimmed value, or null when there is none.</summary>
