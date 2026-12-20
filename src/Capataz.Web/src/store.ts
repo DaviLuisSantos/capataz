@@ -271,7 +271,31 @@ export function markRead(rootId: string) {
   unread.value = rest;
 }
 
+const notifiedApprovals = new Set<string>();
+
+/** Announces each new approval request (once per approvalId) of a job that is stopped waiting for the user. */
+function noteApprovals(j: JobState) {
+  if (j.isTerminal) return;
+  const fresh = (j.pendingApprovals ?? []).filter((a) => !notifiedApprovals.has(a.approvalId));
+  if (!fresh.length) return;
+  fresh.forEach((a) => notifiedApprovals.add(a.approvalId));
+  const rootId = threadOfJob.value.get(j.id)?.rootId ?? j.id;
+  const hidden = typeof document !== 'undefined' && document.hidden;
+  const visibleFocus = !hidden && !statsOpen.value && !boardOpen.value && !projectsOpen.value && focused.value === rootId;
+  if (!visibleFocus && unread.value[rootId] !== 'bad') unread.value = { ...unread.value, [rootId]: 'warn' };
+  if (hidden && notifyEnabled.value && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    const a = fresh[0];
+    const body = `${a.tool} · ${a.server}` + (fresh.length > 1 ? ` (+${fresh.length - 1})` : '');
+    try {
+      const n = new Notification(tr('shell.store.notification.approval'), { body });
+      n.onclick = () => { window.focus(); openSession(rootId); n.close(); };
+    } catch { /* ignore */ }
+  }
+}
+
 function noteTransition(j: JobSummary) {
+  // The list only says that the job waits; the requests (tool and server) come with the detail.
+  if (j.waitingApproval && !j.isTerminal && !jobData.value[j.id]?.j?.waitingApproval) refreshJob(j.id);
   const was = prevTerminal.get(j.id);
   // The list may show the end before the detail does: the transition is noted when the detail arrives (the next cycle retries a failed read).
   if (was === false && j.isTerminal && !jobData.value[j.id]?.j?.isTerminal) { refreshJob(j.id); return; }
@@ -574,6 +598,7 @@ export async function refreshJob(id: string) {
     // Once the job ended, the final answer (in `j`) replaces the draft.
     patchJob(id, (d) => ({ ...d, j, draft: j.isTerminal ? '' : d.draft }));
     noteTransition(summaryOf(j));
+    noteApprovals(j);
     if (was && !was.isTerminal && j.isTerminal) {
       refreshJobs();
       refreshHeader();

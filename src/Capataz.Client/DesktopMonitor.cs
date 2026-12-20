@@ -44,6 +44,7 @@ public sealed class DesktopMonitor
     /// <summary>Mirrors derive.ts attentionOf for one job (the last of its thread).</summary>
     public static JobAttention Classify(JobSnapshot job)
     {
+        if (job.WaitingApproval && !job.IsTerminal) return JobAttention.NeedsYou;
         if (!job.IsTerminal && !Is(job, "planned")) return JobAttention.Running;
         if (Is(job, "planned") || (Is(job, "failed") && job.EscalatedTo is null) || job.Partial is not null || StepLimited(job.Warning))
             return JobAttention.NeedsYou;
@@ -70,6 +71,8 @@ public sealed class DesktopMonitor
     {
         if (job.Discarded || job.Merged) return null;
         var what = Title(job.Prompt);
+        if (job.WaitingApproval && !job.IsTerminal)
+            return new(NotificationKind.NeedsYou, job.Id, Texts.T("desktop.note.approval"), what);
         if (Is(job, "planned"))
             return new(NotificationKind.NeedsYou, job.Id, Texts.T("desktop.note.planReady"), what);
         if (!job.IsTerminal) return null;

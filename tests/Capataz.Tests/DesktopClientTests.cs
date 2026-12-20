@@ -35,6 +35,24 @@ public class DesktopClientTests
     }
 
     [Fact]
+    public void Waiting_approval_needs_you_and_notifies_once_per_wait()
+    {
+        var running = Job("a", "running", false);
+        var waiting = running with { WaitingApproval = true };
+        Assert.Equal(JobAttention.NeedsYou, DesktopMonitor.Classify(waiting));
+        var note = DesktopMonitor.NotificationFor(waiting);
+        Assert.Equal(NotificationKind.NeedsYou, note!.Kind);
+        Assert.Null(DesktopMonitor.NotificationFor(running));
+
+        var monitor = new DesktopMonitor();
+        monitor.Update([running]);
+        Assert.Single(monitor.Update([waiting]).Notifications);
+        Assert.Empty(monitor.Update([waiting]).Notifications);
+        monitor.Update([running]);
+        Assert.Single(monitor.Update([waiting]).Notifications);
+    }
+
+    [Fact]
     public void Aggregate_prefers_needs_you_over_running_and_counts_only_thread_leaves()
     {
         var jobs = new[]
