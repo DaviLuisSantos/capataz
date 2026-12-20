@@ -111,6 +111,7 @@ public static partial class ServiceCollectionExtensions
         // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));
         services.AddSingleton<IJobEscalator, JobEscalator>();
+        services.AddSingleton(sp => new McpReachability(sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<DirectAnswerer>(sp => new DirectAnswerer(
             store: sp.GetRequiredService<IEventStore>(),
             hub: sp.GetRequiredService<TaskEventHub>(),
@@ -128,7 +129,8 @@ public static partial class ServiceCollectionExtensions
             workspaces: sp.GetRequiredService<IWorkspaceStore>(),
             recorder: sp.GetRequiredService<ToolCallRecorder>(),
             approvals: sp.GetRequiredService<McpApprovalBroker>(),
-            recall: sp.GetRequiredService<MemoryRecall>()));
+            recall: sp.GetRequiredService<MemoryRecall>(),
+            reachability: sp.GetRequiredService<McpReachability>()));
         services.AddSingleton<GitSyncer>();
         services.AddSingleton(sp => new DiffCritic(
             options: sp.GetRequiredService<IOptions<CapatazOptions>>(),
