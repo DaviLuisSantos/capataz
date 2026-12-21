@@ -9,8 +9,11 @@
   "homepage": "https://capataz.daviluis.dev",
   "repository": "https://github.com/DaviLuisSantos/capataz",
   "license": "MIT",
-  "keywords": ["orchestration", "worktree", "delegation", "agents", "mcp"],
-  "network": {
-    "hosts": ["localhost"]
-  }
+  "keywords": [
+    "orchestration",
+    "worktree",
+    "delegation",
+    "agents",
+    "mcp"
+  ]
 }

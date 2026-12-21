@@ -25,8 +25,8 @@ Claude Code:
 /plugin install capataz@capataz
 ```
 
-Codex (the plugin uses `.codex-plugin/plugin.json` and `.codex-mcp.json`, with a one-hour tool timeout for
-`capataz_wait_job`):
+Codex (its plugin is [`plugins/capataz-codex`](../capataz-codex), with the same skill and a one-hour tool timeout
+for `capataz_wait_job`):
 
 ```
 codex plugin marketplace add DaviLuisSantos/capataz

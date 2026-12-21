@@ -25,7 +25,7 @@
       "Delegate this change to Capataz and show me the diff.",
       "Ask Capataz how the job runner retries a failed test."
     ],
-    "logo": "./.claude-plugin/icon.png",
-    "composerIcon": "./.claude-plugin/icon.png"
+    "logo": "./assets/icon.png",
+    "composerIcon": "./assets/icon.png"
   }
 }

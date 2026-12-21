@@ -8,7 +8,7 @@
       "name": "capataz",
       "source": {
         "source": "local",
-        "path": "./plugins/capataz"
+        "path": "./plugins/capataz-codex"
       },
       "policy": {
         "installation": "AVAILABLE",
