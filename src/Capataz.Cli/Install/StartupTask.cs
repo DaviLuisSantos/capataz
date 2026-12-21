@@ -88,6 +88,29 @@ public static partial class StartupTask
         }
     }
 
+    /// <summary>Deletes the <c>Capataz</c> task (uninstall); false when there is none or it cannot be deleted.</summary>
+    public static bool Delete()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            var type = Type.GetTypeFromProgID("Schedule.Service");
+            if (type is null) return false;
+            dynamic service = Activator.CreateInstance(type)!;
+            service.Connect();
+            dynamic folder = service.GetFolder("\\");
+            try { folder.GetTask(TaskName); }
+            catch (Exception ex) when (ex is COMException or FileNotFoundException) { return false; }
+            folder.DeleteTask(TaskName, 0);
+            return true;
+        }
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or InvalidCastException
+                                       or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+        {
+            return false;
+        }
+    }
+
     private static bool SamePath(string a, string b)
     {
         try

@@ -164,6 +164,8 @@ _ = Task.Run(() =>
     if (Capataz.Cli.Install.StartupTask.Sync(Environment.ProcessPath, installDirectory) is { } oldCommand)
         app.Logger.LogInformation("Scheduled task {Task} now starts {Exe} (was: {Old})",
             Capataz.Cli.Install.StartupTask.TaskName, Environment.ProcessPath, oldCommand);
+    foreach (var moved in Capataz.Cli.Install.UserEnvironment.SyncToInstallDir(Environment.ProcessPath, installDirectory))
+        app.Logger.LogInformation("{Entry} now points at {Dir}", moved, installDirectory);
 });
 
 if (await Capataz.Core.Git.GitVersionCheck.CheckAsync(app.Services.GetRequiredService<Capataz.Core.Git.GitClient>()) is { } oldGit)

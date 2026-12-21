@@ -121,6 +121,7 @@
   "cli-reports.uninstaller.shortcut": "shortcut",
   "cli-reports.uninstaller.runEntry": "start with Windows",
   "cli-reports.uninstaller.link": "~/.local/bin/capataz link",
+  "cli-reports.uninstaller.scheduledTask": "scheduled task",
   "cli-reports.uninstaller.dataInside": "The data in {path} is inside the install folder; the folder was not removed.",
   "cli-reports.uninstaller.removeManually": "Remove the folder by hand: {path}",
   "cli-reports.updateApplier.failed": "Failed: {error}",

@@ -121,6 +121,7 @@
   "cli-reports.uninstaller.shortcut": "atalho",
   "cli-reports.uninstaller.runEntry": "iniciar com o Windows",
   "cli-reports.uninstaller.link": "link ~/.local/bin/capataz",
+  "cli-reports.uninstaller.scheduledTask": "tarefa agendada",
   "cli-reports.uninstaller.dataInside": "Dados em {path} ficam dentro da pasta de instalação; a pasta não foi removida.",
   "cli-reports.uninstaller.removeManually": "Remova a pasta manualmente: {path}",
   "cli-reports.updateApplier.failed": "Falhou: {error}",

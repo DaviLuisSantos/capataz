@@ -30,6 +30,7 @@ public sealed class Uninstaller(
         if (env.RemoveShortcut()) removed.Add(Texts.T("cli-reports.uninstaller.shortcut"));
         if (env.RemoveRunEntry()) removed.Add(Texts.T("cli-reports.uninstaller.runEntry"));
         if (env.RemoveLink(installDir)) removed.Add(Texts.T("cli-reports.uninstaller.link"));
+        if (env.RemoveScheduledTask()) removed.Add(Texts.T("cli-reports.uninstaller.scheduledTask"));
 
         var dataInside = IsInside(dataDirectory, installDir);
         string? note = null;
