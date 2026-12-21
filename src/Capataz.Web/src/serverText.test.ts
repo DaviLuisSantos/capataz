@@ -21,6 +21,8 @@ describe('serverText', () => {
       .toEqual({ text: 'A subtarefa s2 falhou: erro desconhecido. Concluídas: s1, s3.' });
     expect(serverText('needs_human')).toEqual({ text: 'precisa de uma decisão sua', next: decide });
     expect(serverText('job failed; completed: []')).toEqual({ text: 'o pedido falhou' });
+    expect(serverText('the base commit already fails the dependency install').next)
+      .toBe('Corrija as dependências na base e refaça o pedido.');
   });
 
   it('translates the merge messages', () => {

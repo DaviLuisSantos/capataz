@@ -87,6 +87,9 @@ export default {
   'common.serverText.needsHuman': 'needs a decision from you',
   'common.serverText.needsHumanNext': 'Open the session and reply, or send the request again.',
   'common.serverText.jobFailed': 'the request failed',
+  'common.serverText.baseInstallFailed':
+    "the dependency install already fails at the starting commit, before the request's change; no repair was tried",
+  'common.serverText.baseInstallFailedNext': 'Fix the dependencies in the base and send the request again.',
   'common.serverText.unknownError': 'unknown error',
   'common.serverText.completed': '{reason} Completed: {list}.',
   'common.serverText.notMerged': 'Not merged: {reason}',

@@ -27,6 +27,12 @@ public sealed class JobRunner
     public const string CancelledReason = "cancelled";
     public const string NeedsHuman = "needs_human";
 
+    /// <summary>
+    /// Reason of a job whose integration failed at the dependency install exactly as the base commit does (the base is
+    /// broken, not the diff). Shown translated by the web; do not reword.
+    /// </summary>
+    public const string BaseInstallFailed = "the base commit already fails the dependency install";
+
     /// <summary>Failure kind of a job stopped before the lead because its test or build command names a program that cannot be found.</summary>
     public const string CommandNotFound = "test_command_not_found";
 

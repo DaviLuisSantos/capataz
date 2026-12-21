@@ -182,7 +182,10 @@ review anything: **the tests are the judge**.
    `integration.merged` or `integration.conflict`). Your branch and the repo's main are never modified;
    the delivery is the integration branch plus its diff.
 2. **Verify.** The job's `testCommand` runs on the integration commit in a clean worktree, with a timeout
-   (`job.verify.started` / `job.verify.finished`).
+   (`job.verify.started` / `job.verify.finished`). When it fails at the dependency install (npm/pnpm/yarn install or the
+   `dotnet restore` it runs first), the same install is tried at `baseCommit`, install only: if the base fails too, the
+   job ends with reason `the base commit already fails the dependency install` (`failureKind: "needs_human"`), with no
+   repair and no replan.
 3. **Repair ladder.** A subtask whose build fails or that changed nothing and gave no answer, a merge conflict or a failing job
    test is repaired in a worktree at the failing point: rung 1 is a cheap worker (default: the one that failed)
    for `Rung1Attempts` tries (never `claude`: that goes straight to rung 2), rung 2 is the `ClaudeWorker` (`claude -p`, file tools confined to the worktree, no
