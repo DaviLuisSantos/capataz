@@ -48,6 +48,15 @@ public static partial class PlanValidator
             return new(false, plan, errors, []);
         }
 
+        // A reading step beside real work goes away instead of failing the plan; a plan of reading steps only is still rejected.
+        var dropped = subtasks.Where(s => s is not null && IsReadOnlyExplorationSubtask(s)).ToList();
+        if (dropped.Count > 0 && dropped.Count < subtasks.Count(s => s is not null))
+        {
+            subtasks = WithoutReadOnly(subtasks, dropped);
+            plan = plan with { Subtasks = subtasks };
+            return Validate(plan, allowedWorkers, jobPrompt, fileExists) with { DroppedSubtasks = dropped.Select(s => s.Id).ToList() };
+        }
+
         var ids = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < subtasks.Count; i++)
         {
@@ -248,6 +257,32 @@ public static partial class PlanValidator
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// The plan without the read-only subtasks; a subtask that waited on one waits instead on what that one waited on.
+    /// </summary>
+    private static List<Subtask> WithoutReadOnly(IReadOnlyList<Subtask> subtasks, IReadOnlyList<Subtask> dropped)
+    {
+        var removed = dropped.Where(s => !string.IsNullOrWhiteSpace(s.Id))
+            .GroupBy(s => s.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().DependsOn ?? [], StringComparer.Ordinal);
+
+        IEnumerable<string> Resolve(string id, HashSet<string> seen)
+        {
+            if (!removed.TryGetValue(id, out var deps)) return [id];
+            if (!seen.Add(id)) return [];
+            return deps.SelectMany(d => Resolve(d, seen));
+        }
+
+        return subtasks
+            .Where(s => s is null || !dropped.Contains(s))
+            .Select(s => s?.DependsOn is null ? s! : s with
+            {
+                DependsOn = s.DependsOn.SelectMany(d => Resolve(d, new HashSet<string>(StringComparer.Ordinal)))
+                    .Distinct(StringComparer.Ordinal).ToList(),
+            })
+            .ToList();
     }
 
     private static int IndexOf(IReadOnlyList<Subtask> list, string id)

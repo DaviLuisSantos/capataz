@@ -214,6 +214,25 @@ public class PlanValidatorTests
         Assert.Contains(r.Errors, e => e.Contains("read-only exploration/reading subtask is not allowed"));
     }
 
+    // A free lead (Nemotron on OpenRouter, 2026-12-21) planned "explore" before the real work twice in a row and the job
+    // failed: the reading step goes away, and whoever waited on it waits on what it waited on.
+    [Fact]
+    public void Read_only_subtask_beside_real_work_is_dropped_and_its_dependents_rewired()
+    {
+        var r = PlanValidator.Validate(
+            new Plan([
+                new Subtask("options", "Add ConnectTimeout option", "Add the property", ["src/Options.cs"], [], "Option exists with a 5 s default", "dsh"),
+                new Subtask("explore-1", "Explore repository structure", "Look at the code", [], ["options"], "Understand the current implementation", "dsh"),
+                new Subtask("handler", "Apply ConnectTimeout in the handler", "Use the option", ["src/Handler.cs"], ["explore-1"], "Connect fails after the timeout", "dsh"),
+            ]),
+            Workers);
+
+        Assert.True(r.IsValid, string.Join("; ", r.Errors));
+        Assert.Equal(["options", "handler"], r.Plan!.Subtasks.Select(s => s.Id));
+        Assert.Equal(["options"], r.Plan.Subtasks[1].DependsOn);
+        Assert.Equal(["explore-1"], r.DroppedSubtasks);
+    }
+
     [Theory]
     // Leads number their subtasks; "1-explore-files" is one that reached a real plan.
     [InlineData("1-explore-files", false)]
