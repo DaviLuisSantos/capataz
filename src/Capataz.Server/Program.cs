@@ -155,6 +155,17 @@ if (app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>
     return 1;
 }
 
+// The logon task an older install left on %LOCALAPPDATA%\Capataz\bin would bring that binary back at the next logon.
+var installDirectory = app.Configuration[$"{CapatazOptions.Section}:Update:InstallDirectory"] is { Length: > 0 } configuredInstall
+    ? configuredInstall
+    : Capataz.Cli.Updater.DefaultInstallDirectory(OperatingSystem.IsWindows());
+_ = Task.Run(() =>
+{
+    if (Capataz.Cli.Install.StartupTask.Sync(Environment.ProcessPath, installDirectory) is { } oldCommand)
+        app.Logger.LogInformation("Scheduled task {Task} now starts {Exe} (was: {Old})",
+            Capataz.Cli.Install.StartupTask.TaskName, Environment.ProcessPath, oldCommand);
+});
+
 if (await Capataz.Core.Git.GitVersionCheck.CheckAsync(app.Services.GetRequiredService<Capataz.Core.Git.GitClient>()) is { } oldGit)
     app.Logger.LogError("{Problem}", oldGit);
 
