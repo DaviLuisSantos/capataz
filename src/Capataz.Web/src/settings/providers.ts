@@ -30,6 +30,9 @@ export const PROVIDERS: readonly ProviderInfo[] = [
   { id: 'opencode', name: 'OpenCode', kind: API, enabledPath: 'OpenCode.Enabled', modelPath: 'OpenCode.Models', usageId: null },
   { id: 'copilot', name: 'GitHub Copilot', kind: SUBSCRIPTION, enabledPath: 'Copilot.Enabled', modelPath: 'Copilot.Model', usageId: null },
   { id: 'dsh', name: 'DeepSeek', kind: API, enabledPath: 'Workers.dsh.Enabled', modelPath: 'Dsh.Model', usageId: 'deepseek' },
+  // Presets of OpenAiCompatible: text calls only (router, titles, memory), not code workers.
+  { id: 'groq', name: 'Groq', kind: API, enabledPath: 'OpenAiCompatible.groq.Enabled', modelPath: 'OpenAiCompatible.groq.Models', usageId: null },
+  { id: 'cerebras', name: 'Cerebras', kind: API, enabledPath: 'OpenAiCompatible.cerebras.Enabled', modelPath: 'OpenAiCompatible.cerebras.Models', usageId: null },
 ];
 
 /** Where to get what a provider needs: the page that creates its API key and the one that installs it. */
@@ -39,7 +42,7 @@ export interface ProviderLinks {
   keyAccount?: string;
   install?: string;
   /** The server endpoint that takes the pasted key (`POST /config/keys/<id>`), when it can be given on the screen. */
-  keyTarget?: 'gemini' | 'openrouter' | 'dsh';
+  keyTarget?: 'gemini' | 'openrouter' | 'dsh' | 'groq' | 'cerebras';
 }
 
 export const PROVIDER_LINKS: Record<ProviderId, ProviderLinks> = {
@@ -52,6 +55,9 @@ export const PROVIDER_LINKS: Record<ProviderId, ProviderLinks> = {
   opencode: { key: 'https://openrouter.ai/settings/keys', keyAccount: 'OpenRouter', install: 'https://opencode.ai/docs/', keyTarget: 'openrouter' },
   copilot: { install: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli' },
   dsh: { key: 'https://platform.deepseek.com/api_keys', keyTarget: 'dsh' },
+  groq: { key: 'https://console.groq.com/keys', keyTarget: 'groq' },
+  // Cerebras publishes no direct link to its keys page: the console opens on it, under "API Keys".
+  cerebras: { key: 'https://cloud.cerebras.ai/', keyTarget: 'cerebras' },
 };
 
 /** Starts OpenRouter's OAuth on the server; it comes back to the providers page with the key saved. */
@@ -64,6 +70,8 @@ const KEY_VARIABLE_PATHS: Partial<Record<ProviderId, string>> = {
   gemini: 'Gemini.ApiKeyVariable',
   openrouter: 'OpenRouter.ApiKeyVariable',
   dsh: 'Dsh.ApiKeyVariable',
+  groq: 'OpenAiCompatible.groq.ApiKeyVariable',
+  cerebras: 'OpenAiCompatible.cerebras.ApiKeyVariable',
 };
 
 type Get = (path: string) => unknown;
@@ -190,6 +198,8 @@ export function providerStatus(
     }
     case 'gemini':
     case 'openrouter':
+    case 'groq':
+    case 'cerebras':
       return key?.state === 'defined' ? ready : on;
     default:
       return on;

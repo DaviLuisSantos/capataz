@@ -11,9 +11,6 @@ namespace Capataz.Core.Config;
 /// </summary>
 public static class ProviderKeys
 {
-    /// <summary>The providers whose key can be given on the screen.</summary>
-    public static readonly IReadOnlyList<string> Providers = ["gemini", "openrouter", "dsh"];
-
     /// <summary>The variables that receive the key of <paramref name="provider"/>; empty when it takes none.</summary>
     public static IReadOnlyList<string> Variables(string provider, CapatazOptions options)
     {
@@ -25,7 +22,10 @@ public static class ProviderKeys
             "openrouter" => new[] { Or(options.OpenRouter.ApiKeyVariable, new OpenRouterOptions().ApiKeyVariable), new OpenRouterOptions().ApiKeyVariable }
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
             "dsh" => [Or(options.Dsh.ApiKeyVariable, new DshOptions().ApiKeyVariable)],
-            _ => [],
+            // Groq, Cerebras and the other entries of OpenAiCompatible, by their own variable.
+            _ => options.OpenAiCompatible.TryGetValue(provider, out var compatible) && !string.IsNullOrWhiteSpace(compatible.ApiKeyVariable)
+                ? [compatible.ApiKeyVariable.Trim()]
+                : [],
         };
     }
 

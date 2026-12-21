@@ -20,10 +20,26 @@ public static class UserEnvironment
         return Import(
             // The opencode CLI always reads OPENROUTER_API_KEY, whatever the name configured for the client.
             [Named("OpenRouter", new OpenRouterOptions().ApiKeyVariable), new OpenRouterOptions().ApiKeyVariable,
-                Named("Gemini", new GeminiOptions().ApiKeyVariable)],
+                Named("Gemini", new GeminiOptions().ApiKeyVariable), .. CompatibleVariables(layers)],
             Environment.GetEnvironmentVariable,
             name => Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User),
             Environment.SetEnvironmentVariable);
+    }
+
+    /// <summary>The key variables of the OpenAiCompatible entries: the presets' and those named in the layers.</summary>
+    private static IEnumerable<string> CompatibleVariables(JsonObject layers)
+    {
+        var names = new CapatazOptions().OpenAiCompatible.ToDictionary(e => e.Key, e => e.Value.ApiKeyVariable, StringComparer.OrdinalIgnoreCase);
+        if (DetectedLayer.Find(layers, [CapatazOptions.Section, nameof(CapatazOptions.OpenAiCompatible)]) is JsonObject entries)
+        {
+            foreach (var (name, entry) in entries)
+            {
+                if (entry is JsonObject o && o.FirstOrDefault(p => string.Equals(p.Key, "ApiKeyVariable", StringComparison.OrdinalIgnoreCase)).Value is JsonValue v
+                    && v.TryGetValue<string>(out var variable))
+                    names[name] = variable;
+            }
+        }
+        return names.Values.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n!.Trim());
     }
 
     public static IReadOnlyList<string> Import(

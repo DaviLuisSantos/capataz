@@ -491,6 +491,7 @@ export default {
   'settings.basicProviders.gainGemini': 'Turns on web search before planning.',
   'settings.basicProviders.gainOpenRouter': 'Adds other models to the team.',
   'settings.basicProviders.gainOpenCode': 'Brings free models for simple tasks. Uses the OpenRouter key.',
+  'settings.basicProviders.gainFastText': 'Fast model with a free tier, for the text calls: router, titles and memory.',
   'settings.basicProviders.gainOllama': 'Runs models on your machine.',
   'settings.basicProviders.openAdvanced': '{name} options in Advanced mode',
   'settings.basicProviders.openAdvancedTitle': 'Open in Advanced mode',

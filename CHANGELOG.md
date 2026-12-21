@@ -9,6 +9,8 @@ All notable changes to Capataz will be documented in this file.
 - Providers page: each provider links to the page that creates its API key or installs it; the key can be pasted on the
   screen (saved in the user's environment variable, then the server restarts), and OpenRouter (and OpenCode) connect in
   one click through OpenRouter's OAuth. New endpoints `POST /config/keys/{provider}` and `/config/openrouter/connect`.
+- Groq and Cerebras (the `OpenAiCompatible` presets) are listed on the Providers page, with a link to create the key and
+  the key field.
 
 ## [0.1.0-beta.4] - 2026-12-21
 

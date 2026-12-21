@@ -63,7 +63,8 @@ export interface SettingMeta {
 
 export type PartialMeta = Partial<Omit<SettingMeta, 'category'>>;
 
-export type ProviderId = 'claude' | 'codex' | 'gemini' | 'antigravity' | 'openrouter' | 'ollama' | 'opencode' | 'copilot' | 'dsh';
+export type ProviderId = 'claude' | 'codex' | 'gemini' | 'antigravity' | 'openrouter' | 'ollama' | 'opencode' | 'copilot' | 'dsh'
+  | 'groq' | 'cerebras';
 
 export type PendingChange = { kind: 'set'; value: unknown } | { kind: 'remove' };
 

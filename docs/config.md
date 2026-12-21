@@ -106,7 +106,7 @@ free pool when subscriptions approach their reserve. Free workers are tracked in
 
 Providers que falam a API `chat/completions` da OpenAI (Cerebras, Groq e outros) são declarados por nome em
 `Capataz:OpenAiCompatible:<nome>`. Servem às chamadas de texto (roteador, títulos, memória e instruções do workspace),
-não a workers de código, lead ou crítico. `cerebras` e `groq` vêm de fábrica, desligados; só falta a chave na variável.
+não a workers de código, lead ou crítico. `cerebras` e `groq` vêm de fábrica, desligados; só falta a chave na variável, que pode ser colada na tela de provedores.
 
 | Campo | Padrão | Significado |
 | --- | --- | --- |

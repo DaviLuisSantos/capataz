@@ -490,6 +490,7 @@ export default {
   'settings.basicProviders.gainOpenRouter': 'Acrescenta outros modelos à equipe.',
   'settings.basicProviders.gainOpenCode': 'Traz modelos gratuitos para tarefas simples. Usa a chave do OpenRouter.',
   'settings.basicProviders.gainOllama': 'Roda modelos na sua máquina.',
+  'settings.basicProviders.gainFastText': 'Modelo rápido, com cota gratuita, para as chamadas de texto: roteador, títulos e memória.',
   'settings.basicProviders.openAdvanced': 'Opções de {name} no modo Avançado',
   'settings.basicProviders.openAdvancedTitle': 'Abrir no modo Avançado',
   'settings.basicProviders.quota': 'Cota',

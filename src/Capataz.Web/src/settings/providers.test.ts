@@ -24,9 +24,9 @@ const status = (
 ) => providerStatus(id, getter(values), c, fields);
 
 describe('PROVIDERS', () => {
-  it('lists the nine providers once', () => {
+  it('lists the providers once', () => {
     expect(PROVIDERS.map((p) => p.id).sort()).toEqual(
-      ['antigravity', 'claude', 'codex', 'copilot', 'dsh', 'gemini', 'ollama', 'opencode', 'openrouter'],
+      ['antigravity', 'cerebras', 'claude', 'codex', 'copilot', 'dsh', 'gemini', 'groq', 'ollama', 'opencode', 'openrouter'],
     );
   });
 
@@ -42,6 +42,8 @@ describe('PROVIDERS', () => {
       opencode: 'OpenCode.Enabled',
       copilot: 'Copilot.Enabled',
       antigravity: null,
+      groq: 'OpenAiCompatible.groq.Enabled',
+      cerebras: 'OpenAiCompatible.cerebras.Enabled',
     });
     for (const p of PROVIDERS) {
       expect(p.enabledPath ?? '').not.toMatch(/^Providers\./);
@@ -52,7 +54,7 @@ describe('PROVIDERS', () => {
   it('reads usage only for the providers that report one', () => {
     expect(Object.fromEntries(PROVIDERS.map((p) => [p.id, p.usageId]))).toEqual({
       claude: 'claude', codex: 'codex', gemini: 'gemini', antigravity: 'agy', openrouter: 'openrouter',
-      ollama: null, opencode: null, copilot: null, dsh: 'deepseek',
+      ollama: null, opencode: null, copilot: null, dsh: 'deepseek', groq: null, cerebras: null,
     });
   });
 });
@@ -319,5 +321,15 @@ describe('PROVIDER_LINKS', () => {
       const links = PROVIDER_LINKS[p.id];
       if (links.key) expect(links.keyTarget, p.id).toBeDefined();
     }
+  });
+});
+
+describe('OpenAI-compatible presets', () => {
+  it('are providers of their own, with the key read from their variable', () => {
+    expect(providerOfPath('OpenAiCompatible.groq.Models')).toBe('groq');
+    expect(providerOfPath('OpenAiCompatible.cerebras.ApiKeyVariable')).toBe('cerebras');
+    const fields = [keyField('OpenAiCompatible.groq.ApiKeyVariable', 'GROQ_API_KEY', 'ausente')];
+    const get = getter({ 'OpenAiCompatible.groq.Enabled': true, 'OpenAiCompatible.groq.ApiKeyVariable': 'GROQ_API_KEY' });
+    expect(providerStatus('groq', get, caps(), fields)).toEqual({ tone: 'warn', text: expect.stringContaining('GROQ_API_KEY') });
   });
 });

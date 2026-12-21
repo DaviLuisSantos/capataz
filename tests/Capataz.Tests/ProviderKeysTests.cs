@@ -17,6 +17,8 @@ public sealed class ProviderKeysTests
         Assert.Equal(["MY_OR_KEY", "OPENROUTER_API_KEY"], ProviderKeys.Variables("openrouter", options));
         Assert.Equal(["GEMINI_API_KEY"], ProviderKeys.Variables("gemini", new CapatazOptions()));
         Assert.Empty(ProviderKeys.Variables("claude", options));
+        Assert.Equal(["GROQ_API_KEY"], ProviderKeys.Variables("groq", options));
+        Assert.Equal(["CEREBRAS_API_KEY"], ProviderKeys.Variables("Cerebras", options));
     }
 
     [Fact]
