@@ -72,13 +72,13 @@ entregar:
 | Projeto | O que faz | Onde difere do Capataz |
 |---|---|---|
 | [orch](https://github.com/Howard2000/multi-agent-orchestrator) | Claude planeja, Codex escreve numa worktree própria; o orch roda build e testes e devolve os erros; um humano faz o merge | O mais próximo. Um par fixo (Claude e Codex), sem escolha do worker por custo ou cota |
-| AIWorks | Supervisor para Windows: Claude Code, Codex e Cursor seguem um plano aprovado em worktrees, uma sessão separada confere cada passo, entrega pull requests | Quem confere é um agente, não um teste rodado pelo programa. Ainda em prévia |
+| [AIWorks](https://github.com/netbka/aiworks) | Supervisor para Windows: Claude Code, Codex e Cursor seguem um plano aprovado em worktrees, uma sessão separada confere cada passo, entrega pull requests | Quem confere é um agente, não um teste rodado pelo programa. Ainda em prévia |
 | [ccswarm](https://github.com/nwiizo/ccswarm) | Plano, revisão por quórum de agentes, implementação, revisão, correção | Aposta na revisão por vários agentes; roda sobre o Herdr |
 | [Agent Orchestrator](https://github.com/ComposioHQ/agent-orchestrator) | Planeja e supervisiona frotas de agentes da tarefa ao pull request mergeado; desktop, celular e workers na nuvem | Gira em torno do pull request e do CI, não de uma conferência local |
 | [Regente](https://regente.dev) | Entra nos agentes que você já abriu e impede dois deles de editar o mesmo arquivo antes do merge | Não abre, não planeja, não testa: coordena. Todos dividem um checkout em vez de worktrees |
 | Claude Agent Teams | Um Claude líder com Claudes de equipe | Só Claude |
 
-Painéis como Orca, Conductor e T3 Code abrem agentes lado a lado em worktrees; a conferência fica com você. Lista mais longa:
+Painéis como [Orca](https://github.com/stablyai/orca), Conductor e T3 Code abrem agentes lado a lado em worktrees; a conferência fica com você. Lista mais longa:
 [awesome-multi-agent-orchestrators](https://github.com/Agent-Analytics/awesome-multi-agent-orchestrators).
 
 O que o Capataz faz e esses em geral não: quem roda seus testes, numa worktree limpa, é o programa, não um agente; o worker é

@@ -71,13 +71,13 @@ Other projects with a similar aim, as their own pages describe them (December 20
 | Project | What it does | Where it differs from Capataz |
 |---|---|---|
 | [orch](https://github.com/Howard2000/multi-agent-orchestrator) | Claude plans, Codex codes in its own worktree; orch runs build and tests and feeds errors back; a human merges | The closest. One fixed pair (Claude and Codex), no choice of worker by cost or quota |
-| AIWorks | Windows supervisor: Claude Code, Codex and Cursor follow an approved plan in worktrees, a separate session checks each step, delivers pull requests | An agent checks the work, not a test run by the program. Early preview |
+| [AIWorks](https://github.com/netbka/aiworks) | Windows supervisor: Claude Code, Codex and Cursor follow an approved plan in worktrees, a separate session checks each step, delivers pull requests | An agent checks the work, not a test run by the program. Early preview |
 | [ccswarm](https://github.com/nwiizo/ccswarm) | Plan, review by a quorum of agents, implement, review, fix | Bets on review by several agents; runs on Herdr |
 | [Agent Orchestrator](https://github.com/ComposioHQ/agent-orchestrator) | Plans and supervises fleets of agents from task to merged pull request; desktop, mobile and cloud workers | Built around the pull request and CI, not a local check |
 | [Regente](https://regente.dev) | Joins the agents you already opened and blocks two of them from editing the same file before merge | Does not start, plan or test: it coordinates. All agents share one checkout instead of worktrees |
 | Claude Agent Teams | A lead Claude with teammate Claudes | Claude only |
 
-Workspaces such as Orca, Conductor and T3 Code open agents side by side in worktrees;
+Workspaces such as [Orca](https://github.com/stablyai/orca), Conductor and T3 Code open agents side by side in worktrees;
 the checking stays with you. A longer list:
 [awesome-multi-agent-orchestrators](https://github.com/Agent-Analytics/awesome-multi-agent-orchestrators).
 
