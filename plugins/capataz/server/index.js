@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Launcher for the Capataz MCP bundle: finds the installed `capataz` command and runs `capataz mcp`, relaying its stdio.
-// The bundle carries no Capataz binary, so `capataz update` keeps working and the bundle stays a few kilobytes.
+// Launcher for the Capataz MCP server of the plugin (and of the .mcpb bundle, which copies this file): finds the installed `capataz` command and runs `capataz mcp`, relaying its stdio.
+// Neither carries a Capataz binary, so `capataz update` keeps working and both stay a few kilobytes.
 'use strict';
 
 const { spawn } = require('node:child_process');

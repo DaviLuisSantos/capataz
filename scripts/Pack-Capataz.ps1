@@ -228,13 +228,16 @@ try {
 } finally { $fs.Dispose() }
 
 # --- extensao do Claude Desktop (.mcpb) -----------------------------------------
-# So o launcher (plugins/mcpb): ele acha o capataz instalado. A versao do manifesto vira a do produto.
+# So o launcher: o manifesto vem de plugins/mcpb e o server/index.js e o do plugin do Claude Code (uma copia so).
+# Ele acha o capataz instalado. A versao do manifesto vira a do produto.
 $mcpbPath = Join-Path $Out "capataz-$Version.mcpb"
 $npx = Get-Command npx -ErrorAction SilentlyContinue
 if ($npx) {
     $mcpbSrc = Join-Path $Build 'mcpb'
     if (Test-Path $mcpbSrc) { Remove-Item -Recurse -Force $mcpbSrc }
     Copy-Item -Recurse -LiteralPath (Join-Path $Repo 'plugins\mcpb') -Destination $mcpbSrc
+    New-Item -ItemType Directory -Force -Path (Join-Path $mcpbSrc 'server') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Repo 'plugins\capataz\server\index.js') -Destination (Join-Path $mcpbSrc 'server\index.js')
     $mf = Join-Path $mcpbSrc 'manifest.json'
     $mfText = [System.IO.File]::ReadAllText($mf) -replace '"version":\s*"[^"]*"', "`"version`": `"$Version`""
     [System.IO.File]::WriteAllText($mf, $mfText, (New-Object System.Text.UTF8Encoding($false)))

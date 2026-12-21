@@ -12,7 +12,9 @@ in isolated git worktrees; each result is tested and comes back as a branch to r
 
 ## Requirements
 
-- Capataz installed with `capataz` on the `PATH` ([install](https://github.com/DaviLuisSantos/capataz#install)).
+- Capataz installed ([install](https://github.com/DaviLuisSantos/capataz#install)): the plugin's `server/index.js` finds
+  the `capataz` command in the install folder or on the `PATH` (or at `CAPATAZ_EXE`) and runs `capataz mcp`.
+- Node.js 18 or later, to run that launcher.
 - git, and at least one worker provider configured in Capataz.
 - Remote server (optional): set `CAPATAZ_URL` and `CAPATAZ_TOKEN` before starting Claude Code.
 
