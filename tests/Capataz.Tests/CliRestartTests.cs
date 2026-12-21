@@ -7,7 +7,7 @@ namespace Capataz.Tests;
 /// <summary><c>capataz restart</c> and the pending-config line, against a fake server whose pid changes when it is replaced.</summary>
 public class CliRestartTests
 {
-    private const string Pending = "reinício pendente";
+    private const string Pending = "restart pending";
 
     private readonly FakeCapatazHandler _server = new();
     private readonly StringWriter _out = new();
