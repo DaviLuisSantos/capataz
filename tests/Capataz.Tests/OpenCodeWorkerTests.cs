@@ -57,6 +57,14 @@ public class OpenCodeWorkerTests
             process.exitCode = 1;
             return;
           }
+          if (model.includes('gone')) {
+            // The provider took the model down (seen with Nvidia on 2026-12-21, the day after the 400 above).
+            console.log(JSON.stringify({ type: 'error', error: { name: 'APIError', data: {
+              message: "[Nvidia] Function id '948fe171' version 'null': Specified function in account 'x' is not found",
+              statusCode: 404, isRetryable: false } } }));
+            process.exitCode = 1;
+            return;
+          }
           if (model.includes('overloaded')) {
             console.error('AI_APICallError: Provider returned error (status 502)');
             process.exitCode = 1;
@@ -187,10 +195,11 @@ public class OpenCodeWorkerTests
         using var dir = new TempDir("capataz-opencode-degraded");
         var exe = await CreateFakeOpenCodeAsync(dir.Path);
 
-        var result = await RunAsync(Worker(exe, "openrouter/a/degraded:free", "openrouter/c/good:free"), dir.Path);
+        var result = await RunAsync(
+            Worker(exe, "openrouter/a/degraded:free", "openrouter/b/gone:free", "openrouter/c/good:free"), dir.Path);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Equal(new[] { "openrouter/a/degraded:free", "openrouter/c/good:free" }, Calls(dir.Path));
+        Assert.Equal(new[] { "openrouter/a/degraded:free", "openrouter/b/gone:free", "openrouter/c/good:free" }, Calls(dir.Path));
     }
 
     [Fact]

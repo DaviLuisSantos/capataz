@@ -460,9 +460,9 @@ public sealed partial class OpenCodeWorker(
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ServerFailure();
 
-    /// <summary>The model is rate limited or not served: another one may work.</summary>
+    /// <summary>The model is rate limited or not served (a 404 of the model call: the provider took it down): another one may work.</summary>
     [GeneratedRegex(
-        @"rate[ _-]?limit|too many requests|free-models-per-|(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*429\b|ProviderModelNotFoundError|no endpoints found",
+        @"rate[ _-]?limit|too many requests|free-models-per-|(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*(?:429|404)\b|ProviderModelNotFoundError|no endpoints found",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Unavailable();
 }
