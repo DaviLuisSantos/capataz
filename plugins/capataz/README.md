@@ -1,4 +1,4 @@
-# Capataz plugin for Claude Code
+# Capataz plugin for Claude Code and Codex
 
 Connects Claude Code to [Capataz](https://github.com/DaviLuisSantos/capataz): Claude hands coding jobs to workers that edit
 in isolated git worktrees; each result is tested and comes back as a branch to review and merge.
@@ -18,10 +18,23 @@ in isolated git worktrees; each result is tested and comes back as a branch to r
 
 ## Install
 
+Claude Code:
+
 ```
 /plugin marketplace add DaviLuisSantos/capataz
 /plugin install capataz@capataz
 ```
+
+Codex (the plugin uses `.codex-plugin/plugin.json` and `.codex-mcp.json`, with a one-hour tool timeout for
+`capataz_wait_job`):
+
+```
+codex plugin marketplace add DaviLuisSantos/capataz
+codex plugin add capataz@capataz
+```
+
+Gemini CLI uses `gemini-extension.json` at the root of the repository:
+`gemini extensions install https://github.com/DaviLuisSantos/capataz`.
 
 ## Data
 

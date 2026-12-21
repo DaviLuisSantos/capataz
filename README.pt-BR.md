@@ -82,7 +82,8 @@ Alguns executores ficam desligados até você ativá-los ([docs/config.md](docs/
 os jobs, e o Ollama pode cuidar de pequenas etapas de apoio, como o roteamento. Outros clientes de IA podem conduzir o
 Capataz pelo servidor MCP dele (`capataz mcp`). No Claude Code, o plugin configura esse servidor e traz uma skill de
 delegação ([`plugins/capataz`](plugins/capataz/README.md)): `/plugin marketplace add DaviLuisSantos/capataz`, depois
-`/plugin install capataz@capataz`.
+`/plugin install capataz@capataz`. No Codex: `codex plugin marketplace add DaviLuisSantos/capataz`, depois
+`codex plugin add capataz@capataz`. No Gemini CLI: `gemini extensions install https://github.com/DaviLuisSantos/capataz`.
 
 Plano, situação e backlog: [`docs/PLANO.md`](docs/PLANO.md).
 

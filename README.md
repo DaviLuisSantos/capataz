@@ -81,7 +81,9 @@ Use the agents you already have, alone or together:
 Some workers are off until you enable them ([docs/config.md](docs/config.md)). OpenRouter can also plan the jobs, and Ollama
 can handle small supporting steps such as routing. Other AI clients can drive Capataz through its MCP server (`capataz mcp`).
 In Claude Code, the plugin sets it up together with a delegation skill ([`plugins/capataz`](plugins/capataz/README.md)):
-`/plugin marketplace add DaviLuisSantos/capataz`, then `/plugin install capataz@capataz`.
+`/plugin marketplace add DaviLuisSantos/capataz`, then `/plugin install capataz@capataz`. In Codex:
+`codex plugin marketplace add DaviLuisSantos/capataz`, then `codex plugin add capataz@capataz`. In Gemini CLI:
+`gemini extensions install https://github.com/DaviLuisSantos/capataz`.
 
 Plan, status and backlog (in Portuguese): [`docs/PLANO.md`](docs/PLANO.md).
 
