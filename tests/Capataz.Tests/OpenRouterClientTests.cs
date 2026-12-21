@@ -214,6 +214,8 @@ public sealed class OpenRouterClientTests
     [InlineData(HttpStatusCode.NotFound, "model not found")]
     [InlineData(HttpStatusCode.BadGateway, "upstream down")]
     [InlineData(HttpStatusCode.BadRequest, "No endpoints found for this model")]
+    // An upstream outage passed on as a 400 (Nvidia, 2026-12-21: "DEGRADED function cannot be invoked").
+    [InlineData(HttpStatusCode.BadRequest, "Provider returned error")]
     public async Task Unavailable_model_fails_over_to_the_next_one(HttpStatusCode status, string message)
     {
         var client = Client(m => m == First ? Error(status, message) : Answer("done"));

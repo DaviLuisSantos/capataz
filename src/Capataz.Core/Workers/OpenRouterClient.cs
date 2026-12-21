@@ -302,8 +302,14 @@ public sealed partial class OpenRouterClient(
         }
     }
 
+    /// <summary>
+    /// Another model may answer: a retryable status, no endpoint for this one, or an error of the provider behind
+    /// OpenRouter ("Provider returned error", even as a 400: an outage such as "DEGRADED function cannot be invoked").
+    /// </summary>
     private static bool IsUnavailable(int status, string body) =>
-        ChatCompletionsProtocol.IsRetryable((System.Net.HttpStatusCode)status) || body.Contains("No endpoints", StringComparison.OrdinalIgnoreCase);
+        ChatCompletionsProtocol.IsRetryable((System.Net.HttpStatusCode)status)
+        || body.Contains("No endpoints", StringComparison.OrdinalIgnoreCase)
+        || body.Contains("Provider returned error", StringComparison.OrdinalIgnoreCase);
 
     private List<string> Candidates(string? preferred)
     {
