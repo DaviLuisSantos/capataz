@@ -31,7 +31,7 @@ const EN = {
   'eq.h': 'The crew is the one you already have', 'eq.p': 'Use a single agent or several together. One that works is enough to start.',
   'eq.gem': 'Gemini API', 'eq.dsh': 'dsh CLI', 'eq.oc': 'with OpenRouter models', 'eq.agy': 'agy CLI', 'eq.seu': 'And yours', 'eq.acp': 'any ACP agent or command',
   'ins.h': 'Put Capataz to work', 'ins.p': 'You need git and one provider: Claude Code or Codex, logged in, or a Gemini or OpenRouter key.',
-  'ins.q': 'Rather download the package? It is on the <a href="https://github.com/DaviLuisSantos/capataz/releases">releases page</a>.', 'ins.sis': 'System',
+  'ins.q': 'On Windows, the main way is the <code>setup.exe</code> from the <a href="https://github.com/DaviLuisSantos/capataz/releases">releases page</a>; the command below is the PowerShell alternative.', 'ins.sis': 'System',
   c1: 'Install', c2: 'Check the providers and git', c3: 'Make your first request, inside your repository', 'c3.x': 'capataz run "add a --version flag"',
   copiar: 'Copy', copiado: 'Copied', selecione: 'Press Ctrl+C',
   'duv.h': 'Before you hire',

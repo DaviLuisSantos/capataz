@@ -22,8 +22,9 @@ use, and gives you back a change on a branch of its own, ready to review and mer
 
 ![A delivered request in the Web UI: plan, subtasks, merge of the branches, tests and the branch ready to merge](docs/ui/sessao-en.png)
 
+**Windows:** download and run the `setup.exe` from the [releases page](https://github.com/DaviLuisSantos/capataz/releases) (Linux: see Install). Then:
+
 ```powershell
-irm https://raw.githubusercontent.com/DaviLuisSantos/capataz/main/scripts/install.ps1 | iex   # install (Linux: see Install)
 capataz doctor                                                                                # check providers and git
 capataz run "add a --version flag"                                                            # run your first request
 ```
@@ -136,7 +137,9 @@ key in `GEMINI_API_KEY` or `OPENROUTER_API_KEY`. Ollama alone is not enough, sin
 the one this machine has (see [docs/config.md](docs/config.md)); with none, the server still starts, and `capataz doctor`
 and the startup log say what to install.
 
-### One-line install
+### One-line install (alternative)
+
+The `setup.exe` above is the main way to install on Windows. This script does the same from PowerShell:
 
 ```powershell
 # Windows (PowerShell)

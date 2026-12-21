@@ -3,6 +3,8 @@ name: release
 on:
   push:
     tags: ['v*']
+  # Roda so o teste de instalacao/atualizacao (sem assinar, sem publicar release nem winget), sobre a versao do Directory.Build.props.
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -13,7 +15,7 @@ jobs:
     runs-on: windows-latest
     env:
       # Segredo não pode ser usado em `if`; a assinatura liga só com a variável do repositório.
-      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && github.ref_type == 'tag' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -27,7 +29,7 @@ jobs:
         run: |
           [xml]$p = Get-Content Directory.Build.props -Raw
           $v = ($p.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ } | Select-Object -First 1).Trim()
-          if ($env:GITHUB_REF_NAME -ne "v$v") { throw "A tag $env:GITHUB_REF_NAME nao bate com a versao $v do Directory.Build.props." }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") { throw "A tag $env:GITHUB_REF_NAME nao bate com a versao $v do Directory.Build.props." }
           "version=$v" >> $env:GITHUB_OUTPUT
 
       # Os testes criam repositórios e fazem commit; o runner não traz identidade.
@@ -55,7 +57,9 @@ jobs:
 
       - name: Publicar binários
         shell: pwsh
-        run: ./scripts/Pack-Capataz.ps1 -Stage Publish -Tag $env:GITHUB_REF_NAME
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { @('-Tag', $env:GITHUB_REF_NAME) } else { @() }
+          ./scripts/Pack-Capataz.ps1 -Stage Publish @tag
 
       - name: Assinatura desligada
         if: env.SIGN != 'true'
@@ -110,7 +114,9 @@ jobs:
 
       - name: Gerar setup.exe
         shell: pwsh
-        run: ./scripts/Pack-Capataz.ps1 -Stage Setup -Tag $env:GITHUB_REF_NAME
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { @('-Tag', $env:GITHUB_REF_NAME) } else { @() }
+          ./scripts/Pack-Capataz.ps1 -Stage Setup @tag
 
       # --- Assinatura do instalador ---
       - name: Separar setup para assinar
@@ -160,7 +166,9 @@ jobs:
       # Hashes por último, sobre arquivos já assinados.
       - name: Empacotar
         shell: pwsh
-        run: ./scripts/Pack-Capataz.ps1 -Stage Package -Tag $env:GITHUB_REF_NAME
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { @('-Tag', $env:GITHUB_REF_NAME) } else { @() }
+          ./scripts/Pack-Capataz.ps1 -Stage Package @tag
 
       - name: Manifesto do winget
         shell: pwsh
@@ -182,8 +190,24 @@ jobs:
           path: artifacts/winget
           if-no-files-found: error
 
-      - name: Publicar release
+      # Teste de ponta a ponta: o setup.exe "antigo" (versao menor, binario publicado com essa versao) instala,
+      # atualiza para o pacote desta tag por um feed local, e o setup.exe desta tag roda por cima. Falhou, nao publica.
+      - name: Gerar setup.exe antigo (versao menor)
         shell: pwsh
+        run: |
+          $old = '0.0.1-e2e.0'
+          ./scripts/Pack-Capataz.ps1 -Stage Publish -ArtifactsDir artifacts-old -VersionOverride $old
+          ./scripts/Pack-Capataz.ps1 -Stage Setup -ArtifactsDir artifacts-old -VersionOverride $old
+          "OLD_SETUP=$((Resolve-Path "artifacts-old/package/capataz-$old-win-x64-setup.exe").Path)" >> $env:GITHUB_ENV
+
+      - name: Teste de instalacao e atualizacao
+        shell: pwsh
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          ./scripts/Test-InstallUpdate.ps1 -OldSetup $env:OLD_SETUP -NewPackageDir artifacts/package -NewSetup "artifacts/package/capataz-$v-win-x64-setup.exe"
+
+      - name: Publicar release
+        if: github.ref_type == 'tag'        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -193,7 +217,7 @@ jobs:
 
   winget:
     needs: release
-    if: vars.WINGET_SUBMIT == 'true' && !contains(github.ref_name, '-')
+    if: github.ref_type == 'tag' && vars.WINGET_SUBMIT == 'true' && !contains(github.ref_name, '-')
     runs-on: windows-latest
     permissions:
       actions: read

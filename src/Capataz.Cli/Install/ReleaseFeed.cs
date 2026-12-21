@@ -5,9 +5,10 @@ using Capataz.Client.I18n;
 namespace Capataz.Cli.Install;
 
 /// <summary>Reads GitHub releases, picks one by channel or version, and downloads assets checking their sha256.</summary>
-public sealed class ReleaseFeed(HttpClient http, string gitHubRepo = ReleaseFeed.DefaultRepo)
+public sealed class ReleaseFeed(HttpClient http, string gitHubRepo = ReleaseFeed.DefaultRepo, string? feedBase = null)
 {
     public const string DefaultRepo = "DaviLuisSantos/capataz";
+    public const string FeedEnvironmentVariable = "CAPATAZ_RELEASE_FEED";
 
     private sealed record Candidate(string Tag, SemVersion Version, bool Prerelease, Dictionary<string, string> Urls);
 
@@ -55,7 +56,12 @@ public sealed class ReleaseFeed(HttpClient http, string gitHubRepo = ReleaseFeed
 
     private async Task<List<Candidate>> ListAsync(CancellationToken ct)
     {
-        using var resp = await http.GetAsync($"https://api.github.com/repos/{gitHubRepo}/releases?per_page=30", ct);
+        // feedBase, or else CAPATAZ_RELEASE_FEED, replaces the GitHub API with <base>/releases (same JSON); the end-to-end test uses it.
+        var baseUrl = feedBase ?? Environment.GetEnvironmentVariable(FeedEnvironmentVariable);
+        var listUrl = string.IsNullOrWhiteSpace(baseUrl)
+            ? $"https://api.github.com/repos/{gitHubRepo}/releases?per_page=30"
+            : $"{baseUrl.Trim().TrimEnd('/')}/releases";
+        using var resp = await http.GetAsync(listUrl, ct);
         resp.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
         var list = new List<Candidate>();

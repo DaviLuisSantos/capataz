@@ -22,6 +22,10 @@
     Setup: ISCC sobre stage\win-x64 -> package\capataz-<v>-win-x64-setup.exe.
     Package: zip, tar.gz, install.ps1/install.sh, SHA256SUMS e release.json, sem limpar package (hashes por ultimo, sobre arquivos ja assinados).
 
+.PARAMETER VersionOverride
+    Versao no lugar da do Directory.Build.props (so para o teste de instalacao: gera um setup.exe "antigo" com versao menor,
+    publicando com -p:Version para o binario reportar essa versao). Nao combina com -Tag. Sem ela, nada muda.
+
 .PARAMETER ArtifactsDir
     Pasta de trabalho e de saida (bin/obj tambem ficam nela). Padrao: <repo>\artifacts (ignorada pelo git).
 #>
@@ -29,6 +33,7 @@
 param(
     [string]$Tag,
     [string]$ArtifactsDir,
+    [string]$VersionOverride,
     [ValidateSet('All', 'Publish', 'Setup', 'Package')]
     [string]$Stage = 'All'
 )
@@ -47,6 +52,10 @@ $ArtifactsDir = (Resolve-Path $ArtifactsDir).Path
 $Version = ($props.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ } | Select-Object -First 1)
 if (-not $Version) { throw 'Version nao encontrada em Directory.Build.props.' }
 $Version = $Version.Trim()
+if ($VersionOverride) {
+    if ($Tag) { throw 'VersionOverride nao combina com Tag.' }
+    $Version = $VersionOverride.Trim()
+}
 if ($Tag -and $Tag -ne "v$Version") {
     throw "A tag '$Tag' nao bate com a versao do Directory.Build.props (esperado 'v$Version')."
 }
@@ -86,6 +95,7 @@ function Invoke-Publish([string]$Project, [string]$Rid, [string]$Dest, [string[]
     $args2 = @('publish', (Join-Path $Repo "src\$Project"), '-c', 'Release', '-r', $Rid,
         '-o', $Dest, '--artifacts-path', $Build, '--nologo', '-v', 'quiet',
         '-p:CapatazPackage=true') + $Extra
+    if ($VersionOverride) { $args2 += "-p:Version=$Version" }
     & dotnet @args2
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish de $Project ($Rid) falhou." }
 }
