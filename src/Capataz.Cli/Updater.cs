@@ -117,7 +117,8 @@ public static class Updater
         return false;
     }
 
-    private static string DefaultInstallDirectory(bool windows) =>
+    /// <summary>The install folder when none is configured: <c>%LOCALAPPDATA%\Programs\Capataz</c> on Windows.</summary>
+    public static string DefaultInstallDirectory(bool windows) =>
         windows
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Capataz")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "opt", "capataz");
