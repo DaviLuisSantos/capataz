@@ -207,7 +207,8 @@ jobs:
           ./scripts/Test-InstallUpdate.ps1 -OldSetup $env:OLD_SETUP -NewPackageDir artifacts/package -NewSetup "artifacts/package/capataz-$v-win-x64-setup.exe"
 
       - name: Publicar release
-        if: github.ref_type == 'tag'        shell: pwsh
+        if: github.ref_type == 'tag'
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
