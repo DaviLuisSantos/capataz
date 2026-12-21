@@ -203,6 +203,25 @@ npm test
   <p class="justo" data-t="ca.j">Orca e Alethe também têm orquestração: um dos agentes vira o líder e chama os outros. No Capataz isso não é um modo para ligar. Todo pedido passa por ele, e quem roda os testes é o programa, não um agente.</p>
 </section>
 
+<section class="alternativas" id="alternativas">
+  <h2 data-t="al.h">Outros capatazes</h2>
+  <p class="intro" data-t="al.p">Projetos com proposta parecida, como as próprias páginas os descrevem em dezembro de 2026. Escolha pelo que você quer entregar.</p>
+  <div class="rolagem" tabindex="0" role="region" aria-label="Alternativas ao Capataz" data-t-label="al.tab">
+  <table>
+    <thead><tr><th scope="col" data-t="al.c1">Projeto</th><th scope="col" data-t="al.c2">O que faz</th><th scope="col" data-t="al.c3">Onde difere do Capataz</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><a href="https://github.com/Howard2000/multi-agent-orchestrator">orch</a></th><td data-t="al.1f">Claude planeja, Codex escreve numa worktree própria; o orch roda build e testes e devolve os erros; um humano faz o merge.</td><td data-t="al.1d">O mais próximo. Um par fixo, Claude e Codex, sem escolha do executor por custo ou cota.</td></tr>
+      <tr><th scope="row"><a href="https://github.com/netbka/aiworks">AIWorks</a></th><td data-t="al.2f">Supervisor para Windows: Claude Code, Codex e Cursor seguem um plano aprovado em worktrees, uma sessão separada confere cada passo e entrega pull requests.</td><td data-t="al.2d">Quem confere é um agente, não um teste rodado pelo programa. Ainda em prévia.</td></tr>
+      <tr><th scope="row"><a href="https://github.com/nwiizo/ccswarm">ccswarm</a></th><td data-t="al.3f">Plano, revisão por quórum de agentes, implementação, revisão e correção.</td><td data-t="al.3d">Aposta na revisão por vários agentes. Roda sobre o Herdr.</td></tr>
+      <tr><th scope="row"><a href="https://github.com/ComposioHQ/agent-orchestrator">Agent Orchestrator</a></th><td data-t="al.4f">Planeja e supervisiona frotas de agentes da tarefa ao pull request mergeado, no desktop, no celular e na nuvem.</td><td data-t="al.4d">Gira em torno do pull request e do CI, não de uma conferência na sua máquina.</td></tr>
+      <tr><th scope="row"><a href="https://regente.dev">Regente</a></th><td data-t="al.5f">Entra nos agentes que você já abriu e impede dois deles de editar o mesmo arquivo antes do merge.</td><td data-t="al.5d">Não abre, não planeja, não testa: coordena. Todos dividem uma cópia do repositório em vez de worktrees.</td></tr>
+      <tr><th scope="row">Claude Agent Teams</th><td data-t="al.6f">Um Claude líder com outros Claudes na equipe.</td><td data-t="al.6d">Só Claude.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="justo" data-t="al.j">Painéis como <a href="https://github.com/stablyai/orca">Orca</a>, Conductor e T3 Code abrem agentes lado a lado em worktrees, e a conferência fica com você. O que o Capataz faz e esses em geral não: quem roda os seus testes, numa cópia limpa, é o programa; o executor é escolhido por custo e cota restante; um segundo modelo revisa por padrão; e ele roda no Windows. Lista mais longa: <a href="https://github.com/Agent-Analytics/awesome-multi-agent-orchestrators">awesome-multi-agent-orchestrators</a>.</p>
+</section>
+
 <section class="usar" id="usar">
   <h2 data-t="us.h">Três jeitos de chamar o Capataz</h2>
   <p class="intro" data-t="us.p">Por trás é o mesmo servidor, na sua máquina. O pedido que você abre no terminal aparece no app, e o que o seu agente abre também.</p>
